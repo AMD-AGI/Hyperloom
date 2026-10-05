@@ -22,6 +22,15 @@ _GFX_TO_RUNNER: dict[str, str] = {
     # gfx arch -> Magpie runner label, so launchers and runtime materializers agree on the selected benchmark script.
     "gfx942": "mi300x",
     "gfx950": "mi355x",
+    "gfx1151": "radeon8060s",
+}
+
+#: rocm-smi ``Card SKU`` fragment -> gpu_type, for boards whose product name does
+#: not contain the gpu_type verbatim. Strix Halo reports the series as the
+#: generic "AMD Radeon Graphics", so the ``_PRODUCT_TAGS`` substring scan below
+#: cannot identify it and only the SKU distinguishes the part.
+_SKU_TO_GPU_TYPE: dict[str, str] = {
+    "STRXLGEN": "radeon8060s",
 }
 
 #: Re-exported from ``hyperloom.common`` so provenance and this module cannot
@@ -68,6 +77,10 @@ def _autodetect_gpu_type() -> str | None:
         for tag in _PRODUCT_TAGS:
             if tag in out:
                 return tag.lower()
+        # Boards that report a generic series name are identified by SKU instead.
+        for sku, gpu_type in _SKU_TO_GPU_TYPE.items():
+            if sku in out:
+                return gpu_type
     except (FileNotFoundError, subprocess.TimeoutExpired, PermissionError, OSError):
         # rocm-smi missing / slow / not permitted; fall through to the torch gcnArchName probe below (autodetect is
         # best-effort).

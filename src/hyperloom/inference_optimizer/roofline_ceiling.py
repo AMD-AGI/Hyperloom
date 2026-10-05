@@ -45,7 +45,32 @@ _MI355X_PEAK_TFLOPS: dict[str, float] = {
     "fp32": 157.3,
     "float32": 157.3,
 }
+#: RDNA 3.5 has no FP8 or MXFP4 matrix path, so those keys are deliberately
+#: absent: a miss resolves to 0.0 TFLOPS, which is the documented signal to drop
+#: T_cmp and fall back to T_mem rather than invent a compute ceiling.
+#:
+#: Unlike the CDNA tables above these are *measured* on a Strix Halo part, not
+#: vendor dense peak. A vendor figure roughly 3x the achievable rate would make
+#: the roofline report headroom that no amount of optimization can reach, so the
+#: measured number is the useful ceiling here. Re-measure per part: the APU's
+#: clocks and memory carveout are configurable.
+_RADEON8060S_PEAK_TFLOPS: dict[str, float] = {
+    "bf16": 16.2,
+    "bfloat16": 16.2,
+    "fp16": 18.0,
+    "float16": 18.0,
+    "fp32": 2.2,
+    "float32": 2.2,
+}
 HW_SPECS: dict[str, dict[str, Any]] = {
+    "radeon8060s": {
+        # GPU-visible carveout from unified LPDDR5X, not a dedicated pool, and
+        # the binding constraint on model size. Bandwidth is sustained
+        # read+write copy, measured on-device.
+        "hbm_gb": 15.1,
+        "hbm_bw_gbps": 96.6,
+        "peak_tflops": _RADEON8060S_PEAK_TFLOPS,
+    },
     "mi300x": {
         "hbm_gb": 192.0,
         "hbm_bw_gbps": 5300.0,

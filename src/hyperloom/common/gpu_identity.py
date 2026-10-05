@@ -6,12 +6,22 @@
 from __future__ import annotations
 
 #: gpu_type -> (dispatch gfx arch, compute-unit count).
+#: Keys double as the Magpie runner label, so a board named here resolves to
+#: ``{framework}_{gpu_type}.sh`` in Magpie's benchmark scripts.
 AMD_GPU_DISPATCH_IDENTITIES: dict[str, tuple[str, int]] = {
     "mi300x": ("gfx942", 304),
     "mi308x": ("gfx942", 304),
     "mi325x": ("gfx942", 304),
     "mi355x": ("gfx950", 256),
+    # RDNA 3.5 APU. CU count read from amd-smi on a Strix Halo part; unlike the
+    # CDNA rows this identity never selects an AITER dispatch target, because
+    # AITER has no RDNA build.
+    "radeon8060s": ("gfx1151", 32),
 }
+
+#: gfx arches without an AITER build. Callers that would otherwise assume an
+#: AITER operator path from a dispatch identity must check this first.
+NON_AITER_GFX_ARCHES: frozenset[str] = frozenset({"gfx1151"})
 
 
 def gfx_arch_for_gpu_type(gpu_type: str | None) -> str | None:
@@ -30,4 +40,16 @@ def is_gfx_arch(gpu_type: str | None, arch: str) -> bool:
     return bool(key) and (key == arch or gfx_arch_for_gpu_type(key) == arch)
 
 
-__all__ = ["AMD_GPU_DISPATCH_IDENTITIES", "gfx_arch_for_gpu_type", "is_gfx_arch"]
+def has_aiter(gpu_type: str | None) -> bool:
+    """Return whether ``gpu_type`` can run AITER operators."""
+    arch = gfx_arch_for_gpu_type(gpu_type) or str(gpu_type or "").strip().lower()
+    return bool(arch) and arch not in NON_AITER_GFX_ARCHES
+
+
+__all__ = [
+    "AMD_GPU_DISPATCH_IDENTITIES",
+    "NON_AITER_GFX_ARCHES",
+    "gfx_arch_for_gpu_type",
+    "has_aiter",
+    "is_gfx_arch",
+]

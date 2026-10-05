@@ -15,6 +15,12 @@ SUPPORTED_SCHEMES: tuple[str, ...] = ("fp8", "ptpc_fp8", "mxfp4", "mxfp4_fp8")
 # Schemes that require MI355X-class hardware; offered on no other GPU type.
 MI355X_ONLY: frozenset[str] = frozenset({"mxfp4", "mxfp4_fp8"})
 
+# GPU types with no quantized matrix path at all. RDNA 3.5 has neither FP8 nor
+# MXFP4 in hardware, so every scheme here would fall back to an emulated path
+# that costs more than the bf16 baseline it replaces. Offering none is the
+# honest answer; the alternative is a session spending its budget proving that.
+UNQUANTIZED_ONLY_GPUS: frozenset[str] = frozenset({"radeon8060s"})
+
 # argparse ``choices=`` for the structured CLI flag (``none`` = no quantization).
 QUANT_SCHEME_CHOICES: list[str] = [NO_QUANTIZATION, *SUPPORTED_SCHEMES]
 
@@ -25,7 +31,10 @@ class SchemeNotSupportedError(ValueError):
 
 def supported_schemes(gpu_type: str | None) -> list[str]:
     """Return the schemes selectable for ``gpu_type``."""
-    if (gpu_type or "").strip().lower() == "mi355x":
+    gpu = (gpu_type or "").strip().lower()
+    if gpu in UNQUANTIZED_ONLY_GPUS:
+        return []
+    if gpu == "mi355x":
         return list(SUPPORTED_SCHEMES)
     return [s for s in SUPPORTED_SCHEMES if s not in MI355X_ONLY]
 
@@ -37,6 +46,11 @@ def validate_scheme(scheme: str | None, gpu_type: str | None) -> None:
     if scheme not in SUPPORTED_SCHEMES:
         raise ValueError(f"unknown quantization scheme {scheme!r}; choose one of {list(SUPPORTED_SCHEMES)}")
     gpu = (gpu_type or "").strip().lower()
+    if gpu in UNQUANTIZED_ONLY_GPUS:
+        raise SchemeNotSupportedError(
+            f"quantization scheme {scheme!r} was requested, but {gpu!r} has no "
+            f"hardware quantized matrix path; run unquantized"
+        )
     if scheme in MI355X_ONLY and gpu and gpu != "mi355x":
         raise SchemeNotSupportedError(
             f"quantization scheme {scheme!r} requires an MI355X target, "
