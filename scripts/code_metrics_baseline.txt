@@ -169,7 +169,6 @@ cognitive-complexity src/kernelforge/orchestrator/agent.py::make_agent_fn 72
 cognitive-complexity src/kernelforge/orchestrator/analysis.py::AnalysisAgentService._write_artifact_catalog 32
 cognitive-complexity src/kernelforge/orchestrator/analysis.py::AnalysisAgentService.apply_checkpoint 39
 cognitive-complexity src/kernelforge/orchestrator/analysis.py::AnalysisAgentService.ensure_bundle 39
-cognitive-complexity src/kernelforge/orchestrator/orchestration.py::OrchestrationAgent._bind_dispatch 39
 cognitive-complexity src/kernelforge/orchestrator/orchestration.py::OrchestrationService.run 33
 cognitive-complexity src/kernelforge/rewrite_by_flydsl/ingest.py::discover_source_entry 31
 cyclomatic-complexity src/hyperloom/orchestrator/actions/executors/_grid_runner.py::run_grid 55
@@ -710,7 +709,6 @@ function-lines src/kernelforge/orchestrator/analysis.py::AnalysisAgentService._w
 function-lines src/kernelforge/orchestrator/analysis.py::AnalysisAgentService.apply_checkpoint 138
 function-lines src/kernelforge/orchestrator/analysis.py::AnalysisAgentService.apply_published_evidence 96
 function-lines src/kernelforge/orchestrator/analysis.py::AnalysisAgentService.ensure_bundle 219
-function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationAgent._bind_dispatch 115
 function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationAgent._partition_round 114
 function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationAgent.plan_dispatch 83
 function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationService._revise_round 82
