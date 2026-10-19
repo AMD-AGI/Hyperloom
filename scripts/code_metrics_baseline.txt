@@ -712,7 +712,7 @@ function-lines src/kernelforge/orchestrator/analysis.py::AnalysisAgentService.en
 function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationAgent._partition_round 114
 function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationAgent.plan_dispatch 83
 function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationService._revise_round 82
-function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationService.run 149
+function-lines src/kernelforge/orchestrator/orchestration.py::OrchestrationService.run 146
 function-lines src/kernelforge/orchestrator/specialists.py::SpecialistAgent.run 104
 function-lines src/kernelforge/rewrite_by_flydsl/applyback.py::_publish_patch 115
 function-lines src/kernelforge/rewrite_by_flydsl/kb.py::write_flydsl_kb_solution 85
