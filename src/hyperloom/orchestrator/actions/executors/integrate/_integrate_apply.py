@@ -19,7 +19,13 @@ from ..patching._apply_feedback import ApplyFeedback, PatchApplyResult
 from ..framework_change._enablement_config import _established_enablement_config, _merge_established_server_args
 from .._git import _git_head_sha, _run_git_cp
 from .._integrate_attempt import IntegrateAttempt
-from ._integrate_refusals import UNSWITCHED_BRIDGE_ADVISORY, _preflight_missing_targets, _unswitched_bridge_refusal
+from ._integrate_refusals import (
+    UNSWITCHED_BRIDGE_ADVISORY,
+    UNTUNABLE_VALUE_ADVISORY,
+    _preflight_missing_targets,
+    _unswitched_bridge_refusal,
+    _untunable_value_refusal,
+)
 from ._integrate_results import (
     _Deliverable,
     _apply_failed,
@@ -184,6 +190,30 @@ def _refuse_unswitched_bridge(
     )
 
 
+def _refuse_untunable_value(
+    attempt: IntegrateAttempt, params: dict[str, Any], deliverable: _Deliverable
+) -> dict[str, Any] | None:
+    """The refusal of a patch that fixes a tuning value it does not declare; None when the round may go on."""
+    untunable = _untunable_value_refusal(
+        params, patch_paths=deliverable.patch_paths, tunable_settings=deliverable.tunable_settings
+    )
+    if not untunable:
+        return None
+    reason = f"patch fixes tuning value(s) explore cannot change: {untunable}"
+    # As for an unswitched bridge: the re-author reads the refusal from retry_feedback.
+    refusal = ApplyFeedback(
+        patch=str(deliverable.patch_paths[0]),
+        channel="tuning_value_hardcoded",
+        stderr=f"Refused before benching: {reason}.\n{UNTUNABLE_VALUE_ADVISORY}",
+    )
+    return _apply_failed(
+        attempt,
+        "tuning_value_hardcoded",
+        reason,
+        **_reauthor_fields(params, deliverable.patch_paths, feedback=(refusal,)),
+    )
+
+
 class ApplyStageMixin:
     """Open the mutation window, apply the patch series to the live tree, and refuse the attempt when it does not apply."""
 
@@ -209,7 +239,7 @@ class ApplyStageMixin:
                 return setup_refusal
 
         deliverable = _Deliverable.resolve(attempt, params)
-        attempt.switch_manifest = deliverable.switch_manifest
+        attempt.switch_manifest, attempt.tunable_settings = deliverable.switch_manifest, deliverable.tunable_settings
         if deliverable.artifact_runtime_errors:
             return _apply_failed(
                 attempt,
@@ -222,9 +252,11 @@ class ApplyStageMixin:
                     "non-placeholder rows for the target GPU architecture and CU count"
                 ),
             )
-        bridge_refusal = _refuse_unswitched_bridge(attempt, params, deliverable)
-        if bridge_refusal is not None:
-            return bridge_refusal
+        lever_refusal = _refuse_unswitched_bridge(attempt, params, deliverable) or _refuse_untunable_value(
+            attempt, params, deliverable
+        )
+        if lever_refusal is not None:
+            return lever_refusal
 
         if not (deliverable.patch_paths or _changes_beyond_patches(attempt, deliverable)):
             if params.get("enablement_launch_only"):
