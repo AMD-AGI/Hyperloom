@@ -19,7 +19,7 @@ from ..patching._apply_feedback import ApplyFeedback, PatchApplyResult
 from ..framework_change._enablement_config import _established_enablement_config, _merge_established_server_args
 from .._git import _git_head_sha, _run_git_cp
 from .._integrate_attempt import IntegrateAttempt
-from ._integrate_refusals import _preflight_missing_targets
+from ._integrate_refusals import UNSWITCHED_BRIDGE_ADVISORY, _preflight_missing_targets, _unswitched_bridge_refusal
 from ._integrate_results import (
     _Deliverable,
     _apply_failed,
@@ -159,6 +159,26 @@ def _applied_no_bench_result(attempt: IntegrateAttempt, deliverable: _Deliverabl
     }
 
 
+def _refuse_unswitched_bridge(
+    attempt: IntegrateAttempt, params: dict[str, Any], deliverable: _Deliverable
+) -> dict[str, Any] | None:
+    """The refusal of a bridge patch that is not behind a default-off switch; None when the round may go on."""
+    bridge = _unswitched_bridge_refusal(
+        params,
+        attempt.done_payload,
+        patch_paths=deliverable.patch_paths,
+        switch_manifest=deliverable.switch_manifest,
+    )
+    if not bridge:
+        return None
+    return _apply_failed(
+        attempt,
+        "bridge_not_switch_gated",
+        f"bridge patch declares no framework_switches although {bridge}",
+        **_reauthor_fields(params, deliverable.patch_paths, advisory=UNSWITCHED_BRIDGE_ADVISORY),
+    )
+
+
 class ApplyStageMixin:
     """Open the mutation window, apply the patch series to the live tree, and refuse the attempt when it does not apply."""
 
@@ -202,6 +222,9 @@ class ApplyStageMixin:
                     "non-placeholder rows for the target GPU architecture and CU count"
                 ),
             )
+        bridge_refusal = _refuse_unswitched_bridge(attempt, params, deliverable)
+        if bridge_refusal is not None:
+            return bridge_refusal
 
         if not (deliverable.patch_paths or _changes_beyond_patches(attempt, deliverable)):
             if params.get("enablement_launch_only"):
