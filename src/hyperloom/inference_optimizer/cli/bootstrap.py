@@ -616,11 +616,13 @@ def _start_native_builds(coordinator: Coordinator, session_dir: Path) -> Candida
 
 @dataclass(frozen=True)
 class SettledLaunch:
-    """What a fresh launch settled before seeding: the partition verdict, the GPU power record and the base launch."""
+    """What a fresh launch settled before seeding: the partition verdict, the GPU power record, the base launch and
+    the pinned server args."""
 
     compute_partition: dict[str, Any]
     gpu_power_settings: dict[str, Any]
     base: BaseLaunch | None
+    pinned_args: str = ""
 
 
 def _plateau_overrides_from_args(args: argparse.Namespace) -> dict[str, Any]:
@@ -784,6 +786,7 @@ def _seed_shared_state(
         # rather than from argv.
         operator_server_args=str(getattr(args, "server_args", "") or "").strip(),
         operator_extra_env=parse_operator_extra_env(args),
+        operator_pinned_args=settled.pinned_args,
         **_custom_specialist_fields(args),
         bypass_scripts_dir=os.environ.get("HYPERLOOM_BYPASS_SCRIPTS_DIR", "").strip(),
         framework_repo_path=resolve_session_framework_root(),

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.rounds.suite.config import RoundSettings, fixed_workload, suite_config
+from hyperloom.rounds.suite.config import RoundSettings, fixed_workload, launcher_context_flag, suite_config
 from hyperloom.rounds.suite.rounds import point_server
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
@@ -27,10 +27,11 @@ from hyperloom.rounds.workload.workload_envs import (
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv
-from inference_suite.compose import READY_TIMEOUT_SEC, RoundFacts, compose
+from inference_suite.compose import READY_TIMEOUT_SEC, Refusal, RoundFacts, compose
 from inference_suite.contracts import (
     BaseLaunch,
     ConfigError,
+    FailedStep,
     GpuTelemetry,
     Lifecycle,
     LifecycleMode,
@@ -42,6 +43,7 @@ from inference_suite.contracts import (
     WorkloadKind,
 )
 from inference_suite.contracts.launch import Launch, LayerSource, VersionCheck
+from inference_suite.frameworks import Framework
 from inference_suite.recipe.resolve import UnreadSource
 
 _MODEL = "/models/Qwen3-8B"
@@ -597,15 +599,84 @@ def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinn
 
 def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer: LaunchLayer) -> Launch:
     """The launch a round composes from a point the main flow materialized on the session's frozen base."""
+    composed = _materialized(tmp_path, monkeypatch, layer)
+    assert isinstance(composed, Launch), composed
+    return composed
+
+
+def _materialized(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    layer: LaunchLayer,
+    *,
+    framework: str = "sglang",
+    operator_args: str = "",
+    pinned: tuple[str, ...] = (),
+) -> Launch | Refusal:
+    """What a round composes from a point the main flow materialized under the operator's args and pins."""
     session = tmp_path / "session"
-    base = freeze_base(session, _base("sglang"))
+    base = freeze_base(session, _base(framework))
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_SERVER_ARGS", raising=False)
-    recipe = _point("sglang")
-    del recipe["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"]
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_SERVER_ARGS", operator_args)
+    recipe = _point(framework)
+    del recipe["benchmark"]["envs"][_EXTRA[framework][0]]
     source = tmp_path / "recipe.yaml"
     source.write_text(yaml.safe_dump(recipe), encoding="utf-8")
     point = materialize_config_with_envs(
         source, tmp_path / "point", launch=layer, target=BenchmarkTarget(model_path=_MODEL)
     )
-    return _launch(suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings()), base)
+    settings = replace(_settings(), pinned_args=pinned)
+    config = suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, settings)
+    return compose(config, base, RoundFacts(_SHA, "0.0.0", VersionCheck.NOT_APPLICABLE))
+
+
+_PINNED = ("--chunked-prefill-size", "4096")
+
+
+def test_a_round_serves_the_operators_pinned_flag(tmp_path, monkeypatch) -> None:
+    launch = _materialized(
+        tmp_path, monkeypatch, LaunchLayer(), operator_args="--chunked-prefill-size 4096", pinned=_PINNED
+    )
+
+    assert isinstance(launch, Launch), launch
+    assert ("chunked-prefill-size", ("4096",)) in _flags(launch.argv[len(launch.entrypoint) :])
+
+
+@pytest.mark.parametrize(
+    ("layer", "detail"),
+    [
+        (
+            LaunchLayer(extra_server_args="--chunked-prefill-size 8192"),
+            "the user layer sets --chunked-prefill-size 8192",
+        ),
+        (LaunchLayer(remove_args=["--chunked-prefill-size"]), "no layer sets --chunked-prefill-size"),
+        (
+            LaunchLayer(extra_server_args="--trust-remote-code --tensor-parallel-size 2", args_mode="replace"),
+            "no layer sets --chunked-prefill-size",
+        ),
+    ],
+    ids=["another_value", "remove_args", "args_mode_replace"],
+)
+def test_a_variant_that_changes_or_drops_a_pinned_operator_flag_is_refused(tmp_path, monkeypatch, layer, detail):
+    refusal = _materialized(tmp_path, monkeypatch, layer, operator_args="--chunked-prefill-size 4096", pinned=_PINNED)
+
+    assert isinstance(refusal, Refusal), refusal
+    assert refusal.step is FailedStep.PINNED_ARG_CHANGED
+    assert detail in refusal.detail
+
+
+def test_a_vllm_round_without_the_flag_serves_its_max_model_len_which_a_pin_holds(tmp_path, monkeypatch) -> None:
+    held = _materialized(tmp_path, monkeypatch, LaunchLayer(), framework="vllm", pinned=("--max-model-len", "8192"))
+    other = _materialized(tmp_path, monkeypatch, LaunchLayer(), framework="vllm", pinned=("--max-model-len", "131072"))
+
+    assert isinstance(held, Launch), held
+    assert isinstance(other, Refusal) and "the user layer sets --max-model-len 8192" in other.detail
+
+
+def test_only_vllm_and_atom_launch_max_model_len_as_their_context_flag() -> None:
+    assert {fw: launcher_context_flag(Framework(fw)) for fw in ("vllm", "atom", "sglang", "xdit")} == {
+        "vllm": "--max-model-len",
+        "atom": "--max-model-len",
+        "sglang": None,
+        "xdit": None,
+    }

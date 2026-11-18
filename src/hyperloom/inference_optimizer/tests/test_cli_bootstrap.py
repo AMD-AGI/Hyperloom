@@ -233,6 +233,22 @@ def test_seed_records_an_explicit_zero_research_lane_capacity(
     assert SharedState.load_or_init(tmp_path).research_lane_capacity == 0
 
 
+def test_seed_records_the_pinned_server_args_a_resume_keeps(tmp_path: Path, monkeypatch) -> None:
+    _neutralize_seed_io(monkeypatch)
+
+    cb._seed_shared_state(
+        tmp_path,
+        _args(),
+        session_id="s-pins",
+        framework="vllm",
+        settled=cb.SettledLaunch(
+            compute_partition={}, gpu_power_settings={}, base=None, pinned_args="--max-model-len 131072"
+        ),
+    )
+
+    assert SharedState.load_or_init(tmp_path).operator_pinned_args == "--max-model-len 131072"
+
+
 def test_seed_records_the_launch_verdict_for_the_partition_shape(
     tmp_path: Path,
     monkeypatch,
