@@ -153,6 +153,40 @@ recorded under `stripped`, because the runner sets them every round.
 `$SESSION_DIR/current_setting.sh` re-feeds as a launch file unless it carries
 launch controls (an overlay, unset envs, removed args or replaced args).
 
+## Pin server flags
+
+The optimizer may change any server flag of the base or of `--server-args`,
+including `--max-model-len`, when it finds a faster launch. To keep a flag at
+your value for the whole session, pin it:
+
+```bash
+hyperloom optimize --model /models/Qwen3-8B --framework vllm \
+  --server-args "--max-model-len 131072 --max-num-seqs 256" \
+  --pin-server-args max-model-len,max-num-seqs
+```
+
+`--pin-server-args` takes comma-separated flag names. Each pinned flag keeps
+the value you gave it: `--server-args` first, then the `--reference-script`
+launch, then, for `max-model-len` on vLLM and ATOM, an explicit
+`--max-model-len` / `$MAX_MODEL_LEN`. `max-model-len` names the framework's
+context flag, so on SGLang it pins `--context-length`, which must then be set in
+`--server-args` or the reference script: the optimizer derives SGLang's context
+itself otherwise. Pinning a flag none of these set exits 2. `--max-model-len`
+on its own pins nothing.
+
+Every round whose server would run a pinned flag at another value, or without
+it, is refused before the server starts, with `failed_step`
+`pinned_arg_changed` naming the flag and the layer that changed it; the
+candidate counts as failed and is never kept. Values are compared as written,
+so `128k` and `131072` differ. If the base launch from a recipe sets the flag
+to another value, the baseline is refused the same way: set the value in
+`--server-args`, or pass the launch as `--reference-script`.
+
+The pins are recorded in `state.json` and kept by `--resume-from`. Passing
+`--pin-server-args` on a resume pins anew from that leg's values; a resume
+whose `--server-args` sets a pinned flag to another value without re-pinning
+exits 2.
+
 ---
 
 ## Output and artifacts

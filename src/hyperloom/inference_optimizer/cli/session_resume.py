@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from hyperloom_common import gpu_card
 
+from hyperloom.orchestrator.state.base_launch import frozen_base
+
 from ..model_config_utils import summarize_model_config
 from ..session.manifest import load_manifest
 from .bootstrap import (
@@ -33,6 +35,7 @@ from .launch_shape import (
 )
 from .install_event import _persist_install_event
 from .model_gate import _record_resumed_model_gate
+from .pinned_server_args import PinSources, settle_pins
 from .session_setup import (
     _SessionStart,
     _acquire_session_lock_or_exit,
@@ -239,6 +242,17 @@ def _reexport_session_environment(
     # Operator launch shape: already exported above, ahead of the staleness guard that reads the pins.
     state.operator_server_args = launch_shape.server_args
     state.operator_extra_env = launch_shape.extra_env
+    frozen = frozen_base(session_dir)
+    state.operator_pinned_args = settle_pins(
+        getattr(args, "pin_server_args", None),
+        PinSources(
+            state.framework,
+            launch_shape.server_args,
+            frozen.launch if frozen is not None else None,
+            getattr(args, "max_model_len", None),
+        ),
+        recorded=state.operator_pinned_args,
+    )
     if launch_shape.server_args:
         print(f"  re-exported server_args   : {launch_shape.server_args}")
     if launch_shape.extra_env:

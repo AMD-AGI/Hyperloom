@@ -71,6 +71,7 @@ from .multi_node import (
 )
 from .model_catalog import _resolve_models_for_run
 from .launch_shape import (
+    EXPLICIT_MAX_MODEL_LEN,
     _export_operator_launch_shape,
     _launch_pins,
     _resolve_precision,
@@ -80,6 +81,7 @@ from .launch_shape import (
 from .quantization import (
     _run_quantization_prelude as _run_quantization_prelude,
 )
+from .pinned_server_args import PinSources, settle_pins
 from .recover import (
     _run_recover_session as _run_recover_session,
 )
@@ -448,6 +450,10 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
     session_lock = _acquire_session_lock_or_exit(session_dir)
     # The base settles an open TP and EP, which the bound AgentX workload YAML records.
     base = resolve_session_base(session_dir, args, framework=framework)
+    pinned_args = settle_pins(
+        args.pin_server_args,
+        PinSources(framework, str(args.server_args or "").strip(), base, args.operator_max_model_len),
+    )
     bind_benchmark(session_dir, args)
     manifest = write_manifest(session_dir, args=args)
     _persist_install_event(args, session_dir)
@@ -487,7 +493,9 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
         args,
         session_id=manifest["session_id"],
         framework=framework,
-        settled=SettledLaunch(compute_partition=compute_partition, gpu_power_settings=gpu_power, base=base),
+        settled=SettledLaunch(
+            compute_partition=compute_partition, gpu_power_settings=gpu_power, base=base, pinned_args=pinned_args
+        ),
     )
     return _SessionStart(session_dir=session_dir, session_lock=session_lock, manifest=manifest)
 
@@ -630,6 +638,8 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     # MAX_MODEL_LEN is operator-overridable.
     max_model_len, max_model_len_source = _resolve_run_max_model_len(args)
     args.max_model_len = max_model_len
+    # What --pin-server-args may pin: the operator's own value, never one the run derived.
+    args.operator_max_model_len = max_model_len if max_model_len_source in EXPLICIT_MAX_MODEL_LEN else None
     os.environ["MAX_MODEL_LEN"] = str(max_model_len)
     os.environ["ISL"] = str(args.isl)
     os.environ["OSL"] = str(args.osl)

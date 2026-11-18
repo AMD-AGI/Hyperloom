@@ -32,6 +32,7 @@ from .optimize_args import (
     add_target_arguments,
     add_workload_arguments,
 )
+from .pinned_server_args import pin_names
 from .recover import add_recover_subparser
 from .session_target import add_session_dir_argument
 from hyperloom_common.llm.llm_config import is_anthropic_only, is_openai_only, provider_model_defaults
@@ -291,6 +292,18 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         "(EXTRA_VLLM_ARGS / EXTRA_SGLANG_ARGS / EXTRA_ATOM_ARGS). "
         'Example: --server-args "--kv-cache-dtype fp8_e4m3 '
         '--gpu-memory-utilization 0.85".',
+    )
+    opt.add_argument(
+        "--pin-server-args",
+        dest="pin_server_args",
+        type=pin_names,
+        default=None,
+        help="Comma-separated server flags no candidate may change, e.g. 'max-model-len,max-num-seqs'. Each keeps the "
+        "value the operator gave it: --server-args, else the --reference-script launch, else (max-model-len on vLLM "
+        "and ATOM) an explicit --max-model-len / $MAX_MODEL_LEN; pinning a flag none of them set is an error. "
+        "max-model-len names the framework's context flag (sglang's --context-length). A round whose launch serves "
+        "a pinned flag at another value, or without it, is refused (pinned_arg_changed). --max-model-len alone pins "
+        "nothing. On a resume, passing it again re-pins; otherwise the session's pins are kept.",
     )
     opt.add_argument(
         "--ep",

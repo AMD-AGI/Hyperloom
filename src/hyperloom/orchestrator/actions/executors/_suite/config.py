@@ -200,6 +200,7 @@ class RoundSettings:
     ``server_cpus`` are the CPUs the round's server is pinned to (empty: the round's own).
     ``boot_budget_sec`` is the boot budget of the test the round belongs to (``Deadlines.boot_budget_sec``), ``None``
     for none.
+    ``pinned_args`` are the operator's pinned server flags (``--pin-server-args``), which every launch must serve as given.
     """
 
     base_path: str
@@ -213,6 +214,7 @@ class RoundSettings:
     server_url: str | None = None
     server_cpus: tuple[int, ...] = ()
     boot_budget_sec: float | None = None
+    pinned_args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -290,15 +292,24 @@ def _check_base(point: _Point, base: BaseLaunch) -> None:
             raise ConfigError(f"the point runs {name} {point.integer(name)}, its base runs {value}")
 
 
+def launcher_context_flag(framework: Framework) -> str | None:
+    """The context flag a round passes ``$MAX_MODEL_LEN`` (else 4096) to when the point's args name none; ``None``
+    when the launcher leaves the context to the host, as sglang's does."""
+    server_flags = framework_facts(framework).server_flags
+    if server_flags is None or framework not in _LAUNCHER_CONTEXT_LENGTH:
+        return None
+    return server_flags.context_length.aliases[0]
+
+
 def _user_args(point: _Point) -> tuple[str, ...]:
     """The point's server args as the user layer runs them, less the flags sglang's launcher drops for another."""
     # The launcher expands the variable unquoted, so the shell splits it on whitespace and nothing else.
     extra = tuple((point.text(extra_args_env(point.framework.value)) or "").split())
     flags = {name for name, _ in argv_flag_occurrences(extra)}
     added: tuple[str, ...] = ()
-    context = framework_facts(point.framework).server_flags.context_length
-    if point.framework in _LAUNCHER_CONTEXT_LENGTH and context.value(extra) is None:
-        added = (context.aliases[0], str(point.integer(ENV_MAX_MODEL_LEN, _LAUNCHER_MAX_MODEL_LEN)))
+    context_flag = launcher_context_flag(point.framework)
+    if context_flag is not None and framework_facts(point.framework).server_flags.context_length.value(extra) is None:
+        added = (context_flag, str(point.integer(ENV_MAX_MODEL_LEN, _LAUNCHER_MAX_MODEL_LEN)))
     conflicts = _LAUNCHER_CONFLICTS.get(point.framework, ())
     dropped = [drop for need, drop in conflicts if canonical_flag_name(need) in flags]
     if dropped:
@@ -386,6 +397,7 @@ def _server(
         import_packages=KERNEL_LIBRARY_PACKAGES,
         env_inherit=settings.env_inherit,
         cpus=settings.server_cpus,
+        pinned_args=settings.pinned_args,
     )
 
 
@@ -899,6 +911,7 @@ __all__ = [
     "agentx_client_config",
     "RoundSettings",
     "fixed_workload",
+    "launcher_context_flag",
     "suite_config",
     "scriptable_workload",
 ]
