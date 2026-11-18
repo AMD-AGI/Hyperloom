@@ -196,6 +196,16 @@ for a slow start and a round's operator layer re-states its base's environment,
 so whatever a layer sets, the guard's value replaces it and `launch.json`
 records whose value it replaced.
 
+A server config may pin flags: `server.pinned_args` lists `--flag [value...]`
+groups (long flags only, each pinned once; `--flag=value` reads as `--flag
+value`) that the composed launch must end with exactly as given. The check reads
+the last copy of each flag after every layer, the runner's and the profiler's
+included. A launch that serves another value, or no longer carries the flag, is
+refused before the server starts (`pinned_arg_changed`), and the refusal names
+the layer that set the other value or removed the flag, or says that no layer
+sets it. A pin compares the values as written: `128k` and `131072` are different
+values to it. A config with no pins writes no `pinned_args` key.
+
 The golden layer carries a base's golden acceptance length (speculative decoding
 draft and simulation settings) as its own record. An AgentX session runs a GSM8K
 accuracy round, on its own server and without the golden layer, at the baseline and
@@ -488,7 +498,7 @@ A round that did not complete names one `failed_step`:
 
 | Stage | `failed_step` |
 |---|---|
-| Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `port_in_use`, `gpus_unavailable` |
+| Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `pinned_arg_changed`, `port_in_use`, `gpus_unavailable` |
 | Server | `server_exited_before_ready`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |

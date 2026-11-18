@@ -245,6 +245,28 @@ def test_unknown_key_is_refused_at_every_level(path):
         SuiteConfig.from_document(document)
 
 
+def test_pinned_args_round_trip_normalized_and_an_unpinned_server_writes_no_key():
+    server = replace(_config().server, pinned_args=("--max-model-len=131072", "--enforce-eager"))
+    document = json.loads(json.dumps(_config(server=server).to_document()))
+
+    assert document["server"]["pinned_args"] == ["--max-model-len", "131072", "--enforce-eager"]
+    assert SuiteConfig.from_document(document).server == server
+    assert "pinned_args" not in _config().to_document()["server"]
+
+
+@pytest.mark.parametrize(
+    "pinned, match",
+    [
+        (("131072", "--max-model-len"), "must start with a flag"),
+        (("-tp", "8"), "must name a long flag"),
+        (("--max-model-len", "1", "--max_model_len=2"), "pin --max-model-len more than once"),
+    ],
+)
+def test_malformed_pinned_args_are_refused(pinned, match):
+    with pytest.raises(ConfigError, match=match):
+        replace(_config().server, pinned_args=pinned)
+
+
 @pytest.mark.parametrize("interval", [1.6, 3.0])
 def test_a_gpu_sampling_interval_too_long_to_keep_the_energy_window_valid_is_refused(interval):
     with pytest.raises(ConfigError, match="GPU power sampling interval"):

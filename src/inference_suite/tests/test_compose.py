@@ -205,6 +205,79 @@ def test_runner_owned_names_every_key_the_composer_refuses(framework):
         assert "enable-metrics" in owned.flags()
 
 
+@pytest.mark.parametrize(
+    "pinned",
+    [
+        ("--context-length", "65536", "--tp", "8"),
+        ("--context_length=65536",),
+        ("--json-model-override-args", '{"a": 1}'),
+    ],
+)
+def test_a_launch_that_serves_its_pins_as_given_composes(pinned):
+    launch = _launch(pinned_args=pinned)
+
+    assert "--context-length" in launch.argv
+
+
+@pytest.mark.parametrize(
+    "pinned, changes, source, detail",
+    [
+        (
+            ("--context-length", "131072"),
+            {},
+            LayerSource.USER,
+            "--context-length 131072 is pinned; the user layer sets --context-length 65536",
+        ),
+        (
+            ("--context-length", "65536"),
+            {"candidate": LaunchDelta(args_add=("--context-length", "4096"))},
+            LayerSource.CANDIDATE,
+            "--context-length 65536 is pinned; the candidate layer sets --context-length 4096",
+        ),
+        (
+            ("--disable-radix-cache",),
+            {},
+            LayerSource.CANDIDATE,
+            "--disable-radix-cache is pinned; the candidate layer removes --disable-radix-cache",
+        ),
+        (
+            ("--watchdog-timeout", "300"),
+            {"candidate": LaunchDelta(args_add=("--watchdog-timeout", "300"))},
+            LayerSource.RUNNER,
+            "--watchdog-timeout 300 is pinned; the runner layer sets --watchdog-timeout 600",
+        ),
+        (
+            ("--max-running-requests", "64"),
+            {},
+            LayerSource.BASE,
+            "--max-running-requests 64 is pinned; no layer sets --max-running-requests",
+        ),
+    ],
+    ids=["user-value", "candidate-value", "candidate-removal", "runner-floor", "never-set"],
+)
+def test_a_launch_that_breaks_a_pin_is_refused_naming_the_layer(pinned, changes, source, detail):
+    refusal = _refusal(pinned_args=pinned, **changes)
+
+    assert (refusal.step, refusal.source, refusal.detail) == (FailedStep.PINNED_ARG_CHANGED, source, detail)
+
+
+def test_the_last_copy_of_a_repeated_base_flag_is_the_one_a_pin_checks():
+    base = _base(args=("--tp", "4", "--tp", "8"))
+
+    assert isinstance(_compose(base, pinned_args=("--tp", "8")), Launch)
+    assert _refusal(base, pinned_args=("--tp", "4")).source is LayerSource.BASE
+
+
+def test_unsetting_an_environment_variable_is_not_removing_the_pinned_flag_it_spells():
+    refusal = _refusal(
+        base=_base(env={"MAX_RUNNING_REQUESTS": "1"}),
+        pinned_args=("--max-running-requests", "64"),
+        user=LaunchDelta(env_unset=("MAX_RUNNING_REQUESTS",)),
+    )
+
+    assert "no layer sets" in refusal.detail
+
+
 def test_a_base_naming_a_guard_flag_is_refused():
     refusal = _refusal(base=_base(args=("--model-path", "/m")))
 
