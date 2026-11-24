@@ -708,7 +708,7 @@ def _slot_fields(slots: BranchSlots) -> dict[str, Any]:
     hint = (
         f"{slots.free} free slot(s): prepare and submit your next candidate"
         if slots.start_now
-        else "prepare your next candidate, a test submitted now only queues"
+        else "no slot free: a test submitted now waits in the queue"
     )
     return {"branch_k": slots.k, "branch_free_slots": slots.free, "free_test_slots": slots.free_tests, "hint": hint}
 

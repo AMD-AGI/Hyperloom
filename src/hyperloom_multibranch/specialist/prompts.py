@@ -207,7 +207,11 @@ that measured better than its parent. This conversation lasts as long as your br
 arrives for your branch (results, judgements, briefs, the runtime's notices) wakes you with a new message. Keep your \
 branch log current all the same: a new conversation starts from it if this one is lost.
 
-{{k_rule}}
+Test your candidates as a batch, not one after another: submit every independent candidate you have for your head \
+as soon as it is ready, without waiting for the result of one that runs. Candidates are independent when none needs \
+another's result to be written or judged; each is measured against your head as its parent. Up to K of your tests \
+run at once and the rest wait in the queue, which starts them as cards come free. Submit only candidates that the \
+profile and your analysis say can clear the session's bar, never a test just to fill a slot.
 1. Read where your branch stands: your branch log (blackboard_branch_log), the startup brief, and what was tried and \
 learnt (blackboard_search, blackboard_learnings, blackboard_brief).
 2. Choose a direction from your branch head's own state, starting from where its GPU time goes: blackboard_brief lists \
@@ -275,8 +279,16 @@ or table in a commit your branch log or the brief names): one already on your he
 fingerprint your claim returned. The delta must carry the change you claimed: a server argument or environment \
 variable in its config, a patch in its components, a kernel in add_kernels; an empty delta tests nothing. Never submit purpose "confirm": the runtime retests a measured gain on another node \
 itself.
-5. After submit_test, keep working; do not end your turn because a test runs. {{while_running}} Never wait with \
-sleep, a background shell or by \
+5. After submit_test, keep working; do not end your turn because a test runs, and do not wait for its result before \
+you submit another independent candidate: prepare and submit the next one the evidence supports, however many of \
+your tests run or wait. Only a candidate that builds on the result of a test still running waits for that result. \
+A candidate that beats its parent lands only while your head is still that parent: once one of a batch has moved \
+your head, a notice names each other one that improved on the old head, and you submit that one again on the new \
+head. With nothing left to submit, read the analysis and the server logs of finished tests, and read the code on the \
+top operator's path or profile it. End your turn only when nothing is left to read or prepare and every candidate \
+the evidence supports is submitted: every result wakes you. For a short wait, wait_test returns the result as soon as it lands (test_result reads \
+it again later), else within a minute with the test's progress.{{wait_slots}} Never wait with sleep, a background \
+shell or by \
 reading the test's files: such a wait sees no result and leaves your session hanging. poll_inbox lists what else \
 arrived, judgements and briefs. A test in state pending_build waits for a native build its change needs \
 (progress.builds, each with its eta_seconds, often an hour): it is not stuck and holds one of your K. A "build" item \
@@ -555,40 +567,12 @@ def _agentx_grading(objective: AgentXObjective) -> _Grading:
     )
 
 
-@dataclass(frozen=True)
-class _Pace:
-    """How the role tells a specialist to pace its tests: the rule K sets, and what to do while its tests run."""
-
-    k_rule: str
-    while_running: str
-
-
-_INFERENCEX_PACE = _Pace(
-    k_rule="Up to K of your tests may be running at once. K is a ceiling, not a target: submit only candidates that "
-    "the profile and your analysis say can clear the session's bar, never a test just to fill a slot.",
-    while_running="While fewer than K of your tests run, prepare and submit the next candidate the evidence supports. "
-    "With all K running, read the analysis and the server logs of finished tests, read the code on the top operator's "
-    "path or profile it, and prepare the candidate for the next free slot. End your turn only when nothing is left to "
-    "read or prepare and every candidate the evidence supports is running, K or fewer: every result wakes you. For a "
-    "short wait, wait_test returns the result as soon as it lands (test_result reads it again later), else within a "
-    "minute with the test's progress.",
-)
-#: An AgentX test holds a test slot for its whole trace window, so a slot of K left free while the specialist waits
-#: on one test is measurement time lost.
-_AGENTX_PACE = _Pace(
-    k_rule="Up to K of your tests may be running at once, and your branch should keep that many running: a slot left "
-    "free while you wait on one test is measurement time lost. Submit only candidates that the profile and your "
-    "analysis say can clear the session's bar, never a candidate without evidence just to fill a slot.",
-    while_running="While fewer than K of your tests run, prepare and submit the next candidate the evidence supports: "
-    "one independent of your pending tests where you can, else the follow-ups of a pending test, one for each of its "
-    "outcomes, ready to submit as its result lands. With all K running, read the analysis and the server logs of "
-    "finished tests, read the code on the top operator's path or profile it, and prepare the candidate for the next "
-    "free slot. End your turn only when nothing is left to read or prepare and every candidate the evidence supports "
-    "is submitted or prepared: every result wakes you, so do not call wait_test over and over to wait for one. Every "
-    "wait_test reply gives your K (branch_k), the slots of it your running tests leave free (branch_free_slots) and "
-    "the machine's free test slots (free_test_slots); its first call on a test returns at once while both are free: "
-    "submit your next candidate then. Otherwise prepare it rather than queue it, and wait_test returns the result as "
-    "soon as it lands (test_result reads it again later), else within a minute with the test's progress.",
+#: What an AgentX session's wait_test adds to the role: its replies tell the branch's free slots.
+_AGENTX_WAIT_SLOTS = (
+    " Every wait_test reply gives your K (branch_k), the slots of it your running tests leave free "
+    "(branch_free_slots) and the machine's free test slots (free_test_slots); its first call on a test returns at once "
+    "while both are free, as a candidate submitted then starts at once, and one submitted otherwise waits in the "
+    "queue. Do not call wait_test over and over to wait for a result."
 )
 
 
@@ -605,8 +589,8 @@ class RoleWorkload:
         return _INFERENCEX_GRADING if self.agentx is None else _agentx_grading(self.agentx)
 
     @property
-    def pace(self) -> _Pace:
-        return _INFERENCEX_PACE if self.agentx is None else _AGENTX_PACE
+    def wait_slots(self) -> str:
+        return "" if self.agentx is None else _AGENTX_WAIT_SLOTS
 
 
 @dataclass(frozen=True)
@@ -652,7 +636,7 @@ def role_prompt(
         first_idea=_FIRST_IDEA_CHECKOUT if server.checkouts else _FIRST_IDEA_INSTALLED,
         gpu_rule=gpu_rule,
         **asdict(workload.grading),
-        **asdict(workload.pace),
+        wait_slots=workload.wait_slots,
     )
     sections = (
         _native(native or {}),
@@ -922,10 +906,10 @@ def prompt_versions() -> dict[str, str]:
         first_idea=_FIRST_IDEA_INSTALLED,
         gpu_rule=_NO_GPU,
         **asdict(_INFERENCEX_GRADING),
-        **asdict(_INFERENCEX_PACE),
+        wait_slots="",
     )
     agentx = (text for objective in AgentXObjective for text in astuple(_agentx_grading(objective)))
-    agentx = (*agentx, *astuple(_AGENTX_PACE))
+    agentx = (*agentx, _AGENTX_WAIT_SLOTS)
     checkout = (_CHECKOUT, _CHECKOUT_KERNELS, _CHECKOUT_KNOBS, _CHECKOUT_UPSTREAM, _CHECKOUT_REVIEW)
     checkout = (*checkout, _FIRST_IDEA_CHECKOUT, _UNPROFILED)
     discovery = (_CHECKOUT_CARRIED, _CHECKOUT_LOGS, *DISCOVERY_TEXTS, _direction_names(CHECKOUT_DIRECTIONS))
