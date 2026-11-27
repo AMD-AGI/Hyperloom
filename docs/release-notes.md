@@ -632,6 +632,20 @@ it.
   writes `expected_target` and `expected_gfx`. Compute partitions are sized by
   what `amd-smi` reports for the partitioned GPU, never by a board table; where
   it reports no compute units a declared `--compute-partition-mode` is refused.
+- **A kernel phase on a gfx1100 card checks at launch that GEAK names the card
+  `w7900`.** GEAK reads the card with its own `scripts/gpu_identity.py` before
+  its kernel phase and takes a gfx1100 card only as `w7900`, so it refused any
+  other one at the handoff, hours into the run, and a GEAK from before
+  AMD-AGI/GEAK#629 ran a W7900 without the W7900's policy. Once the session has
+  read its card, a start or resume with the kernel phase on now runs that
+  helper from the GEAK checkout the kernel phase will use, and exits `2` unless
+  it names the card `w7900` on `gfx1100`, before a new session's directory is
+  created; that session's install event records the step as
+  `check_geak_target`. `--no-kernel`, a
+  Forge kernel backend and multi-node sessions skip it. The GEAK handoff also
+  carries the perf level the session declared (`--gpu-perf-level`) as
+  `gpu_perf_level`, from which GEAK picks the W7900's hardware-counter set. See
+  [Upgrade](reference/upgrade.md).
 - **Roofline peaks and bandwidth come from the card and TraceLens.** Bandwidth
   is the driver's `vram.max_bandwidth` (6144 GB/s on an MI325X, was 6000). The
   compute peak is the measured `max_achievable_tflops` in TraceLens'
