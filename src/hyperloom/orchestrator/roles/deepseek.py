@@ -227,11 +227,10 @@ class DeepSeekBackend:
         *,
         system_prompt: str | None = None,
         tools: list[str] | None = None,
-        max_turns: int = 1,
     ) -> BackendTurnResult:
         """Run one DeepSeek Harness turn and parse the intent envelope it replied with."""
-        # The harness owns its tool set and its own turn loop.
-        del tools, max_turns
+        # The harness owns its tool set.
+        del tools
         turn_prompt = f"{prompt}\n\n{_ENVELOPE_REMINDER} {self._legal_intent_types()}"
         # Each round's prompt carries the whole run state. The harness resends the full conversation on every
         # model step and compacts only near the model's window, so a conversation kept across rounds only grows
