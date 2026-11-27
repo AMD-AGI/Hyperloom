@@ -310,6 +310,17 @@ def test_a_branch_backlog_beyond_its_k_takes_only_the_slots_its_k_leaves() -> No
     assert queue.state().free_test_slots == 2, "one of the three queued may start beside the running one"
 
 
+@pytest.mark.parametrize(("parallel_limit", "idle"), [(None, 1), (5, 1), (2, 0), (1, 0)])
+def test_the_idle_test_slots_are_what_the_queue_would_start_beside_the_running_tests_whatever_waits(
+    parallel_limit: int | None, idle: int
+) -> None:
+    queue = _queue(per_branch_k=2, global_concurrency=3)
+    for name in "abcd":
+        queue.push(_item(name))
+    assert _starts(queue, 2) == ["b1", "b1"]
+    assert queue.state(parallel_limit).idle_test_slots == idle, "the two queued wait behind K; a lower limit idles none"
+
+
 def test_a_new_policy_reprioritises_only_queued_tests_without_an_explicit_priority() -> None:
     queue = _queue()
     queue.push(_item("default"))
