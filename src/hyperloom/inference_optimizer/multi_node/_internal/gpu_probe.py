@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from math import ceil
 from pathlib import Path
 from typing import Any
 
@@ -43,21 +44,28 @@ def remote_cards(*, timeout_s: int = 60) -> list[GpuCard]:
     probes = {"rayjob": _probe_via_ray_head, **dict.fromkeys(SSH_BACKENDS, _probe_via_infera_ssh)}
     if backend not in probes:
         raise AmdSmiError(f"the multi-node backend {backend!r} has no remote card probe")
-    try:
-        output = probes[backend](state, timeout_s=timeout_s)
-    except (httpx.HTTPError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
-        raise AmdSmiError(f"the remote card probe via {backend} failed: {exc}") from exc
-    return gpu_card.probed_cards(output)
+    deadline = time.monotonic() + max(1, timeout_s)
+
+    def run(command: str) -> str:
+        remaining = ceil(deadline - time.monotonic())
+        if remaining <= 0:
+            raise AmdSmiError(f"the remote card probe via {backend} timed out")
+        try:
+            return probes[backend](state, command, timeout_s=remaining)
+        except (httpx.HTTPError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            raise AmdSmiError(f"the remote card probe via {backend} failed: {exc}") from exc
+
+    return gpu_card.probed_cards(run(_PROBE_CMD), torch_output=lambda: run(gpu_card.PROBES[-1]))
 
 
-def _probe_via_ray_head(state: dict[str, Any], *, timeout_s: int) -> str:
+def _probe_via_ray_head(state: dict[str, Any], command: str, *, timeout_s: int) -> str:
     """Submit the probe on the Ray head and return its logs."""
     head = str(state.get("head_pod_ip") or "").strip()
     if not head:
         raise AmdSmiError("the Ray hand-off names no head pod IP")
     token = str(state.get("ray_dashboard_token") or "").strip() or None
     with ray_dashboard.RayDashboardClient(head, token=token) as ray:
-        sub_id = ray.submit_job(_PROBE_CMD)
+        sub_id = ray.submit_job(command)
         deadline = time.monotonic() + max(1, timeout_s)
         status = ""
         while time.monotonic() < deadline:
@@ -79,7 +87,7 @@ def _first_gpu_pod(state: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _probe_via_infera_ssh(state: dict[str, Any], *, timeout_s: int) -> str:
+def _probe_via_infera_ssh(state: dict[str, Any], command: str, *, timeout_s: int) -> str:
     """Run the probe over SSH on the first Infera GPU pod and return what it printed."""
     pod = _first_gpu_pod(state) or {}
     key_path = str(state.get("ssh_key_path") or "").strip()
@@ -100,7 +108,7 @@ def _probe_via_infera_ssh(state: dict[str, Any], *, timeout_s: int) -> str:
     try:
         cp = ssh_client.ssh_run(
             ssh_client.SshTarget(host=host, key_path=key_path, known_hosts=known_hosts, port=port),
-            _PROBE_CMD,
+            command,
             timeout=max(1, timeout_s),
         )
     finally:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -99,6 +100,20 @@ def test_the_ray_head_is_asked_with_each_probe_in_turn_and_reports_its_cards(mon
     assert client.entrypoints == [" || ".join(gpu_card.PROBES)]
 
 
+def test_an_unnamed_mi300a_on_the_ray_head_keeps_its_smi_facts(monkeypatch):
+    smi = """[{"gpu":0,"asic":{"market_name":"0x74A0","target_graphics_version":"gfx942",
+               "num_compute_units":228,"device_id":"0x74A0"},"vram":{"size":131072}}]"""
+    torch = """{"torch":[{"name":"AMD Instinct MI300A","gcnArchName":"gfx942:sramecc+:xnack-",
+               "total_memory":137438953472}]}"""
+    client = _ray(monkeypatch, smi)
+    responses = iter((smi, torch))
+    monkeypatch.setattr(client, "get_job_logs", lambda _sub_id: next(responses))
+
+    (original,) = gpu_card.probed_cards(smi)
+    assert gpu_probe.remote_cards() == [replace(original, name="AMD Instinct MI300A")]
+    assert client.entrypoints == [" || ".join(gpu_card.PROBES), gpu_card.PROBES[-1]]
+
+
 def test_an_infera_pod_reports_its_cards_over_ssh(monkeypatch, tmp_path):
     _track_scratch_dirs(monkeypatch, tmp_path)
 
@@ -109,6 +124,27 @@ def test_an_infera_pod_reports_its_cards_over_ssh(monkeypatch, tmp_path):
     monkeypatch.setattr(gpu_probe.ssh_client, "ssh_run", _fake_ssh_run)
 
     assert gpu_probe.remote_cards(timeout_s=1) == [MI325X_CARD] * 4
+
+
+@pytest.mark.parametrize("torch_output", [None, '{"torch":[null]}'], ids=["transport-error", "malformed-output"])
+def test_an_optional_torch_failure_preserves_the_ssh_pods_smi_cards(monkeypatch, tmp_path, torch_output):
+    _track_scratch_dirs(monkeypatch, tmp_path)
+    smi = """{"card0":{"Card Series":"N/A","GFX Version":"gfx942",
+               "Node ID":"1","VRAM Total Memory (B)":"137438953472"}}"""
+    calls = []
+
+    def ssh_run(target, command, **_kwargs):
+        calls.append((target.host, command))
+        output = smi
+        if command == gpu_card.PROBES[-1]:
+            if torch_output is None:
+                raise OSError("lost connection during optional name lookup")
+            output = torch_output
+        return subprocess.CompletedProcess(args=[command], returncode=0, stdout=output, stderr="")
+
+    monkeypatch.setattr(gpu_probe.ssh_client, "ssh_run", ssh_run)
+    assert gpu_probe.remote_cards() == gpu_card.probed_cards(smi)
+    assert calls == [("10.0.0.2", " || ".join(gpu_card.PROBES)), ("10.0.0.2", gpu_card.PROBES[-1])]
 
 
 @pytest.mark.parametrize("ssh_explodes", [False, True])
@@ -231,7 +267,7 @@ def test_a_failing_state_build_propagates(monkeypatch):
 @pytest.mark.parametrize("backend", SSH_BACKENDS)
 def test_every_ssh_backend_is_probed_and_routed_over_ssh(monkeypatch, backend):
     monkeypatch.setattr(gpu_probe, "build_external_state_from_env", lambda: {"backend": backend})
-    monkeypatch.setattr(gpu_probe, "_probe_via_infera_ssh", lambda state, timeout_s: _MI325X_STATIC)
+    monkeypatch.setattr(gpu_probe, "_probe_via_infera_ssh", lambda state, command, timeout_s: _MI325X_STATIC)
     assert gpu_probe.remote_cards() == [MI325X_CARD] * 4
     state = {"backend": backend, "worker_pod_ips": ["w0"], "ssh_key_path": "/keys/id"}
     monkeypatch.setattr(_multi_node_env, "_read_state", lambda: state)
