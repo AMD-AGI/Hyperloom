@@ -11,24 +11,20 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 
-import yaml
-
+from hyperloom.common.agentx_workload import is_mlperf_backend
 from hyperloom.common.gain_math import incremental_gain_pct
 from hyperloom.common.perf_metric import is_agentx_mode
 from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
-    ROUND_ACCURACY,
     ROUND_MEASURE,
     ROUND_WARMUP,
     BaselineRound,
 )
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
 from hyperloom.inference_optimizer.framework_registry import session_framework
-from ....measurement.integrate_performance import assess_integrate_performance
-from ...stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
-from ..serving import _server_lifecycle as _lifecycle
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
+from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from .records import (
-    _ACCURACY_ROUND_DIR,
     _BENCHMARK_MODE_ATTR,
     _MEASURE_ROUND_DIR,
     _WARMUP_ROUND_DIR,
@@ -41,12 +37,7 @@ from .records import (
     carry_eval_score,
     record_eval_score,
 )
-from .warm_patches import (
-    _apply_warm_patches,
-    _rollback_warm_kernel_apply_results,
-    _stamp_warm_patch_outcome,
-    _warm_patches_applied,
-)
+from .warm_patches import RECIPE_WINDOW_KEY, _apply_warm_patches, _stamp_warm_patch_outcome
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +49,23 @@ _COLD_START_DELTA_WARN_PCT = 25.0
 _BASELINE_DOWNWARD_DRIFT_LIMIT_PCT = 25.0
 
 
+def _budget_refused_round(
+    attempt: BenchmarkAttempt, round_label: str, output_dir: Path, shortfall: dict[str, Any]
+) -> dict[str, Any]:
+    """The result of an attempt whose ``round_label`` the session's budget refused before it launched."""
+    stopped_result = _unlaunched_round_result(
+        STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS],
+        round_label=round_label,
+        output_dir=output_dir,
+        capture_meta={
+            "materialized_config": str(attempt.materialized_config_path),
+            "run_eval_disabled": bool(attempt.run_eval_disabled),
+        },
+    )
+    stopped_result["budget_shortfall"] = shortfall
+    return stopped_result
+
+
 def _cold_anchor_after_reaped_measure(warmup_result: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """Keep the warmup as the baseline when the run's clock stopped the measured round mid-flight."""
     log.warning(
@@ -67,19 +75,6 @@ def _cold_anchor_after_reaped_measure(warmup_result: dict[str, Any], result: dic
     )
     dropped = {"reason": "measure_round_reaped_by_the_run", "measure_round_error": result.get("error")}
     return _cold_anchor_from_warmup(warmup_result, dropped=dropped)
-
-
-def _record_accuracy_round(result: dict[str, Any], accuracy_result: dict[str, Any]) -> None:
-    """Fold the deferred accuracy round's outcome into the measured round's result."""
-    result["accuracy_stage"] = {
-        "status": accuracy_result.get("status"),
-        "error_class": accuracy_result.get("error_class"),
-        "workspace": accuracy_result.get("workspace"),
-    }
-    if accuracy_result.get("status") != "succeeded":
-        result.setdefault("nonfatal_warnings", []).append("post_measure_accuracy_failed")
-        return
-    carry_eval_score(result, accuracy_result)
 
 
 class _BenchmarkRoundsMixin:
@@ -121,6 +116,8 @@ class _BenchmarkRoundsMixin:
         anchor = dict(warmup_result)
         anchor["nonfatal_warnings"] = [*warmup_result.get("nonfatal_warnings", []), "baseline_downward_drift_anchor"]
         anchor["warmup_round_tput"] = warm
+        # The rejected round ran to its end, so its wall-clock still prices the session's next measured round.
+        anchor["measure_round_runtime_sec"] = measured_result.get("subprocess_runtime_sec")
         anchor["measure_round_rejected"] = {
             "reason": "downward_drift",
             "output_throughput": measured,
@@ -165,104 +162,61 @@ class _BenchmarkRoundsMixin:
             return False
         return True
 
-    def _prepare_round_patches(
+    async def _prepare_round_patches(
         self,
         params: dict[str, Any],
         output_dir: Path,
         shared_state: Any,
-    ) -> list[dict[str, str]] | dict[str, Any]:
+    ) -> dict[str, Any]:
+        """Replay the task's recipe overlays onto their trees before the round boots a server.
 
-        def _persist_recipe_snapshot(tree_records: list[dict[str, Any]]) -> bool:
-            if shared_state is None:
-                return True
-            primary = tree_records[0] if tree_records else {}
+        Returns:
+            The replay's report, or ``{}`` for a task that replays none.
+        """
+        if not (params.get("patches") and params.get("required_patch_timeline")):
+            return {}
+        state = self._resolve_shared_state(shared_state)
+
+        def _save_window(window_id: str) -> bool:
             return self._save_warm_replay_pending(
-                shared_state,
-                status="preparing_required_recipe",
-                # The trees are the authority; the singular fields repeat the primary one, which
-                # ``warm_patch_trees`` falls back to when the list is empty.
-                recipe_patch_trees=tree_records,
-                recipe_patch_target=str(primary.get("root") or ""),
-                recipe_patch_pre_sha=str(primary.get("pre_sha") or ""),
-                recipe_patch_snapshot_manifest=primary.get("snapshot_manifest"),
+                state, status="preparing_required_recipe", **{RECIPE_WINDOW_KEY: window_id}
             )
 
-        # An overlay recording its own root needs no resolved target, so this only refuses when nothing names a tree
-        # at all.
-        if params.get("patches") and not any(
-            str((entry or {}).get("framework_root") or "").strip()
-            for entry in params["patches"]
-            if isinstance(entry, dict)
-        ):
-            return {"status": "failed", "failure": "missing_target_repo", "patches": [], "applied": []}
-        application = _apply_warm_patches(params, output_dir, before_mutation=_persist_recipe_snapshot)
-        if isinstance(application, Mapping):
-            if application.get("status") == "failed":
-                return application
-            if shared_state is not None:
-                self._save_warm_replay_pending(
-                    shared_state,
-                    status="benchmarking",
-                    recipe_patch_trees=list(application.get("trees") or []),
-                    recipe_patch_target=str(application.get("target_repo") or ""),
-                    recipe_patch_pre_sha=str(application.get("pre_sha") or ""),
-                    recipe_patch_snapshot_manifest=application.get("snapshot_manifest"),
-                    recipe_patch_statuses=list(application.get("patches") or []),
-                )
-        if applied := _warm_patches_applied(application):
-            log.info(
-                "baseline_executor: prepared %d warm-replay code patches: %s",
-                len(applied),
-                [patch["patch_file"] for patch in applied],
-            )
+        application = await _apply_warm_patches(params, output_dir, self.session_dir, _save_window)
+        if application["status"] == "failed":
+            return application
+        self._save_warm_replay_pending(state, status="benchmarking", recipe_patch_statuses=list(application["patches"]))
+        log.info(
+            "baseline_executor: prepared %d warm-replay code patches: %s",
+            len(application["applied"]),
+            [patch["patch_file"] for patch in application["applied"]],
+        )
         return application
 
     def _roll_back_failed_patches(
         self,
         patch_application: Mapping[str, Any],
-        params: Mapping[str, Any],
         output_dir: Path,
         live_shared_state: Any,
     ) -> dict[str, Any]:
-        kernel_rollback = _rollback_warm_kernel_apply_results(
-            params.get("warm_kernel_apply_results"),
-            params.get("warm_kernel_snapshots"),
-        )
-        recipe_rollback = patch_application.get("rollback") or {
-            "ok": not patch_application.get("snapshot_manifest"),
-            "errors": [],
-        }
-        rollback_errors = [
-            *list(recipe_rollback.get("errors") or []),
-            *list(kernel_rollback.get("errors") or []),
-        ]
-        rolled_back = bool(recipe_rollback.get("ok") and kernel_rollback.get("ok"))
-        rollback_result = {
-            "ok": rolled_back,
-            "recipe": recipe_rollback,
-            "kernel": kernel_rollback,
-            "errors": rollback_errors,
-        }
-        if live_shared_state is not None:
-            if rolled_back:
-                # A successful rollback leaves nothing pending, so this replaces the record rather than merging.
-                live_shared_state.warm_replay_pending = {}
-                self._save_warm_replay_pending(live_shared_state)
-            else:
-                live_shared_state.set_stop_reason("warm_replay_rollback_failed")
-                self._save_warm_replay_pending(
-                    live_shared_state,
-                    status="rollback_failed",
-                    rollback_errors=rollback_errors,
-                )
+        """Report a required overlay that failed, by whether its own trees came back.
+
+        The replay undid its change window itself. The pending replay keeps naming that window and the kernel half
+        the prelude applied: the prelude's settle reverts the kernel half and clears the record.
+        """
+        rollback = patch_application["rollback"]
+        rolled_back = bool(rollback["ok"])
+        if not rolled_back:
+            state = self._resolve_shared_state(live_shared_state)
+            state.set_stop_reason("warm_replay_rollback_failed")
+            self._save_warm_replay_pending(state, status="rollback_failed", rollback_errors=list(rollback["errors"]))
         return {
             "status": "required_patch_failed" if rolled_back else "required_patch_rollback_failed",
             "error_class": "required_patch_failed" if rolled_back else "warm_replay_rollback_failed",
             "error": str(patch_application.get("failure") or "required recipe timeline patch failed"),
             "required_patch_failure": patch_application,
             "failed_patch_ref": patch_application.get("failed_ref"),
-            "warm_kernel_rolled_back": bool(kernel_rollback.get("ok")),
-            "warm_replay_rollback": rollback_result,
+            "warm_replay_rollback": rollback,
             "workspace": str(output_dir),
         }
 
@@ -277,16 +231,7 @@ class _BenchmarkRoundsMixin:
         ignitable, evidence = self._round_affordable_before_ignition(double_run=double_run, ctx_extra=ctx_extra)
         if ignitable:
             return None
-        stopped_result = _unlaunched_round_result(
-            STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS],
-            round_label="baseline round",
-            output_dir=output_dir,
-            capture_meta={
-                "materialized_config": str(attempt.materialized_config_path),
-                "run_eval_disabled": bool(attempt.run_eval_disabled),
-            },
-        )
-        stopped_result["budget_shortfall"] = evidence
+        stopped_result = _budget_refused_round(attempt, "baseline round", output_dir, evidence)
         if evidence.get("baseline_failures_this_leg"):
             log.warning(
                 "baseline_executor: the baseline has failed %d time(s) this leg and PRELUDE has spent "
@@ -321,119 +266,98 @@ class _BenchmarkRoundsMixin:
         return stopped_result
 
     async def _run_guarded_round(
-        self,
-        attempt: BenchmarkAttempt,
-        label: str,
-        round_dir: Path,
-        *,
-        port: Any,
-        **config: Any,
+        self, attempt: BenchmarkAttempt, label: str, round_dir: Path, held: HeldPass
     ) -> dict[str, Any]:
-        run_eval = config.pop("run_eval")
-        round_cfg = self._write_lifecycle_config(
-            attempt.materialized_config_path,
-            round_dir,
-            cleanup=config.pop("cleanup"),
-            port=port,
-            run_eval=run_eval,
-        )
+        evaluates = held.evaluates
         return await self._run_reported_round(
-            # A round told to evaluate is read as one that did, whatever the attempt's own config says.
-            replace(attempt, run_eval_disabled=False) if run_eval else attempt,
+            # A round told whether to evaluate is read as told, whatever the attempt's own config says.
+            attempt if evaluates is None else replace(attempt, run_eval_disabled=not evaluates),
             label=label,
-            config_path=round_cfg,
             output_dir=round_dir,
-            **config,
+            held=held,
         )
 
     async def _run_cold_start_guarded_rounds(
         self,
         attempt: BenchmarkAttempt,
         output_dir: Path,
-        lifecycle: Mapping[str, Any],
-        application: list[dict[str, str]] | dict[str, Any],
-        *,
-        defer_accuracy: bool,
+        application: Mapping[str, Any],
     ) -> dict[str, Any]:
+        """Run the discarded warm-up, then the measured round on its server, which the accuracy eval follows.
+
+        The warm-up never evaluates, so the measured bench starts on a server no eval has loaded. A result that
+        stands on the warm-up's figure because the measured round did not run to its end carries no score.
+        """
         params = attempt.params
-        warmup_dir = output_dir / _WARMUP_ROUND_DIR
-        log.info(
-            "baseline_executor: cold-start guard — warmup round (discarded, boots persistent server) in %s",
-            warmup_dir,
-        )
         # A replayed KB config is promoted onto ``current_best`` and becomes the reference every later measurement
-        # in the session is taken against, so it may not be adopted on throughput alone.
+        # in the session is taken against, so it may not be adopted on throughput alone: its test must evaluate,
+        # and a replay the run's clock kept from its measured round ends as that stop, not on its warm-up.
         replayed = str(getattr(attempt.ctx.task, "kind", "") or "") == "replay_warm_recipe"
-        # A round that re-attaches to the server the warmup left up rather than booting one of its own.
-        hot_round = {"port": lifecycle["port"], "server_already_ready": True}
-        warmup_eval = True if replayed and not defer_accuracy else None
-        # Each warmup starts a fresh benchmark cap; the session deadline never resets.
-        warmup_result = await self._run_guarded_round(
-            attempt,
-            ROUND_WARMUP,
-            warmup_dir,
-            port=lifecycle["port"],
-            cleanup=False,
-            run_eval=warmup_eval,
-            warmup_round=True,
-        )
-        # The round of this attempt that runs the eval: every result the pair returns takes its score. A deferred
-        # eval is handed over by its own accuracy round.
-        evaluated: Mapping[str, Any] = {} if defer_accuracy else warmup_result
-        if warmup_result.get("status") != "succeeded":
-            # Warmup failure almost certainly recurs, so skip the measured round.
-            warmup_result.setdefault("nonfatal_warnings", []).append("baseline_warmup_round_failed")
-            log.warning(
-                "baseline_executor: warmup round failed (error_class=%s); skipping measured round",
-                warmup_result.get("error_class"),
+        with HeldTest(output_dir, must_evaluate=replayed) as test:
+            warmup_dir = output_dir / _WARMUP_ROUND_DIR
+            log.info(
+                "baseline_executor: cold-start guard — warmup round (discarded, boots persistent server) in %s",
+                warmup_dir,
             )
-            _stamp_warm_patch_outcome(warmup_result, application, params)
-            return warmup_result
-        warmup_tput = warmup_result.get("output_throughput")
-        await report_progress(
-            unit="baseline_round",
-            label="warmup",
-            index=1,
-            total=2,
-            status="succeeded",
-            output_throughput=warmup_tput,
-            runtime_sec=warmup_result.get("subprocess_runtime_sec"),
-        )
-        if not defer_accuracy and (cold := self._cold_anchor_when_hot_pass_unaffordable(warmup_result, attempt)):
-            return carry_eval_score(cold, evaluated)
-        measure_dir = output_dir / _MEASURE_ROUND_DIR
-        log.info(
-            "baseline_executor: cold-start guard — measured baseline round in %s "
-            "(warmup tput=%.1f tok/s discarded, reusing hot server)",
-            measure_dir,
-            warmup_tput or 0.0,
-        )
-        # Round 2 (measured): re-attach to the hot server (client only).
-        result = await self._run_guarded_round(
-            attempt, ROUND_MEASURE, measure_dir, cleanup=not defer_accuracy, run_eval=False, **hot_round
-        )
+            # Each warmup starts a fresh benchmark cap; the session deadline never resets.
+            warmup_result = await self._run_guarded_round(
+                attempt, ROUND_WARMUP, warmup_dir, HeldPass(test, RoundPurpose.WARMUP)
+            )
+            if warmup_result.get("status") != "succeeded":
+                # Warmup failure almost certainly recurs, so skip the measured round.
+                warmup_result.setdefault("nonfatal_warnings", []).append("baseline_warmup_round_failed")
+                log.warning(
+                    "baseline_executor: warmup round failed (error_class=%s); skipping measured round",
+                    warmup_result.get("error_class"),
+                )
+                _stamp_warm_patch_outcome(warmup_result, application, params)
+                return warmup_result
+            warmup_tput = warmup_result.get("output_throughput")
+            await report_progress(
+                unit="baseline_round",
+                label="warmup",
+                index=1,
+                total=2,
+                status="succeeded",
+                output_throughput=warmup_tput,
+                runtime_sec=warmup_result.get("subprocess_runtime_sec"),
+            )
+            measure_dir = output_dir / _MEASURE_ROUND_DIR
+            if (shortfall := self._hot_pass_shortfall(attempt, warmup_result)) is not None:
+                if not test.must_evaluate:
+                    return self._cold_anchor_without_hot_pass(warmup_result, shortfall)
+                unmeasured = _budget_refused_round(attempt, "measured round", measure_dir, shortfall)
+                _stamp_warm_patch_outcome(unmeasured, application, params)
+                return unmeasured
+            log.info(
+                "baseline_executor: cold-start guard — measured baseline round in %s "
+                "(warmup tput=%.1f tok/s discarded, reusing hot server)",
+                measure_dir,
+                warmup_tput or 0.0,
+            )
+            result = await self._run_guarded_round(
+                attempt, ROUND_MEASURE, measure_dir, HeldPass(test, RoundPurpose.MEASURE)
+            )
         _stamp_warm_patch_outcome(result, application, params)
         if result.get("status") != "succeeded":
-            if result.get("error_class") != SESSION_TIME_EXHAUSTED_CLASS:
+            if test.must_evaluate or result.get("error_class") != SESSION_TIME_EXHAUSTED_CLASS:
                 return result
             # The gate before this pass admitted it and the run's clock took it anyway -- the pass overran what it
             # was priced at.
-            return carry_eval_score(_cold_anchor_after_reaped_measure(warmup_result, result), evaluated)
-        result = carry_eval_score(self._finalize_stock_anchor(attempt, warmup_result, result), evaluated)
-        if defer_accuracy:
-            await self._settle_deferred_accuracy(attempt, output_dir, hot_round, result)
-        return result
+            return _cold_anchor_after_reaped_measure(warmup_result, result)
+        # The measured round is the round of this attempt that runs the eval: the result the pair returns takes
+        # its score.
+        return carry_eval_score(self._finalize_stock_anchor(attempt, warmup_result, result), result)
 
-    def _cold_anchor_when_hot_pass_unaffordable(
-        self,
-        warmup_result: dict[str, Any],
-        attempt: BenchmarkAttempt,
-    ) -> dict[str, Any] | None:
+    def _hot_pass_shortfall(self, attempt: BenchmarkAttempt, warmup_result: dict[str, Any]) -> dict[str, Any] | None:
+        """The budget evidence that the measured round after ``warmup_result`` does not fit; ``None`` when it does."""
         affordable, evidence = self._measure_round_affordable(
             warmup_result, ctx_extra=getattr(attempt.ctx, "extra", None) or {}
         )
-        if affordable:
-            return None
+        return None if affordable else evidence
+
+    @staticmethod
+    def _cold_anchor_without_hot_pass(warmup_result: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
         if evidence.get("one_more_measurement_sec"):
             why = "a hot pass (%.0fs) and one variant to read against it (%.0fs) need %.0fs" % (
                 evidence.get("measure_round_sec", 0.0),
@@ -484,7 +408,6 @@ class _BenchmarkRoundsMixin:
             # The split belongs to round 1 for the same reason its wall-clock does: round 2 re-attached, so it
             # has no boot to separate and its own reading says nothing about what booting this workload costs.
             result["post_ready_runtime_sec"] = warmup_result.get("post_ready_runtime_sec")
-            result["eval_runtime_sec"] = warmup_result.get("eval_runtime_sec")
         hot = result.get("output_throughput") or 0.0
         cold = warmup_tput or 0.0
         log.info(
@@ -496,101 +419,13 @@ class _BenchmarkRoundsMixin:
             ((hot / cold - 1.0) * 100.0) if cold > 0 else 0.0,
         )
 
-    async def _settle_deferred_accuracy(
-        self,
-        attempt: BenchmarkAttempt,
-        output_dir: Path,
-        hot_round: Mapping[str, Any],
-        result: dict[str, Any],
-    ) -> None:
-        params = attempt.params
-        hot = float(result.get("output_throughput") or 0.0)
-        keep_policy = params.get("post_measure_accuracy_keep_policy")
-        if keep_policy is None:
-            try:
-                min_tput = float(params.get("post_measure_accuracy_min_tput", 0.0) or 0.0)
-            except (TypeError, ValueError):
-                min_tput = 0.0
-            run_accuracy = hot >= min_tput
-            skipped = {
-                "status": "skipped",
-                "reason": "throughput_below_threshold",
-                "minimum_tput": min_tput,
-                "observed_tput": hot,
-            }
-        else:
-            ctx_extra = getattr(attempt.ctx, "extra", None) or {}
-            performance = assess_integrate_performance(
-                ctx_extra.get("shared_state") or self.shared_state,
-                result,
-                **keep_policy,
-            )
-            graded = performance.graded
-            run_accuracy = performance.decision == "KEEP"
-            skipped = {
-                "status": "skipped",
-                "reason": (
-                    "intvty_regression"
-                    if graded.graded_on_intvty and graded.verdict == "REVERT"
-                    else "performance_keep_not_eligible"
-                ),
-                "graded_objective": graded.objective,
-                "candidate": graded.candidate,
-                "reference": graded.reference,
-                "base_tput": keep_policy["base_tput"],
-                "gain_pct": performance.gain_pct,
-                "stack_incremental_gain_pct": performance.stack_incremental_gain_pct,
-                "degrade_reason": graded.degrade_reason,
-            }
-        if not run_accuracy:
-            result["accuracy_stage"] = skipped
-            return
-        accuracy_result = await self._run_guarded_round(
-            attempt,
-            ROUND_ACCURACY,
-            output_dir / _ACCURACY_ROUND_DIR,
-            cleanup=True,
-            run_eval=True,
-            **hot_round,
-        )
-        _record_accuracy_round(result, accuracy_result)
-
-    def _write_lifecycle_config(
-        self,
-        base_config_path: Path,
-        dest_dir: Path,
-        *,
-        cleanup: bool,
-        port: int,
-        run_eval: bool | None = None,
-    ) -> Path:
-        """Render a per-round YAML injecting ``benchmark.server_lifecycle``."""
-        with Path(base_config_path).open(encoding="utf-8") as f:
-            cfg = yaml.safe_load(f) or {}
-        bench = cfg.setdefault("benchmark", {})
-        # The rounds of one attempt share the server's pid files in the slot above their own dirs.
-        _lifecycle.inject_lifecycle(
-            bench,
-            cleanup=cleanup,
-            pid_dir=dest_dir.parent,
-            port=port,
-        )
-        if run_eval is not None:
-            bench.setdefault("envs", {})["RUN_EVAL"] = "true" if run_eval else "false"
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        out = Path(dest_dir) / "baseline_lifecycle.yaml"
-        with out.open("w", encoding="utf-8") as f:
-            yaml.safe_dump(cfg, f, sort_keys=False)
-        return out
-
     async def _run_reported_round(
         self,
         attempt: BenchmarkAttempt,
         *,
         label: str,
-        config_path: Path,
         output_dir: Path,
-        **overrides: Any,
+        held: HeldPass | None = None,
     ) -> dict[str, Any]:
         """Announce a benchmark round before it blocks, run it, and record it."""
         recorder = attempt.recorder
@@ -612,12 +447,7 @@ class _BenchmarkRoundsMixin:
             )
 
         try:
-            result = await self._run_single_benchmark(
-                attempt,
-                config_path=config_path,
-                output_dir=output_dir,
-                **overrides,
-            )
+            result = await self._run_single_benchmark(attempt, output_dir=output_dir, held=held)
         except BaseException as exc:
             # A round that raised still happened, and its row is the only place the timeline can say which round the
             # action died in.
@@ -635,19 +465,19 @@ class _BenchmarkRoundsMixin:
     ) -> None:
         from hyperloom.inference_optimizer import framework_registry
 
-        from .._accuracy_gate import eval_probe_summary, parse_eval_results, read_eval_probe
+        from hyperloom.rounds.accuracy_gate import eval_probe_summary, parse_eval_results, read_eval_probe
 
         # Parse accuracy eval results (GSM8K for serving, or the image-quality gate for scriptable frameworks).
         eval_framework = (report or {}).get("framework") or session_framework()
         shared_state = round_.ctx_extra.get("shared_state") or self.shared_state
         benchmark_mode = str(getattr(shared_state, _BENCHMARK_MODE_ATTR, "") or "")
+        agentx = is_agentx_mode(benchmark_mode)
+        if agentx and not is_mlperf_backend():
+            # Its accuracy is a round of its own, run after this one in the same slot and read where that round ends.
+            log.info("baseline_executor: an AgentX round carries no eval; its accuracy round is read when it has run")
         # RUN_EVAL gates ONLY the serving lm-eval GSM8K run.
-        if (
-            round_.run_eval_disabled
-            and not framework_registry.is_scriptable(eval_framework)
-            and not is_agentx_mode(benchmark_mode)
-        ):
-            # Serving RUN_EVAL was off this run (a profile round or a staged warmup round), so lm-eval did not
+        elif round_.run_eval_disabled and not framework_registry.is_scriptable(eval_framework) and not agentx:
+            # Serving RUN_EVAL was off this run (a profile round or a discarded warmup round), so lm-eval did not
             # execute and there is no fresh accuracy to read.
             log.info(
                 "baseline_executor: RUN_EVAL disabled this run (serving); skipping accuracy parse (no lm-eval executed)"
