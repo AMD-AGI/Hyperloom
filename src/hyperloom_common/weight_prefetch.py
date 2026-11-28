@@ -29,6 +29,11 @@ below ``_LEVEL_SHARE`` of the most it ever held while this cgroup has at least `
 headroom tells the two losses apart: reclaim in this cgroup happens only at its limit, where no headroom is left, while
 a drop frees the pages this cgroup was charged for.
 
+A drop may also come while a pass that reads again is still reading, and take most of what it read before, yet not
+collapse the cached total because the pass keeps refilling it (measured: two servers on one host, the engram drop 40 s
+into the level pass). So when a pass that read again ends, the level rule looks once more, then and only then: still
+below ``_LEVEL_SHARE`` of the most ever held with ``_MIN_COLLAPSE`` of headroom, and a refill left, it reads again.
+
 The pass after a drop is not bounded by the headroom. The server allocates most of its memory right after the drop (the
 engram host tables, ~200 GiB of anonymous huge pages for DeepSeek V4), after which what is left does not hold the
 checkpoint; the loader then consumes it in this order, and the kernel reclaims the oldest pages first, those it has
@@ -115,6 +120,8 @@ _LEVEL_SHARE = 0.5
 _FIRST = "first"
 _COLLAPSE = "collapse"
 _LEVEL = "level"
+#: The level rule as it looks at the end of a pass that read again.
+_LEVEL_AFTER_REFILL = "level-after-refill"
 #: How often a sample of the cache is kept for the run_dir record, and how many of the last are kept (30 minutes).
 _HISTORY_EVERY_SEC = 10.0
 _HISTORY_SAMPLES = 180
@@ -196,9 +203,10 @@ class PrefetchOutcome:
     file reads failed, ``out_of_room`` whether the headroom ran out, ``error`` what ended it early.
 
     ``pass_log`` has one entry per pass (at most ``1 + _MAX_REFILLS``): its UTC start and end, ``reason`` (``first``, or
-    the rule that found the drop before it: ``collapse`` or ``level``), the bytes and files it read, whether the
-    headroom ran out and whether a drop ended it. ``drops`` has one entry per drop found: when, by which rule, and the
-    sampled cache of the checkpoint before (the most of the window, or the most ever for ``level``) and after.
+    the rule that found the drop before it: ``collapse``, ``level`` or ``level-after-refill``), the bytes and files it
+    read, whether the headroom ran out and whether a drop ended it. ``drops`` has one entry per drop found: when, by
+    which rule, and the sampled cache of the checkpoint before (the most of the window, or the most ever for the level
+    rules) and after.
     ``cache_peak_bytes`` is the most the sampled cache held and when; while no drop was found, ``cache_samples_gib``
     keeps the last samples, one every ``_HISTORY_EVERY_SEC``, as ``[seconds since start, cached GiB, headroom GiB]``."""
 
@@ -407,8 +415,8 @@ class WeightPrefetch:
 
     def _prefetch(self) -> None:
         """The first pass over the chosen files, then, until :meth:`stop`, a look at the cache every
-        ``_POLL_INTERVAL_SEC``; after a drop, seen while a pass reads (which ends it) or after, a pause and a pass over
-        the whole checkpoint, at most ``_MAX_REFILLS`` of them."""
+        ``_POLL_INTERVAL_SEC``; after a drop, seen while a pass reads (which ends it), at the end of a pass that read
+        again, or after, a pause and a pass over the whole checkpoint, at most ``_MAX_REFILLS`` of them."""
         chosen = self._choose()
         if not chosen:
             return
@@ -433,16 +441,19 @@ class WeightPrefetch:
                 return
             watch.reset()
             rule = self._read_pass(self._files, watch, bounded=False, reason=rule)
+            if rule is None and refills < _MAX_REFILLS and not self._stop.is_set():
+                # Between passes: a drop while this pass read, refilled in part, is below half once the pass ends.
+                rule = self._look(watch, level=True, level_rule=_LEVEL_AFTER_REFILL)
 
-    def _look(self, watch: _Watch, *, level: bool) -> str | None:
-        """Sample the cache; the rule that found a drop (``collapse``, or ``level`` when ``level`` allows it), else
-        ``None``. A drop found is recorded in :attr:`outcome`, and logged."""
+    def _look(self, watch: _Watch, *, level: bool, level_rule: str = _LEVEL) -> str | None:
+        """Sample the cache; the rule that found a drop (``collapse``, or ``level_rule`` for a fall below half when
+        ``level`` allows it), else ``None``. A drop found is recorded in :attr:`outcome`, and logged."""
         lost = watch.collapsed()
         rule, before = (_COLLAPSE, watch.last + lost) if lost else (None, 0)
         if rule is None and level and watch.faded():
             memory = self._host.memory()
             if memory is not None and memory.headroom() >= _MIN_COLLAPSE:
-                rule, before = _LEVEL, watch.peak
+                rule, before = level_rule, watch.peak
         outcome = self.outcome
         outcome.cache_peak_bytes, outcome.cache_peak_at = watch.peak, watch.peak_at
         if rule is None:

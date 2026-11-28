@@ -517,6 +517,68 @@ def test_a_drop_other_servers_on_the_host_hide_is_read_again_once(tmp_path, mach
     assert record.stat().st_size < 16 * 1024
 
 
+def _drop_at_the_end_of_each_refill(tmp_path, machine, *, max_refills: int) -> tuple[WeightPrefetch, FakeHost]:
+    """The measured timeline of two DeepSeek V4 servers started together: the first pass; after it the other server's
+    loader drops what this one has not mapped (305 -> 146 GiB, 48 % of the most held), which the level rule finds; then
+    this server's engram drop lands while the pass that reads again is still reading (here just before its last piece)
+    and takes what the other server has not mapped, under three quarters of the cache, so no collapse ends the pass. The
+    same drop comes again at the end of every later pass. The server is ready a moment after the last pass ends."""
+    host = _deepseek_v4(used=GIB)
+    names = list(host.sizes)
+    machine(host, max_refills=max_refills, min_collapse=16 * GIB)
+    prefetch = WeightPrefetch(_model(tmp_path, host.sizes))
+    original = host.read
+
+    def read(path, span, stop):
+        last = path.name == names[-1] and not _subtract(host.uncached(path, host.sizes[path.name]), span)
+        if prefetch.outcome.passes >= 2 and last:
+            _drop_unmapped(host, kept=0.35)  # the engram drop during the pass that reads again
+            stop.wait(0.2)  # several looks at the cache while the pass still reads
+        return original(path, span, stop)
+
+    host.read = read  # type: ignore[method-assign]
+    prefetch.start()
+    first_dropped = False
+    for _ in range(1000):
+        log = prefetch.outcome.pass_log
+        if not first_dropped and log and "end" in log[0]:
+            threading.Event().wait(0.1)  # a few looks at the warm cache
+            _drop_unmapped(host, kept=0.45)  # the other server's drop after the first pass
+            first_dropped = True
+        if len(log) == 1 + max_refills and "end" in log[-1]:
+            break
+        threading.Event().wait(0.02)
+    threading.Event().wait(0.3)
+    prefetch.stop()
+    assert prefetch.join(10.0)
+    return prefetch, host
+
+
+def test_a_drop_while_a_refill_reads_is_read_again_when_the_refill_ends(tmp_path, machine) -> None:
+    """The level pass ends with the cache still below half of the most it held, the engram drop having taken what it
+    read meanwhile; the level rule looks once more as that pass ends, between passes, and reads the checkpoint again.
+    The drop at the end of that pass finds no refill left: at most ``_MAX_REFILLS`` passes after the first."""
+    prefetch, host = _drop_at_the_end_of_each_refill(tmp_path, machine, max_refills=2)
+
+    outcome = prefetch.outcome
+    assert outcome.passes == 3
+    assert [entry["reason"] for entry in outcome.pass_log] == ["first", "level", "level-after-refill"]
+    assert [entry["ended_by_drop"] for entry in outcome.pass_log] == [False, False, False], "no collapse in a pass"
+    assert [drop["rule"] for drop in outcome.drops] == ["level", "level-after-refill"]
+    drop = outcome.drops[1]
+    assert drop["cached_before"] == outcome.cache_peak_bytes, "measured against the most it ever held"
+    assert drop["cached_after"] < drop["cached_before"] / 2
+    assert outcome.pass_log[2]["files_read"] == len(host.sizes), "the whole checkpoint, what the drop took"
+
+
+def test_a_drop_while_the_last_refill_reads_is_not_read_again(tmp_path, machine) -> None:
+    prefetch, _ = _drop_at_the_end_of_each_refill(tmp_path, machine, max_refills=1)
+
+    outcome = prefetch.outcome
+    assert [entry["reason"] for entry in outcome.pass_log] == ["first", "level"]
+    assert [drop["rule"] for drop in outcome.drops] == ["level"], "no drop is looked for once no refill is left"
+
+
 def test_a_fall_below_half_during_the_first_pass_does_not_end_it(tmp_path, run) -> None:
     """The level rule looks only outside a pass: while the first pass reads its last file, two thirds of what it read
     leave the cache at once with headroom free, below half but short of a collapse. The pass reads on to its end (12 of
