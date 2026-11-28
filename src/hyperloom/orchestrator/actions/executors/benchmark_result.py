@@ -9,19 +9,18 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom_common.coerce import to_float, to_int
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT
 from inference_suite.contracts import Report
 
-from .gpu._gpu_metrics import gpu_metrics_from_report
-from ._round_folder import RoundFolder
+from .gpu.gpu_metrics import gpu_metrics_from_report
+from .round_folder import RoundFolder
 
 log = logging.getLogger(__name__)
 
 
 def _round_gpu_power(report: Report) -> dict[str, Any]:
-    """The round's measured-window power and energy: :data:`~._gpu_power.POWER_FIELDS`, ``gpu_power_by_gpu_w`` and
+    """The round's measured-window power and energy: :data:`~hyperloom.rounds.gpu.gpu_power.POWER_FIELDS`, ``gpu_power_by_gpu_w`` and
     ``power_valid``; only the first two without a recording.
 
     The report's ``power`` section wins whenever the round has one, including one whose energy is invalid: that round
@@ -30,7 +29,7 @@ def _round_gpu_power(report: Report) -> dict[str, Any]:
     rounds no recorder ran on; such a round has no per-card figure and any per-card or total budget treats it as
     unmeasured.
     """
-    from .gpu._gpu_power import round_power_fields
+    from .gpu.gpu_power import round_power_fields
 
     if report.power is not None:
         return round_power_fields(report.power)
@@ -56,7 +55,7 @@ def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | N
     """The checkpoint median and the replayed corpus shape, both read from the aiperf exports under ``workspace``."""
     from hyperloom.inference_optimizer.agentx.report import measured_corpus_shape
 
-    from .workload._agentx_checkpoint import workspace_checkpoint_p50
+    from .workload.agentx_checkpoint import workspace_checkpoint_p50
 
     measurement[GRADED_INTVTY_P50_CHECKPOINT] = workspace_checkpoint_p50(workspace)
     if corpus_shape := measured_corpus_shape(workspace):
@@ -90,7 +89,7 @@ def is_valid_measurement(result: dict[str, Any] | None) -> bool:
         return False
     if _is_scriptable_measurement(result):
         # A scriptable run whose image-quality gate failed is not selectable, regardless of throughput.
-        from ._accuracy_gate import quality_gate_passed
+        from .accuracy_gate import quality_gate_passed
 
         qg = result.get("quality_gate")
         if not quality_gate_passed(qg, require=False):
@@ -133,7 +132,7 @@ def served_complete_protocol(result: dict[str, Any]) -> bool:
     return completed is not None and completed >= requested
 
 
-def _find_server_logs(slot: Path) -> list[Path]:
+def find_server_logs(slot: Path) -> list[Path]:
     """Return ``server.log`` files under ``slot``, largest first."""
     try:
         logs = list(slot.rglob("server.log"))
@@ -150,21 +149,8 @@ def _find_server_logs(slot: Path) -> list[Path]:
     return sorted(logs, key=_size, reverse=True)
 
 
-def double_run_requested(params: dict | None, config_path: Path) -> bool:
-    """Whether a discarded warmup round precedes the measured one; ``baseline_double_run`` decides, on by default,
-    except for a point measured once (an AgentX replay), which never has one."""
-    from hyperloom_common.env import is_truthy
-
-    if read_benchmark_point(config_path).measured_once:
-        return False
-    if params and "baseline_double_run" in params:
-        return is_truthy(params["baseline_double_run"])
-    return True
-
-
 __all__ = [
     "extract_benchmark_measurement",
-    "double_run_requested",
     "is_valid_measurement",
     "round_succeeded",
     "served_complete_protocol",
