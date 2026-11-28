@@ -95,9 +95,8 @@ class IntegratePatchExecutor(
         # when a stage cannot return because it was cancelled.
         try:
             result = await self._stage_apply(attempt, params, extra)
-            # An apply_only round builds too: it is the candidate's compile check.
-            if result is None or result.get("status") == "applied_no_bench":
-                result = await self._stage_build(attempt) or result
+            if result is None:
+                result = await self._stage_build(attempt)
             if result is None:
                 result = {RESULT_BENCHED: True, **await self._stage_gate(attempt, params)}
         except BaseException:
@@ -110,18 +109,12 @@ class IntegratePatchExecutor(
 
     def _finish_attempt(self, attempt: IntegrateAttempt, result: dict[str, Any]) -> dict[str, Any]:
         """Discharge the attempt's restore obligations exactly once before returning."""
-        applied_only = result.get("status") == "applied_no_bench"
-        kept = applied_only or result.get("status") in KEEP_STATUSES
+        kept = result.get("status") in KEEP_STATUSES
         summary = (
             restore_pending_integrate(attempt.pending, keep=kept)
             if attempt.pending
             else {"failed": [], "artifacts_reverted": []}
         )
-        if applied_only and attempt.pending and not summary["failed"]:
-            recovery = attempt.pending["recovery"]
-            recovery["phase"] = "applied"
-            if recovery.get("stash_oid"):
-                recovery["phase"] = "applied_with_restored_stash"
         if attempt.merged_patches:
             result["patches_merged"] = attempt.merged_patches
         if attempt.native_build is not None:

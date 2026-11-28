@@ -3786,6 +3786,22 @@ reports the port the server answered on.
   exported, the rebench sends both benches to that server, as the integrate
   bench does.
 
+### Recommended: drop `apply_only` from `integrate_patch` tasks
+
+`apply_only` made an `integrate_patch` task apply its patches, artifacts and
+launch config, skip the bench, and end `applied_no_bench` with the candidate
+left in the framework tree, ungraded. No Hyperloom component sets it, and it
+is now ignored: a task that still carries it is benched and graded like any
+other, and its candidate is kept or reverted on the measurement.
+
+* The integrate status `applied_no_bench` no longer occurs. The FRAMEWORK
+  phase's candidate summary no longer counts it as tested.
+* `pending_integrate.recovery.phase` in `state.json` is no longer `applied`
+  or `applied_with_restored_stash`. A session that an earlier build stopped
+  with an `apply_only` candidate still applied does not resume: it stops with
+  `patch_recovery_incomplete`. Finish such a session under the build that
+  started it.
+
 ---
 
 ## Upgrading from 1.1.x
