@@ -36,7 +36,7 @@ from inference_suite.contracts import ProbeOutcome, ReportError, RunLayout
 from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import REPORT_FILE
 
-from ._round_folder import RoundFolder, is_round_folder
+from .round_folder import RoundFolder, is_round_folder
 
 log = logging.getLogger(__name__)
 
@@ -424,7 +424,7 @@ def _lm_eval_accuracy_result(workspace: Path) -> dict[str, Any]:
     result_files: list[Path] = []
     for pattern in search_paths:
         result_files.extend(Path(f) for f in glob.glob(str(pattern), recursive=True))
-    # Prefer a non-warmup round, but fall back to the warmup's eval rather than reporting no accuracy at all.
+    # A measured round's score comes first; a warm-up's results file stands in when no measured round left one.
     discarded_warmup_dirs = {"warmup_round"}
     measured = [p for p in result_files if discarded_warmup_dirs.isdisjoint(p.relative_to(workspace).parts)]
     result_files = measured or result_files
