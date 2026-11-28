@@ -16,9 +16,9 @@ from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, TPOT_P50_MS, constraint_fields
 from inference_suite.contracts import RunLayout
 
-from ...stop_attribution import StoppedByTheRun
+from ..stop_attribution import StoppedByTheRun
 from ..benchmark_result import served_complete_protocol
-from ._grid_base import GridVariant, SuiteRoundExit, VariantResult
+from .grid_base import GridVariant, SuiteRoundExit, VariantResult
 
 log = logging.getLogger(__name__)
 
@@ -88,15 +88,15 @@ class _RoundAttempt(NamedTuple):
 
 
 class _VariantRounds(NamedTuple):
-    """The config one variant's rounds share, the server they were given, and the time they are granted.
+    """The config one variant's rounds share, whether a discarded bench precedes its measured one, and the time they
+    are granted.
 
     ``benchmark_timeout_sec`` is sized from ``cfg_path`` and not from the variant spec,
     because that config is where every layer of the launch env has already landed.
     """
 
     cfg_path: Path
-    lifecycle: dict[str, Any]
-    auto_warmup: bool
+    warms_up: bool
     benchmark_timeout_sec: float
 
 
@@ -104,12 +104,14 @@ class _BenchmarkPass(NamedTuple):
     """One benchmark pass of one variant, and what it left behind.
 
     ``server_survivors`` are the servers the pass booted that outlived the teardown that
-    followed it; a pass whose servers the next round still needs leaves it empty.
+    followed it; a pass whose servers the next round still needs leaves it empty. ``in_held_test`` is whether the
+    pass ran as a round of a held test, whose measured bench the eval follows.
     """
 
     proc: SuiteRoundExit
     started_unix: float
     server_survivors: tuple[int, ...] = ()
+    in_held_test: bool = False
 
 
 class _MeasuredVariant(NamedTuple):
