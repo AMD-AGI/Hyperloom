@@ -498,6 +498,13 @@ it.
   `applied_no_bench` and the `pending_integrate` recovery phases `applied` and
   `applied_with_restored_stash` no longer occur. See
   [Upgrade](reference/upgrade.md).
+- **An `integrate_patch` cancelled while it builds its runtime leaves no
+  runtime behind.** The task stopped at once while the install ran on, and
+  `enablement/stacks/<framework>/<specialist task>/` stayed on disk with no
+  record naming it. The cancellation now takes effect when the install
+  returns, and the attempt's `venv` and `src` are removed then;
+  `provision.log` stays. A process killed during the install still leaves the
+  directory. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import threading
@@ -573,6 +574,83 @@ async def test_same_executor_second_attempt_does_not_reuse_runtime(tmp_path, mon
         assert writes[0]["recovery"]["phase"] == "before_stash"
         assert writes[-1]["recovery"]["phase"] == "restored"
     assert saved[-1]["attempt_venv_root"] == ""
+
+
+async def test_a_cancelled_provision_is_discarded_once_the_adapter_returns(tmp_path, monkeypatch):
+    """An install under way cannot be interrupted: the cancellation waits for it, then leaves no runtime behind."""
+    from types import SimpleNamespace
+
+    from hyperloom.agents.framework import isolation
+    from hyperloom.orchestrator.enablement.runtime import adapters
+    from hyperloom.orchestrator.enablement.runtime.stack_actions import (
+        EnablementStackAction,
+        FrameworkRuntime,
+        ProvisionResult,
+    )
+
+    session = tmp_path / "session"
+    _write_specialist_workspace(
+        session,
+        "spec",
+        done_payload_override={"patches_written": [], "needs_runtime": {"packages": ["transformers==4.57.1"]}},
+    )
+    attempt_dir = session / "enablement" / "stacks" / "vllm" / "spec"
+    installing, finish_install = threading.Event(), threading.Event()
+    saved = []
+
+    def provision(_action, into):
+        (into / "venv" / "bin").mkdir(parents=True)
+        (into / "provision.log").write_text("$ pip install\n", encoding="utf-8")
+        installing.set()
+        assert finish_install.wait(30)
+        (into / "src").mkdir()
+        return ProvisionResult(ok=True, runtime=FrameworkRuntime(venv_root=str(into / "venv")))
+
+    async def unreachable(*_args, **_kwargs):
+        pytest.fail("a cancelled attempt went on to its next stage")
+
+    monkeypatch.setattr(isolation, "disk_preflight", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        adapters,
+        "get_adapter",
+        lambda _framework: SimpleNamespace(
+            build_stack_action=lambda _request: EnablementStackAction(
+                framework="vllm",
+                gap_id="gap.enablement.missing_model_arch",
+                capability="missing_model_arch",
+            ),
+            provision=provision,
+        ),
+    )
+    executor = IntegratePatchExecutor(session_dir=session)
+    monkeypatch.setattr(executor, "_stage_apply", unreachable)
+    state = SimpleNamespace(
+        phase="ENABLEMENT",
+        current_best={},
+        enablement=EnablementRound(),
+        pending_integrate={},
+        get_specialist_patch_verdict=lambda _subject: "approve",
+        save=lambda _path: saved.append(dict(state.pending_integrate)),
+    )
+    ctx = _make_ctx("task", {"specialist_task_id": "spec", "enablement": True})
+    ctx.extra["shared_state"] = state
+
+    running = asyncio.ensure_future(executor(ctx))
+    assert await asyncio.to_thread(installing.wait, 30)
+    try:
+        for _ in range(2):
+            running.cancel()
+            await asyncio.sleep(0.05)
+            assert not running.done()
+            assert (attempt_dir / "venv").is_dir()
+    finally:
+        finish_install.set()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    assert [child.name for child in attempt_dir.iterdir()] == ["provision.log"]
+    assert state.pending_integrate == {}
+    assert saved == [{}]
 
 
 @pytest.mark.asyncio
