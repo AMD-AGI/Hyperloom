@@ -7,16 +7,18 @@ provisioning its runtime."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import shutil
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
 from hyperloom_common.coerce import to_float
 from hyperloom.common.env_safety import launch_settings_naming_path_under
 from hyperloom.inference_optimizer.session.session_paths import enablement_stacks_dir, runs_dir
 
+from ....delivery.change import open_windows
 from ....state.shared_state import inject_stack_base_params
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import _enablement_lane_closed_skip
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+T = TypeVar("T")
 SKIPPED_REASON_NO_SOURCE_CHANGES = "no_source_changes"
 
 _LAUNCH_ONLY_MUTATION_FIELDS: tuple[str, ...] = (
@@ -87,8 +90,7 @@ class ResolveStageMixin:
         Resolved inputs belong to this attempt, not to the runner context.
         """
         shared_state = extra.get("shared_state")
-        pending = getattr(shared_state, "pending_integrate", None)
-        if isinstance(pending, dict) and pending and pending["recovery"].get("phase") not in ("restored", "accepted"):
+        if open_windows(self.session_dir):
             return {
                 "status": "failed",
                 "error_class": "integrate_restore_incomplete",
@@ -230,10 +232,10 @@ class ResolveStageMixin:
         The runtime the last kept round promoted is re-provisioned whatever this round asks for, since the rest
         of the stack was proven on it. With none kept, the framework adapter builds the runtime the specialist
         requested (``needs_runtime`` in its done payload); no-op when it requested none. Runs a disk preflight,
-        delegates provision+probe to the framework adapter (off the event loop; an in-flight pip install is not
-        killed if the await is cancelled), and on success stores the resolved runtime on the attempt for the gate
-        to activate via the YAML-layer ``runtime_override``. Returns an early-exit ``reverted`` dict on any
-        provision failure (no patch side effects yet), or ``None`` to continue.
+        delegates provision+probe to the framework adapter (off the event loop), and on success stores the
+        resolved runtime on the attempt for the gate to activate via the YAML-layer ``runtime_override``. Returns
+        an early-exit ``reverted`` dict on any provision failure (no patch side effects yet), or ``None`` to
+        continue. A cancellation is raised once the adapter has returned, with the runtime it built removed.
         """
         if not _acquiring_round(params):
             return None
@@ -256,7 +258,7 @@ class ResolveStageMixin:
 
         adapter = get_adapter(action.framework)
         try:
-            result = await asyncio.to_thread(adapter.provision, action, attempt_dir)
+            result = await _run_to_its_return(adapter.provision, action, attempt_dir)
         except (OSError, subprocess.SubprocessError) as exc:
             log.exception("integrate_patch: attempt-runtime provision raised")
             self._gc_attempt_dir(attempt_dir)
@@ -270,6 +272,10 @@ class ResolveStageMixin:
                 "enablement": True,
                 "reason": f"attempt-runtime provision raised: {exc!r}",
             }
+        except BaseException:
+            # No result names this runtime, so nothing after this stage would remove it.
+            self._gc_attempt_dir(attempt_dir)
+            raise
 
         if not result.ok:
             self._gc_attempt_dir(attempt_dir)
@@ -333,6 +339,24 @@ class ResolveStageMixin:
         except (OSError, AttributeError):
             # Held in memory either way, and the rearm saves again.
             log.debug("integrate_patch: save after closure baseline failed", exc_info=True)
+
+
+async def _run_to_its_return(call: Callable[..., T], *args: Any) -> T:
+    """Run a blocking call on a worker thread and wait until it has returned, whatever cancels the wait.
+
+    A started thread cannot be interrupted, so a cancellation is raised only once the call is back and what it
+    wrote can be removed.
+    """
+    running = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, call, *args)
+    cancelled: asyncio.CancelledError | None = None
+    while not running.done():
+        try:
+            await asyncio.wait({running})
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled from running.exception()
+    return running.result()
 
 
 def _attempt_stack_action(attempt: IntegrateAttempt) -> EnablementStackAction | None:

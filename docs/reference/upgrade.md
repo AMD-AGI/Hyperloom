@@ -3802,6 +3802,21 @@ other, and its candidate is kept or reverted on the measurement.
   `patch_recovery_incomplete`. Finish such a session under the build that
   started it.
 
+### Optional: a stopped `integrate_patch` waits for its runtime install
+
+An enablement round's `integrate_patch` builds the attempt's runtime (a venv,
+and a checkout for an editable ref) under
+`<session>/enablement/stacks/<framework>/<specialist task>/` before it applies
+anything. A task cancelled during that build stopped at once while the install
+ran on, and the directory stayed on disk with no record naming it: nothing
+removed it, and a retry of the same specialist task built into it.
+
+* The cancellation now takes effect when the install returns (each of its
+  commands is bounded at 30 minutes), and the attempt's `venv` and `src` are
+  removed then. `provision.log` stays, as after a failed provision.
+* A process killed during the install still leaves the directory: no record
+  names it at that point.
+
 ---
 
 ## Upgrading from 1.1.x
