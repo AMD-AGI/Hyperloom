@@ -178,7 +178,6 @@ async def test_executor_short_circuits_on_recorded_reject(tmp_path: Path):
         params={
             "specialist_task_id": "t-spec-x",
             "framework_source_root": str(tmp_path / "framework"),
-            "apply_only": True,
         },
         idempotency_key="t-int-x",
         requires_lanes=tuple(),
@@ -238,6 +237,13 @@ async def test_executor_proceeds_when_verdict_is_approve(tmp_path: Path, monkeyp
     state.record_specialist_patch_verdict("t-spec-y", "approve")
 
     executor = IntegratePatchExecutor(session_dir=session_dir)
+    benched_tree: list[str] = []
+
+    async def bench(_bench_leg, **_kwargs):
+        benched_tree.append((repo / "src.py").read_text())
+        return {"output_throughput": 110.0, "error": ""}, {"accuracy_pass": None}
+
+    monkeypatch.setattr(executor, "_bench_patch", bench)
     task = Task(
         task_id="t-int-y",
         kind="integrate_patch",
@@ -245,12 +251,13 @@ async def test_executor_proceeds_when_verdict_is_approve(tmp_path: Path, monkeyp
         params={
             "specialist_task_id": "t-spec-y",
             "framework_source_root": str(repo),
-            "apply_only": True,
+            "base_tput": 100.0,
         },
         idempotency_key="t-int-y",
         requires_lanes=tuple(),
     )
     ctx = RunnerContext(task=task, lease=None, extra={"shared_state": state})
     result = await executor(ctx)
-    assert result["status"] == "applied_no_bench"
+    assert benched_tree == ["x = 2\n"]
+    assert result["status"] == "kept"
     assert len(result["patches_applied"]) == 1

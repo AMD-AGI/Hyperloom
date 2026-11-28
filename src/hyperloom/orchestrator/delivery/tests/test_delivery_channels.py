@@ -151,7 +151,7 @@ def test_a_revert_that_leaves_a_patched_file_behind_is_named(tmp_path: Path) -> 
             "framework_source_root": str(root),
             "patches": ["candidate.patch"],
             "artifacts": [],
-            "recovery": {"version": 1, "phase": "applied", "root": str(recovery_root)},
+            "recovery": {"version": 1, "phase": "ready", "root": str(recovery_root)},
         }
 
     restored = pending()
@@ -170,6 +170,6 @@ def test_a_revert_that_leaves_a_patched_file_behind_is_named(tmp_path: Path) -> 
     assert result["reversed"] == []
     assert result["artifacts_reverted"] == []
     assert result["failed"] == [f"{target}: missing or corrupt backup: {target}"]
-    assert interrupted["recovery"]["phase"] == "applied"
+    assert interrupted["recovery"]["phase"] == "ready"
     assert target.read_text(encoding="utf-8") == remaining
     assert ledger.ledger_path(backup_root).read_bytes() == original_ledger

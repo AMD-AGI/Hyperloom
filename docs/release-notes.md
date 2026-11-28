@@ -491,6 +491,13 @@ it.
   An MLPerf point is tested in two harness runs, as at the integrate bench;
   multi-node, AgentX and profiled points run the rounds they ran. See
   [Upgrade](reference/upgrade.md).
+- **`integrate_patch` no longer takes `apply_only`.** The parameter applied a
+  candidate, skipped its bench and ended `applied_no_bench` with the candidate
+  left in the framework tree, ungraded. No Hyperloom component sets it; a task
+  that carries it is now benched and graded like any other. The status
+  `applied_no_bench` and the `pending_integrate` recovery phases `applied` and
+  `applied_with_restored_stash` no longer occur. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

@@ -143,22 +143,6 @@ def _changes_beyond_patches(attempt: IntegrateAttempt, deliverable: _Deliverable
     )
 
 
-def _applied_no_bench_result(attempt: IntegrateAttempt, deliverable: _Deliverable) -> dict[str, Any]:
-    """The result of an ``apply_only`` round, which leaves its changes applied and skips the bench."""
-    return {
-        "status": "applied_no_bench",
-        "specialist_task_id": attempt.specialist_task_id,
-        "patches_applied": [str(patch) for patch in attempt.applied],
-        "patches_reverted": [],
-        "artifacts_applied": attempt.applied_artifacts,
-        "extra_server_args_applied": attempt.extra_server_args_applied,
-        "extra_envs_applied": attempt.extra_envs_applied,
-        "dropped_env_overrides": deliverable.dropped_env_overrides,
-        "reason": "apply_only=True; benchmark skipped",
-        "workspace": str(attempt.output_root),
-    }
-
-
 class ApplyStageMixin:
     """Open the mutation window, apply the patch series to the live tree, and refuse the attempt when it does not apply."""
 
@@ -170,7 +154,7 @@ class ApplyStageMixin:
     ) -> dict[str, Any] | None:
         """Setup replay, patch/artifact apply, pending_integrate sentinel.
 
-        Returns an early-exit result dict on failure/no-patches/already_present/apply_only,
+        Returns an early-exit result dict on failure/no-patches/already_present,
         or None to continue to bench+gate. Records mutations on the attempt.
         """
         shared_state = attempt.shared_state
@@ -233,8 +217,6 @@ class ApplyStageMixin:
         attempt.extra_envs_applied = {**inherited_envs, **deliverable.extra_envs}
         attempt.launch_controls = deliverable.launch_controls
         attempt.dropped_env_overrides = deliverable.dropped_env_overrides
-        if params.get("apply_only"):
-            return _applied_no_bench_result(attempt, deliverable)
         return None
 
     async def _apply_deliverable(

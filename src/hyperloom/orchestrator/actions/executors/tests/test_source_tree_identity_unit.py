@@ -49,7 +49,7 @@ def test_a_fresh_clone_at_the_same_path_reads_as_replaced(tmp_path: Path) -> Non
     assert tree_replaced(pending, "")
 
 
-@pytest.mark.parametrize("phase", ["before_stash", "ready", "applied", "applied_with_restored_stash", "files_restored"])
+@pytest.mark.parametrize("phase", ["before_stash", "ready", "files_restored"])
 def test_every_undischarged_phase_reads_a_new_identity_as_replaced(tmp_path: Path, phase: str) -> None:
     root = tmp_path / "tree"
     init_git_repo(root)

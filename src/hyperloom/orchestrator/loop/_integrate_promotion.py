@@ -37,16 +37,13 @@ def _integrate_marker_verdict(status: str, phase: str) -> str:
     Returns:
         ``"retained"`` when the candidate was deliberately left in the tree and
         the user's stash was popped, ``"settled"`` when the tree was restored
-        to its pre-attempt state, ``"inflight"`` when an apply-only attempt is
-        still waiting for its benchmark, and ``"incomplete"`` when the two
-        disagree and no obligation can be discharged from them.
+        to its pre-attempt state, and ``"incomplete"`` when the two disagree
+        and no obligation can be discharged from them.
     """
     if phase == "accepted" and status in KEEP_STATUSES:
         return "retained"
-    if phase == "restored" and status not in KEEP_STATUSES and status != "applied_no_bench":
+    if phase == "restored" and status not in KEEP_STATUSES:
         return "settled"
-    if status == "applied_no_bench" and phase in {"applied", "applied_with_restored_stash"}:
-        return "inflight"
     return "incomplete"
 
 
@@ -306,8 +303,6 @@ class IntegratePromotionMixin:
             verdict = _integrate_marker_verdict(status, phase)
             if verdict in ("retained", "settled"):
                 return pending
-            if verdict == "inflight":
-                return None
         self.shared_state.set_stop_reason(PATCH_RECOVERY_INCOMPLETE_STOP_REASON)
         self.shared_state.save(self.session_dir)
         raise IntegrateRecoveryIncomplete(

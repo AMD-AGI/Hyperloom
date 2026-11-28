@@ -636,7 +636,6 @@ async def test_promote_integrate_patch_refuses_a_keep_below_the_anchor(session_d
         ("apply_failed", None, Verdict.FAILED),
         ("rejected_by_critic", None, Verdict.FAILED),
         ("no_patches", None, Verdict.FAILED),
-        ("applied_no_bench", None, Verdict.FAILED),
         ("failed", None, Verdict.FAILED),
         ("skipped", None, Verdict.FAILED),
     ],

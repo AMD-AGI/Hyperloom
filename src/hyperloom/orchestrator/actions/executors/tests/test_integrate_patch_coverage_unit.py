@@ -22,7 +22,6 @@ from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_resolve as integrate_resolve
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
 from hyperloom.orchestrator.actions.executors import _setup_replay
-from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts as patch_artifacts
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_results as integrate_results
 
@@ -1044,8 +1043,8 @@ async def test_cancel_preserves_cancellation_when_recovery_save_fails(tmp_path, 
     assert state.pending_integrate
 
 
-async def _apply_only_with_failing_first_save(tmp_path, error):
-    """Run an apply-only integrate whose first state save (the pending sentinel) raises ``error``."""
+async def _integrate_with_failing_first_save(tmp_path, error, bench):
+    """Run an integrate whose first state save (the pending sentinel) raises ``error``; ``bench`` answers its bench."""
     from types import SimpleNamespace
 
     session = tmp_path / "session"
@@ -1066,56 +1065,34 @@ async def _apply_only_with_failing_first_save(tmp_path, error):
         get_specialist_patch_verdict=lambda _sid: "approve",
         save=save,
     )
-    params = {"specialist_task_id": "spec", "framework_source_root": str(repo), "apply_only": True}
-    return await IntegratePatchExecutor(session_dir=session)(_make_ctx("task", params, {"shared_state": state}))
+    params = {"specialist_task_id": "spec", "framework_source_root": str(repo), "base_tput": 100.0}
+    executor = IntegratePatchExecutor(session_dir=session)
+    executor._bench_patch = bench
+    return await executor(_make_ctx("task", params, {"shared_state": state}))
 
 
 @pytest.mark.asyncio
 async def test_a_failed_sentinel_write_does_not_stop_the_apply(tmp_path):
-    result = await _apply_only_with_failing_first_save(tmp_path, OSError("disk full"))
-    assert result["status"] == "applied_no_bench"
+    benched_tree: list[str] = []
+
+    async def bench(_bench_leg, **_kwargs):
+        benched_tree.append((tmp_path / "fw" / "src.py").read_text())
+        return {"output_throughput": 110.0, "error": ""}, {"accuracy_pass": None}
+
+    result = await _integrate_with_failing_first_save(tmp_path, OSError("disk full"), bench)
+
+    assert benched_tree == ["def f():\n    return 2\n"]
+    assert result["status"] == "kept"
 
 
 @pytest.mark.asyncio
 async def test_a_sentinel_serialization_bug_aborts_before_the_tree_is_touched(tmp_path):
+    async def bench(_bench_leg, **_kwargs):
+        pytest.fail("the round was benched after its sentinel could not be written")
+
     with pytest.raises(TypeError, match="not JSON serializable"):
-        await _apply_only_with_failing_first_save(tmp_path, TypeError("not JSON serializable"))
+        await _integrate_with_failing_first_save(tmp_path, TypeError("not JSON serializable"), bench)
     assert (tmp_path / "fw" / "src.py").read_text() == "def f():\n    return 1\n"
-
-
-@pytest.mark.asyncio
-async def test_apply_only_restores_user_stash_but_resume_refuses_unproven_user_merge(tmp_path):
-    from types import SimpleNamespace
-
-    session = tmp_path / "session"
-    repo = tmp_path / "fw"
-    _init_git_repo(repo)
-    _write_workspace(session, "spec")
-    user = repo / "user.txt"
-    user.write_text("USER")
-    state = SimpleNamespace(
-        phase="FRAMEWORK_AGENT",
-        enablement=EnablementRound(),
-        current_best={},
-        get_specialist_patch_verdict=lambda _sid: "approve",
-        save=lambda _path: None,
-    )
-    result = await IntegratePatchExecutor(session_dir=session)(
-        _make_ctx(
-            "task",
-            {
-                "specialist_task_id": "spec",
-                "framework_source_root": str(repo),
-                "apply_only": True,
-            },
-            {"shared_state": state},
-        )
-    )
-    assert result["status"] == "applied_no_bench"
-    assert user.read_text() == "USER"
-    assert ip.restore_pending_integrate(state.pending_integrate)["failed"]
-    assert user.read_text() == "USER"
-    assert (repo / "src.py").read_text().endswith("return 2\n")
 
 
 @pytest.mark.asyncio

@@ -579,14 +579,8 @@ def restore_pending_integrate(pending: dict[str, Any], *, keep: bool = False) ->
     phase = recovery.get("phase")
     if phase in ("restored", "accepted"):
         return summary
-    if phase not in ("ready", "applied", "files_restored"):
-        summary["failed"].append(
-            "the operator's uncommitted work was merged back on top of the ungraded candidate and "
-            "the stash was dropped, so nothing on disk separates the two; taking the candidate back "
-            "out would destroy that work, and this refuses rather than guess"
-            if phase == "applied_with_restored_stash"
-            else f"integration interrupted before stash identity was durable: {phase!r}"
-        )
+    if phase not in ("ready", "files_restored"):
+        summary["failed"].append(f"integration interrupted before stash identity was durable: {phase!r}")
         return summary
     root = recovery.get("root")
     if not isinstance(root, str) or not Path(root).is_absolute():

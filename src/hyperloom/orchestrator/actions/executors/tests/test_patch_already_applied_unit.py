@@ -440,16 +440,21 @@ async def test_executor_benchmarks_an_all_noop_set_that_changes_server_args(tmp_
 
 
 @pytest.mark.asyncio
-async def test_executor_lands_a_set_whose_noop_rides_with_a_real_change(tmp_path, executor_env):
+async def test_executor_lands_a_set_whose_noop_rides_with_a_real_change(tmp_path, executor_env, monkeypatch):
     """Only a set that changes nothing ends early; a no-op beside a real change lands with it."""
     executor = executor_env
     repo = tmp_path / "framework"
     _tree(repo)
     _git_tree(repo)
     params, patches = _upstream_round(executor.session_dir, "t-mixed", repo)
-    params["apply_only"] = True
+    params["base_tput"] = 100.0
+
+    async def bench(_bench_leg, **_kwargs):
+        return {"output_throughput": 110.0, "error": ""}, {"accuracy_pass": None}
+
+    monkeypatch.setattr(executor, "_bench_patch", bench)
 
     result = await executor(_make_ctx("t-mixed", params, _approved_state()))
 
-    assert result["status"] == "applied_no_bench"
+    assert result["status"] == "kept"
     assert result["patches_applied"] == [str(p) for p in patches]

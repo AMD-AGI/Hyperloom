@@ -195,6 +195,21 @@ def _make_ctx(task_id: str, params: dict[str, Any]) -> RunnerContext:
     return RunnerContext(task=task, lease=None, extra=integrate_extra(params))
 
 
+_BASE_TPUT = 100.0
+
+
+def _stub_bench(monkeypatch, executor: IntegratePatchExecutor, *, tput: float = 110.0) -> list[dict[str, Any]]:
+    """Answer the executor's bench with ``tput`` (a KEEP against ``_BASE_TPUT`` by default); what each leg launched with."""
+    launched: list[dict[str, Any]] = []
+
+    async def _bench(_bench_leg, *, extra_server_args_applied, extra_envs_applied, **_kwargs):
+        launched.append({"extra_server_args": extra_server_args_applied, "extra_envs": dict(extra_envs_applied)})
+        return {"output_throughput": tput, "error": ""}, {"accuracy_pass": None}
+
+    monkeypatch.setattr(executor, "_bench_patch", _bench)
+    return launched
+
+
 def test_framework_run_eval_envs_forces_for_authored_with_baseline():
     assert framework_run_eval_envs({"framework_agent_authoring": True, "accuracy_baseline": 0.8}) == {
         "RUN_EVAL": "true"
@@ -431,8 +446,11 @@ def test_session_framework_root_ignores_other_framework_env(
 
 
 @pytest.mark.asyncio
-async def test_executor_apply_only_succeeds(tmp_path: Path):
-    """apply_only=True: patches applied, bench skipped, status='applied_no_bench'."""
+@pytest.mark.parametrize(("tput", "status", "left_in_tree"), [(110.0, "kept", 2), (90.0, "reverted", 1)])
+async def test_an_apply_only_param_is_ignored_and_the_round_is_benched(
+    tmp_path: Path, monkeypatch, tput: float, status: str, left_in_tree: int
+):
+    """No parameter leaves a candidate applied and unmeasured: a round that reaches the gate is benched and graded."""
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     repo = tmp_path / "framework"
@@ -444,25 +462,28 @@ async def test_executor_apply_only_succeeds(tmp_path: Path):
     )
 
     executor = IntegratePatchExecutor(session_dir=session_dir)
+    launched = _stub_bench(monkeypatch, executor, tput=tput)
     ctx = _make_ctx(
         "t-int-1",
         {
             "specialist_task_id": "t-spec-1",
             "framework_source_root": str(repo),
+            "base_tput": _BASE_TPUT,
             "apply_only": True,
         },
     )
     result = await executor(ctx)
 
-    assert result["status"] == "applied_no_bench"
-    assert len(result["patches_applied"]) == 1
-    assert result["patches_reverted"] == []
-    assert (repo / "src.py").read_text().endswith("return 2\n")
+    assert len(launched) == 1
+    assert result[RESULT_BENCHED] is True
+    assert result["status"] == status
+    assert result["output_throughput"] == tput
+    assert (repo / "src.py").read_text().endswith(f"return {left_in_tree}\n")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reuse_context", [False, True], ids=["new-context", "reused-context"])
-async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path, monkeypatch, reuse_context):
+async def test_same_executor_second_attempt_does_not_reuse_runtime(tmp_path, monkeypatch, reuse_context):
     from types import SimpleNamespace
 
     from hyperloom.agents.framework import isolation
@@ -489,7 +510,10 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
         return ProvisionResult(ok=True, runtime=runtime)
 
     def forbidden(*_args, **_kwargs):
-        pytest.fail("an external operation was reached by an apply-only config attempt")
+        pytest.fail("an external operation was reached by a config-only attempt")
+
+    async def reverting_gate(attempt, _params):
+        return {"status": "reverted", "specialist_task_id": attempt.specialist_task_id}
 
     monkeypatch.setattr(isolation, "disk_preflight", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
@@ -509,7 +533,7 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
     monkeypatch.setattr(patch_sources, "_resolve_framework_root", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(sr_mod, "run_setup_commands", forbidden)
     executor = IntegratePatchExecutor(session_dir=session)
-    monkeypatch.setattr(executor, "_bench_patch", forbidden)
+    monkeypatch.setattr(executor, "_stage_gate", reverting_gate)
     state = SimpleNamespace(
         phase="ENABLEMENT",
         current_best={},
@@ -523,18 +547,17 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
             "specialist_task_id": "spec-first",
             "enablement": True,
             "extra_envs": {"VLLM_USE_AITER": "1"},
-            "apply_only": True,
         },
     )
     ctx.extra["shared_state"] = state
     first = await executor(ctx)
-    assert first["status"] == "applied_no_bench"
+    assert first["status"] == "reverted"
     assert saved[0]["attempt_venv_root"] == runtime.venv_root
     state.pending_integrate = {}
 
     second_ctx = _make_ctx(
         "second",
-        {"specialist_task_id": "spec-second", "extra_envs": {"VLLM_USE_AITER": "0"}, "apply_only": True},
+        {"specialist_task_id": "spec-second", "extra_envs": {"VLLM_USE_AITER": "0"}},
     )
     if reuse_context:
         ctx.task = second_ctx.task
@@ -542,13 +565,13 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
     second_ctx.extra["shared_state"] = state
     second = await executor(second_ctx)
 
-    assert second["status"] == "applied_no_bench"
+    assert second["status"] == "reverted"
     assert second["specialist_task_id"] == "spec-second"
     assert len(provisioned) == 1
     for task_id in ("first", "second"):
         writes = [row for row in saved if row["task_id"] == task_id]
         assert writes[0]["recovery"]["phase"] == "before_stash"
-        assert writes[-1]["recovery"]["phase"] == "applied"
+        assert writes[-1]["recovery"]["phase"] == "restored"
     assert saved[-1]["attempt_venv_root"] == ""
 
 
@@ -616,7 +639,6 @@ async def test_executor_apply_failure_rolls_back(tmp_path: Path):
         {
             "specialist_task_id": "t-spec-2",
             "framework_source_root": str(repo),
-            "apply_only": True,
         },
     )
     result = await executor(ctx)
@@ -645,7 +667,6 @@ async def test_executor_missing_target_preflight_short_circuits(tmp_path: Path):
         {
             "specialist_task_id": "t-spec-miss",
             "framework_source_root": str(repo),
-            "apply_only": True,
         },
     )
     result = await executor(ctx)
@@ -687,7 +708,6 @@ async def test_executor_multi_node_skips_neutrally(tmp_path: Path, monkeypatch):
         {
             "specialist_task_id": "t-spec-mn",
             "framework_source_root": str(repo),
-            "apply_only": True,
         },
     )
     result = await executor(ctx)
@@ -705,7 +725,7 @@ async def test_executor_multi_node_skips_neutrally(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_unrelated_patch_root_cannot_redirect_selected_patch(tmp_path: Path):
+async def test_unrelated_patch_root_cannot_redirect_selected_patch(tmp_path: Path, monkeypatch):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     intended = tmp_path / "sglang"
@@ -718,20 +738,21 @@ async def test_unrelated_patch_root_cannot_redirect_selected_patch(tmp_path: Pat
         done_payload_override={"patch_roots": {"unselected-harvest.patch": str(unrelated)}},
     )
     executor = IntegratePatchExecutor(session_dir=session_dir)
+    _stub_bench(monkeypatch, executor)
     ctx = _make_ctx(
         "integrate-partial-roots",
-        {"specialist_task_id": "partial-roots", "framework_source_root": str(intended), "apply_only": True},
+        {"specialist_task_id": "partial-roots", "framework_source_root": str(intended), "base_tput": _BASE_TPUT},
     )
 
     result = await executor(ctx)
 
-    assert result["status"] == "applied_no_bench"
+    assert result["status"] == "kept"
     assert (intended / "src.py").read_text().endswith("return 2\n")
     assert (unrelated / "src.py").read_text().endswith("return 1\n")
 
 
 @pytest.mark.asyncio
-async def test_recorded_patch_root_survives_symlinked_session(tmp_path: Path):
+async def test_recorded_patch_root_survives_symlinked_session(tmp_path: Path, monkeypatch):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     alias = tmp_path / "session-alias"
@@ -751,14 +772,15 @@ async def test_recorded_patch_root_survives_symlinked_session(tmp_path: Path):
         done_payload_override={"patches_written": [str(patch)], "patch_roots": {str(patch): str(intended)}},
     )
     executor = IntegratePatchExecutor(session_dir=alias)
+    _stub_bench(monkeypatch, executor)
     ctx = _make_ctx(
         "integrate-complete-roots",
-        {"specialist_task_id": "complete-roots", "framework_source_root": str(unrelated), "apply_only": True},
+        {"specialist_task_id": "complete-roots", "framework_source_root": str(unrelated), "base_tput": _BASE_TPUT},
     )
 
     result = await executor(ctx)
 
-    assert result["status"] == "applied_no_bench", result
+    assert result["status"] == "kept", result
     assert (intended / "new.py").read_text() == "new\n"
     assert not (unrelated / "new.py").exists()
 
@@ -930,17 +952,11 @@ async def test_executor_accepts_runtime_ready_aiter_model_config(tmp_path: Path,
         encoding="utf-8",
     )
 
-    result = await IntegratePatchExecutor(session_dir=session_dir)(
-        _make_ctx(
-            "t-int-tuned",
-            {
-                "specialist_task_id": "t-spec-tuned",
-                "apply_only": True,
-            },
-        )
-    )
+    executor = IntegratePatchExecutor(session_dir=session_dir)
+    _stub_bench(monkeypatch, executor)
+    result = await executor(_make_ctx("t-int-tuned", {"specialist_task_id": "t-spec-tuned", "base_tput": _BASE_TPUT}))
 
-    assert result["status"] == "applied_no_bench"
+    assert result["status"] == "kept"
     assert target.read_text(encoding="utf-8") == artifact.read_text(encoding="utf-8")
 
 
@@ -960,8 +976,8 @@ def test_an_aiter_model_config_is_not_checked_without_a_session_card(tmp_path: P
 
 
 @pytest.mark.asyncio
-async def test_executor_config_changes_only_no_patches(tmp_path: Path):
-    """config_changes-only (no patches) still proceeds under apply_only=True."""
+async def test_executor_config_changes_only_no_patches(tmp_path: Path, monkeypatch):
+    """A round that changes only the launch config (no patches) is still benched, with that config."""
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     workspace = session_dir / "runs" / "specialist" / "t-spec-5"
@@ -978,22 +994,24 @@ async def test_executor_config_changes_only_no_patches(tmp_path: Path):
         )
     )
     executor = IntegratePatchExecutor(session_dir=session_dir)
+    launched = _stub_bench(monkeypatch, executor)
     ctx = _make_ctx(
         "t-int-5",
         {
             "specialist_task_id": "t-spec-5",
             "config_changes": {"VLLM_USE_AITER": "1"},
-            "apply_only": True,
+            "base_tput": _BASE_TPUT,
         },
     )
     result = await executor(ctx)
-    assert result["status"] == "applied_no_bench"
+    assert result["status"] == "kept"
+    assert launched == [{"extra_server_args": "", "extra_envs": {"VLLM_USE_AITER": "1"}}]
     assert result["extra_envs_applied"] == {"VLLM_USE_AITER": "1"}
     assert result["patches_applied"] == []
 
 
 @pytest.mark.asyncio
-async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path):
+async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path, monkeypatch):
     session_dir = tmp_path / "session"
     workspace = session_dir / "runs" / "specialist" / "t-spec-explicit"
     workspace.mkdir(parents=True)
@@ -1002,6 +1020,7 @@ async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path):
         encoding="utf-8",
     )
     executor = IntegratePatchExecutor(session_dir=session_dir)
+    launched = _stub_bench(monkeypatch, executor)
     extra_args = '--kv-cache-dtype fp8 --compilation-config \'{"mode": "max-autotune"}\''
     result = await executor(
         _make_ctx(
@@ -1010,12 +1029,13 @@ async def test_executor_accepts_explicit_server_args_and_envs(tmp_path: Path):
                 "specialist_task_id": "t-spec-explicit",
                 "extra_server_args": extra_args,
                 "extra_envs": {"VLLM_ROCM_USE_AITER": "1"},
-                "apply_only": True,
+                "base_tput": _BASE_TPUT,
             },
         )
     )
 
-    assert result["status"] == "applied_no_bench"
+    assert result["status"] == "kept"
+    assert launched == [{"extra_server_args": extra_args, "extra_envs": {"VLLM_ROCM_USE_AITER": "1"}}]
     assert result["extra_server_args_applied"] == extra_args
     assert result["extra_envs_applied"] == {"VLLM_ROCM_USE_AITER": "1"}
 
@@ -2533,7 +2553,6 @@ async def test_executor_refuses_an_unvetted_blob_without_invoking_git(tmp_path: 
             {
                 "specialist_task_id": "t-spec-vet",
                 "framework_source_root": str(repo),
-                "apply_only": True,
             },
         )
     )
@@ -2644,7 +2663,7 @@ async def test_unreadable_head_refuses_before_the_operator_work_is_stashed(tmp_p
     state.record_specialist_patch_verdict("t-spec-head", "approve")
     ctx = _make_ctx(
         "t-int-head",
-        {"specialist_task_id": "t-spec-head", "framework_source_root": str(repo), "apply_only": True},
+        {"specialist_task_id": "t-spec-head", "framework_source_root": str(repo)},
     )
     ctx.extra["shared_state"] = state
 

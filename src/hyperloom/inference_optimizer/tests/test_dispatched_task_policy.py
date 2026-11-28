@@ -128,10 +128,7 @@ async def test_dispatched_integrate_patch_without_critic_verdict_is_cancelled(tm
     task, _ = await sub.tasks.create_or_return_existing(
         TaskSpec(
             kind="integrate_patch",
-            params={
-                "specialist_task_id": "evil0",
-                "apply_only": True,
-            },
+            params={"specialist_task_id": "evil0"},
             idempotency_key="forged-integrate",
         ),
     )
@@ -216,7 +213,7 @@ async def test_dispatched_admitted_row_passes_delegate_gates(tmp_path, monkeypat
 def test_validate_dispatched_task_rejects_missing_specialist_task_id(tmp_path, monkeypatch):
     gate, _sd = _gate(tmp_path, monkeypatch)
     with pytest.raises(PolicyDenied) as exc:
-        gate.validate_dispatched_task("integrate_patch", {"apply_only": True})
+        gate.validate_dispatched_task("integrate_patch", {})
     assert exc.value.rule == "integrate_patch_requires_critic_verdict"
 
 
@@ -454,7 +451,7 @@ async def test_dispatched_integrate_patch_with_verdict_passes(tmp_path, monkeypa
     task, _ = await sub.tasks.create_or_return_existing(
         TaskSpec(
             kind="integrate_patch",
-            params={"specialist_task_id": "spec-ok", "apply_only": True},
+            params={"specialist_task_id": "spec-ok"},
             idempotency_key="legit-integrate",
         ),
     )
@@ -479,7 +476,7 @@ async def test_dispatched_integrate_patch_resume_with_persisted_verdict_passes(t
     task, _ = await tasks.create_or_return_existing(
         TaskSpec(
             kind="integrate_patch",
-            params={"specialist_task_id": "spec-resume", "apply_only": True},
+            params={"specialist_task_id": "spec-resume"},
             idempotency_key="resume-integrate",
         ),
     )
@@ -535,7 +532,7 @@ async def test_runner_without_policy_skips_dispatch_validation(tmp_path, monkeyp
     task, _ = await sub.tasks.create_or_return_existing(
         TaskSpec(
             kind="integrate_patch",
-            params={"specialist_task_id": "no-gate", "apply_only": True},
+            params={"specialist_task_id": "no-gate"},
             idempotency_key="no-policy-gate",
         ),
     )

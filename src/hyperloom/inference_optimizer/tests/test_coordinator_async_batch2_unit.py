@@ -690,9 +690,30 @@ async def test_resume_warns_about_a_kept_patch_with_no_snapshot_to_install(coord
     assert coord.shared_state.stop_reason != PATCH_RECOVERY_INCOMPLETE_STOP_REASON
 
 
+class _Killed(BaseException):
+    """The coordinator process dying under an integrate attempt: nothing after the raise runs."""
+
+
+async def _integrate_killed_at_the_bench(executor, ctx, monkeypatch):
+    """Run ``executor`` up to its bench and stop it dead there; the attempt as the kill found it."""
+    attempts = []
+
+    async def killed(attempt, _params):
+        attempts.append(attempt)
+        raise _Killed
+
+    monkeypatch.setattr(executor, "_stage_gate", killed)
+    # A killed process runs no handler, so the attempt's own restore does not run either.
+    monkeypatch.setattr(executor, "_finish_attempt", lambda _attempt, result: result)
+    with pytest.raises(_Killed):
+        await executor(ctx)
+    (attempt,) = attempts
+    return attempt
+
+
 @pytest.fixture
 def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
-    """Apply real local files, then discard the live state before resume."""
+    """Apply real local files, kill the attempt at its bench, then discard the live state before resume."""
     from hyperloom.inference_optimizer.session.session_paths import runs_dir
     from hyperloom.orchestrator.actions.executors import _multi_node_env, integrate_patch as ip
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
@@ -714,7 +735,6 @@ def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
             "specialist_task_id": "spec-restore",
             "framework_source_root": str(root),
             "output_dir": str(output),
-            "apply_only": True,
         }
         if patches:
             params["patches"] = []
@@ -736,14 +756,21 @@ def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
         task, _ = await coord.tasks.create_or_return_existing(
             TaskSpec(kind="integrate_patch", params=params, idempotency_key="pending-restore")
         )
-        result = await ip.IntegratePatchExecutor(session_dir=coord.session_dir)(
-            RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state})
+        attempt = await _integrate_killed_at_the_bench(
+            ip.IntegratePatchExecutor(session_dir=coord.session_dir),
+            RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state}),
+            monkeypatch,
         )
-        assert result["status"] == "applied_no_bench", result
         assert (root / "cfg.json").read_text(encoding="utf-8") == ("C\n" if patches else "B\n")
         coord.shared_state = SharedState.load_or_init(coord.session_dir)
         assert coord.shared_state.pending_integrate["task_id"] == task.task_id
-        return SimpleNamespace(root=root, output=output, task=task, result=result)
+        return SimpleNamespace(
+            root=root,
+            output=output,
+            task=task,
+            patches_applied=[str(patch) for patch in attempt.applied],
+            artifacts_applied=attempt.applied_artifacts,
+        )
 
     return apply
 
@@ -764,7 +791,7 @@ async def test_pending_restore_unwinds_dependent_patches_to_original(coord: Coor
 async def test_pending_restore_artifact_only_survives_lost_memory_and_repeats(coord: Coordinator, pending_candidate):
     candidate = await pending_candidate(two_artifacts=True)
     report = {"fixes": [], "warnings": []}
-    candidate.result.clear()
+    candidate.artifacts_applied.clear()
 
     await coord.writeback._resume_recover_pending_integrate(report)
 
@@ -781,7 +808,7 @@ async def test_pending_restore_artifact_only_survives_lost_memory_and_repeats(co
 @pytest.mark.asyncio
 async def test_pending_restore_failure_keeps_sentinel_backup_and_runtime(coord: Coordinator, pending_candidate):
     candidate = await pending_candidate(two_artifacts=True)
-    backup = Path(candidate.result["artifacts_applied"][0]["backup"])
+    backup = Path(candidate.artifacts_applied[0]["backup"])
     backup_content = backup.read_bytes()
     evidence = backup.parent / "retained-evidence.bak"
     evidence.write_bytes(backup_content)
@@ -826,7 +853,7 @@ async def test_pending_restore_never_undoes_kept_patch_outside_tail_window(
                 "status": "kept",
                 "specialist_task_id": "spec-restore",
                 "output_throughput": 125.0,
-                "patches_applied": candidate.result["patches_applied"],
+                "patches_applied": candidate.patches_applied,
                 "workspace": str(candidate.output),
             },
         },
@@ -907,6 +934,10 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
     monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(root))
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     executor = ip.IntegratePatchExecutor(session_dir=coord.session_dir)
+
+    async def kept(_attempt, _params):
+        return {"status": "kept"}
+
     for index, content in enumerate(("KEPT", "CANDIDATE")):
         sid = f"reuse-{index}"
         workspace = runs_dir(coord.session_dir, "specialist", sid)
@@ -923,14 +954,17 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
                     "framework_source_root": str(root),
                     "output_dir": str(output),
                     "artifacts": [{"source": str(source), "target": str(target)}],
-                    "apply_only": True,
                 },
             ),
         )
-        result = await executor(RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state}))
-        assert result["status"] == "applied_no_bench", result
+        ctx = RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state})
         if index == 0:
+            monkeypatch.setattr(executor, "_stage_gate", kept)
+            result = await executor(ctx)
+            assert result["status"] == "kept", result
             coord.shared_state.pending_integrate = {}
+        else:
+            await _integrate_killed_at_the_bench(executor, ctx, monkeypatch)
     assert target.read_text() == "CANDIDATE"
     report = {"fixes": [], "warnings": []}
     await coord.writeback._resume_recover_pending_integrate(report)
@@ -941,7 +975,7 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
 @pytest.mark.asyncio
 async def test_failed_pending_restore_blocks_resume_before_followup_actions(coord, pending_candidate, monkeypatch):
     candidate = await pending_candidate(two_artifacts=True)
-    Path(candidate.result["artifacts_applied"][0]["backup"]).unlink()
+    Path(candidate.artifacts_applied[0]["backup"]).unlink()
     coord.writeback._resumed_from["is_resume"] = True
 
     async def forbidden(*_args, **_kwargs):
@@ -1113,7 +1147,7 @@ async def test_resume_clears_a_restored_marker_whose_runner_never_finished(coord
 
 
 @pytest.fixture
-def lost_execution_integrate(coord: Coordinator, pending_candidate, tmp_path: Path, monkeypatch):
+def lost_execution_integrate(coord: Coordinator, pending_candidate, tmp_path: Path):
     """An integrate whose execution environment died with the candidate applied over the operator's stash.
 
     The executor runs for real up to the durable ``ready`` phase and is then
@@ -1124,12 +1158,10 @@ def lost_execution_integrate(coord: Coordinator, pending_candidate, tmp_path: Pa
     import shutil
     import subprocess
 
-    from hyperloom.orchestrator.actions.executors import integrate_patch as ip
     from hyperloom.orchestrator.state.shared_state import SharedState
     from hyperloom.orchestrator.tests._helpers import init_git_repo
 
     root = tmp_path / "candidate-framework"
-    monkeypatch.setattr(ip.IntegratePatchExecutor, "_finish_attempt", lambda _self, _attempt, result: result)
 
     async def lose(*, owner_scope: str, replace_tree: bool, legacy: bool = False, phase: str = "ready"):
         (root / "operator-notes.txt").write_text("uncommitted operator work\n", encoding="utf-8")
@@ -1213,10 +1245,11 @@ async def test_resume_discharges_an_integrate_whose_tree_went_with_its_execution
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["before_stash", "applied_with_restored_stash"])
-async def test_resume_discharges_a_replaced_tree_in_any_undischarged_phase(coord, lost_execution_integrate, phase):
-    """The phases the ordinary restore refuses outright still have nothing left to undo in a new checkout."""
-    lost = await lost_execution_integrate(owner_scope="lost-container", replace_tree=True, phase=phase)
+async def test_resume_discharges_a_replaced_tree_whose_attempt_stopped_before_its_stash(
+    coord, lost_execution_integrate
+):
+    """The phase the ordinary restore refuses outright still has nothing left to undo in a new checkout."""
+    lost = await lost_execution_integrate(owner_scope="lost-container", replace_tree=True, phase="before_stash")
 
     report = await coord.writeback._resume_consistency_pass()
 
@@ -1315,7 +1348,6 @@ def ordinary_integrate_completion(coord: Coordinator, tmp_path: Path):
         ("files_restored", "failed", "integrate_restore_incomplete"),
         ("ready", "reverted", ""),
         ("accepted", "reverted", ""),
-        ("accepted", "applied_no_bench", ""),
         ("restored", "kept", ""),
         (None, "apply_failed", "git_apply_failed"),
         ("accepted", "kept", "integrate_restore_incomplete"),
@@ -1392,23 +1424,6 @@ async def test_ordinary_integrate_completion_clears_only_confirmed_matching_mark
     assert bool(coord.shared_state.optimization_stack) is promoted
     persisted = json.loads((coord.session_dir / "state.json").read_text(encoding="utf-8"))
     assert persisted["pending_integrate"] == {}
-    assert candidate.backup.read_bytes() == b"accepted source before candidate"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["applied", "applied_with_restored_stash"])
-async def test_ordinary_integrate_completion_apply_only_retains_ungraded_recovery(
-    coord, ordinary_integrate_completion, phase
-):
-    candidate = await ordinary_integrate_completion(phase=phase, status="applied_no_bench")
-    await coord.writeback.promote_to_shared_state("integrate_patch", candidate.result, task=candidate.task)
-
-    assert coord.shared_state.pending_integrate == candidate.pending
-    assert coord.shared_state.current_best == candidate.anchor
-    assert coord.shared_state.optimization_stack == []
-    assert not coord.shared_state.stop_reason
-    persisted = json.loads((coord.session_dir / "state.json").read_text(encoding="utf-8"))
-    assert persisted["pending_integrate"] == candidate.pending
     assert candidate.backup.read_bytes() == b"accepted source before candidate"
 
 

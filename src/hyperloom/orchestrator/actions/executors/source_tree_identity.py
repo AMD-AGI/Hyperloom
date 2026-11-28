@@ -31,7 +31,7 @@ TREE_INSTANCE_FILE = "hyperloom-source-tree-id"
 _ENCODING = "utf-8"
 _GIT_TIMEOUT_SEC = 30.0
 _DISCHARGED_PHASES = frozenset({"restored", "accepted"})
-_LEGACY_INFERRED_PHASES = frozenset({"ready", "applied", "files_restored", "applied_with_restored_stash"})
+_LEGACY_INFERRED_PHASES = frozenset({"ready", "files_restored"})
 
 
 def _instance_path(root: Path) -> Path:
