@@ -708,6 +708,24 @@ def test_a_file_that_cannot_be_restored_leaves_the_window_owed_and_a_later_undo_
     assert _state(repo) == before
 
 
+@pytest.mark.parametrize("path", ["mod.py", "new/sub/made.py"], ids=["rewritten", "created"])
+def test_a_symbolic_link_put_where_the_window_wrote_is_not_followed_by_the_undo(
+    repo: Path, session: Path, tmp_path: Path, path: str
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("DO NOT TOUCH\n", encoding="utf-8")
+    window = open_window(session, "test", "linked")
+    window.land(repo, _CANDIDATE, "candidate")
+    (repo / path).unlink()
+    (repo / path).symlink_to(elsewhere)
+
+    unsettled = window.undo()
+
+    assert isinstance(unsettled, Unsettled) and unsettled.paths == (str(repo / path),)
+    assert elsewhere.read_text(encoding="utf-8") == "DO NOT TOUCH\n"
+    assert (repo / path).is_symlink()
+
+
 def test_a_record_that_cannot_be_made_durable_leaves_the_undo_owed(repo: Path, session: Path, monkeypatch) -> None:
     window = open_window(session, "test", "owed")
     window.land(repo, _CANDIDATE, "candidate")

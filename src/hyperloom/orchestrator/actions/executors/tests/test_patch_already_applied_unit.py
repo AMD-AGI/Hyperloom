@@ -15,11 +15,12 @@ from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.orchestrator.actions.executors.patching._apply_feedback import PresenceCheck
-from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _apply_patch_no_git
+from hyperloom.orchestrator.delivery.change import Present, Written, open_window
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task
 from hyperloom.orchestrator.tests._helpers import git_commit_all
+from hyperloom_common.patch_apply import Refusal, Refused
 
 
 _SUBSET = """\
@@ -85,31 +86,22 @@ def _patch(root: Path, name: str, body: str) -> Path:
     return p
 
 
-@pytest.fixture
-def workspace(tmp_path):
-    """A source tree, a patch dir and a backup dir, all under tmp_path."""
-    src = tmp_path / "src"
-    _tree(src)
-    patches = tmp_path / "patches"
-    patches.mkdir()
-    return src, patches, tmp_path / "backups"
+def _land(tmp_path: Path, src: Path, body: str) -> Written | Present | Refused:
+    """Land ``body`` in ``src`` through a change window of its own."""
+    return open_window(tmp_path / "session", "test", "patch").land(src, body, "patch")
 
 
-def test_nogit_subset_then_superset_fails_closed(workspace):
+def test_a_patch_the_tree_holds_only_part_of_is_refused_and_writes_nothing(tmp_path):
     """The reverse order is only *partly* satisfied, so it must fail, not no-op."""
-    src, patches, backups = workspace
-    sup = _patch(patches, "superset.patch", _SUPERSET)
-    sub = _patch(patches, "subset.patch", _SUBSET)
+    src = _channel_tree(tmp_path, False)
+    assert isinstance(_land(tmp_path, src, _SUBSET), Written)
 
-    first = _apply_patch_no_git(src, sub, backups, seq_offset=0)
-    assert first.ok
-    second = _apply_patch_no_git(src, sup, backups, seq_offset=len(first.backups))
-    assert not second.ok
-    assert "failed at all strip levels" in second.error
-    assert second.feedback is not None, "a real failure must carry reauthor feedback"
-    assert second.present_by is None
+    second = _land(tmp_path, src, _SUPERSET)
+
+    assert isinstance(second, Refused) and second.reason is Refusal.DOES_NOT_APPLY
+    assert second.detail, "a real failure must carry what the tools said, for the re-author"
     # Nothing was half-applied: beta is untouched.
-    assert "old_beta" in (src / "mod" / "beta.py").read_text(encoding="utf-8")
+    assert (src / "mod" / "beta.py").read_text(encoding="utf-8") == "header\nold_beta\nfooter\n"
 
 
 def _git_tree(root: Path) -> None:
@@ -142,21 +134,13 @@ def _settle(root: Path, git_tree: bool, message: str) -> None:
 
 
 def test_superset_then_subset_is_a_noop(tmp_path):
-    """Subset after superset succeeds with no backups; both edits survive."""
+    """Subset after superset is present and writes nothing; both edits survive."""
     src = _channel_tree(tmp_path, False)
-    sup = _patch(tmp_path, "superset.patch", _SUPERSET)
-    sub = _patch(tmp_path, "subset.patch", _SUBSET)
+    first = _land(tmp_path, src, _SUPERSET)
+    assert isinstance(first, Written) and len(first.files) == 2
 
-    first = _apply_patch_no_git(src, sup, tmp_path / "bak")
-    assert first.ok, first.error
-    assert first.present_by is None
-
-    second = _apply_patch_no_git(src, sub, tmp_path / "bak")
-    assert second.ok, second.error
-    assert second.feedback is None
-    assert second.present_by is PresenceCheck.PATCH_REVERSE_DRY_RUN
-    # The no-op owns no backups — the patch that made the edits owns them, so a revert restores the tree exactly once.
-    assert second.backups == []
+    # The no-op owns no file: the patch that made the edits owns them, so an undo restores the tree exactly once.
+    assert _land(tmp_path, src, _SUBSET) == Present()
 
     assert "new_alpha" in (src / "mod" / "alpha.py").read_text(encoding="utf-8")
     assert "new_beta" in (src / "mod" / "beta.py").read_text(encoding="utf-8")
@@ -165,14 +149,12 @@ def test_superset_then_subset_is_a_noop(tmp_path):
 def test_unrelated_patch_still_fails(tmp_path):
     """A patch that genuinely does not apply keeps failing with feedback."""
     src = _channel_tree(tmp_path, False)
-    bad = _patch(tmp_path, "bad.patch", _UNRELATED)
 
-    result = _apply_patch_no_git(src, bad, tmp_path / "bak")
+    result = _land(tmp_path, src, _UNRELATED)
 
-    assert not result.ok
-    assert result.feedback is not None
-    assert result.present_by is None
-    assert result.backups == []
+    assert isinstance(result, Refused) and result.reason is Refusal.DOES_NOT_APPLY
+    assert result.detail
+    assert (src / "mod" / "alpha.py").read_text(encoding="utf-8") == "header\nold_alpha\nfooter\n"
 
 
 # What ``git format-patch`` puts before the diff.
@@ -187,13 +169,10 @@ def test_deletion_of_a_drifted_file_is_a_failure_not_present(tmp_path, header):
     """The file the patch deletes is still there with other content, so undoing the deletion cannot prove presence."""
     src = _channel_tree(tmp_path, False)
     (src / "mod" / "alpha.py").write_text("header\ndrifted\nfooter\n", encoding="utf-8")
-    patch = _patch(tmp_path, "delete.patch", header + _DELETE_ALPHA)
 
-    result = _apply_patch_no_git(src, patch, tmp_path / "bak")
+    result = _land(tmp_path, src, header + _DELETE_ALPHA)
 
-    assert not result.ok
-    assert result.present_by is None
-    assert result.feedback is not None
+    assert isinstance(result, Refused) and result.reason is Refusal.DOES_NOT_APPLY
     assert (src / "mod" / "alpha.py").read_text(encoding="utf-8") == "header\ndrifted\nfooter\n"
 
 
@@ -201,12 +180,8 @@ def test_deletion_already_carried_out_is_present(tmp_path):
     """With the file gone there is nothing left to anchor on, and the deletion is a satisfied no-op."""
     src = _channel_tree(tmp_path, False)
     (src / "mod" / "alpha.py").unlink()
-    patch = _patch(tmp_path, "delete.patch", _DELETE_ALPHA)
 
-    result = _apply_patch_no_git(src, patch, tmp_path / "bak")
-
-    assert result.ok, result.error
-    assert result.present_by is PresenceCheck.PATCH_REVERSE_DRY_RUN
+    assert _land(tmp_path, src, _DELETE_ALPHA) == Present()
 
 
 def _make_ctx(task_id: str, params: dict, state: SharedState) -> RunnerContext:
