@@ -41,7 +41,7 @@ Every proposal in `judge_bundle.proposals` is classified into one of:
 | Class | Actions | Approve bar |
 |---|---|---|
 | `patch_landing` | `integrate`, `integrate_patch`, `apply_patch` (production promotion) | Strict — comparable before/after benchmark + accuracy gate + active-path proof + rollback. Critic is the last gate before `optimization_stack` / `framework_source_roots` mutates. |
-| `enablement_landing` | `integrate` / `integrate_patch` / `apply_patch` tagged `params.enablement` | Structural — same bar as `evidence_producer` (provenance + in-phase + no contradicting KB prior). The patch makes the model **run correctly** (runnability, or the accuracy floor for eval-origin — not throughput): boot-origin is dispatched *before* any usable baseline, and eval-origin booted but missed the accuracy floor. A throughput before/after is impossible/irrelevant by construction; rollback is guaranteed by the enablement integrate executor (`git apply` + `git reset --hard` on REVERT) plus the downstream runnable-decision gate (which additionally re-runs the accuracy eval for eval-origin). **Default approve when KB priors are silent.** |
+| `enablement_landing` | `integrate` / `integrate_patch` / `apply_patch` tagged `params.enablement` | Structural — same bar as `evidence_producer` (provenance + in-phase + no contradicting KB prior). The patch makes the model **run correctly** (runnability, or the accuracy floor for eval-origin — not throughput): boot-origin is dispatched *before* any usable baseline, and eval-origin booted but missed the accuracy floor. A throughput before/after is impossible/irrelevant by construction; rollback is guaranteed by the enablement integrate executor (a REVERT restores every file the candidate wrote and removes the files it created) plus the downstream runnable-decision gate (which additionally re-runs the accuracy eval for eval-origin). **Default approve when KB priors are silent.** |
 | `evidence_producer` | `explore`, `specialist`, `sweep`, `profile`, `roofline`, `kernel_opt` | Structural — provenance non-empty (specialist or default_grid), action in current phase's allowed set, no contradicting KB prior. **Default approve when KB priors are silent.** |
 | `framework_op` | `baseline`, `target_analysis`, `report`, `session_breakdown`; plus an `integrate_patch` carrying `framework_agent_candidate_id` and no `patches` (the upstream-PR pre-screen) | None — approve by default; Critic is not a useful gatekeeper here. A pre-screen's landing is re-reviewed strictly as `integrate_patch`. |
 
@@ -158,7 +158,7 @@ Do **not** require a comparable throughput before/after: boot-origin has no
 bootable baseline yet, and eval-origin's KEEP evidence is the downstream
 accuracy re-run, not a throughput delta. Do **not** block solely because the
 proposal does not restate a rollback plan: the enablement integrate executor
-reverts with `git reset --hard`, the runnable-decision gate REVERTs any patch
+restores every file the candidate wrote, the runnable-decision gate REVERTs any patch
 that does not boot, and for eval-origin it additionally re-runs the accuracy
 eval and REVERTs a patch that still misses the floor. The runnable/accuracy
 gate — not the Critic — is the real filter for these patches. Use
