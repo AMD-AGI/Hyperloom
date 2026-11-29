@@ -516,7 +516,7 @@ class _Round:
 
     def _acquire(self, lifecycle: ServerLifecycle, client: ClientTool | AgentxTool) -> Server | Stop:
         """The round's server; an AgentX round that boots one builds its replay's dataset while it does."""
-        if self.config.lifecycle.mode.finds_server or not isinstance(client, AgentxTool):
+        if not (isinstance(client, AgentxTool) and agentx.preps_dataset(self.config)):
             return lifecycle.acquire()
         prep = DatasetPrep.start(self.config, client)
         try:

@@ -203,13 +203,19 @@ def client_argv(tool: AgentxTool, config: SuiteConfig) -> tuple[str, ...]:
     return _profile_argv(tool, config, base_url, outputs)
 
 
+def preps_dataset(config: SuiteConfig) -> bool:
+    """Whether the round builds the replay's dataset while it boots its server (:class:`DatasetPrep`); a round that
+    finds its server keeps aiperf's own dataset cache."""
+    return not config.lifecycle.mode.finds_server
+
+
 def measured_invocation(config: SuiteConfig, tool: AgentxTool) -> ClientInvocation:
     """The replay as ``launch.json`` records it, before the round's server is up."""
     workload = _workload(config)
     cache = RunLayout(Path(config.paths.run_dir)).aiperf_dataset_cache
     return ClientInvocation(
         argv=client_argv(tool, config),
-        env={**workload.client_env, _DATASET_CACHE_ENV: str(cache)},
+        env={**workload.client_env, **({_DATASET_CACHE_ENV: str(cache)} if preps_dataset(config) else {})},
         seed=workload.seed,
         warmup_seed=workload.warmup_seed,
     )

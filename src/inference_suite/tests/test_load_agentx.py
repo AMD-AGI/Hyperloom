@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from inference_suite.contracts import FailedStep, RunLayout, SuiteConfig, WorkloadKind
+from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout, SuiteConfig, WorkloadKind
 from inference_suite.load import agentx
 from inference_suite.load.agentx import (
     AgentxRound,
@@ -63,7 +63,6 @@ _FAKE_HARNESS = textwrap.dedent(
     with open(os.environ["FAKE_CALLS"], "a") as calls:
         calls.write(json.dumps(argv) + "\\n")
     if "agentx_cli" in argv:
-        os.makedirs(os.path.join(cache, "key"), exist_ok=True)
         artifacts = argv[argv.index("--output-artifact-dir") + 1]
         os.makedirs(artifacts, exist_ok=True)
         shutil.copy(os.environ["FAKE_EXPORT"], os.path.join(artifacts, "profile_export.jsonl"))
@@ -235,6 +234,13 @@ def test_export_counts_refuse_a_line_that_is_not_a_record(tmp_path: Path):
     export.write_text("[1]\n")
     with pytest.raises(ValueError, match="line 1"):
         export_counts(export)
+
+
+@pytest.mark.parametrize("mode", [LifecycleMode.EXTERNAL, LifecycleMode.REUSE])
+def test_a_round_that_finds_its_server_replays_on_aiperfs_own_dataset_cache(tmp_path, harness, mode):
+    config = replace(_config(tmp_path), lifecycle=Lifecycle(mode, None if mode is LifecycleMode.EXTERNAL else "pids"))
+    assert not agentx.preps_dataset(config)
+    assert "AIPERF_DATASET_MMAP_CACHE_DIR" not in measured_invocation(config, harness).env
 
 
 def test_run_replays_then_aggregates_and_keeps_counts_that_agree(tmp_path, harness):

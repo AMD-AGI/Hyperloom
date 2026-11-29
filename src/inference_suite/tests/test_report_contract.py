@@ -364,6 +364,7 @@ def test_a_report_without_its_power_section_or_agentx_token_counts_is_refused() 
         e2e_norm_intvty={"p50": 30.0, "p90": None},
         stopped_by_threshold=False,
         fast_mode=False,
+        dataset_cache_hit=False,
     )
     document = _document(_report(workload_kind=WorkloadKind.AGENTX, fixed=None, agentx=agentx))
     without_power = {key: value for key, value in document.items() if key != "power"}

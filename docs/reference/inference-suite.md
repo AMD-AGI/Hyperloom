@@ -194,7 +194,7 @@ replay builds the dataset itself as before; the round never fails for it. The
 prep logs to `client/agentx_prep.log`; its scratch directory,
 `client/agentx_prep/`, is removed once it stops. The round removes the cache
 however it ends, completed, failed or cancelled, before or after its server is
-ready, so the run directory it leaves never holds the dataset. A `reuse` or `external` round, which boots no server, runs no prep.
+ready, so the run directory it leaves never holds the dataset. A `reuse` or `external` round, which boots no server, runs no prep and leaves the replay on aiperf's own dataset cache.
 
 A fixed round sends InferenceX's random prompts of `ISL` tokens, each answered to
 exactly `OSL` tokens. A point that sets `DATASET_PATH`, an absolute path to a JSONL

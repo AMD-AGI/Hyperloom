@@ -481,9 +481,9 @@ class AgentxResult:
     e2e_norm_intvty: Mapping[str, float | None]
     stopped_by_threshold: bool
     fast_mode: bool
+    dataset_cache_hit: bool | None
     request_export: str | None = None
     pairing_key: str | None = None
-    dataset_cache_hit: bool | None = None
 
     def __post_init__(self) -> None:
         _measured(self.counts, AGENTX_COUNT_KEYS, frozenset(AGENTX_COUNT_KEYS), "the AgentX counts")

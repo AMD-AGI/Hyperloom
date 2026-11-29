@@ -117,6 +117,7 @@ def _agentx_result(counts: dict[str, int] | None = None, **overrides: object) ->
         e2e_norm_intvty={"p50": 30.0, "p90": None},
         stopped_by_threshold=False,
         fast_mode=False,
+        dataset_cache_hit=False,
     )
     fields.update(overrides)
     return AgentxResult(**fields)
