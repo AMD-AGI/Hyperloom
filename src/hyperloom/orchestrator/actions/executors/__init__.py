@@ -9,7 +9,7 @@ from .explore import explore_executor
 from .report import report_executor
 from .session_breakdown import session_breakdown_executor
 from .target_analysis import TargetAnalysisExecutor
-from .workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
@@ -30,8 +30,8 @@ from hyperloom.rounds.subprocess_kill import (
     RoundWatch,
     run_with_session_kill,
 )
-from .workload._agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME, AgentxCheckpoint
-from .workload._agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS, refuse_cacheless_agentx_baseline
+from hyperloom.rounds.workload.agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME, AgentxCheckpoint
+from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS, refuse_cacheless_agentx_baseline
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder, read_round_launch
 from ._suite.config import CHECK_SERVER_ENVS, fixed_workload

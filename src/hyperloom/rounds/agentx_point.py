@@ -133,7 +133,7 @@ def apply_launch_changes(
     """
     from hyperloom.inference_optimizer.grid_server_args import compose_server_args, dedupe_extra_server_args
 
-    from hyperloom.rounds.spec_decode_pin import refuse_unpinned_speculative_change
+    from .spec_decode_pin import refuse_unpinned_speculative_change
 
     agentx = benchmark["agentx"]
     if not isinstance(agentx, dict):
@@ -275,7 +275,7 @@ def enable_profile(config_path: Path) -> None:
     """
     from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
 
-    from hyperloom.rounds.profile_setup import (
+    from .profile_setup import (
         apply_sglang_shape_tool,
         patch_for_profile,
         shape_discovery_enabled,

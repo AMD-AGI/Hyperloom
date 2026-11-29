@@ -292,7 +292,7 @@ class TestExploreGrid:
 
 
 def _default_config(kind: str):
-    from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+    from hyperloom.rounds.workload import workload_envs as we
     from hyperloom.orchestrator.actions.executors import profile as pf
 
     return {"baseline": we.default_baseline_config, "profile": pf._default_profile_config}[kind]()

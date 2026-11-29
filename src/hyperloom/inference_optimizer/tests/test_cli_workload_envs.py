@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.cli.launch_shape import (
     _resolve_workload_knobs,
 )
 from hyperloom.inference_optimizer.cli.parser import _redact_unknown_args
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     FrameworkScriptMismatchError,
     materialize_config_with_envs,
     BenchmarkTarget,

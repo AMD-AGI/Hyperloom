@@ -29,7 +29,7 @@ from hyperloom.orchestrator.tests._helpers import integrate_extra, variant_resul
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.delivery import change
 from hyperloom.orchestrator.delivery.change import ChangeWindow
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     FrameworkScriptMismatchError,
 )
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext

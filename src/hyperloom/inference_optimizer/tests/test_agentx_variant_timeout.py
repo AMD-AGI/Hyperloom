@@ -19,12 +19,12 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     variant_conc,
 )
 from hyperloom.orchestrator.actions.executors.grid._grid_base import sync_benchmark_timeout
-from hyperloom.orchestrator.actions.executors.benchmark_config import composed_benchmark_timeout_sec
+from hyperloom.rounds.benchmark_config import composed_benchmark_timeout_sec
 from hyperloom.rounds.subprocess_kill import (
     resolve_benchmark_timeouts,
     sync_agentx_phase_wait,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 
 @pytest.mark.parametrize("declared", [1800, 2400, 36000])

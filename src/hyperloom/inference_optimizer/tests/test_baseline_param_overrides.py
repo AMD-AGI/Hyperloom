@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.grid._grid_inputs import sanitize_script_name
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     materialize_config_with_envs,
     BenchmarkTarget,
     LaunchLayer,

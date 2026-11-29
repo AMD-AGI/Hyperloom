@@ -20,7 +20,7 @@ from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_session_base
 
-from hyperloom.rounds.subprocess_kill import (
+from .subprocess_kill import (
     BENCHMARK_TIMEOUT_ENV,
     default_benchmark_timeout_sec,
     resolve_benchmark_timeouts,

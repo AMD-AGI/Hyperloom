@@ -20,12 +20,12 @@ from hyperloom.inference_optimizer.cli.benchmark_config import (
     write_agentx_benchmark,
 )
 from hyperloom.inference_optimizer.cli.parser import _build_parser
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
     LaunchLayer,
 )
-from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
+from hyperloom.rounds.agentx_point import enable_profile
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 
 

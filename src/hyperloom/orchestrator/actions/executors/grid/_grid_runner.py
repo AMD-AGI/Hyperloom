@@ -34,8 +34,8 @@ from hyperloom.rounds.stop_attribution import (
     STOPPED_BY_THE_RUN,
     StoppedByTheRun,
 )
-from ..workload._benchmark_runtime import apply_runtime_benchmark_overrides
-from ..workload._agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
+from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
+from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
 from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
@@ -45,8 +45,12 @@ from hyperloom.rounds.subprocess_kill import (
 from ..benchmark_result import round_succeeded
 from .._suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
 from .._suite.rounds import SuiteRoundRefused, suite_route
-from ..benchmark_config import composed_benchmark_timeout_sec
-from ..workload._launch_evidence import RequestedLaunch, build_launch_evidence, persist_measurement_evidence
+from hyperloom.rounds.benchmark_config import composed_benchmark_timeout_sec
+from hyperloom.rounds.workload.launch_evidence import (
+    RequestedLaunch,
+    build_launch_evidence,
+    persist_measurement_evidence,
+)
 from hyperloom.rounds.spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
 from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
@@ -55,8 +59,8 @@ from hyperloom.inference_optimizer import speculative_capability
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
 from hyperloom.rounds.serving.server_argv import seal_server_argv
 from hyperloom.rounds.serving.server_lifecycle import inject_lifecycle_settings
-from ..agentx_point import ServerArgvInvalidError, materialize_grid_variant
-from ..workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.agentx_point import ServerArgvInvalidError, materialize_grid_variant
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 from ._grid_base import (
     MN_WARMUP_DIR,

@@ -170,7 +170,7 @@ def _add_agentx_timeline_fields(measurement: dict[str, Any], workspace: Path | N
     """The checkpoint median and the replayed corpus shape, both read from the aiperf exports under ``workspace``."""
     from hyperloom.inference_optimizer.agentx.report import measured_corpus_shape
 
-    from .workload._agentx_checkpoint import workspace_checkpoint_p50
+    from hyperloom.rounds.workload.agentx_checkpoint import workspace_checkpoint_p50
 
     measurement[GRADED_INTVTY_P50_CHECKPOINT] = workspace_checkpoint_p50(workspace)
     if corpus_shape := measured_corpus_shape(workspace):

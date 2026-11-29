@@ -22,7 +22,7 @@ import yaml
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.rounds import patch_laying
 from hyperloom.rounds import server_patcher
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import materialize_config_with_envs
+from hyperloom.rounds.workload.workload_envs import materialize_config_with_envs
 
 _PATCH_TREE = ("examples", "custom_workflows", "inference_analysis")
 

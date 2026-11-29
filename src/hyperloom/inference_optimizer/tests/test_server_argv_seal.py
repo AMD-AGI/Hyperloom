@@ -15,7 +15,7 @@ import hyperloom
 from hyperloom.inference_optimizer.framework_registry import names, server_args_env_name
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner
 from hyperloom.rounds import profile_setup
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs
+from hyperloom.rounds.workload import workload_envs
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
 from hyperloom.rounds.serving.server_argv import (
     ConfigUnreadable,
@@ -26,7 +26,7 @@ from hyperloom.rounds.serving.server_argv import (
     config_server_argv,
     seal_server_argv,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import materialize_config_with_envs, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import materialize_config_with_envs, LaunchLayer
 
 #: The name every composer ends on.
 SEAL = "seal_server_argv"
@@ -40,7 +40,7 @@ ARGUMENT_ENVS = frozenset(server_args_env_name(framework) for framework in names
 
 #: The composers, each of which ends on the seal.
 _COMPOSERS = (
-    (_workload_envs, "materialize_config_with_envs"),
+    (workload_envs, "materialize_config_with_envs"),
     (_grid_runner, "build_variant_yaml"),
 )
 
@@ -176,9 +176,9 @@ def test_profile_argument_writers_only_run_through_the_sealed_composer():
         "_apply_vllm_profile": (profile_setup, "_apply_framework_profile"),
         "_apply_sglang_profile": (profile_setup, "_apply_framework_profile"),
         "_apply_framework_profile": (profile_setup, "prepare_profile"),
-        "prepare_profile": (_workload_envs, "_shape_request_window"),
-        "apply_atom_profile_caps": (_workload_envs, "_restate_profile_capture"),
-        "fit_capture_to_speculative": (_workload_envs, "_restate_profile_capture"),
+        "prepare_profile": (workload_envs, "_shape_request_window"),
+        "apply_atom_profile_caps": (workload_envs, "_restate_profile_capture"),
+        "fit_capture_to_speculative": (workload_envs, "_restate_profile_capture"),
     }
     calls = {name: [] for name in owners}
     for path in sorted(_PACKAGE.rglob("*.py")):
@@ -194,7 +194,7 @@ def test_profile_argument_writers_only_run_through_the_sealed_composer():
                 name = call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", "")
                 if name in calls:
                     calls[name].append((path, node.name, call.lineno))
-    composer = _function(_workload_envs, "materialize_config_with_envs")
+    composer = _function(workload_envs, "materialize_config_with_envs")
     seal_line = _seal_call(composer.body)[1].lineno
     phase_lines = {
         call.func.id: call.lineno
@@ -205,7 +205,7 @@ def test_profile_argument_writers_only_run_through_the_sealed_composer():
         assert calls[name], f"{name} is no longer composed"
         for path, caller, line in calls[name]:
             assert (path, caller) == (Path(module.__file__), function), f"unsealed call to {name}: {path}:{line}"
-            if module is _workload_envs:
+            if module is workload_envs:
                 assert phase_lines[function] < seal_line, f"{function} runs after the seal"
 
 

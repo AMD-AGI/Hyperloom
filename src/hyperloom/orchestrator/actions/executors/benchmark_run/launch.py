@@ -22,8 +22,12 @@ from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_ou
 from inference_suite import RoundResult
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout
 from ..grid._grid_inputs import sanitize_script_name
-from ..workload._launch_evidence import RequestedLaunch, build_launch_evidence, persist_measurement_evidence
-from ..workload._workload_envs import (
+from hyperloom.rounds.workload.launch_evidence import (
+    RequestedLaunch,
+    build_launch_evidence,
+    persist_measurement_evidence,
+)
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,
     LaunchLayer,
@@ -39,7 +43,7 @@ from ....state.failure_evidence import with_failure_hint
 from hyperloom.rounds.round_folder import RoundFolder
 from .._suite.held_test import HeldRound, RoundPurpose
 from .._suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, run_suite_round
-from ..agentx_point import ServerArgvInvalidError
+from hyperloom.rounds.agentx_point import ServerArgvInvalidError
 from .bringup import open_bringup_attempt, read_bringup_log, server_child_elapsed_sec
 from .records import (
     _BENCHMARK_MODE_ATTR,
@@ -251,7 +255,7 @@ class _BenchmarkLaunchMixin:
             )
         except (FrameworkScriptMismatchError, PromptDatasetError, ServerArgvInvalidError) as exc:
             return _attempt_failure(getattr(exc, "error_class", "framework_script_mismatch"), exc, output_dir)
-        from ..agentx_point import activate_runtime
+        from hyperloom.rounds.agentx_point import activate_runtime
 
         activate_runtime(config_path, params.get("runtime_override") or {})
         # Report the invocation now, with the config final and the server not

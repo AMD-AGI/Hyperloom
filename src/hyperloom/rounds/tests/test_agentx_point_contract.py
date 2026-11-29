@@ -14,13 +14,13 @@ from hyperloom.inference_optimizer.cli.benchmark_config import bind_benchmark, c
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.rounds import server_patcher
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, build_variant_yaml, GridRecipe
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     materialize_benchmark_config,
     prepare_grid_benchmark_config,
     BenchmarkTarget,
     LaunchLayer,
 )
-from hyperloom.orchestrator.actions.executors.agentx_point import bind_source_evidence, enable_profile
+from hyperloom.rounds.agentx_point import bind_source_evidence, enable_profile
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 
@@ -319,7 +319,7 @@ def vllm_source(source):
 
 @pytest.mark.parametrize("args", list(_CI_JSON_ARGS.values()), ids=list(_CI_JSON_ARGS))
 def test_json_server_args_survive_every_native_composition(vllm_source, tmp_path, args):
-    from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime
+    from hyperloom.rounds.agentx_point import apply_native_runtime
 
     base = materialize_benchmark_config(vllm_source, tmp_path / "base", launch=LaunchLayer(extra_server_args=args))
     assert load_benchmark(base)["agentx"]["launch_overrides"]["append_args"] == args.split(" ")
@@ -347,7 +347,7 @@ def test_json_server_args_survive_every_native_composition(vllm_source, tmp_path
     ids=["plain", "json"],
 )
 def test_a_value_with_a_single_quote_survives_repeated_native_composition(vllm_source, tmp_path, args):
-    from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime
+    from hyperloom.rounds.agentx_point import apply_native_runtime
 
     argv = args.split(" ")
     base = materialize_benchmark_config(vllm_source, tmp_path / "base", launch=LaunchLayer(extra_server_args=args))
@@ -507,7 +507,7 @@ def test_a_native_variant_is_judged_at_the_tensor_parallel_size_its_launch_carri
 
 
 def test_vllm_attempt_launches_its_server_with_the_python_of_its_runtime(source, tmp_path):
-    from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime
+    from hyperloom.rounds.agentx_point import apply_native_runtime
 
     config = yaml.safe_load(source.read_text())
     config["benchmark"]["framework"] = "vllm"

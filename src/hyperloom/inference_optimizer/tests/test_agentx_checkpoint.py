@@ -18,7 +18,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.common.agentx_early_stop import EARLY_STOP_ENV
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import (
+from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
     CheckpointJudge,

@@ -67,17 +67,17 @@ from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
-from hyperloom.rounds.gpu.gpu_pin import pin_rocr_visible_devices
-from hyperloom.rounds.serving.server_argv import add_server_arg_unless_pinned, seal_server_argv
-from hyperloom.rounds.profile_setup import (
+from ..gpu.gpu_pin import pin_rocr_visible_devices
+from ..serving.server_argv import add_server_arg_unless_pinned, seal_server_argv
+from ..profile_setup import (
     _AtomTracelensCaps,
     _profiler_bound_holds,
     _profiler_flag_value,
     apply_atom_profile_caps,
 )
-from hyperloom.rounds.profile_setup import fit_capture_to_speculative
-from ._agentx_switch import agentx_env_for_conc, apply_agentx_switch
-from ._framework_runtime import (
+from ..profile_setup import fit_capture_to_speculative
+from .agentx_switch import agentx_env_for_conc, apply_agentx_switch
+from .framework_runtime import (
     _apply_vllm_source_runtime,
     _operator_extra_env,
     _sync_repo_aliases,
@@ -378,8 +378,8 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
 
 def _apply_xdit_profile(envs: dict[str, Any]) -> tuple[str, ...]:
     """Set xDiT profiler flags and write patch status; return the flags for restore."""
-    from hyperloom.rounds.server_patcher import ensure_xdit_patched_for_tracelens
-    from hyperloom.rounds.profile_setup import tracelens_patch_enabled, write_tracelens_patch_status
+    from ..server_patcher import ensure_xdit_patched_for_tracelens
+    from ..profile_setup import tracelens_patch_enabled, write_tracelens_patch_status
 
     xdit_patch_attempted = tracelens_patch_enabled()
     xdit_patched = xdit_patch_attempted and ensure_xdit_patched_for_tracelens()
@@ -463,7 +463,7 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
     vllm_cap = 0
     patched_copy: Path | None = None
     if is_profile and serves_requests:
-        from hyperloom.rounds.profile_setup import prepare_profile
+        from ..profile_setup import prepare_profile
 
         checkout = _vllm_image_source(bench, envs)
         # The copy TraceLens's patch is laid in goes ahead of that checkout (``materialize_config_with_envs``).
@@ -739,7 +739,7 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
     # sglang server directly, which accepts token-id prompts).
     _eval_tok_env = os.environ.get(ENV_EVAL_TOKENIZED_REQUESTS, "").strip()
     if not _eval_tok_env:
-        from .._multi_node_env import resolve_kb_topology
+        from hyperloom.orchestrator.actions.executors._multi_node_env import resolve_kb_topology
 
         if str(resolve_kb_topology().pd_mode or "").lower() == "disaggregated":
             _eval_tok_env = "false"

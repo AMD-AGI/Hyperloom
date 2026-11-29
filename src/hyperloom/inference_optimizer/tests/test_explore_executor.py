@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.canonical_fingerprint import (
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import apply_compatibility_filter
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
+from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.orchestrator.actions.executors.grid._grid_base import _atom_default_grid
 from hyperloom.orchestrator.actions.executors.explore_prefilter.launch_filters import (
     filter_baseline_noop_variants,
@@ -36,7 +36,7 @@ from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 
 from .conftest import write_benchmark_yaml
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 
 #: What the report mapper stamps on every AgentX round it accepts as evidence.

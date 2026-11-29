@@ -52,11 +52,11 @@ from hyperloom.rounds.subprocess_kill import (
 )
 from hyperloom.rounds.accuracy_gate import materialized_run_eval_disabled
 
-from .workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
 )
-from .workload._agentx_prefix_cache import refuse_cacheless_agentx_baseline
-from .benchmark_config import prepare_agentx_runtime
+from hyperloom.rounds.workload.agentx_prefix_cache import refuse_cacheless_agentx_baseline
+from hyperloom.rounds.benchmark_config import prepare_agentx_runtime
 from .benchmark_run.accuracy import _EVAL_FAILURE_MARKERS, _BaselineAccuracyMixin
 from .benchmark_run.launch import _BenchmarkLaunchMixin
 from .benchmark_run.records import (
@@ -379,7 +379,7 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
         ``held`` is the round's place in the test that holds its server; without one the round owns its server.
         """
         from ._multi_node_env import is_multi_node, log_mn_banner, mn_bench_warmup_enabled
-        from .agentx_point import bind_source_evidence
+        from hyperloom.rounds.agentx_point import bind_source_evidence
 
         config_path = attempt.materialized_config_path
         await asyncio.to_thread(bind_source_evidence, config_path, attempt.params.get("patches") or [])

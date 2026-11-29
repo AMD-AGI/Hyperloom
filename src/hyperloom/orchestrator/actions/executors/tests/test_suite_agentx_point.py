@@ -26,7 +26,7 @@ from hyperloom.orchestrator.actions.executors._suite.rounds import (
     run_suite_round,
     suite_route,
 )
-from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges
+from hyperloom.rounds.agentx_point import LaunchChanges
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
 from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _settings
 from hyperloom.orchestrator.state.tests._session_base import freeze_base

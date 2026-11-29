@@ -17,8 +17,8 @@ from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench,
 from hyperloom.orchestrator.actions.executors import explore, integrate_patch
 from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant, VariantResult
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import persist_launch_evidence
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
+from hyperloom.rounds.workload.workload_envs import (
     materialize_benchmark_config,
     prepare_grid_benchmark_config,
     LaunchLayer,

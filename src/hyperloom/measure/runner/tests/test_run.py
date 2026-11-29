@@ -49,7 +49,7 @@ from hyperloom.measure.tests.bundle_factory import (
     stage_into,
 )
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import default_baseline_config
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
 

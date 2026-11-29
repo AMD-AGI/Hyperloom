@@ -14,7 +14,7 @@ from hyperloom_common.coerce import to_float, to_str_list
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.perf_metric import agentx_active, constraint_fields
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
+from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
 from ....bringup import write_boot_observation
 from hyperloom.rounds.accuracy_gate import (
@@ -46,7 +46,12 @@ from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from ..benchmark_run.accuracy import record_accuracy_round, run_candidate_accuracy_round
 from ..explore import filter_context_copy_drafts
-from ..workload._workload_envs import BenchmarkTarget, LaunchLayer, MaterializeOptions, default_baseline_config
+from hyperloom.rounds.workload.workload_envs import (
+    BenchmarkTarget,
+    LaunchLayer,
+    MaterializeOptions,
+    default_baseline_config,
+)
 
 
 class BenchStageMixin:

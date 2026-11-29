@@ -11,7 +11,7 @@ from typing import Any, Mapping
 
 from inference_suite.argv import argv_flag_occurrences
 
-from hyperloom.rounds.round_folder import is_round_folder, read_round_launch
+from ..round_folder import is_round_folder, read_round_launch
 
 log = logging.getLogger(__name__)
 

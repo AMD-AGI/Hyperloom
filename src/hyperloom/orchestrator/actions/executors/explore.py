@@ -4,7 +4,7 @@
 """ExploreExecutor."""
 
 from __future__ import annotations
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
+from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 from hyperloom.common.benchmark_config import BenchmarkPoint
 import contextlib
 import functools
@@ -64,7 +64,7 @@ from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredO
 from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
 from .grid._grid_base import safe, variant_config_of
 from .grid._grid_base import apply_base_env
-from .workload._agentx_checkpoint import round_checkpoint
+from hyperloom.rounds.workload.agentx_checkpoint import round_checkpoint
 from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
 from ._suite.held_test import HeldPass, HeldTest, RoundPurpose, can_hold, warms_up
 from .benchmark_run.accuracy import accuracy_round_due, record_accuracy_round, run_candidate_accuracy_round
@@ -114,7 +114,7 @@ from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_point
-from .workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,
     LaunchLayer,

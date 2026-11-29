@@ -31,7 +31,7 @@ from inference_suite import runner_owned
 from .conftest import make_mock_critic_coordinator
 from ._geak_helpers import forbid_geak_launch, measured_in_suite_round, stop_geak_before_launch
 from hyperloom.orchestrator.state.task_registry import TaskSpec
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 
 @pytest.fixture

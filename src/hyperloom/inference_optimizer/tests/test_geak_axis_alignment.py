@@ -33,7 +33,7 @@ from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     INTVTY_V1,
 )
-from hyperloom.orchestrator.actions.executors.workload._agentx_switch import (
+from hyperloom.rounds.workload.agentx_switch import (
     GEAK_METRIC_INTVTY,
     GEAK_METRIC_OUTPUT,
     build_agentx_workload_spec,

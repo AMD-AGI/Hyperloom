@@ -46,7 +46,7 @@ from inference_suite.contracts import (
 
 from hyperloom.rounds.cancel_channel import cancel_scope_listener
 from hyperloom.rounds.accuracy_gate import ACCURACY_DIR
-from ..workload._agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
+from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
 from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.gpu.gpu_pin import session_cards_mask

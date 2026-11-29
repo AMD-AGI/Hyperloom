@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedup_vllm_server_args,
 )
-from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
+from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_user_skip_list,
     reorder_grid_for_multi_node,
@@ -33,7 +33,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     run_grid,
 )
 
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
 
 from .conftest import write_benchmark_yaml
 
@@ -546,7 +546,7 @@ def test_build_variant_yaml_keeps_a_value_the_replacing_variant_re_adds(tmp_path
 
 def test_agentx_removals_reach_the_launch_as_bare_names_without_losing_the_re_added_value():
     """An AgentX launch takes one bare option name per removal; only that boundary drops the value a spec is scoped to."""
-    from hyperloom.orchestrator.actions.executors.agentx_point import LaunchChanges, apply_launch_changes
+    from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 
     bench = {"framework": "sglang", "agentx": {"enabled": True}}
     apply_launch_changes(

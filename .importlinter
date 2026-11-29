@@ -98,14 +98,21 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.workload._framework_runtime
+    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
     # The multi-node facts a round asks for when it runs; that module is the multi-node owner's.
     hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.actions.executors._multi_node_env
     # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
+    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.failed_step -> hyperloom.orchestrator.state.failure_evidence
+    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.failure_evidence
 unmatched_ignore_imports_alerting = error
 
 
@@ -401,7 +408,7 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     # The AgentX checkpoint reads aiperf's per-request export with the parser the suite's timeline owns.
-    hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
+    hyperloom.rounds.workload.agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
 unmatched_ignore_imports_alerting = none
 
 
@@ -487,7 +494,7 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.workload._framework_runtime
+    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
     hyperloom.inference_optimizer.multi_node.state_paths -> hyperloom.inference_optimizer.multi_node._internal.log
     hyperloom.inference_optimizer.session.manifest -> hyperloom.inference_optimizer.breakdown.recorder
@@ -539,7 +546,6 @@ ignore_imports =
     hyperloom.orchestrator.specialists.leaf -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.profile -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.orchestrator.specialists.rebench -> hyperloom.orchestrator.actions.executors.grid._grid_runner
-    hyperloom.orchestrator.specialists.rebench -> hyperloom.orchestrator.actions.executors.workload._workload_envs
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.selfcheck -> hyperloom.orchestrator.enablement.runtime.build_utils
@@ -556,6 +562,13 @@ ignore_imports =
     hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.actions.executors._multi_node_env
     # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
+    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.failed_step -> hyperloom.orchestrator.state.failure_evidence
+    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.failure_evidence
 unmatched_ignore_imports_alerting = error

@@ -12,7 +12,7 @@ import yaml
 from hyperloom.common.benchmark_config import read_benchmark_point
 
 from ._multi_node_env import is_pd_session
-from .workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     SGLANG_PROFILE_CUDA_GRAPH_FLAG as _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
     without_dead_cuda_graph_profile,
 )
