@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
+from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors._accuracy_gate import ACCURACY_DIR
@@ -235,7 +236,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (cache / "staging_manifest.json").write_text('{"schema": "inference-suite-staging/1", "tools": {}}\n')
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: f"/venv/{framework}/python")
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
     return session_dir
 
 
