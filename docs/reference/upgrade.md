@@ -823,6 +823,39 @@ built on.
   prefixes, a binary file with its content, a rename as a removal and a
   creation, line endings byte for byte.
 
+### Optional: a stale patch is merged outside the tree, and a refused merge writes nothing
+
+A patch whose context an earlier KEEP moved is merged onto the tree: by
+`integrate_patch` in a framework checkout, and by the kernel Controller's
+integration in a campaign repository. The merge ran in the tree: `git apply -3`
+wrote the files and staged them, conflict markers were rewritten in place, and
+a merge that was then refused was undone by unstaging and restoring the files
+to `HEAD`. It is now computed on copies. The base of each file is the blob the
+patch's `index` line names, the patch is applied to those bases, and the
+result is merged with the file as it stands by `git merge-file`; only a merge
+that is accepted is written.
+
+* A refused merge leaves the tree and the index exactly as they were. Content
+  you staged in the checkout is no longer unstaged by it.
+* A merged patch is written to the working tree only. It used to be staged as
+  well; the KEEP commit does not need that.
+* The strategies (`three_way`, `union_disjoint`, `llm`) and what each accepts
+  are unchanged. A patch without `index` lines, or whose blobs the repository
+  does not hold, still has no merge.
+* `integrate_patch`: an overlapping region ends the merge steps with
+  `<file>: N overlapping region(s), no resolver available` (it read
+  `<file>: resolver returned nothing`). The steps, in `error` and in
+  `patches_merged[].steps`, no longer start with `verbatim apply refused: ...`;
+  the strict apply's own error still precedes them.
+* Controller integration: the `reason` of a `reverted_apply_conflict` row
+  quotes what `git apply` said at every strip level it tried, one `-p<n>:`
+  entry each, instead of the `-p1` message alone.
+* A merge that drops a line a landed patch added is still refused. A line a
+  landed patch added that the file no longer held before the merge is not
+  counted against the merge.
+* Merge drivers and conflict-marker settings in the repository's
+  `.gitattributes` or git configuration do not apply to this merge.
+
 ---
 
 ## Upgrading from 1.1.x

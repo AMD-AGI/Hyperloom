@@ -517,6 +517,16 @@ it.
   `.git` file names a missing directory get no KEEP commit. `realized.patch`
   no longer depends on the account's `diff.*` settings. See
   [Upgrade](reference/upgrade.md).
+- **A stale patch is merged outside the tree, and a refused merge writes
+  nothing.** The merge of a patch whose context an earlier KEEP moved
+  (`integrate_patch` in a checkout, the kernel Controller's integration) is
+  computed on copies, each file from the blob the patch's `index` line names,
+  and only an accepted merge is written. It used to run `git apply -3` in the
+  tree and undo a refused merge by unstaging and restoring files, which also
+  unstaged the operator's content. A merged patch is no longer staged. The
+  strategies and what they accept are unchanged; the merge steps in `error`,
+  `patches_merged[].steps` and a Controller row's `reason` are worded
+  differently. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

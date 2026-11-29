@@ -394,6 +394,45 @@ async def test_conflicting_patch_is_skipped_without_reverting_prior_keep(tmp_pat
     ]
     assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
     assert int(_git(repo, "rev-list", "--count", "HEAD")) == 2
+    assert "three-way left conflicts in first.py" in summary.results[1].reason
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+async def test_a_patch_that_cannot_be_written_is_reverted_and_never_validated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="a_first",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n"),
+    )
+    written = integration._write_change
+
+    def _write_then_fail(tree, change):
+        written(tree, change)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(integration, "_write_change", _write_then_fail)
+
+    async def _validate(_publication):
+        pytest.fail("a patch that did not land was validated")
+
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches, session_dir=session_dir, shared_state=_state(session_dir, repo), validator=_validate
+    )
+
+    assert [result.status for result in summary.results] == ["reverted_apply_failed"]
+    assert "No space left on device" in summary.results[0].reason
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "status", "--porcelain") == ""
 
 
 # No blank line lands in a hunk's trailing context: ``_git`` strips them, which

@@ -120,6 +120,7 @@ _GIT_HEADER_LINE = re.compile(r"(?m)^diff --git (.+)$")
 _QUOTED_NAME = re.compile(r'"(?:[^"\\]|\\.)*"')
 _QUOTED_PIECE = re.compile(r"\\([0-3][0-7]{2}|.?)|[^\\]+")
 _C_ESCAPES = dict(zip('abtnvfr"\\', b'\a\b\t\n\v\f\r"\\'))
+_OLD_BLOB = re.compile(r"(?m)^index ([0-9a-f]{4,64})\.\.[0-9a-f]{4,64}(?: \d+)?\r?$")
 _HUNK_HEADER = re.compile(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 # Old- and new-side lines each hunk body line uses up, by its first character; ``git apply`` reads an empty line
 # as empty context.
@@ -308,6 +309,27 @@ def named_paths(patch_text: str) -> list[str]:
     return [name for name in dict.fromkeys(names) if name and name != _DEV_NULL]
 
 
+def base_blobs(patch_text: str) -> dict[str, str]:
+    """The blob each file a diff rewrites was diffed against: its header path, still prefixed, to the old id on its
+    section's ``index`` line, as full or as abbreviated as written there.
+
+    A section that creates, removes, renames or copies a file has no entry, nor has one without an ``index`` line,
+    which is every section of a diff git did not write.
+
+    Raises:
+        ValueError: As :func:`parse_patch_manifest`.
+    """
+    blobs: dict[str, str] = {}
+    for block in re.split(r"(?m)^(?=diff --git )", patch_text):
+        named = _OLD_BLOB.search(block) if block.startswith("diff --git ") else None
+        if named is None or not named[1].strip("0"):
+            continue
+        targets = _section_targets(block)
+        if len(targets) == 1 and targets[0].op is PatchOp.WRITE and not targets[0].is_new:
+            blobs[targets[0].path] = named[1]
+    return blobs
+
+
 def repo_relative_manifest(patch_text: str) -> list[PatchTarget]:
     """:func:`parse_patch_manifest` for a caller that works in repo-relative paths rather than at a strip level."""
     return [replace(target, path=strip_diff_path(target.path)) for target in parse_patch_manifest(patch_text)]
@@ -317,6 +339,7 @@ __all__ = [
     "FileChange",
     "PatchOp",
     "PatchTarget",
+    "base_blobs",
     "named_paths",
     "parse_patch_manifest",
     "parse_unified_diff",

@@ -25,7 +25,10 @@ from hyperloom.orchestrator.actions.executors import _setup_replay as sr_mod
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
 from hyperloom.orchestrator.actions.executors._accuracy_gate import framework_run_eval_envs
 from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
-from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_apply, _git_apply_reverse
+from hyperloom.orchestrator.actions.executors.patching._patch_git import (
+    _git_apply_collect_feedback,
+    _git_apply_reverse,
+)
 from hyperloom.orchestrator.actions.executors.patching._patch_sources import (
     _resolve_framework_root,
     _resolve_patch_paths,
@@ -259,8 +262,8 @@ def test_git_apply_succeeds_on_valid_patch(tmp_path: Path):
     init_git_repo(repo)
     patch = tmp_path / "valid.patch"
     patch.write_text(_VALID_PATCH, encoding="utf-8")
-    ok, err = _git_apply(repo, patch)
-    assert ok, err
+    applied = _git_apply_collect_feedback(repo, patch)
+    assert applied.ok, applied.error
     assert (repo / "src.py").read_text().endswith("return 2\n")
 
 
@@ -269,9 +272,9 @@ def test_git_apply_fails_on_bad_patch(tmp_path: Path):
     init_git_repo(repo)
     patch = tmp_path / "bad.patch"
     patch.write_text(_BAD_PATCH, encoding="utf-8")
-    ok, err = _git_apply(repo, patch)
-    assert not ok
-    assert err
+    applied = _git_apply_collect_feedback(repo, patch)
+    assert not applied.ok
+    assert applied.error
 
 
 def test_git_apply_reverse_rolls_back(tmp_path: Path):
@@ -279,7 +282,7 @@ def test_git_apply_reverse_rolls_back(tmp_path: Path):
     init_git_repo(repo)
     patch = tmp_path / "valid.patch"
     patch.write_text(_VALID_PATCH, encoding="utf-8")
-    _git_apply(repo, patch)
+    _git_apply_collect_feedback(repo, patch)
     assert (repo / "src.py").read_text().endswith("return 2\n")
     ok, err = _git_apply_reverse(repo, patch)
     assert ok, err
@@ -308,8 +311,8 @@ def test_git_apply_auto_detects_deep_p_level(tmp_path: Path):
     # ``b/d0/.../d5/src.py`` needs -p7 (1 for ``b/`` + 6 for d0..d5).
     patch = tmp_path / "deep.patch"
     patch.write_text(_deep_prefix_patch(6), encoding="utf-8")
-    ok, err = _git_apply(repo, patch)
-    assert ok, f"auto -p detection should apply deep-prefix patch: {err}"
+    applied = _git_apply_collect_feedback(repo, patch)
+    assert applied.ok, f"auto -p detection should apply deep-prefix patch: {applied.error}"
     assert (repo / "src.py").read_text().endswith("return 2\n")
     ok_r, err_r = _git_apply_reverse(repo, patch)
     assert ok_r, err_r

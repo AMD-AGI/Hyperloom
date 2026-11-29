@@ -8,8 +8,10 @@ from __future__ import annotations
 import contextlib
 import logging
 import subprocess
+import tempfile
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,15 +23,23 @@ from kernelforge.workflows.rewrite_controller import (
 )
 
 from hyperloom_common.io import JsonFormat, atomic_write_json
+from hyperloom_common.patch_apply import Change, compute_change
 from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import _patch_touched_paths
-from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_apply_reverse, _git_restore_to_head
+from hyperloom.orchestrator.actions.executors.patching._patch_git import (
+    _git_apply_reverse,
+    _git_restore_to_head,
+    _write_change,
+)
 from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge import (
+    STRATEGY_STRICT,
     LandingContext,
-    PatchMergeOutcome,
-    apply_patch_resolving_conflicts,
+    Merged,
+    MergeRefused,
+    deployment_resolver,
+    merge_onto,
 )
 from hyperloom.orchestrator.actions.stop_attribution import StoppedByTheRun
-from hyperloom.orchestrator.delivery.checkout import checkout_of, commit_paths
+from hyperloom.orchestrator.delivery.checkout import checkout_of, commit_paths, read_blob
 from hyperloom.orchestrator.enablement.runtime.adapters import get_adapter
 from hyperloom.orchestrator.source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
 
@@ -368,22 +378,34 @@ class _ControllerIntegration:
             return _refusal(publication, "skipped_dirty_worktree", reason, head_before)
         return await self._apply_and_validate(publication, head_before, touched)
 
-    async def _apply_onto_landed(self, publication: ControllerPatchPublication) -> PatchMergeOutcome:
-        """Apply one publication's patch, resolving conflicts against the patches already landed in its repo."""
+    async def _change_onto_landed(self, publication: ControllerPatchPublication, scratch: Path) -> Merged | str:
+        """The change that lands one publication's patch in its repository, merged onto the patches already landed
+        there where they moved its context; or why it cannot land. The repository is not written."""
         repo = publication.repo_root
+        text = publication.patch_path.read_bytes().decode("utf-8", "surrogateescape")
+        strict = compute_change(repo, text, scratch / "strict")
+        if isinstance(strict, Change):
+            return Merged(strict, STRATEGY_STRICT)
+        checkout = checkout_of(repo)
+        if checkout is None:
+            return strict.detail
         # Lanes all diff against the pinned base, so every KEEP committed above
         # makes the diffs still queued stale on the files it touched.
         landed = self._landed.get(repo, [])
-        return await apply_patch_resolving_conflicts(
+        merge = await merge_onto(
             repo,
-            publication.patch_path,
-            LandingContext(
+            text,
+            scratch / "merge",
+            read_base=partial(read_blob, checkout),
+            context=LandingContext(
                 operator_id=publication.operator_id,
                 landed_operator_ids=[operator for operator, _ in landed],
                 landed_patches=[patch for _, patch in landed],
                 intent=f"{publication.operator_name} in {publication.kernel_path}",
+                resolver=deployment_resolver(),
             ),
         )
+        return strict.detail + merge.note() if isinstance(merge, MergeRefused) else merge
 
     async def _apply_and_validate(
         self,
@@ -397,14 +419,15 @@ class _ControllerIntegration:
                 operator_id=publication.operator_id, status=stop.error_class, reason=stop.never_started
             )
         repo = publication.repo_root
-        merge = await self._apply_onto_landed(publication)
-        if not merge.applied:
-            return _refusal(
-                publication,
-                "reverted_apply_conflict" if merge.conflicted else "reverted_apply_failed",
-                merge.error + merge.note(),
-                head_before,
-            )
+        with tempfile.TemporaryDirectory(prefix="hyperloom-landing-") as scratch:
+            merge = await self._change_onto_landed(publication, Path(scratch))
+            if isinstance(merge, str):
+                return _refusal(publication, "reverted_apply_conflict", merge, head_before)
+            try:
+                _write_change(repo, merge.change)
+            except OSError as error:
+                reason = str(error) + _revert_note(repo, publication.patch_path)
+                return _refusal(publication, "reverted_apply_failed", reason, head_before)
 
         self._rounds_run += 1
         try:

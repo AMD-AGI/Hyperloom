@@ -9,11 +9,13 @@ import asyncio
 import logging
 import tempfile
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
 
+from ....delivery.checkout import checkout_of, read_blob
 from ....specialists.patch_safety import is_unified_diff, patch_escapes_tree
 from ..patching._apply_feedback import ApplyFeedback, PatchApplyResult
 from ..framework_change._enablement_config import _established_enablement_config, _merge_established_server_args
@@ -29,7 +31,7 @@ from ._integrate_results import (
     _unresolved_root_rejection,
 )
 from ..patching._nogit_patch import _apply_patch_no_git, _is_git_tree
-from ..patching._patch_git import _git_apply_collect_feedback, _git_stash_if_dirty
+from ..patching._patch_git import _git_apply_collect_feedback, _git_stash_if_dirty, _write_change
 from ..patching._patch_sources import (
     _candidate_mutation_roots,
     _note_pre_mutation_head,
@@ -38,25 +40,28 @@ from ..patching._patch_sources import (
     resolved_explicit_root,
 )
 from .._setup_replay import replay_setup_commands
-from ..patching.patch_conflict_merge import ConflictQuery, apply_patch_resolving_conflicts
+from ..patching.patch_conflict_merge import MergeRefused, merge_onto
 from ..source_tree_identity import new_recovery_record
 
 log = logging.getLogger(__name__)
 
 
-async def _return_overlap_to_author(_query: ConflictQuery) -> None:
-    """Decline an overlapping region, so its specialist re-authors the patch on the kept stack under review."""
-
-
 async def _merge_onto_kept_stack(attempt: IntegrateAttempt, patch: Path, strict: PatchApplyResult) -> PatchApplyResult:
-    """Land a patch the strict apply refused by merging it onto HEAD, which carries every KEEP so far.
+    """Land a patch the strict apply refused by merging it onto the tree, which carries every KEEP so far.
 
-    Only mechanical merges land. A refused merge restores the files it touched to HEAD and keeps the strict failure,
-    with its steps appended, for the apply_failed re-author.
+    Only mechanical merges land: a region both sides rewrote goes back to its specialist, who re-authors the patch
+    on the kept stack. A refused merge has written nothing and keeps the strict failure, with its steps appended,
+    for the apply_failed re-author.
     """
-    merge = await apply_patch_resolving_conflicts(attempt.framework_root, patch, resolver=_return_overlap_to_author)
-    if not merge.applied:
-        return replace(strict, error=strict.error + merge.note())
+    checkout = checkout_of(attempt.framework_root)
+    if checkout is None:
+        return strict
+    text = patch.read_bytes().decode("utf-8", "surrogateescape")
+    with tempfile.TemporaryDirectory(prefix="hyperloom-merge-") as scratch:
+        merge = await merge_onto(attempt.framework_root, text, Path(scratch), read_base=partial(read_blob, checkout))
+        if isinstance(merge, MergeRefused):
+            return replace(strict, error=strict.error + merge.note())
+        _write_change(attempt.framework_root, merge.change)
     log.info("integrate_patch: %s landed by %s merge%s", patch.name, merge.strategy, merge.note())
     attempt.merged_patches.append({"patch": str(patch), "strategy": merge.strategy, "steps": list(merge.steps)})
     return PatchApplyResult(ok=True)
