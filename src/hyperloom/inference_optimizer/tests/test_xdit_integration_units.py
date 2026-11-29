@@ -367,7 +367,7 @@ class TestLifecycleScriptableSkip:
         }
         cfg_file = tmp_path / "config.yaml"
         cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import (
+        from hyperloom.rounds.serving.server_lifecycle import (
             resolve_lifecycle_params,
         )
 
@@ -386,7 +386,7 @@ class TestLifecycleScriptableSkip:
         }
         cfg_file = tmp_path / "config.yaml"
         cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import (
+        from hyperloom.rounds.serving.server_lifecycle import (
             resolve_lifecycle_params,
         )
 

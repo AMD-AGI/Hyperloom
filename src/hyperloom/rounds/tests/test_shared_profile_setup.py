@@ -12,10 +12,10 @@ import pytest
 import yaml
 
 from hyperloom.inference_optimizer.session.paths import asset_root
-from hyperloom.orchestrator.actions.executors._profile_setup import prepare_profile, speculative_tokens_per_step
+from hyperloom.rounds.profile_setup import prepare_profile, speculative_tokens_per_step
 from hyperloom.common.provenance import RESOLVED_FRAMEWORK_ENV, RESOLVED_FRAMEWORK_PYTHON_ENV
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer, materialize_config_with_envs
-from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
+from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_config_with_envs
+from hyperloom.rounds.agentx_point import enable_profile
 
 
 def load_benchmark(path: Path) -> dict:

@@ -46,7 +46,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     run_grid,
     teardown_variant_server,
 )
-from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import resolve_lifecycle_params
+from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,

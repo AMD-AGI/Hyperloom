@@ -18,8 +18,8 @@ from inference_suite.argv import flag_occurrences
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, GridRecipe
 from hyperloom.orchestrator.actions.executors._proposal_identity import BaseControls, effective_fingerprint
 from hyperloom.orchestrator.actions.executors._suite.held_test import RoundPurpose
-from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
-from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import GpuHandoff
+from hyperloom.rounds.serving import server_lifecycle
+from hyperloom.rounds.serving.server_lifecycle import GpuHandoff
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.rounds.subprocess_kill import run_with_session_kill
 from hyperloom.orchestrator.phases import machine_state as ps
@@ -311,7 +311,7 @@ async def test_geak_launch_controls_reach_materialized_rebench(
     monkeypatch.setattr(explore, "run_grid", capture_grid)
     monkeypatch.setattr(explore, "effective_fingerprint", observe_fingerprint)
     # One cold decision round, so the single capture is the materialized rebench.
-    monkeypatch.setattr(_server_lifecycle, "resolve_lifecycle_params", lambda _path: {"eligible": False})
+    monkeypatch.setattr(server_lifecycle, "resolve_lifecycle_params", lambda _path: {"eligible": False})
     result = await ExploreExecutor(session_dir=coordinator.session_dir)(
         SimpleNamespace(task=task, extra={"shared_state": state})
     )
@@ -400,7 +400,7 @@ async def test_a_rebench_the_executor_reverts_on_the_keep_threshold_refuses_the_
         ]
 
     monkeypatch.setattr(explore, "run_grid", below_the_keep_threshold)
-    monkeypatch.setattr(_server_lifecycle, "resolve_lifecycle_params", lambda _path: {"eligible": False})
+    monkeypatch.setattr(server_lifecycle, "resolve_lifecycle_params", lambda _path: {"eligible": False})
     result = await ExploreExecutor(session_dir=coordinator.session_dir)(
         SimpleNamespace(task=task, extra={"shared_state": state})
     )
@@ -910,7 +910,7 @@ def _stub_geak_runner_call(monkeypatch, outcome) -> list[str]:
     phase reached the runner rather than returning at an earlier gate.
     """
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.free_gpus_for_handoff",
+        "hyperloom.rounds.serving.server_lifecycle.free_gpus_for_handoff",
         lambda *_args, **_kwargs: GpuHandoff(reaped=[], busy=[], holders=[], unverified=""),
     )
     original_to_thread = asyncio.to_thread

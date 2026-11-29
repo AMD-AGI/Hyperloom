@@ -125,7 +125,7 @@ def _expert_parallel_arg(text: str, framework: str | None, envs: Mapping[str, An
     Raises:
         ValueError: When ``text`` pins an expert-parallel size other than ``envs["EP"]``.
     """
-    from .._multi_node_env import is_multi_node
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
 
     size = int(envs.get("EP") or 1)
     row = expert_parallel_flag(framework)

@@ -150,7 +150,7 @@ def test_the_board_writes_no_runner_label_or_script(tmp_path):
 
 def test_r9700_materialized_config_is_lifecycle_eligible(tmp_path, monkeypatch):
     """An R9700 session's materialized config may hold one server across rounds (baseline, explore, conc sweep)."""
-    from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle as sl
+    from hyperloom.rounds.serving import server_lifecycle as sl
 
     monkeypatch.setattr(sl, "pick_server_port", lambda: 8888)
     src = tmp_path / "cfg.yaml"

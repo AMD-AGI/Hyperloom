@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from hyperloom.orchestrator.actions import executors
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner
+from hyperloom.orchestrator.actions.executors import _proposal_identity, baseline
 
 
 def test_every_exported_name_resolves():
@@ -16,4 +16,5 @@ def test_every_exported_name_resolves():
 
 
 def test_the_exports_are_the_owning_modules_objects_not_copies():
-    assert executors.run_grid is _grid_runner.run_grid
+    assert executors.baseline_executor is baseline.baseline_executor
+    assert executors.normalize_proposal is _proposal_identity.normalize_proposal
