@@ -628,12 +628,11 @@ def _pd_main_role(profiled: _ProfileOutcome) -> str:
 def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | None:
     """The multi-trace analysis input of a PD profile with decode nodes and two or more nodes in all, else ``None``."""
     node_traces = profile_result.get("role_node_traces")
-    trace_dir = str(profile_result.get("trace_dir") or "")
-    if not isinstance(node_traces, dict) or not trace_dir or not node_traces.get("decode"):
+    if not isinstance(node_traces, dict) or not node_traces.get("decode"):
         return None
     if sum(len(paths or []) for paths in node_traces.values()) < 2:
         return None
-    return {"role_node_traces": node_traces, "trace_dir": trace_dir}
+    return {"role_node_traces": node_traces}
 
 
 def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:

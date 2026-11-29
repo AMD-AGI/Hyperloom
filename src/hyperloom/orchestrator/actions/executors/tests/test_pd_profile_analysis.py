@@ -25,7 +25,6 @@ from hyperloom.orchestrator.trace_analysis.analysis_route import AnalysisRoute
 
 _PD_INPUT = {
     "role_node_traces": {"decode": ["/t/decode/1-TP-0.trace.json.gz"], "prefill": ["/t/prefill/1-TP-0.trace.json.gz"]},
-    "trace_dir": "/t",
 }
 
 
@@ -69,6 +68,7 @@ def test_agent_route_passes_the_pd_node_traces_to_the_tool() -> None:
     assert cmd[2] == trace_analyze._PD_TRACE_ANALYSIS_MODULE
     assert json.loads(cmd[cmd.index("--pd-node-traces") + 1]) == _PD_INPUT
     assert mode == "decode_only_or_generic" and "--split-llm-inference" not in cmd
+    assert "--clamp-stream-overlaps" not in cmd
 
 
 def test_non_llm_route_analyses_only_the_main_trace() -> None:
@@ -175,6 +175,4 @@ def test_a_main_trace_analysis_is_summarised_under_its_role_only(tmp_path: Path)
 def test_a_single_role_profile_keeps_the_main_trace_payload() -> None:
     assert rf._pd_multi_trace_input({"role_node_traces": {"decode": ["/t/d.gz"]}, "trace_dir": "/t"}) is None
     assert rf._pd_multi_trace_input({"role_node_traces": {"prefill": ["/a", "/b"]}, "trace_dir": "/t"}) is None
-    assert rf._pd_multi_trace_input({"role_node_traces": _PD_INPUT["role_node_traces"], "trace_dir": "/t"}) == (
-        _PD_INPUT
-    )
+    assert rf._pd_multi_trace_input({"role_node_traces": _PD_INPUT["role_node_traces"], "trace_dir": "/t"}) == _PD_INPUT

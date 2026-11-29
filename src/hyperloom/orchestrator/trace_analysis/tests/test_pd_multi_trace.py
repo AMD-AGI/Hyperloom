@@ -186,7 +186,7 @@ def _fake_splitter(commands: list[list[str]]):
     return _run
 
 
-def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Path, monkeypatch) -> None:
+def test_jobs_split_and_clamp_decode_per_node_and_clamp_a_copy_of_prefill(tmp_path: Path, monkeypatch) -> None:
     root, decode_traces, prefill_trace, decode_captures = _pd_layout(tmp_path)
     commands: list[list[str]] = []
     clamped: list[Path] = []
@@ -203,6 +203,7 @@ def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Pat
     )
 
     decode_chunks = [out / "trace_split" / f"decode_{n}" / "decode_only_steady_state_0.json.gz" for n in (0, 1)]
+    prefill_copy = out / "trace_split" / "prefill_0" / prefill_trace.name
     assert jobs == [
         {
             "phase": "decode",
@@ -212,8 +213,9 @@ def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Pat
             "capture_folder": str(decode_captures[n]),
         }
         for n, chunk in enumerate(decode_chunks)
-    ] + [{"phase": "prefill", "node": 0, "trace_path": str(prefill_trace), "platform": "MI300X"}]
-    assert clamped == decode_chunks
+    ] + [{"phase": "prefill", "node": 0, "trace_path": str(prefill_copy), "platform": "MI300X"}]
+    assert clamped == [*decode_chunks, prefill_copy]
+    assert prefill_copy.read_bytes() == prefill_trace.read_bytes()
     split_inputs = [cmd[cmd.index("TraceLens.TraceUtils.split_trace.main") + 1] for cmd in commands]
     assert split_inputs == [str(p) for p in decode_traces]
 
@@ -288,25 +290,27 @@ def _ranked_capture(tmp_path: Path, ranks: tuple[int, ...] = (0, 1)) -> Path:
     return capture
 
 
-def test_an_sglang_tp_trace_gets_the_captures_of_its_rank_only(tmp_path: Path) -> None:
-    capture = _ranked_capture(tmp_path)
-    trace = tmp_path / "steady_state_1794831019.5-TP-1.trace.json.gz"
+def _decode_job(tmp_path: Path, monkeypatch, trace_name: str) -> dict:
+    """The decode job ``pd_report_jobs`` builds for a raw trace named ``trace_name`` beside its captures."""
+    trace = tmp_path / trace_name
     trace.write_bytes(b"trace")
-    prefill = tmp_path / "1794831019.5-TP-1-EXTEND.trace.json.gz"
-    prefill.write_bytes(b"trace")
-    out = tmp_path / "tracelens"
-    out.mkdir()
-    jobs = [
-        {"phase": "decode", "node": 0, "trace_path": str(trace), "platform": "MI300X"},
-        {"phase": "prefill", "node": 0, "trace_path": str(prefill), "platform": "MI300X"},
-    ]
-    jobs[0]["capture_folder"] = str(capture)
-
-    config = yaml.safe_load(
-        tlr.write_multi_trace_run_config(output_dir=out, jobs=jobs, analysis_mode="inference").read_text()
+    monkeypatch.setattr(_trace_split, "run_command", _fake_splitter([]))
+    monkeypatch.setattr(jobs_mod, "clamp_or_skip_reason", lambda p: {"clamped_events": 0})
+    jobs = jobs_mod.pd_report_jobs(
+        {"decode": [str(trace)]},
+        jobs_mod.PdSplitContext(output_dir=tmp_path / "tracelens", tracelens_root=tmp_path, log_path=tmp_path / "log"),
+        platform="MI300X",
+        focus_mode=_trace_split.DECODE_ONLY_OR_GENERIC_MODE,
+        health_warnings=[],
     )
+    return jobs[0]
 
-    scoped = Path(config["jobs"][0]["capture_folder"])
+
+def test_an_sglang_tp_trace_gets_the_captures_of_its_rank_only(tmp_path: Path, monkeypatch) -> None:
+    capture = _ranked_capture(tmp_path)
+
+    scoped = Path(_decode_job(tmp_path, monkeypatch, "1794831019.5-TP-1.trace.json.gz")["capture_folder"])
+
     assert sorted(p.name for p in scoped.iterdir()) == [
         "DecodeCudaGraphRunner_bs_8_rank1.json.gz",
         "EAGLEDraftCudaGraphRunner_bs_32_rank1.json.gz",
@@ -335,40 +339,12 @@ def test_the_standalone_config_keeps_every_rank_capture(tmp_path: Path) -> None:
         ("x-TP-0.trace.json.gz", (0,)),
     ],
 )
-def test_the_capture_folder_is_kept_when_it_cannot_be_scoped(tmp_path: Path, trace_name: str, ranks) -> None:
+def test_the_capture_folder_is_kept_when_it_cannot_be_scoped(
+    tmp_path: Path, monkeypatch, trace_name: str, ranks
+) -> None:
     capture = _ranked_capture(tmp_path, ranks)
-    trace = tmp_path / trace_name
-    trace.write_bytes(b"trace")
 
-    prefill = tmp_path / "p.trace.json.gz"
-    prefill.write_bytes(b"trace")
-    jobs = [
-        {"phase": "decode", "node": 0, "trace_path": str(trace), "platform": "MI300X", "capture_folder": str(capture)},
-        {"phase": "prefill", "node": 0, "trace_path": str(prefill), "platform": "MI300X"},
-    ]
-
-    path = tlr.write_multi_trace_run_config(output_dir=tmp_path, jobs=jobs, analysis_mode="inference")
-
-    assert yaml.safe_load(path.read_text())["jobs"][0]["capture_folder"] == str(capture.resolve())
-
-
-def _request(tmp_path: Path, **kwargs) -> tlr.TraceLensSkillRequest:
-    return tlr.TraceLensSkillRequest(
-        skill_path=tmp_path / "SKILL.md",
-        output_dir=tmp_path / "out",
-        tracelens_root=tmp_path / "tl",
-        tracelens_internal_root=None,
-        capture_folder=None,
-        **kwargs,
-    )
-
-
-@pytest.mark.parametrize("kwargs, scope", [({}, "standalone"), ({"scope": "multi_trace"}, "multi_trace")])
-def test_the_prompt_names_the_scope(tmp_path: Path, kwargs: dict, scope: str) -> None:
-    prompt = tlr.build_orchestrator_prompt(_request(tmp_path, **kwargs))
-
-    assert prompt.startswith(f"You are running TraceLens {scope} analysis for Hyperloom.")
-    assert f"Run it from config {(tmp_path / 'out' / 'run.yaml').resolve()}, {scope}." in prompt
+    assert _decode_job(tmp_path, monkeypatch, trace_name)["capture_folder"] == str(capture)
 
 
 def test_task_node_is_copied_into_the_candidate() -> None:
@@ -413,12 +389,7 @@ def test_pd_entry_runs_the_agent_once_on_a_multi_trace_config(tmp_path: Path, mo
     result = pdta._analyse_pd_traces(
         run,
         json.loads(
-            json.dumps(
-                {
-                    "role_node_traces": {"decode": [str(decode_traces[0])], "prefill": [str(prefill_trace)]},
-                    "trace_dir": str(root),
-                }
-            )
+            json.dumps({"role_node_traces": {"decode": [str(decode_traces[0])], "prefill": [str(prefill_trace)]}})
         ),
     )
 
