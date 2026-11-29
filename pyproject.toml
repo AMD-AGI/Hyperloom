@@ -154,6 +154,8 @@ ci = [
     # Cross-job sharding for the coverage matrix (``--splits``/``--group``).
     "pytest-split>=0.8",
     "tomli>=2.0.1; python_version < '3.11'",
+    # The datasets cache tests load through the real library; the runner lock's pin.
+    "datasets==5.1.0",
 ]
 # Opt-in Langfuse trace sink (HYPERLOOM_LANGFUSE_ENABLE=1).
 trace = [
