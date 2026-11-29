@@ -58,6 +58,7 @@ _MAX_AGENT_TURNS = 300
 
 # The run config the TraceLens skill reads.
 RUN_CONFIG_NAME = "run.yaml"
+_CACHE_DIR = "cache"
 
 # The Codex SDK has no literal Read/Write/Bash/Task tools, and this thread runs
 # without sub-agents, so the skill's tool names have to be mapped to Codex's
@@ -249,7 +250,7 @@ def write_local_cmd_prefix(output_dir: Path, tracelens_root: Path) -> Path:
         Path: The path to the written ``cmd_prefix.txt`` file.
     """
 
-    cache_dir = output_dir / "cache"
+    cache_dir = output_dir / _CACHE_DIR
     cache_dir.mkdir(parents=True, exist_ok=True)
     prefix_path = cache_dir / "cmd_prefix.txt"
     prefix_path.write_text(
@@ -291,7 +292,7 @@ def _rank_scoped_capture_folder(output_dir: Path, trace_path: Path, capture_fold
     rank = int(match.group(1))
     if len(by_rank) < 2 or rank not in by_rank:
         return capture_folder
-    scoped = output_dir / "cache" / f"{label}_rank{rank}"
+    scoped = output_dir / _CACHE_DIR / f"{label}_rank{rank}"
     if scoped.exists():
         shutil.rmtree(scoped)
     scoped.mkdir(parents=True)

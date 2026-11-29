@@ -62,6 +62,7 @@ The following table lists all hand-off variables.
 | `HYPERLOOM_MN_EXT_PREFILL_IPS` | infera | PD only | Prefill pod IPs, comma-separated, in rank order. |
 | `HYPERLOOM_MN_EXT_DECODE_IPS` | infera | PD only | Decode pod IPs, comma-separated, in rank order. |
 | `HYPERLOOM_MN_EXT_WORKER_IPS` | infera | aggregated | Worker pod IPs, comma-separated, leader first. At least one of `_PREFILL_IPS`, `_DECODE_IPS`, or `_WORKER_IPS` is required for infera. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | no | Frontend pod IPs, comma-separated. Each restart starts `python3 -m infera.server` on these pods unless it already runs; their SSH port is the base plus `+20`. |
 | `HYPERLOOM_MN_EXT_SSH_PORT` | infera | no | SSH base port (default `2233`). The decode role adds offset `+10`; each pod in a multi-node role adds its rank. |
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | no | `known_hosts` path. Omit to use a relaxed host-key check. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | no | Ray head IP — Dashboard on `:8265`, GCS on `:6379` (KubeRay's `<rayCluster>-head-svc`). Omit for benchmark-only mode with no per-round restarts. |

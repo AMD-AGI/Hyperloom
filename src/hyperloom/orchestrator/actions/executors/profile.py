@@ -715,9 +715,6 @@ async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = No
     await (trigger_pd_engine_profile if is_pd_session() else trigger_infera_engine_profile)(action, body)
 
 
-_PD_POLL_S = 5.0
-
-
 def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
     """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's."""
     prof_body: dict[str, Any] = {}
@@ -732,103 +729,6 @@ def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
     return prof_body
 
 
-async def _await_pd_role_traces(root: str, roles: list[str], since_unix: float) -> None:
-    """Wait until each of ``roles`` has a trace written under ``root`` since ``since_unix``.
-
-    Polls every ``_PD_POLL_S`` seconds for at most the profile stop timeout.
-    """
-    import asyncio as _asyncio
-    import time as _time
-
-    from .serving._multi_node_restart_settings import profile_stop_timeout
-    from .serving._pd_round_server import select_pd_node_traces
-
-    timeout_s = profile_stop_timeout()
-    deadline = _time.monotonic() + timeout_s
-    while True:
-        found = await _asyncio.to_thread(select_pd_node_traces, root, since_unix)
-        missing = [role for role in roles if role not in found]
-        if not missing:
-            return
-        remaining = deadline - _time.monotonic()
-        if remaining <= 0:
-            log.warning("profile_executor: no PD trace from %s under %s after %.0fs", missing, root, timeout_s)
-            return
-        await _asyncio.sleep(min(_PD_POLL_S, remaining))
-
-
-async def _open_pd_windows_when_busy(prof_body: dict[str, Any], opened: list[str]) -> None:
-    """Start each PD role's step window once all its engines run requests, appending the started roles to ``opened``.
-
-    Waits ``HYPERLOOM_MN_PROFILE_WARMUP_S`` (default 60) first. A role whose load cannot be read, or that is still idle
-    after ``HYPERLOOM_MN_PROFILE_WARMUP_MAX_S`` (default 1800), is started anyway with a warning.
-    """
-    import asyncio as _asyncio
-    import time as _time
-
-    from .serving._pd_round_server import PD_PROFILE_ROLES, pd_role_busy, trigger_pd_engine_profile
-
-    await _asyncio.sleep(float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60))
-    deadline = _time.monotonic() + float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_MAX_S", "1800") or 1800)
-    pending = list(PD_PROFILE_ROLES)
-    while pending:
-        busy = await pd_role_busy(pending)
-        expired = _time.monotonic() >= deadline
-        ready = [role for role in pending if busy.get(role) is not False or expired]
-        for role in ready:
-            if busy.get(role) is not True:
-                log.warning(
-                    "profile_executor: PD %s engines %s; opening its profile window anyway",
-                    role,
-                    "still idle at the warmup limit" if busy.get(role) is False else "report no load",
-                )
-        if ready:
-            opened.extend(await trigger_pd_engine_profile("start", prof_body, roles=ready))
-            pending = [role for role in pending if role not in ready]
-        if pending:
-            await _asyncio.sleep(_PD_POLL_S)
-
-
-@contextlib.asynccontextmanager
-async def _pd_step_profile_window(prof_body: dict[str, Any], since_unix: float):
-    """Run the body while each PD role records its own step window, opened once that role is busy.
-
-    Each engine closes its window after its steps; once the body has run, the roles that opened one are waited on for
-    their traces and then sent one safety stop.
-
-    Raises:
-        Exception: what opening a window raised, once the body has run.
-    """
-    import asyncio as _asyncio
-
-    from .serving._pd_round_server import trigger_pd_engine_profile
-
-    opened: list[str] = []
-    open_task = _asyncio.create_task(_open_pd_windows_when_busy(prof_body, opened))
-    body_done = False
-    failure: BaseException | None = None
-    try:
-        yield
-        body_done = True
-    finally:
-        if not open_task.done():
-            open_task.cancel()
-            try:
-                await open_task
-            except (_asyncio.CancelledError, OSError, RuntimeError, ValueError) as exc:
-                log.debug("profile_executor: PD window task ended during cleanup: %r", exc)
-        elif not open_task.cancelled():
-            failure = open_task.exception()
-        if opened:
-            try:
-                if body_done and prof_body.get("output_dir"):
-                    await _await_pd_role_traces(str(prof_body["output_dir"]), opened, since_unix)
-            finally:
-                await trigger_pd_engine_profile("stop", roles=opened)
-    if failure is not None:
-        raise failure
-
-
 @contextlib.asynccontextmanager
 async def _engine_profile_window(round_trace_root: str, since_unix: float = 0.0):
     """Run the body with a profiling window on the multi-node engines: per-role step windows on the PD engines of a
@@ -840,11 +740,12 @@ async def _engine_profile_window(round_trace_root: str, since_unix: float = 0.0)
     import asyncio as _asyncio
 
     from ._multi_node_env import is_pd_session
+    from ._pd_profile_window import pd_step_profile_window
     from .serving._pd_round_server import PD_PROFILE_MODE_STEPS, pd_profile_mode
 
     prof_body = _profile_start_body(round_trace_root)
     if is_pd_session() and pd_profile_mode() == PD_PROFILE_MODE_STEPS:
-        async with _pd_step_profile_window(prof_body, since_unix):
+        async with pd_step_profile_window(prof_body, since_unix):
             yield
         return
     warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)

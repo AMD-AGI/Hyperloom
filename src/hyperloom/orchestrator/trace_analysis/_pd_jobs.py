@@ -11,6 +11,7 @@ graph-capture folder when that folder holds a capture trace.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -24,6 +25,16 @@ _PHASE_ORDER = ("decode", "prefill")
 _SPLIT_BUDGET_MINUTES = 30
 
 
+@dataclass(frozen=True)
+class PdSplitContext:
+    """Where a PD analysis splits its decode traces: under ``output_dir``, with the TraceLens checkout at
+    ``tracelens_root``, logging to ``log_path``."""
+
+    output_dir: Path
+    tracelens_root: Path
+    log_path: Path
+
+
 def pd_node_name(phase: str, node: int) -> str:
     """The TraceLens node id of one PD job, e.g. ``decode_0``."""
     return f"{phase}_{node}"
@@ -31,21 +42,21 @@ def pd_node_name(phase: str, node: int) -> str:
 
 def _decode_chunk(
     trace_path: Path,
-    split_dir: Path,
-    *,
-    tracelens_root: Path,
-    log_path: Path,
+    split: PdSplitContext,
+    node_name: str,
     mode: str,
     health_warnings: list[dict[str, Any]],
 ) -> Path:
-    """Split one decode node's trace and return its stream-overlap-clamped chunk for ``mode``."""
+    """Split one decode node's trace under ``node_name`` and return its stream-overlap-clamped chunk for ``mode``."""
+    log_path = split.log_path
     options = SimpleNamespace(
         split_num_steps=default_split_num_steps(),
         steady_state_mode=mode,
         budget_minutes=_SPLIT_BUDGET_MINUTES,
         split_llm_inference=False,
     )
-    job = TraceSplitJob(analysis_trace_path=trace_path, split_dir=split_dir, tl_root=tracelens_root)
+    split_dir = split.output_dir / "trace_split" / node_name
+    job = TraceSplitJob(analysis_trace_path=trace_path, split_dir=split_dir, tl_root=split.tracelens_root)
     chunk, _meta = run_trace_split(options, job, log_path, health_warnings)
     summary = clamp_or_skip_reason(chunk)
     if isinstance(summary, str):
@@ -57,11 +68,9 @@ def _decode_chunk(
 
 def pd_report_jobs(
     node_traces: dict[str, list[str]],
+    split: PdSplitContext,
     *,
-    output_dir: Path,
     platform: str,
-    tracelens_root: Path,
-    log_path: Path,
     focus_mode: str = DECODE_ONLY_OR_GENERIC_MODE,
     health_warnings: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -79,11 +88,10 @@ def pd_report_jobs(
                 focus = node == 0
                 trace_path = _decode_chunk(
                     trace_path,
-                    output_dir / "trace_split" / pd_node_name(phase, node),
-                    tracelens_root=tracelens_root,
-                    log_path=log_path,
-                    mode=focus_mode if focus else DECODE_ONLY_OR_GENERIC_MODE,
-                    health_warnings=health_warnings if focus and health_warnings is not None else [],
+                    split,
+                    pd_node_name(phase, node),
+                    focus_mode if focus else DECODE_ONLY_OR_GENERIC_MODE,
+                    health_warnings if focus and health_warnings is not None else [],
                 )
             job: dict[str, Any] = {"phase": phase, "node": node, "trace_path": str(trace_path), "platform": platform}
             if capture_folder is not None:

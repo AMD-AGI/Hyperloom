@@ -58,6 +58,7 @@ def test_agent_route_passes_the_pd_node_traces_to_the_tool() -> None:
         payload, _run(AnalysisRoute.AGENT), session_dir=Path("/s"), workload={}
     )
 
+    assert cmd[2] == trace_analyze._PD_TRACE_ANALYSIS_MODULE
     assert json.loads(cmd[cmd.index("--pd-node-traces") + 1]) == _PD_INPUT
     assert mode == "decode_only_or_generic" and "--split-llm-inference" not in cmd
 
@@ -69,7 +70,7 @@ def test_non_llm_route_analyses_only_the_main_trace() -> None:
         payload, _run(AnalysisRoute.NON_LLM), session_dir=Path("/s"), workload={}
     )
 
-    assert "--pd-node-traces" not in cmd
+    assert cmd[2] == trace_analyze._TRACELENS_ANALYSIS_MODULE and "--pd-node-traces" not in cmd
 
 
 def test_roofline_no_longer_runs_the_per_role_or_csv_reports() -> None:

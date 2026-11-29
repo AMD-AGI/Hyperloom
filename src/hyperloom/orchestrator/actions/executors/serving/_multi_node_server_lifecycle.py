@@ -11,7 +11,6 @@ import json
 import logging
 import os
 import shlex
-import shutil
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -20,7 +19,6 @@ from typing import Any, Awaitable, Callable, Iterator, Mapping
 
 from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.env import EnvValueError, env_flag
-from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.inference_optimizer.multi_node._internal.env_safety import filter_forward_env
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
@@ -28,6 +26,7 @@ from hyperloom.inference_optimizer.multi_node._internal.server_args_safety impor
     validate_server_args,
 )
 from .._multi_node_env import _read_state, is_multi_node, is_pd_session
+from ._graph_captures import drop_graph_captures
 from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
 
 # Scoped env flag (set by the roofline compute-bound re-profile) that tells this restart to strip DP-attention /
@@ -100,12 +99,12 @@ _POLL_INTERVAL_S = 6
 _SGLANG_DEFAULT_TOKENS: tuple[tuple[str, str], ...] = (("--mem-fraction-static", "--mem-fraction-static=0.75"),)
 
 
-def _merge_sglang_defaults(extra_args: str, role_args: str = "") -> str:
-    """Append the sglang launcher's default args that neither the shared args nor the per-role args already set."""
+def _merge_sglang_defaults(extra_args: str) -> str:
+    """Append the sglang launcher's default args that the user did not already set."""
     user = (extra_args or "").strip()
     parts = [user] if user else []
     for flag_name, default_token in _SGLANG_DEFAULT_TOKENS:
-        if flag_name in user or flag_name in (role_args or ""):
+        if flag_name in user:
             continue
         parts.append(default_token)
     return " ".join(p for p in parts if p)
@@ -401,23 +400,6 @@ def _restart_namespace(
     )
 
 
-def _drop_graph_captures(torch_profiler_dir: str) -> None:
-    """Remove the CUDA-graph capture folders under ``torch_profiler_dir``, so they hold only the next server's captures.
-
-    A relaunched server rewrites only the batch sizes it captures; a capture of the previous server left beside them
-    is matched against replays it never ran.
-    """
-    root = Path(torch_profiler_dir)
-    for name in CAPTURE_TRACE_DIRS:
-        for folder in (root / name, *root.glob(f"*/{name}"), *root.glob(f"*/*/{name}")):
-            if not folder.is_dir():
-                continue
-            try:
-                shutil.rmtree(folder)
-            except OSError as exc:
-                log.warning("restart_server_for_round: cannot remove stale graph captures %s: %s", folder, exc)
-
-
 def _make_profiler_dir(torch_profiler_dir: str) -> None:
     """Create the round's torch profiler dir when one is set and clear the previous server's graph captures in it.
 
@@ -430,7 +412,7 @@ def _make_profiler_dir(torch_profiler_dir: str) -> None:
         Path(torch_profiler_dir).mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise ServerRestartFailed(f"cannot mkdir torch_profiler_dir {torch_profiler_dir!r}: {exc}") from exc
-    _drop_graph_captures(torch_profiler_dir)
+    drop_graph_captures(torch_profiler_dir)
 
 
 async def restart_server_for_round(
@@ -481,10 +463,7 @@ async def restart_server_for_round(
         )
 
     # Apply the sglang launcher's default args only for sglang (vllm has its own).
-    role_args = f"{pd.get('pd_prefill_extra_args') or ''} {pd.get('pd_decode_extra_args') or ''}"
-    extra_server_args = (
-        _merge_sglang_defaults(server.extra_server_args, role_args) if fw == "sglang" else server.extra_server_args
-    )
+    extra_server_args = _merge_sglang_defaults(server.extra_server_args) if fw == "sglang" else server.extra_server_args
 
     # Compute-bound profile override (multi-node only; already gated by the is_multi_node() no-op above).
     if os.environ.get(_COMPUTE_BOUND_PROFILE_ENV, "").strip() == "1":

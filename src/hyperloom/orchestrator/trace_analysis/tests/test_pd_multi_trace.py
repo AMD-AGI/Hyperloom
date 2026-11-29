@@ -13,6 +13,7 @@ import yaml
 
 from hyperloom.orchestrator.trace_analysis import _pd_gates as gates
 from hyperloom.orchestrator.trace_analysis import _pd_jobs as jobs_mod
+from hyperloom.orchestrator.trace_analysis import _pd_trace_analysis as pdta
 from hyperloom.orchestrator.trace_analysis import _trace_gates, _trace_split
 from hyperloom.orchestrator.trace_analysis import tracelens_analysis as tla
 from hyperloom.orchestrator.trace_analysis import tracelens_skill_runner as tlr
@@ -134,7 +135,7 @@ def test_pd_route_outcome_records_every_nodes_shares(tmp_path: Path, monkeypatch
     md = _report(tmp_path, prefill_idle=85.0)
     warnings: list[dict] = []
 
-    outcome = tla._pd_agent_route_outcome(
+    outcome = pdta._pd_agent_route_outcome(
         tlr.TraceLensSkillRunResult(output_dir=tmp_path, report_path=md, runner="claude_agent_sdk"),
         {},
         warnings,
@@ -186,10 +187,8 @@ def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Pat
 
     jobs = jobs_mod.pd_report_jobs(
         {"prefill": [str(prefill_trace)], "decode": [str(p) for p in decode_traces]},
-        output_dir=out,
+        jobs_mod.PdSplitContext(output_dir=out, tracelens_root=tmp_path, log_path=tmp_path / "log.txt"),
         platform="MI300X",
-        tracelens_root=tmp_path,
-        log_path=tmp_path / "log.txt",
     )
 
     decode_chunks = [out / "trace_split" / f"decode_{n}" / "decode_only_steady_state_0.json.gz" for n in (0, 1)]
@@ -216,10 +215,8 @@ def test_focus_mode_applies_only_to_the_first_decode_node(tmp_path: Path, monkey
 
     jobs = jobs_mod.pd_report_jobs(
         {"decode": [str(p) for p in decode_traces], "prefill": [str(prefill_trace)]},
-        output_dir=out,
+        jobs_mod.PdSplitContext(output_dir=out, tracelens_root=tmp_path, log_path=tmp_path / "log.txt"),
         platform="MI300X",
-        tracelens_root=tmp_path,
-        log_path=tmp_path / "log.txt",
         focus_mode="generic",
         health_warnings=[],
     )
@@ -236,10 +233,10 @@ def test_a_missing_focus_chunk_records_the_n26_retry_hint(tmp_path: Path, monkey
     with pytest.raises(RuntimeError, match="steady_state_chunk_missing"):
         jobs_mod.pd_report_jobs(
             {"decode": [str(decode_traces[0])], "prefill": [str(prefill_trace)]},
-            output_dir=tmp_path / "tracelens",
+            jobs_mod.PdSplitContext(
+                output_dir=tmp_path / "tracelens", tracelens_root=tmp_path, log_path=tmp_path / "log.txt"
+            ),
             platform="MI300X",
-            tracelens_root=tmp_path,
-            log_path=tmp_path / "log.txt",
             focus_mode="mixed",
             health_warnings=warnings,
         )
@@ -452,7 +449,7 @@ def test_pd_entry_runs_the_agent_once_on_a_multi_trace_config(tmp_path: Path, mo
     )
     run = start_run(args, AnalysisRoute.AGENT)
 
-    result = tla._analyse_pd_traces(
+    result = pdta._analyse_pd_traces(
         run,
         json.loads(
             json.dumps(

@@ -355,6 +355,7 @@ def _enrich_candidates_artifact(
 
 
 _TRACELENS_ANALYSIS_MODULE = "hyperloom.orchestrator.trace_analysis.tracelens_analysis"
+_PD_TRACE_ANALYSIS_MODULE = "hyperloom.orchestrator.trace_analysis._pd_trace_analysis"
 _ANALYSIS_TOOL = "tracelens"
 
 
@@ -404,10 +405,12 @@ def _build_trace_analyze_cmd(
     """Assemble the trace-analysis tool argv; returns
     ``(cmd, steady_state_mode)`` so the caller can record discovery provenance."""
     scriptable = run.scriptable
+    # A PD profile is analysed as one multi-trace run on the agent route; the non-llm route reads the main trace.
+    pd_node_traces = payload.get("pd_node_traces") if run.route is AnalysisRoute.AGENT and not scriptable else None
     cmd = [
         sys.executable,
         "-m",
-        _TRACELENS_ANALYSIS_MODULE,
+        _PD_TRACE_ANALYSIS_MODULE if pd_node_traces else _TRACELENS_ANALYSIS_MODULE,
         "--trace-input",
         str(run.trace_input),
         "--session-id",
@@ -447,8 +450,6 @@ def _build_trace_analyze_cmd(
         if not pd_role_trace:
             cmd += _split_llm_flags(payload, workload)
     roofline_output_name = str(payload.get("roofline_output_name") or "").strip()
-    # A PD profile is analysed as one multi-trace run on the agent route; the non-llm route reads the main trace.
-    pd_node_traces = payload.get("pd_node_traces") if run.route is AnalysisRoute.AGENT and not scriptable else None
     cmd += _optional_flags(
         ("--capture-folder", capture_folder),
         ("--steady-state-mode", steady_state_mode),

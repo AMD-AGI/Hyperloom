@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from hyperloom.inference_optimizer.multi_node import pd_session
-from hyperloom.orchestrator.actions.executors import _multi_node_env, profile
+from hyperloom.orchestrator.actions.executors import _multi_node_env, _pd_profile_window, profile
 from hyperloom.orchestrator.actions.executors.serving import _pd_round_server as rs
 
 _ROLE_BY_PORT = {8010: "prefill", 8020: "decode"}
@@ -151,7 +151,7 @@ def window(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(rs, "trigger_pd_engine_profile", pd)
     monkeypatch.setattr(rs, "pd_role_busy", probe)
     monkeypatch.setattr(rs, "select_pd_node_traces", select)
-    monkeypatch.setattr(profile, "_PD_POLL_S", 0.01)
+    monkeypatch.setattr(_pd_profile_window, "PD_POLL_S", 0.01)
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WARMUP_S", "0")
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WINDOW_S", "0")
     monkeypatch.delenv("HYPERLOOM_MN_PROFILE_WARMUP_MAX_S", raising=False)
