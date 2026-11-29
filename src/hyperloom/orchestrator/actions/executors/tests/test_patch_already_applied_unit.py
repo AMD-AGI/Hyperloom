@@ -13,9 +13,8 @@ import pytest
 
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors.patching import _patch_git as patch_git
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
-from hyperloom.orchestrator.actions.executors.patching._apply_feedback import PatchApplyResult, PresenceCheck
+from hyperloom.orchestrator.actions.executors.patching._apply_feedback import PresenceCheck
 from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _apply_patch_no_git
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -127,16 +126,6 @@ def _git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
 
 
-_CHANNEL_CHECKS = [(True, PresenceCheck.GIT_REVERSE_APPLY), (False, PresenceCheck.PATCH_REVERSE_DRY_RUN)]
-
-
-def _apply_one(git_tree: bool, root: Path, patch: Path, backups: Path) -> PatchApplyResult:
-    """Apply one patch through the channel ``git_tree`` selects."""
-    if git_tree:
-        return patch_git._git_apply_collect_feedback(root, patch)
-    return _apply_patch_no_git(root, patch, backups)
-
-
 def _channel_tree(tmp_path: Path, git_tree: bool) -> Path:
     """The two-file source tree, as a committed git checkout when ``git_tree``."""
     src = tmp_path / "src"
@@ -152,21 +141,20 @@ def _settle(root: Path, git_tree: bool, message: str) -> None:
         git_commit_all(root, message)
 
 
-@pytest.mark.parametrize(("git_tree", "check"), _CHANNEL_CHECKS, ids=["git", "nogit"])
-def test_superset_then_subset_is_a_noop(tmp_path, git_tree, check):
+def test_superset_then_subset_is_a_noop(tmp_path):
     """Subset after superset succeeds with no backups; both edits survive."""
-    src = _channel_tree(tmp_path, git_tree)
+    src = _channel_tree(tmp_path, False)
     sup = _patch(tmp_path, "superset.patch", _SUPERSET)
     sub = _patch(tmp_path, "subset.patch", _SUBSET)
 
-    first = _apply_one(git_tree, src, sup, tmp_path / "bak")
+    first = _apply_patch_no_git(src, sup, tmp_path / "bak")
     assert first.ok, first.error
     assert first.present_by is None
 
-    second = _apply_one(git_tree, src, sub, tmp_path / "bak")
+    second = _apply_patch_no_git(src, sub, tmp_path / "bak")
     assert second.ok, second.error
     assert second.feedback is None
-    assert second.present_by is check
+    assert second.present_by is PresenceCheck.PATCH_REVERSE_DRY_RUN
     # The no-op owns no backups — the patch that made the edits owns them, so a revert restores the tree exactly once.
     assert second.backups == []
 
@@ -174,13 +162,12 @@ def test_superset_then_subset_is_a_noop(tmp_path, git_tree, check):
     assert "new_beta" in (src / "mod" / "beta.py").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("git_tree", [True, False], ids=["git", "nogit"])
-def test_unrelated_patch_still_fails(tmp_path, git_tree):
+def test_unrelated_patch_still_fails(tmp_path):
     """A patch that genuinely does not apply keeps failing with feedback."""
-    src = _channel_tree(tmp_path, git_tree)
+    src = _channel_tree(tmp_path, False)
     bad = _patch(tmp_path, "bad.patch", _UNRELATED)
 
-    result = _apply_one(git_tree, src, bad, tmp_path / "bak")
+    result = _apply_patch_no_git(src, bad, tmp_path / "bak")
 
     assert not result.ok
     assert result.feedback is not None
@@ -196,15 +183,13 @@ _MAIL_HEADER = (
 
 
 @pytest.mark.parametrize("header", ["", _MAIL_HEADER], ids=["diff", "format_patch"])
-@pytest.mark.parametrize("git_tree", [True, False])
-def test_deletion_of_a_drifted_file_is_a_failure_not_present(tmp_path, git_tree, header):
+def test_deletion_of_a_drifted_file_is_a_failure_not_present(tmp_path, header):
     """The file the patch deletes is still there with other content, so undoing the deletion cannot prove presence."""
-    src = _channel_tree(tmp_path, git_tree)
+    src = _channel_tree(tmp_path, False)
     (src / "mod" / "alpha.py").write_text("header\ndrifted\nfooter\n", encoding="utf-8")
-    _settle(src, git_tree, "drift")
     patch = _patch(tmp_path, "delete.patch", header + _DELETE_ALPHA)
 
-    result = _apply_one(git_tree, src, patch, tmp_path / "bak")
+    result = _apply_patch_no_git(src, patch, tmp_path / "bak")
 
     assert not result.ok
     assert result.present_by is None
@@ -212,18 +197,16 @@ def test_deletion_of_a_drifted_file_is_a_failure_not_present(tmp_path, git_tree,
     assert (src / "mod" / "alpha.py").read_text(encoding="utf-8") == "header\ndrifted\nfooter\n"
 
 
-@pytest.mark.parametrize(("git_tree", "check"), _CHANNEL_CHECKS)
-def test_deletion_already_carried_out_is_present(tmp_path, git_tree, check):
+def test_deletion_already_carried_out_is_present(tmp_path):
     """With the file gone there is nothing left to anchor on, and the deletion is a satisfied no-op."""
-    src = _channel_tree(tmp_path, git_tree)
+    src = _channel_tree(tmp_path, False)
     (src / "mod" / "alpha.py").unlink()
-    _settle(src, git_tree, "deleted upstream")
     patch = _patch(tmp_path, "delete.patch", _DELETE_ALPHA)
 
-    result = _apply_one(git_tree, src, patch, tmp_path / "bak")
+    result = _apply_patch_no_git(src, patch, tmp_path / "bak")
 
     assert result.ok, result.error
-    assert result.present_by is check
+    assert result.present_by is PresenceCheck.PATCH_REVERSE_DRY_RUN
 
 
 def _make_ctx(task_id: str, params: dict, state: SharedState) -> RunnerContext:

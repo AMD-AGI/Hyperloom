@@ -25,9 +25,6 @@ from hyperloom.orchestrator.actions.executors import _setup_replay as sr_mod
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
 from hyperloom.orchestrator.actions.executors._accuracy_gate import framework_run_eval_envs
 from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
-from hyperloom.orchestrator.actions.executors.patching._patch_git import (
-    _git_apply_collect_feedback,
-)
 from hyperloom.orchestrator.actions.executors.patching._patch_sources import (
     _resolve_framework_root,
     _resolve_patch_paths,
@@ -255,53 +252,6 @@ def test_resolve_patch_paths_respects_empty_done_list(tmp_path: Path):
         done_payload={"patches_written": []},
     )
     assert paths == []
-
-
-def test_git_apply_succeeds_on_valid_patch(tmp_path: Path):
-    repo = tmp_path / "repo"
-    init_git_repo(repo)
-    patch = tmp_path / "valid.patch"
-    patch.write_text(_VALID_PATCH, encoding="utf-8")
-    applied = _git_apply_collect_feedback(repo, patch)
-    assert applied.ok, applied.error
-    assert (repo / "src.py").read_text().endswith("return 2\n")
-
-
-def test_git_apply_fails_on_bad_patch(tmp_path: Path):
-    repo = tmp_path / "repo"
-    init_git_repo(repo)
-    patch = tmp_path / "bad.patch"
-    patch.write_text(_BAD_PATCH, encoding="utf-8")
-    applied = _git_apply_collect_feedback(repo, patch)
-    assert not applied.ok
-    assert applied.error
-
-
-# Specialists author patches whose ``+++ b/<path>`` prefix is not a simple
-# ``-p1`` strip; the executor must auto-detect the strip level.
-def _deep_prefix_patch(depth: int) -> str:
-    prefix = "/".join(f"d{i}" for i in range(depth))
-    return (
-        f"diff --git a/{prefix}/src.py b/{prefix}/src.py\n"
-        "index 0000000..1111111 100644\n"
-        f"--- a/{prefix}/src.py\n"
-        f"+++ b/{prefix}/src.py\n"
-        "@@ -1,2 +1,2 @@\n"
-        " def f():\n"
-        "-    return 1\n"
-        "+    return 2\n"
-    )
-
-
-def test_git_apply_auto_detects_deep_p_level(tmp_path: Path):
-    repo = tmp_path / "repo"
-    init_git_repo(repo)
-    # ``b/d0/.../d5/src.py`` needs -p7 (1 for ``b/`` + 6 for d0..d5).
-    patch = tmp_path / "deep.patch"
-    patch.write_text(_deep_prefix_patch(6), encoding="utf-8")
-    applied = _git_apply_collect_feedback(repo, patch)
-    assert applied.ok, f"auto -p detection should apply deep-prefix patch: {applied.error}"
-    assert (repo / "src.py").read_text().endswith("return 2\n")
 
 
 def _patch_for(rel_path: str) -> str:

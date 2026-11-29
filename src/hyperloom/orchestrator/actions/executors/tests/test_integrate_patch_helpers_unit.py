@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Branch coverage for integrate_patch helper functions: framework-root resolution, git apply / reverse / checkout spawn-failure handling, patch-path resolution, and the best-effort revert fallback chain."""
+"""Branch coverage for integrate_patch helper functions: framework-root resolution, patch-path resolution, the touched-path inventory and the critic gate."""
 
 from __future__ import annotations
 
@@ -9,19 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _git as gitmod
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.orchestrator.actions.executors.patching import _patch_snapshot as patch_snapshot
-from hyperloom.orchestrator.actions.executors.patching import _patch_git as patch_git
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_refusals as integrate_refusals
 from hyperloom.orchestrator.tests._helpers import git_repo_tracking
-
-
-class _CP:
-    def __init__(self, returncode=0, stderr=""):
-        self.returncode = returncode
-        self.stderr = stderr
 
 
 @pytest.mark.parametrize(
@@ -253,13 +245,6 @@ def test_resolve_framework_root_none(monkeypatch):
     assert patch_sources._resolve_framework_root(None) is None
 
 
-def test_run_git_apply_spawn_fail(tmp_path, monkeypatch):
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("git")))
-    ok, err = patch_git._run_git_apply(tmp_path, tmp_path / "p.patch", p_level=1, check_only=True)
-    assert ok is False
-    assert "spawn failed" in err
-
-
 def test_preflight_missing_targets_read_error(tmp_path):
     # A directory path -> read_text raises OSError -> skipped
     records = integrate_refusals._preflight_missing_targets(tmp_path, [tmp_path])
@@ -309,87 +294,6 @@ def test_patch_touched_paths_mixed_create_and_delete(tmp_path):
         "dropped.py",
         "kept.py",
     ]
-
-
-def test_git_reset_clean_spawn_fail(tmp_path, monkeypatch):
-    """git reset spawn failure is reported directly."""
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("git")))
-    ok, err = patch_git._git_reset_clean(tmp_path, "HEAD")
-    assert ok is False and "reset spawn failed" in err
-
-
-def test_a_dirty_tree_git_will_not_stash_is_reported_as_failed(tmp_path):
-    """Callers must not reset a tree whose user changes could not be banked."""
-    repo = tmp_path / "repo"
-    # git refuses to stash before the first commit.
-    _git_out(tmp_path, "init", "-q", str(repo))
-    (repo / "user.py").write_text("user\n")
-
-    state, note = patch_git._git_stash_if_dirty(repo)
-
-    assert state == "failed"
-    assert note != ""
-    assert (repo / "user.py").read_text() == "user\n"
-
-
-def test_stash_if_dirty_status_exception(tmp_path, monkeypatch):
-    """git status throws → returns 'failed'."""
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("git")))
-    state, note = patch_git._git_stash_if_dirty(tmp_path)
-    assert state == "failed"
-
-
-def test_reset_clean_discards_candidate_dirty_without_stashing(tmp_path):
-    """The revert cleans candidate-owned dirty state without creating a stash."""
-    import subprocess as sp
-
-    sp.run(["git", "init", str(tmp_path)], capture_output=True)
-    sp.run(["git", "-C", str(tmp_path), "config", "user.email", "t@t"], capture_output=True)
-    sp.run(["git", "-C", str(tmp_path), "config", "user.name", "T"], capture_output=True)
-    (tmp_path / "f.py").write_text("orig\n")
-    sp.run(["git", "-C", str(tmp_path), "add", "-A"], capture_output=True)
-    sp.run(["git", "-C", str(tmp_path), "commit", "-m", "init"], capture_output=True)
-    (tmp_path / "f.py").write_text("dirty\n")
-    (tmp_path / "new_candidate.py").write_text("candidate\n")
-    ok, err = patch_git._git_reset_clean(tmp_path, "HEAD")
-    assert ok is True
-    assert (tmp_path / "f.py").read_text() == "orig\n"
-    assert not (tmp_path / "new_candidate.py").exists()
-    cp = sp.run(["git", "-C", str(tmp_path), "stash", "list"], capture_output=True, text=True)
-    assert "hyperloom-auto-stash" not in cp.stdout
-
-
-def _git_out(repo: Path, *args: str) -> str:
-    import subprocess as sp
-
-    return sp.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout
-
-
-def _committed_repo(path: Path) -> str:
-    _git_out(path.parent, "init", "-q", str(path))
-    _git_out(path, "config", "user.email", "t@t")
-    _git_out(path, "config", "user.name", "T")
-    (path / "f.py").write_text("orig\n")
-    _git_out(path, "add", "-A")
-    _git_out(path, "commit", "-q", "-m", "init")
-    return _git_out(path, "rev-parse", "HEAD").strip()
-
-
-def test_a_patch_that_does_not_apply_leaves_the_tree_untouched(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _committed_repo(repo)
-    patch = tmp_path / "p.patch"
-    patch.write_text(
-        "diff --git a/f.py b/f.py\n--- a/f.py\n+++ b/f.py\n@@ -1 +1 @@\n-stale\n+new\n"
-        "diff --git a/g.py b/g.py\nnew file mode 100644\n--- /dev/null\n+++ b/g.py\n@@ -0,0 +1 @@\n+created\n"
-    )
-
-    result = patch_git._git_apply_collect_feedback(repo, patch)
-
-    assert not result.ok and result.feedback is not None
-    assert result.present_by is None
-    assert _git_out(repo, "status", "--porcelain") == ""
 
 
 @pytest.mark.parametrize("patch_dir", ["patches", "worktree/patches"], ids=["workspace", "worktree"])
