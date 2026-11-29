@@ -23,7 +23,7 @@ from hyperloom.measure.tests.test_boot_watch import (
     _point,
     _ServerGrid,
 )
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope
+from hyperloom.rounds.cancel_channel import CancelScope
 from hyperloom.orchestrator.actions.executors import ORCHESTRATOR_CANCELLED_RETURNCODE
 
 #: A server that is ready at once and then serves for as long as it is let.

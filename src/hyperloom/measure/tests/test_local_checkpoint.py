@@ -21,7 +21,7 @@ from hyperloom.measure.tests.test_spec import _validator
 from hyperloom.orchestrator.actions.executors import VariantResult
 from hyperloom.orchestrator.actions.executors.workload import _agentx_checkpoint
 from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import CheckpointJudge
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
     AgentxCheckpointMissed,

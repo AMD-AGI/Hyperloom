@@ -19,13 +19,13 @@ from hyperloom.common.deadline import Deadline
 
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.orchestrator.actions.cancel_channel import (
+from hyperloom.rounds.cancel_channel import (
     CancelScope,
     current_cancel_scope,
     stop_was_asked_for,
     use_cancel_scope,
 )
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     STOP_GATE_POLL_SECONDS,

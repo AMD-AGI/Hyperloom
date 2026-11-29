@@ -30,7 +30,7 @@ from .serving._profile_evidence import (
     trace_dir_inventory,
     write_capture_failure_diagnosis,
 )
-from ..stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
     ANALYSIS_ATTEMPT_INITIAL,

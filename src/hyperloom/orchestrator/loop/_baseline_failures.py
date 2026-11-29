@@ -25,8 +25,8 @@ from ..actions.executors._accuracy_gate import (
 )
 from ..actions.executors.workload._agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
 from ..actions.executors import failed_step_error_class
-from ..actions.executors._subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
-from ..actions.stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from ..bringup import ARGV_INVALID
 from ..phases.machine_state import PHASE_ENABLEMENT, PHASE_PRELUDE
 from ..state.failure_evidence import ROUND_NONZERO_INVALID_MEASUREMENT

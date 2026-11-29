@@ -202,7 +202,8 @@ Imports between packages point one way, and CI enforces it: the `import-linter (
 
 | Contract | Rule |
 |----------|------|
-| `hl-top-layers` | `hyperloom.cli` > `orchestrator` > `agents` > `inference_optimizer` > `common`: a package imports only from layers below it |
+| `hl-top-layers` | `hyperloom.cli` > `orchestrator` > `rounds` > `agents` > `inference_optimizer` > `common`: a package imports only from layers below it |
+| `rounds-below-measure` | `hyperloom.rounds` imports nothing from `hyperloom.measure`, `hyperloom.sandbox` or `hyperloom.hosted`: they drive the round library, as the Coordinator does |
 | `kf-no-hyperloom` | `kernelforge` imports nothing from `hyperloom`; what the two packages share lives in `hyperloom_common` |
 | `kf-evaluation-foundation` | `kernelforge.evaluation` imports no kernelforge product or entry package |
 | `kf-tools-foundation` | `kernelforge.utils` imports no other kernelforge package |

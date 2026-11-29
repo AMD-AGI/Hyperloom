@@ -131,7 +131,7 @@ def launch_backend(monkeypatch):
     the definition and the names the eager importers bound are patched, so a
     launch made on a worker thread the test never sees is covered too.
     """
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill
+    from hyperloom.rounds import subprocess_kill
 
     installed: list = []
 
@@ -140,7 +140,7 @@ def launch_backend(monkeypatch):
             raise NoLaunchBackendInstalled(f"no launch backend is installed for this test; cmd={list(cmd)[:3]}")
         return installed[-1].run(cmd, **kwargs)
 
-    monkeypatch.setattr(_subprocess_kill, "run_with_session_kill", _run)
+    monkeypatch.setattr(subprocess_kill, "run_with_session_kill", _run)
 
     def _install(backend):
         installed.append(backend)

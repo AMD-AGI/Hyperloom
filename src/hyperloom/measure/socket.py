@@ -21,7 +21,7 @@ from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope
+from hyperloom.rounds.cancel_channel import CancelScope
 from inference_suite.contracts import BaseLaunch, NormalisedManifest
 
 __all__ = [
@@ -44,8 +44,7 @@ Phase = Literal["warmup", "measure", "accuracy"]
 class RoundPlan:
     """How many warmup rounds a test runs; the measured round count is one, as in ``run_grid``.
 
-    ``warmup_rounds`` of ``None`` leaves the choice to the backend's environment switch
-    (``INFERENCE_OPTIMIZER_RUN_GRID_WARMUP``).
+    ``warmup_rounds`` of ``None`` leaves the choice to the backend's default.
     """
 
     warmup_rounds: int | None = None

@@ -27,7 +27,7 @@ from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import
 )
 from hyperloom.orchestrator.actions.executors.grid._grid_base import SuiteRoundExit
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridStop, GridVariant, run_grid
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
     AgentxCheckpointMissed,

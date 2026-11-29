@@ -20,7 +20,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
 )
 from hyperloom.orchestrator.actions.executors.grid._grid_base import sync_benchmark_timeout
 from hyperloom.orchestrator.actions.executors.benchmark_config import composed_benchmark_timeout_sec
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     resolve_benchmark_timeouts,
     sync_agentx_phase_wait,
 )

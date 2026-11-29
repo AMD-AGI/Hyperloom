@@ -24,7 +24,7 @@ from hyperloom.orchestrator.actions.executors.benchmark_run.records import (
     _BenchmarkRound,
 )
 from hyperloom.orchestrator.actions.executors.benchmark_run.rounds import _BenchmarkRoundsMixin
-from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 MEASURED_SCORE = {

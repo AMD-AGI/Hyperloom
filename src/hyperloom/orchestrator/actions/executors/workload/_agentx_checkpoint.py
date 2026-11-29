@@ -29,7 +29,7 @@ from hyperloom.common.perf_metric import (
 )
 
 from inference_suite.telemetry.agentx_timeline import RequestRecord, find_profile_export, parse_profile_export
-from .._subprocess_kill import AgentxCheckpointMissed
+from hyperloom.rounds.subprocess_kill import AgentxCheckpointMissed
 
 log = logging.getLogger(__name__)
 

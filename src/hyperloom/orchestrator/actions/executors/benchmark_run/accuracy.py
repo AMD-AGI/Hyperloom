@@ -22,7 +22,7 @@ from hyperloom.common.perf_metric import agentx_active
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
 from inference_suite.contracts import FailedStep
 from inference_suite.server_log import death_excerpt
-from ...stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from .._accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_KIND_QUALITY_GATE_MISSING,
@@ -30,7 +30,7 @@ from .._accuracy_gate import (
 )
 from .._failed_step import failed_step_error_class
 from ..grid._grid_inputs import session_grid_bounds
-from .._subprocess_kill import resolve_benchmark_timeouts
+from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 from .._suite.rounds import AccuracyRound, SuiteRoundRefused, deadline_unix, run_accuracy_suite_round, session_route
 from .records import (
     ACCURACY_EVAL_KIND_KEY,
