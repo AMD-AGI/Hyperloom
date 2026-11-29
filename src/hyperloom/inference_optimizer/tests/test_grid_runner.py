@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Consolidated tests for ``orchestrator.actions.executors.grid._grid_runner``."""
+"""Consolidated tests for ``hyperloom.rounds.grid.grid_runner``."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner
-from hyperloom.orchestrator.actions.executors.grid import _grid_inputs, _variant_rows
+from hyperloom.rounds.grid import grid_runner
+from hyperloom.rounds.grid import grid_inputs, variant_rows
 from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedup_vllm_server_args,
@@ -24,7 +24,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_user_skip_list,
     resolve_skip_spec,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridVariant,
     VariantResult,
     build_variant_yaml,
@@ -49,7 +49,7 @@ def _read_marker(slot):
 
 def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     slot = tmp_path / "variant_00_max_num_seqs_128"
-    _variant_rows._write_variant_abort_marker(
+    variant_rows._write_variant_abort_marker(
         slot,
         variant_name="max_num_seqs_128",
         error_class="disk_full",
@@ -70,7 +70,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
 def test_write_variant_abort_marker_truncates_huge_error_summary(tmp_path):
     slot = tmp_path / "variant"
     huge = "x" * 5000
-    _variant_rows._write_variant_abort_marker(
+    variant_rows._write_variant_abort_marker(
         slot,
         variant_name="big",
         error_class="round_timeout",
@@ -82,7 +82,7 @@ def test_write_variant_abort_marker_truncates_huge_error_summary(tmp_path):
 
 def test_write_variant_abort_marker_creates_parent_dirs(tmp_path):
     slot = tmp_path / "deeper" / "than" / "expected" / "variant"
-    _variant_rows._write_variant_abort_marker(
+    variant_rows._write_variant_abort_marker(
         slot,
         variant_name="x",
         error_class="yaml_build_error",
@@ -98,9 +98,9 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
     def boom(*_args, **_kwargs):
         raise OSError("read-only fs")
 
-    monkeypatch.setattr(_variant_rows.Path, "write_text", boom)
+    monkeypatch.setattr(variant_rows.Path, "write_text", boom)
     with caplog.at_level("WARNING"):
-        _variant_rows._write_variant_abort_marker(
+        variant_rows._write_variant_abort_marker(
             slot,
             variant_name="x",
             error_class="disk_full",
@@ -112,7 +112,7 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
 def test_grid_evidence_skips_prelaunch_failure(tmp_path: Path) -> None:
     """A refused launch has an abort marker, not a measurement evidence record."""
     output_root = tmp_path / "runs"
-    result = _grid_runner.VariantResult(
+    result = grid_runner.VariantResult(
         name="unsupported",
         extra_server_args="--unsupported",
         extra_envs={},
@@ -120,9 +120,9 @@ def test_grid_evidence_skips_prelaunch_failure(tmp_path: Path) -> None:
         error_class="capability_unsupported",
     )
 
-    _grid_runner._attach_grid_launch_evidence(
+    grid_runner._attach_grid_launch_evidence(
         [result],
-        grid=[_grid_runner.GridVariant("unsupported")],
+        grid=[grid_runner.GridVariant("unsupported")],
         output_root=output_root,
         caller_reused_ready_server=False,
     )
@@ -146,11 +146,11 @@ def test_grid_evidence_writes_runtime_findings_next_to_launch_evidence(tmp_path:
         "WARNING [interface.py:1461] Unknown vLLM environment variable detected: VLLM_REPO_PATH\n",
         encoding="utf-8",
     )
-    result = _grid_runner.VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded")
+    result = grid_runner.VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded")
 
-    _grid_runner._attach_grid_launch_evidence(
+    grid_runner._attach_grid_launch_evidence(
         [result],
-        grid=[_grid_runner.GridVariant("v")],
+        grid=[grid_runner.GridVariant("v")],
         output_root=output_root,
         caller_reused_ready_server=False,
     )
@@ -163,7 +163,7 @@ def test_grid_evidence_writes_runtime_findings_next_to_launch_evidence(tmp_path:
 
 
 def test_variant_result_carries_error_class_field():
-    vr = _grid_runner.VariantResult(
+    vr = grid_runner.VariantResult(
         name="x",
         extra_server_args="--foo",
         extra_envs={},
@@ -175,7 +175,7 @@ def test_variant_result_carries_error_class_field():
     assert d["error_class"] == "disk_full"
     assert d["status"] == "failed"
 
-    vr_ok = _grid_runner.VariantResult(
+    vr_ok = grid_runner.VariantResult(
         name="ok",
         extra_server_args="",
         extra_envs={},
@@ -192,7 +192,7 @@ async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(
     def _boom(*_a, **_k):
         raise ValueError("bad yaml render")
 
-    monkeypatch.setattr(_grid_runner, "build_variant_yaml", _boom)
+    monkeypatch.setattr(grid_runner, "build_variant_yaml", _boom)
     results = await run_grid(
         grid=[GridVariant("vA")],
         output_root=tmp_path / "out",
@@ -323,7 +323,7 @@ class TestSanitizeScriptName:
         ],
     )
     def test_accepts_safe_names(self, raw, expected):
-        assert _grid_inputs.sanitize_script_name(raw) == expected
+        assert grid_inputs.sanitize_script_name(raw) == expected
 
     @pytest.mark.parametrize(
         "raw",
@@ -331,7 +331,7 @@ class TestSanitizeScriptName:
     )
     def test_rejects_unsafe(self, raw):
         with pytest.raises(ValueError):
-            _grid_inputs.sanitize_script_name(raw)
+            grid_inputs.sanitize_script_name(raw)
 
 
 class TestGridVariantEnvSafety:
@@ -693,30 +693,30 @@ class TestSessionGridBounds:
     """One definition of the two numbers every benching arm needs."""
 
     def test_no_session_means_no_bounds(self):
-        assert _grid_inputs.session_grid_bounds(None) == (None, None)
+        assert grid_inputs.session_grid_bounds(None) == (None, None)
 
     def test_reads_the_deadline_and_the_measured_baseline(self):
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = 4242.0
         state.baseline_runtime_sec = 600.0
-        assert _grid_inputs.session_grid_bounds(state) == (4242.0, 600.0)
+        assert grid_inputs.session_grid_bounds(state) == (4242.0, 600.0)
 
     def test_unmeasured_baseline_yields_no_estimate(self):
         """Zero is "not measured yet", which must not read as "needs 0 seconds"."""
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = 4242.0
         state.baseline_runtime_sec = 0.0
-        assert _grid_inputs.session_grid_bounds(state) == (4242.0, None)
+        assert grid_inputs.session_grid_bounds(state) == (4242.0, None)
 
     def test_unparseable_baseline_yields_no_estimate(self):
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = None
         state.baseline_runtime_sec = "not-a-number"
-        assert _grid_inputs.session_grid_bounds(state) == (None, None)
+        assert grid_inputs.session_grid_bounds(state) == (None, None)
 
     def test_state_without_the_deadline_accessor_is_tolerated(self):
         state = SimpleNamespace(baseline_runtime_sec=600.0)
-        assert _grid_inputs.session_grid_bounds(state) == (None, 600.0)
+        assert grid_inputs.session_grid_bounds(state) == (None, 600.0)
 
     def test_a_variant_is_priced_as_a_boot_and_a_benchmark(self):
         """What a variant actually spends, rather than what the baseline spent."""
@@ -727,7 +727,7 @@ class TestSessionGridBounds:
             baseline_warm_runtime_sec=400.0,
         )
 
-        deadline, variant_sec = _grid_inputs.session_grid_bounds(state)
+        deadline, variant_sec = grid_inputs.session_grid_bounds(state)
 
         assert deadline == 4242.0
         assert variant_sec == pytest.approx(750.0)
@@ -740,7 +740,7 @@ class TestSessionGridBounds:
             baseline_post_ready_runtime_sec=550.0,
         )
 
-        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
+        assert grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
     def test_a_baseline_that_never_reported_its_boot_falls_back_to_the_whole_round(self):
         """A scriptable workload runs no server, so there is no split to read."""
@@ -750,7 +750,7 @@ class TestSessionGridBounds:
             baseline_warm_runtime_sec=400.0,
         )
 
-        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
+        assert grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
 
 def test_compose_preserves_json_for_every_args_mode():

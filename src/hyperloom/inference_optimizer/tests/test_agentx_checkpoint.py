@@ -17,7 +17,7 @@ from hyperloom.common.perf_metric import (
     perf_snapshot_from_mapping,
 )
 from hyperloom.common.agentx_early_stop import EARLY_STOP_ENV
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
+from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
@@ -25,8 +25,8 @@ from hyperloom.rounds.workload.agentx_checkpoint import (
     round_checkpoint,
     workspace_checkpoint_p50,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import SuiteRoundExit
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridStop, GridVariant, run_grid
+from hyperloom.rounds.grid.grid_base import SuiteRoundExit
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridStop, GridVariant, run_grid
 from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,

@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, build_variant_yaml
+from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
 from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
@@ -257,7 +257,7 @@ async def _explore(sub_agent_runner, tmp_path, names: list[str], *, entry: dict 
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
     with patch(
-        "hyperloom.orchestrator.actions.executors.grid._grid_runner.run_with_session_kill",
+        "hyperloom.rounds.grid.grid_runner.run_with_session_kill",
         side_effect=_fake_run,
     ):
         res = await sub.run_task(task)

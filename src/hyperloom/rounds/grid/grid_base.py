@@ -40,17 +40,17 @@ from hyperloom.inference_optimizer.grid_server_args import (
 from inference_suite import RoundResult, stop
 from inference_suite.contracts import FailedStep
 
-from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint, read_checkpoint
-from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.rounds.subprocess_kill import (
+from ..workload.agentx_checkpoint import AgentxCheckpoint, read_checkpoint
+from ..failed_step import failed_step_error_class
+from ..subprocess_kill import (
     AGENTX_EARLY_STOP_RETURNCODE,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
     sync_agentx_phase_wait,
 )
-from hyperloom.rounds.suite.held_test import HeldPass, HeldRound
-from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, deadline_unix, point_server
-from hyperloom.rounds.suite.rounds import run_suite_round
+from ..suite.held_test import HeldPass, HeldRound
+from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, deadline_unix, point_server
+from ..suite.rounds import run_suite_round
 
 log = logging.getLogger(__name__)
 

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.grid._grid_base import VARIANT_CONFIG_FILE, variant_config_of
+from hyperloom.rounds.grid.grid_base import VARIANT_CONFIG_FILE, variant_config_of
 from hyperloom.rounds.accuracy_gate import ACCURACY_DIR, AccuracyReference
 from hyperloom.rounds.suite.rounds import AccuracyRound
 from hyperloom.orchestrator.actions.executors.benchmark_run import accuracy

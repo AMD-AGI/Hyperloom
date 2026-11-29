@@ -26,7 +26,7 @@ from ....state.failure_evidence import (
     classify_root_cause_type,
     failure_text,
 )
-from ..grid._grid_base import TS_FAILED
+from hyperloom.rounds.grid.grid_base import TS_FAILED
 
 __all__ = ["KNOWN_DEAD_CHANGE", "DeadChange", "carried_dead_change", "dead_changes"]
 

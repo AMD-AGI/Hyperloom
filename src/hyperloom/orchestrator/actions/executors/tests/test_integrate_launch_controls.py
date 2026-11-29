@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridVariant,
     VariantResult,

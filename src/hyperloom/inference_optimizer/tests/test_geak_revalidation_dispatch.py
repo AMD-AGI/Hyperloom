@@ -15,7 +15,7 @@ import pytest
 
 from inference_suite.argv import flag_occurrences
 
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, GridRecipe
+from hyperloom.rounds.grid.grid_runner import GridVariant, GridRecipe
 from hyperloom.orchestrator.actions.executors._proposal_identity import BaseControls, effective_fingerprint
 from hyperloom.rounds.suite.held_test import RoundPurpose
 from hyperloom.rounds.serving import server_lifecycle
@@ -233,7 +233,7 @@ async def test_geak_launch_controls_reach_materialized_rebench(
 
     from hyperloom.orchestrator.actions.executors import explore
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     baseline = tmp_path / "baseline.yaml"
@@ -359,7 +359,7 @@ async def test_a_rebench_the_executor_reverts_on_the_keep_threshold_refuses_the_
 
     from hyperloom.orchestrator.actions.executors import explore
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     baseline = tmp_path / "baseline.yaml"
     baseline.write_text(
@@ -1170,7 +1170,7 @@ async def test_internal_stack_rebench_preserves_baseline_script(
     import yaml
 
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, build_variant_yaml
+    from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
 
     baseline = tmp_path / "baseline.yaml"
     baseline.write_text(

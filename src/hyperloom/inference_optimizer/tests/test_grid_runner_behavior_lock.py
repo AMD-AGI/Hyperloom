@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.grid.grid_runner import (
     GridVariant,
     run_grid,
     GridLaunch,
@@ -66,7 +66,7 @@ class TestVariantHeartbeat:
         with (
             progress_scope(sink or _collect),
             patch(
-                "hyperloom.orchestrator.actions.executors.grid._grid_runner.run_with_session_kill",
+                "hyperloom.rounds.grid.grid_runner.run_with_session_kill",
                 side_effect=run_side_effect,
             ),
         ):
