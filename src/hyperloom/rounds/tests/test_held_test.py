@@ -23,10 +23,10 @@ import yaml
 
 from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.orchestrator.actions.executors._suite import held_test
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
-from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED
-from hyperloom.orchestrator.actions.executors._suite.held_test import (
+from hyperloom.rounds.suite import held_test
+from hyperloom.rounds.suite import rounds as suite_rounds
+from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
+from hyperloom.rounds.suite.held_test import (
     HeldPass,
     HeldRound,
     HeldTest,
@@ -35,14 +35,14 @@ from hyperloom.orchestrator.actions.executors._suite.held_test import (
     can_hold,
     warms_up,
 )
-from hyperloom.orchestrator.actions.executors._suite.rounds import (
+from hyperloom.rounds.suite.rounds import (
     RUN_DIR_PREFIX,
     TOOL_CACHE_ENV,
     SuiteRoundRefused,
     SuiteRoute,
     suite_route,
 )
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _base, _point
+from hyperloom.rounds.tests.test_suite_config import _base, _point
 from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
 from hyperloom.orchestrator.rehearsal import VirtualClock
 from hyperloom.orchestrator.rehearsal.scenario import ScenarioError

@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging as _logging
 import time
 from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
-from ..actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from ..phases.machine_state import LifecycleMark, record_lifecycle_event
 from ..state.task_registry import Task
 from ._baseline_failures import BaselineFailureMixin

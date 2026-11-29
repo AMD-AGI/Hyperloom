@@ -16,10 +16,10 @@ import yaml
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.rounds.workload import agentx_checkpoint
-from hyperloom.orchestrator.actions.executors._suite import held_test
+from hyperloom.rounds.suite import held_test
 from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
-from hyperloom.orchestrator.actions.executors._suite.held_test import HeldPass, HeldTest, RoundPurpose
+from hyperloom.rounds.suite import rounds as suite_rounds
+from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
@@ -33,8 +33,8 @@ from hyperloom.rounds.subprocess_kill import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,
 )
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED
-from hyperloom.orchestrator.actions.executors._suite.rounds import (
+from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
+from hyperloom.rounds.suite.rounds import (
     RUN_DIR_PREFIX,
     TOOL_CACHE_ENV,
     SuiteRound,
@@ -44,7 +44,7 @@ from hyperloom.orchestrator.actions.executors._suite.rounds import (
     session_route,
     suite_route,
 )
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _base, _launch, _point
+from hyperloom.rounds.tests.test_suite_config import _base, _launch, _point
 from hyperloom.orchestrator.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunStatus
 

@@ -18,12 +18,11 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
+from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.accuracy_gate import ACCURACY_DIR
-from hyperloom.orchestrator.actions.executors._suite.config import accuracy_config
-from hyperloom.orchestrator.actions.executors._suite.rounds import (
+from hyperloom.rounds.suite.config import accuracy_config
+from hyperloom.rounds.suite.rounds import (
     TOOL_CACHE_ENV,
     AccuracyRound,
     SuiteRoundRefused,
@@ -33,7 +32,7 @@ from hyperloom.orchestrator.actions.executors._suite.rounds import (
 from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.rounds.agentx_point import seed_session_base
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome, run_accuracy_round
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _base, _point, _seeded, _settings
+from hyperloom.rounds.tests.test_suite_config import _base, _point, _seeded, _settings
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
 from inference_suite.argv import argv_flag_occurrences, speculative_config
@@ -236,7 +235,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (cache / "staging_manifest.json").write_text('{"schema": "inference-suite-staging/1", "tools": {}}\n')
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: f"/venv/{framework}/python")
-    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
+    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     return session_dir
 
 
