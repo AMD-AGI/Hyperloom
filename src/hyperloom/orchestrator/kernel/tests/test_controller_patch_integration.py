@@ -2132,7 +2132,9 @@ async def _killed_during_validation(tmp_path: Path, monkeypatch) -> tuple[Coordi
 @pytest.mark.asyncio
 async def test_a_pass_killed_during_validation_is_undone_by_the_resume(tmp_path: Path, monkeypatch) -> None:
     coordinator, repo = await _killed_during_validation(tmp_path, monkeypatch)
-    (window,) = open_windows(coordinator.session_dir)
+    windows = open_windows(coordinator.session_dir)
+    assert len(windows) == 1
+    window = windows[0]
     coordinator.writeback._resumed_from["is_resume"] = True
 
     report = await coordinator.writeback._resume_consistency_pass()
@@ -2152,7 +2154,9 @@ async def test_a_resume_that_cannot_undo_a_killed_pass_stops_before_measuring(tm
     from hyperloom.orchestrator.loop._promote_outcome import IntegrateRecoveryIncomplete
 
     coordinator, repo = await _killed_during_validation(tmp_path, monkeypatch)
-    (window,) = open_windows(coordinator.session_dir)
+    windows = open_windows(coordinator.session_dir)
+    assert len(windows) == 1
+    window = windows[0]
     (coordinator.session_dir / "runtime" / "change_windows" / window.id / "pre" / "0000").unlink()
     coordinator.writeback._resumed_from["is_resume"] = True
 
