@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import RoundWatch
+from hyperloom.rounds.subprocess_kill import RoundWatch
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom_multibranch.toolbox.tests.kernel_rows import ENV, HEADER, SHARED, install
 from hyperloom_multibranch.toolbox.tests.kernel_tune_data import TEST_ID, landed_test, table_text

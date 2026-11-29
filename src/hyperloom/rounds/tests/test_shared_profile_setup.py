@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from hyperloom.inference_optimizer.session.paths import asset_root
-from hyperloom.orchestrator.actions.executors import PatchedServer
+from hyperloom.rounds.patch_laying import PatchedServer
 from hyperloom.rounds import server_patcher
 from hyperloom.rounds.profile_setup import prepare_profile, speculative_tokens_per_step
 from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_config_with_envs

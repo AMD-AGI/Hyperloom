@@ -60,13 +60,9 @@ from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds
 from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, RUNTIME_ROOT
 from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.spec import EnvEntry, EnvRoot
-from hyperloom.orchestrator.actions.executors import (
-    SGLANG_PATCH_SERVER_FLAG,
-    VLLM_PATCH_PROFILER_FIELDS,
-    ensure_patched_copy,
-    is_patched_copy,
-    lay_tracelens_patch,
-)
+from hyperloom.rounds.profile_setup import SGLANG_PATCH_SERVER_FLAG, VLLM_PATCH_PROFILER_FIELDS
+from hyperloom.rounds.server_patcher import ensure_patched_copy, lay_tracelens_patch
+from hyperloom.rounds.patch_laying import is_patched_copy
 from hyperloom.rounds.agentx_point import apply_native_runtime
 
 __all__ = [

@@ -21,7 +21,8 @@ import yaml
 from hyperloom.measure import local
 from hyperloom.measure.runner import run as runner_flow
 from hyperloom.measure.tests.bundle_factory import lm_eval_at_its_pin
-from hyperloom.orchestrator.actions.executors import GridRecipe, VariantResult
+from hyperloom.rounds.grid.grid_runner import GridRecipe
+from hyperloom.rounds.grid.grid_base import VariantResult
 
 PORT = 8123
 CASE_TIMEOUT_SEC = 2.0

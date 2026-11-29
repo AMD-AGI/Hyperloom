@@ -47,7 +47,7 @@ from typing import Any
 from hyperloom.common.env_safety import GPU_MASK_ENV_NAMES, is_secret_shaped_env_name, scrub_benchmark_process_env
 from hyperloom.common.outside_facts import AITER_META_MARKER_DIR, AITER_META_WHEEL_DIR, ROCR_VISIBLE_DEVICES_ENV
 from hyperloom.rounds.cancel_channel import current_cancel_scope
-from hyperloom.orchestrator.actions.executors import COOPERATIVE_REAP_BUDGET_SEC, RoundWatch, run_with_session_kill
+from hyperloom.rounds.subprocess_kill import COOPERATIVE_REAP_BUDGET_SEC, RoundWatch, run_with_session_kill
 from hyperloom.orchestrator.kernel import forge_gemm_tuning
 from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind

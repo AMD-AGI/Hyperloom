@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from hyperloom.orchestrator.actions.executors import RoundWatch
+from hyperloom.rounds.subprocess_kill import RoundWatch
 from hyperloom_multibranch.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom_multibranch.toolbox.tests.kernel_tune_rig import TEST_ID, FakeForge, Make, build_rig, record_test
 from hyperloom_multibranch.toolbox.tools import JobStatus

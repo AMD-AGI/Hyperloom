@@ -39,7 +39,7 @@ from hyperloom.measure import local
 from hyperloom.measure.framework.base import DEFAULT_CONFIGS, FRAMEWORK_BASE_FILE, framework_envs
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.socket import TestCall
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom_multibranch.toolbox.tests.helpers import req
 from hyperloom_multibranch.toolbox.tests.test_toolbox_kinds_gpu import (  # noqa: F401  (workload_environment is a fixture)
     _probe,

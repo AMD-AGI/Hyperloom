@@ -26,7 +26,7 @@ from hyperloom.measure.points import default_canonical, generate_points
 from hyperloom.measure.socket import EnvironmentRef, RoundPlan, TestCall
 from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
 from hyperloom.measure.tests.framework_fixtures import make_framework
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 from hyperloom.rounds.workload.workload_envs import default_baseline_config
 

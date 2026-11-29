@@ -52,7 +52,7 @@ from hyperloom.measure.compile import (
 )
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, JudgementWrite, LineageEvent

@@ -30,7 +30,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Protocol
 
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
-from hyperloom.orchestrator.actions.executors import staged_tool_cache
+from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.orchestrator.specialists.launch_env import worktree_git_dirs
 from hyperloom.sandbox import Sandbox, SandboxGone
 from hyperloom_multibranch.contracts.repo import ExperimentRepo

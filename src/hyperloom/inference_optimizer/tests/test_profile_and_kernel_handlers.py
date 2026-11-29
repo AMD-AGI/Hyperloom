@@ -25,7 +25,7 @@ from hyperloom.orchestrator.kernel import request_handlers as krh
 from .conftest import seed_integrate_verdict, seed_kernel_keep
 from hyperloom.inference_optimizer.session import paths as session_paths
 from hyperloom.orchestrator.actions.executors import trace_analyze as ta
-from hyperloom.orchestrator.actions.executors import VLLM_PATCH_PROFILER_FIELDS
+from hyperloom.rounds.profile_setup import VLLM_PATCH_PROFILER_FIELDS
 from hyperloom.orchestrator.actions.executors.baseline import (
     BaselineExecutor,
     BenchmarkRunExecutor,
@@ -937,7 +937,7 @@ def test_materialize_non_profile_keeps_legacy_seq_cost_factor(
 
 def _mock_patchers(monkeypatch, *, vllm: bool, sglang: bool) -> dict[str, int]:
     """Replace the two patchers with stubs that record which framework a profile tried to patch."""
-    from hyperloom.orchestrator.actions.executors import PatchedServer
+    from hyperloom.rounds.patch_laying import PatchedServer
     from hyperloom.rounds import server_patcher
 
     counts = {"vllm": 0, "sglang": 0}

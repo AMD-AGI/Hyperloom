@@ -22,7 +22,7 @@ from hyperloom.rounds.accuracy_gate import (
     ENABLEMENT_REVALIDATION_REASON,
 )
 from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS
-from ..actions.executors import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
 from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from ..bringup import ARGV_INVALID

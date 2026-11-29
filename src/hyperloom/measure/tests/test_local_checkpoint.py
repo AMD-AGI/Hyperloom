@@ -18,7 +18,7 @@ from hyperloom.measure.spec import MeasurementSpec
 from hyperloom.measure.tests.bundle_factory import spec_document
 from hyperloom.measure.tests.test_local_backend import _call, _Grid, _point, _run, _Server, _agentx_point
 from hyperloom.measure.tests.test_spec import _validator
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.workload import agentx_checkpoint
 from hyperloom.rounds.workload.agentx_checkpoint import CheckpointJudge
 from hyperloom.rounds.subprocess_kill import (

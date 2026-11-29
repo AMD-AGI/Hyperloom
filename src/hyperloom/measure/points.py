@@ -54,7 +54,7 @@ from hyperloom.measure.surface import (
     extract_surface,
     point_values,
 )
-from hyperloom.orchestrator.actions.executors import (
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,

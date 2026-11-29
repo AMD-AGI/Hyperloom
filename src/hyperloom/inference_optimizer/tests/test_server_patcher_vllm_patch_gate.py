@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors import PatchedServer
+from hyperloom.rounds.patch_laying import PatchedServer
 from hyperloom.rounds import patch_laying as laying
 from hyperloom.rounds import server_patcher as sp
 

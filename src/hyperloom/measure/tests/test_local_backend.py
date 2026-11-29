@@ -30,13 +30,10 @@ from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
 from hyperloom.measure.tests.run_dirs import write_run_dir
-from hyperloom.orchestrator.actions.executors import (
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    GridLaunch,
-    PatchedServer,
-    VariantResult,
-)
+from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.grid.grid_runner import GridLaunch
+from hyperloom.rounds.patch_laying import PatchedServer
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.subprocess_kill import resolve_boot_budget_sec
 from inference_suite.contracts import Deadlines, FailedStep, RunLayout
 from inference_suite.tests import test_config_contract
@@ -1474,7 +1471,7 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
     """The point the toolbox renders for an AgentX session at ``conc`` whose recipe launches with ``launch_envs``."""
     from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
     from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
-    from hyperloom.orchestrator.actions.executors import LaunchLayer, materialize_benchmark_config
+    from hyperloom.rounds.workload.workload_envs import LaunchLayer, materialize_benchmark_config
 
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.setenv(BENCHMARK_CONFIG_ENV, "")

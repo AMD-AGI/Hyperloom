@@ -22,7 +22,7 @@ import pytest_asyncio
 from hyperloom.contracts.recipe import KernelKind
 from hyperloom.measure.framework.rows import lay_rows_over
 from hyperloom.measure.tests.hosted_fixtures import point_yaml
-from hyperloom.orchestrator.actions.executors import run_with_session_kill
+from hyperloom.rounds.subprocess_kill import run_with_session_kill
 from hyperloom.sandbox.card_occupancy import CardGuard, Holder
 from hyperloom_multibranch.contracts.blackboard.records import CardHold
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseEndReason, LeaseKind

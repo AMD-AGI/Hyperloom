@@ -16,7 +16,7 @@
 * an AgentX test's planned long-context check runs after its measured round, on that server, or with a golden layer on a
   check server booted on its cards once it is down: the measured launch less the acceptance simulation, torn down after.
 
-Nothing in the old flow changes: this file only calls what ``orchestrator.actions.executors`` exports.
+Nothing in the old flow changes: this file only calls the round library (``hyperloom.rounds``).
 """
 
 from __future__ import annotations
@@ -109,20 +109,12 @@ from hyperloom.measure.short_prompts.staging import load_prompt_set
 from hyperloom.measure.short_prompts.prompts import PromptSetError
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
 from hyperloom.measure.spec import Attachment, EnvRoot as SpecEnvRoot
-from hyperloom.orchestrator.actions.executors import (
-    BOOT_BUDGET_ENV,
-    CHECK_SERVER_ENVS,
-    GridLaunch,
-    GridRecipe,
-    GridStop,
-    GridVariant,
-    LaunchLayer,
-    VariantResult,
-    grid_run_dirs,
-    resolve_lifecycle_params,
-    run_grid,
-    teardown_variant_server,
-)
+from hyperloom.rounds.subprocess_kill import BOOT_BUDGET_ENV
+from hyperloom.rounds.suite.config import CHECK_SERVER_ENVS
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
+from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
+from hyperloom.rounds.workload.workload_envs import LaunchLayer
+from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.rounds.cancel_channel import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.orchestrator.state.base_launch import freeze_base
 

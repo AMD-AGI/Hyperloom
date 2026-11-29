@@ -22,7 +22,7 @@ from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.short_prompts.outputs import OK, read_outputs
 from hyperloom.measure.short_prompts.tests.support import FakeServer, free_port, staged_plan
 from hyperloom.measure.socket import TestCall
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup
 from hyperloom_multibranch.toolbox.tests.test_short_prompts import _accepted, _prepare, _purposed
 

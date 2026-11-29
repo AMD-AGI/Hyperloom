@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import PatchedServer
+from hyperloom.rounds.patch_laying import PatchedServer
 from hyperloom.rounds import server_patcher
 from hyperloom.rounds import patch_laying
 from hyperloom.rounds.server_patcher import (

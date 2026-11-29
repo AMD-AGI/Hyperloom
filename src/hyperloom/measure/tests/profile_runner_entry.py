@@ -18,7 +18,7 @@ from typing import Any
 from hyperloom.measure import local
 from hyperloom.measure.runner import run as runner_flow
 from hyperloom.measure.tests.bundle_factory import lm_eval_at_its_pin
-from hyperloom.orchestrator.actions.executors import VariantResult
+from hyperloom.rounds.grid.grid_base import VariantResult
 from inference_suite.contracts import RunLayout
 
 TRACE_NAME = "rank0.pt.trace.json.gz"
