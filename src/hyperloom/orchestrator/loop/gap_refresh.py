@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from hyperloom_common.coerce import first_text
 
 from ..collaborator import CoordinatorCollaborator
-from ..state.failure_evidence import UNMEASURED_OUTCOMES, failure_from_variant_outcome
+from hyperloom.rounds.failure_evidence import UNMEASURED_OUTCOMES, failure_from_variant_outcome
 
 if TYPE_CHECKING:
     from ..state.task_registry import Task

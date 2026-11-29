@@ -39,7 +39,7 @@ from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from ...state.explore_ledger import land_verdict, ledger_view
-from ...state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     FAILURE_STAGE_DECISION,
     FAILURE_STAGE_WARMUP,
     tail_excerpt,

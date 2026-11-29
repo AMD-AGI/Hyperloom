@@ -21,7 +21,7 @@ from hyperloom.orchestrator.state.analysis_failures import (
     remember_roofline_failure,
     repeated_roofline_failure,
 )
-from hyperloom.orchestrator.state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     ENGINE_EXECUTE_TIMEOUT,
     SERVER_DIED,
     SERVER_INIT_DEAD,

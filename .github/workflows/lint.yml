@@ -211,6 +211,7 @@ jobs:
           pylint --errors-only \
             hyperloom.inference_optimizer \
             hyperloom.orchestrator \
+            hyperloom.rounds \
             hyperloom.agents.framework \
             hyperloom.agents.critic.runtime \
             hyperloom.agents.quantization \

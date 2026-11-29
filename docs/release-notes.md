@@ -590,7 +590,8 @@ it.
   `hyperloom.orchestrator.actions.executors._<module>`
   (`..._grid_runner` is `hyperloom.rounds.grid.grid_runner`): change a log
   filter that matches the old names. Out-of-tree Python that imports
-  `hyperloom.orchestrator.actions.cancel_channel`, `.stop_attribution` or a
+  `hyperloom.orchestrator.actions.cancel_channel`, `.stop_attribution`,
+  `hyperloom.orchestrator.state.failure_evidence` or a
   library module or name of `hyperloom.orchestrator.actions.executors` must
   import it from its module under `hyperloom.rounds`; no old path resolves.
   No flag, environment variable, artifact, persisted key or log message

@@ -9,7 +9,7 @@ import pytest
 
 from hyperloom.common.failure_signature import is_engine_capacity_error
 from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
-from hyperloom.orchestrator.state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     FAILURE_ATTRIBUTION_CANDIDATE,
     FAILURE_ATTRIBUTION_ENVIRONMENT,
     FAILURE_ATTRIBUTION_HARNESS,
@@ -313,7 +313,7 @@ class TestFailedStepClasses:
 
     def test_action_owned_steps_are_not_mapped_twice(self):
         from hyperloom.rounds import failed_step
-        from hyperloom.orchestrator.state.failure_evidence import FAILED_STEP_ERROR_CLASSES
+        from hyperloom.rounds.failure_evidence import FAILED_STEP_ERROR_CLASSES
 
         assert not set(failed_step._ACTION_OWNED_STEP_CLASSES) & set(FAILED_STEP_ERROR_CLASSES)
 

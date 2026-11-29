@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """TraceLens's profiling patches for the vLLM, SGLang and xDiT a profile runs: which patch set fits the installed
-version, and where it is laid (:mod:`._patch_laying`).
+version, and where it is laid (:mod:`.patch_laying`).
 
 vLLM and SGLang get the patch in a copy of the installed package, which the server that profiles imports first
 (:func:`ensure_vllm_patched_for_tracelens`, :func:`ensure_sglang_patched_for_tracelens`), or in a test's farm

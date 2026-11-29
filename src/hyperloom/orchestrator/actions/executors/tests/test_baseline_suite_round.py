@@ -46,7 +46,7 @@ from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
 from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
 from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from hyperloom.orchestrator.phases.machine_state import RETRY_PAST_THE_RESERVE
-from hyperloom.orchestrator.state.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY, SERVER_INIT_DEAD
+from hyperloom.rounds.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY, SERVER_INIT_DEAD
 from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.runtime.process import Reaped
 from inference_suite.contracts import FailedStep, FixedWorkload, LifecycleMode, Report, RunLayout, RunStatus

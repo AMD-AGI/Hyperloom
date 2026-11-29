@@ -14,7 +14,7 @@ paths render identical YAML:
 Used by ``baseline.py`` (materializes once, surfaces the path) and the
 ``explore`` / ``sweep`` grid runs (fall back to materializing on their own).
 
-:func:`~._server_argv.seal_server_argv` settles the server argument string at
+:func:`~..serving.server_argv.seal_server_argv` settles the server argument string at
 the end of :func:`materialize_config_with_envs`; nothing may write it after.
 """
 
@@ -66,7 +66,7 @@ from inference_suite import read_prompts
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
-from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
+from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from ..gpu.gpu_pin import pin_rocr_visible_devices
 from ..serving.server_argv import add_server_arg_unless_pinned, seal_server_argv
 from ..profile_setup import (

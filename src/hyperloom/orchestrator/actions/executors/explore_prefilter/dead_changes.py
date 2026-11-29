@@ -16,7 +16,7 @@ from inference_suite.server_log import cause_line
 from hyperloom.common.failure_signature import DEVICE_MEMORY_SHORTFALL_LINE
 from hyperloom.inference_optimizer.canonical_fingerprint import change_items
 
-from ....state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     FAILURE_ATTRIBUTION_ENVIRONMENT,
     SERVER_INIT_DEAD,
     classify_failure_attribution,

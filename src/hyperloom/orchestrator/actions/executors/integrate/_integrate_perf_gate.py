@@ -16,7 +16,7 @@ from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero, graded_gate_r
 from hyperloom.common.perf_metric import VERDICT_KEEP, GradedComparison, GradingAnchor
 from hyperloom.orchestrator.measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
 
-from ....state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT, classify_failure_attribution
+from hyperloom.rounds.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT, classify_failure_attribution
 from ....state.shared_state import SharedState, resolve_anchor_with_drift, resolve_graded_comparison
 from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from hyperloom.rounds.accuracy_gate import accuracy_keep_block, eval_probe_summary

@@ -12,7 +12,7 @@ from typing import Any
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.timeutil import now_iso
-from ..failure_evidence import tail_excerpt
+from hyperloom.rounds.failure_evidence import tail_excerpt
 
 log = logging.getLogger(__name__)
 

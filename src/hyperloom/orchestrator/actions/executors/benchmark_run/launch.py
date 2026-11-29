@@ -39,7 +39,7 @@ from hyperloom.rounds.benchmark_result import (
     extract_benchmark_measurement,
 )
 from hyperloom.rounds.failed_step import failed_step_error_class
-from ....state.failure_evidence import with_failure_hint
+from hyperloom.rounds.failure_evidence import with_failure_hint
 from hyperloom.rounds.round_folder import RoundFolder
 from hyperloom.rounds.suite.held_test import HeldRound, RoundPurpose
 from hyperloom.rounds.suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, run_suite_round

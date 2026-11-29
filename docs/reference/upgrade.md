@@ -1119,6 +1119,10 @@ module path. Two things do:
   | `executors._agentx_checkpoint`, `_agentx_prefix_cache`, `_benchmark_runtime`, `_launch_evidence`, `_workload_envs` | `workload.` and the same names without the underscore |
   | `executors._suite.config`, `executors._suite.rounds` | `suite.config`, `suite.rounds` |
 
+  The failure vocabulary the library names a failed round with moved with
+  it: `hyperloom.orchestrator.state.failure_evidence` is now
+  `hyperloom.rounds.failure_evidence`, with the same names in it.
+
   `hyperloom.rounds` itself exports nothing: import a name from the module
   that defines it. The package `hyperloom.orchestrator.actions.executors`
   no longer re-exports the library's names and keeps

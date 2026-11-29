@@ -26,7 +26,7 @@ from ...bus.storage.connection import SqliteConnection
 from hyperloom.inference_optimizer.session.optimization_journal import read_journal_entries
 from hyperloom.inference_optimizer.session.paths import db_path_for
 from ...kernel import kernel_decisions
-from ...state.failure_evidence import classify_root_cause_type
+from hyperloom.rounds.failure_evidence import classify_root_cause_type
 from ...state.shared_state import SharedState, resolve_graded_comparison
 from ..stop_reason_explanations import STOP_REASON_EXPLANATIONS
 

@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from ....state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
+from hyperloom.rounds.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
 from .._integrate_attempt import IntegrateAttempt
 from hyperloom.rounds.candidate_builds import CandidateBuilds, TreeBuildStatus
 
