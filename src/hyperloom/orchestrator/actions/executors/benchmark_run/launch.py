@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import Base
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
 from inference_suite import RoundResult
 from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout
-from ..grid._grid_inputs import sanitize_script_name
+from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
 from hyperloom.rounds.workload.launch_evidence import (
     RequestedLaunch,
     build_launch_evidence,
@@ -121,7 +121,7 @@ def _attach_baseline_launch_evidence(
     framework: str,
 ) -> None:
     """Persist the declared and observed server identity, and its runtime findings, for a baseline result."""
-    from ..grid._round_report import measurement_server_log_path
+    from hyperloom.rounds.grid.round_report import measurement_server_log_path
 
     workspace = Path(str(result.get("workspace") or "")) if result.get("workspace") else None
     actual_log = measurement_server_log_path(output_dir / "server.log", workspace, slot=output_dir)

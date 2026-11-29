@@ -124,7 +124,7 @@ def integrate_extra(params: dict[str, Any]) -> dict[str, Any]:
 
 def variant_result(**overrides: Any) -> Any:
     """A real ``VariantResult`` with plausible defaults."""
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
+    from hyperloom.rounds.grid.grid_base import VariantResult
 
     fields: dict[str, Any] = {
         "name": "v1",

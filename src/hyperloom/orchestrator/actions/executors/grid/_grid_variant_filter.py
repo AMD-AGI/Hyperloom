@@ -20,7 +20,7 @@ from hyperloom.common.env_safety import operator_extra_env
 
 from hyperloom.common.failure_signature import SERVE_FLAG
 
-from ._grid_base import (
+from hyperloom.rounds.grid.grid_base import (
     GridVariant,
     apply_variant_env,
 )

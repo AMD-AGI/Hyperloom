@@ -12,8 +12,8 @@ import subprocess
 from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import ungrounded_env_file_reason
 
-from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
-from ._grid_base import GridVariant
+from ..benchmark_interpreter import resolve_probe_python
+from .grid_base import GridVariant
 
 
 # Env-flag capability probe: a serving env flag can be defined in the build yet still crash the server at engine init

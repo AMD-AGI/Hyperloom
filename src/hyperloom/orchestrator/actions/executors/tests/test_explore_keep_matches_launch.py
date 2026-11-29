@@ -12,7 +12,7 @@ import yaml
 
 from hyperloom.inference_optimizer.grid_server_args import server_arg_groups
 from hyperloom.orchestrator.actions.executors.explore import _ExploreRound
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridVariant, build_variant_yaml
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant, build_variant_yaml
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 _INHERITED_ARGS = "--tensor-parallel-size 1"

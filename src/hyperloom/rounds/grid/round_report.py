@@ -8,9 +8,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from hyperloom.rounds.round_folder import RoundFolder
-from hyperloom.rounds.benchmark_result import extract_benchmark_measurement, harvest_mn_gpu_metrics
-from ._grid_base import WARMUP_ROUND_DIR
+from ..round_folder import RoundFolder
+from ..benchmark_result import extract_benchmark_measurement, harvest_mn_gpu_metrics
+from .grid_base import WARMUP_ROUND_DIR
 
 
 def record_round(run_dir: Path, *, started_unix: float) -> dict[str, Any]:

@@ -61,9 +61,9 @@ from ._proposal_identity import (
 )
 from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
-from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
-from .grid._grid_base import safe, variant_config_of
-from .grid._grid_base import apply_base_env
+from hyperloom.rounds.grid.grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
+from hyperloom.rounds.grid.grid_base import safe, variant_config_of
+from hyperloom.rounds.grid.grid_base import apply_base_env
 from hyperloom.rounds.workload.agentx_checkpoint import round_checkpoint
 from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
 from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose, can_hold, warms_up
@@ -90,9 +90,9 @@ from .grid._explore_variants import (
     variant_facts,
     variant_fingerprint,
 )
-from .grid._grid_inputs import SessionDirField, session_grid_bounds
-from .grid._grid_inputs import sanitize_script_name
-from .grid._grid_runner import (
+from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
+from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,
     GridStop,

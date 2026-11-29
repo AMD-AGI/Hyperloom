@@ -27,9 +27,9 @@ from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
 from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner
-from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
-from hyperloom.orchestrator.actions.executors.tests.test_grid_suite_round import _COLD, _HOT, suite, unheld  # noqa: F401
+from hyperloom.rounds.grid import grid_runner
+from hyperloom.rounds.grid.grid_base import VariantResult
+from hyperloom.rounds.tests.test_grid_suite_round import _COLD, _HOT, suite, unheld  # noqa: F401
 from hyperloom.rounds.tests.test_suite_config import _mlperf_point
 from hyperloom.orchestrator.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from hyperloom.orchestrator.specialists import rebench as sr
@@ -331,7 +331,7 @@ def test_a_multi_node_rebench_restarts_the_cluster_and_measures_it_at_its_own_ad
     async def restart(run, at, rounds):
         restarts.append(at.variant.name)
 
-    monkeypatch.setattr(_grid_runner, "_restart_multi_node_server", restart)
+    monkeypatch.setattr(grid_runner, "_restart_multi_node_server", restart)
 
     result, (warm, bench), slot = _rebench(
         monkeypatch,

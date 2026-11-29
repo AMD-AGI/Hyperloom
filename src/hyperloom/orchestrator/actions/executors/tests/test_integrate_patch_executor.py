@@ -2037,7 +2037,7 @@ def test_derive_lane(params, lane):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["succeeded", "failed"])
 async def test_bench_patch_preserves_measurement_and_protocol(tmp_path: Path, monkeypatch, status: str):
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     config_path = tmp_path / "baseline.yaml"
     config_path.write_text("benchmark: {}\n", encoding="utf-8")
@@ -2157,7 +2157,7 @@ async def test_executor_grades_real_patch_bench(
 ):
     from types import SimpleNamespace
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
@@ -2391,7 +2391,7 @@ async def test_bench_patch_captures_effective_config(
     """The bench keeps the base layer off the variant and reports the config it launched, not a re-derivation."""
     from unittest.mock import patch
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     session_dir = tmp_path / "session"
     session_dir.mkdir()
@@ -2536,7 +2536,7 @@ async def test_mlperf_integrate_patch_is_gated_on_inline_accuracy(tmp_path: Path
     """
     from types import SimpleNamespace
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
     monkeypatch.setenv("HYPERLOOM_AGENTIC_BACKEND", "mlperf")
@@ -2646,7 +2646,7 @@ async def test_a_scriptable_source_patch_over_the_latency_budget_is_reverted(
     """The lane decides; leaving an over-budget patch for the lift to refuse would keep it live on disk."""
     from types import SimpleNamespace
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
@@ -2774,7 +2774,7 @@ async def test_a_source_patch_over_the_power_budget_is_reverted(
 ):
     from types import SimpleNamespace
 
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
 
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)

@@ -33,7 +33,7 @@ from .plot import ConcCurveOptions, render_conc_sweep_curve
 from .points import SCHEMA_VERSION, point_launches
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+    from hyperloom.rounds.grid.grid_runner import VariantResult
     from hyperloom.orchestrator.state.shared_state import SharedState
 
 log = logging.getLogger(__name__)

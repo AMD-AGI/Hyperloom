@@ -14,10 +14,10 @@ from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
 from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.rounds import benchmark_result as br
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
+from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
 from hyperloom.orchestrator.actions.executors.grid import _grid_variant_filter as vf
-from hyperloom.orchestrator.actions.executors.grid import _grid_base as ex
+from hyperloom.rounds.grid import grid_base as ex
 
 
 class TestFrameworkRegistry:

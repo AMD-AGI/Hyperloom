@@ -37,15 +37,15 @@ from hyperloom.rounds.stop_attribution import (
 )
 from inference_suite.contracts import FailedStep
 
-from .grid._grid_base import GridRound, run_grid_suite_round
+from hyperloom.rounds.grid.grid_base import GridRound, run_grid_suite_round
 from hyperloom.rounds.suite.held_test import HeldPass, warms_up
 from hyperloom.rounds.suite.rounds import SuiteRoundRefused, SuiteRoute, suite_route
 
 # The grid module is the namespace the helpers both benching arms share ended up in: how a sentinel returncode reads
 # back, how a round's cap is clamped to the budget, how the two session bounds are resolved, and the hygiene every
 # launch needs.
-from .grid._grid_inputs import SessionDirField, session_grid_bounds
-from .grid._grid_base import sync_benchmark_timeout
+from hyperloom.rounds.grid.grid_inputs import SessionDirField, session_grid_bounds
+from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
 from hyperloom.rounds.subprocess_kill import (
     AGENTX_PREFLIGHT_ERROR_CLASS,
     resolve_benchmark_timeouts,

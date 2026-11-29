@@ -167,7 +167,7 @@ class TestTheChartFollowsTheGradedAxis:
         self, metric: str, expected: tuple[list[float], list[float]]
     ):
         """The row a round becomes carries both pairs, so either chart draws it rather than dropping it."""
-        from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult
+        from hyperloom.rounds.grid.grid_runner import VariantResult
         from hyperloom.orchestrator.conc_sweep import plot
         from hyperloom.orchestrator.conc_sweep.report import point_from_variant
 

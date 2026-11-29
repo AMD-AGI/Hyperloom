@@ -26,7 +26,7 @@ import yaml
 
 from hyperloom.common.deadline import Deadline
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
-from hyperloom.orchestrator.actions.executors.grid import _grid_base, _grid_runner
+from hyperloom.rounds.grid import grid_base, grid_runner
 from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
 from hyperloom.rounds.suite import held_test
 from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
@@ -34,8 +34,8 @@ from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _CAPACITY_SERVER_LOG
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import run_grid
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
+from hyperloom.rounds.grid.grid_runner import run_grid
 from hyperloom.rounds.suite.config import MEASURED_SEED
 from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
 from hyperloom.rounds.suite.config import WARMUP_SEED
@@ -81,7 +81,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     (cache / "staging_manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setenv(_SCRUBBED_ENV, "1")
-    monkeypatch.setattr(_grid_runner, "_resolve_session_dir", lambda: session)
+    monkeypatch.setattr(grid_runner, "_resolve_session_dir", lambda: session)
     monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
     stopped: list[Path] = []
@@ -90,8 +90,8 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         stopped.append(Path(pid_dir))
         return Reaped((), ())
 
-    monkeypatch.setattr(_grid_runner, "stop", record_stop)
-    monkeypatch.setattr(_grid_base, "stop", record_stop)
+    monkeypatch.setattr(grid_runner, "stop", record_stop)
+    monkeypatch.setattr(grid_base, "stop", record_stop)
     monkeypatch.setattr(held_test, "stop", record_stop)
     return SimpleNamespace(point=_point(tmp_path / "point.yaml"), out=tmp_path / "out", stopped=stopped)
 
@@ -382,7 +382,7 @@ def test_a_round_refused_before_it_ran_fails_as_staging_missing_and_says_why_in_
 ):
     monkeypatch.setenv(TOOL_CACHE_ENV, str(tmp_path / "unstaged"))
 
-    with caplog.at_level("WARNING", logger=_grid_runner.log.name):
+    with caplog.at_level("WARNING", logger=grid_runner.log.name):
         row, calls, _ = _play(monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT))
 
     assert row.status == "failed"
@@ -425,7 +425,7 @@ def test_server_cpus_that_name_no_cpu_list_refuse_the_round_as_an_invalid_config
 
 
 def test_a_point_without_a_frozen_base_is_refused_as_an_invalid_config_and_runs_nothing(monkeypatch, suite, tmp_path):
-    monkeypatch.setattr(_grid_runner, "_resolve_session_dir", lambda: tmp_path / "no_base")
+    monkeypatch.setattr(grid_runner, "_resolve_session_dir", lambda: tmp_path / "no_base")
     row, calls, _ = _play(monkeypatch, suite, LaunchAttempt(outcome=READY))
 
     assert row.status == "failed" and row.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID), row
@@ -455,7 +455,7 @@ def test_a_multi_node_variant_restarts_the_cluster_and_measures_it_externally_af
     async def restart(run, at, rounds):
         restarts.append(at.variant.name)
 
-    monkeypatch.setattr(_grid_runner, "_restart_multi_node_server", restart)
+    monkeypatch.setattr(grid_runner, "_restart_multi_node_server", restart)
 
     row, calls, slot = _play(
         monkeypatch,
@@ -503,8 +503,8 @@ def test_a_grid_left_its_servers_admits_a_variant_for_a_warmup_unless_its_point_
         planned.append(run.rounds_per_variant)
         return SimpleNamespace(status="succeeded")
 
-    monkeypatch.setattr(_grid_runner, "_measure_variant", measure_variant)
-    monkeypatch.setattr(_grid_runner, "_attach_grid_launch_evidence", lambda *args, **kwargs: None)
+    monkeypatch.setattr(grid_runner, "_measure_variant", measure_variant)
+    monkeypatch.setattr(grid_runner, "_attach_grid_launch_evidence", lambda *args, **kwargs: None)
 
     asyncio.run(
         run_grid(grid=[GridVariant("vA")], output_root=suite.out, recipe=GridRecipe(suite.point), launch=launch)
@@ -613,7 +613,7 @@ def test_a_multi_node_variant_is_admitted_for_a_warmup_round_beside_its_two_pass
     monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: "http://10.0.0.2:30000")
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
     monkeypatch.setattr(_multi_node_env, "mn_bench_warmup_enabled", lambda: True)
-    monkeypatch.setattr(_grid_runner, "_restart_multi_node_server", restart)
+    monkeypatch.setattr(grid_runner, "_restart_multi_node_server", restart)
     attempts = (LaunchAttempt(outcome=READY, metrics=_COLD), LaunchAttempt(outcome=READY, metrics=_HOT))
     rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)

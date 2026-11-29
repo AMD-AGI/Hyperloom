@@ -17,7 +17,7 @@ from ....state.failure_evidence import (
     make_failure_id,
 )
 from .._proposal_identity import controls_of
-from ._grid_base import GridVariant, importable_overlay_dir
+from hyperloom.rounds.grid.grid_base import GridVariant, importable_overlay_dir
 
 
 # Audit/provenance metadata stashed on a GridVariant that must survive being rebuilt into a derived variant.

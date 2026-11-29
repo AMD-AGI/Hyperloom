@@ -12,9 +12,9 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.tests.test_native_launch_replay import native_receipt
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, build_variant_yaml, run_grid
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml, run_grid
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack, apply_compatibility_filter
 from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
 from hyperloom.rounds.workload.workload_envs import (

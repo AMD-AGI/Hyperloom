@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from hyperloom.orchestrator.actions import executors
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner
+from hyperloom.rounds.grid import grid_runner
 from hyperloom.rounds import profile_setup, server_patcher
 
 
@@ -17,6 +17,6 @@ def test_every_exported_name_resolves():
 
 
 def test_the_exports_are_the_owning_modules_objects_not_copies():
-    assert executors.run_grid is _grid_runner.run_grid
+    assert executors.run_grid is grid_runner.run_grid
     assert executors.ensure_vllm_patched_for_tracelens is server_patcher.ensure_vllm_patched_for_tracelens
     assert executors.VLLM_PATCH_PROFILER_FIELDS is profile_setup.VLLM_PATCH_PROFILER_FIELDS

@@ -17,10 +17,10 @@ from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
 )
-from .grid._grid_base import GridVariant, VariantResult, grid_run_dirs, variant_slot
+from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs, variant_slot
 from hyperloom.rounds.profile_setup import VLLM_PATCH_PROFILER_FIELDS
 from hyperloom.rounds.server_patcher import ensure_vllm_patched_for_tracelens
-from .grid._grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
+from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from hyperloom.rounds.serving.server_lifecycle import resolve_lifecycle_params
 from hyperloom.rounds.subprocess_kill import (
     BOOT_BUDGET_ENV,

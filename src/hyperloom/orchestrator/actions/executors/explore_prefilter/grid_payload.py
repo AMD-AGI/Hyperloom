@@ -12,7 +12,7 @@ from typing import Any
 
 from hyperloom_common.coerce import to_int
 from ..framework_change import _framework_switch_manifest as _switch_manifest
-from ..grid._grid_base import GridVariant, default_grid_for_framework
+from hyperloom.rounds.grid.grid_base import GridVariant, default_grid_for_framework
 from .._proposal_identity import normalize_proposal
 from ._remeasure import is_stack_revalidation
 from .declared_levers import declared_lever_payload

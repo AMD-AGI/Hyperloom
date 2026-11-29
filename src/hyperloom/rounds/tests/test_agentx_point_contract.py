@@ -13,7 +13,7 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.inference_optimizer.cli.benchmark_config import bind_benchmark, configure_benchmark
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 from hyperloom.rounds import server_patcher
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, build_variant_yaml, GridRecipe
+from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.rounds.workload.workload_envs import (
     materialize_benchmark_config,
     prepare_grid_benchmark_config,

@@ -25,44 +25,44 @@ from inference_suite.server_log import death_excerpt
 from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import redact_secret_values
 
-from ....state import failure_evidence
+from hyperloom.orchestrator.state import failure_evidence
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows, report_progress
-from hyperloom.rounds.stop_attribution import (
+from ..stop_attribution import (
     ORCHESTRATOR_CANCELLED_CLASS,
     PHASE_TIME_EXHAUSTED_CLASS,
     SESSION_TIME_EXHAUSTED_CLASS,
     STOPPED_BY_THE_RUN,
     StoppedByTheRun,
 )
-from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
-from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
-from hyperloom.rounds.subprocess_kill import (
+from ..workload.benchmark_runtime import apply_runtime_benchmark_overrides
+from ..workload.agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
+from ..subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
 )
-from hyperloom.rounds.benchmark_result import round_succeeded
-from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
-from hyperloom.rounds.suite.rounds import SuiteRoundRefused, suite_route
-from hyperloom.rounds.benchmark_config import composed_benchmark_timeout_sec
-from hyperloom.rounds.workload.launch_evidence import (
+from ..benchmark_result import round_succeeded
+from ..suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
+from ..suite.rounds import SuiteRoundRefused, suite_route
+from ..benchmark_config import composed_benchmark_timeout_sec
+from ..workload.launch_evidence import (
     RequestedLaunch,
     build_launch_evidence,
     persist_measurement_evidence,
 )
-from hyperloom.rounds.spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
+from ..spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
 from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
 from hyperloom.inference_optimizer import speculative_capability
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
-from hyperloom.rounds.serving.server_argv import seal_server_argv
-from hyperloom.rounds.serving.server_lifecycle import inject_lifecycle_settings
-from hyperloom.rounds.agentx_point import ServerArgvInvalidError, materialize_grid_variant
-from hyperloom.rounds.workload.workload_envs import BenchmarkTarget, LaunchLayer
+from ..serving.server_argv import seal_server_argv
+from ..serving.server_lifecycle import inject_lifecycle_settings
+from ..agentx_point import ServerArgvInvalidError, materialize_grid_variant
+from ..workload.workload_envs import BenchmarkTarget, LaunchLayer
 
-from ._grid_base import (
+from .grid_base import (
     MN_WARMUP_DIR,
     VARIANT_CONFIG_FILE,
     WARMUP_ROUND_DIR,
@@ -85,14 +85,14 @@ from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedupe_extra_server_args,
 )
-from ._capability_probe import unsupported_capability_reason
-from ._grid_inputs import _resolve_session_dir
-from ._round_report import (
+from .capability_probe import unsupported_capability_reason
+from .grid_inputs import _resolve_session_dir
+from .round_report import (
     _existing_log_path,
     measurement_server_log_path,
     record_round,
 )
-from ._variant_rows import (
+from .variant_rows import (
     _abort_variant,
     _BenchmarkPass,
     _Halt,
@@ -230,7 +230,7 @@ def _multi_node_warmup_rounds(variant_expected_sec: Any) -> int:
     """The extra warmup pass a multi-node variant costs, counted only where rounds are budgeted at all."""
     if variant_expected_sec is None:
         return 0
-    from .._multi_node_env import is_multi_node, mn_bench_warmup_enabled
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node, mn_bench_warmup_enabled
 
     return 1 if (is_multi_node() and mn_bench_warmup_enabled()) else 0
 
@@ -372,7 +372,7 @@ async def _report_finished_variant(grid: list[GridVariant], results: list[Varian
 
 def _sweep_stale_aiter_locks() -> None:
     try:
-        from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
+        from ..aiter_jit import sweep_stale_aiter_locks_if_dead
 
         sweep = sweep_stale_aiter_locks_if_dead()
         if sweep.get("deleted"):
@@ -517,7 +517,7 @@ def _warmup_throughput(run: _GridRun, at: _VariantSlot, pass_: _BenchmarkPass, t
 
 
 def _log_variant_banner(run: _GridRun, at: _VariantSlot) -> None:
-    from .._multi_node_env import log_mn_banner
+    from hyperloom.orchestrator.actions.executors._multi_node_env import log_mn_banner
 
     log_mn_banner("grid_runner", log, variant=f"{at.idx + 1}/{len(run.grid)}:{at.variant.name}")
     log.info(
@@ -529,8 +529,12 @@ def _log_variant_banner(run: _GridRun, at: _VariantSlot) -> None:
 
 async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> None:
     """Restart sglang/vllm with this variant's flags so each multi-node row runs against a fresh server."""
-    from .._multi_node_env import round_server_env
-    from ..serving._multi_node_server_lifecycle import RoundServer, ServerRestartFailed, restart_server_for_round
+    from hyperloom.orchestrator.actions.executors._multi_node_env import round_server_env
+    from hyperloom.orchestrator.actions.executors.serving._multi_node_server_lifecycle import (
+        RoundServer,
+        ServerRestartFailed,
+        restart_server_for_round,
+    )
 
     unset_envs = [str(k) for k in getattr(at.variant, "unset_envs", []) or [] if str(k).strip()]
     try:
@@ -551,7 +555,7 @@ async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _V
 
 async def _run_multi_node_warmup(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> None:
     """Run and discard one client pass against the just-restarted, persistent remote server."""
-    from .._multi_node_env import is_multi_node, mn_bench_warmup_enabled
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node, mn_bench_warmup_enabled
 
     if not is_multi_node() or not mn_bench_warmup_enabled():
         return
@@ -587,7 +591,7 @@ async def _run_measured_round(
     The server the round leaves in the variant's slot is stopped; the server of a test the launch holds is left to
     the launch's caller.
     """
-    from .._multi_node_env import is_multi_node
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
 
     held = run.launch.held or (None if test is None else HeldPass(test, RoundPurpose.MEASURE))
     started_unix = time.time()

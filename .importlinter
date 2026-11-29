@@ -100,8 +100,10 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
-    # The multi-node facts a round asks for when it runs; that module is the multi-node owner's.
+    # The multi-node facts and cluster restart a round asks for when it runs; those modules are the multi-node owner's.
     hyperloom.rounds.benchmark_result -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors.serving._multi_node_server_lifecycle
     hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
@@ -111,6 +113,8 @@ ignore_imports =
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.failed_step -> hyperloom.orchestrator.state.failure_evidence
+    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.state.failure_evidence
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
@@ -506,7 +510,6 @@ ignore_imports =
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.recorder.phase_event
     hyperloom.inference_optimizer.trace.langfuse_emitter -> hyperloom.inference_optimizer.breakdown.recorder
     hyperloom.inference_optimizer.trace.llm_trace -> hyperloom.inference_optimizer.trace.langfuse_emitter
-    hyperloom.orchestrator.actions.executors.grid._grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.phases.machine_state
@@ -548,7 +551,6 @@ ignore_imports =
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.policy.gate
     hyperloom.orchestrator.specialists.leaf -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.profile -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.orchestrator.specialists.rebench -> hyperloom.orchestrator.actions.executors.grid._grid_runner
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.selfcheck -> hyperloom.orchestrator.enablement.runtime.build_utils
@@ -561,8 +563,10 @@ ignore_imports =
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
-    # The multi-node facts a round asks for when it runs; that module is the multi-node owner's.
+    # The multi-node facts and cluster restart a round asks for when it runs; those modules are the multi-node owner's.
     hyperloom.rounds.benchmark_result -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors.serving._multi_node_server_lifecycle
     hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
@@ -572,6 +576,8 @@ ignore_imports =
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.failed_step -> hyperloom.orchestrator.state.failure_evidence
+    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.state.failure_evidence
     hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings

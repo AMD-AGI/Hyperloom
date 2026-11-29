@@ -31,7 +31,7 @@ from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.session.session_paths import BREAKDOWN_FILENAME, reports_dir, runs_root
 from hyperloom.rounds.cancel_channel import current_cancel_scope
 from hyperloom.orchestrator.actions.executors._proposal_identity import controls_of, is_executable, normalize_proposal
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridLaunch,
     GridRecipe,
     GridVariant,

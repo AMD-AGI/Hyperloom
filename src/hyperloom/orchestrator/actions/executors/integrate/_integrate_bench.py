@@ -25,15 +25,15 @@ from hyperloom.rounds.accuracy_gate import (
     parse_eval_results,
     read_eval_probe,
 )
-from ..grid._grid_inputs import sanitize_script_name
-from ..grid._grid_runner import (
+from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridStop,
     GridVariant,
     VariantResult,
     run_grid,
 )
-from ..grid._grid_base import variant_config_of
+from hyperloom.rounds.grid.grid_base import variant_config_of
 from ..grid._grid_variant_filter import (
     apply_aiter_moe_pin_filter,
     apply_multi_node_invalid_variants,

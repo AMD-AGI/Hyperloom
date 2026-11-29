@@ -27,7 +27,7 @@ from hyperloom.measure.socket import EnvironmentRef, RoundPlan, TestCall
 from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
 from hyperloom.measure.tests.framework_fixtures import make_framework
 from hyperloom.orchestrator.actions.executors import VariantResult
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import build_variant_yaml
+from hyperloom.rounds.grid.grid_runner import build_variant_yaml
 from hyperloom.rounds.workload.workload_envs import default_baseline_config
 
 LEVELS = (4, 16, 64)

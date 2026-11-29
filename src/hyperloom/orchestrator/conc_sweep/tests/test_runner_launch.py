@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from hyperloom.common.perf_metric import GRADED_INTVTY, GRADED_OUTPUT
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridVariant,
     VariantResult,

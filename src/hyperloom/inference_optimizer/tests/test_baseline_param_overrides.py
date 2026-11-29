@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.grid._grid_inputs import sanitize_script_name
+from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
 from hyperloom.rounds.workload.workload_envs import (
     materialize_config_with_envs,
     BenchmarkTarget,

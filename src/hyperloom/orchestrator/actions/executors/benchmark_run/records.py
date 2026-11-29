@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Mapping, NamedTuple
 
 from hyperloom.rounds.stop_attribution import StoppedByTheRun
 from hyperloom.rounds.accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
-from ..grid._grid_runner import stopped_by_the_run
+from hyperloom.rounds.grid.grid_runner import stopped_by_the_run
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_point
 from hyperloom.rounds.suite.held_test import HeldPass
 from hyperloom.rounds.suite.rounds import SuiteRoute

@@ -12,13 +12,13 @@ import yaml
 
 from hyperloom.common.agentx_workload import agentx_warmup_requests
 from hyperloom_common.env import EnvValueError
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridVariant,
     build_variant_yaml,
     variant_conc,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import sync_benchmark_timeout
+from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
 from hyperloom.rounds.benchmark_config import composed_benchmark_timeout_sec
 from hyperloom.rounds.subprocess_kill import (
     resolve_benchmark_timeouts,

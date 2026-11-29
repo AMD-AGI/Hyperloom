@@ -16,7 +16,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.warm_replay_event import (
     SKIP_RESTATES_BASELINE,
 )
 
-from ..actions.executors.grid._grid_runner import GridRecipe, GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant
 from hyperloom.rounds.spec_decode_context_copy import context_copy_refusal
 from ..actions.executors.explore_prefilter.launch_filters import (
     filter_context_copy_drafts,
