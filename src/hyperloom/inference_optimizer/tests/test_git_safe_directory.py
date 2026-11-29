@@ -46,14 +46,14 @@ def foreign_repo(tmp_path, monkeypatch):
 
 
 def test_dubious_ownership_repo_is_still_readable(foreign_repo):
-    ok, out, err = _git._run_git(["-C", str(foreign_repo), "rev-parse", "--short", "HEAD"])
+    ok, out, err = _git.run_git(["-C", str(foreign_repo), "rev-parse", "--short", "HEAD"])
 
     assert ok, err
     assert out.strip()
 
 
 def test_dubious_ownership_repo_is_still_writable(foreign_repo):
-    cp = _git._run_git_cp(
+    cp = _git.run_git_cp(
         [
             "-c",
             "user.email=f@h.local",
@@ -76,7 +76,7 @@ def test_a_subdirectory_target_marks_the_repository_root(foreign_repo):
     sub = foreign_repo / "pkg" / "inner"
     sub.mkdir(parents=True)
 
-    ok, _out, err = _git._run_git(["-C", str(sub), "rev-parse", "--short", "HEAD"])
+    ok, _out, err = _git.run_git(["-C", str(sub), "rev-parse", "--short", "HEAD"])
 
     assert ok, err
 
@@ -91,7 +91,7 @@ def test_linked_worktree_git_file_is_recognised(foreign_repo, tmp_path):
     )
     assert (linked / ".git").is_file()
 
-    ok, _out, err = _git._run_git(["-C", str(linked), "rev-parse", "--short", "HEAD"])
+    ok, _out, err = _git.run_git(["-C", str(linked), "rev-parse", "--short", "HEAD"])
 
     assert ok, err
 

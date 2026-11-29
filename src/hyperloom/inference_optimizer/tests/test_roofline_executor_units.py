@@ -157,7 +157,7 @@ def test_profile_server_log_tail_reads_newest_log(tmp_path):
 
 
 def test_profile_server_log_tail_swallows_oserror(monkeypatch, tmp_path):
-    # _find_server_logs succeeds but read_bytes raises OSError -> best-effort "" instead of propagating.
+    # find_server_logs succeeds but read_bytes raises OSError -> best-effort "" instead of propagating.
     trace_dir = tmp_path / "torch_trace"
     trace_dir.mkdir()
     log = trace_dir / "server.log"

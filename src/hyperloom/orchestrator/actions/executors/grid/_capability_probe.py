@@ -12,8 +12,8 @@ from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import ungrounded_env_file_reason
 
 from hyperloom.inference_optimizer.framework_registry import session_framework
-from .._benchmark_interpreter import _resolve_probe_python
-from ._grid_base import GridVariant
+from ..benchmark_interpreter import resolve_probe_python
+from .grid_base import GridVariant
 
 
 # Env-flag capability probe: a serving env flag can be defined in the build yet still crash the server at engine init
@@ -63,7 +63,7 @@ def _probe_vllm_aiter_shared_expert_unsupported() -> str | None:
         return cached  # type: ignore[return-value]
     try:
         proc = subprocess.run(
-            [_resolve_probe_python(), "-c", _AITER_SHARED_EXPERT_PROBE_SCRIPT],
+            [resolve_probe_python(), "-c", _AITER_SHARED_EXPERT_PROBE_SCRIPT],
             capture_output=True,
             text=True,
             timeout=30,

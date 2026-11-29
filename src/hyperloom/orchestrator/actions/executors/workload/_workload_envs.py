@@ -14,7 +14,7 @@ identical YAML:
 Used by ``baseline.py`` (materializes once, surfaces the path) and the
 ``explore`` / ``sweep`` grid runs (fall back to materializing on their own).
 
-:func:`~._server_argv.seal_server_argv` settles the server argument string at
+:func:`~..serving.server_argv.seal_server_argv` settles the server argument string at
 the end of :func:`materialize_config_with_envs`; nothing may write it after.
 """
 
@@ -66,20 +66,20 @@ from inference_suite import read_prompts
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
-from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
+from hyperloom.rounds.failure_evidence import YAML_BUILD_ERROR
 from hyperloom.orchestrator.state.shared_state import SharedState
-from ..gpu._gpu_pin import pin_rocr_visible_devices
-from ..serving._server_argv import (
+from ..gpu.gpu_pin import pin_rocr_visible_devices
+from ..serving.server_argv import (
     NO_TRUST_REMOTE_CODE_FLAGS,
     TRUST_REMOTE_CODE_FLAGS,
     add_server_arg_unless_pinned,
     seal_server_argv,
     server_trusts_remote_code,
 )
-from .._profile_setup import _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
-from .._profile_setup import fit_capture_to_speculative
-from ._agentx_switch import agentx_env_for_conc, apply_agentx_switch
-from ._framework_runtime import (
+from ..profile_setup import _profiler_bound_holds, _profiler_flag_value, apply_atom_profile
+from ..profile_setup import fit_capture_to_speculative
+from .agentx_switch import agentx_env_for_conc, apply_agentx_switch
+from .framework_runtime import (
     _apply_vllm_source_runtime,
     _operator_extra_env,
     _sync_repo_aliases,
@@ -426,7 +426,7 @@ def _shape_request_window(bench: dict[str, Any], profile_osl: int) -> _RequestWi
     vllm_flags: list[tuple[str, str]] = []
     vllm_cap = 0
     if is_profile and serves_requests:
-        from .._profile_setup import prepare_profile
+        from ..profile_setup import prepare_profile
 
         outcome = prepare_profile(bench, envs, profile_osl=profile_osl)
         osl_val = int(envs["OSL"])

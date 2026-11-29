@@ -42,7 +42,7 @@ ARGUMENT_ENVS = frozenset(server_args_env_name(framework) for framework in names
 #: The composers, each of which ends on the seal.
 _COMPOSERS = (
     (_workload_envs, "materialize_config_with_envs"),
-    (_grid_runner, "_build_variant_yaml"),
+    (_grid_runner, "build_variant_yaml"),
 )
 
 #: The functions allowed to write the argument env: the phases a composer delegates
@@ -58,7 +58,7 @@ _WRITERS = frozenset(
         "_restate_profile_capture",
         "add_server_arg_unless_pinned",
         "_finalize_framework_server_args",
-        "_build_variant_yaml",
+        "build_variant_yaml",
         "seal_server_argv",
         "_apply_vllm_profile",
         "_apply_sglang_profile",
@@ -387,7 +387,7 @@ def test_a_replacing_grid_variant_keeps_the_expert_parallel_flag(tmp_path, varia
     )
     variant = GridVariant(name="v", extra_server_args="--max-num-seqs 64", args_mode=variant_mode)
 
-    config = _grid_runner._build_variant_yaml(
+    config = _grid_runner.build_variant_yaml(
         _grid_runner.GridRecipe(
             base_yaml_path=base, base=LaunchLayer(extra_server_args="--max-num-seqs 32", args_mode=base_mode)
         ),
@@ -418,7 +418,7 @@ def test_a_grid_variant_ep_that_does_not_divide_tp_adds_no_flag(tmp_path, caplog
     variant = GridVariant(name="v", extra_envs={"EP": "3"})
 
     with caplog.at_level("WARNING"):
-        config = _grid_runner._build_variant_yaml(
+        config = _grid_runner.build_variant_yaml(
             _grid_runner.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v"
         )
 

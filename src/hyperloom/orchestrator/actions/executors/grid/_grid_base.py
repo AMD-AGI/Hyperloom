@@ -75,14 +75,14 @@ def variant_config_of(workspace: str) -> Path:
     return Path(workspace).parent / VARIANT_CONFIG_FILE
 
 
-def _safe(name: str) -> str:
+def safe(name: str) -> str:
     """Filesystem-safe slug for variant directory names."""
     return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60]
 
 
 def variant_slot(output_root: Path, index: int, name: str) -> Path:
     """The directory below ``output_root`` that the variant at ``index`` of a grid, named ``name``, runs its rounds in."""
-    return output_root / f"{_SLOT_PREFIX}{index:02d}_{_safe(name)}"
+    return output_root / f"{_SLOT_PREFIX}{index:02d}_{safe(name)}"
 
 
 def grid_run_dirs(output_root: Path) -> list[Path]:
@@ -256,7 +256,7 @@ class GridVariant:
         self.unset_envs = to_str_list(self.unset_envs)
         mode = str(self.args_mode or "append").strip().lower()
         self.args_mode = mode if mode in {"append", "replace"} else "append"
-        # Optional runtime override; injected into materialized YAML benchmark.envs by _build_variant_yaml so the
+        # Optional runtime override; injected into materialized YAML benchmark.envs by build_variant_yaml so the
         # server subprocess resolves the attempt runtime.
         self.runtime_override: dict[str, str] = {}
         self.source_patches: list[dict[str, str]] = []
@@ -542,7 +542,7 @@ def _xdit_default_grid() -> list[GridVariant]:
     return variants
 
 
-def _default_grid_for_framework(
+def default_grid_for_framework(
     framework: str,
     *,
     model_class: str,

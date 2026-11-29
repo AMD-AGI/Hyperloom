@@ -10,10 +10,10 @@ from pathlib import Path
 
 from hyperloom_common.git_safety import safe_directory_args
 
-__all__ = ["_git_head_sha", "_run_git", "_run_git_cp"]
+__all__ = ["git_head_sha", "run_git", "run_git_cp"]
 
 
-def _run_git(args: list[str], *, timeout: float = 120.0) -> tuple[bool, str, str]:
+def run_git(args: list[str], *, timeout: float = 120.0) -> tuple[bool, str, str]:
     """Run ``git <args>`` capturing output; returns ``(ok, stdout, stderr)``, never raises."""
     try:
         cp = subprocess.run(
@@ -30,7 +30,7 @@ def _run_git(args: list[str], *, timeout: float = 120.0) -> tuple[bool, str, str
     return True, cp.stdout or "", cp.stderr or ""
 
 
-def _run_git_cp(
+def run_git_cp(
     args: list[str],
     *,
     timeout: float = 120.0,
@@ -52,9 +52,9 @@ def _run_git_cp(
         return None
 
 
-def _git_head_sha(root: str | Path) -> str:
+def git_head_sha(root: str | Path) -> str:
     """Return ``root``'s HEAD commit, or ``""`` when the read failed (spawn failure, timeout, non-zero exit)."""
-    cp = _run_git_cp(["-C", str(root), "rev-parse", "HEAD"], timeout=30.0)
+    cp = run_git_cp(["-C", str(root), "rev-parse", "HEAD"], timeout=30.0)
     if cp is None or cp.returncode != 0:
         return ""
     return (cp.stdout or "").strip()

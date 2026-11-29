@@ -719,7 +719,7 @@ async def test_explore_executor_atom_empty_grid_seeds_default_grid(
     tmp_path,
     monkeypatch,
 ):
-    """An empty grid on an atom session falls through to ``_default_grid_for_framework('atom', ...)`` rather than failing."""
+    """An empty grid on an atom session falls through to ``default_grid_for_framework('atom', ...)`` rather than failing."""
     sub, tr, _ = sub_agent_runner
     base = tmp_path / "base_atom.yaml"
     _write_atom_baseline_yaml(base)

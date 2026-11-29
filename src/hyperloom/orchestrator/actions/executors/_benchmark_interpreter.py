@@ -15,7 +15,7 @@ from pathlib import Path
 _IMAGE_PYTHON = "/opt/venv/bin/python"
 
 
-def _resolve_probe_python(framework: str = "vllm", *, env: Mapping[str, str] | None = None) -> str:
+def resolve_probe_python(framework: str = "vllm", *, env: Mapping[str, str] | None = None) -> str:
     """Resolve the interpreter a build-accuracy probe must use.
 
     Args:

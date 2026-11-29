@@ -23,7 +23,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     GridRecipe,
     GridVariant,
     VariantResult,
-    _build_variant_yaml,
+    build_variant_yaml,
 )
 from hyperloom.orchestrator.conc_sweep import runner
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -69,7 +69,7 @@ def _result(variant: GridVariant) -> VariantResult:
 
 def _launch(recipe: GridRecipe, variant: GridVariant, out_dir: Path) -> dict[str, Any]:
     """Materialize the round's config and start a process with its server argv and environment."""
-    config = _build_variant_yaml(recipe, variant, output_subdir=out_dir)
+    config = build_variant_yaml(recipe, variant, output_subdir=out_dir)
     envs = {str(k): str(v) for k, v in yaml.safe_load(config.read_text())["benchmark"]["envs"].items()}
     command = shlex.join([sys.executable, "-B", "-c", _CHILD]) + " " + envs.get("EXTRA_SGLANG_ARGS", "")
     child = subprocess.run(

@@ -233,7 +233,7 @@ async def test_geak_launch_controls_reach_materialized_rebench(
 
     from hyperloom.orchestrator.actions.executors import explore
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, _build_variant_yaml
+    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, build_variant_yaml
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     baseline = tmp_path / "baseline.yaml"
@@ -285,7 +285,7 @@ async def test_geak_launch_controls_reach_materialized_rebench(
     async def capture_grid(**kwargs):
         output = tmp_path / f"materialized_{len(calls)}"
         output.mkdir()
-        path = _build_variant_yaml(
+        path = build_variant_yaml(
             GridRecipe(
                 base_yaml_path=kwargs["recipe"].base_yaml_path,
                 base=LaunchLayer(
@@ -1170,7 +1170,7 @@ async def test_internal_stack_rebench_preserves_baseline_script(
     import yaml
 
     from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
-    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, _build_variant_yaml
+    from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, build_variant_yaml
 
     baseline = tmp_path / "baseline.yaml"
     baseline.write_text(
@@ -1221,7 +1221,7 @@ async def test_internal_stack_rebench_preserves_baseline_script(
     async def capture_grid(**kwargs):
         output = tmp_path / f"variant_{len(calls)}"
         output.mkdir()
-        variant_path = _build_variant_yaml(
+        variant_path = build_variant_yaml(
             GridRecipe(
                 base_yaml_path=kwargs["recipe"].base_yaml_path,
                 target=BenchmarkTarget(
