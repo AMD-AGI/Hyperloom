@@ -1132,7 +1132,7 @@ def test_baremetal_triton_pin_is_advisory_when_installing_nothing(tmp_path: Path
     """A prebuilt image may carry its own triton; a framework built against a mismatched one fails Phase 1."""
     res = _drive_installer(
         tmp_path,
-        importable={"sglang", "triton", "aiter", "sgl_kernel"},
+        importable=_ROCM_STACK,
         dotenv=tmp_path / ".env",
         install_framework=install_framework,
         body="\n".join(
@@ -1142,7 +1142,7 @@ def test_baremetal_triton_pin_is_advisory_when_installing_nothing(tmp_path: Path
                 "check_torch_rocm_shared_libs() { :; }",
                 "check_rocm_toolchain_alignment() { :; }",
                 "check_torch_triton_alignment() { return 1; }",
-                "base_preflight",
+                _PREFLIGHT,
             ]
         ),
     )
@@ -1168,7 +1168,7 @@ def test_baremetal_preflight_names_the_gpu_as_amd_smi_describes_it(tmp_path: Pat
     """Every arch is named as amd-smi reports it; none is warned about as unsupported."""
     res = _drive_installer(
         tmp_path,
-        importable={"sglang", "triton", "aiter", "sgl_kernel"},
+        importable=_ROCM_STACK,
         dotenv=tmp_path / ".env",
         body="\n".join(
             [
@@ -1177,7 +1177,7 @@ def test_baremetal_preflight_names_the_gpu_as_amd_smi_describes_it(tmp_path: Pat
                 "check_torch_rocm_shared_libs() { :; }",
                 "check_rocm_toolchain_alignment() { :; }",
                 "check_torch_triton_alignment() { :; }",
-                "base_preflight",
+                _PREFLIGHT,
             ]
         ),
     )
@@ -1185,6 +1185,61 @@ def test_baremetal_preflight_names_the_gpu_as_amd_smi_describes_it(tmp_path: Pat
     output = res.stdout + res.stderr
     assert line in output
     assert "supported" not in output
+
+
+#: The importable stacks the bodies below describe, and the entry point a preflight body calls: named once so a case
+#: asks for a stack rather than respelling it.
+_ROCM_STACK = {"sglang", "triton", "aiter", "sgl_kernel"}
+_CUDA_STACK = {"vllm", "triton"}
+_PREFLIGHT = "base_preflight"
+
+
+#: An ``nvidia-smi`` that answers each query the installer makes, so a CUDA host can be described without one.
+_NVIDIA_SMI = """
+nvidia-smi() {
+  case "$*" in
+    *compute_cap*) printf '12.0\\n' ;;
+    *driver_version*) printf '621.40\\n' ;;
+    *name*) printf 'NVIDIA GeForce RTX 5080 Laptop GPU\\n' ;;
+  esac
+}
+"""
+
+
+def test_baremetal_preflight_accepts_a_cuda_host(tmp_path: Path):
+    """A CUDA host has no ROCm to provide: the driver it runs is the stack, and a CUDA build of torch is the engine's."""
+    py = _fake_python(tmp_path, _CUDA_STACK, hip="", version="2.14.0+cu130", cuda="13.0")
+    res = _drive_installer(
+        tmp_path,
+        importable=_CUDA_STACK,
+        dotenv=tmp_path / ".env",
+        python_stub=py,
+        body="\n".join([_NVIDIA_SMI, _PREFLIGHT]),
+    )
+
+    output = res.stdout + res.stderr
+    assert res.returncode == 0, output
+    assert "CUDA: no ROCm on this host (driver 621.40)" in output
+    assert "GPU: NVIDIA GeForce RTX 5080 Laptop GPU (sm_120)" in output
+    assert "CUDA OK" in output
+    # aiter and sgl_kernel are ROCm libraries; a CUDA host is not told either is missing.
+    assert "runtime dep aiter" not in output
+
+
+def test_baremetal_preflight_refuses_a_cuda_host_whose_torch_has_no_cuda_build(tmp_path: Path):
+    """The engine on a CUDA host is a CUDA build, so a CPU-only wheel has to fail here rather than at the first launch."""
+    py = _fake_python(tmp_path, _CUDA_STACK, hip="")
+    res = _drive_installer(
+        tmp_path,
+        importable=_CUDA_STACK,
+        dotenv=tmp_path / ".env",
+        python_stub=py,
+        body="\n".join([_NVIDIA_SMI, _PREFLIGHT]),
+    )
+
+    output = res.stdout + res.stderr
+    assert res.returncode != 0, output
+    assert "carries no CUDA build" in output
 
 
 def _sourceable_installer(install_script: Path, tmp_path: Path) -> Path:
@@ -1199,8 +1254,14 @@ def _sourceable_installer(install_script: Path, tmp_path: Path) -> Path:
     return lib
 
 
-def _fake_python(tmp_path: Path, importable: set[str], hip: str = "7.2.0") -> Path:
-    """A python stub that answers ``_py_has`` probes and the torch.version.hip read."""
+def _fake_python(
+    tmp_path: Path, importable: set[str], hip: str = "7.2.0", version: str | None = None, cuda: str = ""
+) -> Path:
+    """A python stub that answers ``_py_has`` probes and the torch build read (``version|hip|cuda``).
+
+    ``hip`` stays empty on a CUDA build and ``cuda`` empty on a ROCm one, which is what the installer tells them apart
+    by; ``version`` defaults to ``hip`` so a ROCm stub reads as it always did.
+    """
     cases = "\n".join(f"""  *"find_spec('{name}')"*) exit 0 ;;""" for name in sorted(importable))
     stub = tmp_path / "fake-python"
     stub.write_text(
@@ -1210,7 +1271,7 @@ def _fake_python(tmp_path: Path, importable: set[str], hip: str = "7.2.0") -> Pa
                 'case "$*" in',
                 cases,
                 "  *find_spec*) exit 1 ;;",
-                f"  -) printf '{hip}\\n'; exit 0 ;;",
+                f"  -) printf '{(hip if version is None else version)}|{hip}|{cuda}\\n'; exit 0 ;;",
                 "esac",
                 "exit 0",
             ]
@@ -1231,10 +1292,11 @@ def _drive_installer(
     body: str,
     install_framework: str = "none",
     args: tuple[str, ...] = (),
+    python_stub: Path | None = None,
 ) -> subprocess.CompletedProcess:
     install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
     lib = _sourceable_installer(install_script, tmp_path)
-    py = _fake_python(tmp_path, importable)
+    py = python_stub or _fake_python(tmp_path, importable)
     runner = tmp_path / "runner.sh"
     runner.write_text(
         "\n".join(

@@ -63,10 +63,10 @@ def no_kfd(monkeypatch, tmp_path) -> Path:
 def amd_host(monkeypatch) -> None:
     """Every case here describes an AMD host: the platform's own SMI reads its cards.
 
-    The check picks its tool by what is on ``PATH``, so without this a developer's NVIDIA box would take the
+    The accessor is the card ladder's answer for the host, so without this a developer's NVIDIA box would take the
     ``nvidia-smi`` path and fail each case for a reason that has nothing to do with the case.
     """
-    monkeypatch.setattr(gpus, "_smi_tool", lambda: "amd-smi")
+    monkeypatch.setattr(gpus, "identity_probe", lambda: "amd-smi")
 
 
 def _gate(cancel=lambda: "") -> RoundGate:

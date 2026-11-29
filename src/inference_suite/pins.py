@@ -49,6 +49,9 @@ _AGENTX_PYTHON_RELEASE = (
     "https://releases.astral.sh/github/python-build-standalone/releases/download/20261021/"
     "cpython-3.12.15%2B20261021-{machine}-unknown-linux-gnu-install_only.tar.gz"
 )
+#: How ``platform.machine()`` spells a 64-bit arm on Linux. macOS says ``arm64`` for the same build, so the two
+#: spellings are one machine: named here once, and used for the pin's key, its URL and this host's own reading.
+_ARM = "aarch64"
 _AGENTX_PYTHON_BUILDS: Mapping[str, PinnedArchive] = MappingProxyType(
     {
         "x86_64": PinnedArchive(
@@ -56,16 +59,16 @@ _AGENTX_PYTHON_BUILDS: Mapping[str, PinnedArchive] = MappingProxyType(
             sha256="5ff9f0602ce964a529ed1e8555d3abab6341926d724402ba9a15e9e877191124",
             version="3.12.15",
         ),
-        "aarch64": PinnedArchive(
-            url=_AGENTX_PYTHON_RELEASE.format(machine="aarch64"),
+        _ARM: PinnedArchive(
+            url=_AGENTX_PYTHON_RELEASE.format(machine=_ARM),
             sha256="f53cca8fcd20805bddaa8bff1ef722a6918f8225d37561bd36ad901d13d580af",
             version="3.12.15",
         ),
     }
 )
 #: The build this host runs: its own architecture's, or the x86_64 one where no pin names it. ``platform.machine()``
-#: spells a 64-bit arm as ``arm64`` on macOS and ``aarch64`` on Linux; both name the one arm build.
-_AGENTX_MACHINE = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+#: spells a 64-bit arm as ``arm64`` on macOS and as Linux does; both name the one arm build.
+_AGENTX_MACHINE = _ARM if platform.machine().lower() in ("arm64", _ARM) else "x86_64"
 AGENTX_PYTHON_BUILD = _AGENTX_PYTHON_BUILDS[_AGENTX_MACHINE]
 
 #: Every pinned tool's commit, by the name it is staged under.

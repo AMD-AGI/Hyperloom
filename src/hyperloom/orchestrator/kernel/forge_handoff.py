@@ -33,6 +33,9 @@ from kernelforge.workflows.rewrite_controller import (
 # Session-scoped, not cycle-scoped: the verdicts that matter are the ones a later macro cycle must not repeat.
 E2E_REJECTIONS_FILENAME = "e2e-rejections.json"
 
+#: What every file this handoff reads is decoded as: the logs and JSON a round leaves are UTF-8 by contract.
+_ENCODING = "utf-8"
+
 
 def _display(value: Any) -> str:
     text = str(value if value not in (None, "") else "not available")
@@ -122,7 +125,7 @@ def _rejections_path(session_dir: str | Path) -> Path:
 def load_e2e_rejections(session_dir: str | Path) -> list[dict[str, Any]]:
     """Read the session's end-to-end rejection ledger; an absent or unreadable ledger is empty."""
     try:
-        rows = json.loads(_rejections_path(session_dir).read_text(encoding="utf-8"))
+        rows = json.loads(_rejections_path(session_dir).read_text(encoding=_ENCODING))
     except (OSError, ValueError):
         return []
     return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
@@ -321,8 +324,9 @@ def _tuned_miss_lines(candidates_path: str, profiled: Mapping[str, Any]) -> list
         return [f"unknown: {entry['reason']}"]
     if entry["status"] == "not_detected":
         return ["none: the profiled server log reports no tuned-config miss"]
-    missed, _hit = parse_aiter_shape_lookups(Path(findings["log_path"]).read_text(encoding="utf-8", errors="replace"))
-    rows = json.loads(Path(candidates_path).read_text(encoding="utf-8")).get("hot_kernels", [])
+    log_text = Path(findings["log_path"]).read_text(encoding=_ENCODING, errors="replace")
+    missed, _hit = parse_aiter_shape_lookups(log_text)
+    rows = json.loads(Path(candidates_path).read_text(encoding=_ENCODING)).get("hot_kernels", [])
     lines = []
     for row in rows:
         shapes = sorted({shape for shape, _calls in traced_gemm_shapes(row) if shape in missed})

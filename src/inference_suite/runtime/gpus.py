@@ -27,23 +27,24 @@ before, including its rule that an entry reporting no memory holds the GPU.
 A GPU that is only held is read again until its holder exits or the release window passes, since the holder is most
 likely the previous round's server still exiting; a GPU no wait can free refuses at once.
 
-A host with no ``amd-smi`` on it is not an AMD host: its cards are ``nvidia-smi``'s, numbered the way it numbers them.
-There the same 1 GiB is read from the compute processes' own figure rather than from a card's whole VRAM, so a desktop
-client drawing on the card is not mistaken for a holder; a driver that reports no such figure reads as holding nothing.
+A host whose cards are read through ``nvidia-smi`` -- one with no ``amd-smi``, since that is the ladder's first probe --
+is checked through ``nvidia-smi`` too, numbered the way it numbers them. There the same 1 GiB is read from the compute
+processes' own figure rather than from a card's whole VRAM, so a desktop client drawing on the card is not mistaken for
+a holder; a driver that reports no such figure reads as holding nothing.
 """
 
 from __future__ import annotations
 
 import logging
-import shutil
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, gpus_in_rocm_order, metric_value, read_amd_smi_json
+from hyperloom_common.gpu_card import identity_probe
 
 from inference_suite.contracts.report import FailedStep
 from inference_suite.runtime.watch import POLL_SEC, RoundGate, Stop
@@ -267,28 +268,27 @@ def _nvidia_refusals(gpus: Sequence[int]) -> list[_Refusal]:
     return refusals
 
 
-def _smi_tool() -> str:
-    """The tool that reports this host's cards: the platform's own, else the one a non-AMD board ships.
-
-    ``amd-smi`` wins whenever it is on the host, so an AMD machine reads exactly what it read before. A host without
-    it is not an AMD host, and ``nvidia-smi`` is read instead when that is there. With neither, the name comes back
-    as ``amd-smi`` so the failure below still reads the way it always has.
-    """
-    if shutil.which("amd-smi") is not None:
-        return "amd-smi"
-    if shutil.which("nvidia-smi") is not None:
-        return "nvidia-smi"
-    return "amd-smi"
+#: Which accessor answers "who holds this GPU", by the probe that read the cards: the tool that described a card is
+#: the one that says who else is using it, so a round is never told about a card by one tool and about its holders by
+#: another. A host with no tool at all is left to the AMD path below, whose message is where a missing ``amd-smi`` has
+#: always been reported.
+_OCCUPANCY_READERS: Mapping[str, Callable[[Sequence[int]], list[_Refusal]]] = {
+    "nvidia-smi": _nvidia_refusals,
+}
 
 
 def _refusals(gpus: Sequence[int], fallbacks: set[str]) -> list[_Refusal]:
     """One reading of why each of ``gpus`` cannot take a new server; empty when all are free.
 
-    On an AMD host the kernel's per-GPU figure decides who holds a GPU; amd-smi's only when the kernel's list cannot be
-    read, which is logged once per reason in ``fallbacks`` (the reasons already logged for this check). A host with no
-    ``amd-smi`` is read through ``nvidia-smi`` instead, where the processes' own figure is the only one there is."""
-    if _smi_tool() == "nvidia-smi":
-        return _nvidia_refusals(gpus)
+    The accessor is the one the card reader would use on this host (:func:`hyperloom_common.gpu_card.identity_probe`),
+    never a second guess: a host read through ``nvidia-smi`` is asked through ``nvidia-smi``, and every other host is
+    asked the AMD way, whether or not ``amd-smi`` is on it -- its message is where a host with neither tool says so. On
+    an AMD host the kernel's per-GPU figure decides who holds a GPU, amd-smi's only when the kernel's list cannot be
+    read, which is logged once per reason in ``fallbacks`` (the reasons already logged for this check).
+    """
+    reader = _OCCUPANCY_READERS.get(identity_probe())
+    if reader is not None:
+        return reader(gpus)
     try:
         rocm_order = gpus_in_rocm_order()
         rows = {row["gpu"]: row for row in gpu_rows(read_amd_smi_json("process"))}

@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Contract of the pre-boot GPU check on a host with no ``amd-smi``.
+"""Contract of the pre-boot GPU check on a host read through ``nvidia-smi``.
 
-The check reads whichever SMI reports the host's cards: ``amd-smi`` where ROCm is installed, and ``nvidia-smi`` on a
-host without it. On that second shape the cards are ``nvidia-smi``'s indices, and a card is held only when the
-compute processes on it account for more than the same 1 GiB — a desktop compositor draws on the card without
-holding a context a server would collide with, so it must not read as a holder. The figure ``nvidia-smi`` prints
-per process is in MiB; a driver that has none -- WDDM, and the unified-memory parts -- answers ``[N/A]``, which reads
-as nothing held.
+The check asks the accessor the cards were read through: ``amd-smi`` where ROCm is installed, and ``nvidia-smi`` on a
+host without it. The tool choice itself is the card ladder's (:func:`hyperloom_common.gpu_card.identity_probe`) and is
+tested there; here the host is pinned to that second shape. On it the cards are ``nvidia-smi``'s indices, and a card is
+held only when the compute processes on it account for more than the same 1 GiB — a desktop compositor draws on the
+card without holding a context a server would collide with, so it must not read as a holder. The figure ``nvidia-smi``
+prints per process is in MiB; a driver that has none -- WDDM, and the unified-memory parts -- answers ``[N/A]``, which
+reads as nothing held.
 """
 
 from __future__ import annotations
@@ -20,14 +21,17 @@ import pytest
 from inference_suite.runtime import gpus
 
 _GIB_MIB = (1 << 30) >> 20
-#: The real tool choice, before the module fixture pins it to the NVIDIA path.
-_SMI_TOOL = gpus._smi_tool
 
 
 @pytest.fixture(autouse=True)
 def nvidia_host(monkeypatch) -> None:
     """Describe a host whose cards are read through ``nvidia-smi``."""
-    monkeypatch.setattr(gpus, "_smi_tool", lambda: "nvidia-smi")
+    monkeypatch.setattr(gpus, "identity_probe", lambda: "nvidia-smi")
+
+
+def _reading(monkeypatch, query) -> None:
+    """Pin the accessor the check reads the host through, so no case spawns the tool."""
+    monkeypatch.setattr(gpus, "_nvidia_query", query)
 
 
 def _serve(monkeypatch, *, cards, compute):
@@ -38,7 +42,7 @@ def _serve(monkeypatch, *, cards, compute):
         asked.append(columns)
         return {"gpu=index,uuid": cards, "compute-apps=gpu_uuid,used_memory": compute}[columns]
 
-    monkeypatch.setattr(gpus, "_nvidia_query", query)
+    _reading(monkeypatch, query)
     return asked
 
 
@@ -68,16 +72,14 @@ def test_a_process_whose_memory_the_driver_will_not_report_does_not_hold_the_car
     assert gpus._refusals([0], set()) == []
 
 
-def test_the_tool_is_the_one_on_the_host_amd_smi_first(monkeypatch) -> None:
-    monkeypatch.setattr(gpus, "_smi_tool", _SMI_TOOL)
-    monkeypatch.setattr(gpus.shutil, "which", lambda tool: f"/usr/bin/{tool}" if tool == "amd-smi" else None)
-    assert gpus._smi_tool() == "amd-smi"
+def test_a_host_with_no_tool_at_all_keeps_the_amd_path(monkeypatch) -> None:
+    """With neither tool the ladder names nothing, and the AMD path's own message is what a host then reports."""
+    monkeypatch.setattr(gpus, "identity_probe", lambda: "")
+    _reading(monkeypatch, lambda _columns: pytest.fail("nvidia-smi is not asked"))
 
-    monkeypatch.setattr(gpus.shutil, "which", lambda tool: f"/usr/bin/{tool}" if tool == "nvidia-smi" else None)
-    assert gpus._smi_tool() == "nvidia-smi"
+    refusals = gpus._refusals([0], set())
 
-    monkeypatch.setattr(gpus.shutil, "which", lambda _tool: None)
-    assert gpus._smi_tool() == "amd-smi"
+    assert refusals and "cannot be checked" in refusals[0].reason
 
 
 def test_a_process_listed_on_every_card_holds_only_the_one_it_has_memory_on(monkeypatch) -> None:
@@ -101,7 +103,7 @@ def test_a_query_that_cannot_run_refuses_rather_than_assuming_free(monkeypatch) 
     def unavailable(columns: str):
         raise OSError("nvidia-smi exited 9")
 
-    monkeypatch.setattr(gpus, "_nvidia_query", unavailable)
+    _reading(monkeypatch, unavailable)
     (refusal,) = gpus._refusals([0], set())
     assert refusal.held is False
     assert "cannot be checked" in refusal.reason

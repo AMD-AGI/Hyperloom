@@ -357,11 +357,12 @@ hyperloom_multibranch = [
     "blackboard/knowledge/declarations/*.yaml",
     "blackboard/knowledge/mappings/*.yaml",
 ]
-# The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
-# the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).
+# The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client locks,
+# one per machine architecture since a staging runs the build its own host can execute; the sealed runner's locks lm-eval
+# installs from (copies of requirements/'s, held equal by a test).
 inference_suite = [
     "install.sh",
-    "agentx-client.lock",
+    "agentx-client*.lock",
     "runner*.lock",
 ]
 "inference_suite.recipe" = [
