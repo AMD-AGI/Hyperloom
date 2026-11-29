@@ -3986,7 +3986,9 @@ What is measured does not change: the checkout's `HEAD` plus the candidate.
   not answering, fail the task with that error instead of ending the round
   `apply_failed` and sending the patch back to its author; the tree is
   restored first. In `retry_feedback[]`, `stderr` lists what the tool said at
-  each strip level and `rejected_hunks` is empty.
+  each strip level, the hunks GNU `patch` rejected after its message, and the
+  `rejected_hunks` key is gone; the patch author's mandate has no separate
+  *Rejected hunks* section.
 * A KEEP's source layer (`target_files`, the snapshot under
   `optimization_stack/src/`) lists the files the round wrote. A patch the tree
   already held contributes none.

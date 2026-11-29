@@ -499,6 +499,16 @@ class TestFuzzy:
         assert (tree / "pkg" / "mod.py").read_text(encoding="utf-8") == _BODY
         assert sorted(path.name for path in tree.rglob("*")) == ["mod.py", "pkg"]
 
+    def test_a_refusal_quotes_the_hunks_that_were_rejected(self, tree, scratch):
+        two_hunks = _EDIT + "@@ -24,3 +24,3 @@\n line 24\n-line 250\n+line twenty-five\n line 26\n"
+
+        refused = compute_fuzzy(tree, two_hunks, scratch)
+
+        assert isinstance(refused, Refused)
+        level_one = refused.detail.split("-p1: ")[1].split("-p2: ")[0]
+        assert "rejected hunks:" in level_one and "+line twenty-five" in level_one
+        assert "+line sixteen" not in level_one.split("rejected hunks:")[1]
+
 
 def test_staging_copies_the_files_a_patch_names_at_one_level_and_nothing_else(tree, scratch):
     (tree / "pkg" / "other.py").write_text("other\n", encoding="utf-8")

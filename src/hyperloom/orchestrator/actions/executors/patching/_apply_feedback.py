@@ -31,7 +31,6 @@ class ApplyFeedback:
     channel: str
     tried_levels: list[int] = field(default_factory=list)
     stderr: str = ""
-    rejected_hunks: str = ""
     source_context: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -41,7 +40,6 @@ class ApplyFeedback:
             "channel": self.channel,
             "tried_levels": self.tried_levels,
             "stderr": self.stderr,
-            "rejected_hunks": self.rejected_hunks,
             "source_context": self.source_context,
         }
 
@@ -53,7 +51,6 @@ class ApplyFeedback:
             channel=str(d.get("channel") or "nogit"),
             tried_levels=list(d.get("tried_levels") or []),
             stderr=str(d.get("stderr") or ""),
-            rejected_hunks=str(d.get("rejected_hunks") or ""),
             source_context=str(d.get("source_context") or ""),
         )
 
@@ -65,8 +62,6 @@ class ApplyFeedback:
             parts.append(f"Tried strip levels: {self.tried_levels}")
         if self.stderr:
             parts.append(f"\n### stderr\n```\n{self.stderr.strip()}\n```")
-        if self.rejected_hunks:
-            parts.append(f"\n### Rejected hunks (.rej)\n```diff\n{self.rejected_hunks.strip()}\n```")
         if self.source_context:
             parts.append(f"\n### Source context\n```\n{self.source_context.strip()}\n```")
         return "\n".join(parts)
