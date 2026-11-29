@@ -506,9 +506,8 @@ async def test_same_executor_second_attempt_does_not_reuse_runtime(tmp_path, mon
     assert second["specialist_task_id"] == "spec-second"
     assert len(provisioned) == 1
     for task_id in ("first", "second"):
-        window = {row["recovery"]["window"] for row in saved if row["task_id"] == task_id}
-        assert len(window) == 1
-        assert window_record(session, window.pop()).phase is Phase.RESTORED
+        (window,) = {row["recovery"]["window"] for row in saved if row["task_id"] == task_id}
+        assert window_record(session, window).phase is Phase.RESTORED
     assert saved[-1]["attempt_venv_root"] == ""
 
 
