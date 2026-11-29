@@ -522,8 +522,10 @@ def test_a_drop_other_servers_on_the_host_hide_is_read_again_once(tmp_path, mach
     assert record.stat().st_size < 16 * 1024
 
 
-def _run_1949(tmp_path, machine, *, cgroup_limit: bool = True, after_gap=None) -> tuple[WeightPrefetch, FakeHost, dict]:
-    """The measured timeline of two DeepSeek V4 servers started together (run 1949, the slow server of the pair): the
+def _drop_inside_the_level_pass(
+    tmp_path, machine, *, cgroup_limit: bool = True, after_gap=None
+) -> tuple[WeightPrefetch, FakeHost, dict]:
+    """The measured timeline of two DeepSeek V4 servers started together (the slower server of the pair): the
     first pass; after it the other server's loader drops what this one has not mapped (305 -> 146 GiB, under half of
     the most held), which the level rule reads again; then this server's engram drop lands 40 s into that 209 s pass and
     takes what the other server has not mapped, under the three quarters a collapse needs. The pass reads on past it, so
@@ -587,10 +589,10 @@ def _span_total(spans) -> int:
 
 
 def test_a_drop_while_a_refill_reads_leaves_a_gap_read_once_between_passes(tmp_path, machine) -> None:
-    """Run 1949: the level pass ends with the cache above half of the most it held, so the level rule would not read
+    """The measured pair: the level pass ends with the cache above half of the most it held, so the level rule would not read
     again, but the stretch the engram drop took is missing. Between passes the gap rule reads what is not cached of it,
     in the loader's order and bounded by the headroom, without spending the refill left for a collapse."""
-    prefetch, host, seen = _run_1949(tmp_path, machine)
+    prefetch, host, seen = _drop_inside_the_level_pass(tmp_path, machine)
 
     outcome = prefetch.outcome
     assert [entry["reason"] for entry in outcome.pass_log] == ["first", "level", "gap"]
@@ -620,7 +622,7 @@ def test_the_gap_is_read_once_and_a_collapse_after_it_still_has_its_refill(tmp_p
         holder["passes_before_drop"] = prefetch.outcome.passes
         host.drop_cache()  # then the loader drops the checkpoint
 
-    prefetch, _, _ = _run_1949(tmp_path, machine, after_gap=after_gap)
+    prefetch, _, _ = _drop_inside_the_level_pass(tmp_path, machine, after_gap=after_gap)
 
     assert holder["passes_before_drop"] == 3, "the gap is read once per server"
     outcome = prefetch.outcome
@@ -657,8 +659,8 @@ def test_the_gap_is_read_only_once_the_cache_has_stopped_falling(machine) -> Non
 
 def test_without_a_cgroup_limit_the_gap_is_not_read(tmp_path, machine) -> None:
     """``MemAvailable`` counts the cache, so on a host without a cgroup limit the headroom does not tell a drop from
-    reclaim: the timeline of run 1949 ends after the level pass, the gap left to the loader."""
-    prefetch, host, _ = _run_1949(tmp_path, machine, cgroup_limit=False)
+    reclaim: the measured timeline ends after the level pass, the gap left to the loader."""
+    prefetch, host, _ = _drop_inside_the_level_pass(tmp_path, machine, cgroup_limit=False)
 
     assert [entry["reason"] for entry in prefetch.outcome.pass_log] == ["first", "level"]
     assert any(host.uncached_spans.values()), "the stretch the drop took stays missing"
