@@ -629,7 +629,10 @@ def add_plateau_arguments(opt: argparse.ArgumentParser) -> None:
         default=False,
         help="Back up the existing ``state.json`` (if any) to "
         "``state.json.preReset.<unix_ts>`` and start the session "
-        "from a blank SharedState. Recipe KB is NOT touched.",
+        "from a blank SharedState. Recipe KB is NOT touched. Patches the "
+        "discarded state had kept stay on the framework tree and the new "
+        "state does not record them: put the tree back first, or the new "
+        "baseline is measured with them.",
     )
     # plateau threshold tuning: override defaults; locked at session start.
     opt.add_argument(

@@ -164,7 +164,8 @@ label of the card the session reads when the card names its model; otherwise
   enabled, else CYCLE_END. All three are persisted in `state.json`; the env on a
   `--resume-from` turns only mode on, never off. Re-pass both flags on
   `--resume-from` only to replace the definition, or pass `--reset-state`
-  alone to clear it.
+  alone to clear it. `--reset-state` discards the whole state: patches it had
+  kept stay on the framework tree unrecorded, so put the tree back first.
 
 Run `hyperloom optimize --help` for the exhaustive flag list.
 
