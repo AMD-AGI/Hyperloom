@@ -19,7 +19,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.common.workload_defaults import DEFAULT_CONC, DEFAULT_ISL, DEFAULT_OSL
 
-from hyperloom.rounds.serving.server_argv import add_server_arg_unless_pinned
+from ..serving.server_argv import add_server_arg_unless_pinned
 
 
 def agentx_env_for_conc(conc: int | None = None) -> "Mapping[str, str]":

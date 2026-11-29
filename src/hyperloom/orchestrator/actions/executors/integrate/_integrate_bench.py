@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Benchmarking one applied patch, and the artifacts the benchmark runs against."""
+"""Benchmarking one applied patch."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from hyperloom_common.coerce import to_float, to_str_list
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.perf_metric import agentx_active, constraint_fields
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
+from hyperloom.rounds.workload.workload_envs import prepare_grid_benchmark_config
 
 from hyperloom.inference_optimizer.framework_registry import session_framework
 from ....bringup import write_boot_observation
@@ -26,15 +26,15 @@ from hyperloom.rounds.accuracy_gate import (
     parse_eval_results,
     read_eval_probe,
 )
-from ..grid._grid_inputs import sanitize_script_name
-from ..grid._grid_runner import (
+from hyperloom.rounds.grid.grid_inputs import sanitize_script_name
+from hyperloom.rounds.grid.grid_runner import (
     GridRecipe,
     GridStop,
     GridVariant,
     VariantResult,
     run_grid,
 )
-from ..grid._grid_base import variant_config_of
+from hyperloom.rounds.grid.grid_base import variant_config_of
 from ..grid._grid_variant_filter import (
     apply_aiter_moe_pin_filter,
     apply_user_skip_list,
@@ -46,7 +46,12 @@ from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from ..benchmark_run.accuracy import record_accuracy_round, run_candidate_accuracy_round
 from ..explore_prefilter.launch_filters import filter_context_copy_drafts
-from ..workload._workload_envs import BenchmarkTarget, LaunchLayer, MaterializeOptions, default_baseline_config
+from hyperloom.rounds.workload.workload_envs import (
+    BenchmarkTarget,
+    LaunchLayer,
+    MaterializeOptions,
+    default_baseline_config,
+)
 
 
 class BenchStageMixin:

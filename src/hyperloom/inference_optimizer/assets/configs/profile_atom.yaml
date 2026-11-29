@@ -6,8 +6,8 @@
 #   - The round passes --torch-profiler-dir to the server and opens the capture with /start_profile and
 #     /stop_profile; atom writes *.pt.trace.json.gz under <torch_profiler_dir>/rank_<N>/.
 #   - ATOM cannot bound the capture by step count (no --profiler-config.* or start_step/num_steps body),
-#     so _workload_envs sets NUM_PROMPTS=CONC on a profile round; extra prompts only grow the trace.
-#   - _profile_setup adds ATOM_ENABLE_DETAILED_ANNOTATION=1 (step and layer annotations) and ATOM_PROFILER_MORE=1
+#     so workload_envs sets NUM_PROMPTS=CONC on a profile round; extra prompts only grow the trace.
+#   - profile_setup adds ATOM_ENABLE_DETAILED_ANNOTATION=1 (step and layer annotations) and ATOM_PROFILER_MORE=1
 #     (shapes and stacks). Not --mark-trace: on gfx942 it faults the first warmup forward of a dense FP8 model, so
 #     graph replays are labelled by kernel name only.
 

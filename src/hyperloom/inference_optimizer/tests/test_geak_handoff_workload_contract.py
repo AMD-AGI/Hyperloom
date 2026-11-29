@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from hyperloom.rounds.serving.server_lifecycle import GpuHandoff
-from hyperloom.orchestrator.actions.executors.workload._agentx_switch import (
+from hyperloom.rounds.workload.agentx_switch import (
     build_agentx_workload_spec,
     geak_grading_fields,
 )

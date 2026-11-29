@@ -21,7 +21,7 @@ from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench
 from hyperloom.orchestrator.delivery.change import ChangeWindow
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_GRADED
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import FrameworkScriptMismatchError
+from hyperloom.rounds.workload.workload_envs import FrameworkScriptMismatchError
 from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
 from hyperloom.orchestrator.phases.geak_native_revalidation import ORIGIN, source_rebench_params
 from hyperloom.orchestrator.phases.geak_rebench import REVALIDATION_UNMEASURED, geak_candidate_is_adjudicated

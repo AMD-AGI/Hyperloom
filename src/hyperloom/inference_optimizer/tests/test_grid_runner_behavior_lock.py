@@ -22,7 +22,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
 )
 from hyperloom.inference_optimizer.trace.task_progress import progress_scope
 
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget
+from hyperloom.rounds.workload.workload_envs import BenchmarkTarget
 
 
 # Variant-boundary progress matrix

@@ -31,7 +31,7 @@ from inference_suite import RoundResult, stop
 from inference_suite.contracts import Lifecycle, LifecycleMode
 
 from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
-from ..workload._agentx_checkpoint import AgentxCheckpoint
+from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint
 from .rounds import SuiteRound, SuiteRoute, run_suite_round
 
 log = logging.getLogger(__name__)

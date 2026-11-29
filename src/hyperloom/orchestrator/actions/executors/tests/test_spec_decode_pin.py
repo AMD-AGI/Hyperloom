@@ -16,8 +16,8 @@ from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, build_variant_yaml, run_grid
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack, apply_compatibility_filter
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import persist_launch_evidence
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.launch_evidence import persist_launch_evidence
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     materialize_benchmark_config,

@@ -15,12 +15,12 @@ import yaml
 
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
-from hyperloom.orchestrator.actions.executors.workload import _agentx_checkpoint
+from hyperloom.rounds.workload import agentx_checkpoint
 from hyperloom.orchestrator.actions.executors._suite import held_test
 from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors._suite.held_test import HeldPass, HeldTest, RoundPurpose
-from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import (
+from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
     checkpoint_summary,
@@ -382,10 +382,10 @@ def _grid_round(point: Path, checkpoint: AgentxCheckpoint) -> GridRound:
 @pytest.fixture
 def due_checkpoint(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
     """A checkpoint that is due as the round starts and reads ``candidate`` as the round's median."""
-    monkeypatch.setattr(_agentx_checkpoint, "AGENTX_CHECKPOINT_SEC", 0.0)
+    monkeypatch.setattr(agentx_checkpoint, "AGENTX_CHECKPOINT_SEC", 0.0)
 
     def reads(candidate: float) -> None:
-        monkeypatch.setattr(_agentx_checkpoint, "workspace_checkpoint_p50", lambda root: candidate)
+        monkeypatch.setattr(agentx_checkpoint, "workspace_checkpoint_p50", lambda root: candidate)
 
     return reads
 

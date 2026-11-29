@@ -24,8 +24,8 @@ from hyperloom.common.launch_log_evidence import (
     operand_digest,
 )
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
-from ....measurement.runtime_findings import persist_runtime_findings, scan_server_log
-from ._framework_runtime import VLLM_SOURCE_ROOT_ENVS
+from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
+from .framework_runtime import VLLM_SOURCE_ROOT_ENVS
 
 log = logging.getLogger(__name__)
 
