@@ -16,7 +16,6 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest import mock
 
-import jsonschema
 import pytest
 import yaml
 
@@ -248,6 +247,8 @@ def _sdk_tool(name: str, description: str, input_schema: dict[str, Any]):
 async def call_emit_intent(options: Any, tool_input: Any) -> dict[str, Any]:
     """Call the ``emit_intent`` tool ``options`` registers the way the SDK does: its input schema first, then its handler."""
     tool = options.kwargs["mcp_servers"][MCP_SERVER_NAME]["tools"][0]
+    import jsonschema
+
     try:
         jsonschema.validate(instance=tool_input, schema=tool.input_schema)
     except jsonschema.ValidationError as exc:
