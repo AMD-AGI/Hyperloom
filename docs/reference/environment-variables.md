@@ -746,8 +746,9 @@ A server that maps its safetensors files reads them by page faults, which on a
 network file system run at tens of MB/s per rank. With this switch on, the
 process that boots a measured server also reads the checkpoint into the page
 cache with 8 sequential streams from the spawn until the server's log says
-its main model's weights are loaded (SGLang's `Load weight end`, vLLM's
-`Loading weights took`), or until the server is ready when it never says so
+every rank loaded its main model's weights (an SGLang `Load weight end` for
+each rank that logged `Load weight begin`), or until the server is ready when
+it never says so, as vLLM does not (it logs its load time from one rank only)
 (`hyperloom_common.weight_prefetch`): only a checkpoint on a network or FUSE
 file system, in the loader's order, only as much as the memory headroom
 allows (`memory.max - memory.current` less a tenth of the limit, at least

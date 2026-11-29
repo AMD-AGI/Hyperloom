@@ -14,7 +14,7 @@ copies the bytes the server logged during the round into its run_dir's ``server.
 Ready means three things at once: ``/health`` answers 200, the process is alive, and the log shows a ready marker.
 Until then, when ``HYPERLOOM_WEIGHT_PREFETCH`` says so, the model's checkpoint is read into the page cache alongside the
 boot (:mod:`hyperloom_common.weight_prefetch`), and what that did is written to the run_dir's ``weight_prefetch.json``.
-The reads end earlier when the log says the main model's weights are loaded: the checkpoint has then been consumed, and
+The reads end earlier when the log says every rank loaded the main model's weights: the checkpoint has then been consumed, and
 reading it again while the server warms up only competes with its neighbours for the file system.
 """
 

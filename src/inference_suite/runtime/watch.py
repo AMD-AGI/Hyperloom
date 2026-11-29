@@ -174,8 +174,9 @@ class ServerWatch:
         self._build: _Build | None = None
         self._built_sec = 0.0
         self.ready_logged = False
-        #: Whether the log has said the server finished loading its main model's weights.
+        #: Whether the log has said every rank that began loading its main model's weights finished it.
         self.weights_loaded_logged = False
+        self._loading_ranks: dict[str, int] = {}
         cpu = self._cpu = readers.cpu
         self._cpu_read_at = now
         self._cpu_used = None if cpu is None else cpu()
@@ -193,13 +194,25 @@ class ServerWatch:
     def advance(self, now: float) -> None:
         scan = self._cursor.advance(self._log)
         self.ready_logged = self.ready_logged or scan.saw_ready
-        self.weights_loaded_logged = self.weights_loaded_logged or scan.saw_weights_loaded
+        self._follow_weight_loads(scan.weight_loads)
         if scan.grew:
             self._last_output = now
         if scan.server_line is not None:
             self._follow_build(scan.server_line, now)
         if not self._live:
             self._sample_cpu(now)
+
+    def _follow_weight_loads(self, events: tuple[tuple[str, bool], ...]) -> None:
+        """The main weights are loaded once a rank's end line leaves no rank between its begin and end lines. A rank
+        logs its end before it waits for the others, so the first end alone is not enough. A speculative server loads
+        its draft only after every rank's target load, so this is the target's."""
+        if self.weights_loaded_logged or not events:
+            return
+        for rank, end in events:
+            self._loading_ranks[rank] = self._loading_ranks.get(rank, 0) + (-1 if end else 1)
+            if end and all(count <= 0 for count in self._loading_ranks.values()):
+                self.weights_loaded_logged = True
+                return
 
     def _sample_cpu(self, now: float) -> None:
         """Read the CPU time every :data:`CPU_SAMPLE_SEC`; a stretch that used :data:`CPU_ACTIVE_SHARE` of a CPU is

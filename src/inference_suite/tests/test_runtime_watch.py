@@ -402,3 +402,24 @@ def test_silence_counts_from_the_last_growth(tmp_path):
     stop = _boot(tmp_path, _Cpu(0.0), until=6000.0, deadlines=_LONG_BOOT, step=10.0, rss=rss, io=_flat())
     assert stop is not None and stop.detail.startswith("3800 the server log was silent for 3800.0s, its resident")
     assert "grew under 64 MiB per 10s for 1800.0s" in stop.detail
+
+
+def _load_line(rank: str, ended: bool) -> str:
+    word = "end. elapsed=600.00 s" if ended else "begin. avail mem=235.00 GB"
+    return f"[2026-11-28 10:00:00 {rank}] Load weight {word}\n"
+
+
+def test_the_main_weights_are_loaded_only_once_every_rank_that_began_has_ended(tmp_path):
+    """A rank logs its end before the barrier that waits for the others: one rank's end while another still loads is
+    not the end of the load; the draft's load after every target end does not undo it."""
+    server_watch, log = _watch(tmp_path, _load_line("TP0", False) + _load_line("TP1", False))
+    server_watch.advance(1.0)
+    assert not server_watch.weights_loaded_logged
+    with log.open("a") as fh:
+        fh.write(_load_line("TP1", True))
+    server_watch.advance(2.0)
+    assert not server_watch.weights_loaded_logged, "TP0 still reads the checkpoint"
+    with log.open("a") as fh:
+        fh.write(_load_line("TP0", True) + _load_line("TP0", False) + _load_line("TP1", False))
+    server_watch.advance(3.0)
+    assert server_watch.weights_loaded_logged, "every target load ended before the draft's began"
