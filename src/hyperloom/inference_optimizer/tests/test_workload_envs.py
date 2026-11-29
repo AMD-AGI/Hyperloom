@@ -487,7 +487,7 @@ def test_profile_atom_injects_tracelens_knobs_when_probe_hits(monkeypatch, tmp_p
 
 def test_atom_tracelens_caps_parses_and_fail_soft(monkeypatch):
     profile_setup._atom_tracelens_caps.cache_clear()
-    monkeypatch.setattr(profile_setup, "_resolve_probe_python", lambda fw: "python3")
+    monkeypatch.setattr(profile_setup, "resolve_probe_python", lambda fw: "python3")
     monkeypatch.setattr(
         profile_setup.subprocess,
         "run",

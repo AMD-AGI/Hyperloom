@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, _build_variant_yaml
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, build_variant_yaml
 from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
@@ -289,7 +289,7 @@ async def _integrate(
     async def fake_run_grid(*, grid, recipe, output_root, **_kwargs):
         benched.extend(variant.name for variant in grid)
         slot = output_root / grid[0].name
-        launched = _build_variant_yaml(recipe, grid[0], output_subdir=slot)
+        launched = build_variant_yaml(recipe, grid[0], output_subdir=slot)
         evidence = build_launch_evidence(RequestedLaunch(launched, "vllm"), actual_server_log=None, slot=slot)
         return [
             VariantResult(

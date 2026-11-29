@@ -35,11 +35,11 @@ from ..kernel.lane_budget import INSUFFICIENT_BUDGET
 from ..actions.executors.gpu._gpu_pin import (
     coerce_tp,
     resolve_gpu_pin,
-    _resolve_handoff_gpu_ids,
-    _resolve_handoff_gpu_ids_space,
-    _resolve_handoff_physical_gpus,
-    _resolve_handoff_tp,
-    _resolve_serving_fidelity,
+    resolve_handoff_gpu_ids,
+    resolve_handoff_gpu_ids_space,
+    resolve_handoff_physical_gpus,
+    resolve_handoff_tp,
+    resolve_serving_fidelity,
 )
 from .kernel_geak_promotion import GeakRunnerFacts
 from .kernel_gemm_tuning import _first_text
@@ -349,8 +349,8 @@ class _GeakDispatchMixin:
     def _geak_device_fields(recipe_envs: Mapping[str, Any]) -> dict[str, Any]:
         gpu_pin = resolve_gpu_pin(recipe_envs=recipe_envs)
         tp = coerce_tp(recipe_envs.get("TP"), os.environ.get("TP"))
-        gpu_ids = _resolve_handoff_gpu_ids(gpu_pin=gpu_pin, tp=tp)
-        space = _resolve_handoff_gpu_ids_space(gpu_pin=gpu_pin)
+        gpu_ids = resolve_handoff_gpu_ids(gpu_pin=gpu_pin, tp=tp)
+        space = resolve_handoff_gpu_ids_space(gpu_pin=gpu_pin)
         if space == "none":
             # An empty visibility mask means the ids are placeholders, not devices.
             log.error(
@@ -360,7 +360,7 @@ class _GeakDispatchMixin:
                 gpu_ids,
             )
         return {
-            "tp": _resolve_handoff_tp(gpu_ids=gpu_ids, tp=tp),
+            "tp": resolve_handoff_tp(gpu_ids=gpu_ids, tp=tp),
             # The serving/optimization device set, as HIP-level ids (what the
             # consumer exports as HIP_VISIBLE_DEVICES). Logical positions inside
             # an inherited ROCR mask, a HIP/CUDA mask as-is, else 0..tp-1.
@@ -393,7 +393,7 @@ class _GeakDispatchMixin:
                 remove_args=spec_config.get("remove_args"),
                 args_mode=str(spec_config.get("args_mode") or "append"),
             )
-        return _resolve_serving_fidelity(
+        return resolve_serving_fidelity(
             baseline_server_args=server_args,
             state_max_model_len=int(self.shared_state.max_model_len or 0),
         )
@@ -805,7 +805,7 @@ class _GeakDispatchMixin:
         handoff = self._open_geak_handoff(agentx=agentx)
         if handoff is None:
             return
-        cards = _resolve_handoff_physical_gpus(
+        cards = resolve_handoff_physical_gpus(
             gpu_ids=handoff["gpu_ids"], gpu_ids_space=handoff["gpu_ids_space"], gpu_pin=handoff.get("gpu_pin") or {}
         )
         if await self._promote_crashed_geak_result(handoff, cards=cards):

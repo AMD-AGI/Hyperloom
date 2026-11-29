@@ -47,7 +47,7 @@ from inference_suite.contracts import (
 from ...cancel_channel import cancel_scope_listener
 from .._accuracy_gate import ACCURACY_DIR
 from ..workload._agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
-from .._benchmark_interpreter import _resolve_probe_python
+from .._benchmark_interpreter import resolve_probe_python
 from .._failed_step import failed_step_error_class
 from ..gpu._gpu_pin import session_cards_mask
 from ..gpu._gpu_power import round_gpu_telemetry
@@ -224,7 +224,7 @@ def session_route(session_dir: Path) -> SuiteRoute | None:
         base_path=frozen.path,
         tool_cache=tool_cache,
         manifest_sha256=manifest_sha256(tool_cache),
-        framework_python=_resolve_probe_python(frozen.launch.framework),
+        framework_python=resolve_probe_python(frozen.launch.framework),
         server_url=client_only_server_url(),
     )
 

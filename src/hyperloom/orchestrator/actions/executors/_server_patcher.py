@@ -22,7 +22,7 @@ from typing import Sequence
 from hyperloom_common.unified_diff import parse_unified_diff
 from hyperloom.inference_optimizer.session import paths
 
-from ._git import _git_head_sha
+from ._git import git_head_sha
 from .patching._patch_laying import PatchedServer, _ensure_patched, _ensure_patched_in_place, _lay_in, _PatchPlan
 
 log = logging.getLogger(__name__)
@@ -481,7 +481,7 @@ def _discover_xdit_plan() -> _PatchPlan | None:
         log.info("_server_patcher: xDiT source root %s not found; skip patch", source_root)
         return None
 
-    sha = _git_head_sha(source_root)
+    sha = git_head_sha(source_root)
     if not sha:
         log.info("_server_patcher: cannot read xDiT HEAD SHA at %s; skip patch", source_root)
         return None

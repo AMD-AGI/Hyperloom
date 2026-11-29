@@ -862,10 +862,10 @@ def _preflight(args: argparse.Namespace) -> tuple[str, str]:
     install_event = _begin_install_event(args)
     _normalize_preflight_env(args, install_event)
 
-    from hyperloom.orchestrator.actions.executors._benchmark_interpreter import _resolve_probe_python
+    from hyperloom.orchestrator.actions.executors._benchmark_interpreter import resolve_probe_python
 
     # The load client runs on the server's interpreter, so the client installs go there.
-    benchmark_python = _resolve_probe_python(_selected_framework(args))
+    benchmark_python = resolve_probe_python(_selected_framework(args))
 
     # Outside a venv, add --break-system-packages so pip installs on bare-metal Debian/Ubuntu.
     pip_extra: list[str] = []

@@ -58,7 +58,7 @@ def _stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cache.mkdir()
     (cache / "staging_manifest.json").write_text('{"schema": "inference-suite-staging/1", "tools": {}}\n')
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
-    monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: f"/venv/{framework}/python")
+    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: f"/venv/{framework}/python")
     monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
 
 

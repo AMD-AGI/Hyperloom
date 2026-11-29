@@ -28,7 +28,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     GridVariant,
     VariantResult,
-    _build_variant_yaml,
+    build_variant_yaml,
     GridRecipe,
     run_grid,
 )
@@ -196,7 +196,7 @@ async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(
     def _boom(*_a, **_k):
         raise ValueError("bad yaml render")
 
-    monkeypatch.setattr(_grid_runner, "_build_variant_yaml", _boom)
+    monkeypatch.setattr(_grid_runner, "build_variant_yaml", _boom)
     results = await run_grid(
         grid=[GridVariant("vA")],
         output_root=tmp_path / "out",
@@ -479,7 +479,7 @@ def test_apply_runtime_overrides_env_tp_used_when_yaml_silent(monkeypatch):
 def test_build_variant_yaml_propagates_benchmark_script(tmp_path):
     base = tmp_path / "base.yaml"
     _write_baseline_yaml_overrides(base)
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, target=BenchmarkTarget(gpu_type="mi300x", benchmark_script="sglang_mi300x.sh")),
         GridVariant("vA", "--attention-backend aiter"),
         output_subdir=tmp_path / "vA",
@@ -499,7 +499,7 @@ def test_build_variant_yaml_can_remove_base_args_and_unset_envs(tmp_path):
     cfg["benchmark"]["envs"]["SGLANG_ENABLE_FOO"] = "1"
     base.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--enable-bar --block-size 128")),
         GridVariant(
             "without_user_foo",
@@ -528,7 +528,7 @@ def test_build_variant_yaml_keeps_a_value_the_replacing_variant_re_adds(tmp_path
     base = tmp_path / "base.yaml"
     _write_baseline_yaml_overrides(base)
 
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base, base=LaunchLayer(extra_server_args="--cuda-graph-max-bs 8 --tp 8")),
         GridVariant(
             "bigger_graphs",
@@ -575,7 +575,7 @@ def test_build_variant_yaml_refuses_to_unset_pinned_envs(tmp_path):
     )
     base.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=base),
         GridVariant(
             "unset_the_world",

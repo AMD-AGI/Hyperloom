@@ -62,7 +62,7 @@ from ._proposal_identity import (
 from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
 from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
-from .grid._grid_base import _safe, variant_config_of
+from .grid._grid_base import safe, variant_config_of
 from .grid._grid_base import apply_base_env
 from .workload._agentx_checkpoint import round_checkpoint
 from ._subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
@@ -296,7 +296,7 @@ class _ExploreRound:
                 if self.run_stop is not None:
                     break
                 continue
-            slot = self.output_root / f"v{idx:02d}_{_safe(gv.name)}"
+            slot = self.output_root / f"v{idx:02d}_{safe(gv.name)}"
             slot.mkdir(parents=True, exist_ok=True)
             run_gv = staged_variant(gv, self.envs, self.unset_envs)
             with contextlib.ExitStack() as server:
@@ -335,7 +335,7 @@ class _ExploreRound:
     def _composed_args(self, args: str, remove_args: list[str]) -> str:
         """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped.
 
-        A replacing stack's own removals are not applied again, as ``_build_variant_yaml`` does not: its args already
+        A replacing stack's own removals are not applied again, as ``build_variant_yaml`` does not: its args already
         carry them, and a flag a KEEP removed and set again stays.
         """
         return compose_server_args(
@@ -940,7 +940,7 @@ class _ExploreRound:
     def _next_effective_args(self, gv: GridVariant, run_remove_args: list[str]) -> str:
         """The full server argv string ``gv`` ran with on top of the inherited and accumulated args.
 
-        Composed as ``_build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
+        Composed as ``build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
         keeps its own mode, so an append variant that removes a flag and sets it again keeps the value it set.
         """
         replacing = self.args_mode == "replace"

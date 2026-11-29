@@ -15,7 +15,7 @@ from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     GridRecipe,
     GridVariant,
-    _build_variant_yaml,
+    build_variant_yaml,
     variant_conc,
 )
 from hyperloom.orchestrator.actions.executors.grid._grid_base import sync_benchmark_timeout
@@ -130,7 +130,7 @@ def granted_cap(tmp_path, monkeypatch):
             }
         }
         base_yaml.write_text(yaml.safe_dump(config), encoding="utf-8")
-        cfg_path = _build_variant_yaml(
+        cfg_path = build_variant_yaml(
             GridRecipe(base_yaml_path=base_yaml, base=base), variant, output_subdir=tmp_path / f"variant_{nth:02d}"
         )
         return composed_benchmark_timeout_sec(Path(cfg_path))

@@ -245,7 +245,7 @@ def probe_keep_environment(
     some runtime was provisioned is absent for exactly the topology whose
     replay most needs it. The composed launch environment is what both the
     interpreter resolution and the probe itself run under. That fallback is
-    ``_resolve_probe_python``, the single source of the server's
+    ``resolve_probe_python``, the single source of the server's
     ``framework_python``, on every backend -- on a split-venv host the
     benchmark client runs from one venv while the server runs from another,
     and recording the client's distributions against that KEEP would be a
@@ -262,7 +262,7 @@ def probe_keep_environment(
     the build attempt this round's probe was opened for when no provisioning
     stage ran; their versions are the probe's observation either way.
     """
-    from ...actions.executors._benchmark_interpreter import _resolve_probe_python
+    from ...actions.executors._benchmark_interpreter import resolve_probe_python
 
     provision_result = evidence.provision_result
     override: dict[str, Any] = {}
@@ -272,7 +272,7 @@ def probe_keep_environment(
         raw = params.get("runtime_override")
         override = dict(raw) if isinstance(raw, dict) else {}
     graded_env = graded_launch_env(override, materialized_config)
-    interpreter = resolve_keep_interpreter(override, server_python=_resolve_probe_python(framework, env=graded_env))
+    interpreter = resolve_keep_interpreter(override, server_python=resolve_probe_python(framework, env=graded_env))
     provision_versions = (
         None if provision_result is None else getattr(provision_result, "installed_versions", None) or {}
     )

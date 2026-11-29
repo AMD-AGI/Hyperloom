@@ -93,7 +93,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     cache.mkdir()
     (cache / "staging_manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
-    monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: sys.executable)
+    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
 
     stopped: list[Path] = []

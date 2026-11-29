@@ -21,7 +21,7 @@ import yaml
 from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
 from hyperloom.orchestrator.actions.executors.patching._stack_replay_proof import replayed_stack_ops
 from hyperloom.orchestrator.delivery.checkout import checkout_of, commit_paths
-from hyperloom.orchestrator.actions.executors._git import _git_head_sha
+from hyperloom.orchestrator.actions.executors._git import git_head_sha
 from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
@@ -80,12 +80,12 @@ def test_base_sha_is_the_tree_the_patches_apply_to(repo: Path):
     patch, so a replay applying the recorded patch step to the recorded base
     would apply it a second time.
     """
-    recorded = _git_head_sha(repo)
+    recorded = git_head_sha(repo)
 
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
     assert commit_paths(checkout_of(repo), [TARGET], "hyperloom KEEP").commit
 
-    post_keep = _git_head_sha(repo)
+    post_keep = git_head_sha(repo)
     assert recorded != post_keep
     assert recorded == _git(repo, "rev-parse", "HEAD~1")
     # The patch applies exactly once against the recorded base: that tree still
@@ -105,7 +105,7 @@ def test_a_kept_patch_applies_exactly_once_to_the_recorded_base(repo: Path, tmp_
         f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT.strip()}\n+{PATCHED_TEXT.strip()}\n",
         encoding="utf-8",
     )
-    recorded = _git_head_sha(repo)
+    recorded = git_head_sha(repo)
 
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
     assert commit_paths(checkout_of(repo), [TARGET], "hyperloom KEEP").commit
@@ -135,7 +135,7 @@ def test_a_kept_patch_applies_exactly_once_to_the_recorded_base(repo: Path, tmp_
 
 
 def test_root_record_carries_the_pre_keep_base_sha(repo: Path):
-    recorded = _git_head_sha(repo)
+    recorded = git_head_sha(repo)
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
     commit_paths(checkout_of(repo), [TARGET], "hyperloom KEEP")
 
@@ -146,7 +146,7 @@ def test_root_record_carries_the_pre_keep_base_sha(repo: Path):
         session_framework_root=str(repo),
     )
     assert records[0]["base_sha"] == recorded
-    assert records[0]["base_sha"] != _git_head_sha(repo)
+    assert records[0]["base_sha"] != git_head_sha(repo)
 
 
 def test_non_git_root_has_a_null_base_sha_beside_its_is_git_flag():
@@ -540,7 +540,7 @@ def test_an_override_naming_no_interpreter_observes_under_the_server_python(tmp_
     from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
 
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        _benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     params = {"runtime_override": {"pythonpath_prefixes": [_installed_dist(tmp_path, "demo", "2.0")]}}
     closure, assertions = probe_keep_environment(
@@ -563,7 +563,7 @@ def test_an_in_place_enablement_with_no_override_still_observes(tmp_path: Path, 
     from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
 
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        _benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     closure, assertions = probe_keep_environment(
         {},
@@ -587,7 +587,7 @@ def test_the_closure_follows_the_framework_interpreter_not_the_clients(tmp_path:
     from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
 
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        _benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     closure, assertions = probe_keep_environment(
         {},
@@ -623,14 +623,14 @@ def test_an_override_rewriting_path_selects_that_pythons_closure(tmp_path: Path,
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
 
     seen: dict[str, str] = {}
-    real_probe = _benchmark_interpreter._resolve_probe_python
+    real_probe = _benchmark_interpreter.resolve_probe_python
 
     def _record(framework="vllm", *, env=None):
         resolved = real_probe(framework, env=env)
         seen["resolved"] = resolved
         return resolved
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", _record)
+    monkeypatch.setattr(_benchmark_interpreter, "resolve_probe_python", _record)
     params = {"runtime_override": {"path_prefix": str(graded_bin)}, "framework": "vllm"}
     probe_keep_environment(
         params, KeepEvidence(build_manifest=[], specialist_task_id=PROBE_TASK, provision_result=None), framework="vllm"
@@ -667,14 +667,14 @@ def test_the_materialized_configs_envs_decide_the_probed_interpreter(tmp_path: P
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
 
     seen: dict[str, Any] = {}
-    real_probe = _benchmark_interpreter._resolve_probe_python
+    real_probe = _benchmark_interpreter.resolve_probe_python
 
     def _record(framework="vllm", *, env=None):
         seen["framework"] = framework
         seen["resolved"] = real_probe(framework, env=env)
         return seen["resolved"]
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", _record)
+    monkeypatch.setattr(_benchmark_interpreter, "resolve_probe_python", _record)
     probe_keep_environment(
         {},
         KeepEvidence(build_manifest=[], specialist_task_id=PROBE_TASK, provision_result=None),
@@ -701,7 +701,7 @@ def test_a_dist_reachable_only_through_the_configs_pythonpath_is_in_the_closure(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        _benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     closure, assertions = probe_keep_environment(
         {},
@@ -719,7 +719,7 @@ def test_a_keep_with_no_usable_runtime_observes_nothing(tmp_path: Path, monkeypa
     """No override and no resolvable server interpreter is still absent."""
     from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: "")
+    monkeypatch.setattr(_benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: "")
     assert probe_keep_environment(
         {}, KeepEvidence(build_manifest=[], specialist_task_id=PROBE_TASK, provision_result=None), framework="vllm"
     ) == (
@@ -742,7 +742,7 @@ def test_a_round_spanning_two_roots_names_each_tree_on_its_own_terms(repo: Path,
     executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
     attempt = IntegrateAttempt(
         task_id=PROBE_TASK,
-        base_sha_by_root={str(repo): _git_head_sha(repo), str(second): _git_head_sha(second)},
+        base_sha_by_root={str(repo): git_head_sha(repo), str(second): git_head_sha(second)},
         shared_state=SimpleNamespace(enablement=EnablementRound()),
     )
     out = executor._enablement_keep_records(
@@ -781,7 +781,7 @@ def test_an_inherited_artifact_is_captured_by_the_keep_that_launched_it(repo: Pa
     executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
     attempt = IntegrateAttempt(
         task_id=PROBE_TASK,
-        base_sha_by_root={str(repo): _git_head_sha(repo)},
+        base_sha_by_root={str(repo): git_head_sha(repo)},
         shared_state=SimpleNamespace(
             enablement=EnablementRound(
                 kept_artifacts=[{"target": str(repo / inherited_rel), "rel_target": inherited_rel, "root": str(repo)}],
@@ -811,7 +811,7 @@ def test_a_first_keep_captures_its_own_targets(repo: Path, tmp_path: Path, monke
     monkeypatch.setattr(keep_probe, "probe_keep_environment", lambda *_args, **_kwargs: ({}, {}))
     attempt = IntegrateAttempt(
         task_id=PROBE_TASK,
-        base_sha_by_root={str(repo): _git_head_sha(repo)},
+        base_sha_by_root={str(repo): git_head_sha(repo)},
         shared_state=SimpleNamespace(enablement=EnablementRound()),
     )
     result = executor._enablement_keep_records(
@@ -835,7 +835,7 @@ def test_a_non_git_contributing_root_carries_no_base_commit(repo: Path, tmp_path
     executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
     attempt = IntegrateAttempt(
         task_id=PROBE_TASK,
-        base_sha_by_root={str(repo): _git_head_sha(repo)},
+        base_sha_by_root={str(repo): git_head_sha(repo)},
         shared_state=SimpleNamespace(enablement=EnablementRound()),
     )
     out = executor._enablement_keep_records(
@@ -943,7 +943,7 @@ def test_the_keep_records_what_each_kept_patch_declares(repo: Path, tmp_path: Pa
     created = "srt/round_one.py"
     first = _patch(tmp_path, "1.patch", f"--- /dev/null\n+++ b/{created}\n@@ -0,0 +1 @@\n+x = 1\n")
     second = _patch(tmp_path, "2.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT}+{PATCHED_TEXT}")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     # Really applied and committed, round by round: the capture proves a patch
     # is present by un-applying it, so a fixture that only writes the end state
     # would be certifying something no patch produced.
@@ -990,7 +990,7 @@ def test_the_base_sha_reported_is_this_roots_own(repo: Path, tmp_path: Path):
     executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
     attempt = IntegrateAttempt(
         task_id=PROBE_TASK,
-        base_sha_by_root={str(repo): _git_head_sha(repo)},
+        base_sha_by_root={str(repo): git_head_sha(repo)},
         shared_state=SimpleNamespace(
             enablement=EnablementRound(
                 base_sha="b" * 40,
@@ -1008,7 +1008,7 @@ def test_the_base_sha_reported_is_this_roots_own(repo: Path, tmp_path: Path):
         params={},
         bench_result={},
     )
-    assert out["enablement_base_sha"] == _git_head_sha(repo)
+    assert out["enablement_base_sha"] == git_head_sha(repo)
     assert out["enablement_base_sha"] != "b" * 40
 
 
@@ -1054,7 +1054,7 @@ def test_an_advanced_round_carries_its_base_to_the_keep_that_follows(repo: Path,
     """
     from hyperloom.orchestrator.actions.executors.patching._patch_sources import _note_pre_mutation_head
 
-    true_base = _git_head_sha(repo)
+    true_base = git_head_sha(repo)
     state = SimpleNamespace(enablement=EnablementRound(framework_root=str(repo)))
 
     # Round one: ADVANCED. It captures the head, mutates, and commits.
@@ -1065,14 +1065,14 @@ def test_an_advanced_round_carries_its_base_to_the_keep_that_follows(repo: Path,
     state.enablement.kept_patches = ["/p/1.patch"]
     state.enablement.patch_roots = {"/p/1.patch": str(repo)}
     assert state.enablement.base_sha_by_root == {str(repo): true_base}
-    assert _git_head_sha(repo) != true_base, "the advanced round must really have moved HEAD"
+    assert git_head_sha(repo) != true_base, "the advanced round must really have moved HEAD"
 
     # Round two: a FRESH context, as the next integrate_patch invocation gets.
     attempt = IntegrateAttempt(task_id=PROBE_TASK, shared_state=state)
     _note_pre_mutation_head(attempt, repo, enablement=True)
     out = executor_keep_records(tmp_path, attempt, repo)
     assert out["enablement_base_sha"] == true_base
-    assert out["enablement_base_sha"] != _git_head_sha(repo)
+    assert out["enablement_base_sha"] != git_head_sha(repo)
 
 
 def executor_keep_records(tmp_path: Path, attempt, repo: Path):
@@ -1133,7 +1133,7 @@ def test_a_modification_that_was_never_applied_declares_nothing(repo: Path, tmp_
     changed -- and the recipe's patch step and its snapshot then describe
     different results with nothing objecting.
     """
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(tmp_path, "mod.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT}+{PATCHED_TEXT}")
     # The replay produces bytes the captured tree does not have.
     assert replayed_stack_ops(repo, [patch], base_sha=base_sha) is None
@@ -1148,7 +1148,7 @@ def test_an_unrecorded_edit_outside_the_patch_breaks_the_replay(repo: Path, tmp_
     """Reverse-applying a patch only inspects its own hunks, so an edit made
     outside them passed while base + patch no longer reproduced the captured
     bytes. Replaying forward compares the whole declared file."""
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(tmp_path, "mod.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT}+{PATCHED_TEXT}")
     _git(repo, "apply", str(patch))
     _commit_all(repo, "applied")
@@ -1168,7 +1168,7 @@ def test_a_never_applied_patch_cannot_borrow_a_matching_block_elsewhere(repo: Pa
         "header\nv=old\ntail\n" + "".join(f"x{i}\n" for i in range(10)) + "header\nv=new\ntail\n", encoding="utf-8"
     )
     _commit_all(repo, "a file with two similar blocks")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(
         tmp_path, "twin.patch", f"--- a/{twin}\n+++ b/{twin}\n@@ -1,3 +1,3 @@\n header\n-v=old\n+v=new\n tail\n"
     )
@@ -1183,7 +1183,7 @@ def test_a_content_and_mode_patch_must_agree_on_the_mode(repo: Path, tmp_path: P
     script = "srt/run.sh"
     (repo / script).write_text("#!/bin/sh\necho one\n", encoding="utf-8")
     _commit_all(repo, "add the script")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(
         tmp_path,
         "mode.patch",
@@ -1203,7 +1203,7 @@ def test_overlapping_rounds_on_one_file_both_verify(repo: Path, tmp_path: Path):
     """Each patch's preimage is the tree its predecessors left behind. Checked
     independently against the FINAL tree, the earlier patch of two edits to one
     file could never reverse, and a valid stack was refused."""
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     first = _patch(tmp_path, "a1.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT}+middle\n")
     second = _patch(tmp_path, "a2.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-middle\n+{PATCHED_TEXT}")
     for patch, msg in ((first, "r1"), (second, "r2")):
@@ -1219,7 +1219,7 @@ def test_a_round_editing_a_file_an_earlier_round_created_verifies(repo: Path, tm
     """The preimage of a later patch can be a file that does not exist at the
     stack's base at all, so checking every patch against the base's inventory
     refused a legitimate stack."""
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     created = "srt/made.py"
     first = _patch(tmp_path, "c1.patch", f"--- /dev/null\n+++ b/{created}\n@@ -0,0 +1 @@\n+one\n")
     second = _patch(tmp_path, "c2.patch", f"--- a/{created}\n+++ b/{created}\n@@ -1 +1 @@\n-one\n+two\n")
@@ -1239,7 +1239,7 @@ def test_a_deletion_whose_twin_also_exists_at_base_resolves_to_the_right_path(re
     (repo / "srt" / "gone").write_text("inner\n", encoding="utf-8")
     (repo / "gone").write_text("outer\n", encoding="utf-8")
     _commit_all(repo, "two candidates")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(tmp_path, "d.patch", "--- srt/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-inner\n")
     _git(repo, "apply", "-p0", str(patch))
     _commit_all(repo, "deleted the inner one")
@@ -1257,7 +1257,7 @@ def test_a_mixed_diff_declares_its_metadata_only_block_too(repo: Path, tmp_path:
     being refused for a gap in the reader."""
     (repo / "srt" / "exec.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     _commit_all(repo, "add the script whose mode the patch changes")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     mixed = _patch(
         tmp_path,
         "mixed.patch",
@@ -1280,7 +1280,7 @@ def test_a_p0_deletion_is_not_recorded_against_a_path_that_never_existed(repo: P
     never held, with both declaration maps agreeing with the wrong snapshot."""
     (repo / "srt" / "gone.py").write_text("gone\n", encoding="utf-8")
     _commit_all(repo, "add the file the patch deletes")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(tmp_path, "del.patch", "--- srt/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\n")
     _git(repo, "apply", "-p0", str(patch))
     _commit_all(repo, "deleted")
@@ -1293,7 +1293,7 @@ def test_a_patch_that_cannot_be_verified_leaves_the_recipe_refused(repo: Path, t
     step, not as a satisfied one."""
     from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
 
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(tmp_path, "never.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT}+{PATCHED_TEXT}")
     executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
     state = SimpleNamespace(enablement=EnablementRound(framework_root=str(repo)))
@@ -1373,7 +1373,7 @@ def test_the_base_reading_is_saved_before_the_mutation_that_invalidates_it(repo:
     _note_pre_mutation_head(
         IntegrateAttempt(task_id=PROBE_TASK, shared_state=state), repo, enablement=True, session_dir=session
     )
-    assert state.enablement.base_sha_by_root == {str(repo): _git_head_sha(repo)}
+    assert state.enablement.base_sha_by_root == {str(repo): git_head_sha(repo)}
     assert saved == [session], "the reading must reach disk before the round mutates the tree"
 
 
@@ -1389,7 +1389,7 @@ def test_a_failing_save_does_not_stop_the_round(repo: Path, tmp_path: Path):
     _note_pre_mutation_head(
         IntegrateAttempt(task_id=PROBE_TASK, shared_state=state), repo, enablement=True, session_dir=tmp_path
     )
-    assert state.enablement.base_sha_by_root == {str(repo): _git_head_sha(repo)}
+    assert state.enablement.base_sha_by_root == {str(repo): git_head_sha(repo)}
 
 
 def test_a_hunk_body_cannot_pass_itself_off_as_a_file_header(repo: Path, tmp_path: Path):
@@ -1401,7 +1401,7 @@ def test_a_hunk_body_cannot_pass_itself_off_as_a_file_header(repo: Path, tmp_pat
     (repo / "srt" / "fake").write_text("untouched\n", encoding="utf-8")
     (repo / "srt" / "script").write_text("#!/bin/sh\n", encoding="utf-8")
     _commit_all(repo, "decoy base")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     (repo / "srt" / "f").write_text("++ b/fake\n", encoding="utf-8")
     (repo / "srt" / "script").chmod(0o755)
     _commit_all(repo, "content that looks like a header, plus a mode change")
@@ -1419,7 +1419,7 @@ def test_a_stack_touching_a_symlink_is_refused(repo: Path, tmp_path: Path):
     """``shutil.copy2`` follows a link and writes a REGULAR FILE, so a recipe
     certified over one restores the wrong kind of entry. Until the snapshot can
     represent a link, refusing is the fail-closed answer."""
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     _git(repo, "-c", "core.symlinks=true", "--version")
     (repo / "srt" / "link").symlink_to("module.py")
     _commit_all(repo, "add a symlink")
@@ -1433,7 +1433,7 @@ def test_a_deletion_is_not_satisfied_by_a_populated_directory(repo: Path, tmp_pa
     victim = repo / "srt" / "victim.py"
     victim.write_text("bye\n", encoding="utf-8")
     _commit_all(repo, "add the file the patch deletes")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     victim.unlink()
     _commit_all(repo, "deleted")
     patch = _patch(tmp_path, "del.patch", _git(repo, "diff", "HEAD~1", "HEAD") + "\n")
@@ -1452,7 +1452,7 @@ def test_export_attributes_cannot_move_the_base_the_replay_compares_against(repo
     (repo / ".gitattributes").write_text("srt/tpl.py export-subst\n", encoding="utf-8")
     (repo / "srt" / "tpl.py").write_text("SHA = $Format:%H$\nvalue = 1\n", encoding="utf-8")
     _commit_all(repo, "a template tracked with export-subst")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     (repo / "srt" / "tpl.py").write_text("SHA = $Format:%H$\nvalue = 2\n", encoding="utf-8")
     _commit_all(repo, "the accepted change, away from the placeholder")
     patch = _patch(tmp_path, "tpl.patch", _git(repo, "diff", "HEAD~1", "HEAD") + "\n")
@@ -1670,7 +1670,7 @@ def test_a_round_deleting_what_a_later_round_recreates_replays(repo: Path, tmp_p
     victim = repo / "srt" / "v.py"
     victim.write_text("one\n", encoding="utf-8")
     _commit_all(repo, "add the file")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     victim.unlink()
     _commit_all(repo, "round one deletes it")
     first = _patch(tmp_path, "d1.patch", _git(repo, "diff", "HEAD~1", "HEAD") + "\n")
@@ -1690,7 +1690,7 @@ def test_a_patch_created_file_the_base_gitignores_is_still_inventoried(repo: Pat
     completeness gap from the diff parser to the index."""
     (repo / ".gitignore").write_text("srt/generated.out\n", encoding="utf-8")
     _commit_all(repo, "ignore the generated file")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(
         tmp_path,
         "gen.patch",
@@ -1709,7 +1709,7 @@ def test_an_apply_root_below_the_repository_top_level_replays(repo: Path, tmp_pa
     """``git clone`` of a directory inside a worktree clones nothing, and the
     executor's own resolver accepts such a root."""
     inner = repo / "srt"
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(
         tmp_path, "inner.patch", f"--- a/module.py\n+++ b/module.py\n@@ -1 +1 @@\n-{BASE_TEXT}+{PATCHED_TEXT}"
     )
@@ -1731,7 +1731,7 @@ def test_the_execute_bit_compared_is_the_one_git_records(repo: Path, tmp_path: P
     script = repo / "srt" / "run.sh"
     script.write_text("#!/bin/sh\necho one\n", encoding="utf-8")
     _commit_all(repo, "add the script")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     script.write_text("#!/bin/sh\necho two\n", encoding="utf-8")
     script.chmod(0o755)
     _commit_all(repo, "content and mode")
@@ -1753,7 +1753,7 @@ def test_a_change_staging_would_normalize_away_is_still_inventoried(repo: Path, 
     (repo / "srt" / "crlf.txt").write_bytes(b"old\n")
     (repo / "srt" / "other.txt").write_bytes(b"old\n")
     _commit_all(repo, "a file tracked as text")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     patch = _patch(
         tmp_path,
         "crlf.patch",
@@ -1778,7 +1778,7 @@ def test_a_change_staging_would_normalize_away_is_still_inventoried(repo: Path, 
 def test_an_apply_root_absent_at_base_is_created_for_the_replay(repo: Path, tmp_path: Path):
     """Git records no empty directory, so the apply root may not exist at base
     -- an untracked directory the first accepted patch populates."""
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     fresh = repo / "srt" / "fresh"
     fresh.mkdir()
     patch = _patch(tmp_path, "fresh.patch", "--- /dev/null\n+++ b/made.py\n@@ -0,0 +1 @@\n+x = 1\n")
@@ -1796,7 +1796,7 @@ def test_a_root_a_deletion_empties_is_recreated_for_the_next_round(repo: Path, t
     root.mkdir()
     (root / "only.py").write_text("one\n", encoding="utf-8")
     _commit_all(repo, "a root with a single file")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
 
     first = _patch(tmp_path, "s1.patch", "--- a/only.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-one\n")
     subprocess.run(["git", "-C", str(root), "apply", str(first)], check=True)
@@ -1832,7 +1832,7 @@ def test_a_tree_whose_attributes_transform_content_is_refused(repo: Path, tmp_pa
     (repo / rel).write_bytes("old\n".encode("utf-16-le"))
     (repo / ".gitattributes").write_text(f"{rel} working-tree-encoding=UTF-16LE\n", encoding="utf-8")
     _commit_all(repo, "a file with a declared working-tree encoding")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
 
     (repo / rel).write_bytes("new\n".encode("utf-16-le"))
     _commit_all(repo, "re-encode its content")
@@ -1858,7 +1858,7 @@ def test_a_smudge_filter_cannot_attribute_its_output_to_the_first_patch(repo: Pa
     (repo / plain).write_text("old\n", encoding="utf-8")
     (repo / ".gitattributes").write_text(f"{filtered} filter=replaytest\n", encoding="utf-8")
     _commit_all(repo, "a file declaring a smudge filter")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
 
     (repo / plain).write_text("new\n", encoding="utf-8")
     _commit_all(repo, "the accepted patch touches only the plain file")
@@ -1888,7 +1888,7 @@ def test_a_host_hook_cannot_remove_a_patch_effect_from_the_inventory(repo: Path,
     (repo / "srt" / "a.txt").write_text("old\n", encoding="utf-8")
     (repo / "srt" / "b.txt").write_text("old\n", encoding="utf-8")
     _commit_all(repo, "two files")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     (repo / "srt" / "a.txt").write_text("new\n", encoding="utf-8")
     (repo / "srt" / "b.txt").write_text("new\n", encoding="utf-8")
     _commit_all(repo, "the accepted patch changes both")
@@ -1923,7 +1923,7 @@ def test_host_git_configuration_cannot_reach_the_replay(repo: Path, tmp_path: Pa
     """
     (repo / "srt" / "a.txt").write_text("old\n", encoding="utf-8")
     _commit_all(repo, "tracked file")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     (repo / "srt" / "a.txt").write_text("new\n", encoding="utf-8")
     (repo / "srt" / "made.txt").write_text("created\n", encoding="utf-8")
     _commit_all(repo, "the accepted patch")
@@ -1998,7 +1998,7 @@ def test_a_restrictive_umask_cannot_be_attributed_to_a_patch(repo: Path, tmp_pat
     script.chmod(0o755)
     (repo / "srt" / "touched.txt").write_text("old\n", encoding="utf-8")
     _commit_all(repo, "an executable the patch never touches")
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     (repo / "srt" / "touched.txt").write_text("new\n", encoding="utf-8")
     _commit_all(repo, "the accepted patch touches only the other file")
     patch = _patch(tmp_path, "um.patch", _git(repo, "diff", "HEAD~1", "HEAD") + "\n")
@@ -2022,7 +2022,7 @@ def test_a_source_checkout_owned_by_another_uid_still_replays(repo: Path, tmp_pa
     asserted the config text and then exercised the same-owner path, which
     pinned the file's contents but not the behaviour it exists for.
     """
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
     _commit_all(repo, "the accepted change")
     patch = _patch(tmp_path, "own.patch", _git(repo, "diff", "HEAD~1", "HEAD") + "\n")
@@ -2051,7 +2051,7 @@ def test_a_repository_name_git_config_would_reinterpret_still_replays(tmp_path: 
         _git(root, "config", "user.name", "t")
         _git(root, "add", "-A")
         _git(root, "commit", "-qm", "base")
-        base_sha = _git_head_sha(root)
+        base_sha = git_head_sha(root)
         (root / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
         _git(root, "add", "-A")
         _git(root, "commit", "-qm", "accepted")
@@ -2079,7 +2079,7 @@ def test_policy_files_are_readable_whatever_the_umask(repo: Path, tmp_path: Path
         _repo_prefix,
     )
 
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     previous = os.umask(0o400)
     try:
         root = _isolation_root()
@@ -2125,7 +2125,7 @@ def test_a_nested_apply_root_is_created_traversably_at_every_level(repo: Path, t
 def test_a_stack_under_a_nested_apply_root_replays(repo: Path, tmp_path: Path):
     """The end-to-end form of the above: an apply root several levels below the
     repository top, absent from the base commit."""
-    base_sha = _git_head_sha(repo)
+    base_sha = git_head_sha(repo)
     nested = repo / "srt" / "one" / "two"
     nested.mkdir(parents=True)
     patch = _patch(tmp_path, "nested.patch", "--- /dev/null\n+++ b/made.py\n@@ -0,0 +1 @@\n+x = 1\n")

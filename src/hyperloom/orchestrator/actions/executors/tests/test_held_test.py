@@ -65,7 +65,7 @@ def held(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     cache.mkdir()
     (cache / "staging_manifest.json").write_bytes(b'{"schema": "inference-suite-staging/1", "tools": {}}\n')
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
-    monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: f"/venv/{framework}/python")
+    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: f"/venv/{framework}/python")
     monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
     monkeypatch.setattr(suite_rounds, "pick_server_port", lambda: pytest.fail("a round of a test picked its own port"))
     return _Held(suite_route(session), tmp_path / "slot", monkeypatch)

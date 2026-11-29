@@ -30,7 +30,7 @@ from hyperloom.inference_optimizer.runtime_environment import prepend_launch_pat
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name
 from inference_suite.contracts import BaseLaunch, ConfigError, LaunchDelta, ProfileConfig, ServerConfig
 from inference_suite.frameworks import Framework
-from ._benchmark_interpreter import _resolve_probe_python
+from ._benchmark_interpreter import resolve_probe_python
 
 log = logging.getLogger(__name__)
 
@@ -102,7 +102,7 @@ def _atom_tracelens_caps() -> _AtomTracelensCaps:
     """
     try:
         proc = subprocess.run(
-            [_resolve_probe_python("atom"), "-c", _ATOM_CAPS_PROBE],
+            [resolve_probe_python("atom"), "-c", _ATOM_CAPS_PROBE],
             capture_output=True,
             text=True,
             timeout=10,
@@ -127,7 +127,7 @@ def _atom_tracelens_caps() -> _AtomTracelensCaps:
     )
 
 
-def _tracelens_patch_enabled() -> bool:
+def tracelens_patch_enabled() -> bool:
     """Read the ``HYPERLOOM_ENABLE_PATCH`` kill switch (default on).
 
     Set ``HYPERLOOM_ENABLE_PATCH=0`` to disable runtime patching of vLLM /
@@ -465,7 +465,7 @@ def patch_for_profile(envs: dict[str, Any], framework: str, *, vllm_checkout: Pa
     is_sglang = "sglang" in framework
     sitecustomize = is_sglang and resolve_sglang_shape_mode() == "sitecustomize"
     write_tracelens_patch_status(envs, attempted=False, patched=False, fw=framework)
-    if is_atom or not _tracelens_patch_enabled():
+    if is_atom or not tracelens_patch_enabled():
         return ProfilePatch(False, sitecustomize, None, True)
     if sitecustomize and not resolve_sglang_gc_patch_needed():
         return ProfilePatch(False, sitecustomize, None, True)

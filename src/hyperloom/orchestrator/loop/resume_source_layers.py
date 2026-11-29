@@ -12,7 +12,7 @@ from typing import Any
 from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
 from hyperloom.inference_optimizer.session.session_paths import kernel_patch_backup_roots
 
-from ..actions.executors._git import _run_git_cp
+from ..actions.executors._git import run_git_cp
 from ..delivery.checkout import checkout_of, commit_paths
 from ..kernel.kept_patch_restore import KeptPatchRestoreError, restore_kept_patches_on_pods
 from ..source_snapshot import SourceLayerInstall, install_source_layers
@@ -33,13 +33,13 @@ def _committed_past(root: Path, rel: str, op: str, source: Path) -> bool:
     if op == "delete":
         query = ["--diff-filter=D"]
     else:
-        blob = _run_git_cp(
+        blob = run_git_cp(
             ["-C", str(root), "hash-object", f"--path={rel}", "--", str(source)], timeout=_GIT_QUERY_TIMEOUT_S
         )
         if blob is None or blob.returncode != 0:
             return False
         query = [f"--find-object={blob.stdout.strip()}"]
-    cp = _run_git_cp(
+    cp = run_git_cp(
         ["-C", str(root), "log", "-1", "--format=%H", *query, "HEAD", "--", rel], timeout=_GIT_QUERY_TIMEOUT_S
     )
     return cp is not None and cp.returncode == 0 and bool(cp.stdout.strip())

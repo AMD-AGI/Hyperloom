@@ -93,7 +93,7 @@ _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 # eager flag that makes it a no-op. Literals rather than an import from
 # ``baseline``: that module imports this one, so the dependency only goes one
 # way.
-_SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
+SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
 _SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
 
 
@@ -102,7 +102,7 @@ def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
     graph capture to profile."""
     if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
         return tokens
-    return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
+    return [token for token in tokens if token != SGLANG_PROFILE_CUDA_GRAPH_FLAG]
 
 
 # Quality-reference env names, in resolution order. Every scriptable workload
@@ -374,9 +374,9 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
 def _apply_xdit_profile(envs: dict[str, Any]) -> tuple[str, ...]:
     """Set xDiT profiler flags and write patch status; return the flags for restore."""
     from .._server_patcher import ensure_xdit_patched_for_tracelens
-    from .._profile_setup import _tracelens_patch_enabled, write_tracelens_patch_status
+    from .._profile_setup import tracelens_patch_enabled, write_tracelens_patch_status
 
-    xdit_patch_attempted = _tracelens_patch_enabled()
+    xdit_patch_attempted = tracelens_patch_enabled()
     xdit_patched = xdit_patch_attempted and ensure_xdit_patched_for_tracelens()
     needed = ["--profile_wait 1"]
     if xdit_patched:
@@ -572,7 +572,7 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
             envs[framework_env] = " ".join(_kept)
             log.info(
                 "Dropping %s: %s is set, so there is no graph capture to profile.",
-                _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
+                SGLANG_PROFILE_CUDA_GRAPH_FLAG,
                 _SGLANG_DISABLE_CUDA_GRAPH_FLAG,
             )
 

@@ -12,7 +12,7 @@ import subprocess
 from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import ungrounded_env_file_reason
 
-from .._benchmark_interpreter import _resolve_probe_python
+from .._benchmark_interpreter import resolve_probe_python
 from ._grid_base import GridVariant
 
 
@@ -63,7 +63,7 @@ def _probe_vllm_aiter_shared_expert_unsupported() -> str | None:
         return cached  # type: ignore[return-value]
     try:
         proc = subprocess.run(
-            [_resolve_probe_python(), "-c", _AITER_SHARED_EXPERT_PROBE_SCRIPT],
+            [resolve_probe_python(), "-c", _AITER_SHARED_EXPERT_PROBE_SCRIPT],
             capture_output=True,
             text=True,
             timeout=30,

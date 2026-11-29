@@ -398,7 +398,7 @@ async def _variant_yaml_or_abort(run: _GridRun, at: _VariantSlot) -> Path:
     """Materialize this variant's point YAML in its slot, or end the variant on the build error."""
     try:
         return await asyncio.to_thread(
-            _build_variant_yaml,
+            build_variant_yaml,
             run.recipe,
             at.variant,
             output_subdir=at.path,
@@ -857,7 +857,7 @@ __all__ = [
 ]
 
 
-def _build_variant_yaml(
+def build_variant_yaml(
     recipe: GridRecipe,
     variant: GridVariant,
     *,

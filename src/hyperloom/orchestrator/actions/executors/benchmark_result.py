@@ -247,7 +247,7 @@ def served_complete_protocol(result: dict[str, Any]) -> bool:
     return completed is not None and completed >= requested
 
 
-def _find_server_logs(slot: Path) -> list[Path]:
+def find_server_logs(slot: Path) -> list[Path]:
     """Return ``server.log`` files under ``slot``, largest first."""
     try:
         logs = list(slot.rglob("server.log"))

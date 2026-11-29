@@ -117,7 +117,7 @@ def _stub_gpu(monkeypatch, session, *, effective):
 
     async def run_grid(**kwargs):
         variant = kwargs["grid"][0]
-        config = _grid_runner._build_variant_yaml(
+        config = _grid_runner.build_variant_yaml(
             _grid_runner.GridRecipe(
                 base_yaml_path=kwargs["recipe"].base_yaml_path,
                 base=kwargs["recipe"].base,
@@ -250,7 +250,7 @@ async def test_accepted_appended_only_ablation_survives_integrate_patch(native_s
 def test_unknown_and_protected_removals_reach_the_launch_validation(native_session, tmp_path, option):
     session = native_session(recipe=_PREFIX + ["--port", "30000"])
     intermediate = prepare_grid_benchmark_config(session.config, tmp_path / "explore")
-    variant = _grid_runner._build_variant_yaml(
+    variant = _grid_runner.build_variant_yaml(
         _grid_runner.GridRecipe(base_yaml_path=intermediate),
         GridVariant("remove", remove_args=[option]),
         output_subdir=tmp_path / "candidate",

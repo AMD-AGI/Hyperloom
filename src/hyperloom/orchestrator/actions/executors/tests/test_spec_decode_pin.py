@@ -14,7 +14,7 @@ import yaml
 from hyperloom.orchestrator.actions.executors.tests.test_native_launch_replay import native_receipt
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, _build_variant_yaml, run_grid
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, build_variant_yaml, run_grid
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack, apply_compatibility_filter
 from hyperloom.orchestrator.actions.executors.workload._launch_evidence import persist_launch_evidence
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
@@ -450,7 +450,7 @@ def _no_launcher_checkout(monkeypatch):
 
 
 def _build(tmp_path: Path, base: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:
-    out = _build_variant_yaml(GridRecipe(base_yaml_path=base, base=stack), variant, output_subdir=tmp_path / "v")
+    out = build_variant_yaml(GridRecipe(base_yaml_path=base, base=stack), variant, output_subdir=tmp_path / "v")
     return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
 
 
@@ -570,7 +570,7 @@ def _native_recipe(
 
 
 def _build_native(tmp_path: Path, config: Path, variant: GridVariant, stack: LaunchLayer = LaunchLayer()) -> dict:
-    out = _build_variant_yaml(
+    out = build_variant_yaml(
         GridRecipe(base_yaml_path=config, base=stack), variant, output_subdir=tmp_path / variant.name
     )
     return yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["agentx"]["launch_overrides"]

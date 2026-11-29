@@ -308,7 +308,7 @@ def resolve_gpu_pin(
     return {}
 
 
-def _resolve_handoff_gpu_ids(*, gpu_pin: Mapping[str, Any] | None, tp: int) -> str:
+def resolve_handoff_gpu_ids(*, gpu_pin: Mapping[str, Any] | None, tp: int) -> str:
     """Resolve the handoff's ``gpu_ids`` in the coordinate system GEAK applies it in.
 
     ``gpu_ids`` is a HIP-level device list: the consumer exports it as
@@ -336,7 +336,7 @@ def _resolve_handoff_gpu_ids(*, gpu_pin: Mapping[str, Any] | None, tp: int) -> s
       * not pinned — ``0..tp-1``, unchanged.
 
     The absolute pin travels separately in ``handoff["gpu_pin"]``, and
-    :func:`_resolve_handoff_gpu_ids_space` says which of the two coordinate
+    :func:`resolve_handoff_gpu_ids_space` says which of the two coordinate
     systems the result is in. Because EVERY ROCr-level pin now yields logical
     ids, both consumer styles agree: exporting the result as
     ``HIP_VISIBLE_DEVICES`` is correct, and so is re-applying
@@ -406,7 +406,7 @@ def _pin_renumbers_devices(pin: Mapping[str, Any] | None) -> bool:
     return is_rocr_level(str(pin.get("var") or "")) and pin.get("source") == _PROCESS_ENV
 
 
-def _resolve_handoff_gpu_ids_space(*, gpu_pin: Mapping[str, Any] | None) -> str:
+def resolve_handoff_gpu_ids_space(*, gpu_pin: Mapping[str, Any] | None) -> str:
     """Which coordinate system the handoff's ``gpu_ids`` are expressed in.
 
     ``gpu_ids`` alone is ambiguous: ``"0,1"`` is either "the first two cards of
@@ -440,7 +440,7 @@ def _resolve_handoff_gpu_ids_space(*, gpu_pin: Mapping[str, Any] | None) -> str:
     return "logical" if _pin_renumbers_devices(pin) else "absolute"
 
 
-def _resolve_handoff_physical_gpus(
+def resolve_handoff_physical_gpus(
     *, gpu_ids: str, gpu_ids_space: str, gpu_pin: Mapping[str, Any] | None
 ) -> list[int] | None:
     """The physical cards, numbered as rocm-smi numbers them, that ``gpu_ids`` puts GEAK's servers on.
@@ -448,8 +448,8 @@ def _resolve_handoff_physical_gpus(
     Absolute ids are the cards themselves; logical ids index into the ROCr pin's own numeric ids.
 
     Args:
-        gpu_ids: The handoff's :func:`_resolve_handoff_gpu_ids` result.
-        gpu_ids_space: Its :func:`_resolve_handoff_gpu_ids_space` result.
+        gpu_ids: The handoff's :func:`resolve_handoff_gpu_ids` result.
+        gpu_ids_space: Its :func:`resolve_handoff_gpu_ids_space` result.
         gpu_pin: The :func:`resolve_gpu_pin` result (``{}``/``None`` = unpinned).
 
     Returns:
@@ -496,7 +496,7 @@ def coerce_tp(*args: Any, default: int = 1) -> int:
     return max(int(default), 1)
 
 
-def _resolve_handoff_tp(*, gpu_ids: str, tp: int) -> int:
+def resolve_handoff_tp(*, gpu_ids: str, tp: int) -> int:
     """Clamp ``tp`` to the number of devices the handoff actually advertises.
 
     ``gpu_ids`` is capped at the pin's mask width, so a run whose ``$TP``
@@ -519,7 +519,7 @@ def _resolve_handoff_tp(*, gpu_ids: str, tp: int) -> int:
     return max(min(int(tp or 1), advertised), 1)
 
 
-def _resolve_serving_fidelity(
+def resolve_serving_fidelity(
     *,
     baseline_server_args: str,
     state_max_model_len: int = 0,

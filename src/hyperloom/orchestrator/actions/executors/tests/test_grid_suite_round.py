@@ -82,7 +82,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setenv(_SCRUBBED_ENV, "1")
     monkeypatch.setattr(_grid_runner, "_resolve_session_dir", lambda: session)
-    monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: sys.executable)
+    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
     stopped: list[Path] = []
 

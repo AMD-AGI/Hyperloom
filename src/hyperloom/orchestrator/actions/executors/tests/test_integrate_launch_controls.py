@@ -17,7 +17,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     GridRecipe,
     GridVariant,
     VariantResult,
-    _build_variant_yaml,
+    build_variant_yaml,
 )
 from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
@@ -45,7 +45,7 @@ def _baseline_config(tmp_path: Path) -> Path:
 
 
 def _launched_args(recipe: GridRecipe, variant: GridVariant, slot: Path) -> tuple[Path, str]:
-    path = _build_variant_yaml(recipe, variant, output_subdir=slot)
+    path = build_variant_yaml(recipe, variant, output_subdir=slot)
     return path, yaml.safe_load(path.read_text(encoding="utf-8"))["benchmark"]["envs"].get("EXTRA_VLLM_ARGS", "")
 
 
