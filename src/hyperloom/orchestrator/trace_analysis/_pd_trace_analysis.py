@@ -32,6 +32,11 @@ from .tracelens_skill_runner import (
 )
 
 
+def _step(run: AnalysisRun, step: str) -> None:
+    """Record ``step`` as the run's current step."""
+    run.run_status.write(state="running", current_step=step)
+
+
 def _pd_agent_route_outcome(
     skill_result: TraceLensSkillRunResult,
     raw_traces: dict[str, Path],
@@ -76,16 +81,16 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
     node_traces = {role: list(paths or []) for role, paths in (pd_input.get("role_node_traces") or {}).items()}
     if not node_traces.get("decode"):
         raise RuntimeError("pd_multi_trace_without_decode: no decode node trace to focus the analysis on")
-    run.run_status.write(state="running", current_step="check_tracelens_dependencies")
+    _step(run, "check_tracelens_dependencies")
     tl_root, tl_internal_root, skill = tla._check_tracelens_checkout(args, run.log_path)
     tla.require_claude_sdk()
     tracelens_dir = run.run_dir / "tracelens"
     tracelens_dir.mkdir(parents=True, exist_ok=True)
-    run.run_status.write(state="running", current_step="populate_gpu_arch_json")
+    _step(run, "populate_gpu_arch_json")
     gpu_arch_path = tla._record_gpu_arch(
         run, tla._gpu_arch_json(run, tl_root=tl_root, tl_internal_root=tl_internal_root)
     )
-    run.run_status.write(state="running", current_step="split_trace")
+    _step(run, "split_trace")
     focus_mode = args.steady_state_mode
     jobs = pd_report_jobs(
         node_traces,
@@ -110,7 +115,7 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
         capture_folder=Path(focus["capture_folder"]) if focus.get("capture_folder") else None,
         scope=SCOPE_MULTI_TRACE,
     )
-    run.run_status.write(state="running", current_step="run_trace_analysis")
+    _step(run, "run_trace_analysis")
     with tla._tracelens_knows_arch(gpu_arch_path, args.target_platform, tracelens_dir):
         write_multi_trace_run_config(
             output_dir=tracelens_dir, jobs=jobs, analysis_mode=tracelens_analysis_mode(args.framework)
