@@ -12,6 +12,9 @@ import logging
 import mmap
 import os
 import threading
+from collections import deque
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -633,13 +636,11 @@ def test_the_gap_is_read_once_and_a_collapse_after_it_still_has_its_refill(tmp_p
 
 def test_the_gap_is_read_only_once_the_cache_has_stopped_falling(machine) -> None:
     """A drop in progress, the cache falling a shard a second, is left to the collapse and level rules; the gap counts
-    only after ``_GAP_STEADY_SEC`` without a fall."""
+    only after ``_GAP_STEADY_SEC`` without a fall. Each look says in the record why it did not read the gap."""
     host = _deepseek_v4(used=GIB)
-    machine(host, min_collapse=16 * GIB, gap_steady_sec=10.0)
+    prefetch, now, watch = _look_at(machine, host, gap_steady_sec=10.0)
     names = list(host.sizes)
     items = [wp._Chosen(Path(name), size, True) for name, size in host.sizes.items()]
-    now = [0.0]
-    watch = wp._Watch(host, items, clock=lambda: now[0])
     host.uncached_spans = {name: [] for name in names}
     watch.collapsed()
     gap = wp._GapWatch(watch, clock=lambda: now[0])
@@ -647,14 +648,29 @@ def test_the_gap_is_read_only_once_the_cache_has_stopped_falling(machine) -> Non
     def tick() -> int:
         now[0] += 1.0
         watch.collapsed()
-        return gap.ready(items)
+        return prefetch._gap_due(watch, gap, items)
 
+    assert tick() == 0
+    assert prefetch.outcome.gap["last_reason"] == "gap_below_threshold", "nothing missing: no gap, not a blocked one"
     for name in names[:20]:
         host.uncached_spans[name] = [(0, host.sizes[name])]
         assert tick() == 0, "still falling"
+    record = prefetch.outcome.gap
+    assert record["last_reason"] == "cache_falling" and record["gap_bytes"] > 16 * GIB
     for _ in range(9):
         assert tick() == 0, "not yet steady for 10 s"
-    assert abs(tick() - sum(host.sizes[name] for name in names[:20])) < len(names)
+    missing = tick()
+    assert abs(missing - sum(host.sizes[name] for name in names[:20])) < len(names)
+    record = prefetch.outcome.gap
+    assert record["fired"] is True and record["last_reason"] is None and record["gap_bytes"] == missing
+    assert record["counts"] == {  # under 16 GiB until the third shard fell, then falling for 18 + 9 looks
+        "already_used": 0,
+        "no_cgroup_limit": 0,
+        "gap_below_threshold": 3,
+        "cache_falling": 27,
+        "headroom_low": 0,
+    }
+    assert record["headroom_bytes"] == host.memory().headroom()
 
 
 def test_without_a_cgroup_limit_the_gap_is_not_read(tmp_path, machine) -> None:
@@ -664,6 +680,10 @@ def test_without_a_cgroup_limit_the_gap_is_not_read(tmp_path, machine) -> None:
 
     assert [entry["reason"] for entry in prefetch.outcome.pass_log] == ["first", "level"]
     assert any(host.uncached_spans.values()), "the stretch the drop took stays missing"
+    record = prefetch.outcome.gap
+    assert record["fired"] is False and record["last_reason"] == "no_cgroup_limit" and record["gap_bytes"] > 16 * GIB
+    assert record["counts"]["no_cgroup_limit"] > 0
+    assert sum(record["counts"].values()) == record["counts"]["no_cgroup_limit"], "the first reason that holds"
 
 
 def test_a_fall_below_half_during_the_first_pass_does_not_end_it(tmp_path, run) -> None:
@@ -700,8 +720,8 @@ def test_a_fall_below_half_during_the_first_pass_does_not_end_it(tmp_path, run) 
     assert [drop["rule"] for drop in outcome.drops] == ["level"]
 
 
-def _look_at(machine, host: FakeHost) -> tuple[WeightPrefetch, list[float], wp._Watch]:
-    machine(host, min_collapse=16 * GIB)
+def _look_at(machine, host: FakeHost, **tuning) -> tuple[WeightPrefetch, list[float], wp._Watch]:
+    machine(host, min_collapse=16 * GIB, **tuning)
     prefetch = WeightPrefetch(Path("/nonexistent"))
     items = [wp._Chosen(Path(name), size, True) for name, size in host.sizes.items()]
     now = [0.0]
@@ -905,6 +925,34 @@ def test_the_outcome_names_the_files_the_totals_and_why_nothing_was_read(tmp_pat
     assert skipped.skipped == "on ext4, not a network file system" and skipped.chosen == []
 
 
+def test_the_gap_record_is_written_on_every_exit(tmp_path, run) -> None:
+    """A prefetch that skipped, or was stopped before a look between passes, still writes the gap record, unfired and
+    never looked at; one that watched writes its last look."""
+    skipped = run(_model(tmp_path, _names(2)), FakeHost(_names(2), fs="ext4"))
+    path = tmp_path / "skipped.json"
+    skipped.write_outcome(path)
+    gap = json.loads(path.read_text(encoding="utf-8"))["gap"]
+    assert gap == {
+        "fired": False,
+        "last_check_at": None,
+        "last_reason": None,
+        "gap_bytes": 0,
+        "headroom_bytes": None,
+        "counts": dict.fromkeys(
+            ["already_used", "no_cgroup_limit", "gap_below_threshold", "cache_falling", "headroom_low"], 0
+        ),
+    }
+    (tmp_path / "warm").mkdir()
+    sizes = _names(2, 10 * GIB)
+    watched = run(_model(tmp_path / "warm", sizes), FakeHost(sizes), watch_sec=0.3)
+    path = tmp_path / "watched.json"
+    watched.write_outcome(path)
+    gap = json.loads(path.read_text(encoding="utf-8"))["gap"]
+    assert gap["fired"] is False and gap["last_reason"] == "gap_below_threshold" and gap["last_check_at"]
+    assert gap["counts"]["gap_below_threshold"] > 0 and gap["headroom_bytes"] > 0
+    assert path.stat().st_size < 16 * 1024
+
+
 def test_an_outcome_that_cannot_be_written_is_logged(tmp_path, caplog) -> None:
     prefetch = WeightPrefetch(tmp_path)
     with caplog.at_level(logging.WARNING, logger=wp.__name__):
@@ -1097,3 +1145,298 @@ def test_a_pass_whose_streams_cannot_start_ends(tmp_path, run, monkeypatch) -> N
     prefetch = run(_model(tmp_path, sizes), host, max_refills=1)
 
     assert prefetch.outcome.ended and prefetch.outcome.passes == 1 and not host.reads
+
+
+# --- servers sharing one host, replayed in simulated seconds ------------------------------------------------------
+
+#: The shared page cache is kept in blocks of this many bytes; every span it hands out starts on one.
+BLOCK = 256 << 20
+
+
+class SharedHost:
+    """One server's cgroup on a host whose page cache several servers share, in blocks: which blocks of each checkpoint
+    file are cached, and which of them this cgroup is charged for (it read or faulted them in first). Its use is its own
+    memory (``anon``) and the cache it is charged for; past the limit the kernel reclaims its oldest pages first."""
+
+    def __init__(self, sizes: dict[str, int], limit: int = 448 * GIB) -> None:
+        self.sizes, self.limit, self.anon = sizes, limit, GIB
+        self.blocks = {name: -(-size // BLOCK) for name, size in sizes.items()}
+        self.cached = {name: bytearray(count) for name, count in self.blocks.items()}
+        self.mine = {name: bytearray(count) for name, count in self.blocks.items()}
+        self.charged = 0
+        self.order: deque[tuple[str, int]] = deque()
+
+    def _bytes(self, name: str, index: int) -> int:
+        return min(BLOCK, self.sizes[name] - index * BLOCK)
+
+    def fs_type(self, path: Path) -> str | None:
+        return "nfs4"
+
+    def memory(self) -> Memory:
+        return Memory(self.limit, self.anon + self.charged)
+
+    def size(self, path: Path) -> int:
+        return self.sizes[path.name]
+
+    def uncached(self, path: Path, size: int) -> list[tuple[int, int]]:
+        spans: list[tuple[int, int]] = []
+        for index, cached in enumerate(self.cached[path.name]):
+            if cached:
+                continue
+            start, end = index * BLOCK, index * BLOCK + self._bytes(path.name, index)
+            spans[-1:] = [(spans[-1][0], end)] if spans and spans[-1][1] == start else [*spans[-1:], (start, end)]
+        return spans
+
+    def cached_share(self, path: Path, size: int) -> float:
+        name = path.name
+        return sum(self._bytes(name, i) for i, cached in enumerate(self.cached[name]) if cached) / size
+
+    def cache(self, name: str, index: int, *, charge: bool) -> int:
+        """Cache one block, charged to this cgroup when ``charge`` and it was not cached; the bytes newly cached."""
+        if self.cached[name][index]:
+            return 0
+        self.cached[name][index] = 1
+        if charge:
+            self.mine[name][index] = 1
+            self.charged += self._bytes(name, index)
+            self.order.append((name, index))
+        return self._bytes(name, index)
+
+    def evict(self, name: str, index: int) -> None:
+        if self.cached[name][index] and self.mine[name][index]:
+            self.charged -= self._bytes(name, index)
+        self.cached[name][index] = self.mine[name][index] = 0
+
+    def reclaim(self) -> None:
+        while self.anon + self.charged > self.limit and self.order:
+            name, index = self.order.popleft()
+            if self.mine[name][index]:
+                self.evict(name, index)
+
+    def read(self, path: Path, span: tuple[int, int], stop: threading.Event) -> int:
+        for index in range(span[0] // BLOCK, -(-span[1] // BLOCK)):
+            self.cache(path.name, index, charge=True)
+        self.reclaim()
+        return span[1] - span[0]
+
+    def cached_blocks(self) -> list[tuple[str, int]]:
+        return [(name, i) for name, flags in self.cached.items() for i, cached in enumerate(flags) if cached]
+
+    def fill(self, amount: int, *, charge: bool = False) -> None:
+        """A loader or another server's pass reads ``amount`` bytes the cache lacks, in the loader's order."""
+        for name, flags in self.cached.items():
+            for index in range(len(flags)):
+                if amount <= 0:
+                    return
+                amount -= self.cache(name, index, charge=charge)
+        if charge:
+            self.reclaim()
+
+    def drop(self, kept: float) -> None:
+        """A loader's ``POSIX_FADV_DONTNEED``: of each file's cached blocks only the first share ``kept`` stays, what
+        the other servers have mapped."""
+        for name, flags in self.cached.items():
+            cached = [i for i, flag in enumerate(flags) if flag]
+            for index in cached[int(len(cached) * kept) :]:
+                self.evict(name, index)
+
+    def fall(self, share: float) -> None:
+        """Another server's reclaim or partial drop: ``share`` of the cached blocks, spread over the checkpoint."""
+        cached = self.cached_blocks()
+        step = max(1, round(1 / share))
+        for name, index in cached[step // 2 :: step]:
+            self.evict(name, index)
+
+
+@dataclass
+class Replay:
+    """Simulated seconds on a :class:`SharedHost`: ``events`` maps a second to what the loaders and the other servers
+    do then. The observed server's prefetch runs its own loop on this clock, its passes reading at ``rate``."""
+
+    host: SharedHost
+    events: dict[int, list[Callable[[SharedHost], None]]]
+    ready_at: float
+    rate: float = 1.4 * GIB
+    now: float = 0.0
+    #: Each pass of the observed server: its reason and the simulated second it started.
+    passes: list[tuple[str, int]] = field(default_factory=list)
+
+    def advance(self, seconds: float) -> int:
+        """Move the clock on, applying the events of each whole second it passes; how many it passed."""
+        first, self.now = int(self.now), self.now + seconds
+        for second in range(first + 1, int(self.now) + 1):
+            for event in self.events.get(second, ()):
+                event(self.host)
+        return int(self.now) - first
+
+    def wait(self, seconds: float) -> bool:
+        self.advance(seconds)
+        return self.now >= self.ready_at
+
+    def run(self, machine, tmp_path: Path, start: int) -> WeightPrefetch:
+        """Replay until ``start``, then run the observed server's prefetch, from its spawn to ``ready_at``."""
+        self.advance(start)
+        machine(self.host, streams=8, max_refills=2, min_collapse=16 * GIB, poll_interval_sec=1.0, gap_steady_sec=10.0)
+        prefetch = WeightPrefetch(_model(tmp_path, self.host.sizes))
+        prefetch._clock, prefetch._wait = lambda: self.now, self.wait
+
+        def read_pass(chosen, watch, *, bounded, reason, gap_bytes=None):
+            """The pass of :meth:`WeightPrefetch._read_pass` on this clock: one stream at ``rate``, a look a second."""
+            self.passes.append((reason, int(self.now)))
+            prefetch.outcome.passes += 1
+            record = {"pass": prefetch.outcome.passes, "reason": reason, "gap_bytes": gap_bytes}
+            prefetch.outcome.pass_log.append(record)
+            tally, started, rule = wp._PassTally(bounded=bounded), self.now, None
+            pieces = [
+                (item, piece) for item in chosen for piece in wp._pieces(self.host.uncached(item.path, item.size))
+            ]
+            for item, piece in pieces:
+                if bounded and piece[1] - piece[0] > self.host.memory().headroom():
+                    tally.out_of_room = True
+                    break
+                tally.read += self.host.read(item.path, piece, threading.Event())
+                tally.files.add(item.path)
+                for _ in range(self.advance((piece[1] - piece[0]) / self.rate)):
+                    rule = rule or prefetch._look(watch, level=False)
+                if rule:
+                    break
+            prefetch._end_pass(record, tally, len(chosen), self.now - started, dropped=rule is not None)
+            return rule
+
+        prefetch._read_pass = read_pass  # type: ignore[method-assign]
+        prefetch._prefetch()
+        return prefetch
+
+
+def _every(events, seconds: Iterable[int], action: Callable[[SharedHost], None]) -> None:
+    for second in seconds:
+        events.setdefault(second, []).append(action)
+
+
+#: When the three co-located servers start, in seconds: +0, +3.5 and +9.5 minutes.
+_STARTS = (0, 210, 570)
+#: Seconds from a server's start to its engram host table's drop, as measured on one DeepSeek V4 server.
+_ENGRAM_AT = 180
+#: What a server's engram drop keeps, the share the other servers have mapped: none for the first (the others are not
+#: loading yet), 45 % for the later two (measured: the latest of three).
+_KEPT = (0.0, 0.45, 0.45)
+#: Seconds between the falls the other servers' reclaim and drops cause, cycled: ~30-90 s.
+_FALL_EVERY = (30, 47, 90, 62, 38, 75, 55, 84, 33, 68)
+#: Share of the cached checkpoint each of those falls takes, cycled.
+_FALL_SHARE = (0.04, 0.08, 0.06, 0.1)
+
+
+def _three_servers(
+    observed: int, *, falls: Sequence[int] = (), fall_share: Sequence[float] = _FALL_SHARE, read_back: bool = True
+) -> Replay:
+    """Three DeepSeek V4 servers on one host, started at ``_STARTS``, seen from server ``observed``: each server's first
+    pass and refill (the other two read at 1.4 GiB/s, scripted; the observed one runs its prefetch), its engram drop
+    at ``_ENGRAM_AT`` (the observed server then also allocates ~200 GiB of huge pages), its loader faulting its shard
+    in, 1 GiB every 10 s, and the other servers' falls at the seconds in ``falls``, each read back by them within ~15 s
+    unless ``read_back`` is false."""
+    host = SharedHost(_deepseek_v4(used=GIB).sizes)
+    events: dict[int, list[Callable[[SharedHost], None]]] = {}
+    total = sum(host.sizes.values())
+    for server, start in enumerate(_STARTS):
+        mine = server == observed
+        drop_at = start + _ENGRAM_AT
+
+        def engram(host: SharedHost, kept: float = _KEPT[server], mine: bool = mine) -> None:
+            host.drop(kept)
+            host.anon += 200 * GIB if mine else 0
+
+        _every(events, [drop_at], engram)
+        _every(events, range(drop_at + 10, start + 1200, 10), lambda host, mine=mine: host.fill(GIB, charge=mine))
+        if not mine:
+            reads = range(start, start + int(400 * GIB / (1.4 * GIB)))
+            _every(events, reads, lambda host: host.fill(int(1.4 * GIB)))
+            refill = range(drop_at + 5, drop_at + 5 + int(total / (1.4 * GIB)))
+            _every(events, refill, lambda host: host.fill(int(1.4 * GIB)))
+    for n, second in enumerate(falls):
+        _every(events, [second], lambda host, share=fall_share[n % len(fall_share)]: host.fall(share))
+        if read_back:
+            _every(events, range(second + 5, second + 20), lambda host: host.fill(int(1.4 * GIB)))
+    return Replay(host, events, ready_at=_STARTS[observed] + 1200)
+
+
+def _cycled_falls(first: int, last: int, gaps: Sequence[int] = _FALL_EVERY) -> list[int]:
+    seconds, second, n = [], first, 0
+    while second < last:
+        seconds.append(second)
+        second += gaps[n % len(gaps)]
+        n += 1
+    return seconds
+
+
+def _gap_start(replay: Replay) -> int | None:
+    return next((second for reason, second in replay.passes if reason == "gap"), None)
+
+
+@pytest.mark.parametrize(
+    ("observed", "reasons", "gap_after_start"),
+    [(0, ["first", "collapse", "gap"], 760), (1, ["first", "level"], None), (2, ["first", "level"], None)],
+)
+def test_three_co_located_servers_read_the_gap_only_where_one_is_left(
+    tmp_path, machine, observed, reasons, gap_after_start
+) -> None:
+    """Three servers started at +0, +3.5 and +9.5 min, no other falls. The first server's engram drop is a collapse
+    (nothing else is loading yet); its refill ends before the third server's engram drop takes 55 % of the checkpoint,
+    which the first server, its level rule spent, reads as the gap 10 s later. The later two find their own drop by
+    the level rule (the measured third server, which on main never read again) and the refill leaves no gap."""
+    replay = _three_servers(observed)
+    prefetch = replay.run(machine, tmp_path, _STARTS[observed])
+
+    assert [reason for reason, _ in replay.passes] == reasons
+    start = _gap_start(replay)
+    assert (None if start is None else start - _STARTS[observed]) == gap_after_start
+    record = prefetch.outcome.gap
+    assert record["fired"] is (start is not None)
+    assert record["last_reason"] == ("already_used" if start is not None else "gap_below_threshold")
+    if start is not None:
+        assert start == _STARTS[2] + _ENGRAM_AT + 10, "10 s after the third server's drop, the first quiet stretch"
+
+
+@pytest.mark.parametrize("observed", [0, 1, 2])
+def test_falls_every_30_to_90_s_from_the_neighbours_do_not_keep_the_gap_from_being_read(
+    tmp_path, machine, observed
+) -> None:
+    """The same three servers while the other servers' reclaim and partial drops take 4-10 % of the cached checkpoint
+    every 30-90 s and read it back within 15 s. The gap rule looks every second between passes until the server is
+    ready, and any 10 s without a fall will do: each server reads its gap 10 s after the fall that opened it. For the
+    later two that is a neighbour's fall before their own engram drop, so their gap is spent before the level refill."""
+    falls = _cycled_falls(60, 1800)
+    replay = _three_servers(observed, falls=falls)
+    prefetch = replay.run(machine, tmp_path, _STARTS[observed])
+
+    start = _gap_start(replay)
+    assert start is not None, "not starved"
+    assert 10 <= start - max(second for second in falls + [_STARTS[2] + _ENGRAM_AT] if second < start) <= 11
+    reasons = [reason for reason, _ in replay.passes]
+    assert reasons == [["first", "collapse", "gap"], ["first", "gap", "level"], ["first", "gap", "level"]][observed]
+    record = prefetch.outcome.gap
+    assert record["fired"] is True and record["last_reason"] == "already_used"
+    assert record["counts"]["cache_falling"] > 0, "the looks within 10 s of a fall say so"
+
+
+def test_falls_every_9_s_hold_the_gap_back_until_they_stop(tmp_path, machine) -> None:
+    """What would starve the gap rule: a fall at least every ``_GAP_STEADY_SEC``. After the second server's level refill
+    and the others' refills, their reclaim takes 1 % of the cached checkpoint every 9 s and nobody reads it back: the
+    gap passes 16 GiB, but every look says ``cache_falling`` until the falls stop; the first look 10 s after the last
+    reads it. The third server, at its limit after its refill, says ``headroom_low`` instead, and its loader reads
+    the gap back before the server is ready."""
+    falls = list(range(1100, 1300, 9))
+    replay = _three_servers(1, falls=falls, fall_share=[0.01], read_back=False)
+    prefetch = replay.run(machine, tmp_path, _STARTS[1])
+
+    assert [reason for reason, _ in replay.passes] == ["first", "level", "gap"]
+    assert 10 <= _gap_start(replay) - falls[-1] <= 11
+    assert prefetch.outcome.gap["counts"]["cache_falling"] >= 100, "held back for the last 100 s or more of the falls"
+    assert prefetch.outcome.pass_log[2]["gap_bytes"] >= 16 * GIB
+
+    (tmp_path / "third").mkdir()
+    replay = _three_servers(2, falls=falls, fall_share=[0.01], read_back=False)
+    prefetch = replay.run(machine, tmp_path / "third", _STARTS[2])
+    assert [reason for reason, _ in replay.passes] == ["first", "level"]
+    record = prefetch.outcome.gap
+    assert record["fired"] is False and record["counts"]["headroom_low"] > 0, "a gap, held back by the headroom"
+    assert record["headroom_bytes"] < 16 * GIB

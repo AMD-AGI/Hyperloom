@@ -770,13 +770,20 @@ gap once: when at least 16 GiB of the files a pass has read is no longer cached,
 the cached total has not fallen for 10 s, and the cgroup memory limit leaves at
 least 16 GiB of headroom, it reads what is not cached of those files in the
 loader's order, as far as the headroom goes. That pass is not a refill: the two
-refills stay for a collapse. On a host without a cgroup memory limit the gap is
+refills stay for a collapse. The gap is looked at every second between passes
+until the server is ready, and any 10 s without a fall (by more than 1 GiB between
+two samples) will do, so falls from other servers every 30-90 s only delay it by
+10 s each. On a host without a cgroup memory limit the gap is
 not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
 drop from reclaim). `weight_prefetch.json` records each pass (start, end, reason
 `first`, `collapse`, `level` or `gap`, bytes and files read, out of room, and for
 a gap pass the gap it was read for), each drop found (time, rule, cache before and
-after), the most the cache held and, while no drop was found, a sample every
-10 s of the last 30 minutes. A
+after), the most the cache held, while no drop was found, a sample every
+10 s of the last 30 minutes, and the gap rule's last look (`gap`): whether it
+read the gap, when it last looked, why that look did not read it
+(`already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or
+`headroom_low`), the gap and headroom it saw, and how many looks ended for each
+reason, so a gap that was blocked is told from no gap. A
 checkpoint the round's account neither owns nor may write is read once and not
 refilled: Linux does not tell such an account which of its pages are cached, so
 each file is read whole by its size within the same headroom, and what the
