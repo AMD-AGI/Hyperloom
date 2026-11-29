@@ -26,6 +26,7 @@ from hyperloom_common.patch_apply import (
     already_applied,
     compute_change,
     compute_fuzzy,
+    named_files,
     stage_named_files,
 )
 
@@ -526,3 +527,19 @@ def test_staging_refuses_a_link_at_its_level_and_a_patch_no_level_makes_safe(tmp
     assert "symbolic link" in at_level.detail
     assert isinstance(escaping, Refused) and escaping.reason is Refusal.ESCAPES_TREE
     assert not (scratch / "two").exists()
+
+
+def test_the_files_a_patch_names_are_those_at_the_first_level_that_reaches_one(tmp_path: Path) -> None:
+    package = tmp_path / "dist-packages" / "pkg"
+    (package / "sub").mkdir(parents=True)
+    (package / "sub" / "mod.py").write_text("one\n", encoding="utf-8")
+    patch = (
+        "diff --git a/pkg/sub/mod.py b/pkg/sub/mod.py\n--- a/pkg/sub/mod.py\n+++ b/pkg/sub/mod.py\n@@ -1 +1 @@\n-one\n+two\n"
+        "diff --git a/pkg/sub/new.py b/pkg/sub/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/sub/new.py\n"
+        "@@ -0,0 +1 @@\n+new\n"
+    )
+
+    assert named_files(package.parent, patch) == ("pkg/sub/mod.py",)
+    assert named_files(package, patch) == ("sub/mod.py",)
+    assert named_files(tmp_path / "elsewhere", patch) == ()
+    assert named_files(package, patch.replace("b/pkg/sub/mod.py", "b/../mod.py")) == ()

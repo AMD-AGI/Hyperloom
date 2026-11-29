@@ -87,6 +87,17 @@ class KeptCommit:
     left_out: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class PreparedCommit:
+    """A commit of kept files that exists as an object and that HEAD does not name yet. ``commit`` is empty when HEAD
+    already held ``files``; ``left_out`` as for :class:`KeptCommit`; ``subject`` is the first line of its message."""
+
+    commit: str
+    files: tuple[str, ...]
+    left_out: tuple[str, ...] = ()
+    subject: str = ""
+
+
 def checkout_of(tree: Path | str) -> Checkout | None:
     """The checkout that tracks ``tree``, or ``None`` for a plain tree.
 
@@ -243,6 +254,45 @@ def _stage(checkout: Checkout, files: Sequence[str], env: Mapping[str, str] | No
         _git(checkout, _UPDATE_INDEX, "--add", "--remove", "--", *batch, env=env)
 
 
+def prepare_commit(checkout: Checkout, files: Iterable[str], message: str) -> PreparedCommit:
+    """Build the commit of ``files`` as the tree holds them, a removed file as removed, on top of ``checkout.head``,
+    without moving HEAD or writing the index. A file git would not take is left out, logged and named in the result;
+    when nothing is left that differs from ``checkout.head`` there is no commit.
+
+    Raises:
+        OSError: Git refused a step.
+    """
+    named = list(dict.fromkeys(files))
+    left_out = _left_out(checkout, named)
+    if left_out:
+        log.warning("%s: kept but not committed, git does not take: %s", checkout.top, ", ".join(left_out))
+    taken = tuple(path for path in named if path not in left_out)
+    with tempfile.TemporaryDirectory(prefix="hyperloom-index-") as scratch:
+        env = {_INDEX_FILE: str(Path(scratch) / "index"), **_IDENTITY}
+        _git(checkout, "read-tree", checkout.head, env=env)
+        _stage(checkout, taken, env)
+        tree = _git(checkout, "write-tree", env=env).strip()
+        if tree == _git(checkout, _REV_PARSE, f"{checkout.head}^{{tree}}").strip():
+            return PreparedCommit("", taken, left_out)
+        commit = _git(checkout, "commit-tree", tree, "-p", checkout.head, "-m", message, env=env).strip()
+    return PreparedCommit(commit, taken, left_out, message.splitlines()[0] if message else "")
+
+
+def advance_head(checkout: Checkout, prepared: PreparedCommit) -> None:
+    """Make HEAD name the commit ``prepared`` holds, built on ``checkout.head``, and the index hold its files as
+    committed.
+
+    Raises:
+        OSError: HEAD no longer names ``checkout.head``, or git refused a step. HEAD and the index are then as found.
+    """
+    _git(checkout, _UPDATE_REF, "-m", f"commit: {prepared.subject}", _HEAD, prepared.commit, checkout.head)
+    try:
+        _stage(checkout, prepared.files)
+    except OSError:
+        _git(checkout, _UPDATE_REF, _HEAD, checkout.head, prepared.commit)
+        raise
+
+
 def commit_paths(checkout: Checkout, files: Iterable[str], message: str) -> KeptCommit:
     """Commit ``files`` as the tree holds them, a removed file as removed, on top of ``checkout.head``.
 
@@ -254,27 +304,10 @@ def commit_paths(checkout: Checkout, files: Iterable[str], message: str) -> Kept
     Raises:
         OSError: Git refused a step, or HEAD no longer names ``checkout.head``. HEAD and the index are then as found.
     """
-    named = list(dict.fromkeys(files))
-    left_out = _left_out(checkout, named)
-    if left_out:
-        log.warning("%s: kept but not committed, git does not take: %s", checkout.top, ", ".join(left_out))
-    taken = [path for path in named if path not in left_out]
-    with tempfile.TemporaryDirectory(prefix="hyperloom-index-") as scratch:
-        env = {_INDEX_FILE: str(Path(scratch) / "index"), **_IDENTITY}
-        _git(checkout, "read-tree", checkout.head, env=env)
-        _stage(checkout, taken, env)
-        tree = _git(checkout, "write-tree", env=env).strip()
-        if tree == _git(checkout, _REV_PARSE, f"{checkout.head}^{{tree}}").strip():
-            return KeptCommit("", left_out)
-        commit = _git(checkout, "commit-tree", tree, "-p", checkout.head, "-m", message, env=env).strip()
-    subject = message.splitlines()[0] if message else ""
-    _git(checkout, _UPDATE_REF, "-m", f"commit: {subject}", _HEAD, commit, checkout.head)
-    try:
-        _stage(checkout, taken)
-    except OSError:
-        _git(checkout, _UPDATE_REF, _HEAD, checkout.head, commit)
-        raise
-    return KeptCommit(commit, left_out)
+    prepared = prepare_commit(checkout, files, message)
+    if prepared.commit:
+        advance_head(checkout, prepared)
+    return KeptCommit(prepared.commit, prepared.left_out)
 
 
 def uncommit(checkout: Checkout, commit: str, head_before: str) -> None:
@@ -321,9 +354,12 @@ def realized_diff(checkout: Checkout, commit: str, dest: Path) -> bool:
 __all__ = [
     "Checkout",
     "KeptCommit",
+    "PreparedCommit",
+    "advance_head",
     "checkout_of",
     "commit_paths",
     "dirty_paths",
+    "prepare_commit",
     "read_blob",
     "realized_diff",
     "uncommit",

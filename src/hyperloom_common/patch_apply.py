@@ -143,6 +143,20 @@ def already_applied(tree: Path, text: str, scratch: Path) -> bool:
     return False
 
 
+def named_files(tree: Path, text: str) -> tuple[str, ...]:
+    """The files of ``tree`` the patch ``text`` names, as paths below it, read at the first strip level at which it
+    names one that is there. None when it names none at any level, as a patch that only creates files does, or when
+    it is one no level makes safe to apply. The tree is not read beyond asking what is there."""
+    names = _vetted_names(text)
+    if isinstance(names, Refused):
+        return ()
+    for level in STRIP_LEVELS:
+        found = dict.fromkeys(_stripped(name, level).as_posix() for name in names if _anchors(tree, name, level))
+        if found:
+            return tuple(found)
+    return ()
+
+
 def stage_named_files(tree: Path, text: str, level: int, into: Path) -> Refused | None:
     """Copy each file of ``tree`` the patch ``text`` names when read at ``level`` to the same path under ``into``, a
     directory that is not there yet. The refusal, when the patch is one no level makes safe to apply or a path it
@@ -362,5 +376,6 @@ __all__ = [
     "already_applied",
     "compute_change",
     "compute_fuzzy",
+    "named_files",
     "stage_named_files",
 ]

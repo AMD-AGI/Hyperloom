@@ -150,43 +150,6 @@ def _git_apply_collect_feedback(framework_root: Path, patch_path: Path) -> Patch
     return _git_apply_failure(framework_root, patch_path, tried_levels, "\n".join(level_stderrs))
 
 
-def _git_apply_reverse(
-    framework_root: Path,
-    patch_path: Path,
-) -> tuple[bool, str]:
-    """Reverse-apply ``patch_path`` (``git apply -R -p<auto>``) as the REVERT
-    path; caller falls back to ``git checkout`` on failure. Auto-detects the
-    same strip level the forward apply used via ``-R --check``.
-
-    Args:
-        framework_root: The git checkout to reverse-apply into.
-        patch_path: The patch file to reverse-apply.
-
-    Returns:
-        A ``(ok, stderr)`` tuple; ``ok`` is True when the reverse apply
-        succeeds.
-    """
-    for lvl in _P_LEVELS:
-        cp = _run_git_cp(
-            ["-C", str(framework_root), "apply", "-R", f"-p{lvl}", "--check", str(patch_path)],
-            timeout=120.0,
-        )
-        if cp is None:
-            return False, "git apply -R spawn failed"
-        if cp.returncode != 0:
-            continue
-        cp2 = _run_git_cp(
-            ["-C", str(framework_root), "apply", "-R", f"-p{lvl}", str(patch_path)],
-            timeout=120.0,
-        )
-        if cp2 is None:
-            return False, "git apply -R spawn failed"
-        if cp2.returncode == 0:
-            return True, ""
-        return False, cp2.stderr.strip()
-    return False, f"git apply -R: no matching -p level for {patch_path}"
-
-
 def _uncommitted_revert(attempt: IntegrateAttempt, failure: str, what: str, **evidence: Any) -> dict[str, Any]:
     """Revert accepted work that could not be committed, since the next revert to HEAD would erase it unseen."""
     log.error("integrate_patch: %s could not be committed (%s); reverting", what, failure)
@@ -574,7 +537,6 @@ def restore_pending_integrate(pending: dict[str, Any], *, keep: bool = False) ->
 
 
 __all__ = [
-    "_git_apply_reverse",
     "_git_reset_clean",
     "_run_git_apply",
     "restore_pending_integrate",

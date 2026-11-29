@@ -858,12 +858,10 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
             result["integration"] = {"status": "failed", "reason": str(error), "kept_count": 0}
 
     def _file_controller_integration_failure(self, result: dict[str, Any]) -> None:
+        from ..kernel.controller_patch_integration import refusal_reasons
+
         integration = result["integration"]
-        skipped = [
-            str(row.get("reason") or "")
-            for row in integration.get("results") or []
-            if isinstance(row, dict) and str(row.get("status") or "").startswith("skipped")
-        ]
+        skipped = refusal_reasons(integration.get("results") or [])
         status = str(integration.get("status") or "")
         if status not in {"failed", "no_patch_admitted"} and not skipped:
             return

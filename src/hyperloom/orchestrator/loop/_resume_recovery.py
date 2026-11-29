@@ -14,6 +14,7 @@ from typing import Any
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.session.resume_guard import confirmed_stopped_scope
 
+from ..delivery.change import Unsettled, open_windows, reopen_window
 from ..state.task_registry import (
     TERMINAL_STATES,
     IllegalTransition,
@@ -67,6 +68,36 @@ class ResumeRecoveryMixin:
         if tree_replaced(pending, gone_scope):
             return settle_replaced_tree(pending)
         return restore_pending_integrate(pending)
+
+    def _resume_undo_open_change_windows(self, report: dict[str, Any]) -> bool:
+        """Take back every change a killed process left written into a live tree and undecided.
+
+        Returns:
+            Whether every such window is settled; ``False`` means a tree still holds a change nobody judged.
+        """
+        try:
+            windows = open_windows(self.session_dir)
+        except (OSError, ValueError) as error:
+            report["warnings"].append({"kind": "change_window_undo_failed", "errors": [str(error)]})
+            return False
+        settled = True
+        for record in windows:
+            window = {"window": record.id, "owner": record.owner}
+            try:
+                outcome = reopen_window(self.session_dir, record.id).undo()
+            except (OSError, ValueError) as error:
+                outcome = Unsettled((), (str(error),))
+            if isinstance(outcome, Unsettled):
+                settled = False
+                report["warnings"].append(
+                    {"kind": "change_window_undo_failed", **window, "errors": list(outcome.errors)}
+                )
+                continue
+            fix = {"kind": "undid_open_change_window", **window, "restored": list(outcome.restored)}
+            if outcome.replaced:
+                fix["tree_replaced"] = list(outcome.replaced)
+            report["fixes"].append(fix)
+        return settled
 
     @staticmethod
     def _gc_attempt_runtime(attempt_dir: str) -> bool:
