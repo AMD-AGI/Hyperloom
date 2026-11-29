@@ -14,13 +14,13 @@ import importlib.util
 import os
 
 from hyperloom_common.aiter_jit_cache import resolve_serving_context
-from hyperloom.orchestrator.actions.executors import _aiter_jit
+from hyperloom.rounds import aiter_jit
 
 
 def test_aiter_discovery_resolves_inside_the_test_sandbox(tmp_path_factory):
     sandbox = tmp_path_factory.getbasetemp()
     context = resolve_serving_context(
-        os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=_aiter_jit.AITER_JIT_PROBE_PATHS
+        os.environ.get("INFERENCE_OPTIMIZER_AITER_JIT_DIR"), jit_probe_paths=aiter_jit.AITER_JIT_PROBE_PATHS
     )
 
     assert context is not None
@@ -33,6 +33,6 @@ def test_no_host_aiter_path_is_reachable():
     spec = importlib.util.find_spec("aiter")
 
     assert spec is not None
-    assert _aiter_jit.AITER_JIT_PROBE_PATHS == ()
+    assert aiter_jit.AITER_JIT_PROBE_PATHS == ()
     for name in ("AITER_JIT_DIR", "INFERENCE_OPTIMIZER_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
         assert name not in os.environ

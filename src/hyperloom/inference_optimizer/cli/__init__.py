@@ -59,7 +59,7 @@ from .bootstrap import (
     resume_gpu_power_settings,
     SettledLaunch,
 )
-from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
+from hyperloom.rounds.aiter_jit import clean_stale_aiter_locks
 from hyperloom.common.launch_info import LaunchInfo, emit_launch_info
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
@@ -565,7 +565,7 @@ async def _seed_fresh_session(args: argparse.Namespace) -> _SessionStart:
             file=sys.stderr,
         )
         sys.exit(2)
-    # Re-export so the rounds _suite.config composes serve the resolved model, not the path the operator typed.
+    # Re-export so the rounds suite.config composes serve the resolved model, not the path the operator typed.
     from hyperloom.common.model_paths import resolve_serving_model_path
 
     os.environ["MODEL_PATH"] = resolve_serving_model_path(str(args.model)) or str(args.model)

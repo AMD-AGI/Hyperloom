@@ -12,7 +12,7 @@ from typing import Any
 from inference_suite.contracts import DEFAULT_MAX_TOKENS_CAP
 
 from hyperloom.inference_optimizer.framework_registry import session_framework
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_DEFINITION_DIGEST_KEY,
     AccuracyReference,
@@ -22,7 +22,7 @@ from ..actions.executors._accuracy_gate import (
     resolve_served_context,
     served_context_hosts_eval,
 )
-from ..actions.executors.serving._server_argv import config_point
+from hyperloom.rounds.serving.server_argv import config_point
 from ._integrate_outcomes import _applyback_verdict_pending
 from ._integrate_rebaseline import _IntegrateRebaseline
 

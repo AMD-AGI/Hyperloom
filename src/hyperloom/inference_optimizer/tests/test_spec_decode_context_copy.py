@@ -23,7 +23,7 @@ from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantRe
 from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_context_copy import (
+from hyperloom.rounds.spec_decode_context_copy import (
     CONTEXT_COPY_REFUSAL,
     context_copy_method,
     context_copy_refusal,

@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DIR,
     BASELINE_ACCURACY_STOP_REASON,
     BASELINE_EVAL_FAILED_KEY,

@@ -23,15 +23,21 @@ from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_ou
 from inference_suite.contracts import FailedStep
 from inference_suite.server_log import death_excerpt
 from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
-from .._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_KIND_QUALITY_GATE_MISSING,
     parse_eval_results,
 )
 from hyperloom.rounds.failed_step import failed_step_error_class
-from ..grid._grid_inputs import session_grid_bounds
+from hyperloom.rounds.grid.grid_inputs import session_grid_bounds
 from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
-from .._suite.rounds import AccuracyRound, SuiteRoundRefused, deadline_unix, run_accuracy_suite_round, session_route
+from hyperloom.rounds.suite.rounds import (
+    AccuracyRound,
+    SuiteRoundRefused,
+    deadline_unix,
+    run_accuracy_suite_round,
+    session_route,
+)
 from .records import (
     ACCURACY_EVAL_KIND_KEY,
     ACCURACY_STAGE_KEY,
@@ -252,7 +258,7 @@ class _BaselineAccuracyMixin:
             result.setdefault("nonfatal_warnings", []).append("eval_failed_server_unreachable")
             return False
         if self._eval_enablement_active(ctx):
-            from .._accuracy_gate import EVAL_KIND_RUNTIME_FAILURE
+            from hyperloom.rounds.accuracy_gate import EVAL_KIND_RUNTIME_FAILURE
 
             log.warning("baseline_executor: eval-rooted failure; routing to enablement (RUN_EVAL stays on).")
             evidence = (result.get(ACCURACY_STAGE_KEY) or {}).get("error") or self._eval_failure_evidence(result)[1]
@@ -325,7 +331,7 @@ class _BaselineAccuracyMixin:
 
     def _eval_enablement_active(self, ctx: RunnerContext) -> bool:
         """Whether an eval failure should route into enablement this run."""
-        from .._accuracy_gate import eval_enablement_allowed
+        from hyperloom.rounds.accuracy_gate import eval_enablement_allowed
 
         extra = getattr(ctx, "extra", None) or {}
         if not eval_enablement_allowed(self._resolve_shared_state(extra.get("shared_state"))):
@@ -341,7 +347,7 @@ class _BaselineAccuracyMixin:
         evidence: str,
     ) -> dict[str, Any]:
         """Mark ``result`` as an eval-rooted baseline failure for enablement."""
-        from .._accuracy_gate import (
+        from hyperloom.rounds.accuracy_gate import (
             BASELINE_EVAL_ACCURACY_FLOOR_KEY,
             BASELINE_EVAL_EVIDENCE_KEY,
             BASELINE_EVAL_FAILED_KEY,
@@ -366,7 +372,7 @@ class _BaselineAccuracyMixin:
 
     def _request_eval_rooted_baseline_stop(self, ctx: RunnerContext) -> None:
         """Halt the run for an eval-rooted baseline failure, fail-fast path."""
-        from .._accuracy_gate import request_baseline_accuracy_stop
+        from hyperloom.rounds.accuracy_gate import request_baseline_accuracy_stop
 
         framework = _requested_framework(ctx.task.params or {})
         extra = getattr(ctx, "extra", None) or {}
@@ -401,7 +407,7 @@ class _BaselineAccuracyMixin:
         eval_enablement = self._eval_enablement_active(ctx)
         from hyperloom.common.gain_math import DEFAULT_ENABLEMENT_ACCURACY_FLOOR, accuracy_meets_floor
 
-        from .._accuracy_gate import request_baseline_accuracy_stop
+        from hyperloom.rounds.accuracy_gate import request_baseline_accuracy_stop
 
         floor = DEFAULT_ENABLEMENT_ACCURACY_FLOOR
         # Floor 0.0 is the non-enablement "any positive accuracy is usable" rule; ``accuracy_meets_floor`` already
@@ -456,7 +462,7 @@ class _BaselineAccuracyMixin:
         floor: float,
     ) -> None:
         """Stamp an under-floor baseline accuracy as an eval failure for enablement to act on."""
-        from .._accuracy_gate import (
+        from hyperloom.rounds.accuracy_gate import (
             EVAL_KIND_GENERATION_PATHOLOGY,
             classify_accuracy_failure,
             eval_probe_summary,

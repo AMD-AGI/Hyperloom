@@ -15,12 +15,12 @@ import yaml
 
 from hyperloom_common.coerce import to_str_list
 from hyperloom.common.launch_log_evidence import settings_the_engine_rewrote
-from ..framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
-from ..framework_change._spec_decode_pin import simulates_acceptance, speculative_identity
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
+from hyperloom.rounds.spec_decode_pin import simulates_acceptance, speculative_identity
 from ..grid._explore_variants import variant_fingerprint
-from ..grid._grid_base import GridVariant
-from ..grid._grid_runner import GridRecipe, build_variant_yaml
-from ..serving._server_argv import ConfigUnreadable, config_server_argv
+from hyperloom.rounds.grid.grid_base import GridVariant
+from hyperloom.rounds.grid.grid_runner import GridRecipe, build_variant_yaml
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_server_argv
 from ..workload._launch_restatement import Launch, config_envs, launch_change, read_launch
 from ._remeasure import _is_config_replay_variant
 from .spec_decode_golden import GoldenLookup, synthetic_draft_refusal

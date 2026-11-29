@@ -139,7 +139,7 @@ def apply_launch_changes(
         refuse_harness_flag_change,
     )
 
-    from .framework_change._spec_decode_pin import refuse_unpinned_speculative_change
+    from hyperloom.rounds.spec_decode_pin import refuse_unpinned_speculative_change
 
     agentx = benchmark["agentx"]
     if not isinstance(agentx, dict):

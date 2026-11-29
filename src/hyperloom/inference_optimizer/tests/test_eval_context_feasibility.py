@@ -4,7 +4,7 @@
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
+from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.kernel import integrate_accuracy as integrate_accuracy
 from hyperloom.orchestrator.kernel import _integrate_outcomes as integrate_outcomes

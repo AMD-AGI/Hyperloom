@@ -259,7 +259,7 @@ def test_the_eval_reader_prefers_a_measured_rounds_file_over_a_warmups(tmp_path)
     _write_gsm8k_results(attempt / "warmup_round", 0.10)
     _write_gsm8k_results(attempt / "measure_round", 0.90)
 
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import parse_eval_results
+    from hyperloom.rounds.accuracy_gate import parse_eval_results
 
     parsed = parse_eval_results(attempt, framework="vllm")
     assert parsed["accuracy"] == pytest.approx(0.90)
@@ -267,7 +267,7 @@ def test_the_eval_reader_prefers_a_measured_rounds_file_over_a_warmups(tmp_path)
 
 # --- eval-origin enablement routing (flag on) ------------------------------
 from hyperloom.common.gain_math import DEFAULT_ENABLEMENT_ACCURACY_FLOOR
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     BASELINE_EVAL_ACCURACY_FLOOR_KEY,
     BASELINE_EVAL_EVIDENCE_KEY,
     BASELINE_EVAL_FAILED_KEY,
@@ -380,7 +380,7 @@ def test_eval_enablement_quality_ref_exempt_not_routed():
 def test_scriptable_baseline_without_a_quality_gate_stops_instead_of_enablement(tmp_path, caplog):
     """An operator script that writes no ``quality_gate`` is no capability gap a specialist can fix: stop at once."""
     from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import parse_eval_results
+    from hyperloom.rounds.accuracy_gate import parse_eval_results
     from inference_suite.contracts import RunLayout
     from hyperloom.orchestrator.actions.executors.benchmark_run.records import record_eval_score
 
@@ -390,7 +390,7 @@ def test_scriptable_baseline_without_a_quality_gate_stops_instead_of_enablement(
     record_eval_score(result, parse_eval_results(attempt, framework="custom"))
 
     rec = SharedState(enablement_mode="all")
-    with caplog.at_level(logging.WARNING, logger="hyperloom.orchestrator.actions.executors._accuracy_gate"):
+    with caplog.at_level(logging.WARNING, logger="hyperloom.rounds.accuracy_gate"):
         BaselineExecutor()._maybe_stop_on_missing_baseline_accuracy(_stop_ctx("custom", rec), result)
 
     assert rec.stop_reason == "baseline_accuracy_failed"

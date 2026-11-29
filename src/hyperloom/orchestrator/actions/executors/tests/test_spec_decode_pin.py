@@ -23,7 +23,7 @@ from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     materialize_benchmark_config,
 )
 from hyperloom.common.failure_signature import SERVE_FLAG
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_pin import (
+from hyperloom.rounds.spec_decode_pin import (
     SpeculativeDecodingPinnedError,
     refuse_unpinned_speculative_change,
     speculative_pin_reason,

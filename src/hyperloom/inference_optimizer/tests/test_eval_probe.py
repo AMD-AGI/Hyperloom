@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     EVAL_KIND_GENERATION_PATHOLOGY,
     EVAL_PROBE_FILENAME,
     eval_probe_summary,

@@ -48,7 +48,7 @@ from hyperloom.measure.runner.tests.test_run_jit_tables import (  # noqa: F401 -
 )
 from hyperloom.measure.runner.tests.test_run_jit_variables import ARCH_FLAG, FLAG, GFX, VARIABLE
 from hyperloom.measure.socket import TestCall
-from hyperloom.orchestrator.actions.executors._aiter_serving_once import ServingPreflight
+from hyperloom.rounds.aiter_serving_once import ServingPreflight
 
 BUILT = b"\x7fELF built by the test"
 PREWARMED = b"\x7fELF built once by the launch preflight"

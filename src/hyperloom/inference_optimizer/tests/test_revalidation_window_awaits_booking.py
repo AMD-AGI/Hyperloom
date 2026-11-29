@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors._accuracy_gate import ENABLEMENT_REVALIDATION_REASON
+from hyperloom.rounds.accuracy_gate import ENABLEMENT_REVALIDATION_REASON
 from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentResult
 from hyperloom.orchestrator.state.task_registry import TaskSpec
 

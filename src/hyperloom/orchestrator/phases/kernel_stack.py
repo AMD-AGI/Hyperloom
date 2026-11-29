@@ -620,7 +620,7 @@ class KernelStackPhase(CoordinatorCollaborator):
 
     def _accuracy_gate_withholds_keep(self, bench_result: dict[str, Any], workspace: Path, stack_id: str) -> bool:
         """Whether the accuracy gate refuses a stack the KEEP its throughput earned."""
-        from ..actions.executors._accuracy_gate import AccuracyReference
+        from hyperloom.rounds.accuracy_gate import AccuracyReference
         from ..kernel.integrate_accuracy import grade_integrate_accuracy
 
         accuracy_gate = grade_integrate_accuracy(
