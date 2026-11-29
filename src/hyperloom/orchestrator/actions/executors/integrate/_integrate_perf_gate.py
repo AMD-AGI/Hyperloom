@@ -247,7 +247,8 @@ class PerfGateMixin:
         try:
             from ....enablement.runtime.adapters import get_adapter
             from ....source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
-            from ..patching._patch_snapshot import _patch_touched_paths_split, harvest_realized_diff
+            from ....delivery.checkout import checkout_of, realized_diff
+            from ..patching._patch_snapshot import _patch_touched_paths_split
 
             base_sha = _git_head_sha(framework_root)
             evidence["base_sha"] = base_sha
@@ -298,9 +299,10 @@ class PerfGateMixin:
             # diff as this KEEP's realized change. Leaving it empty falls back to the
             # delivered patch (realized=False), which is the honest record.
             if committed:
-                evidence["source_realized_patch"] = harvest_realized_diff(
-                    framework_root, rel_paths, Path(snapshot_dir) / "realized.patch"
-                )
+                realized = Path(snapshot_dir) / "realized.patch"
+                checkout = checkout_of(framework_root)
+                if checkout is not None and realized_diff(checkout, checkout.head, realized):
+                    evidence["source_realized_patch"] = str(realized)
         except (OSError, RuntimeError, KeyError):
             log.exception("integrate_patch: source-layer snapshot failed")
         return evidence

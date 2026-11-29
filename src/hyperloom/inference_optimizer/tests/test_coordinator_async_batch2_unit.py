@@ -641,9 +641,7 @@ async def test_resume_halts_when_the_reinstalled_source_layer_cannot_be_committe
     coord: Coordinator, tmp_path: Path
 ) -> None:
     tree = _git_framework_tree(tmp_path)
-    hook = tree / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    hook.chmod(0o755)
+    (tree / ".git" / "index.lock").write_text("", encoding="utf-8")
     _resume_with_stack(coord, [_source_layer_entry(tmp_path, "kv_window", tree, {"envs.py": "patched envs\n"})])
 
     with pytest.raises(IntegrateRecoveryIncomplete, match="cannot be committed"):
@@ -662,7 +660,7 @@ async def test_resume_reinstalls_on_a_root_that_is_not_a_git_tree_and_commits_no
     tree.mkdir()
     (tree / "envs.py").write_text("stock envs\n", encoding="utf-8")
     monkeypatch.setattr(
-        resume_layers, "_git_commit_kept", lambda *args, **kwargs: pytest.fail("a non-git root has nothing to commit")
+        resume_layers, "commit_paths", lambda *args, **kwargs: pytest.fail("a plain root has nothing to commit")
     )
     _resume_with_stack(coord, [_source_layer_entry(tmp_path, "kv_window", tree, {"envs.py": "patched envs\n"})])
 

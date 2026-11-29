@@ -505,6 +505,18 @@ it.
   returns, and the attempt's `venv` and `src` are removed then;
   `provision.log` stays. A process killed during the install still leaves the
   directory. See [Upgrade](reference/upgrade.md).
+- **A KEEP commit holds exactly the kept files and runs no hook.** The commit
+  that records a KEEP in a framework checkout (an `integrate_patch` KEEP, a
+  promoted warm replay, a Controller rewrite, the source layers a resume
+  reinstalls) is built from `HEAD` plus the kept files instead of `git add`
+  and `git commit`: no hook, signing program or clean filter runs, content
+  staged for other paths stays out of it, and an unmerged index elsewhere does
+  not fail it. A kept file git ignores stays in the tree uncommitted and the
+  KEEP stands, where it ended `keep_commit_failed`. A tree inside a repository
+  that does not track it, a repository without a commit and a tree whose
+  `.git` file names a missing directory get no KEEP commit. `realized.patch`
+  no longer depends on the account's `diff.*` settings. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

@@ -21,10 +21,7 @@ from kernelforge.workflows.rewrite_controller import (
 )
 
 from hyperloom_common.io import JsonFormat, atomic_write_json
-from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import (
-    _git_commit_kept,
-    _patch_touched_paths,
-)
+from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import _patch_touched_paths
 from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_apply_reverse, _git_restore_to_head
 from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge import (
     LandingContext,
@@ -32,6 +29,7 @@ from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge impo
     apply_patch_resolving_conflicts,
 )
 from hyperloom.orchestrator.actions.stop_attribution import StoppedByTheRun
+from hyperloom.orchestrator.delivery.checkout import checkout_of, commit_paths
 from hyperloom.orchestrator.enablement.runtime.adapters import get_adapter
 from hyperloom.orchestrator.source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
 
@@ -142,14 +140,6 @@ def _head_against_base(repo: Path, base_commit: str) -> tuple[str, str]:
     if head != base_commit:
         return head, f"integration HEAD {head} does not match controller base {base_commit}"
     return head, ""
-
-
-def _head_commit(repo: Path) -> str:
-    """Return the repository's HEAD, or an empty string when it cannot be read."""
-    try:
-        return _git_output(repo, "rev-parse", "HEAD").lower()
-    except (OSError, subprocess.SubprocessError):  # an unreadable HEAD reads as "no commit landed"
-        return ""
 
 
 def _tracked_at_head(repo: Path, relative: str) -> bool:
@@ -436,18 +426,14 @@ class _ControllerIntegration:
                 **_measured(validation),
             )
 
-        committed, commit_note = _git_commit_kept(
-            repo, f"hyperloom: keep KernelForge rewrite {publication.operator_id}", touched
-        )
-        # A KEEP is only durable once HEAD carries it, so ask Git rather than the note.
-        keep_commit = _head_commit(repo)
-        if not committed or not keep_commit or keep_commit == head_before:
+        try:
+            keep_commit = _commit_kept_rewrite(publication, touched)
+        except OSError as error:
             # Pods, compiled artifacts and the JIT tree come back from the apply
             # manifest first; the local worktree is reversed after, because its
             # own backup holds the patched bytes.
             settled = _settle_apply_manifest(validation, kept=False) + _revert_note(repo, publication.patch_path)
-            reason = (commit_note or "git commit did not advance HEAD") + settled
-            return _refusal(publication, "reverted_commit_failed", reason, head_before)
+            return _refusal(publication, "reverted_commit_failed", str(error) + settled, head_before)
 
         record_reason = await self._persist_keep(publication, validation, keep_commit)
         self._landed.setdefault(repo, []).append((publication.operator_id, publication.patch_path))
@@ -460,6 +446,23 @@ class _ControllerIntegration:
             keep_commit=keep_commit,
             **_measured(validation),
         )
+
+
+def _commit_kept_rewrite(publication: ControllerPatchPublication, touched: list[str]) -> str:
+    """Commit a validated rewrite's files and return the commit.
+
+    Raises:
+        OSError: HEAD does not carry the KEEP; the message says why.
+    """
+    repo = publication.repo_root
+    checkout = checkout_of(repo)
+    if checkout is None:
+        raise OSError(f"{repo} is not a checkout with a commit")
+    message = f"hyperloom: keep KernelForge rewrite {publication.operator_id}"
+    kept = commit_paths(checkout, checkout.paths(touched), message)
+    if not kept.commit:
+        raise OSError("nothing to commit")
+    return kept.commit
 
 
 def _measured(validation: dict[str, Any]) -> dict[str, float]:

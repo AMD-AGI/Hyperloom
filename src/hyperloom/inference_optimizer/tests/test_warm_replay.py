@@ -17,6 +17,7 @@ from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.breakdown.recorder.phase_event import is_phase_transition_row
 from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import restore_warm_kernel_snapshots
+from hyperloom.orchestrator.delivery.checkout import commit_paths
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.phases import prelude_warm_settle as warm_settle_mod
 from hyperloom.orchestrator.phases import prelude_warm_kernel as prelude_warm_kernel_mod
@@ -3368,11 +3369,21 @@ def test_a_warm_replay_the_lift_refuses_leaves_the_tree_stock(tmp_path):
     assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
 
 
-def test_a_warm_replay_whose_overlays_cannot_be_committed_is_not_adopted(tmp_path):
+def _refuse_the_commit_on(monkeypatch, tree):
+    """Make the commit of the kept files fail on ``tree`` as git failing would, and run as it does elsewhere."""
+    from hyperloom.orchestrator.phases import warm_replay_stack
+
+    def _commit(checkout, files, message):
+        if checkout.top == tree:
+            raise OSError(f"git update-ref: cannot lock ref 'HEAD': {tree}")
+        return commit_paths(checkout, files, message)
+
+    monkeypatch.setattr(warm_replay_stack, "commit_paths", _commit)
+
+
+def test_a_warm_replay_whose_overlays_cannot_be_committed_is_not_adopted(tmp_path, monkeypatch):
     coord, tree, result, params = _replayed_on_a_git_tree(tmp_path)
-    hook = tree / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    hook.chmod(0o755)
+    _refuse_the_commit_on(monkeypatch, tree)
 
     verdict = coord.phase_prelude.promote_warm_replay(result, task=_StubTask(params=params))
 
@@ -3384,7 +3395,7 @@ def test_a_warm_replay_whose_overlays_cannot_be_committed_is_not_adopted(tmp_pat
     assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
 
 
-def test_a_commit_failing_on_one_tree_leaves_every_tree_stock(tmp_path):
+def test_a_commit_failing_on_one_tree_leaves_every_tree_stock(tmp_path, monkeypatch):
     from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
         _apply_warm_patches,
         _stamp_warm_patch_outcome,
@@ -3406,9 +3417,7 @@ def test_a_commit_failing_on_one_tree_leaves_every_tree_stock(tmp_path):
     workspace.mkdir(parents=True)
     result = {"status": "succeeded", "output_throughput": 612.0, "workspace": str(workspace)}
     _stamp_warm_patch_outcome(result, _apply_warm_patches(params, workspace), params)
-    hook = trees[1] / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    hook.chmod(0o755)
+    _refuse_the_commit_on(monkeypatch, trees[1])
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     coord.shared_state.baseline_tput = 600.0
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}

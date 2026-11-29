@@ -17,7 +17,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.assembler import event_par
 from hyperloom.inference_optimizer.breakdown.recorder.sections import STACK_EVENT_SECTIONS
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.session_binding import session_scope
-from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import _git_commit_kept
+from hyperloom.orchestrator.delivery.checkout import KeptCommit, commit_paths
 from hyperloom.orchestrator.kernel import controller_patch_integration as integration
 from hyperloom.orchestrator.kernel.campaign_baseline import RepoBaseline
 from hyperloom.orchestrator.kernel.controller_patch_integration import (
@@ -552,8 +552,8 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
         patch=_patch(repo, "second.py", "VALUE = 3\n"),
     )
 
-    def _commit_nothing(_repo: Path, _message: str, _paths: list[str]) -> tuple[bool, str]:
-        return True, "nothing to commit"
+    def _commit_nothing(_checkout, _files, _message) -> KeptCommit:
+        return KeptCommit("")
 
     calls: list[str] = []
 
@@ -563,8 +563,8 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
 
     session_dir = tmp_path / "session"
     session_dir.mkdir()
-    original = integration._git_commit_kept
-    integration._git_commit_kept = _commit_nothing  # type: ignore[assignment]
+    original = integration.commit_paths
+    integration.commit_paths = _commit_nothing  # type: ignore[assignment]
     try:
         summary = await _integrate(
             patches_root=patches,
@@ -573,7 +573,7 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
             validator=_validate,
         )
     finally:
-        integration._git_commit_kept = original  # type: ignore[assignment]
+        integration.commit_paths = original  # type: ignore[assignment]
 
     assert [result.status for result in summary.results] == [
         "reverted_commit_failed",
@@ -648,12 +648,12 @@ async def test_a_dirty_patch_path_is_skipped_without_cleaning_the_repository(tmp
 
 
 @pytest.mark.asyncio
-async def test_a_note_alongside_a_real_commit_does_not_revert_the_keep(
+async def test_a_file_left_out_of_a_real_commit_does_not_revert_the_keep(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    # _git_commit_kept documents its note as carrying "any detail", so a caller that reads any note as failure would
-    # revert a KEEP that did commit and had already passed the serving gate.
+    # A file git would not take stays in the tree uncommitted; the commit landed, and the KEEP had already passed the
+    # serving gate.
     repo, base = _repo(tmp_path)
     patches = tmp_path / "cycle" / "result" / "patches"
     _publish(
@@ -665,11 +665,10 @@ async def test_a_note_alongside_a_real_commit_does_not_revert_the_keep(
         patch=_patch(repo, "first.py", "VALUE = 2\n"),
     )
 
-    def _commit_with_advisory_note(repo_root, message, paths):
-        committed, _note = _git_commit_kept(repo_root, message, paths)
-        return committed, "staged 1 path"
+    def _commit_leaving_a_file_out(checkout, files, message):
+        return KeptCommit(commit_paths(checkout, files, message).commit, ("first.so",))
 
-    monkeypatch.setattr(integration, "_git_commit_kept", _commit_with_advisory_note)
+    monkeypatch.setattr(integration, "commit_paths", _commit_leaving_a_file_out)
 
     async def _keep(_publication):
         return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
@@ -686,6 +685,42 @@ async def test_a_note_alongside_a_real_commit_does_not_revert_the_keep(
     assert [result.status for result in summary.results] == ["kept"]
     assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
     assert int(_git(repo, "rev-list", "--count", "HEAD")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_commit_git_refuses_reverts_the_patch_and_says_why(tmp_path: Path, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="first",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n"),
+    )
+
+    def _refused(_checkout, _files, _message):
+        raise OSError("git update-ref: cannot lock ref 'HEAD'")
+
+    monkeypatch.setattr(integration, "commit_paths", _refused)
+
+    async def _keep(_publication):
+        return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
+
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches,
+        session_dir=session_dir,
+        shared_state=_state(session_dir, repo),
+        validator=_keep,
+    )
+
+    assert [result.status for result in summary.results] == ["reverted_commit_failed"]
+    assert "cannot lock ref" in summary.results[0].reason
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "rev-parse", "HEAD") == base
 
 
 @pytest.mark.asyncio
@@ -713,12 +748,12 @@ async def test_a_commit_that_never_lands_reverts_without_poisoning_the_next_patc
         patch=_patch(repo, "second.py", "VALUE = 3\n"),
     )
 
-    def _no_op_for_first(repo_root, message, paths):
+    def _no_op_for_first(checkout, files, message):
         if "first" in message:
-            return True, "nothing to commit"
-        return _git_commit_kept(repo_root, message, paths)
+            return KeptCommit("")
+        return commit_paths(checkout, files, message)
 
-    monkeypatch.setattr(integration, "_git_commit_kept", _no_op_for_first)
+    monkeypatch.setattr(integration, "commit_paths", _no_op_for_first)
 
     async def _keep(_publication):
         return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
@@ -1773,7 +1808,6 @@ def _git_failing_with(exc: BaseException):
 
 # probe -> result when git cannot answer
 _GIT_PROBES = {
-    "head_commit": (lambda: integration._head_commit(Path("repo")), ""),
     "tracked_at_head": (lambda: integration._tracked_at_head(Path("repo"), "first.py"), False),
 }
 

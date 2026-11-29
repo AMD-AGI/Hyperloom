@@ -22,15 +22,15 @@ from ....bringup import (
     verdict_of,
 )
 from ....bringup.persist import LoadedObservation
+from ....delivery.checkout import checkout_of, commit_paths
 from ....enablement.recipe import keep_probe, keep_records
 from ....enablement.recipe.projections import project_launch_evidence
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from .._accuracy_gate import enablement_correctness
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_results import _PatchBench
-from ..patching._nogit_patch import _is_git_tree
 from ..patching._patch_git import _uncommitted_revert
-from ..patching._patch_snapshot import _git_commit_kept, _patch_touched_paths
+from ..patching._patch_snapshot import _patch_touched_paths
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS, RESULT_BENCHED
 from ..patching._patch_sources import _declared_stack_ops, _patch_stack_by_root, _read_patch_texts
 from ..serving._server_argv import ConfigUnreadable
@@ -499,7 +499,7 @@ class EnablementGateMixin:
             patch_roots=patch_roots,
             artifacts=stack_artifacts,
         )
-        git_roots = [tree for tree in contributions if tree and _is_git_tree(Path(tree))]
+        git_roots = [tree for tree in contributions if tree and checkout_of(tree) is not None]
         # Only what was captured before this round touched each tree, and only
         # where no earlier round already named the tree the stack applies to. A
         # root left with no sha either way keeps none, which the decision refuses
@@ -547,8 +547,8 @@ class EnablementGateMixin:
     def _commit_accepted_work(attempt: IntegrateAttempt, message: str) -> tuple[str, bool]:
         """Commit this round's patch and artifact writes so they survive a later revert.
 
-        A non-git root needs no commit: nothing there resets the tree between
-        rounds, so the writes are already durable.
+        A root no checkout tracks needs no commit: nothing there resets the tree
+        between rounds, so the writes are already durable.
 
         Returns:
             ``(failure_note, head_advanced)``. ``failure_note`` is empty on
@@ -556,10 +556,13 @@ class EnablementGateMixin:
             landed, which is what makes ``HEAD^..HEAD`` this round's diff.
         """
         framework_root = attempt.framework_root
-        if framework_root is None or not _is_git_tree(framework_root):
+        if framework_root is None:
             return "", False
         root_resolved = framework_root.resolve()
         try:
+            checkout = checkout_of(framework_root)
+            if checkout is None:
+                return "", False
             touched = _patch_touched_paths(framework_root, attempt.applied)
             # An artifact installed into a sibling root is not addressable by a
             # rel path under this one, so it belongs to no commit here.
@@ -568,9 +571,7 @@ class EnablementGateMixin:
                 for a in attempt.applied_artifacts
                 if a.get("rel_target") and Path(str(a["root"])).resolve() == root_resolved
             ]
-            ok, note = _git_commit_kept(framework_root, message, list(dict.fromkeys(touched + artifact_rels)))
+            kept = commit_paths(checkout, checkout.paths(touched + artifact_rels), message)
         except (OSError, RuntimeError) as exc:
-            return f"commit raised: {exc!r}", False
-        if not ok:
-            return note or "git commit failed", False
-        return "", note == ""
+            return f"git commit failed: {exc}", False
+        return "", bool(kept.commit)

@@ -30,7 +30,7 @@ from hyperloom.orchestrator.actions.executors.patching._patch_sources import (
     _resolve_framework_root,
     _resolve_patch_paths,
 )
-from hyperloom.orchestrator.actions.executors.integrate._integrate_enablement_gate import _is_git_tree
+from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _is_git_tree
 from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _apply_patch_no_git
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor

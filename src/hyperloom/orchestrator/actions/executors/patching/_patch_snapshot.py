@@ -19,7 +19,6 @@ from hyperloom_common.git_safety import repo_root, safe_directory_args
 from hyperloom_common.unified_diff import strip_path_components
 
 from ....specialists.patch_safety import patch_file_targets
-from .._git import _run_git_cp
 from ._nogit_patch import _P_LEVELS, _PATCH_DEV_NULL
 
 
@@ -845,78 +844,13 @@ def _restore_patch_snapshot(manifest: dict[str, Any]) -> dict[str, Any]:
     return {"ok": not errors, "errors": errors}
 
 
-def _git_commit_kept(
-    framework_root: Path,
-    message: str,
-    paths: list[str],
-) -> tuple[bool, str]:
-    """Commit only the patch-touched ``paths`` to git for cross-cycle durability."""
-    if not paths:
-        return True, "no patch-touched paths to commit"
-    cp_add = _run_git_cp(["-C", str(framework_root), "add", "-A", "--", *paths], timeout=60.0)
-    if cp_add is None:
-        return False, "git add spawn failed"
-    if cp_add.returncode != 0:
-        return False, f"git add failed: {cp_add.stderr.strip()}"
-    cp = _run_git_cp(
-        [
-            "-C",
-            str(framework_root),
-            "-c",
-            "user.email=hyperloom@local",
-            "-c",
-            "user.name=Hyperloom",
-            "commit",
-            "-q",
-            "-m",
-            message,
-        ],
-        timeout=60.0,
-    )
-    if cp is None:
-        return False, "git commit spawn failed"
-    if cp.returncode == 0:
-        return True, ""
-    if "nothing to commit" in (cp.stdout + cp.stderr).lower():
-        return True, "nothing to commit"
-    return False, cp.stderr.strip()
-
-
-def harvest_realized_diff(
-    framework_root: Path,
-    rel_paths: list[str],
-    dest_path: Path,
-) -> str:
-    """Render what a KEEP actually landed as one canonical ``-p1`` diff."""
-    paths = [path for path in (str(raw or "").strip() for raw in rel_paths) if path]
-    if not paths:
-        return ""
-    cp = _run_git_cp(
-        ["-C", str(framework_root), "diff", "HEAD^", "HEAD", "--", *paths],
-        timeout=120.0,
-    )
-    if cp is None or cp.returncode != 0:
-        return ""
-    text = cp.stdout or ""
-    if not text.strip():
-        return ""
-    try:
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_text(text, encoding="utf-8")
-    except OSError:
-        return ""
-    return str(dest_path)
-
-
 __all__ = [
     "_commit_strip_level",
     "_create_patch_snapshot",
-    "_git_commit_kept",
     "_patch_touched_paths",
     "_patch_touched_paths_from_text",
     "_patch_touched_paths_split",
     "_restore_patch_snapshot",
     "overlay_inventory_without_base",
     "replayed_stack_ops",
-    "harvest_realized_diff",
 ]

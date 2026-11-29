@@ -19,10 +19,8 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
-from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import (
-    _git_commit_kept,
-    replayed_stack_ops,
-)
+from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import replayed_stack_ops
+from hyperloom.orchestrator.delivery.checkout import checkout_of, commit_paths
 from hyperloom.orchestrator.actions.executors._git import _git_head_sha
 from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
@@ -85,8 +83,7 @@ def test_base_sha_is_the_tree_the_patches_apply_to(repo: Path):
     recorded = _git_head_sha(repo)
 
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
-    ok, _note = _git_commit_kept(repo, "hyperloom KEEP", [TARGET])
-    assert ok
+    assert commit_paths(checkout_of(repo), [TARGET], "hyperloom KEEP").commit
 
     post_keep = _git_head_sha(repo)
     assert recorded != post_keep
@@ -111,8 +108,7 @@ def test_a_kept_patch_applies_exactly_once_to_the_recorded_base(repo: Path, tmp_
     recorded = _git_head_sha(repo)
 
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
-    ok, _note = _git_commit_kept(repo, "hyperloom KEEP", [TARGET])
-    assert ok
+    assert commit_paths(checkout_of(repo), [TARGET], "hyperloom KEEP").commit
 
     records = build_root_records(
         contributions={str(repo): {"patch_apply"}},
@@ -141,7 +137,7 @@ def test_a_kept_patch_applies_exactly_once_to_the_recorded_base(repo: Path, tmp_
 def test_root_record_carries_the_pre_keep_base_sha(repo: Path):
     recorded = _git_head_sha(repo)
     (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
-    _git_commit_kept(repo, "hyperloom KEEP", [TARGET])
+    commit_paths(checkout_of(repo), [TARGET], "hyperloom KEEP")
 
     records = build_root_records(
         contributions={str(repo): {"patch_apply"}},
