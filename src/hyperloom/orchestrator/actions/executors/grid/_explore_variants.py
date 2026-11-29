@@ -10,7 +10,7 @@ from typing import Any
 from hyperloom_common.coerce import to_str_list
 
 from ....state.explore_ledger import variant_knobs
-from ....state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     UNMEASURED_OUTCOMES,
     FAILURE_STAGE_DECISION,
     classify_failure_attribution,

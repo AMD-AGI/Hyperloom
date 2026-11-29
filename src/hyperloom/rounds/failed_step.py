@@ -9,7 +9,7 @@ from inference_suite.contracts import FailedStep
 
 from hyperloom.common.failure_signature import is_engine_capacity_error
 
-from hyperloom.orchestrator.state.failure_evidence import ENGINE_CAPACITY, FAILED_STEP_ERROR_CLASSES, server_death_class
+from hyperloom.rounds.failure_evidence import ENGINE_CAPACITY, FAILED_STEP_ERROR_CLASSES, server_death_class
 from .stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
 
 # The failed steps whose class an action module owns; every other step is mapped in ``failure_evidence``. A round
