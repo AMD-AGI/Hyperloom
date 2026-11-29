@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,15 +19,18 @@ from hyperloom.orchestrator.roles.base import BackendError, LLMCallFailed, Retry
 from hyperloom.orchestrator.roles.mcp_emit_intent import (
     EMIT_INTENT_TOOL_NAME,
     EMIT_INTENT_TOOL_QUALIFIED,
+    MCP_SERVER_NAME,
     build_emit_intent_server,
     build_emit_intent_tool_input_schema,
     validate_emit_intent_input,
 )
-from hyperloom.orchestrator.roles import claude as claude_module
 from hyperloom.inference_optimizer.protocol.intent import (
+    Intent,
     IntentType,
     IntentValidationError,
 )
+
+from .conftest import call_emit_intent, sdk_messages
 
 
 @dataclass
@@ -72,12 +74,32 @@ class FakeSystemMessage:
     data: dict[str, Any] = field(default_factory=dict)
 
 
-def _make_query_factory(messages: list[Any]):
-    async def _q(*, prompt, options):
-        for m in messages:
-            yield m
+def _emit_calls(tool_inputs: list[Any], answers: list[dict[str, Any]], *, schema_checked: bool = True):
+    """A ``query`` whose turn makes one ``emit_intent`` call per input and records what each was answered.
 
-    return _q
+    The tool-use blocks are streamed as well, as Claude Code streams them whatever the tool answered. With
+    ``schema_checked`` off the input reaches the handler without the MCP layer's schema check.
+    """
+
+    async def _query(*, prompt: Any, options: Any):
+        for tool_input in tool_inputs:
+            if schema_checked:
+                answers.append(await call_emit_intent(options, tool_input))
+            else:
+                handler = options.kwargs["mcp_servers"][MCP_SERVER_NAME]["tools"][0].handler
+                answers.append(await handler(tool_input))
+        yield FakeAssistantMessage(
+            content=[ToolUseBlock(name=EMIT_INTENT_TOOL_QUALIFIED, input=tool_input) for tool_input in tool_inputs]
+        )
+
+    return _query
+
+
+def _answer_text(answer: dict[str, Any]) -> str:
+    return answer["content"][0]["text"]
+
+
+_HEARTBEAT = {"intent_type": "send_message", "payload": {"topic": "heartbeat"}}
 
 
 def _make_raising_query_factory(exc: BaseException):
@@ -204,13 +226,14 @@ def _capturing_tool_factory(captured: dict[str, Any]):
 
 
 def _registered_emit_intent() -> dict[str, Any]:
-    """The schema and handler ``build_emit_intent_server`` registers."""
-    captured: dict[str, Any] = {}
+    """The schema and handler ``build_emit_intent_server`` registers, and the list the handler fills."""
+    captured: dict[str, Any] = {"accepted": []}
     build_emit_intent_server(
         SimpleNamespace(
             tool=_capturing_tool_factory(captured),
             create_sdk_mcp_server=lambda name, version, tools: {"server": name},
-        )
+        ),
+        captured["accepted"],
     )
     return captured
 
@@ -236,38 +259,43 @@ async def test_the_emit_intent_handler_refuses_an_intent_type_outside_the_enum(w
     Under the real SDK only the wrapped form reaches the handler: the schema's enum refuses a native call first
     (pinned in test_claude_unparsed_tool_input_unit). The native case pins the handler's own check.
     """
-    handler = _registered_emit_intent()["handler"]
+    registered = _registered_emit_intent()
     emitted = {"intent_type": "review_verdict", "payload": {"verdict": "approve"}}
     arguments: dict[str, Any] = emitted
     if wrapped:
         raw = json.dumps(emitted)
         arguments = {"__unparsedToolInput": {"raw": raw, "len": len(raw)}}
 
-    result = await handler(arguments)
+    result = await registered["handler"](arguments)
 
     assert result["is_error"] is True
     assert "unknown intent_type 'review_verdict'" in result["content"][0]["text"]
+    assert registered["accepted"] == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wrapped", [False, True], ids=["native", "unparsed-wrapper"])
-async def test_the_emit_intent_tool_acks_a_valid_intent(wrapped):
-    handler = _registered_emit_intent()["handler"]
+async def test_the_emit_intent_tool_acks_a_valid_intent_and_keeps_it(wrapped):
+    """The ``ok`` and the kept intent are one decision: the call that is acknowledged is the one that is routed."""
+    registered = _registered_emit_intent()
     arguments: dict[str, Any] = _DELEGATE_EMIT
     if wrapped:
         raw = json.dumps(_DELEGATE_EMIT)
         arguments = {"__unparsedToolInput": {"raw": raw, "len": len(raw)}}
 
-    result = await handler(arguments)
+    result = await registered["handler"](arguments)
 
     assert "is_error" not in result
     assert result["content"][0]["text"] == "ok"
+    assert registered["accepted"] == [Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})]
 
 
-def test_claude_backend_registers_emit_intent_with_every_intent_type(claude_sdk):
+@pytest.mark.asyncio
+async def test_claude_backend_registers_emit_intent_with_every_intent_type(claude_sdk):
     captured: dict[str, Any] = {}
     claude_sdk.tool = _capturing_tool_factory(captured)
-    ClaudeBackend()
+
+    await ClaudeBackend().run("p")
 
     assert _offered_intent_types(captured["schema"]) == {t.value for t in IntentType}
 
@@ -300,7 +328,7 @@ def _clear_effort_env(monkeypatch):
 def test_build_options_effort_defaults_to_medium(claude_sdk, monkeypatch):
     _clear_effort_env(monkeypatch)
     backend = ClaudeBackend(model="m")
-    o = backend._build_options(tools=[], system_prompt="sp")
+    o = backend._build_options(backend._option_kwargs(tools=[], system_prompt="sp"), [])
     assert o.kwargs["effort"] == "medium"
     assert o.kwargs["thinking"] == {"type": "adaptive"}
 
@@ -313,7 +341,9 @@ def test_build_options_runs_the_cli_the_subprocess_specialists_spawn(claude_sdk,
     monkeypatch.delenv("HYPERLOOM_CLAUDE_CLI_PATH", raising=False)
     monkeypatch.setenv("GEAK_CLAUDE_BIN", str(recorded))
     backend = ClaudeBackend(model="m")
-    assert backend._build_options(tools=[], system_prompt=None).kwargs["cli_path"] == str(recorded)
+    assert backend._build_options(backend._option_kwargs(tools=[], system_prompt=None), []).kwargs["cli_path"] == str(
+        recorded
+    )
 
 
 def test_build_options_effort_env_override_and_thinking_off(claude_sdk, monkeypatch):
@@ -321,7 +351,7 @@ def test_build_options_effort_env_override_and_thinking_off(claude_sdk, monkeypa
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CLAUDE_ORCHESTRATION_EFFORT", "high")
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CLAUDE_THINKING", "off")
     b = ClaudeBackend(model="m")
-    o = b._build_options(tools=[], system_prompt="sp")
+    o = b._build_options(b._option_kwargs(tools=[], system_prompt="sp"), [])
     assert o.kwargs["effort"] == "high"
     assert "thinking" not in o.kwargs
 
@@ -332,7 +362,7 @@ def test_real_sdk_options_accept_hyperloom_kwargs(monkeypatch):
     pytest.importorskip("claude_agent_sdk")
     b = ClaudeBackend(model="m")
     # Must not raise: effort, thinking and the emit_intent server are all accepted by ClaudeAgentOptions.
-    b._build_options(tools=[], system_prompt="sp")
+    b._build_options(b._option_kwargs(tools=[], system_prompt="sp"), [])
 
 
 @pytest.mark.asyncio
@@ -348,7 +378,7 @@ async def test_run_extracts_single_emit_intent_tool_use(claude_sdk):
             ),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("hello", system_prompt="sys", tools=["Read"])
     assert len(res.intents) == 1
@@ -376,32 +406,12 @@ async def test_run_extracts_multiple_emit_intent_tool_uses(claude_sdk):
             ),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert len(res.intents) == 2
     assert res.intents[0].type == IntentType.DELEGATE
     assert res.intents[1].type == IntentType.REQUEST
-
-
-@pytest.mark.asyncio
-async def test_run_accepts_short_tool_name_too(claude_sdk):
-    """SDK in-process tools sometimes show as plain `emit_intent` (no mcp__ prefix)."""
-    msg = FakeAssistantMessage(
-        content=[
-            ToolUseBlock(
-                name=EMIT_INTENT_TOOL_NAME,
-                input={
-                    "intent_type": "alert",
-                    "payload": {"severity": "low", "summary": "x"},
-                },
-            ),
-        ]
-    )
-    claude_sdk.query = _make_query_factory([msg])
-    backend = ClaudeBackend()
-    res = await backend.run("p")
-    assert res.intents and res.intents[0].type == IntentType.ALERT
 
 
 @pytest.mark.asyncio
@@ -418,7 +428,7 @@ async def test_run_ignores_other_tool_uses(claude_sdk):
             ),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert len(res.intents) == 1
@@ -439,7 +449,7 @@ async def test_run_text_blocks_collected_into_raw_text(claude_sdk):
             TextBlock(text=" done."),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert "thinking..." in res.raw_text
@@ -454,7 +464,7 @@ async def test_run_without_an_emit_intent_call_returns_no_intents(claude_sdk):
             ToolUseBlock(name="Read", input={"path": "/tmp/x"}),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     result = await backend.run("p")
     assert result.intents == []
@@ -479,7 +489,7 @@ async def test_mcp_setup_diagnostic_reports_what_the_cli_offered(claude_sdk, off
             "mcp_servers": [{"name": "inference_optimizer", "status": "connected"}],
         },
     )
-    claude_sdk.query = _make_query_factory([init, FakeAssistantMessage(content=[TextBlock(text="hi")])])
+    claude_sdk.query = sdk_messages([init, FakeAssistantMessage(content=[TextBlock(text="hi")])])
     backend = ClaudeBackend()
     assert backend.get_mcp_setup_diagnostic()["emit_intent"]["offered"] is None
     await backend.run("p")
@@ -503,119 +513,197 @@ def test_mcp_setup_diagnostic_hashes_the_registered_schema(claude_sdk):
 
 
 @pytest.mark.asyncio
-async def test_run_invalid_tool_use_input_drops_block_silently(claude_sdk):
-    """Bad tool_use input shouldn't crash the run — just drop the bad block."""
-    msg = FakeAssistantMessage(
-        content=[
-            ToolUseBlock(
-                name=EMIT_INTENT_TOOL_QUALIFIED,
-                input={
-                    "intent_type": "send_message",
-                    "payload": {},  # missing required `topic`
-                },
-            ),
-            ToolUseBlock(
-                name=EMIT_INTENT_TOOL_QUALIFIED,
-                input={"intent_type": "send_message"},  # no `payload` key at all
-            ),
-            ToolUseBlock(
-                name=EMIT_INTENT_TOOL_QUALIFIED,
-                input={
-                    "intent_type": "send_message",
-                    "payload": {"topic": "heartbeat"},
-                },
-            ),
-        ]
-    )
-    claude_sdk.query = _make_query_factory([msg])
-    backend = ClaudeBackend()
-    res = await backend.run("p")
-    assert len(res.intents) == 1
+async def test_a_native_object_input_is_acknowledged_and_routed_once(claude_sdk):
+    """One call, one decision: the input the tool answered ``ok`` is the one intent of the turn."""
+    answers: list[dict[str, Any]] = []
+    claude_sdk.query = _emit_calls([{"intent_type": "delegate", "payload": {"action_name": "baseline"}}], answers)
+
+    res = await ClaudeBackend().run("p")
+
+    assert [_answer_text(answer) for answer in answers] == ["ok"]
+    assert "is_error" not in answers[0]
+    assert res.intents == [Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})]
 
 
-@pytest.mark.parametrize("as_tool_input", [dict, json.dumps], ids=["object", "json-string"])
-@pytest.mark.parametrize("tool_name", [EMIT_INTENT_TOOL_QUALIFIED, EMIT_INTENT_TOOL_NAME])
+@pytest.mark.parametrize(
+    "rejected, error",
+    [
+        pytest.param(
+            {"intent_type": "send_message", "payload": ["heartbeat"]}, "'payload' must be an object", id="bad-type"
+        ),
+        pytest.param(
+            {"intent_type": "send_message", "payload": {}},
+            "missing required payload field: 'topic'",
+            id="missing-field",
+        ),
+        pytest.param(
+            {"intent_type": "send_message"}, "requires both 'intent_type' and 'payload'", id="missing-payload"
+        ),
+        pytest.param(
+            {"intent_type": "review_verdict", "payload": {"verdict": "approve"}},
+            "unknown intent_type 'review_verdict'",
+            id="unknown-intent-type",
+        ),
+        pytest.param(
+            {"intent_type": "send_message", "payload": {"topic": "status"}, "body_md": "x"},
+            "unexpected keys: ['body_md']",
+            id="extra-top-level-key",
+        ),
+    ],
+)
 @pytest.mark.asyncio
-async def test_every_unparsed_tool_wrapper_becomes_an_intent(claude_sdk, tool_name, as_tool_input):
-    """Claude Code's wrapped JSON decodes to its intent, also inside the JSON string an OpenAI-compatible proxy
-    sends, and every call is kept: a repeated one is the model's call to make, as it is for a native input."""
+async def test_a_call_the_handler_rejects_is_answered_with_the_error_and_not_routed(claude_sdk, rejected, error):
+    """The model is told the call failed and sends the intent again: a routed refused copy would run beside it."""
+    answers: list[dict[str, Any]] = []
+    claude_sdk.query = _emit_calls([rejected, dict(_HEARTBEAT)], answers, schema_checked=False)
+
+    res = await ClaudeBackend().run("p")
+
+    assert answers[0]["is_error"] is True
+    assert _answer_text(answers[0]).startswith("validation_error: ")
+    assert error in _answer_text(answers[0])
+    assert _answer_text(answers[1]) == "ok"
+    assert res.intents == [Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat"})]
+
+
+_STATUS = {"intent_type": "send_message", "payload": {"topic": "status"}}
+
+
+@pytest.mark.parametrize(
+    "delivered, handler_error",
+    [
+        pytest.param(json.dumps(_STATUS), "emit_intent input must be an object, got str", id="whole-input-string"),
+        pytest.param("", "emit_intent input must be an object, got str", id="empty-string"),
+        pytest.param(
+            {"intent_type": "send_message", "payload": json.dumps(_STATUS["payload"])},
+            "'payload' must be an object, got str",
+            id="payload-string",
+        ),
+    ],
+)
+@pytest.mark.parametrize("schema_checked", [True, False], ids=["schema-answers", "handler-answers"])
+@pytest.mark.asyncio
+async def test_an_input_delivered_as_a_json_string_is_answered_with_its_shape_and_not_routed(
+    claude_sdk, delivered, handler_error, schema_checked
+):
+    """A tool input, or its payload, that a gateway serialised to a string is refused, never decoded.
+
+    The MCP layer's schema check answers first; the handler gives the same refusal to an input that reaches it.
+    """
+    answers: list[dict[str, Any]] = []
+    claude_sdk.query = _emit_calls([delivered], answers, schema_checked=schema_checked)
+
+    res = await ClaudeBackend().run("p")
+
+    assert answers[0]["is_error"] is True
+    assert (handler_error if not schema_checked else "is not of type 'object'") in _answer_text(answers[0])
+    assert res.intents == []
+
+
+@pytest.mark.asyncio
+async def test_every_unparsed_tool_wrapper_becomes_an_intent(claude_sdk):
+    """Claude Code's wrapped JSON decodes to its intent, and every call is kept: a repeated one is the model's call
+    to make, as it is for a native input."""
     raw = '{"intent_type": "send_message", "payload": {"topic": "heartbeat", "body_md": "ok"}}'
     other = '{"intent_type": "send_message", "payload": {"topic": "status", "body_md": "next"}}'
     msg = FakeAssistantMessage(
         content=[
             ToolUseBlock(
-                name=tool_name, input=as_tool_input({"__unparsedToolInput": {"raw": wrapped, "len": len(wrapped)}})
+                name=EMIT_INTENT_TOOL_QUALIFIED, input={"__unparsedToolInput": {"raw": wrapped, "len": len(wrapped)}}
             )
             for wrapped in (raw, raw, other)
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert [intent.payload["topic"] for intent in res.intents] == ["heartbeat", "heartbeat", "status"]
 
 
-@pytest.mark.parametrize("tool_name", [EMIT_INTENT_TOOL_QUALIFIED, EMIT_INTENT_TOOL_NAME])
 @pytest.mark.asyncio
-async def test_empty_string_tool_input_reports_decode_error(claude_sdk, tool_name, caplog):
-    """An empty-string input reports a decode error, not a missing intent_type.
+async def test_a_tool_use_block_the_cli_never_ran_is_not_an_intent(claude_sdk):
+    """Only a call the ``emit_intent`` server answered is an intent; a tool-use block in the stream is not one."""
 
-    ``input or {}`` used to swallow ``""`` into ``{}``, which decoded cleanly
-    and surfaced later as ``intent_type None not in allowed set`` — pointing a
-    reader at the model rather than at the undecodable envelope.
-    """
-    msg = FakeAssistantMessage(
-        content=[
-            ToolUseBlock(name=tool_name, input=""),
-            ToolUseBlock(
-                name=tool_name,
-                input={"intent_type": "send_message", "payload": {"topic": "heartbeat"}},
-            ),
-        ]
-    )
-    claude_sdk.query = _make_query_factory([msg])
-    backend = ClaudeBackend()
-    with caplog.at_level(logging.INFO, logger=claude_module.log.name):
-        res = await backend.run("p")
-    # The empty-string block is dropped; the rest of the turn is unaffected.
-    assert len(res.intents) == 1
-    assert "claude tool_use decode failed: emit_intent tool input string is not valid JSON" in caplog.messages
+    async def stream_without_tool_calls(*, prompt, options):
+        yield FakeAssistantMessage(content=[ToolUseBlock(name=EMIT_INTENT_TOOL_NAME, input=dict(_HEARTBEAT))])
+        yield FakeAssistantMessage(content=[ToolUseBlock(name=EMIT_INTENT_TOOL_QUALIFIED, input=dict(_HEARTBEAT))])
+
+    claude_sdk.query = stream_without_tool_calls
+
+    assert (await ClaudeBackend().run("p")).intents == []
 
 
-@pytest.mark.parametrize("tool_name", [EMIT_INTENT_TOOL_QUALIFIED, EMIT_INTENT_TOOL_NAME])
 @pytest.mark.asyncio
-async def test_identical_native_tool_inputs_are_not_deduped(claude_sdk, tool_name):
+async def test_identical_native_tool_inputs_are_not_deduped(claude_sdk):
     """Native Claude objects keep every emit_intent call, even duplicates."""
-    native = {"intent_type": "send_message", "payload": {"topic": "heartbeat"}}
     msg = FakeAssistantMessage(
         content=[
-            ToolUseBlock(name=tool_name, input=dict(native)),
-            ToolUseBlock(name=tool_name, input=dict(native)),
+            ToolUseBlock(name=EMIT_INTENT_TOOL_QUALIFIED, input=dict(_HEARTBEAT)),
+            ToolUseBlock(name=EMIT_INTENT_TOOL_QUALIFIED, input=dict(_HEARTBEAT)),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert len(res.intents) == 2
 
 
-@pytest.mark.parametrize("tool_name", [EMIT_INTENT_TOOL_QUALIFIED, EMIT_INTENT_TOOL_NAME])
 @pytest.mark.asyncio
-async def test_wrapper_then_native_same_intent_keeps_both(claude_sdk, tool_name):
-    """A wrapper block and a native block are two tool_use events."""
-    raw = '{"intent_type": "send_message", "payload": {"topic": "heartbeat"}}'
+async def test_wrapper_then_native_same_intent_keeps_both(claude_sdk):
+    """A wrapper call and a native call are two tool calls."""
+    raw = json.dumps(_HEARTBEAT)
     wrapped = {"__unparsedToolInput": {"raw": raw, "len": len(raw)}}
-    native = {"intent_type": "send_message", "payload": {"topic": "heartbeat"}}
     msg = FakeAssistantMessage(
         content=[
-            ToolUseBlock(name=tool_name, input=dict(wrapped)),
-            ToolUseBlock(name=tool_name, input=dict(native)),
+            ToolUseBlock(name=EMIT_INTENT_TOOL_QUALIFIED, input=dict(wrapped)),
+            ToolUseBlock(name=EMIT_INTENT_TOOL_QUALIFIED, input=dict(_HEARTBEAT)),
         ]
     )
-    claude_sdk.query = _make_query_factory([msg])
+    claude_sdk.query = sdk_messages([msg])
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert len(res.intents) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_attempt_takes_its_acknowledged_intents_with_it(claude_sdk):
+    """Intents are per attempt: the retry's result holds only what the retry's own server acknowledged."""
+    attempts = 0
+    answers: list[dict[str, Any]] = []
+
+    async def fail_once_after_an_emit(*, prompt, options):
+        nonlocal attempts
+        attempts += 1
+        topic = "first" if attempts == 1 else "second"
+        answers.append(await call_emit_intent(options, {"intent_type": "send_message", "payload": {"topic": topic}}))
+        if attempts == 1:
+            raise ConnectionError("stream dropped")
+        yield FakeAssistantMessage(content=[TextBlock(text="done")])
+
+    claude_sdk.query = fail_once_after_an_emit
+    backend = ClaudeBackend(retry_policy=RetryPolicy(max_attempts=2, base_delay_s=0.0, max_delay_s=0.0, jitter_s=0.0))
+
+    res = await backend.run("p")
+
+    assert attempts == 2
+    assert [_answer_text(answer) for answer in answers] == ["ok", "ok"]
+    assert [intent.payload["topic"] for intent in res.intents] == ["second"]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_whose_only_attempt_fails_routes_nothing_it_acknowledged(claude_sdk):
+    answers: list[dict[str, Any]] = []
+
+    async def fail_after_an_emit(*, prompt, options):
+        answers.append(await call_emit_intent(options, dict(_HEARTBEAT)))
+        raise ConnectionError("stream dropped")
+        yield
+
+    claude_sdk.query = fail_after_an_emit
+
+    with pytest.raises(LLMCallFailed):
+        await ClaudeBackend(retry_policy=RetryPolicy(max_attempts=1)).run("p")
+    assert [_answer_text(answer) for answer in answers] == ["ok"]
 
 
 @pytest.mark.asyncio
@@ -626,7 +714,7 @@ async def test_raw_text_prefers_result_no_duplication(claude_sdk):
         FakeAssistantMessage(content=[TextBlock(text=text)]),
         FakeResultMessage(result=text),
     ]
-    claude_sdk.query = _make_query_factory(msgs)
+    claude_sdk.query = sdk_messages(msgs)
     backend = ClaudeBackend()
     res = await backend.run("p")
     assert res.raw_text == text
@@ -679,7 +767,6 @@ async def test_options_includes_mcp_server_when_emit_intent_enabled(claude_sdk):
     claude_sdk.tool = fake_tool
     claude_sdk.create_sdk_mcp_server = fake_server
     backend = ClaudeBackend()
-    assert backend.mcp_server_config is not None
     assert backend.get_mcp_setup_diagnostic()["allowed_tools"] == []
     assert backend.get_mcp_setup_diagnostic()["mcp_servers"] == []
     await backend.run("p", tools=["Read", "emit_intent", "get_failure"])

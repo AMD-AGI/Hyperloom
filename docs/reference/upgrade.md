@@ -648,6 +648,69 @@ timeout its operator had not set. Unset and blank still mean the default, and
 Check the launchers and environment files that set any of the nine, and remove
 or correct a value such as `0`, `-1`, `inf` or `30s`.
 
+### Required: the Claude backend needs tool inputs delivered as JSON objects
+
+A gateway that serialises a tool's input to a string is not supported for
+Orchestration on the Claude backend. This covers an OpenAI-compatible proxy
+in front of the Anthropic side that delivers the whole `emit_intent` input as
+a JSON string, or its `payload` as one.
+
+An `emit_intent` call is now decided once. The tool validates the input,
+keeps the intent it validated, and answers `ok`; the Coordinator routes
+exactly those intents after the turn. 1.2.x answered the call from the tool
+and then read the intents a second time out of the message stream with a
+looser rule, so three inputs were answered with an error and routed anyway: a
+whole input sent as a JSON string, a `payload` sent as a JSON string, and an
+input with a key beside `intent_type` and `payload`. Orchestration, told the
+call had failed, sent the intent again and both copies ran. A call the tool
+answers with an error is no longer routed.
+
+What a deployment behind such a gateway sees after upgrading:
+
+* Every `emit_intent` call is answered with an error and leaves no intent.
+  The error names the shape: `Input validation error: ... is not of type
+  'object'` when the tool schema refuses the call, or `validation_error:
+  emit_intent input must be an object, got str` and `validation_error:
+  emit_intent: 'payload' must be an object, got str` from the tool itself,
+  which also logs `emit_intent rejected: ...`.
+* Each such turn is a turn without an intent: one `no_intent_emitted`
+  observation, and the next turn starts on the next tick. No task is queued,
+  so nothing is recorded as a failed action and no back-off applies.
+* The 50th turn in a row without an intent writes one high-severity
+  `no_intent_streak` observation and stops the session with
+  `stop_reason=backend_unhealthy`. There is no time limit of its own: the
+  session ends after the time those 50 turns take. 1.2.x ran every intent of
+  such a session, some of them twice.
+
+What to do: route the Anthropic side (`ANTHROPIC_BASE_URL`) through a gateway
+that passes tool inputs as JSON objects, as the Anthropic Messages API does,
+or run the agentic roles on another backend with
+`INFERENCE_OPTIMIZER_AGENT_BACKEND=codex` or `=deepseek` (see
+[Environment variables](environment-variables.md)). Those backends take the
+turn's intents from a JSON reply, not from a tool call, and still decode a
+`payload` their model returned as a string. The variable moves the
+specialists, Forge and TraceLens to that backend as well.
+
+Also on the Claude backend:
+
+* Claude Code's `__unparsedToolInput` wrapper is still accepted, as the tool
+  schema says: Claude Code itself produces it when its streaming parser did
+  not promote a tool's JSON to an object. A wrapper whose `raw` does not
+  decode to one JSON object is answered with an error.
+* A tool-use block that Claude Code streamed but did not run, one under the
+  bare name `emit_intent` among them, was read as an intent and no longer is.
+* The tool's server is built for each attempt of a turn, not when the backend
+  is constructed. An attempt that fails takes the intents it had acknowledged
+  with it, as before; a call that arrives from an abandoned attempt cannot
+  reach a later one. An SDK that lacks `tool` or `create_sdk_mcp_server`
+  still ends the launch, and so does one that cannot build an in-process
+  server at all, because the context tools' server is still built at
+  start-up. A fault only the `emit_intent` server hits no longer ends the
+  launch: every turn fails as a provider call does, with a `status=error`
+  row in `reports/trace/llm_calls.jsonl` and the back-off, and the session
+  stops with `stop_reason=backend_unhealthy` after an hour.
+* Intents are still routed after the turn has ended.
+
 ### Recommended: stop matching the denials the Coordinator no longer issues
 
 Checks that refused an intent for its shape, or that repeated a decision
@@ -685,10 +748,11 @@ that acts on it, and none of them is recorded as a failed action.
   that measured an older recipe generation is still discarded, with the same
   `not validating` warning in the log. A current one still restamps
   `cumulative_gain_validated`, which is where a lower re-measurement shows.
-* The Claude backend keeps every `emit_intent` call of a turn. 1.2.x dropped
-  a call whose input arrived in Claude Code's `__unparsedToolInput` wrapper
-  when the turn had already carried the same intent, and logged `claude
-  fallback intent deduped`. Both forms of the wrapper are still decoded.
+* The Claude backend keeps every `emit_intent` call of a turn that was
+  answered `ok`. 1.2.x dropped a call whose input arrived in Claude Code's
+  `__unparsedToolInput` wrapper when the turn had already carried the same
+  intent, and logged `claude fallback intent deduped`. The wrapper is still
+  accepted when it holds one JSON object.
 
 ### Required: five Orchestration context tools are removed
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -17,7 +18,7 @@ import pytest
 
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_restart_settings
 from hyperloom.orchestrator.actions.executors import report_executor
-from hyperloom.orchestrator.roles import Backend
+from hyperloom.orchestrator.roles import Backend, ClaudeBackend
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
 from hyperloom.orchestrator.loop._baseline_promotion import _BASELINE_FINGERPRINT_KEYS
@@ -43,6 +44,7 @@ from hyperloom.orchestrator.loop.dispatcher import DispatcherCollaborator
 from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from ._dispatch_helpers import pump_until_settled
+from .conftest import call_emit_intent
 from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
 from ._lease_helpers import lane_holders
 
@@ -784,6 +786,43 @@ async def test_a_no_intent_streak_stops_the_session_once(session_dir, monkeypatc
         assert streaks[0]["agent"] == "orchestration"
         assert streaks[0]["consecutive_turns"] == 3
         assert streaks[0]["severity"] == "high"
+    finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_claude_session_whose_tool_inputs_arrive_as_strings_stops_on_the_no_intent_streak(
+    session_dir, monkeypatch, claude_sdk
+):
+    """Every call is refused, so no turn leaves an intent: the session ends on the streak with no action charged."""
+    monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._NO_INTENT_STOP_TURNS", 3)
+    answers: list[dict[str, Any]] = []
+
+    async def string_delivering_gateway(*, prompt, options):
+        delegate = {"intent_type": "delegate", "payload": {"action_name": "baseline"}}
+        answers.append(await call_emit_intent(options, json.dumps(delegate)))
+        yield SimpleNamespace(content=[])
+
+    claude_sdk.query = string_delivering_gateway
+    c = Coordinator(session_dir, backends={"orchestration": ClaudeBackend()})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    try:
+        for _ in range(3):
+            assert not c.shared_state.stop_reason
+            assert await c.conversation.admit_turn(time.time())
+            await c.reactor_pass()
+        assert [answer["is_error"] for answer in answers] == [True, True, True]
+        assert c.shared_state.stop_reason == "backend_unhealthy"
+        observations = [o.payload for o in await c.bus.tail(n=50, topic="observation")]
+        assert [o["kind"] for o in reversed(observations)] == [
+            "no_intent_emitted",
+            "no_intent_emitted",
+            "no_intent_emitted",
+            "no_intent_streak",
+        ]
+        assert (await c.tasks.db.fetchone("SELECT COUNT(*) AS n FROM tasks"))["n"] == 0
+        assert c.shared_state.last_action_failures == []
+        assert c.shared_state.crash_count == 0
     finally:
         await c.stop()
 

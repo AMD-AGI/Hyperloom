@@ -199,8 +199,8 @@ it.
   refused, by the phase (`phase_incompatible`). The `stale_stack_revalidation`
   and `current_best_drift` observations are no longer sent; a stale stack
   revalidation is still discarded. The Claude backend keeps every
-  `emit_intent` call of a turn and no longer drops a repeated one that
-  arrived in Claude Code's `__unparsedToolInput` wrapper. See
+  `emit_intent` call of a turn that was answered `ok` and no longer drops a
+  repeated one that arrived in Claude Code's `__unparsedToolInput` wrapper. See
   [Upgrade](reference/upgrade.md).
 - **Five Orchestration context tools are removed, and the prompt stops
   describing what a turn does not carry.** **Breaking** for an `--orch-prompt`
@@ -400,6 +400,23 @@ it.
   `decision` topic, and `event_counts_by_topic` and `highlights` in
   `reports/final.json` follow. Inbox lines no longer print `msg_id=`. See
   [Upgrade](reference/upgrade.md).
+- **The Claude backend decides an `emit_intent` call once, and a gateway
+  that serialises tool inputs to strings is not supported.** **Breaking** for
+  a deployment whose gateway delivers the `emit_intent` input, or its
+  `payload`, as a JSON string to Orchestration on the Claude backend: every
+  such call is answered with an error naming the shape, no intent is routed,
+  and the session stops with `stop_reason=backend_unhealthy` after 50 turns
+  in a row without an intent (a `no_intent_streak` observation), with no
+  action recorded as failed. Use a gateway that passes tool inputs as JSON
+  objects, or `INFERENCE_OPTIMIZER_AGENT_BACKEND=codex` or `=deepseek`.
+  **Fixed:** a call the tool answered with an error is no longer routed.
+  The tool's handler keeps the intent it validated, and those intents are
+  what the Coordinator routes after the turn; 1.2.x read the intents a second
+  time out of the message stream, so a string input, a string `payload` and
+  an input with an extra top-level key were refused and routed anyway, and
+  the intent the model then sent again ran twice. The tool's server is built
+  per attempt, so a fault in building it fails the turn as a provider call
+  does instead of the launch. See [Upgrade](reference/upgrade.md).
 - **forge-loop runs every round as lanes and has no planning stage.** Every
   iteration is one round: one lane per focus the Analysis Agent divides its
   evidence into (at most `--lanes`, and one lane with no focus when it divides
