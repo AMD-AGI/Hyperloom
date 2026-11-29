@@ -14,6 +14,8 @@ from .candidate_builds import served_by
 if TYPE_CHECKING:
     from hyperloom.common.deadline import Deadline
 
+    from ...delivery.change import ChangeWindow
+    from ...delivery.ledger import WrittenFile
     from ...enablement.runtime.stack_actions import EnablementStackAction, ProvisionResult
     from ...state.shared_state import SharedState
     from .candidate_builds import TreeBuild
@@ -47,6 +49,8 @@ class IntegrateAttempt:
     setup_commands_applied: list[str] = field(default_factory=list)
     switch_manifest: list[dict[str, Any]] = field(default_factory=list)
     pending: dict[str, Any] = field(default_factory=dict)
+    #: The change window every write of this attempt to a live tree goes through, once the attempt has opened it.
+    window: ChangeWindow | None = None
     #: The build of the framework server from the applied tree, in a session that builds it from source.
     native_build: TreeBuild | None = None
 
@@ -55,6 +59,12 @@ class IntegrateAttempt:
         """Whether this attempt put changed framework code where its server imports from: a patch
         or an artifact landed in the tree, or a setup command installed into the runtime."""
         return bool(self.applied or self.applied_artifacts or self.setup_commands_applied)
+
+    def written(self, root: Path | None) -> tuple[WrittenFile, ...]:
+        """The files this attempt's patches and artifacts wrote in ``root``, each with what it held before."""
+        if self.window is None or root is None:
+            return ()
+        return self.window.written(root)
 
     @property
     def attempt_venv_root(self) -> str:

@@ -299,7 +299,7 @@ def _mkdir(path: Path) -> Path:
     [
         ("upstream_pr", True, PresenceCheck.GIT_REVERSE_APPLY),
         ("specialist_authored", True, PresenceCheck.GIT_REVERSE_APPLY),
-        ("upstream_pr", False, PresenceCheck.PATCH_REVERSE_DRY_RUN),
+        ("upstream_pr", False, PresenceCheck.GIT_REVERSE_APPLY),
     ],
 )
 async def test_executor_ends_an_all_noop_patch_set_as_already_present(tmp_path, executor_env, lane, git_tree, check):
@@ -324,6 +324,48 @@ async def test_executor_ends_an_all_noop_patch_set_as_already_present(tmp_path, 
     if git_tree:
         assert _git(repo, "rev-parse", "HEAD") == head
         assert _git(repo, "status", "--porcelain") == ""
+
+
+_MIDDLE_HUNK = """\
+--- a/mod/gamma.py
++++ b/mod/gamma.py
+@@ -4,5 +4,5 @@
+ line3
+ line4
+-old_gamma
++new_gamma
+ line6
+ line7
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("git_tree", [True, False], ids=["checkout", "plain-tree"])
+async def test_a_patch_held_at_another_line_is_present_on_every_kind_of_tree(tmp_path, executor_env, git_tree):
+    """The tree carries the patch's lines two lines further down than the patch says. Whether a repository tracks the
+    tree does not change the answer: nothing is written and nothing is measured."""
+    executor = executor_env
+    repo = _channel_tree(tmp_path / "framework", git_tree)
+    lines = [f"line{n}" for n in range(1, 10)]
+    lines[4] = "new_gamma"
+    held = "\n".join(["# licence", "# notice", *lines]) + "\n"
+    (repo / "mod" / "gamma.py").write_text(held, encoding="utf-8")
+    _settle(repo, git_tree, "upstream merged it below a new header")
+    scratch = _mkdir(runs_dir(executor.session_dir, "integrate_patch", "t-offset"))
+    patch = _patch(scratch, "gamma.patch", _MIDDLE_HUNK)
+    params = {
+        "patch_source": "upstream_pr",
+        "candidate": {"pr_url": _PR_URL, "repo": "example-org/example-framework"},
+        "framework_agent_candidate_id": _PR_URL,
+        "framework_source_root": str(repo),
+        "patches": [str(patch)],
+    }
+
+    result = await executor(_make_ctx("t-offset", params, _approved_state()))
+
+    assert result["status"] == "already_present"
+    assert result["already_present"] == [{"patch": str(patch), "check": PresenceCheck.GIT_REVERSE_APPLY.value}]
+    assert (repo / "mod" / "gamma.py").read_text(encoding="utf-8") == held
 
 
 def _record_bench(monkeypatch) -> list[str]:

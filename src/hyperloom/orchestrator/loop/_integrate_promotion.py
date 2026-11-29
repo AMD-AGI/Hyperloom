@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
 from hyperloom_common.coerce import to_str_list
@@ -13,6 +14,7 @@ from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 
 from ..actions.executors.integrate._integrate_vocabulary import KEEP_STATUSES
+from ..delivery.change import window_record
 from ..launch_controls import LAUNCH_CONTROL_KEYS
 from ..measurement.integrate_performance import integrate_measurement_fields
 from ..measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
@@ -36,7 +38,7 @@ def _integrate_marker_verdict(status: str, phase: str) -> str:
 
     Returns:
         ``"retained"`` when the candidate was deliberately left in the tree and
-        the user's stash was popped, ``"settled"`` when the tree was restored
+        the uncommitted work set aside was given back, ``"settled"`` when the tree was restored
         to its pre-attempt state, and ``"incomplete"`` when the two disagree
         and no obligation can be discharged from them.
     """
@@ -53,8 +55,21 @@ class _IntegrateMarker(NamedTuple):
     verdict: str
 
 
-def _integrate_marker_of(pending: Mapping[str, Any], task: Task | None) -> _IntegrateMarker:
-    phase = str(pending["recovery"].get("phase") or "")
+def _window_phase(session_dir: Path, pending: Mapping[str, Any]) -> str:
+    """The phase the change window of a pending integrate records; empty when it names none or it cannot be read,
+    which settles nothing."""
+    window_id = str(pending["recovery"].get("window") or "")
+    if not window_id:
+        return ""
+    try:
+        return window_record(session_dir, window_id).phase.value
+    except (OSError, ValueError) as error:
+        log.error("integrate_patch: the record of change window %s cannot be read: %s", window_id, error)
+        return ""
+
+
+def _integrate_marker_of(session_dir: Path, pending: Mapping[str, Any], task: Task | None) -> _IntegrateMarker:
+    phase = _window_phase(session_dir, pending)
     outcome = confirmed_result(task) if task is not None else None
     verdict = _integrate_marker_verdict(str((outcome or {}).get("status") or ""), phase) if outcome else ""
     return _IntegrateMarker(phase=phase, outcome=outcome, verdict=verdict)
@@ -261,7 +276,7 @@ class IntegratePromotionMixin:
         failed = result.get("error_class") == "integrate_restore_incomplete" or bool(result.get("recovery_errors"))
         if not matches and not failed:
             return None
-        phase = str(pending["recovery"].get("phase") or "") if matches else ""
+        phase = _window_phase(self.session_dir, pending) if matches else ""
         status = str(result.get("status") or "")
         if not failed:
             verdict = _integrate_marker_verdict(status, phase)

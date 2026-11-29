@@ -15,6 +15,7 @@ import pytest
 
 from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
+from hyperloom.orchestrator.delivery.change import open_window
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 PATCH = """\
@@ -52,7 +53,7 @@ class Run:
 async def _integrate(tmp_path: Path, answer: TreeBuild, *, verdict: str = "kept", root: Path | None = None) -> Run:
     checkout = tmp_path / "llama.cpp"
     (checkout / "ggml").mkdir(parents=True)
-    (checkout / "ggml" / "a.c").write_text("int a = 2;\n")
+    (checkout / "ggml" / "a.c").write_text("int a;\n")
     patch = tmp_path / "001.patch"
     patch.write_text(PATCH)
     builds = FakeBuilds(checkout, answer)
@@ -66,6 +67,8 @@ async def _integrate(tmp_path: Path, answer: TreeBuild, *, verdict: str = "kept"
     async def _apply(attempt, params, extra):
         attempt.framework_root = root or checkout
         attempt.output_root = tmp_path / "run"
+        attempt.window = open_window(tmp_path / "session", "integrate_patch", attempt.task_id)
+        attempt.window.land(checkout, PATCH, patch.name)
         attempt.applied.append(patch)
 
     async def _gate(attempt, params):

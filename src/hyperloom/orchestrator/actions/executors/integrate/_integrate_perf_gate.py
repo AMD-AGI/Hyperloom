@@ -38,12 +38,29 @@ from ._integrate_results import (
     _kept_patch,
     _perf_revert,
     _revert_status,
+    _uncommitted_revert,
 )
 from ._integrate_vocabulary import BENCH_UNMEASURED_CLASS, RESULT_GRADED
-from ..patching._patch_git import _uncommitted_revert
 from ..patching._patch_sources import _done_field
 
 log = logging.getLogger(__name__)
+
+
+def _written_scope(attempt: IntegrateAttempt) -> tuple[list[str], dict[str, str]]:
+    """The files the attempt wrote in its framework root, and what its patches did to each one they wrote."""
+    written = attempt.written(attempt.framework_root)
+    declared_ops = {write.path: "delete" if write.op == "delete" else "upsert" for write in written if write.patch}
+    return [write.path for write in written], declared_ops
+
+
+def _artifacts_outside_root(attempt: IntegrateAttempt) -> int:
+    """How many artifacts the attempt installed into another tree than its framework root.
+
+    Such a file is not addressable by a path under this root, so a KEEP whose gain lives outside the tree reads as
+    a known gap rather than as a clean capture.
+    """
+    here = attempt.framework_root.resolve()
+    return sum(Path(str(entry.get("root") or here)).resolve() != here for entry in attempt.applied_artifacts)
 
 
 class PerfGateMixin:
@@ -248,25 +265,11 @@ class PerfGateMixin:
             from ....enablement.runtime.adapters import get_adapter
             from ....source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
             from ....delivery.checkout import checkout_of, realized_diff
-            from ..patching._patch_snapshot import _patch_touched_paths_split
 
             base_sha = _git_head_sha(framework_root)
             evidence["base_sha"] = base_sha
-            upserted, deleted = _patch_touched_paths_split(framework_root, attempt.applied)
-            declared_ops = dict.fromkeys(upserted, "upsert")
-            declared_ops.update(dict.fromkeys(deleted, "delete"))
-            # An artifact installed into a sibling tree is not addressable by a rel
-            # path under this root, so a KEEP whose gain lives outside the tree
-            # reads as a known gap rather than as a clean capture.
-            here = framework_root.resolve()
-            rel_paths = upserted + deleted
-            outside = 0
-            for entry in attempt.applied_artifacts:
-                if Path(str(entry.get("root") or framework_root)).resolve() == here:
-                    rel_paths.append(str(entry["rel_target"]))
-                else:
-                    outside += 1
-            evidence["source_artifacts_outside_root"] = outside
+            rel_paths, declared_ops = _written_scope(attempt)
+            evidence["source_artifacts_outside_root"] = _artifacts_outside_root(attempt)
             import_root = get_adapter(str(params.get("framework") or "")).source_import_root(str(framework_root))
             evidence["source_import_root"] = import_root
             slot = attempt.specialist_task_id or str(attempt.task_id or "keep")

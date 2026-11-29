@@ -128,8 +128,8 @@ def committing_overlays(pending: Mapping[str, Any]) -> dict[str, Any]:
 def commit_warm_replay_overlays(result: Mapping[str, Any]) -> list[str]:
     """Commit the overlays a promoted warm replay applied on each checkout; return why a tree could not be.
 
-    Every integrate_patch candidate stashes a dirty checkout before it applies, so overlays left uncommitted would be
-    benched away from every candidate after the promotion. A root no checkout tracks holds them as written.
+    Every integrate_patch candidate sets a checkout's uncommitted work aside before it applies, so overlays left
+    uncommitted would be benched away from every candidate after the promotion. A root no checkout tracks holds them as written.
     """
     failed = []
     for root_text, overlays in _landed_overlays(result).items():

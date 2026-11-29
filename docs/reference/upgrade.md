@@ -3796,8 +3796,9 @@ other, and its candidate is kept or reverted on the measurement.
 
 * The integrate status `applied_no_bench` no longer occurs. The FRAMEWORK
   phase's candidate summary no longer counts it as tested.
-* `pending_integrate.recovery.phase` in `state.json` is no longer `applied`
-  or `applied_with_restored_stash`. A session that an earlier build stopped
+* The recovery phases `applied` and `applied_with_restored_stash` of a pending
+  integration no longer occur (the phase itself has moved out of `state.json`,
+  see the change-window entry below). A session that an earlier build stopped
   with an `apply_only` candidate still applied does not resume: it stops with
   `patch_recovery_incomplete`. Finish such a session under the build that
   started it.
@@ -3929,6 +3930,91 @@ by restoring those files. `state.json` is unchanged.
   `integrate_restore_incomplete`, as it is while an earlier integration is
   unrestored, and a specialist's worktree is not refreshed from the tree. A
   window stays open in a running session only when its undo could not finish.
+
+### Recommended: `integrate_patch` applies, keeps and reverts a candidate through a change window
+
+`integrate_patch` stashed a checkout's uncommitted work (`git stash push -u`,
+tagged `hyperloom-auto-stash`), applied the candidate with `git apply` in the
+tree (GNU `patch` in a tree without git), and reverted it with
+`git reset --hard` and `git clean -fd`, then popped the stash. It now writes
+through a change window, as the kernel Controller's integration does: the
+patch is applied to copies, what every file holds and will hold is recorded
+under `runtime/change_windows/<id>/` before the first write, and the only undo
+is restoring those files. No stash entry is made and no tree is reset or
+cleaned. `git` must be on `PATH` on every host, also for a tree without a
+checkout (the patch is computed with `git apply` outside any repository); GNU
+`patch` is still used there for a patch that does not apply exactly.
+
+What is measured does not change: the checkout's `HEAD` plus the candidate.
+
+* **A REVERT now removes the files a candidate created that git ignores.**
+  `git clean -fd` left them (a built extension, a generated config under an
+  ignore rule), and every later round measured them. Check a session that ran
+  under an earlier build for such files before comparing its numbers.
+* Uncommitted work is set aside as files under the session and given back on
+  every exit: after a REVERT, a cancelled round, a refused apply, and a resume
+  after a kill, every file, the index and `HEAD` are as you left them. Staged
+  content stays staged; an unresolved merge of yours is given back as it was
+  (it used to be moved to a `hyperloom-quarantine` stash entry and not
+  restored). A symbolic link you changed or added is left in place during the
+  measurement.
+* After a KEEP the uncommitted work goes back on top of the kept commit. A
+  file you and the candidate both changed is merged; when it does not merge
+  the result is `failed` with `integrate_restore_incomplete`, the session
+  stops with `patch_recovery_incomplete`, `recovery_errors` names the file and
+  the copy of yours kept under the window, and `hyperloom optimize --resume`
+  takes the KEEP back and returns your file. A failed `git stash pop` left
+  such a session unable to resume.
+* Files that something other than the candidate creates in the checkout
+  during the round (a server run, another tool) are no longer removed by the
+  REVERT.
+* A framework tree inside a repository that does not track it, a repository
+  without a commit, and a tree whose `.git` file names a directory that is
+  gone are trees without a checkout: nothing outside the tree is read or
+  written, nothing is set aside, and a candidate is taken back file by file.
+  The enclosing repository used to be stashed and reset.
+* A framework root below the top of its checkout now receives the patch. `git
+  apply` run there skipped every path outside the directory and reported
+  success, so the candidate was benchmarked with nothing written.
+* `already_present[].check` is always `git_reverse_apply_check`
+  (`patch_reverse_dry_run` is gone), and on a tree without a checkout a patch
+  the tree holds at another line offset now counts as present.
+* Result classes: `stash_failed` and `artifact_backup_failed` no longer occur.
+  An I/O error while a change is recorded or written (a full disk), and git
+  not answering, fail the task with that error instead of ending the round
+  `apply_failed` and sending the patch back to its author; the tree is
+  restored first. In `retry_feedback[]`, `stderr` lists what the tool said at
+  each strip level and `rejected_hunks` is empty.
+* A KEEP's source layer (`target_files`, the snapshot under
+  `optimization_stack/src/`) lists the files the round wrote. A patch the tree
+  already held contributes none.
+* `state.json`: `pending_integrate.recovery` is `{"window": "<id>"}`; `version`,
+  `phase`, `git_head`, `stash_oid`, `tree_instance`, `artifacts_prepared` and
+  `root` leave it. The phase is `phase` in the window's `record.json`. A
+  sentinel that cannot be saved now ends the task before anything is written
+  (the round used to go on without it). A session an earlier build stopped
+  with a pending integration does not resume: it stops with
+  `patch_recovery_incomplete`. Finish such a session under the build that
+  started it.
+* Resume report: a kill at any point of an integration is rolled back, also
+  one before the uncommitted work was set aside (that sentinel used to stop
+  every resume). `rolled_back_pending_integrate` gains `restored` (the files
+  written back) and reports `reversed` only when a patch file had to be taken
+  out. `tree_replaced` is a list of roots, judged from the candidate's files:
+  a root is replaced when none of them holds what the candidate wrote, at
+  least one holds something else than before the candidate, and no patch of
+  the candidate reverses there; a tree where every such file holds what it
+  held before is not reported, and uncommitted work set aside goes back into
+  it. `unrestored_stash_oid` becomes `unrestored_operator_files`
+  (`{"window", "files"}`): uncommitted work that was set aside in a replaced
+  tree stays under the window's directory. `<git dir>/hyperloom-source-tree-id`
+  is no longer written or read, so a candidate file edited by hand after a
+  kill makes the tree count as replaced (left as it is, reported) where the
+  resume used to stop.
+* `runs/integrate_patch/<task>/recovery-*/` (`artifact_backups`,
+  `patch_backups`, `backup_ledger.jsonl`) is no longer written. In
+  `artifacts_applied[]`, `backup` names the copy under the window, and
+  `pre_image_sha256` and `mode` are gone.
 
 ---
 
