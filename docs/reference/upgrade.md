@@ -946,7 +946,9 @@ What is measured does not change: the checkout's `HEAD` plus the candidate.
   without a commit, and a tree whose `.git` file names a directory that is
   gone are trees without a checkout: nothing outside the tree is read or
   written, nothing is set aside, and a candidate is taken back file by file.
-  The enclosing repository used to be stashed and reset.
+  The enclosing repository used to be stashed and reset. The source layer of
+  a KEEP or of a promoted warm replay on such a tree records an empty
+  `base_sha`; it recorded the enclosing repository's `HEAD`.
 * A framework root below the top of its checkout now receives the patch. `git
   apply` run there skipped every path outside the directory and reported
   success, so the candidate was benchmarked with nothing written.
