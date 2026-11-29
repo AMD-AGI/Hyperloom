@@ -225,7 +225,7 @@ def test_an_unmerged_index_elsewhere_does_not_stop_the_commit(repo: Path) -> Non
     _write(repo / "other.py", "main\n")
     _git(repo, "commit", "-qam", "main")
     _git(repo, "merge", "side", check=False)
-    _git(repo, "update-ref", "-d", "MERGE_HEAD")
+    (repo / ".git" / "MERGE_HEAD").unlink()
     assert _git(repo, "ls-files", "-u") != ""
     unmerged = _git(repo, "ls-files", "-s", "other.py")
     files = _candidate(repo)
@@ -415,7 +415,7 @@ def test_uncommit_gives_the_index_back_an_unresolved_merge_of_a_committed_file(r
     _write(repo / "pkg/mod.py", "value = 'main'\n")
     _git(repo, "commit", "-qam", "main")
     _git(repo, "merge", "side", check=False)
-    _git(repo, "update-ref", "-d", "MERGE_HEAD")
+    (repo / ".git" / "MERGE_HEAD").unlink()
     base, unmerged = _head(repo), _git(repo, "ls-files", "-s")
     assert _git(repo, "ls-files", "-u") != ""
     checkout = _checkout(repo)

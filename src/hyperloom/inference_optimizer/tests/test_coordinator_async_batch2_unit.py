@@ -1271,7 +1271,7 @@ async def test_resume_leaves_alone_a_tree_that_replaced_the_one_the_integrate_wr
         "files": [str(lost.root / "operator-notes.txt")],
     }
     assert (fix["reversed"], fix["restored"]) == ([], [])
-    kept = next(lost.window.directory.glob("pre/*"))
+    kept = min(lost.window.directory.glob("pre/*"))
     assert kept.read_text(encoding="utf-8") == "uncommitted operator work\n"
     assert (lost.root / "cfg.json").read_text(encoding="utf-8") == "another version\n"
     assert _git_status(lost.root) == ""
