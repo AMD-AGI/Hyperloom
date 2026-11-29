@@ -1081,6 +1081,86 @@ set aside.
   recorded for its one tree, instead of the paths parsed from the patch
   headers.
 
+### Recommended: the round library is `hyperloom.rounds`
+
+The modules that compose one benchmark round, run it, hold or stop its server
+and read its run directory were part of the Coordinator's package
+(`hyperloom.orchestrator.actions`). They are now a package of their own,
+`hyperloom.rounds`, which `hyperloom optimize` and `hyperloom-multibranch`
+both drive. No flag, environment variable, artifact, persisted key, result
+field or log message changes, and a session an earlier build wrote names no
+module path. Two things do:
+
+* **Logger names in the session log.** Both commands print the logger name on
+  every log line (`optimizer_runs/*.log`, the multi-branch session log). A
+  line a round-library module logs now starts with
+  `hyperloom.rounds.<module>` where it started with
+  `hyperloom.orchestrator.actions.executors._<module>`; for example
+  `hyperloom.orchestrator.actions.executors._grid_runner` is now
+  `hyperloom.rounds.grid.grid_runner`. Change a log filter or an alert that
+  matches the old names. The message text after the level is unchanged,
+  including the `_server_patcher:` prefix of the profiler-patch lines. The
+  modules that stay with the Coordinator (`baseline`, `explore`,
+  `integrate`, `target_analysis` and the rest of
+  `hyperloom.orchestrator.actions.executors`) keep their names.
+* **Python import paths.** Code outside this repository that imports one of
+  the modules below from its old path fails with `ModuleNotFoundError`; no
+  old path resolves. A module file lost its leading underscore, and some are
+  grouped in a sub-package:
+
+  | 1.2.0 module under `hyperloom.orchestrator.actions` | Now under `hyperloom.rounds` |
+  |---|---|
+  | `cancel_channel`, `stop_attribution` | same names |
+  | `executors.agentx_point`, `executors.benchmark_config`, `executors.benchmark_result` | same names |
+  | `executors._accuracy_gate`, `_aiter_jit`, `_aiter_serving_once`, `_benchmark_interpreter`, `_failed_step`, `_file_lock`, `_git`, `_patch_laying`, `_profile_setup`, `_round_folder`, `_server_patcher`, `_spec_decode_context_copy`, `_spec_decode_pin`, `_subprocess_kill` | same names without the underscore |
+  | `executors._gpu_metrics`, `_gpu_pin`, `_gpu_power` | `gpu.gpu_metrics`, `gpu.gpu_pin`, `gpu.gpu_power` |
+  | `executors._grid_base`, `_grid_runner` | `grid.grid_base`, `grid.grid_runner` |
+  | `executors._server_argv`, `_server_lifecycle` | `serving.server_argv`, `serving.server_lifecycle` |
+  | `executors._agentx_checkpoint`, `_agentx_prefix_cache`, `_benchmark_runtime`, `_launch_evidence`, `_workload_envs` | `workload.` and the same names without the underscore |
+  | `executors._suite.config`, `executors._suite.rounds` | `suite.config`, `suite.rounds` |
+
+  `hyperloom.rounds` itself exports nothing: import a name from the module
+  that defines it. The package `hyperloom.orchestrator.actions.executors`
+  no longer re-exports the library's names and keeps
+  `TargetAnalysisExecutor`, `baseline_executor`, `content_fingerprint`,
+  `controls_of`, `explore_executor`, `is_executable`, `normalize_proposal`,
+  `report_executor` and `session_breakdown_executor`. The names it exported
+  for the library are now imported from:
+
+  | Module under `hyperloom.rounds` | Names |
+  |---|---|
+  | `failed_step` | `failed_step_error_class` |
+  | `grid.grid_base` | `GridVariant`, `VariantResult`, `grid_run_dirs`, `variant_slot` |
+  | `grid.grid_runner` | `GridLaunch`, `GridRecipe`, `GridStop`, `run_grid`, `teardown_variant_server` |
+  | `patch_laying` | `PatchedServer`, `is_patched_copy` |
+  | `profile_setup` | `SGLANG_PATCH_SERVER_FLAG`, `VLLM_PATCH_PROFILER_FIELDS` |
+  | `round_folder` | `RoundFolder`, `is_round_folder`, `read_round_launch` |
+  | `server_patcher` | `ensure_patched_copy`, `ensure_vllm_patched_for_tracelens`, `is_kernel_shape_tool`, `lay_tracelens_patch` |
+  | `serving.server_lifecycle` | `resolve_lifecycle_params` |
+  | `spec_decode_context_copy` | `CONTEXT_COPY_REFUSAL`, `context_copy_refusal` |
+  | `spec_decode_pin` | `SpeculativeDecodingPinnedError`, `declared_acceptance_reason`, `refuse_unpinned_speculative_change`, `speculative_pin_reason` |
+  | `subprocess_kill` | `BOOT_BUDGET_ENV`, `COOPERATIVE_REAP_BUDGET_SEC`, `ORCHESTRATOR_CANCELLED_RETURNCODE`, `RoundWatch`, `SESSION_TIME_EXHAUSTED_RETURNCODE`, `run_with_session_kill` |
+  | `suite.config` | `CHECK_SERVER_ENVS`, `fixed_workload` |
+  | `suite.rounds` | `SERVER_CPUS_ENV`, `SuiteRoundRefused`, `TOOL_CACHE_ENV`, `external_agentx_config`, `staged_tool_cache` |
+  | `workload.agentx_checkpoint` | `AgentxCheckpoint`, `CHECKPOINT_ARTIFACT_NAME` |
+  | `workload.agentx_prefix_cache` | `PREFIX_CACHE_OFF_ERROR_CLASS`, `refuse_cacheless_agentx_baseline` |
+  | `workload.workload_envs` | `BenchmarkTarget`, `LaunchLayer`, `MaterializeOptions`, `PromptDatasetError`, `default_baseline_config`, `materialize_benchmark_config` |
+
+  Fifteen names other packages import from these modules lost their leading
+  underscore: `resolve_probe_python` (`benchmark_interpreter`); `run_git`,
+  `run_git_cp` and `git_head_sha` (`git`); `tracelens_patch_enabled`
+  (`profile_setup`); `find_server_logs` (`benchmark_result`);
+  `resolve_handoff_gpu_ids`, `resolve_handoff_gpu_ids_space`,
+  `resolve_handoff_physical_gpus`, `resolve_handoff_tp` and
+  `resolve_serving_fidelity` (`gpu.gpu_pin`); `safe` and
+  `default_grid_for_framework` (`grid.grid_base`); `build_variant_yaml`
+  (`grid.grid_runner`); `SGLANG_PROFILE_CUDA_GRAPH_FLAG`
+  (`workload.workload_envs`).
+
+  The multi-node modules (`executors._multi_node_env`,
+  `executors.serving._multi_node_server_lifecycle` and the others) did not
+  move.
+
 ---
 
 ## Upgrading from 1.1.x

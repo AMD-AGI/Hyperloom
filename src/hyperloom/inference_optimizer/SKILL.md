@@ -116,7 +116,7 @@ it to their own existing checkout to opt in,
 otherwise open-source-only; rehydration module — Hyperloom keeps no internal
 URL/path). The per-version
 `sglang_roofline_patches/sglang_<minor>_<patch>/` layout under
-TraceLens is required by `_server_patcher`),
+TraceLens is required by `rounds/server_patcher.py`),
 `/sgl-workspace/{aiter,sglang,vllm}/`,
 `~/.cache/amd-ai-devtool/semantic-index/`
 (GEAK RAG embedding cache), `/shared/hyperloom/geak-memory/memory.db`
@@ -478,7 +478,7 @@ under **Framework Selection** below.
 ## Retired modules and rules (do not re-introduce)
 
 The live runtime uses `protocol/action_surfaces.ACTION_CATALOGUE`,
-`_grid_runner.py`, and the unified specialist-informed `explore` flow. Do not
+`rounds/grid/grid_runner.py`, and the unified specialist-informed `explore` flow. Do not
 recreate the retired `backends` / `params` / `validate_stack` / scoring
 modules, nor the `actions/_meta/*.yaml` catalogue and its ActionRegistry
 loader, nor the `vendor_kernel_config` / `operator_tuning` /
@@ -1179,7 +1179,7 @@ What this controls:
   rows that are not dicts, or dicts without a `name`, build no
   variant, and a grid that was sent is never replaced by the
   seed grid.
-- Which extra-args env name `_grid_runner` writes
+- Which extra-args env name `rounds/grid/grid_runner.py` writes
   (`EXTRA_VLLM_ARGS` / `EXTRA_SGLANG_ARGS` / `EXTRA_ATOM_ARGS`)
 - Which KB partition orchestration reads for hints
 
@@ -1290,7 +1290,7 @@ CLI flag; `asset_root()` raises `AssetRootNotFound` if the dir is missing).
 `mkdir -p "$ASSET_ROOT/assets/configs"`, `ln -sfn` `orchestrator/` from
 `$REPO_ROOT/src/hyperloom/`, then
 copy + edit the relevant `baseline_*.yaml` / `profile_*.yaml`. Reach for this
-only when `_workload_envs.materialize_config_with_envs` defaults don't fit
+only when `rounds.workload.workload_envs.materialize_config_with_envs` defaults don't fit
 (e.g. per-yaml `profiler.torch_profiler.enabled`); otherwise `--model` /
 `--gpu-type` overrides are enough.
 

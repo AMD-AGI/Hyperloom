@@ -582,6 +582,19 @@ it.
   `warm_patch_snapshot_manifest`, and `patches` without
   `required_patch_timeline` are no longer applied. See
   [Upgrade](reference/upgrade.md).
+- **The round library is `hyperloom.rounds`.** The modules that compose one
+  benchmark round, run it, hold or stop its server and read its run directory
+  moved out of the Coordinator's package into a package both `hyperloom
+  optimize` and `hyperloom-multibranch` drive. A log line of one of them now
+  names the logger `hyperloom.rounds.<module>` instead of
+  `hyperloom.orchestrator.actions.executors._<module>`
+  (`..._grid_runner` is `hyperloom.rounds.grid.grid_runner`): change a log
+  filter that matches the old names. Out-of-tree Python that imports
+  `hyperloom.orchestrator.actions.cancel_channel`, `.stop_attribution` or a
+  library module or name of `hyperloom.orchestrator.actions.executors` must
+  import it from its module under `hyperloom.rounds`; no old path resolves.
+  No flag, environment variable, artifact, persisted key or log message
+  changes. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 
