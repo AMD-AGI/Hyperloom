@@ -4016,6 +4016,30 @@ What is measured does not change: the checkout's `HEAD` plus the candidate.
   `artifacts_applied[]`, `backup` names the copy under the window, and
   `pre_image_sha256` and `mode` are gone.
 
+### Optional: a warm replay whose required overlay fails no longer stops the session
+
+A PRELUDE warm replay that carries a kernel overlay and a required patch
+timeline took the kernel overlay back twice when one of the patches did not
+apply: once in the round, once when the replay was settled. The second revert
+was reported as a failure, so the session stopped with
+`warm_replay_rollback_failed` on trees that were in fact restored. The kernel
+overlay is now taken back once, when the replay is settled:
+
+* Such a replay ends `warm_replay_outcome.status = "failed"` with
+  `error_class = "required_patch_failed"` and the session goes on from its
+  baseline. `warm_replay_rollback_failed` still stops a session whose trees
+  did not come back.
+* A resume that finds the kernel overlay already taken back (a kill between
+  the revert and the save of `state.json`) clears the pending replay and goes
+  on; it used to stop with `warm_replay_rollback_failed`.
+* The round's result drops `warm_kernel_rolled_back`, and its
+  `warm_replay_rollback` is the restore report of the patched trees
+  (`ok`, `errors`, `restored`) without the `recipe` and `kernel` members.
+* `state.json`: until the replay is settled, `warm_replay_pending` keeps its
+  kernel rows (`kernel_apply_results`, `kernel_snapshots`) and drops its
+  `recipe_patch_*` rows after the patched trees are restored. It was emptied
+  at that point.
+
 ---
 
 ## Upgrading from 1.1.x
