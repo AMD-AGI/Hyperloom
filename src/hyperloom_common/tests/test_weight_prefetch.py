@@ -132,8 +132,8 @@ def _model(tmp_path: Path, sizes: dict[str, int], index: bool = True) -> Path:
 @pytest.fixture
 def machine(monkeypatch):
     """Make ``host`` the machine every :class:`WeightPrefetch` built after it reads, as ``start_weight_prefetch`` builds
-    it, with one stream and no refill unless the test says otherwise, a short pause after a drop, and a drop seen from
-    1 GiB cached (the files of most tests are small), and a gap read after 50 ms without a fall."""
+    it, with one stream and no refill unless the test says otherwise, a drop seen from 1 GiB cached (the files of most
+    tests are small), and a refill or a gap read after 50 ms without a fall, a refill after at most 1 s."""
 
     def install(
         host,
@@ -143,12 +143,13 @@ def machine(monkeypatch):
         poll_interval_sec: float = 0.01,
         min_collapse: int = GIB,
         gap_steady_sec: float = 0.05,
+        settle_max_sec: float = 1.0,
     ) -> None:
         monkeypatch.setattr(wp, "LinuxHost", lambda: host)
         monkeypatch.setattr(wp, "_STREAMS", streams)
         monkeypatch.setattr(wp, "_MAX_REFILLS", max_refills)
         monkeypatch.setattr(wp, "_POLL_INTERVAL_SEC", poll_interval_sec)
-        monkeypatch.setattr(wp, "_COLLAPSE_PAUSE_SEC", 0.01)
+        monkeypatch.setattr(wp, "_SETTLE_MAX_SEC", settle_max_sec)
         monkeypatch.setattr(wp, "_MIN_COLLAPSE", min_collapse)
         monkeypatch.setattr(wp, "_GAP_STEADY_SEC", gap_steady_sec)
 
@@ -1240,6 +1241,12 @@ class SharedHost:
             for index in cached[int(len(cached) * kept) :]:
                 self.evict(name, index)
 
+    def drop_file(self, name: str, share: float = 1.0) -> None:
+        """One step of a loader's ``POSIX_FADV_DONTNEED`` loop: the cached blocks of one file, or ``share`` of them, spread
+        over it, when the other blocks are mapped by another server."""
+        for index in range(0, self.blocks[name], round(1 / share)):
+            self.evict(name, index)
+
     def fall(self, share: float) -> None:
         """Another server's reclaim or partial drop: ``share`` of the cached blocks, spread over the checkpoint."""
         cached = self.cached_blocks()
@@ -1258,8 +1265,12 @@ class Replay:
     ready_at: float
     rate: float = 1.4 * GIB
     now: float = 0.0
+    #: The longest wait after a drop for the cache to stop falling (``_SETTLE_MAX_SEC``).
+    settle_max_sec: float = 120.0
     #: Each pass of the observed server: its reason and the simulated second it started.
     passes: list[tuple[str, int]] = field(default_factory=list)
+    #: The bytes of the checkpoint not cached when each pass ended.
+    missing_after: list[int] = field(default_factory=list)
 
     def advance(self, seconds: float) -> int:
         """Move the clock on, applying the events of each whole second it passes; how many it passed."""
@@ -1276,15 +1287,25 @@ class Replay:
     def run(self, machine, tmp_path: Path, start: int) -> WeightPrefetch:
         """Replay until ``start``, then run the observed server's prefetch, from its spawn to ``ready_at``."""
         self.advance(start)
-        machine(self.host, streams=8, max_refills=2, min_collapse=16 * GIB, poll_interval_sec=1.0, gap_steady_sec=10.0)
+        machine(
+            self.host,
+            streams=8,
+            max_refills=2,
+            min_collapse=16 * GIB,
+            poll_interval_sec=1.0,
+            gap_steady_sec=10.0,
+            settle_max_sec=self.settle_max_sec,
+        )
         prefetch = WeightPrefetch(_model(tmp_path, self.host.sizes))
         prefetch._clock, prefetch._wait = lambda: self.now, self.wait
 
-        def read_pass(chosen, watch, *, bounded, reason, gap_bytes=None):
+        def read_pass(chosen, watch, *, bounded, reason, gap_bytes=None, settled=None):
             """The pass of :meth:`WeightPrefetch._read_pass` on this clock: one stream at ``rate``, a look a second."""
             self.passes.append((reason, int(self.now)))
             prefetch.outcome.passes += 1
             record = {"pass": prefetch.outcome.passes, "reason": reason, "gap_bytes": gap_bytes}
+            if settled is not None:
+                record["settle_sec"], record["settle_capped"] = settled
             prefetch.outcome.pass_log.append(record)
             tally, started, rule = wp._PassTally(bounded=bounded), self.now, None
             pieces = [
@@ -1301,6 +1322,9 @@ class Replay:
                 if rule:
                     break
             prefetch._end_pass(record, tally, len(chosen), self.now - started, dropped=rule is not None)
+            self.missing_after.append(
+                sum(_span_total(self.host.uncached(item.path, item.size)) for item in prefetch._files)
+            )
             return rule
 
         prefetch._read_pass = read_pass  # type: ignore[method-assign]
@@ -1440,3 +1464,110 @@ def test_falls_every_9_s_hold_the_gap_back_until_they_stop(tmp_path, machine) ->
     record = prefetch.outcome.gap
     assert record["fired"] is False and record["counts"]["headroom_low"] > 0, "a gap, held back by the headroom"
     assert record["headroom_bytes"] < 16 * GIB
+
+
+#: A checkpoint of 48 files of 6 GiB, which one 448 GiB cgroup holds whole.
+_LOOP_FILES = {f"model-{n:05d}-of-00048.safetensors": 6 * GIB for n in range(1, 49)}
+#: When the observed server's loader starts its ``POSIX_FADV_DONTNEED`` loop, after its first pass has ended.
+_LOOP_AT = 300
+
+
+#: The same for two co-located servers, whose first passes read at half the rate.
+_PAIR_LOOP_AT = 500
+
+
+def _dontneed_loop(events, host: SharedHost, start: int, seconds: int = 45, share: float = 1.0) -> int:
+    """A loader's ``POSIX_FADV_DONTNEED`` loop over the files in its order, from ``start`` over ``seconds`` (measured:
+    SGLang's engram host table, tens of seconds for 48 files), dropping ``share`` of each file's cached blocks; the
+    second its last file is dropped."""
+    names = list(host.sizes)
+    for n, name in enumerate(names):
+        drop = lambda host, name=name: host.drop_file(name, share)  # noqa: E731
+        _every(events, [start + round(n * seconds / len(names))], drop)
+    return start + round((len(names) - 1) * seconds / len(names))
+
+
+def _found_at(replay: Replay, prefetch: WeightPrefetch, n: int = 1) -> float:
+    """The simulated second the drop pass ``n`` was read for was found: its start less the wait before it."""
+    return replay.passes[n][1] - prefetch.outcome.pass_log[n]["settle_sec"]
+
+
+def test_the_refill_starts_after_a_drop_loop_found_at_its_start_has_ended(tmp_path, machine) -> None:
+    """The measured hosted root cause: the loader drops the checkpoint one file after the other for ~45 s, and the level
+    rule finds the drop half way through, 20 s and more before the loop ends. A refill started then queues only what is
+    uncached at its start, so the rest of the loop drops the files it skipped (with no wait, the level pass ends with
+    ~23 files missing). The refill waits until the cache has not fallen for 10 s: it starts 10 s after the loop's last
+    file and ends with the whole checkpoint cached, so the gap rule has nothing left to read."""
+    host = SharedHost(dict(_LOOP_FILES))
+    events: dict[int, list[Callable[[SharedHost], None]]] = {}
+    loop_end = _dontneed_loop(events, host, _LOOP_AT)
+    replay = Replay(host, events, ready_at=900)
+    prefetch = replay.run(machine, tmp_path, 0)
+
+    assert [reason for reason, _ in replay.passes] == ["first", "level"]
+    entry = prefetch.outcome.pass_log[1]
+    assert entry["settle_capped"] is False
+    assert loop_end - _found_at(replay, prefetch) >= 20, "found while more than 20 s of the loop was still to run"
+    assert replay.passes[1][1] == loop_end + 10, "the refill starts 10 s after the loop's last file"
+    assert replay.missing_after[1] == 0, "the whole checkpoint cached at the end of the refill"
+
+    (tmp_path / "no-wait").mkdir()
+    host = SharedHost(dict(_LOOP_FILES))
+    events = {}
+    _dontneed_loop(events, host, _LOOP_AT)
+    replay = Replay(host, events, ready_at=900, settle_max_sec=0.0)
+    replay.run(machine, tmp_path / "no-wait", 0)
+    assert replay.passes[1][0] == "level" and replay.passes[1][1] < loop_end - 15, "without the wait: at once"
+    assert replay.missing_after[1] > 100 * GIB, "the rest of the loop drops what the refill skipped"
+
+
+def test_two_co_located_servers_overlapping_their_drop_loops_refill_after_both(tmp_path, machine) -> None:
+    """Two servers on one host, the observed server reading at half the rate it reads alone (the two share the
+    storage). The neighbour's drop loop takes the half of each file the observed server's loader has not mapped; the
+    observed server's own loop starts 20 s later and takes the rest. Together they take the cache below half ~30 s
+    before the own loop ends; the refill waits through both loops and starts 10 s after the own loop's last file, and
+    ends with the checkpoint cached. Started at once, it would have queued only what was uncached then, and the two
+    loops would have dropped the rest after it began."""
+
+    def loops(events, host: SharedHost) -> int:
+        _dontneed_loop(events, host, _PAIR_LOOP_AT, share=0.5)
+        return _dontneed_loop(events, host, _PAIR_LOOP_AT + 20)
+
+    host = SharedHost(dict(_LOOP_FILES))
+    events: dict[int, list[Callable[[SharedHost], None]]] = {}
+    own_end = loops(events, host)
+    replay = Replay(host, events, ready_at=1500, rate=0.7 * GIB)
+    prefetch = replay.run(machine, tmp_path, 0)
+
+    assert [reason for reason, _ in replay.passes] == ["first", "level"]
+    assert own_end - _found_at(replay, prefetch) >= 25, "found 25 s and more before the own loop ends"
+    assert replay.passes[1][1] == own_end + 10
+    assert prefetch.outcome.pass_log[1]["settle_capped"] is False
+    assert replay.missing_after[1] == 0
+
+    (tmp_path / "no-wait").mkdir()
+    host = SharedHost(dict(_LOOP_FILES))
+    events = {}
+    loops(events, host)
+    replay = Replay(host, events, ready_at=1500, rate=0.7 * GIB, settle_max_sec=0.0)
+    replay.run(machine, tmp_path / "no-wait", 0)
+    assert replay.missing_after[1] > 100 * GIB, "without the wait the loops drop what the refill skipped"
+
+
+def test_a_neighbours_recurring_falls_start_the_refill_at_the_cap(tmp_path, machine) -> None:
+    """After the drop loop, a neighbour reads the checkpoint back while its reclaim takes half the cache every 9 s, so
+    the cache never stays 10 s without a fall: the refill does not wait for that forever but starts
+    ``_SETTLE_MAX_SEC`` (120 s) after the drop was found, while the falls go on, and the pass log says it hit the cap."""
+    host = SharedHost(dict(_LOOP_FILES))
+    events: dict[int, list[Callable[[SharedHost], None]]] = {}
+    _dontneed_loop(events, host, _LOOP_AT)
+    _every(events, range(_LOOP_AT + 30, 900), lambda host: host.fill(int(1.4 * GIB)))
+    falls = list(range(_LOOP_AT + 40, 800, 9))
+    _every(events, falls, lambda host: host.fall(0.5))
+    replay = Replay(host, events, ready_at=900)
+    prefetch = replay.run(machine, tmp_path, 0)
+
+    assert [reason for reason, _ in replay.passes][:2] == ["first", "level"]
+    entry = prefetch.outcome.pass_log[1]
+    assert entry["settle_capped"] is True and entry["settle_sec"] == 120.0
+    assert replay.passes[1][1] < falls[-1], "started while the falls go on"

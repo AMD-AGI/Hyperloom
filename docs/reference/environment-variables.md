@@ -753,8 +753,16 @@ allows (`memory.max - memory.current` less a tenth of the limit, at least
 it samples every second how much of the checkpoint is cached. When that total
 collapses, at least three quarters of the most it held in the last 10 s gone
 (a loader that drops the checkpoint's page cache, such as SGLang's engram host
-table), it ends the pass in progress, waits 5 s and reads the whole checkpoint
-again in the loader's order, at most twice. That pass is not bounded by the
+table), it ends the pass in progress, waits for the drop to end and reads the
+whole checkpoint again in the loader's order, at most twice. A drop is not over
+when it is found: SGLang's engram host table drops its 48 files one after the
+other for tens of seconds, two servers on one host overlap their loops, and the
+drop is found 11-48 s before the loop ends (measured on hosted DeepSeek V4
+servers). A pass started then would skip the files the loop has not reached yet,
+which are still cached, and the loop would drop them after it. So before reading
+again it waits until the cached total has not fallen (by more than 1 GiB between
+two samples) for 10 s, at most 120 s, after which it reads anyway (falls a
+neighbour keeps causing may never stop). That pass is not bounded by the
 headroom: the server allocates most of its memory right after the drop, and
 the kernel reclaims the oldest pages, those the loader has consumed, first. A
 gradual loss, the kernel reclaiming pages when the server's memory and the
@@ -777,7 +785,9 @@ two samples) will do, so falls from other servers every 30-90 s only delay it by
 not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
 drop from reclaim). `weight_prefetch.json` records each pass (start, end, reason
 `first`, `collapse`, `level` or `gap`, bytes and files read, out of room, and for
-a gap pass the gap it was read for), each drop found (time, rule, cache before and
+a gap pass the gap it was read for, for a pass after a drop the seconds it waited
+for the drop to end, `settle_sec`, and whether that wait reached 120 s,
+`settle_capped`), each drop found (time, rule, cache before and
 after), the most the cache held, while no drop was found, a sample every
 10 s of the last 30 minutes, and the gap rule's last look (`gap`): whether it
 read the gap, when it last looked, why that look did not read it
