@@ -33,7 +33,7 @@ Which copy each process of the server really imported is checked by the runner
 
 TraceLens's profiling patch goes where a candidate's patches go, never into the image either. The render of a profile
 point lays it in a copy of the framework on its own host and names that copy on the server's ``PYTHONPATH``
-(``hyperloom.orchestrator.actions.executors._server_patcher``). Where the test is measured, a farm that rebuilt the
+(``hyperloom.rounds.server_patcher``). Where the test is measured, a farm that rebuilt the
 framework gets the patch laid in its own files (:func:`lay_profile_patch`), and the copy the point names becomes this
 host's (:func:`place_host_copy`): a hosted run renders its points on another container, whose copy is not here.
 """
@@ -723,7 +723,7 @@ def _verify_aiter_meta(farm: Farm, envs: Mapping[str, Any]) -> None:
 
 # --- TraceLens's patch for a profile -----------------------------------------------------------------------------
 
-#: What the render of a profile point says of TraceLens's patch (``_profile_setup.write_tracelens_patch_status``): the
+#: What the render of a profile point says of TraceLens's patch (``profile_setup.write_tracelens_patch_status``): the
 #: value it has when the point's server was rendered to run the patched framework, and the one a render writes when the
 #: patch cannot be laid.
 _PATCH_STATUS_ENV = "HYPERLOOM_TRACELENS_PATCH_STATUS"

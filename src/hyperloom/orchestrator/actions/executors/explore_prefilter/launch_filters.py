@@ -19,7 +19,7 @@ from hyperloom.rounds.spec_decode_context_copy import context_copy_refusal
 from ..grid._explore_variants import variant_fingerprint
 from ..grid._grid_base import GridVariant
 from ..grid._grid_runner import GridRecipe, build_variant_yaml
-from ..serving._server_argv import ConfigUnreadable, config_server_argv
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_server_argv
 from ..workload._launch_restatement import Launch, config_envs, launch_change, read_launch
 from ._remeasure import _is_config_replay_variant
 

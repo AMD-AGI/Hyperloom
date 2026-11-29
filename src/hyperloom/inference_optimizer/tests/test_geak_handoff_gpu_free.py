@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.common.rocm_smi import GpuVram
-from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle as sl
+from hyperloom.rounds.serving import server_lifecycle as sl
 from hyperloom.rounds.gpu.gpu_pin import (
     resolve_handoff_gpu_ids,
     resolve_handoff_gpu_ids_space,

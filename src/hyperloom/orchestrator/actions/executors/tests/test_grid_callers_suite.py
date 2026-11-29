@@ -30,7 +30,7 @@ import yaml
 from hyperloom.common.deadline import Deadline
 from hyperloom.orchestrator.conc_sweep import runner as conc_sweep
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
-from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
+from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.orchestrator.actions.executors.grid._grid_base import TS_SKIPPED_DEDUP, VariantResult
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors._suite import held_test
@@ -60,7 +60,7 @@ _PORT = 30123
 def eligible(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make every point lifecycle-eligible on ``_PORT``."""
     params = {"eligible": True, "framework": "sglang", "port": _PORT, "reason": ""}
-    monkeypatch.setattr(_server_lifecycle, "resolve_lifecycle_params", lambda _path: params)
+    monkeypatch.setattr(server_lifecycle, "resolve_lifecycle_params", lambda _path: params)
     monkeypatch.setattr(conc_sweep, "resolve_lifecycle_params", lambda _path: params)
 
 

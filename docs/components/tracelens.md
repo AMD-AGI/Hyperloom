@@ -38,7 +38,7 @@ The orchestration runtime enters TraceLens through two paths:
 Before profiling, Hyperloom lays TraceLens's runtime patch for vLLM/SGLang in a
 copy of the installed package on the host's local disk and puts that copy first
 on the profiled server's `PYTHONPATH`, through
-`src/hyperloom/orchestrator/actions/executors/_server_patcher.py` and the
+`src/hyperloom/rounds/server_patcher.py` and the
 workload environment helpers; the installed tree, which every other test and
 session imports, is never written. Each account lays its copies in a directory
 of its own that only it can write, and reuses a copy only when it laid it and no

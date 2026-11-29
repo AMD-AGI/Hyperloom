@@ -22,8 +22,8 @@ from typing import Sequence
 from hyperloom_common.unified_diff import parse_unified_diff
 from hyperloom.inference_optimizer.session import paths
 
-from hyperloom.rounds.git import git_head_sha
-from .patching._patch_laying import PatchedServer, _ensure_patched, _ensure_patched_in_place, _lay_in, _PatchPlan
+from .git import git_head_sha
+from .patch_laying import PatchedServer, _ensure_patched, _ensure_patched_in_place, _lay_in, _PatchPlan
 
 log = logging.getLogger(__name__)
 
@@ -409,7 +409,7 @@ def resolve_sglang_patch_set() -> str:
 
 def _gc_patch_deferred_to_pods() -> bool:
     """True on a multi-node controller, where the pod fan-out applies the patch."""
-    from ._multi_node_env import is_multi_node
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
 
     return is_multi_node()
 

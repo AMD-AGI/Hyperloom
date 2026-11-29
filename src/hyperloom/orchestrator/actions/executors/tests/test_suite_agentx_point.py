@@ -18,7 +18,7 @@ import yaml
 from hyperloom.common.agentx_workload import CANON_WARMUP_PER_LANE
 from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
-from hyperloom.orchestrator.actions.executors import _profile_setup
+from hyperloom.rounds import profile_setup
 from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED, suite_config
 from hyperloom.orchestrator.actions.executors._suite.rounds import (
     TOOL_CACHE_ENV,
@@ -304,7 +304,7 @@ def test_an_unprofiled_sglang_round_adds_no_instrumentation() -> None:
 
 def _atom_profiled(monkeypatch, **settings):
     monkeypatch.setattr(
-        _profile_setup, "_atom_tracelens_caps", lambda: _profile_setup._AtomTracelensCaps(True, True, True)
+        profile_setup, "_atom_tracelens_caps", lambda: profile_setup._AtomTracelensCaps(True, True, True)
     )
     base = _base()
     entrypoint = ("python3", "-m", "atom.entrypoints.openai_server")
@@ -364,7 +364,7 @@ _ENTRYPOINTS = {"vllm": ("vllm", "serve"), "atom": ("python3", "-m", "atom.entry
 def _profiled_env(monkeypatch, framework: str, envs: dict | None = None, **settings) -> dict[str, str]:
     """The server environment of an AgentX profile of ``framework`` whose point sets ``envs``."""
     monkeypatch.setattr(
-        _profile_setup, "_atom_tracelens_caps", lambda: _profile_setup._AtomTracelensCaps(True, True, True)
+        profile_setup, "_atom_tracelens_caps", lambda: profile_setup._AtomTracelensCaps(True, True, True)
     )
     base = _base()
     point = _profiled(framework, **settings)

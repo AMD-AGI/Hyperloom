@@ -289,7 +289,7 @@ def _restart_env_scope(extra_env: dict[str, str] | None, unset_env, torch_profil
 # Multi-node TraceLens SGLang patch fan-out (fail-soft). The patch set (roofline vs sglang_gc_patch) follows
 # this controller's shape mode; sglang_gc_patch only matters while capturing, so it waits for a profiling round.
 async def _apply_tracelens_patch_fanout(patch_set: str, torch_profiler_dir: str, poll_timeout_s: int) -> None:
-    from .._profile_setup import tracelens_patch_enabled as _tracelens_patch_enabled
+    from hyperloom.rounds.profile_setup import tracelens_patch_enabled as _tracelens_patch_enabled
 
     if patch_set == "none":
         log.info("restart_server_for_round: this SGLang needs no TraceLens patch set; skipping fan-out")
@@ -480,7 +480,7 @@ async def restart_server_for_round(
     async with _get_restart_lock():
         _make_profiler_dir(torch_profiler_dir)
         with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
-            from .._server_patcher import resolve_sglang_patch_set
+            from hyperloom.rounds.server_patcher import resolve_sglang_patch_set
 
             await _apply_tracelens_patch_fanout(resolve_sglang_patch_set(), torch_profiler_dir, settings.poll_timeout_s)
 

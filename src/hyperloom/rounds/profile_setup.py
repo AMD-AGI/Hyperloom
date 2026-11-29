@@ -30,7 +30,7 @@ from hyperloom.inference_optimizer.runtime_environment import prepend_launch_pat
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name
 from inference_suite.contracts import BaseLaunch, ConfigError, LaunchDelta, ProfileConfig, ServerConfig
 from inference_suite.frameworks import Framework
-from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
+from .benchmark_interpreter import resolve_probe_python
 
 log = logging.getLogger(__name__)
 
@@ -452,9 +452,9 @@ class ProfilePatch(NamedTuple):
 
 def patch_for_profile(envs: dict[str, Any], framework: str, *, vllm_checkout: Path | None = None) -> ProfilePatch:
     """Lay TraceLens's patch for the server the way the fixed-sequence profile does, in a copy of the installed
-    framework (``_server_patcher``), or of the vLLM source checkout ``vllm_checkout`` the server imports ahead of it,
+    framework (``server_patcher``), or of the vLLM source checkout ``vllm_checkout`` the server imports ahead of it,
     and write the patch status into ``envs``."""
-    from hyperloom.orchestrator.actions.executors._server_patcher import (
+    from .server_patcher import (
         ensure_sglang_patched_for_tracelens,
         ensure_vllm_patched_for_tracelens,
         resolve_sglang_gc_patch_needed,
@@ -495,7 +495,7 @@ def patch_for_profile(envs: dict[str, Any], framework: str, *, vllm_checkout: Pa
 SGLANG_PATCH_SERVER_FLAG = "--enable-shape-discovery-for-cuda-graph-profile"
 
 
-#: The ``--profiler-config`` fields only TraceLens's vLLM patch adds (``_server_patcher``): a vLLM that was not patched
+#: The ``--profiler-config`` fields only TraceLens's vLLM patch adds (``server_patcher``): a vLLM that was not patched
 #: refuses them, so the server they are passed to must run a patched vLLM.
 VLLM_PATCH_PROFILER_FIELDS: tuple[str, ...] = ("capture_torch_profiler", "detailed_trace_annotation")
 
@@ -586,7 +586,7 @@ def _apply_sglang_profile(
 
 def apply_sglang_shape_tool(envs: dict[str, Any], *, shape_discovery: bool) -> None:
     """Configure the server environment for kernel_shape_tool discovery."""
-    from hyperloom.orchestrator.actions.executors._server_patcher import kernel_shape_tool_dir
+    from .server_patcher import kernel_shape_tool_dir
 
     tool_dir = kernel_shape_tool_dir()
     if shape_discovery and tool_dir is not None:

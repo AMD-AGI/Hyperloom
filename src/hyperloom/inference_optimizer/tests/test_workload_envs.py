@@ -15,7 +15,7 @@ from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
-from hyperloom.orchestrator.actions.executors import _profile_setup as profile_setup
+from hyperloom.rounds import profile_setup
 from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from inference_suite.recipe.defaults import default_table

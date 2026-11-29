@@ -12,7 +12,7 @@ import yaml
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom.inference_optimizer.cli.benchmark_config import bind_benchmark, configure_benchmark
 from hyperloom.inference_optimizer.cli.parser import _build_parser
-from hyperloom.orchestrator.actions.executors import _server_patcher
+from hyperloom.rounds import server_patcher
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     materialize_benchmark_config,
@@ -252,7 +252,7 @@ def test_source_evidence_is_taken_after_application_and_survives_materialization
 
 def test_profile_uses_same_workload(source, tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "patched")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "patched")
     monkeypatch.delenv("PROFILE_OSL", raising=False)
     monkeypatch.delenv("HYPERLOOM_PROFILE_MAX_ITERS", raising=False)
     monkeypatch.delenv("HYPERLOOM_PROFILE_DELAY_ITERS", raising=False)

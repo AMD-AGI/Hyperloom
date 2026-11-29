@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _server_patcher as sp
+from hyperloom.rounds import server_patcher as sp
 
 
 def _mk_patches(tmp_path: Path, versions: list[str]) -> Path:

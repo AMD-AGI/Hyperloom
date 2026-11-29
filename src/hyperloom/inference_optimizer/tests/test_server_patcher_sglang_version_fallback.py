@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors._server_patcher import (
+from hyperloom.rounds.server_patcher import (
     _patch_set_writes,
     _patch_target_paths,
     _resolve_versioned_patches_dir,

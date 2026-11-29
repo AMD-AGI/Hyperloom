@@ -27,7 +27,7 @@ import yaml
 from hyperloom.common.deadline import Deadline
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from hyperloom.orchestrator.actions.executors.grid import _grid_base, _grid_runner
-from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
+from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
 from hyperloom.orchestrator.actions.executors._suite import held_test
 from hyperloom.orchestrator.actions.executors._suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.orchestrator.actions.executors import _multi_node_env

@@ -56,7 +56,7 @@ def resolve_lifecycle_params(materialized_config_path: Path) -> dict[str, Any]:
         info["reason"] = "scriptable framework (server-less; no server_lifecycle)"
         return info
 
-    from .._multi_node_env import is_multi_node
+    from hyperloom.orchestrator.actions.executors._multi_node_env import is_multi_node
 
     if is_multi_node():
         info["reason"] = "multi-node (server_lifecycle is local-only)"

@@ -275,7 +275,7 @@ def enable_profile(config_path: Path) -> None:
     """
     from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
 
-    from ._profile_setup import (
+    from hyperloom.rounds.profile_setup import (
         apply_sglang_shape_tool,
         patch_for_profile,
         shape_discovery_enabled,

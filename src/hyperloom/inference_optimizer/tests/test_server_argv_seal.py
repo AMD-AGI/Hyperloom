@@ -14,10 +14,10 @@ import yaml
 import hyperloom
 from hyperloom.inference_optimizer.framework_registry import names, server_args_env_name
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner
-from hyperloom.orchestrator.actions.executors import _profile_setup
+from hyperloom.rounds import profile_setup
 from hyperloom.orchestrator.actions.executors.workload import _workload_envs
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors.serving._server_argv import (
+from hyperloom.rounds.serving.server_argv import (
     ConfigUnreadable,
     ServerArgv,
     add_server_arg_unless_pinned,
@@ -173,9 +173,9 @@ def test_every_write_inside_a_composer_happens_above_the_seal(module, name):
 def test_profile_argument_writers_only_run_through_the_sealed_composer():
     """Every profile argument mutation reaches the fixed-sequence final seal."""
     owners = {
-        "_apply_vllm_profile": (_profile_setup, "_apply_framework_profile"),
-        "_apply_sglang_profile": (_profile_setup, "_apply_framework_profile"),
-        "_apply_framework_profile": (_profile_setup, "prepare_profile"),
+        "_apply_vllm_profile": (profile_setup, "_apply_framework_profile"),
+        "_apply_sglang_profile": (profile_setup, "_apply_framework_profile"),
+        "_apply_framework_profile": (profile_setup, "prepare_profile"),
         "prepare_profile": (_workload_envs, "_shape_request_window"),
         "apply_atom_profile_caps": (_workload_envs, "_restate_profile_capture"),
         "fit_capture_to_speculative": (_workload_envs, "_restate_profile_capture"),

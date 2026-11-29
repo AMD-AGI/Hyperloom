@@ -195,7 +195,7 @@ class _GeakDispatchMixin:
         The ``kernel_agent`` task holds every serving lane by now, but a lane only records that the round holding it
         ended, not that the server the round booted went with it.
         """
-        from ..actions.executors.serving._server_lifecycle import free_gpus_for_handoff
+        from hyperloom.rounds.serving.server_lifecycle import free_gpus_for_handoff
 
         gpus = await asyncio.to_thread(
             free_gpus_for_handoff, self.session_dir, cards, timeout_sec=_GEAK_GPU_FREE_WAIT_SEC
@@ -221,7 +221,7 @@ class _GeakDispatchMixin:
         A card still holding the VRAM of a process GEAK's run left behind fails the server's memory-balance check at
         boot, and the candidate is then dropped unvalidated. The rebench is attempted either way: this only waits.
         """
-        from ..actions.executors.serving._server_lifecycle import free_gpus_for_handoff
+        from hyperloom.rounds.serving.server_lifecycle import free_gpus_for_handoff
 
         gpus = await asyncio.to_thread(
             free_gpus_for_handoff, self.session_dir, cards, timeout_sec=_GEAK_GPU_FREE_WAIT_SEC

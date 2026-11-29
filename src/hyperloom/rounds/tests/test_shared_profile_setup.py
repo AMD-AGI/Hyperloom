@@ -11,8 +11,9 @@ import pytest
 import yaml
 
 from hyperloom.inference_optimizer.session.paths import asset_root
-from hyperloom.orchestrator.actions.executors import PatchedServer, _server_patcher
-from hyperloom.orchestrator.actions.executors._profile_setup import prepare_profile, speculative_tokens_per_step
+from hyperloom.orchestrator.actions.executors import PatchedServer
+from hyperloom.rounds import server_patcher
+from hyperloom.rounds.profile_setup import prepare_profile, speculative_tokens_per_step
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer, materialize_config_with_envs
 from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime, enable_profile
 
@@ -28,7 +29,7 @@ _PATCHED = PatchedServer(None)
 
 @pytest.fixture(autouse=True)
 def profile_environment(monkeypatch):
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "patched")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "patched")
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
     for name in (
         "PROFILE_OSL",
@@ -41,9 +42,9 @@ def profile_environment(monkeypatch):
         "TP",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(_server_patcher, "ensure_vllm_patched_for_tracelens", lambda *checkout: _PATCHED)
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", lambda: _PATCHED)
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_gc_patch_needed", lambda: True)
+    monkeypatch.setattr(server_patcher, "ensure_vllm_patched_for_tracelens", lambda *checkout: _PATCHED)
+    monkeypatch.setattr(server_patcher, "ensure_sglang_patched_for_tracelens", lambda: _PATCHED)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_gc_patch_needed", lambda: True)
 
 
 def _fixed_profile(framework: str) -> dict:
@@ -74,7 +75,7 @@ def _native_config(tmp_path: Path, framework: str, **fields) -> Path:
 def test_native_and_fixed_profiles_share_patches_not_launch_controls(tmp_path, monkeypatch, framework):
     calls = []
     monkeypatch.setattr(
-        _server_patcher,
+        server_patcher,
         f"ensure_{framework}_patched_for_tracelens",
         lambda *checkout: calls.append(framework) or _PATCHED,
     )
@@ -148,12 +149,12 @@ def test_fixed_sequence_materialization_keeps_its_capture_plan(tmp_path):
 
 
 def test_shape_tool_preserves_the_selected_native_runtime(tmp_path, monkeypatch):
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
     tool_dir = tmp_path / "kernel_shape_tool"
     tool_dir.mkdir()
     runtime_dir = tmp_path / "runtime"
     runtime_dir.mkdir()
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
     launch = {
         "version": 1,
         "env": {"PYTHONPATH": "/candidate/overlay:/inherited/server", "SGLANG_TEST": "1"},
@@ -179,8 +180,8 @@ def test_shape_tool_preserves_the_selected_native_runtime(tmp_path, monkeypatch)
 
 
 def test_missing_shape_tool_keeps_native_pythonpath(tmp_path, monkeypatch):
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: None)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: None)
     launch = {"version": 1, "env": {"PYTHONPATH": "/candidate/overlay:/runtime"}}
     path = _native_config(tmp_path, "sglang", agentx={"enabled": True, "launch_overrides": launch})
     enable_profile(path)
@@ -193,7 +194,7 @@ def test_missing_shape_tool_keeps_native_pythonpath(tmp_path, monkeypatch):
 def test_native_profile_server_imports_the_patched_copy_first(tmp_path, monkeypatch, framework):
     copy = tmp_path / "hyperloom-tracelens" / f"{framework}-0123" / "site"
     patched = PatchedServer(copy)
-    monkeypatch.setattr(_server_patcher, f"ensure_{framework}_patched_for_tracelens", lambda *checkout: patched)
+    monkeypatch.setattr(server_patcher, f"ensure_{framework}_patched_for_tracelens", lambda *checkout: patched)
     launch = {"version": 1, "env": {"PYTHONPATH": "/candidate/overlay:/runtime"}}
     path = _native_config(tmp_path, framework, agentx={"enabled": True, "launch_overrides": launch})
 
@@ -204,11 +205,11 @@ def test_native_profile_server_imports_the_patched_copy_first(tmp_path, monkeypa
 
 
 def test_shape_tool_does_not_reintroduce_an_explicitly_unset_pythonpath(tmp_path, monkeypatch):
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
     monkeypatch.setenv("PYTHONPATH", "/ambient/client")
     tool_dir = tmp_path / "kernel_shape_tool"
     tool_dir.mkdir()
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
     launch = {"version": 1, "unset_env": ["PYTHONPATH", "TRACELENS_SHAPE_DISCOVERY"]}
     path = _native_config(tmp_path, "sglang", agentx={"enabled": True, "launch_overrides": launch})
     enable_profile(path)
@@ -233,10 +234,10 @@ def test_native_vllm_timeout_preserves_a_longer_server_timeout(tmp_path, timeout
 
 @pytest.mark.parametrize("detailed", [False, True])
 def test_native_shape_setup_preserves_annotations_without_rewriting_client_body(tmp_path, monkeypatch, detailed):
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
     tool_dir = tmp_path / "kernel_shape_tool"
     tool_dir.mkdir()
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
     client_body = json.dumps({"client_option": "retained", "detailed_annotations": not detailed})
     requested = {"enabled": False, "detailed_annotations": detailed, "num_steps": 21}
     path = _native_config(
@@ -261,12 +262,12 @@ def test_native_shape_setup_preserves_annotations_without_rewriting_client_body(
 
 
 def test_fixed_shape_setup_preserves_request_options_and_capture_window(tmp_path, monkeypatch):
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
     monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "9")
     monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "2")
     tool_dir = tmp_path / "kernel_shape_tool"
     tool_dir.mkdir()
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
     envs = {
         "CONC": 4,
         "OSL": 512,
@@ -288,7 +289,7 @@ def test_fixed_shape_setup_preserves_request_options_and_capture_window(tmp_path
 @pytest.mark.parametrize("framework", ["sglang", "vllm"])
 def test_native_profile_drops_annotations_when_the_patch_did_not_apply(tmp_path, monkeypatch, framework):
     """A server that lacks the annotation fields fails rather than degrading, so an unreached patch means false."""
-    monkeypatch.setattr(_server_patcher, f"ensure_{framework}_patched_for_tracelens", lambda *checkout: None)
+    monkeypatch.setattr(server_patcher, f"ensure_{framework}_patched_for_tracelens", lambda *checkout: None)
     path = _native_config(tmp_path, framework)
     enable_profile(path)
     native = load_benchmark(path)
@@ -298,14 +299,14 @@ def test_native_profile_drops_annotations_when_the_patch_did_not_apply(tmp_path,
 
 def test_sglang_past_the_gc_range_is_not_checked_for_the_graph_capture_patch(monkeypatch):
     """SGLang 0.5.22 carries the capture tags upstream, so the profile neither looks for the patch nor marks it unavailable."""
-    from hyperloom.orchestrator.actions.executors._profile_setup import patch_for_profile
+    from hyperloom.rounds.profile_setup import patch_for_profile
 
     def _checked():
         raise AssertionError("the graph-capture patch was looked for on SGLang 0.5.22")
 
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_gc_patch_needed", lambda: False)
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", _checked)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_gc_patch_needed", lambda: False)
+    monkeypatch.setattr(server_patcher, "ensure_sglang_patched_for_tracelens", _checked)
     envs: dict = {}
     patch = patch_for_profile(envs, "sglang")
     assert patch.sitecustomize is True and patch.annotations is True and patch.site is None
@@ -318,9 +319,9 @@ def test_native_sitecustomize_profile_annotates_only_with_the_graph_capture_patc
     tmp_path, monkeypatch, laid, detailed
 ):
     """Without the graph-capture patch, an annotated decode capture breaks on multi-variant (DSA) models."""
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: None)
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", lambda: laid)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: None)
+    monkeypatch.setattr(server_patcher, "ensure_sglang_patched_for_tracelens", lambda: laid)
     path = _native_config(tmp_path, "sglang")
     enable_profile(path)
     assert load_benchmark(path)["profiler"]["torch_profiler"]["detailed_annotations"] is detailed
@@ -328,7 +329,7 @@ def test_native_sitecustomize_profile_annotates_only_with_the_graph_capture_patc
 
 @pytest.mark.parametrize("framework", ["sglang", "vllm"])
 def test_native_profile_keeps_the_operator_annotation_choice_through_a_failed_patch(tmp_path, monkeypatch, framework):
-    monkeypatch.setattr(_server_patcher, f"ensure_{framework}_patched_for_tracelens", lambda *checkout: None)
+    monkeypatch.setattr(server_patcher, f"ensure_{framework}_patched_for_tracelens", lambda *checkout: None)
     requested = {"enabled": False, "detailed_annotations": True}
     path = _native_config(tmp_path, framework, profiler={"torch_profiler": deepcopy(requested)})
     enable_profile(path)
@@ -338,13 +339,13 @@ def test_native_profile_keeps_the_operator_annotation_choice_through_a_failed_pa
 @pytest.mark.parametrize("enable_patch,expected_status", [("1", "ok"), ("0", "not_attempted")])
 def test_native_patch_retry_clears_its_stale_failure(tmp_path, monkeypatch, enable_patch, expected_status):
     path = _native_config(tmp_path, "sglang")
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", lambda: None)
+    monkeypatch.setattr(server_patcher, "ensure_sglang_patched_for_tracelens", lambda: None)
     enable_profile(path)
     failed = load_benchmark(path)["envs"]
     assert failed["HYPERLOOM_TRACELENS_PATCH_STATUS"] == "unavailable"
     assert failed["HYPERLOOM_PROFILE_DEGRADED_REASON"] == "tracelens_runtime_patch_unavailable"
     calls = []
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", lambda: calls.append(True) or _PATCHED)
+    monkeypatch.setattr(server_patcher, "ensure_sglang_patched_for_tracelens", lambda: calls.append(True) or _PATCHED)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", enable_patch)
     enable_profile(path)
     retried = load_benchmark(path)["envs"]

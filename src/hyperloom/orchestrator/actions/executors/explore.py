@@ -113,7 +113,7 @@ from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
-from .serving._server_argv import ConfigUnreadable, config_point
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_point
 from .workload._workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,

@@ -68,9 +68,14 @@ from hyperloom.inference_optimizer.framework_registry import server_args_env_nam
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
 from hyperloom.rounds.gpu.gpu_pin import pin_rocr_visible_devices
-from ..serving._server_argv import add_server_arg_unless_pinned, seal_server_argv
-from .._profile_setup import _AtomTracelensCaps, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile_caps
-from .._profile_setup import fit_capture_to_speculative
+from hyperloom.rounds.serving.server_argv import add_server_arg_unless_pinned, seal_server_argv
+from hyperloom.rounds.profile_setup import (
+    _AtomTracelensCaps,
+    _profiler_bound_holds,
+    _profiler_flag_value,
+    apply_atom_profile_caps,
+)
+from hyperloom.rounds.profile_setup import fit_capture_to_speculative
 from ._agentx_switch import agentx_env_for_conc, apply_agentx_switch
 from ._framework_runtime import (
     _apply_vllm_source_runtime,
@@ -308,7 +313,7 @@ class _RequestWindow(NamedTuple):
     vllm_profiler_cap: int
     atom_caps: _AtomTracelensCaps | None
     xdit_profiler_args: tuple[str, ...] = ()
-    #: The copy of the framework TraceLens's patch was laid in (``_server_patcher``), which the server must import.
+    #: The copy of the framework TraceLens's patch was laid in (``server_patcher``), which the server must import.
     patched_copy: Path | None = None
 
 
@@ -373,8 +378,8 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
 
 def _apply_xdit_profile(envs: dict[str, Any]) -> tuple[str, ...]:
     """Set xDiT profiler flags and write patch status; return the flags for restore."""
-    from .._server_patcher import ensure_xdit_patched_for_tracelens
-    from .._profile_setup import tracelens_patch_enabled, write_tracelens_patch_status
+    from hyperloom.rounds.server_patcher import ensure_xdit_patched_for_tracelens
+    from hyperloom.rounds.profile_setup import tracelens_patch_enabled, write_tracelens_patch_status
 
     xdit_patch_attempted = tracelens_patch_enabled()
     xdit_patched = xdit_patch_attempted and ensure_xdit_patched_for_tracelens()
@@ -458,7 +463,7 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
     vllm_cap = 0
     patched_copy: Path | None = None
     if is_profile and serves_requests:
-        from .._profile_setup import prepare_profile
+        from hyperloom.rounds.profile_setup import prepare_profile
 
         checkout = _vllm_image_source(bench, envs)
         # The copy TraceLens's patch is laid in goes ahead of that checkout (``materialize_config_with_envs``).

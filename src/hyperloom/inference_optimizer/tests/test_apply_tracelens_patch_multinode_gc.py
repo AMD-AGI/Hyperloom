@@ -130,19 +130,19 @@ def test_controller_roofline_choice_wins_over_pod_version(pod_patcher, tmp_path,
 
 @pytest.mark.parametrize(("mode", "expected"), [("sitecustomize", "graph-capture"), ("patched", "roofline")])
 def test_controller_patch_set_follows_shape_mode(monkeypatch, mode, expected):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: mode)
-    monkeypatch.setattr(_server_patcher, "_detect_installed_sglang_version", lambda: "0.5.21")
-    assert _server_patcher.resolve_sglang_patch_set() == expected
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: mode)
+    monkeypatch.setattr(server_patcher, "_detect_installed_sglang_version", lambda: "0.5.21")
+    assert server_patcher.resolve_sglang_patch_set() == expected
 
 
 def test_controller_sitecustomize_past_the_gc_range_has_no_patch_set(monkeypatch):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "_detect_installed_sglang_version", lambda: "0.5.22")
-    assert _server_patcher.resolve_sglang_patch_set() == "none"
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "_detect_installed_sglang_version", lambda: "0.5.22")
+    assert server_patcher.resolve_sglang_patch_set() == "none"
 
 
 def test_ray_entrypoint_forwards_patch_set(monkeypatch):
@@ -211,14 +211,14 @@ def _fan_out_calls(monkeypatch, tmp_path: Path, *, patch_set: str, torch_profile
     from hyperloom.inference_optimizer.multi_node import cli
     from hyperloom.inference_optimizer.multi_node._internal import external_state
     from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     monkeypatch.setattr(os, "environ", os.environ.copy())
     monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path))
     monkeypatch.delenv("HYPERLOOM_ENABLE_PATCH", raising=False)
     monkeypatch.setattr(lifecycle, "is_multi_node", lambda: True)
     monkeypatch.setattr(external_state, "external_service_url", lambda: "")
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_patch_set", lambda: patch_set)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_patch_set", lambda: patch_set)
     calls: list[str] = []
     monkeypatch.setattr(cli, "cmd_apply_tracelens_patch", lambda ns: calls.append(ns.patch_set) or 0)
 
@@ -261,7 +261,7 @@ def test_a_failed_restart_restores_the_round_env(monkeypatch, tmp_path):
     """Everything after the mutation can raise; the next round's launcher must not inherit this round's forwarding."""
     from hyperloom.inference_optimizer.multi_node._internal import external_state
     from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     def _boom() -> str:
         raise RuntimeError("patch set unresolved")
@@ -270,7 +270,7 @@ def test_a_failed_restart_restores_the_round_env(monkeypatch, tmp_path):
     monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", "sentinel")
     monkeypatch.setattr(lifecycle, "is_multi_node", lambda: True)
     monkeypatch.setattr(external_state, "external_service_url", lambda: "")
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_patch_set", _boom)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_patch_set", _boom)
 
     with pytest.raises(RuntimeError):
         asyncio.run(

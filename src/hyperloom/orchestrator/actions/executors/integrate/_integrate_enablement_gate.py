@@ -30,7 +30,7 @@ from .._integrate_attempt import IntegrateAttempt
 from ._integrate_results import _PatchBench, _uncommitted_revert
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS, RESULT_BENCHED
 from ..patching._patch_sources import _declared_stack_ops, _patch_stack_by_root, _read_patch_texts
-from ..serving._server_argv import ConfigUnreadable
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable
 from ..workload._workload_envs import FrameworkScriptMismatchError
 from ..benchmark_run.accuracy import accuracy_round_due
 

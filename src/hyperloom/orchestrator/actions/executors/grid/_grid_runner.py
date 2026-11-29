@@ -53,8 +53,8 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_poi
 from hyperloom_common.coerce import to_str_list
 from hyperloom.inference_optimizer import speculative_capability
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override, prepend_launch_path
-from ..serving._server_argv import seal_server_argv
-from ..serving._server_lifecycle import inject_lifecycle_settings
+from hyperloom.rounds.serving.server_argv import seal_server_argv
+from hyperloom.rounds.serving.server_lifecycle import inject_lifecycle_settings
 from ..agentx_point import ServerArgvInvalidError, materialize_grid_variant
 from ..workload._workload_envs import BenchmarkTarget, LaunchLayer
 

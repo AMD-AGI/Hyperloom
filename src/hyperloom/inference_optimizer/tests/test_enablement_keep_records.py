@@ -22,7 +22,7 @@ from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
 from hyperloom.orchestrator.actions.executors.patching._stack_replay_proof import replayed_stack_ops
 from hyperloom.orchestrator.delivery.checkout import checkout_of, commit_paths
 from hyperloom.rounds.git import git_head_sha
-from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.enablement.lane import _rearm_on_kept

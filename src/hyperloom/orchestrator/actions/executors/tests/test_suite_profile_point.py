@@ -15,8 +15,9 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _profile_setup, baseline, profile
-from hyperloom.orchestrator.actions.executors._profile_setup import ProfilePatch
+from hyperloom.orchestrator.actions.executors import baseline, profile
+from hyperloom.rounds import profile_setup
+from hyperloom.rounds.profile_setup import ProfilePatch
 from hyperloom.orchestrator.actions.executors.benchmark_run.records import BenchmarkAttempt
 from inference_suite.contracts import RunLayout
 
@@ -33,7 +34,7 @@ def _agentx_point(path: Path) -> Path:
 @pytest.fixture
 def unpatched(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        _profile_setup, "patch_for_profile", lambda envs, framework: ProfilePatch(True, False, None, True)
+        profile_setup, "patch_for_profile", lambda envs, framework: ProfilePatch(True, False, None, True)
     )
 
 

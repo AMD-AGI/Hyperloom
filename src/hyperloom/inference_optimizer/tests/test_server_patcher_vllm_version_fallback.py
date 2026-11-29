@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _server_patcher as sp
+from hyperloom.rounds import server_patcher as sp
 
 _RC_DEV_LOCAL = "0.22.1rc1.dev259+g23d65ff98.localfp8.aiter1be6"
 
