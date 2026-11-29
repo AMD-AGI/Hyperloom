@@ -11,12 +11,13 @@ import json
 import os
 import shlex
 import subprocess
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from .._internal import infera_support
 from .._internal.env_safety import filter_forward_env
+from .._internal.graph_captures import drop_graph_captures
 from .._internal.log import info, warn, err
 from .._internal.server_args_safety import ServerArgsRejected, validate_server_args
 from .._internal.ssh_client import RemoteScript
@@ -108,12 +109,10 @@ def _collect_forward_env() -> dict[str, str]:
 
 @dataclass(frozen=True)
 class _FanoutOptions:
-    """How one infera command runs its SSH fan-outs: the per-pod timeout, whether pod output is echoed, and the PD role
-    whose own torch profiler subdir the pods write to (empty for none)."""
+    """How one infera command runs its SSH fan-outs: the per-pod timeout and whether pod output is echoed."""
 
     poll_timeout: int
     print_logs: bool
-    role: str = ""
 
 
 def _ssh_timeout_record(ip: str, port: int) -> dict[str, Any]:
@@ -129,13 +128,10 @@ def _infera_fanout_launch(
     label: str,
     options: _FanoutOptions,
 ) -> tuple[int, list[dict]]:
-    """Ship + run launch_infera_node.py on each GPU pod over SSH; a PD role gets its own torch profiler subdir."""
+    """Ship + run launch_infera_node.py on each GPU pod over SSH."""
     poll_timeout = options.poll_timeout
-    role = options.role
     script = read_bundled_pod_python_script("launch_infera_node.py", LAUNCHER_DEPS)
     forward_env = _collect_forward_env()
-    if role and forward_env.get("SGLANG_TORCH_PROFILER_DIR"):
-        forward_env["SGLANG_TORCH_PROFILER_DIR"] = str(Path(forward_env["SGLANG_TORCH_PROFILER_DIR"]) / role)
     if forward_env:
         info(f"{label}: forwarding {len(forward_env)} tuning env vars to SSH child")
     results: list[dict] = []
@@ -329,7 +325,7 @@ def _infera_launch_pd_groups(
             f"nnodes={rnnodes} pods={len(targets)} kv={kv} extra={rextra!r}"
         )
         rc, all_results[role] = _infera_fanout_launch(
-            state, launch_args, list(targets), label=f"restart-{role}", options=replace(fanout, role=role)
+            state, launch_args, list(targets), label=f"restart-{role}", options=fanout
         )
         rc_total = rc_total or rc
     # Persist inferred PD topology so resume fast-path and KB keys match launch.
@@ -380,11 +376,14 @@ def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framew
     state["last_restart_forward_env"] = _mn_cli.per_round_forward_overrides()
 
 
-def _infera_ensure_frontend(state: dict[str, Any], model: str, timeout: int) -> tuple[int, list[dict]]:
-    """Start the frontend on each router pod that has none running; a running frontend is left as is.
+def _infera_ensure_frontend(state: dict[str, Any], model: str) -> tuple[int, list[dict]]:
+    """Start the frontend on each router pod that has none running and wait for its port; a running frontend is left
+    as is.
 
-    Each frontend listens on its pod's :func:`infera_support.frontend_port` for ``service_url``.
+    Each frontend listens on its pod's :func:`infera_support.frontend_port` for ``service_url``; a pod whose frontend
+    does not listen in time fails with its log tail.
     """
+    timeout = infera_support.INFERA_FRONTEND_READY_S + 30
     service_url = str(state.get("service_url") or "")
     rc_total = 0
     results: list[dict] = []
@@ -449,7 +448,7 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
                 f"infera resume: same config (framework={framework} model={args.model} "
                 f"tp={args.tp} pd_mode={pd_mode}) and all pods alive; skipping kill+launch"
             )
-            rc, frontend = _infera_ensure_frontend(state, args.model, probe_timeout)
+            rc, frontend = _infera_ensure_frontend(state, args.model)
             print(
                 json.dumps(
                     {"backend": "infera", "pd_mode": pd_mode, "rc": rc, "resumed": True, "router": frontend},
@@ -458,11 +457,12 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
             )
             return 0 if rc == 0 else 1
 
+    drop_graph_captures()
     if pd_mode == "disaggregated":
         rc_total, all_results = _infera_launch_pd_groups(state, args, framework, kv, fanout)
     else:
         rc_total, all_results = _infera_launch_workers(state, args, framework, fanout)
-    rc, all_results["router"] = _infera_ensure_frontend(state, args.model, fanout.poll_timeout)
+    rc, all_results["router"] = _infera_ensure_frontend(state, args.model)
     rc_total = rc_total or rc
 
     _record_last_restart(state, args, framework, pd_mode)

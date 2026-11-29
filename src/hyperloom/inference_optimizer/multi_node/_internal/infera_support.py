@@ -18,6 +18,7 @@ INFERA_SSH_PORT_ROLE_STRIDE = 10
 INFERA_FRONTEND_NEEDLE = "infera.server"
 INFERA_FRONTEND_DEFAULT_PORT = 8000
 INFERA_FRONTEND_LOG = "/tmp/hyperloom-infera-frontend.log"
+INFERA_FRONTEND_READY_S = 120
 
 
 def frontend_port(ip: str, service_url: str) -> int:
@@ -34,13 +35,23 @@ def frontend_port(ip: str, service_url: str) -> int:
 
 
 def frontend_ensure_payload(port: int, model: str) -> str:
-    """Bash that starts the frontend detached on the pod unless a frontend process already runs there."""
+    """Bash that starts the frontend detached on the pod unless a frontend process already runs there, then waits up to
+    ``INFERA_FRONTEND_READY_S`` for ``port`` to listen; exits non-zero with the log tail when it does not."""
+    needle = shlex.quote("[" + INFERA_FRONTEND_NEEDLE[0] + "]" + INFERA_FRONTEND_NEEDLE[1:])
     command = (
         f"python3 -m {INFERA_FRONTEND_NEEDLE} --host 0.0.0.0 --port {port} --router-tokenizer-path {shlex.quote(model)}"
     )
     return (
-        f"pgrep -f {shlex.quote('[' + INFERA_FRONTEND_NEEDLE[0] + ']' + INFERA_FRONTEND_NEEDLE[1:])} >/dev/null || "
-        f"(setsid nohup {command} >> {INFERA_FRONTEND_LOG} 2>&1 < /dev/null &)"
+        f"pgrep -f {needle} >/dev/null && exit 0\n"
+        f"setsid nohup {command} >> {INFERA_FRONTEND_LOG} 2>&1 < /dev/null &\n"
+        f"for _ in $(seq 1 {INFERA_FRONTEND_READY_S}); do\n"
+        f"  (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && exit 0\n"
+        f"  pgrep -f {needle} >/dev/null || break\n"
+        "  sleep 1\n"
+        "done\n"
+        f"echo 'infera frontend is not listening on :{port}' >&2\n"
+        f"tail -n 20 {INFERA_FRONTEND_LOG} >&2\n"
+        "exit 1\n"
     )
 
 

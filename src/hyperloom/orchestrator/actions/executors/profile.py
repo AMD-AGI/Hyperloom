@@ -730,7 +730,7 @@ def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
 
 
 @contextlib.asynccontextmanager
-async def _engine_profile_window(round_trace_root: str, since_unix: float = 0.0):
+async def _engine_profile_window(round_trace_root: str, since_unix: float):
     """Run the body with a profiling window on the multi-node engines: per-role step windows on the PD engines of a
     node-list session in ``steps`` mode, else a warmup-then-bounded window (the PD engines, else the Infera workers).
 

@@ -105,9 +105,17 @@ def select_pd_node_traces(root: str, since_unix: float) -> dict[str, list[str]]:
 
 
 def pd_profile_mode() -> str:
-    """The PD engine profiling mode, ``HYPERLOOM_MN_PD_PROFILE_MODE``: ``time`` (default) or ``steps``."""
-    mode = os.environ.get("HYPERLOOM_MN_PD_PROFILE_MODE", "").strip().lower()
-    return PD_PROFILE_MODE_STEPS if mode == PD_PROFILE_MODE_STEPS else PD_PROFILE_MODE_TIME
+    """The PD engine profiling mode, ``HYPERLOOM_MN_PD_PROFILE_MODE``: ``time`` (default) or ``steps``.
+
+    Raises:
+        ValueError: the variable names another mode.
+    """
+    mode = os.environ.get("HYPERLOOM_MN_PD_PROFILE_MODE", "").strip().lower() or PD_PROFILE_MODE_TIME
+    if mode not in (PD_PROFILE_MODE_TIME, PD_PROFILE_MODE_STEPS):
+        raise ValueError(
+            f"HYPERLOOM_MN_PD_PROFILE_MODE={mode!r}: expected {PD_PROFILE_MODE_TIME!r} or {PD_PROFILE_MODE_STEPS!r}"
+        )
+    return mode
 
 
 def _pd_step_window(role: str) -> dict[str, Any]:
@@ -176,16 +184,16 @@ async def trigger_pd_engine_profile(
 
 
 def _running_requests(load: Any) -> int | None:
-    """The running requests in an SGLang ``/get_load`` body (one entry per DP rank, or one dict), else ``None``."""
-    entries = load if isinstance(load, list) else [load]
-    counts = [entry.get("num_reqs") for entry in entries if isinstance(entry, dict)]
+    """The running requests in an SGLang ``/v1/loads`` body (one ``loads`` entry per DP rank), else ``None``."""
+    entries = load.get("loads") if isinstance(load, dict) else None
+    counts = [entry.get("num_running_reqs") for entry in entries or [] if isinstance(entry, dict)]
     if not counts or not all(isinstance(count, int) for count in counts):
         return None
     return sum(counts)
 
 
 async def pd_role_busy(roles: tuple[str, ...] | list[str]) -> dict[str, bool | None]:
-    """Whether every engine of each of ``roles`` is running requests, from its ``GET /get_load``.
+    """Whether every engine of each of ``roles`` is running requests, from its ``GET /v1/loads``.
 
     Returns:
         dict[str, bool | None]: Per role, ``True`` when all its engines run requests, ``False`` when one is idle, and
@@ -198,7 +206,7 @@ async def pd_role_busy(roles: tuple[str, ...] | list[str]) -> dict[str, bool | N
     async def _load(client: Any, base_url: str) -> int | None:
         """The running requests of one engine, ``None`` when its load cannot be read."""
         try:
-            resp = await client.get(f"{base_url}/get_load")
+            resp = await client.get(f"{base_url}/v1/loads", params={"include": "core"})
             return _running_requests(resp.json()) if resp.status_code == 200 else None
         except (_httpx.HTTPError, ValueError):
             return None

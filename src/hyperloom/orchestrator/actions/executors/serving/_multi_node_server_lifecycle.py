@@ -26,7 +26,6 @@ from hyperloom.inference_optimizer.multi_node._internal.server_args_safety impor
     validate_server_args,
 )
 from .._multi_node_env import _read_state, is_multi_node, is_pd_session
-from ._graph_captures import drop_graph_captures
 from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
 
 # Scoped env flag (set by the roofline compute-bound re-profile) that tells this restart to strip DP-attention /
@@ -401,7 +400,7 @@ def _restart_namespace(
 
 
 def _make_profiler_dir(torch_profiler_dir: str) -> None:
-    """Create the round's torch profiler dir when one is set and clear the previous server's graph captures in it.
+    """Create the round's torch profiler dir when one is set.
 
     Raises:
         ServerRestartFailed: the dir cannot be created.
@@ -412,7 +411,6 @@ def _make_profiler_dir(torch_profiler_dir: str) -> None:
         Path(torch_profiler_dir).mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise ServerRestartFailed(f"cannot mkdir torch_profiler_dir {torch_profiler_dir!r}: {exc}") from exc
-    drop_graph_captures(torch_profiler_dir)
 
 
 async def restart_server_for_round(

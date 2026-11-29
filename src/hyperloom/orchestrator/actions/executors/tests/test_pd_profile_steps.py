@@ -16,6 +16,9 @@ from hyperloom.inference_optimizer.multi_node import pd_session
 from hyperloom.orchestrator.actions.executors import _multi_node_env, _pd_profile_window, profile
 from hyperloom.orchestrator.actions.executors.serving import _pd_round_server as rs
 
+# Bound here so its is_pd_session is the real one, not the window fixture's patch.
+from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle  # noqa: F401
+
 _ROLE_BY_PORT = {8010: "prefill", 8020: "decode"}
 _URLS = {"prefill": ["http://10.0.0.1:8010"], "decode": ["http://10.0.0.2:8020"]}
 
@@ -30,8 +33,8 @@ def engines(monkeypatch: pytest.MonkeyPatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         role = _ROLE_BY_PORT[request.url.port]
-        if request.url.path == "/get_load":
-            return httpx.Response(200, json=load.get(role, [{"num_reqs": 0}]))
+        if request.url.path == "/v1/loads":
+            return httpx.Response(200, json=load.get(role, {"loads": [{"num_running_reqs": 0}]}))
         seen.append((role, request.url.path, json.loads(request.content or b"{}")))
         return httpx.Response(status.get(f"{role}{request.url.path}", 200))
 
@@ -90,18 +93,11 @@ def test_steps_mode_step_counts_and_stack_follow_env(engines, monkeypatch: pytes
     assert starts["prefill"]["with_stack"] is True and starts["decode"]["with_stack"] is True
 
 
-def test_time_mode_is_the_default_and_sends_only_the_output_dir_and_stack_flag(engines, tmp_path: Path) -> None:
-    seen, _status, _load = engines
+def test_an_unknown_profile_mode_is_refused(engines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "step")
 
-    asyncio.run(rs.trigger_pd_engine_profile("start", {"output_dir": str(tmp_path)}))
-    asyncio.run(rs.trigger_pd_engine_profile("stop"))
-
-    assert seen == [
-        ("prefill", "/start_profile", {"output_dir": str(tmp_path / "prefill" / "0"), "with_stack": False}),
-        ("decode", "/start_profile", {"output_dir": str(tmp_path / "decode" / "0"), "with_stack": False}),
-        ("prefill", "/stop_profile", {}),
-        ("decode", "/stop_profile", {}),
-    ]
+    with pytest.raises(ValueError, match="step"):
+        asyncio.run(rs.trigger_pd_engine_profile("start", {"output_dir": str(tmp_path)}))
 
 
 def test_start_reaches_only_the_given_roles_and_returns_those_that_accepted(engines, tmp_path: Path) -> None:
@@ -117,8 +113,8 @@ def test_start_reaches_only_the_given_roles_and_returns_those_that_accepted(engi
 
 def test_a_role_is_busy_only_when_its_engines_run_requests(engines) -> None:
     _seen, _status, load = engines
-    load["prefill"] = [{"dp_rank": 0, "num_reqs": 0}, {"dp_rank": 1, "num_reqs": 3}]
-    load["decode"] = [{"dp_rank": 0, "num_reqs": 0}]
+    load["prefill"] = {"loads": [{"dp_rank": 0, "num_running_reqs": 0}, {"dp_rank": 1, "num_running_reqs": 3}]}
+    load["decode"] = {"loads": [{"dp_rank": 0, "num_running_reqs": 0}]}
 
     assert asyncio.run(rs.pd_role_busy(["prefill", "decode"])) == {"prefill": True, "decode": False}
 

@@ -62,7 +62,7 @@ The following table lists all hand-off variables.
 | `HYPERLOOM_MN_EXT_PREFILL_IPS` | infera | PD only | Prefill pod IPs, comma-separated, in rank order. |
 | `HYPERLOOM_MN_EXT_DECODE_IPS` | infera | PD only | Decode pod IPs, comma-separated, in rank order. |
 | `HYPERLOOM_MN_EXT_WORKER_IPS` | infera | aggregated | Worker pod IPs, comma-separated, leader first. At least one of `_PREFILL_IPS`, `_DECODE_IPS`, or `_WORKER_IPS` is required for infera. |
-| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | no | Frontend pod IPs, comma-separated. Each restart starts `python3 -m infera.server` on these pods unless it already runs; their SSH port is the base plus `+20`. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | no | Frontend pod IPs, comma-separated. Each restart starts `python3 -m infera.server` on these pods unless it already runs, and fails when it does not listen within 120 s; their SSH port is the base plus `+20`. |
 | `HYPERLOOM_MN_EXT_SSH_PORT` | infera | no | SSH base port (default `2233`). The decode role adds offset `+10`; each pod in a multi-node role adds its rank. |
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | no | `known_hosts` path. Omit to use a relaxed host-key check. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | no | Ray head IP — Dashboard on `:8265`, GCS on `:6379` (KubeRay's `<rayCluster>-head-svc`). Omit for benchmark-only mode with no per-round restarts. |
@@ -193,7 +193,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 | `TRACELENS_ROOT` | TraceLens checkout path under `${NFS_SHARED_ROOT}` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
-| `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window, opened once all its engines report running requests on `GET /get_load` |
+| `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window, opened once all its engines report running requests on `GET /v1/loads` |
 | `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS` / `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Steps a role records in `steps` mode (default 8 prefill, split by stage; 40 decode) |
 | `HYPERLOOM_MN_PROFILE_WARMUP_S` | Seconds into the benchmark before a profiling window may open (default 60) |
 | `HYPERLOOM_MN_PROFILE_WARMUP_MAX_S` | In `steps` mode, the longest a role's window waits for its engines to run requests (default 1800) |
