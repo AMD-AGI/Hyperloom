@@ -77,6 +77,22 @@ def _pending_replay_window(coord: Coordinator, tmp_path: Path) -> tuple[Path, st
     return target, window.id
 
 
+_OVERLAY = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-stock\n+replayed\n"
+
+
+def _pending_replay_window(coord: Coordinator, tmp_path: Path) -> tuple[Path, str]:
+    """An install tree a replay's overlay was landed in before the process died; the patched file and the window id."""
+    from hyperloom.orchestrator.delivery.change import Written, open_window
+
+    target = tmp_path / "dist-packages" / "pkg" / "mod.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("stock\n", encoding="utf-8")
+    window = open_window(coord.session_dir, "replay_warm_recipe", "warm")
+    assert isinstance(window.land(tmp_path / "dist-packages", _OVERLAY, "000_overlay.diff"), Written)
+    assert target.read_text(encoding="utf-8") == "replayed\n"
+    return target, window.id
+
+
 @pytest.mark.asyncio
 async def test_resume_rolls_back_recipe_checkout_and_kernel(
     coord: Coordinator,

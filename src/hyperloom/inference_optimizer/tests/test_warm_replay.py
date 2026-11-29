@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 import json
 from typing import Any
@@ -16,8 +17,13 @@ import pytest
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.breakdown.recorder.phase_event import is_phase_transition_row
-from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import restore_warm_kernel_snapshots
-from hyperloom.orchestrator.delivery.checkout import commit_paths
+from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
+from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
+    _stamp_warm_patch_outcome,
+    restore_warm_kernel_snapshots,
+)
+from hyperloom.orchestrator.delivery import change as change_mod
+from hyperloom.orchestrator.delivery.change import Phase, window_record
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.phases import prelude_warm_settle as warm_settle_mod
 from hyperloom.orchestrator.phases import prelude_warm_kernel as prelude_warm_kernel_mod
@@ -2185,54 +2191,32 @@ async def test_enqueue_failure_retains_pending_when_kernel_restore_fails(
 
 
 def test_combined_replay_revert_rolls_back_recipe_and_kernel(tmp_path, monkeypatch):
-    coord = _make_coord(
-        tmp_path,
-        warm_start_recipe=_warm_recipe_t1(),
-    )
-    coord.shared_state.baseline_tput = 600.0
+    coord, tree, result, params = _replayed_on_a_git_tree(tmp_path)
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 5.0}
-    recipe_rollbacks: list[tuple[str, str]] = []
     kernel_rollbacks: list[list[dict]] = []
-
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
-
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda target, sha, manifest=None: recipe_rollbacks.append((target, sha)) or {"ok": True, "errors": []},
-    )
     monkeypatch.setattr(
         warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: kernel_rollbacks.append(applied) or {"ok": True, "errors": []},
     )
-    coord.shared_state.warm_replay_pending = {
-        "recipe_patch_target": "/repo",
-        "recipe_patch_pre_sha": "abc",
-        "recipe_patch_snapshot_manifest": {"manifest_path": "/repo.json"},
-    }
-    task = _StubTask(
-        task_id="combined",
-        params={
-            "baseline_tput_anchor": 600.0,
-            "extra_server_args": "--recipe --kernel",
-            "extra_envs": {"RECIPE": "1", "KERNEL": "1"},
-            "warm_kernel_plan": [{"column": "rewrite"}],
-            "warm_kernel_apply_results": [{"manifest_path": "/tmp/m"}],
-        },
+    params.update(
+        extra_server_args="--recipe --kernel",
+        extra_envs={"RECIPE": "1", "KERNEL": "1"},
+        warm_kernel_plan=[{"column": "rewrite"}],
+        warm_kernel_apply_results=[{"manifest_path": "/tmp/m"}],
     )
+    assert (tree / "python" / "sglang" / "srt" / "ppe.py").is_file()
 
     coord.phase_prelude.promote_warm_replay(
-        {
-            "status": "succeeded",
-            "output_throughput": 500.0,
-        },
-        task=task,
+        {**result, "output_throughput": 500.0, "warm_kernel_apply_results": []},
+        task=_StubTask(task_id="combined", params=params),
     )
 
-    assert recipe_rollbacks == [("/repo", "abc")]
+    assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+    assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
     assert kernel_rollbacks == [[{"manifest_path": "/tmp/m"}]]
     assert coord.shared_state.warm_replay_outcome["kernel"]["status"] == "reverted"
+    assert coord.shared_state.warm_replay_pending == {}
 
 
 @pytest.mark.asyncio
@@ -2403,54 +2387,30 @@ def test_combined_keep_retains_validated_framework_root_without_reapply(
     tmp_path,
 ):
     checkout, patch_content = _git_repo_for_required_patch(tmp_path)
-    subprocess.run(
-        ["git", "apply", "-"],
-        cwd=checkout,
-        input=patch_content.encode(),
-        check=True,
-        capture_output=True,
-    )
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     coord.shared_state.baseline_tput = 600.0
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
-    task = _StubTask(
-        params={
-            "baseline_tput_anchor": 600.0,
-            "required_patch_timeline": True,
-            "patches": [
-                {
-                    "patch_file": "patch/overlays/000000/00-p.patch",
-                    "patch_content": patch_content,
-                }
-            ],
-            "extra_server_args": "--recipe --kernel",
-            "extra_envs": {"VLLM_RECIPE": "1", "KERNEL_ONLY": "1"},
-            "recipe_extra_server_args": "--recipe",
-            "recipe_extra_envs": {"VLLM_RECIPE": "1"},
-            "warm_kernel_plan": [],
-            "warm_kernel_apply_results": [],
-        }
-    )
+    params = {
+        "baseline_tput_anchor": 600.0,
+        "required_patch_timeline": True,
+        "patches": [
+            {
+                "patch_file": "patch/overlays/000000/00-p.patch",
+                "patch_content": patch_content,
+                "framework_root": str(checkout),
+            }
+        ],
+        "extra_server_args": "--recipe --kernel",
+        "extra_envs": {"VLLM_RECIPE": "1", "KERNEL_ONLY": "1"},
+        "recipe_extra_server_args": "--recipe",
+        "recipe_extra_envs": {"VLLM_RECIPE": "1"},
+        "warm_kernel_plan": [],
+        "warm_kernel_apply_results": [],
+    }
+    result = _replay_for_real(coord, params)
+    assert result["warm_patches_applied"] == [{"patch_file": "patch/overlays/000000/00-p.patch", "status": "applied"}]
 
-    coord.phase_prelude.promote_warm_replay(
-        {
-            "status": "succeeded",
-            "output_throughput": 612.0,
-            "warm_patch_target": str(checkout),
-            "warm_patch_pre_sha": "base-sha",
-            "warm_patch_snapshot_manifest": {
-                "repo_path": str(checkout),
-                "manifest_path": str(tmp_path / "manifest.json"),
-            },
-            "warm_patches_applied": [
-                {
-                    "patch_file": "patch/overlays/000000/00-p.patch",
-                    "status": "applied",
-                }
-            ],
-        },
-        task=task,
-    )
+    coord.phase_prelude.promote_warm_replay(result, task=_StubTask(params=params))
 
     assert "persisted = True" in (checkout / "vllm" / "fp8.py").read_text()
     assert coord.shared_state.warm_replay_outcome["status"] == "reproduced"
@@ -2474,6 +2434,7 @@ def test_combined_keep_retains_validated_framework_root_without_reapply(
 
 
 def test_checkout_promotion_failure_rejects_keep_and_rolls_kernel(tmp_path, monkeypatch):
+    """A replay whose pending record names no change window has nothing to promote from, or to unwind by."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     coord.shared_state.baseline_tput = 600.0
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
@@ -2482,13 +2443,6 @@ def test_checkout_promotion_failure_rejects_keep_and_rolls_kernel(tmp_path, monk
         warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: kernel_rollbacks.append(applied) or {"ok": True, "errors": []},
-    )
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
-
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda *_args: {"ok": True, "errors": []},
     )
     task = _StubTask(
         params={
@@ -2501,64 +2455,65 @@ def test_checkout_promotion_failure_rejects_keep_and_rolls_kernel(tmp_path, monk
             "warm_kernel_apply_results": [{"manifest_path": "/tmp/m"}],
         }
     )
-    mirror = tmp_path / "mirror"
-    other = tmp_path / "other"
-    mirror.mkdir()
-    other.mkdir()
 
     coord.phase_prelude.promote_warm_replay(
         {
             "status": "succeeded",
             "output_throughput": 612.0,
-            "warm_patch_target": str(mirror),
-            "warm_patch_pre_sha": "abc",
-            "warm_patch_snapshot_manifest": {
-                "repo_path": str(other),
-                "manifest_path": str(tmp_path / "manifest.json"),
-            },
+            "warm_patch_result": {"patches": [{"patch_ref": "p.patch", "status": "applied", "target_repo": "/mirror"}]},
         },
         task=task,
     )
 
-    assert coord.shared_state.warm_replay_outcome["status"] == "promotion_failed"
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "promotion_failed"
+    assert outcome["reason"] == "validated_recipe_checkout_incomplete"
     assert coord.shared_state.optimization_stack == []
     assert kernel_rollbacks == [[{"manifest_path": "/tmp/m"}]]
 
 
-def _promote_sglang_and_tuning_trees(tmp_path, *, tuning_snapshot_of: str):
-    """Resolve the promoted checkout of a replay that patched ``sglang`` and ``tuning`` under ``tmp_path``.
-
-    The tuning tree's snapshot manifest names the tree ``tuning_snapshot_of``.
-    """
+def _replayed_on_two_trees(tmp_path: Path) -> tuple[Coordinator, list[Path], dict, dict]:
+    """A replay whose two overlays landed in two checkouts, measured and ready to promote."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    sglang = tmp_path / "sglang"
-    tuning = tmp_path / "tuning"
-    sglang.mkdir()
-    tuning.mkdir()
-    task = _StubTask(
-        params={
-            "required_patch_timeline": True,
-            "patches": [{"patch_file": "p.patch", "framework_root": str(sglang)}],
-        }
-    )
-    tuning_snapshot = {"repo_path": str(tmp_path / tuning_snapshot_of)}
-    return coord.phase_prelude._resolve_promoted_recipe_checkout(
-        {
-            "warm_patch_trees": [
-                {"root": str(sglang), "pre_sha": "abc", "snapshot_manifest": {"repo_path": str(sglang)}},
-                {"root": str(tuning), "pre_sha": "def", "snapshot_manifest": tuning_snapshot},
-            ],
-        },
-        task,
-    )
+    coord.shared_state.baseline_tput = 600.0
+    coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
+    trees = [_stock_sglang_tree(tmp_path / name) for name in ("sglang", "tuning")]
+    params = {
+        "baseline_tput_anchor": 600.0,
+        "required_patch_timeline": True,
+        "patches": [
+            {"patch_file": f"patch/overlays/000001/0{i}.patch", "patch_content": _PPE_OVERLAY, "framework_root": str(t)}
+            for i, t in enumerate(trees)
+        ],
+        "extra_server_args": "--recipe",
+        "extra_envs": {},
+    }
+    return coord, trees, _replay_for_real(coord, params), params
 
 
 def test_every_patched_tree_is_promoted(tmp_path):
     """A replay spanning two checkouts has to promote both, not just the first."""
-    ok, promotion = _promote_sglang_and_tuning_trees(tmp_path, tuning_snapshot_of="tuning")
+    coord, trees, result, params = _replayed_on_two_trees(tmp_path)
+    stock_heads = [_tree_git(tree, "rev-parse", "HEAD").strip() for tree in trees]
+
+    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(result, _StubTask(params=params))
 
     assert ok is True
-    assert promotion["target_repos"] == [str(tmp_path / "sglang"), str(tmp_path / "tuning")]
+    assert promotion["target_repos"] == [str(tree) for tree in trees]
+    assert promotion["target_repo"] == str(trees[0])
+    for tree, stock_head in zip(trees, stock_heads):
+        assert _tree_git(tree, "rev-parse", "HEAD~1").strip() == stock_head
+        assert _tree_git(tree, "show", "--format=%s", "--name-only", "HEAD").split() == [
+            "hyperloom",
+            "KEEP",
+            "replay_warm_recipe",
+            "python/sglang/srt/environ.py",
+            "python/sglang/srt/ppe.py",
+        ]
+        assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+    window = window_record(tmp_path, coord.shared_state.warm_replay_pending["recipe_window"])
+    assert window.phase is Phase.ACCEPTED
+    assert [move.top for move in window.commits] == [str(tree) for tree in trees]
 
 
 def test_a_nogit_apply_counts_as_a_replayed_overlay(tmp_path):
@@ -2594,39 +2549,39 @@ def test_a_nogit_apply_counts_as_a_replayed_overlay(tmp_path):
     assert coord.shared_state.optimization_stack, "the reproduced overlay has to reach the stack"
 
 
-def test_a_nogit_tree_promotes_on_the_backups_that_restore_it(tmp_path):
-    """A pip-installed framework has no sha; its backups are the restore channel."""
+def _replayed_on_an_install_tree(tmp_path: Path, *, held: str = "stock\n") -> tuple[Coordinator, Path, dict, dict]:
+    """A replay of one overlay onto a pip-installed framework, a tree no checkout tracks, that holds ``held``."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     install_root = tmp_path / "dist-packages"
-    install_root.mkdir()
-    task = _StubTask(
-        params={
-            "required_patch_timeline": True,
-            "patches": [{"patch_file": "p.patch", "framework_root": str(install_root)}],
-        }
-    )
+    target = install_root / "vllm" / "fp8.py"
+    target.parent.mkdir(parents=True)
+    target.write_text(held, encoding="utf-8")
+    overlay = "--- a/vllm/fp8.py\n+++ b/vllm/fp8.py\n@@ -1 +1 @@\n-stock\n+replayed\n"
+    params = {
+        "required_patch_timeline": True,
+        "patches": [{"patch_file": "p.patch", "patch_content": overlay, "framework_root": str(install_root)}],
+    }
+    return coord, target, _replay_for_real(coord, params), params
 
-    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(
-        {
-            "warm_patch_trees": [
-                {
-                    "root": str(install_root),
-                    "pre_sha": "",
-                    "snapshot_manifest": None,
-                    "nogit_backups": [{"path": "vllm/fp8.py", "backup": str(tmp_path / "b.bin")}],
-                },
-            ],
-        },
-        task,
-    )
+
+def test_a_tree_no_checkout_tracks_is_promoted_as_written(tmp_path):
+    """A pip-installed framework has no commit to make; the window's record of its files is the way back."""
+    coord, target, result, params = _replayed_on_an_install_tree(tmp_path)
+    assert result["warm_patches_applied"] == [{"patch_file": "p.patch", "status": "applied_nogit"}]
+
+    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(result, _StubTask(params=params))
 
     assert ok is True
-    assert promotion["target_repos"] == [str(install_root)]
+    assert promotion["target_repos"] == [str(tmp_path / "dist-packages")]
+    assert target.read_text(encoding="utf-8") == "replayed\n"
+    window = window_record(tmp_path, coord.shared_state.warm_replay_pending["recipe_window"])
+    assert (window.phase, window.commits) == (Phase.ACCEPTED, ())
 
 
-def test_a_tree_that_names_no_checkout_is_still_refused(tmp_path):
+def test_a_replay_that_recorded_no_tree_is_refused(tmp_path):
     """A record that cannot say which tree it patched is not promotable."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
+    coord.shared_state.warm_replay_pending = {"recipe_window": "replay_warm_recipe-warm-00000000"}
     task = _StubTask(
         params={
             "required_patch_timeline": True,
@@ -2634,155 +2589,64 @@ def test_a_tree_that_names_no_checkout_is_still_refused(tmp_path):
         }
     )
 
-    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(
-        {"warm_patch_trees": [{"root": "", "pre_sha": "", "snapshot_manifest": None, "nogit_backups": []}]},
-        task,
-    )
+    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout({}, task)
 
     assert ok is False
     assert promotion["failure"] == "validated_recipe_checkout_incomplete"
 
 
-def test_one_tree_failing_validation_rejects_the_whole_promotion(tmp_path):
-    """The gain came from the whole set, so a half-promoted replay is not a win."""
-    # Snapshot taken against a different tree than the one patched.
-    ok, promotion = _promote_sglang_and_tuning_trees(tmp_path, tuning_snapshot_of="sglang")
-
-    assert ok is False
-    assert promotion["failure"] == "validated_recipe_checkout_manifest_mismatch"
-
-
-def test_rollback_restores_a_nogit_tree_from_its_backups(tmp_path, monkeypatch):
-    """A pip-installed framework has no manifest; its backups are the way back."""
-    from hyperloom.orchestrator.phases import warm_replay_stack
-
-    restored: list[list] = []
+def _kernel_half_reverts(monkeypatch) -> None:
     monkeypatch.setattr(
-        warm_replay_stack,
-        "_revert_warm_patch_state",
-        lambda root, *, pre_sha="", snapshot_manifest=None, nogit_backups=None: (
-            restored.append(nogit_backups) or {"ok": True, "errors": []}
-        ),
-    )
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    monkeypatch.setattr(
-        warm_settle_mod,
-        "revert_warm_kernel_patches",
-        lambda applied, snapshots=None: {"ok": True, "errors": []},
-    )
-    backups = [{"target": "vllm/fp8.py", "backup": "/tmp/0000.bin"}]
-
-    outcome = coord.phase_prelude.rollback_combined_warm(
-        {
-            "warm_patch_trees": [
-                {
-                    "root": "/usr/local/lib/python3.12/dist-packages",
-                    "pre_sha": "",
-                    "snapshot_manifest": None,
-                    "nogit_backups": backups,
-                    "mutated": True,
-                },
-            ],
-        },
-        _StubTask(params={}),
+        warm_settle_mod, "revert_warm_kernel_patches", lambda applied, snapshots=None: {"ok": True, "errors": []}
     )
 
-    assert outcome["ok"] is True
-    assert restored == [backups]
+
+def test_rollback_restores_a_tree_no_checkout_tracks(tmp_path, monkeypatch):
+    coord, target, _result, _params = _replayed_on_an_install_tree(tmp_path)
+    _kernel_half_reverts(monkeypatch)
+    assert target.read_text(encoding="utf-8") == "replayed\n"
+
+    outcome = coord.phase_prelude.rollback_combined_warm({}, _StubTask(params={}))
+
+    assert outcome == {"ok": True, "errors": []}
+    assert target.read_text(encoding="utf-8") == "stock\n"
+    assert coord.shared_state.warm_replay_pending == {}
 
 
-def test_rollback_of_an_unmutated_tree_is_a_no_op(tmp_path, monkeypatch):
-    """An overlay already present is applied as a no-op, so there is nothing to undo."""
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    monkeypatch.setattr(
-        warm_settle_mod,
-        "revert_warm_kernel_patches",
-        lambda applied, snapshots=None: {"ok": True, "errors": []},
-    )
+def test_rollback_of_a_tree_that_already_held_the_overlay_is_a_no_op(tmp_path, monkeypatch):
+    """An overlay already present writes nothing, so there is nothing to undo."""
+    coord, target, result, _params = _replayed_on_an_install_tree(tmp_path, held="replayed\n")
+    _kernel_half_reverts(monkeypatch)
+    assert result["warm_patches_applied"] == [{"patch_file": "p.patch", "status": "already_present"}]
 
-    outcome = coord.phase_prelude.rollback_combined_warm(
-        {
-            "warm_patch_trees": [
-                {
-                    "root": "/usr/local/lib/python3.12/dist-packages",
-                    "pre_sha": "",
-                    "snapshot_manifest": None,
-                    "nogit_backups": [],
-                    "mutated": False,
-                },
-            ],
-        },
-        _StubTask(params={}),
-    )
+    outcome = coord.phase_prelude.rollback_combined_warm({}, _StubTask(params={}))
 
-    assert outcome["ok"] is True
-    assert outcome.get("errors") in (None, [])
+    assert outcome == {"ok": True, "errors": []}
+    assert target.read_text(encoding="utf-8") == "replayed\n"
 
 
-def test_an_unmutated_tree_promotes_because_it_already_carries_the_overlay(tmp_path):
+def test_a_tree_that_already_held_the_overlay_promotes(tmp_path):
     """Reaching promotion means every required overlay applied, no-op included."""
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    install_root = tmp_path / "dist-packages"
-    install_root.mkdir()
-    task = _StubTask(
-        params={
-            "required_patch_timeline": True,
-            "patches": [{"patch_file": "p.patch", "framework_root": str(install_root)}],
-        }
-    )
+    coord, target, result, params = _replayed_on_an_install_tree(tmp_path, held="replayed\n")
 
-    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(
-        {
-            "warm_patch_trees": [
-                {
-                    "root": str(install_root),
-                    "pre_sha": "",
-                    "snapshot_manifest": None,
-                    "nogit_backups": [],
-                    "mutated": False,
-                },
-            ],
-        },
-        task,
-    )
+    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(result, _StubTask(params=params))
 
     assert ok is True
-    assert promotion["target_repos"] == [str(install_root)]
+    assert promotion["target_repos"] == [str(tmp_path / "dist-packages")]
+    assert target.read_text(encoding="utf-8") == "replayed\n"
 
 
 def test_rollback_restores_every_tree_the_replay_patched(tmp_path, monkeypatch):
     """Leaving one tree patched would bank a mutation from a rejected replay."""
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
+    coord, trees, _result, _params = _replayed_on_two_trees(tmp_path)
+    _kernel_half_reverts(monkeypatch)
 
-    reverted: list[str] = []
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda root, *_args: reverted.append(root) or {"ok": True, "errors": []},
-    )
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    monkeypatch.setattr(
-        warm_settle_mod,
-        "revert_warm_kernel_patches",
-        lambda applied, snapshots=None: {"ok": True, "errors": []},
-    )
+    outcome = coord.phase_prelude.rollback_combined_warm({}, _StubTask(params={}))
 
-    outcome = coord.phase_prelude.rollback_combined_warm(
-        {
-            "warm_patch_trees": [
-                {"root": "/sglang", "pre_sha": "abc", "snapshot_manifest": {"repo_path": "/sglang"}},
-                {
-                    "root": "/workspace/tuning",
-                    "pre_sha": "def",
-                    "snapshot_manifest": {"repo_path": "/workspace/tuning"},
-                },
-            ],
-        },
-        _StubTask(params={}),
-    )
-
-    assert reverted == ["/sglang", "/workspace/tuning"]
-    assert outcome["ok"] is True
+    assert outcome == {"ok": True, "errors": []}
+    for tree in trees:
+        assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+        assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
 
 
 def test_checkout_promotion_failure_retains_pending_when_rollback_fails(tmp_path):
@@ -3337,13 +3201,21 @@ def _stock_sglang_tree(root: Path) -> Path:
     return root
 
 
+def _replay_for_real(coord: Coordinator, params: dict) -> dict:
+    """Replay ``params``' overlays into the Coordinator's session as the round does, and return the result of a
+    round that then measured: the change window's id is in ``warm_replay_pending`` and on disk."""
+    workspace = Path(coord.session_dir) / "runs" / "replay_warm_recipe" / "warm"
+    workspace.mkdir(parents=True, exist_ok=True)
+    executor = BaselineExecutor(session_dir=coord.session_dir)
+    application = asyncio.run(executor._prepare_round_patches(params, workspace, coord.shared_state))
+    assert application["status"] == "prepared", application
+    result = {"status": "succeeded", "output_throughput": 612.0, "workspace": str(workspace)}
+    _stamp_warm_patch_outcome(result, application, params)
+    return result
+
+
 def _replayed_on_a_git_tree(tmp_path: Path) -> tuple[Coordinator, Path, dict, dict]:
     """A warm replay that applied the PPE overlay to a real SGLang checkout, measured and ready to promote."""
-    from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
-        _apply_warm_patches,
-        _stamp_warm_patch_outcome,
-    )
-
     tree = _stock_sglang_tree(tmp_path / "sglang")
     params = {
         "baseline_tput_anchor": 600.0,
@@ -3358,14 +3230,10 @@ def _replayed_on_a_git_tree(tmp_path: Path) -> tuple[Coordinator, Path, dict, di
         "extra_server_args": "--recipe",
         "extra_envs": {},
     }
-    workspace = tmp_path / "runs" / "replay_warm_recipe" / "warm"
-    workspace.mkdir(parents=True)
-    result = {"status": "succeeded", "output_throughput": 612.0, "workspace": str(workspace)}
-    _stamp_warm_patch_outcome(result, _apply_warm_patches(params, workspace), params)
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     coord.shared_state.baseline_tput = 600.0
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
-    return coord, tree, result, params
+    return coord, tree, _replay_for_real(coord, params), params
 
 
 def _tree_git(tree: Path, *args: str) -> str:
@@ -3421,14 +3289,14 @@ def test_a_warm_replay_the_lift_refuses_leaves_the_tree_stock(tmp_path):
 
 def _refuse_the_commit_on(monkeypatch, tree):
     """Make the commit of the kept files fail on ``tree`` as git failing would, and run as it does elsewhere."""
-    from hyperloom.orchestrator.phases import warm_replay_stack
+    prepare_commit = change_mod.prepare_commit
 
-    def _commit(checkout, files, message):
+    def _prepare(checkout, files, message):
         if checkout.top == tree:
             raise OSError(f"git update-ref: cannot lock ref 'HEAD': {tree}")
-        return commit_paths(checkout, files, message)
+        return prepare_commit(checkout, files, message)
 
-    monkeypatch.setattr(warm_replay_stack, "commit_paths", _commit)
+    monkeypatch.setattr(change_mod, "prepare_commit", _prepare)
 
 
 def test_a_warm_replay_whose_overlays_cannot_be_committed_is_not_adopted(tmp_path, monkeypatch):
@@ -3446,46 +3314,25 @@ def test_a_warm_replay_whose_overlays_cannot_be_committed_is_not_adopted(tmp_pat
 
 
 def test_a_commit_failing_on_one_tree_leaves_every_tree_stock(tmp_path, monkeypatch):
-    from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
-        _apply_warm_patches,
-        _stamp_warm_patch_outcome,
-    )
-
-    trees = [_stock_sglang_tree(tmp_path / name) for name in ("sglang", "tuning")]
+    coord, trees, result, params = _replayed_on_two_trees(tmp_path)
     stock_heads = [_tree_git(tree, "rev-parse", "HEAD").strip() for tree in trees]
-    params = {
-        "baseline_tput_anchor": 600.0,
-        "required_patch_timeline": True,
-        "patches": [
-            {"patch_file": f"patch/overlays/000001/0{i}.patch", "patch_content": _PPE_OVERLAY, "framework_root": str(t)}
-            for i, t in enumerate(trees)
-        ],
-        "extra_server_args": "--recipe",
-        "extra_envs": {},
-    }
-    workspace = tmp_path / "runs" / "replay_warm_recipe" / "warm"
-    workspace.mkdir(parents=True)
-    result = {"status": "succeeded", "output_throughput": 612.0, "workspace": str(workspace)}
-    _stamp_warm_patch_outcome(result, _apply_warm_patches(params, workspace), params)
     _refuse_the_commit_on(monkeypatch, trees[1])
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    coord.shared_state.baseline_tput = 600.0
-    coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
 
     coord.phase_prelude.promote_warm_replay(result, task=_StubTask(params=params))
 
     assert coord.shared_state.warm_replay_outcome["status"] == "promotion_failed"
     for tree, stock_head in zip(trees, stock_heads):
         assert _tree_git(tree, "rev-parse", "HEAD").strip() == stock_head
+        assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
         assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
 
 
 def test_a_resume_rolls_back_a_replay_that_died_after_committing_its_overlays(tmp_path):
     coord, tree, result, params = _replayed_on_a_git_tree(tmp_path)
     stock_head = _tree_git(tree, "rev-parse", "HEAD").strip()
-    coord.shared_state.warm_replay_pending = {"task_id": "warm", "recipe_patch_trees": result["warm_patch_trees"]}
     promoted, _ = coord.phase_prelude._resolve_promoted_recipe_checkout(result, _StubTask(params=params))
     assert promoted
+    assert _tree_git(tree, "rev-parse", "HEAD~1").strip() == stock_head
 
     persisted = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))
     coord.shared_state.warm_replay_pending = persisted["warm_replay_pending"]
@@ -3493,7 +3340,52 @@ def test_a_resume_rolls_back_a_replay_that_died_after_committing_its_overlays(tm
 
     assert rollback["errors"] == []
     assert _tree_git(tree, "rev-parse", "HEAD").strip() == stock_head
+    assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
     assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
+    window = window_record(tmp_path, persisted["warm_replay_pending"]["recipe_window"])
+    assert window.phase is Phase.RESTORED
+
+
+@pytest.mark.parametrize("killed", ["before the first write", "after the first write"])
+def test_a_resume_takes_back_a_replay_killed_while_it_landed_its_overlays(tmp_path, monkeypatch, killed):
+    """The window's id is on disk before any file is written, so the next process finds what this one wrote."""
+
+    class _Killed(BaseException):
+        pass
+
+    place_file, placed = change_mod.place_file, []
+
+    def _place(source, target, temp):
+        if killed == "before the first write" or placed:
+            raise _Killed
+        placed.append(target)
+        place_file(source, target, temp)
+
+    monkeypatch.setattr(change_mod, "place_file", _place)
+    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
+    install_root = tmp_path / "dist-packages" / "sglang"
+    (install_root / "srt").mkdir(parents=True)
+    (install_root / "srt" / "environ.py").write_text(_STOCK_ENVIRON, encoding="utf-8")
+    params = {
+        "required_patch_timeline": True,
+        "patches": [{"patch_file": "p.patch", "patch_content": _PPE_OVERLAY, "framework_root": str(install_root)}],
+    }
+
+    with pytest.raises(_Killed):
+        _replay_for_real(coord, params)
+
+    monkeypatch.setattr(change_mod, "place_file", place_file)
+    resumed = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
+    resumed.shared_state.warm_replay_pending = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))[
+        "warm_replay_pending"
+    ]
+    assert resumed.shared_state.warm_replay_pending["status"] == "preparing_required_recipe"
+    rollback = resumed.phase_prelude.rollback_combined_warm({}, None)
+
+    assert rollback == {"ok": True, "errors": []}
+    assert (install_root / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
+    assert sorted(path.name for path in (install_root / "srt").iterdir()) == ["environ.py"]
+    assert resumed.shared_state.warm_replay_pending == {}
 
 
 _STALE_OVERLAY = """\
@@ -3521,7 +3413,6 @@ def _combined_replay_whose_overlay_fails(tmp_path: Path) -> tuple[Coordinator, P
     Returns the Coordinator, the framework checkout, the kernel file, the replay task and the round's result.
     """
     from hyperloom.orchestrator.actions.executors._kernel_agent_tool import _maybe_apply_kernel_patch
-    from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 
     tree = _stock_sglang_tree(tmp_path / "sglang")
     kernel_root, materialized = tmp_path / "kernels", tmp_path / "materialized"
@@ -3565,7 +3456,7 @@ def _combined_replay_whose_overlay_fails(tmp_path: Path) -> tuple[Coordinator, P
     workspace = tmp_path / "runs" / "replay_warm_recipe" / "warm"
     workspace.mkdir(parents=True)
     executor = BaselineExecutor(session_dir=tmp_path)
-    application = executor._prepare_round_patches(params, workspace, coord.shared_state)
+    application = asyncio.run(executor._prepare_round_patches(params, workspace, coord.shared_state))
     assert application["status"] == "failed"
     result = executor._roll_back_failed_patches(application, workspace, coord.shared_state)
     return coord, tree, kernel_file, _StubTask(task_id="warm", params=params, state="failed"), result
@@ -3580,7 +3471,7 @@ def test_a_failed_required_overlay_leaves_the_kernel_half_to_the_settle(tmp_path
     assert kernel_file.read_text(encoding="utf-8") == "replayed-kernel\n"
     pending = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["warm_replay_pending"]
     assert pending["kernel_apply_results"] == task.params["warm_kernel_apply_results"]
-    assert not [key for key in pending if key.startswith("recipe_patch_")]
+    assert window_record(tmp_path, pending["recipe_window"]).phase is Phase.RESTORED
 
     verdict = coord.phase_prelude.promote_warm_replay(result, task=task)
 
@@ -3608,18 +3499,12 @@ def test_a_resume_after_the_kernel_half_was_reverted_but_not_saved_rolls_back_cl
     assert coord.shared_state.warm_replay_pending == {}
 
 
-def test_a_refused_replay_leaves_an_overlay_the_tree_already_held_uncommitted(tmp_path):
-    from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
-        _apply_warm_patches,
-        _stamp_warm_patch_outcome,
-    )
-
+def _replayed_on_a_tree_that_held_the_overlay_uncommitted(tmp_path: Path) -> tuple[Coordinator, Path, dict, dict]:
+    """A replay whose overlay the checkout already held as uncommitted work, measured and ready to promote."""
     tree = _stock_sglang_tree(tmp_path / "sglang")
-    stock_head = _tree_git(tree, "rev-parse", "HEAD").strip()
     overlay = tmp_path / "ppe.patch"
     overlay.write_text(_PPE_OVERLAY, encoding="utf-8")
     _tree_git(tree, "apply", str(overlay))
-    held = _tree_git(tree, "status", "--porcelain")
     params = {
         "baseline_tput_anchor": 600.0,
         "required_patch_timeline": True,
@@ -3629,14 +3514,31 @@ def test_a_refused_replay_leaves_an_overlay_the_tree_already_held_uncommitted(tm
         "extra_server_args": "--recipe",
         "extra_envs": {},
     }
-    workspace = tmp_path / "runs" / "replay_warm_recipe" / "warm"
-    workspace.mkdir(parents=True)
-    result = {"status": "succeeded", "output_throughput": 612.0, "workspace": str(workspace)}
-    _stamp_warm_patch_outcome(result, _apply_warm_patches(params, workspace), params)
-    assert [p["status"] for p in result["warm_patch_result"]["patches"]] == ["present_in_dirty_worktree"]
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     coord.shared_state.baseline_tput = 600.0
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
+    result = _replay_for_real(coord, params)
+    assert [p["status"] for p in result["warm_patch_result"]["patches"]] == ["present_in_dirty_worktree"]
+    return coord, tree, result, params
+
+
+def test_an_overlay_present_only_in_uncommitted_content_is_committed_with_the_promotion(tmp_path):
+    coord, tree, result, params = _replayed_on_a_tree_that_held_the_overlay_uncommitted(tmp_path)
+    stock_head = _tree_git(tree, "rev-parse", "HEAD").strip()
+
+    verdict = coord.phase_prelude.promote_warm_replay(result, task=_StubTask(params=params))
+
+    assert verdict is Verdict.ADOPTED
+    assert _tree_git(tree, "rev-parse", "HEAD~1").strip() == stock_head
+    assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+    assert _tree_git(tree, "show", "HEAD:python/sglang/srt/ppe.py") == "ENABLED = True\n"
+    assert coord.shared_state.optimization_stack[-1]["replayed_patch_refs"] == ["patch/overlays/000001/00.patch"]
+
+
+def test_a_refused_replay_leaves_an_overlay_the_tree_already_held_uncommitted(tmp_path):
+    coord, tree, result, params = _replayed_on_a_tree_that_held_the_overlay_uncommitted(tmp_path)
+    stock_head = _tree_git(tree, "rev-parse", "HEAD").strip()
+    held = _tree_git(tree, "status", "--porcelain")
     coord.shared_state.current_best = {"action": "explore", "tput": 800.0, "extra_server_args": "", "extra_envs": {}}
 
     verdict = coord.phase_prelude.promote_warm_replay(result, task=_StubTask(params=params))
@@ -3644,76 +3546,40 @@ def test_a_refused_replay_leaves_an_overlay_the_tree_already_held_uncommitted(tm
     assert verdict is Verdict.REVERTED
     assert _tree_git(tree, "rev-parse", "HEAD").strip() == stock_head
     assert _tree_git(tree, "status", "--porcelain") == held
+    assert (tree / "python" / "sglang" / "srt" / "ppe.py").read_text(encoding="utf-8") == "ENABLED = True\n"
 
 
 def test_a_promotion_commit_that_cannot_be_undone_fails_the_rollback(tmp_path, monkeypatch):
-    """A tree the replay did not write to skips the restore, so a failed undo has nothing else to catch it."""
-    from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
-        _apply_warm_patches,
-        _stamp_warm_patch_outcome,
-    )
-    from hyperloom.orchestrator.phases import warm_replay_stack
-
-    tree = _stock_sglang_tree(tmp_path / "sglang")
-    overlay = tmp_path / "ppe.patch"
-    overlay.write_text(_PPE_OVERLAY, encoding="utf-8")
-    _tree_git(tree, "apply", str(overlay))
-    params = {
-        "baseline_tput_anchor": 600.0,
-        "required_patch_timeline": True,
-        "patches": [
-            {"patch_file": "patch/overlays/000001/00.patch", "patch_content": _PPE_OVERLAY, "framework_root": str(tree)}
-        ],
-        "extra_server_args": "--recipe",
-        "extra_envs": {},
-    }
-    workspace = tmp_path / "runs" / "replay_warm_recipe" / "warm"
-    workspace.mkdir(parents=True)
-    result = {"status": "succeeded", "output_throughput": 612.0, "workspace": str(workspace)}
-    _stamp_warm_patch_outcome(result, _apply_warm_patches(params, workspace), params)
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    coord.shared_state.baseline_tput = 600.0
-    coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
+    """A tree the replay did not write to has no file to restore, so the commit is all a failed undo leaves behind."""
+    coord, tree, result, params = _replayed_on_a_tree_that_held_the_overlay_uncommitted(tmp_path)
     coord.shared_state.current_best = {"action": "explore", "tput": 800.0, "extra_server_args": "", "extra_envs": {}}
-    run_git = warm_replay_stack._run_git_cp
 
-    def _index_locked(args, **kwargs):
-        if "reset" in args:
-            (tree / ".git" / "index.lock").write_text("", encoding="utf-8")
-        return run_git(args, **kwargs)
+    def _index_locked(checkout, commit, head_before):
+        raise OSError(f"git update-ref: Unable to create '{tree}/.git/index.lock': File exists")
 
-    monkeypatch.setattr(warm_replay_stack, "_run_git_cp", _index_locked)
+    monkeypatch.setattr(change_mod, "uncommit", _index_locked)
 
     verdict = coord.phase_prelude.promote_warm_replay(result, task=_StubTask(params=params))
 
     assert verdict is Verdict.FAILED
     assert coord.shared_state.warm_replay_outcome["status"] == "rollback_failed"
+    assert coord.shared_state.stop_reason == "warm_replay_rollback_failed"
+    pending = coord.shared_state.warm_replay_pending
+    assert pending["status"] == "rollback_failed"
+    assert "index.lock" in pending["rollback_errors"][0]
 
 
-@pytest.mark.parametrize("failure", ["head", "parent"])
-def test_an_unreadable_promotion_commit_fails_the_rollback(tmp_path, monkeypatch, failure):
-    from hyperloom.orchestrator.phases import warm_replay_stack
+def test_a_head_that_moved_past_the_promotion_commit_fails_the_rollback(tmp_path):
+    """Only the commit the promotion made is taken back: any other HEAD is someone else's work on top of it."""
+    coord, tree, result, params = _replayed_on_a_git_tree(tmp_path)
+    promoted, _ = coord.phase_prelude._resolve_promoted_recipe_checkout(result, _StubTask(params=params))
+    assert promoted
+    _tree_git(tree, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "on top")
+    moved_head = _tree_git(tree, "rev-parse", "HEAD").strip()
 
-    tree = _stock_sglang_tree(tmp_path / "sglang")
-    pre_sha = _tree_git(tree, "rev-parse", "HEAD").strip()
-    _tree_git(
-        tree,
-        "-c",
-        "user.name=Hyperloom Tests",
-        "-c",
-        "user.email=tests@hyperloom.invalid",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "promote overlays",
-    )
-    pending = {"recipe_overlays_committed": True}
+    rollback = coord.phase_prelude.rollback_combined_warm({}, None)
 
-    if failure == "head":
-        monkeypatch.setattr(warm_replay_stack, "_git_head_sha", lambda _root: "")
-    else:
-        monkeypatch.setattr(warm_replay_stack, "_run_git_cp", lambda *_args, **_kwargs: None)
-
-    error = warm_replay_stack.uncommit_promoted_overlays(pending, str(tree), pre_sha)
-
-    assert "promotion_commit_state_unreadable" in error
+    assert rollback["ok"] is False
+    assert moved_head in rollback["errors"][0]
+    assert _tree_git(tree, "rev-parse", "HEAD").strip() == moved_head
+    assert coord.shared_state.warm_replay_pending["status"] == "rollback_failed"

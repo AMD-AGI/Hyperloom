@@ -63,6 +63,7 @@ _DURABLE = WriteOptions(fsync=True, fsync_dir=True)
 LANDED_STRICT = "strict"
 LANDED_FUZZY = "fuzzy"
 INSTALLED = "installed"
+FOUND = "found"
 SET_ASIDE = "set_aside"
 GIVEN_BACK = "given_back"
 
@@ -392,8 +393,31 @@ class ChangeWindow:
         file = ChangedFile(path, target if target.exists() else None, source)
         return self._write(root, (file,), _Landing(INSTALLED, label=source.name))
 
+    def claim(self, root: Path, paths: Sequence[str], label: str) -> Written:
+        """Count the files ``paths`` of ``root``, which already hold what the change needs of them, as files of the
+        change: a commit of the window holds them as they stand. Nothing is written, and undoing the window puts each
+        back to what it holds now.
+
+        Raises:
+            OSError: A path is no regular file, or the files could not be recorded.
+        """
+        root = Path(os.path.abspath(root))
+        files = [ChangedFile(path, root / path, root / path) for path in paths]
+        return Written(tuple(self._enter(root, files, _Landing(FOUND, label=label))), FOUND)
+
     def _write(self, root: Path, files: Sequence[ChangedFile], landing: _Landing) -> Written:
         """Record the batch, checkpoint it, then write it."""
+        rows = self._enter(root, files, landing)
+        for row, file in zip(rows, files, strict=True):
+            if file.post is None:
+                row.target.unlink()
+                _remove_emptied_dirs(root, row.path)
+            else:
+                place_file(file.post, row.target, self._temp(row.target))
+        return Written(tuple(rows), landing.how)
+
+    def _enter(self, root: Path, files: Sequence[ChangedFile], landing: _Landing) -> list[WrittenFile]:
+        """Put the batch in the ledger, with a copy of each file as it stands, and checkpoint it."""
         (self.directory / "pre").mkdir(exist_ok=True)
         rows: list[WrittenFile] = []
         for file in files:
@@ -421,13 +445,7 @@ class ChangeWindow:
             )
         record_writes(self.directory, rows)
         self._writes.extend(rows)
-        for row, file in zip(rows, files, strict=True):
-            if file.post is None:
-                row.target.unlink()
-                _remove_emptied_dirs(root, row.path)
-            else:
-                place_file(file.post, row.target, self._temp(row.target))
-        return Written(tuple(rows), landing.how)
+        return rows
 
     def written(self, root: Path | None = None) -> tuple[WrittenFile, ...]:
         """The files the change wrote, in ``root`` or everywhere, one entry each: what the file held before the
@@ -593,9 +611,11 @@ class ChangeWindow:
         """Whether ``root`` is another tree than the one this window's patches landed in: no file holds what the
         window wrote, at least one holds neither that nor what it held before, and no patch the window landed there
         reverses. A root that only had files installed is never judged: those are restored wherever they are. Work
-        set aside is no evidence either way: the commit it was set aside to is what a replacement would hold too."""
+        set aside is no evidence either way: the commit it was set aside to is what a replacement would hold too. Nor
+        is a file the window found as it needed it, which it never wrote."""
         judged = {
-            target: [write for write in writes if write.landing != SET_ASIDE] for target, writes in targets.items()
+            target: [write for write in writes if write.landing not in (SET_ASIDE, FOUND)]
+            for target, writes in targets.items()
         }
         judged = {target: writes for target, writes in judged.items() if writes}
         patches = {(write.patch, write.label) for writes in judged.values() for write in writes if write.patch}
@@ -622,6 +642,7 @@ class ChangeWindow:
 
 
 __all__ = [
+    "FOUND",
     "GIVEN_BACK",
     "INSTALLED",
     "LANDED_FUZZY",
