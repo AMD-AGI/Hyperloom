@@ -277,14 +277,35 @@ def parse_patch_manifest(patch_text: str) -> list[PatchTarget]:
         ValueError: The patch is empty, a section's target path cannot be determined, or a quoted path does not
             decode.
     """
+    return [target for block in _sections(patch_text) for target in _section_targets(block)]
+
+
+def _sections(patch_text: str) -> list[str]:
+    """The per-file sections of a diff, whichever of the two header styles it uses."""
     if not patch_text.strip():
         raise ValueError("empty patch: nothing to apply")
-
     if _GIT_HEADER_LINE.search(patch_text):
         blocks = re.split(r"(?m)^(?=diff --git )", patch_text)
     else:
         blocks = _non_git_sections(patch_text)
-    return [target for block in blocks if block.strip() for target in _section_targets(block)]
+    return [block for block in blocks if block.strip()]
+
+
+def named_paths(patch_text: str) -> list[str]:
+    """Every header path a diff names, still prefixed and in diff order: the files applying it reads or writes.
+
+    Beyond the targets of :func:`parse_patch_manifest` that is the source a ``copy`` section reads, and the old-side
+    name of a section whose two sides are named differently (``x.orig`` against ``x``), which the tool applying the
+    diff may pick as the file to change.
+
+    Raises:
+        ValueError: As :func:`parse_patch_manifest`.
+    """
+    names: list[str] = []
+    for block in _sections(patch_text):
+        names += [target.path for target in _section_targets(block)]
+        names += [_moved_header_paths(block, "copy")[0], _header_path(block, _OLD_FILE)]
+    return [name for name in dict.fromkeys(names) if name and name != _DEV_NULL]
 
 
 def repo_relative_manifest(patch_text: str) -> list[PatchTarget]:
@@ -296,6 +317,7 @@ __all__ = [
     "FileChange",
     "PatchOp",
     "PatchTarget",
+    "named_paths",
     "parse_patch_manifest",
     "parse_unified_diff",
     "repo_relative_manifest",
