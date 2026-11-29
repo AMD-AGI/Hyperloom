@@ -73,11 +73,6 @@ def test_non_llm_route_analyses_only_the_main_trace() -> None:
     assert cmd[2] == trace_analyze._TRACELENS_ANALYSIS_MODULE and "--pd-node-traces" not in cmd
 
 
-def test_roofline_no_longer_runs_the_per_role_or_csv_reports() -> None:
-    assert not hasattr(rf, "report_pd_profile") and not hasattr(rf, "analyze_role_traces")
-    assert not hasattr(rf.RooflineExecutor, "_record_role_analyses")
-
-
 def _analysis_json(path: Path) -> None:
     def task(node: str, name: str) -> dict:
         return {
@@ -114,6 +109,7 @@ async def test_pd_profile_is_analysed_once_and_summarised_per_node(tmp_path: Pat
         return {
             "status": "ok",
             "trace_report_path": str(md),
+            "analysis_meta": {"selection": {"pd_jobs": [{"phase": "decode", "node": 0}]}},
             "hot_kernels": [{"name": "d0", "tracelens_node": "decode_0"}],
             "trace_health_warnings": [
                 {"code": "high_gpu_idle_pct", "severity": "warning", "node": "prefill_0"},
@@ -149,6 +145,23 @@ async def test_pd_profile_is_analysed_once_and_summarised_per_node(tmp_path: Pat
     assert by_node["prefill_0"]["warnings"] == ["high_gpu_idle_pct"] and by_node["decode_0"]["warnings"] == []
     text = variant_line.role_trace_text(by_node)
     assert text.startswith("prefill_0: p0/GEMM/compute 10.0%") and "decode_0: d0" in text
+
+
+def test_a_main_trace_analysis_is_summarised_under_its_role_only(tmp_path: Path) -> None:
+    member = {"kernel_name": ["d0_k"], "pct_e2e": 10.0, "category": "GEMM", "bound": "compute"}
+    task = {"operation": "d0", "members": [member]}
+    (tmp_path / "analysis.json").write_text(json.dumps({"compute_optimizations": [task]}), encoding="utf-8")
+    profile_result = {"role_traces": {role: paths[0] for role, paths in _PD_INPUT["role_node_traces"].items()}}
+    analysis = rf._AnalysisOutcome(
+        payload={"pd_node_traces": _PD_INPUT},
+        result={"trace_report_path": str(tmp_path / "analysis.md"), "analysis_meta": {"selection": {}}},
+        run_index=0,
+    )
+
+    by_node = rf._pd_node_summaries(profile_result, "decode", analysis)
+
+    assert list(by_node) == ["decode"]
+    assert [k["name"] for k in by_node["decode"]["top"]] == ["d0"]
 
 
 def test_a_single_role_profile_keeps_the_main_trace_payload() -> None:

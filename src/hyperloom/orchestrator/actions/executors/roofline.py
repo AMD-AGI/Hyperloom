@@ -638,14 +638,16 @@ def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | No
 def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:
     """Each PD node's top kernels from the analysis's ``analysis.json``, the focus node carrying its warning codes.
 
-    A multi-trace analysis names its nodes ``<role>_<n>``; a single-trace analysis is summarised under ``main_role``.
+    A multi-trace analysis, one that built PD jobs, names its nodes ``<role>_<n>``; a single-trace analysis is
+    summarised under ``main_role``.
     """
     report = str(analysis.result.get("trace_report_path") or "")
     if not report:
         return {}
     report_path = Path(report)
     analysis_json = report_path if report_path.suffix == ".json" else report_path.with_name("analysis.json")
-    pd_input = analysis.payload.get("pd_node_traces")
+    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
+    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
     if pd_input:
         node_traces = {
             f"{role}_{node}": str(trace)
