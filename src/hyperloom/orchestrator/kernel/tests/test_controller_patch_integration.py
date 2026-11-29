@@ -991,6 +991,42 @@ async def test_a_patch_that_does_not_apply_is_reverted_not_left_half_staged(tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_patch_that_is_not_one_to_apply_is_refused_without_a_merge(tmp_path: Path, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="linked",
+        kernel_path="first.py",
+        patch="diff --git a/link.py b/link.py\nnew file mode 120000\n--- /dev/null\n+++ b/link.py\n"
+        "@@ -0,0 +1 @@\n+first.py\n\\ No newline at end of file\n",
+    )
+
+    async def _no_merge(*_args, **_kwargs):
+        pytest.fail("a patch that is refused for what it is has nothing to merge")
+
+    async def _no_validation(_publication):
+        pytest.fail("a patch that never landed must not reach the benchmark")
+
+    monkeypatch.setattr(integration, "merge_onto", _no_merge)
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches,
+        session_dir=session_dir,
+        shared_state=_state(session_dir, repo),
+        validator=_no_validation,
+    )
+
+    (result,) = summary.results
+    assert result.status == "reverted_apply_conflict"
+    assert "symbolic link" in result.reason
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
 async def test_a_validator_that_raises_reverts_its_patch_and_continues(tmp_path: Path) -> None:
     """An E2E that dies is a failed patch, not a failed integration run."""
     repo, base = _repo(tmp_path)

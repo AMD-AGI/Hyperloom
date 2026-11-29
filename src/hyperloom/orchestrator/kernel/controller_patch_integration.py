@@ -21,7 +21,7 @@ from kernelforge.workflows.rewrite_controller import (
 )
 
 from hyperloom_common.io import JsonFormat, atomic_write_json
-from hyperloom_common.patch_apply import Change, already_applied, compute_change, named_files
+from hyperloom_common.patch_apply import Change, Refusal, already_applied, compute_change, named_files
 from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge import (
     STRATEGY_STRICT,
     LandingContext,
@@ -376,6 +376,8 @@ class _ControllerIntegration:
         strict = compute_change(repo, text, scratch / "strict")
         if isinstance(strict, Change):
             return Merged(strict, STRATEGY_STRICT)
+        if strict.reason is not Refusal.DOES_NOT_APPLY:
+            return _refusal(publication, "reverted_apply_conflict", strict.detail, head)
         if already_applied(repo, text, scratch / "present"):
             return _refusal(publication, ALREADY_PRESENT, f"{repo} already holds this patch", head)
         # Lanes all diff against the pinned base, so every KEEP committed above
