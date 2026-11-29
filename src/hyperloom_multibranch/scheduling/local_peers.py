@@ -730,7 +730,7 @@ def staged_client() -> InferenceXCheckout:
     """The InferenceX client inference_suite staged in this application's tool cache at its pin, which every round of
     either workload runs; raises :class:`PeersUnavailable` when the cache holds no staging that verifies."""
 
-    from hyperloom.orchestrator.actions.executors import staged_tool_cache
+    from hyperloom.rounds.suite.rounds import staged_tool_cache
     from inference_suite import INFERENCEX_CLIENT_COMMIT, inferencex_root, verified_manifest_sha256
 
     tool_cache = staged_tool_cache()
@@ -924,7 +924,7 @@ def _gate_client(wiring: SessionWiring) -> GateClient:
     """The gate's client of the session's rendered canonical configuration, an AgentX replay bounded as one attempt of
     a test is; raises :class:`PeersUnavailable` when the session's base or staged tools cannot run one."""
 
-    from hyperloom.orchestrator.actions.executors import SuiteRoundRefused
+    from hyperloom.rounds.suite.rounds import SuiteRoundRefused
     from hyperloom_multibranch.specialist.gate_client import read_gate_client
 
     try:

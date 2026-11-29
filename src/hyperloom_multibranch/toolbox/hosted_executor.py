@@ -75,7 +75,8 @@ from hyperloom.measure.socket import (
     TestMeta,
     TestOutcome,
 )
-from hyperloom.orchestrator.actions.executors import is_round_folder, staged_tool_cache
+from hyperloom.rounds.round_folder import is_round_folder
+from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
 from hyperloom_multibranch.contracts.gate import ResultUnverified

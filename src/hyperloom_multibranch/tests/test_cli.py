@@ -127,7 +127,7 @@ from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIME
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling import llm as llm_module
 from hyperloom_multibranch.scheduling import local_peers
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation, launch_isolation
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV
 from hyperloom_multibranch.scheduling.peers import PeerFactory, PeersUnavailable

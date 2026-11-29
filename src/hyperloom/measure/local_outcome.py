@@ -20,13 +20,9 @@ from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, SERVER_BOOT_T
 from hyperloom.measure.round_marks import ROLE_WARMUP, step_failure
 from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.socket import RoundOutcome, TestCall
-from hyperloom.orchestrator.actions.executors import (
-    ORCHESTRATOR_CANCELLED_RETURNCODE,
-    SESSION_TIME_EXHAUSTED_RETURNCODE,
-    RoundFolder,
-    VariantResult,
-    is_round_folder,
-)
+from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
 
 #: Return codes of rounds the run itself stopped, keyed by the class the result carries.

@@ -30,13 +30,13 @@ from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec, boot_second
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.socket import TestCall
-from hyperloom.orchestrator.actions.executors import (
+from hyperloom.rounds.subprocess_kill import (
     ORCHESTRATOR_CANCELLED_RETURNCODE,
     SESSION_TIME_EXHAUSTED_RETURNCODE,
     RoundWatch,
-    VariantResult,
     run_with_session_kill,
 )
+from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 
 #: A server that tunes kernels for as long as it is allowed to and never says it is ready.

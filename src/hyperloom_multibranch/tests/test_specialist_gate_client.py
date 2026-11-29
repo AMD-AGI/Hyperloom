@@ -17,7 +17,8 @@ import pytest
 import yaml
 
 import inference_suite
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, SuiteRoundRefused, fixed_workload
+from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV, SuiteRoundRefused
+from hyperloom.rounds.suite.config import fixed_workload
 from hyperloom.rounds.suite.config import suite_config
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
 from hyperloom.rounds.tests.test_suite_config import _settings
