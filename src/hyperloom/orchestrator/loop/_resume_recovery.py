@@ -14,6 +14,7 @@ from typing import Any
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.session.resume_guard import confirmed_stopped_scope
 
+from ..actions.executors.benchmark_run.warm_patches import RECIPE_WINDOW_KEY
 from ..delivery.change import INSTALLED, Phase, Unsettled, open_windows, reopen_window
 from ..state.task_registry import (
     TERMINAL_STATES,
@@ -96,6 +97,9 @@ class ResumeRecoveryMixin:
     def _resume_undo_open_change_windows(self, report: dict[str, Any]) -> bool:
         """Take back every change a killed process left written into a live tree and undecided.
 
+        The window a pending warm replay names is left to that replay's recovery, which takes its kernel half back
+        with it.
+
         Returns:
             Whether every such window is settled; ``False`` means a tree still holds a change nobody judged.
         """
@@ -104,8 +108,11 @@ class ResumeRecoveryMixin:
         except (OSError, ValueError) as error:
             report["warnings"].append({"kind": "change_window_undo_failed", "errors": [str(error)]})
             return False
+        replay_window = (self.shared_state.warm_replay_pending or {}).get(RECIPE_WINDOW_KEY)
         settled = True
         for record in windows:
+            if record.id == replay_window:
+                continue
             window = {"window": record.id, "owner": record.owner}
             try:
                 outcome = reopen_window(self.session_dir, record.id).undo()

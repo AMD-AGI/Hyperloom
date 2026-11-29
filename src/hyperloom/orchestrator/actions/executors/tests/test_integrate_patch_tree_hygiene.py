@@ -225,6 +225,7 @@ async def _integrate(site: _Site, tput: float) -> dict[str, Any]:
 class _Resume(ResumeRecoveryMixin):
     def __init__(self, session_dir: Path) -> None:
         self.session_dir = session_dir
+        self.shared_state = SharedState.load_or_init(session_dir)
 
 
 def _resume(site: _Site) -> dict[str, Any]:
@@ -232,7 +233,7 @@ def _resume(site: _Site) -> dict[str, Any]:
     window the saved sentinel names, then every other window still owed."""
     resume = _Resume(site.session)
     report: dict[str, Any] = {"fixes": [], "warnings": [], "rollback": None}
-    pending = SharedState.load_or_init(site.session).pending_integrate
+    pending = resume.shared_state.pending_integrate
     if pending:
         report["rollback"] = resume._resume_rollback_pending_integrate(pending)
         assert report["rollback"]["failed"] == []

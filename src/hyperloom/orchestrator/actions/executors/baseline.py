@@ -71,7 +71,7 @@ from .benchmark_run.records import (
     _watchdog_server_log_path,
 )
 from .benchmark_run.rounds import _BenchmarkRoundsMixin
-from .benchmark_run.warm_patches import _revert_legacy_warm_patch_trees, _stamp_warm_patch_outcome
+from .benchmark_run.warm_patches import _stamp_warm_patch_outcome
 
 
 log = logging.getLogger(__name__)
@@ -240,21 +240,14 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
         refused = self._round_refused_before_ignition(attempt, output_dir, double_run=double_run, ctx_extra=extra)
         if refused is not None:
             return refused
-        application = self._prepare_round_patches(params, output_dir, shared_state)
-        if isinstance(application, Mapping) and application.get("status") == "failed":
+        application = await self._prepare_round_patches(params, output_dir, shared_state)
+        if application.get("status") == "failed":
             return self._roll_back_failed_patches(application, output_dir, shared_state)
-        try:
-            if double_run:
-                return await self._run_cold_start_guarded_rounds(attempt, output_dir, application)
-            result = await self._run_reported_round(attempt, label=ROUND_SINGLE, output_dir=output_dir)
-            _stamp_warm_patch_outcome(result, application, params)
-            return result
-        finally:
-            # Revert warm-replay patches to prevent state leakage into subsequent tasks that reuse the same
-            # InferenceX checkout. A required timeline's tree is promoted by prelude after this returns, so it must
-            # stay patched; reverting it here handed prelude a clean tree and silently lost the replay.
-            if application and not isinstance(application, Mapping):
-                _revert_legacy_warm_patch_trees(params)
+        if double_run:
+            return await self._run_cold_start_guarded_rounds(attempt, output_dir, application)
+        result = await self._run_reported_round(attempt, label=ROUND_SINGLE, output_dir=output_dir)
+        _stamp_warm_patch_outcome(result, application, params)
+        return result
 
     def _round_affordable_before_ignition(
         self,

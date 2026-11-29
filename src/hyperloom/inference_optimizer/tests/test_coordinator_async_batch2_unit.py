@@ -58,21 +58,32 @@ def _build_backends() -> dict[str, Backend]:
     return {name: MockBackend(_silent_plan(), name=name) for name in ("orchestration", "critic")}
 
 
+_OVERLAY = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-stock\n+replayed\n"
+
+
+def _pending_replay_window(coord: Coordinator, tmp_path: Path) -> tuple[Path, str]:
+    """An install tree a replay's overlay was landed in before the process died; the patched file and the window id."""
+    from hyperloom.orchestrator.delivery.change import Written, open_window
+
+    target = tmp_path / "dist-packages" / "pkg" / "mod.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("stock\n", encoding="utf-8")
+    window = open_window(coord.session_dir, "replay_warm_recipe", "warm")
+    assert isinstance(window.land(tmp_path / "dist-packages", _OVERLAY, "000_overlay.diff"), Written)
+    assert target.read_text(encoding="utf-8") == "replayed\n"
+    return target, window.id
+
+
 @pytest.mark.asyncio
 async def test_resume_rolls_back_recipe_checkout_and_kernel(
     coord: Coordinator,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    restores: list[tuple[str, str]] = []
     kernel_restores: list[dict] = []
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
     import hyperloom.orchestrator.actions.executors._kernel_agent_tool as kernel_agent_tool
+    from hyperloom.orchestrator.delivery.change import Phase, window_record
 
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda target, sha, manifest=None: restores.append((target, sha)) or {"ok": True, "errors": []},
-    )
     monkeypatch.setattr(
         kernel_agent_tool,
         "_maybe_revert_kernel_patch",
@@ -85,18 +96,20 @@ async def test_resume_rolls_back_recipe_checkout_and_kernel(
             idempotency_key="resume-warm",
         ),
     )
+    target, window_id = _pending_replay_window(coord, tmp_path)
     coord.shared_state.warm_replay_pending = {
         "task_id": task.task_id,
-        "recipe_patch_target": "/mirror",
-        "recipe_patch_pre_sha": "mirror-sha",
-        "recipe_patch_snapshot_manifest": {"manifest_path": "/mirror.json"},
+        "recipe_window": window_id,
         "kernel_apply_results": [{"manifest_path": "/tmp/m"}],
     }
     report = {"fixes": [], "warnings": []}
 
+    assert coord.writeback._resume_undo_open_change_windows(report) is True
+    assert report["fixes"] == [], "the replay's window is its own recovery's to settle"
     await coord.writeback._resume_recover_pending_warm_replay(report)
 
-    assert restores == [("/mirror", "mirror-sha")]
+    assert target.read_text(encoding="utf-8") == "stock\n"
+    assert window_record(coord.session_dir, window_id).phase is Phase.RESTORED
     assert kernel_restores == [{"manifest_path": "/tmp/m"}]
     assert coord.shared_state.warm_replay_pending == {}
     assert report["fixes"][0]["kind"] == "recovered_pending_warm_replay"
@@ -105,7 +118,7 @@ async def test_resume_rolls_back_recipe_checkout_and_kernel(
 
 
 @pytest.mark.asyncio
-async def test_resume_retains_pending_recipe_target_without_manifest(
+async def test_resume_retains_a_pending_replay_whose_window_cannot_be_read(
     coord: Coordinator,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -119,8 +132,7 @@ async def test_resume_retains_pending_recipe_target_without_manifest(
     )
     coord.shared_state.warm_replay_pending = {
         "task_id": "warm-recipe-unarmed",
-        "recipe_patch_target": "/mirror",
-        "recipe_patch_pre_sha": "sha",
+        "recipe_window": "replay_warm_recipe-gone-00000000",
         "kernel_apply_results": [{"manifest_path": "/tmp/kernel"}],
     }
     report = {"fixes": [], "warnings": []}
@@ -128,7 +140,8 @@ async def test_resume_retains_pending_recipe_target_without_manifest(
     await coord.writeback._resume_recover_pending_warm_replay(report)
 
     assert coord.shared_state.warm_replay_pending["status"] == "rollback_failed"
-    assert coord.shared_state.warm_replay_pending["rollback_errors"] == ["recipe:/mirror:missing_snapshot_manifest"]
+    [error] = coord.shared_state.warm_replay_pending["rollback_errors"]
+    assert error.startswith("recipe:replay_warm_recipe-gone-00000000:")
     assert report["warnings"][0]["kind"] == "resume_warm_rollback_failed"
     assert report["fixes"] == []
     assert kernel_restores == [{"manifest_path": "/tmp/kernel"}]
@@ -139,19 +152,19 @@ async def test_resume_retains_pending_recipe_target_without_manifest(
 async def test_resume_retains_pending_when_any_restore_fails(
     coord: Coordinator,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
+    from hyperloom.orchestrator.delivery import change
 
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda *_args: {"ok": False, "errors": ["restore failed"]},
-    )
+    target, window_id = _pending_replay_window(coord, tmp_path)
+
+    def _refuse(*_args: object) -> bool:
+        raise OSError("restore failed")
+
+    monkeypatch.setattr(change, "restore_file", _refuse)
     coord.shared_state.warm_replay_pending = {
         "task_id": "warm-failed",
-        "recipe_patch_target": "/mirror",
-        "recipe_patch_pre_sha": "sha",
-        "recipe_patch_snapshot_manifest": {"manifest_path": "/mirror.json"},
+        "recipe_window": window_id,
         "kernel_apply_results": [],
     }
     report = {"fixes": [], "warnings": []}
@@ -159,7 +172,8 @@ async def test_resume_retains_pending_when_any_restore_fails(
     await coord.writeback._resume_recover_pending_warm_replay(report)
 
     assert coord.shared_state.warm_replay_pending["status"] == "rollback_failed"
-    assert coord.shared_state.warm_replay_pending["rollback_errors"] == ["restore failed"]
+    assert coord.shared_state.warm_replay_pending["rollback_errors"] == [f"recipe:{target}: restore failed"]
+    assert target.read_text(encoding="utf-8") == "replayed\n"
     assert report["warnings"][0]["kind"] == "resume_warm_rollback_failed"
     assert report["fixes"] == []
 

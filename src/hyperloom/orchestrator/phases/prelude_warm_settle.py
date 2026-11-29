@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import logging as _logging
-from pathlib import Path
 from collections.abc import Mapping
 from typing import Any
 from hyperloom_common.coerce import to_float
@@ -30,15 +29,14 @@ from hyperloom.inference_optimizer.session.optimization_journal import (
     derive_journal_outcome,
 )
 from ..actions.executors._accuracy_gate import AccuracyReference
-from ..actions.executors.benchmark_run.warm_patches import revert_warm_kernel_patches
+from ..actions.executors.benchmark_run.warm_patches import RECIPE_WINDOW_KEY, revert_warm_kernel_patches
 from ..state.shared_state import resolve_graded_comparison
 from ..state.task_registry import Task
 from .warm_replay_stack import (
     replayed_patch_refs as _replayed_patch_refs,
-    warm_patch_trees as _warm_patch_trees,
-    commit_warm_replay_overlays,
-    committing_overlays,
-    restore_recipe_trees,
+    promote_recipe_window,
+    replayed_trees,
+    rollback_recipe_window,
     warm_replay_source_layer,
 )
 from .warm_replay_eval import read_replay_eval
@@ -56,55 +54,26 @@ class _WarmReplaySettleMixin:
     def _resolve_promoted_recipe_checkout(
         self, result: dict[str, Any], task: "Task | None"
     ) -> tuple[bool, dict[str, Any]]:
-        """Validate every already-patched checkout selected by warm replay."""
+        """Keep the overlays the replay measured on, on every tree it patched."""
         params = task.params if task is not None else {}
         if not params.get("required_patch_timeline") or not params.get("patches"):
             return True, {"status": "not_required"}
-
-        promoted: list[str] = []
-        for tree in _warm_patch_trees(result, {}):
-            target = str(tree.get("root") or "").strip()
-            pre_sha = str(tree.get("pre_sha") or "").strip()
-            manifest = tree.get("snapshot_manifest")
-            # Promotion needs a way to unwind the tree if the replay is rejected, not a sha. A git checkout
-            # answers with a pre_sha and a snapshot manifest; a pip-installed framework -- the tree a KB recipe
-            # is usually measured on -- answers with the backups nogit wrote as it applied. A tree this round
-            # never wrote to owes neither, and promotion is reached only once every required overlay applied, so
-            # it already carries what is being promoted. Records predating the flag are read as written-to.
-            backups = list(tree.get("nogit_backups") or [])
-            snapshotted = bool(pre_sha) and isinstance(manifest, Mapping)
-            mutated = bool(tree.get("mutated", True))
-            if not target or (mutated and not (snapshotted or backups)):
-                return False, {
-                    "status": "failed",
-                    "failure": "validated_recipe_checkout_incomplete",
-                    "target_repo": target,
-                }
-            try:
-                target_path = Path(target).resolve(strict=True)
-                manifest_target = (
-                    Path(str(manifest.get("repo_path") or "")).resolve(strict=True) if snapshotted else target_path
-                )
-            except (OSError, ValueError) as exc:
-                return False, {"status": "failed", "failure": f"validated_recipe_checkout_invalid:{type(exc).__name__}"}
-            if target_path != manifest_target:
-                return False, {
-                    "status": "failed",
-                    "failure": "validated_recipe_checkout_manifest_mismatch",
-                    "target_repo": str(target_path),
-                }
-            promoted.append(str(target_path))
-        self.shared_state.warm_replay_pending = committing_overlays(self.shared_state.warm_replay_pending or {})
-        self.shared_state.save(self.session_dir)
-        if failed := commit_warm_replay_overlays(result):
-            failure = "the replayed overlays cannot be committed to the framework tree: " + "; ".join(failed)
+        pending = self.shared_state.warm_replay_pending or {}
+        promoted = replayed_trees(result)
+        # Promotion needs the record of what the replay wrote: without it a rejected replay could not be unwound.
+        if not promoted or not pending.get(RECIPE_WINDOW_KEY):
+            return False, {"status": "failed", "failure": "validated_recipe_checkout_incomplete"}
+        try:
+            promote_recipe_window(self.session_dir, pending)
+        except (OSError, ValueError) as error:
+            failure = f"the replayed overlays cannot be committed to the framework tree: {error}"
             return False, {"status": "failed", "failure": failure}
         return True, {"status": "promoted", "target_repo": promoted[0], "target_repos": promoted}
 
     def rollback_combined_warm(self, result: dict[str, Any], task: "Task | None") -> dict[str, Any]:
         """Restore both Recipe and Kernel halves of a combined replay."""
         pending = self.shared_state.warm_replay_pending
-        restores = restore_recipe_trees(result, pending)
+        restores = [rollback_recipe_window(self.session_dir, pending)]
         params = task.params if task is not None else {}
 
         def _kernel_rows(key: str, pending_key: str) -> list[Any]:
@@ -514,7 +483,7 @@ class _WarmReplaySettleMixin:
             )
         warm_args = str(params.get("extra_server_args") or "").strip()
         warm_envs = dict(params.get("extra_envs") or {})
-        replayed_patch_refs = _replayed_patch_refs(result, params)
+        replayed_patch_refs = _replayed_patch_refs(result)
         if not warm_args and not warm_envs and not replayed_patch_refs and not params.get("warm_kernel_plan"):
             if recorder is not None:
                 recorder.record_gate(
@@ -569,7 +538,8 @@ class _WarmReplaySettleMixin:
             entry_extra["recipe_patch_statuses"] = list(patch_result.get("patches") or [])
         if replayed_patch_refs:
             entry_extra["replayed_patch_refs"] = replayed_patch_refs
-        return {**entry_extra, **warm_replay_source_layer(result, self.session_dir, self.shared_state.framework)}
+        pending = self.shared_state.warm_replay_pending or {}
+        return {**entry_extra, **warm_replay_source_layer(pending, self.session_dir, self.shared_state.framework)}
 
     def _warm_replay_candidate(self, result: dict, task: "Task | None", params: Mapping[str, Any]) -> dict[str, Any]:
         warm_args = str(params.get("extra_server_args") or "").strip()
@@ -603,7 +573,7 @@ class _WarmReplaySettleMixin:
         state = self.shared_state
         params = task.params if task is not None else {}
         warm_args = str(params.get("extra_server_args") or "").strip()
-        replayed_patch_refs = _replayed_patch_refs(result, params)
+        replayed_patch_refs = _replayed_patch_refs(result)
         promoted_checkout = promotion.get("target_repo", "")
         entry_extra = self._warm_replay_stack_entry(result, params, outcome, promoted_checkout, replayed_patch_refs)
         # Resume safety: do not clobber existing stack entries.

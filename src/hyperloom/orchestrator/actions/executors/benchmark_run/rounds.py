@@ -37,11 +37,7 @@ from .records import (
     carry_eval_score,
     record_eval_score,
 )
-from .warm_patches import (
-    _apply_warm_patches,
-    _stamp_warm_patch_outcome,
-    _warm_patches_applied,
-)
+from .warm_patches import RECIPE_WINDOW_KEY, _apply_warm_patches, _stamp_warm_patch_outcome
 
 log = logging.getLogger(__name__)
 
@@ -195,56 +191,35 @@ class _BenchmarkRoundsMixin:
             return False
         return True
 
-    def _prepare_round_patches(
+    async def _prepare_round_patches(
         self,
         params: dict[str, Any],
         output_dir: Path,
         shared_state: Any,
-    ) -> list[dict[str, str]] | dict[str, Any]:
+    ) -> dict[str, Any]:
+        """Replay the task's recipe overlays onto their trees before the round boots a server.
 
-        def _persist_recipe_snapshot(tree_records: list[dict[str, Any]]) -> bool:
-            if shared_state is None:
-                return True
-            primary = tree_records[0] if tree_records else {}
+        Returns:
+            The replay's report, or ``{}`` for a task that replays none.
+        """
+        if not (params.get("patches") and params.get("required_patch_timeline")):
+            return {}
+        state = self._resolve_shared_state(shared_state)
+
+        def _save_window(window_id: str) -> bool:
             return self._save_warm_replay_pending(
-                shared_state,
-                status="preparing_required_recipe",
-                # The trees are the authority; the singular fields describe the primary one so a resumed legacy
-                # reader still finds it.
-                recipe_patch_trees=tree_records,
-                recipe_patch_target=str(primary.get("root") or ""),
-                recipe_patch_pre_sha=str(primary.get("pre_sha") or ""),
-                recipe_patch_snapshot_manifest=primary.get("snapshot_manifest"),
+                state, status="preparing_required_recipe", **{RECIPE_WINDOW_KEY: window_id}
             )
 
-        # An overlay recording its own root needs no resolved target, so this only refuses when nothing names a tree
-        # at all.
-        if params.get("patches") and not any(
-            str((entry or {}).get("framework_root") or "").strip()
-            for entry in params["patches"]
-            if isinstance(entry, dict)
-        ):
-            return {"status": "failed", "failure": "missing_target_repo", "patches": [], "applied": []}
-        application = _apply_warm_patches(params, output_dir, before_mutation=_persist_recipe_snapshot)
-        if isinstance(application, Mapping):
-            if application.get("status") == "failed":
-                return application
-            if shared_state is not None:
-                self._save_warm_replay_pending(
-                    shared_state,
-                    status="benchmarking",
-                    recipe_patch_trees=list(application.get("trees") or []),
-                    recipe_patch_target=str(application.get("target_repo") or ""),
-                    recipe_patch_pre_sha=str(application.get("pre_sha") or ""),
-                    recipe_patch_snapshot_manifest=application.get("snapshot_manifest"),
-                    recipe_patch_statuses=list(application.get("patches") or []),
-                )
-        if applied := _warm_patches_applied(application):
-            log.info(
-                "baseline_executor: prepared %d warm-replay code patches: %s",
-                len(applied),
-                [patch["patch_file"] for patch in applied],
-            )
+        application = await _apply_warm_patches(params, output_dir, self.session_dir, _save_window)
+        if application["status"] == "failed":
+            return application
+        self._save_warm_replay_pending(state, status="benchmarking", recipe_patch_statuses=list(application["patches"]))
+        log.info(
+            "baseline_executor: prepared %d warm-replay code patches: %s",
+            len(application["applied"]),
+            [patch["patch_file"] for patch in application["applied"]],
+        )
         return application
 
     def _roll_back_failed_patches(
@@ -255,30 +230,15 @@ class _BenchmarkRoundsMixin:
     ) -> dict[str, Any]:
         """Report a required overlay that failed, by whether its own trees came back.
 
-        The kernel half was applied by the prelude and stays recorded in the pending replay: the prelude's settle
-        reverts it and clears the record.
+        The replay undid its change window itself. The pending replay keeps naming that window and the kernel half
+        the prelude applied: the prelude's settle reverts the kernel half and clears the record.
         """
-        rollback = patch_application.get("rollback") or {
-            "ok": not patch_application.get("snapshot_manifest"),
-            "errors": [],
-        }
-        rolled_back = bool(rollback.get("ok"))
-        if live_shared_state is not None:
-            if rolled_back:
-                # The restored trees owe nothing more, so the settle must not find them in the record again.
-                live_shared_state.warm_replay_pending = {
-                    key: value
-                    for key, value in (live_shared_state.warm_replay_pending or {}).items()
-                    if not key.startswith("recipe_patch_")
-                }
-                self._save_warm_replay_pending(live_shared_state)
-            else:
-                live_shared_state.set_stop_reason("warm_replay_rollback_failed")
-                self._save_warm_replay_pending(
-                    live_shared_state,
-                    status="rollback_failed",
-                    rollback_errors=list(rollback.get("errors") or []),
-                )
+        rollback = patch_application["rollback"]
+        rolled_back = bool(rollback["ok"])
+        if not rolled_back:
+            state = self._resolve_shared_state(live_shared_state)
+            state.set_stop_reason("warm_replay_rollback_failed")
+            self._save_warm_replay_pending(state, status="rollback_failed", rollback_errors=list(rollback["errors"]))
         return {
             "status": "required_patch_failed" if rolled_back else "required_patch_rollback_failed",
             "error_class": "required_patch_failed" if rolled_back else "warm_replay_rollback_failed",
@@ -350,7 +310,7 @@ class _BenchmarkRoundsMixin:
         self,
         attempt: BenchmarkAttempt,
         output_dir: Path,
-        application: list[dict[str, str]] | dict[str, Any],
+        application: Mapping[str, Any],
     ) -> dict[str, Any]:
         """Run the discarded warm-up, then the measured round on its server, which the accuracy eval follows.
 

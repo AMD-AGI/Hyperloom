@@ -567,6 +567,20 @@ it.
   `required_patch_failed` and the session goes on; a resume that finds the
   overlay already taken back does the same. The round's result drops
   `warm_kernel_rolled_back`. See [Upgrade](reference/upgrade.md).
+- **A warm replay writes, keeps and takes back its recipe patches through a
+  change window.** The replay applied each patch with `git apply` or GNU
+  `patch` in the tree and restored a rejected replay from a snapshot and a
+  `git reset`; on a tree without a checkout the restore record was written
+  after the patches, so a kill in between left the framework patched. Every
+  write now goes through one change window named in `state.json` before the
+  first of them, a kill is rolled back on every tree, a three-way merge that
+  conflicts writes nothing, and the promotion commit holds the files the
+  window recorded. `warm_replay_pending` carries `recipe_window` instead of
+  the `recipe_patch_*` tree fields, the round's result drops
+  `warm_patch_trees`, `warm_patch_pre_sha`, `warm_patch_target` and
+  `warm_patch_snapshot_manifest`, and `patches` without
+  `required_patch_timeline` are no longer applied. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

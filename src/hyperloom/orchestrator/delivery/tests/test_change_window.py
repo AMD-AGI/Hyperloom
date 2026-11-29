@@ -957,3 +957,45 @@ def test_work_set_aside_in_a_tree_that_was_replaced_stays_in_the_window(tmp_path
     assert _state(repo) == replacement
     kept = {write.path: window.directory / write.pre_copy for write in ledger.load_writes(window.directory)}
     assert kept["notes.md"].read_text(encoding="utf-8") == "mine\n"
+
+
+def test_a_file_found_holding_what_the_change_needs_is_committed_with_it_and_left_by_an_undo(
+    repo: Path, session: Path
+) -> None:
+    (repo / "mod.py").write_text("one\nTWO\nthree\nfour\nfive\n", encoding="utf-8")
+    found = _state(repo)
+    window = open_window(session, "test", "found")
+    assert isinstance(window.land(repo, _CANDIDATE.split("diff --git a/new/")[0], "candidate"), Present)
+
+    claimed = window.claim(repo, ["mod.py"], "candidate")
+
+    assert [(write.path, write.landing, write.pre == write.post) for write in claimed.files] == [
+        ("mod.py", change.FOUND, True)
+    ]
+    assert _state(repo) == found
+    assert [write.path for write in window.written(repo)] == ["mod.py"]
+    kept = window.commit(checkout_of(repo), "KEEP found")
+    assert _git(repo, "show", "--format=", "--name-only", kept.commit).split() == ["mod.py"]
+
+    (undone,) = _resume(session)
+
+    assert isinstance(undone, Undone) and undone.restored == () and undone.replaced == ()
+    assert _state(repo) == found
+
+
+def test_a_file_the_window_only_found_is_no_evidence_that_the_tree_is_the_one_it_wrote(
+    session: Path, tmp_path: Path
+) -> None:
+    tree = _fill(tmp_path / "tree")
+    window = open_window(session, "test", "found")
+    window.claim(tree, ["pkg/keep.py"], "held")
+    window.land(tree, _CANDIDATE, "candidate")
+    shutil.rmtree(tree)
+    _fill(tree)
+    (tree / "mod.py").write_text("another version\n", encoding="utf-8")
+    replacement = _files(tree)
+
+    (undone,) = _resume(session)
+
+    assert isinstance(undone, Undone) and undone.replaced == (str(tree),)
+    assert _files(tree) == replacement

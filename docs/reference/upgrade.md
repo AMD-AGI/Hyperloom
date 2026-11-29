@@ -1008,9 +1008,72 @@ overlay is now taken back once, when the replay is settled:
   `warm_replay_rollback` is the restore report of the patched trees
   (`ok`, `errors`, `restored`) without the `recipe` and `kernel` members.
 * `state.json`: until the replay is settled, `warm_replay_pending` keeps its
-  kernel rows (`kernel_apply_results`, `kernel_snapshots`) and drops its
-  `recipe_patch_*` rows after the patched trees are restored. It was emptied
-  at that point.
+  kernel rows (`kernel_apply_results`, `kernel_snapshots`) and the
+  `recipe_window` that names the change window the patches were written
+  through, already undone. It was emptied at that point.
+
+### Recommended: a warm replay writes, keeps and takes back its recipe patches through a change window
+
+A PRELUDE warm replay applied the recipe's code patches with `git apply` in
+the checkout (GNU `patch` in a tree without git), from a snapshot of the
+files the patch headers named, kept them with a `git commit` and took a
+rejected replay back from the snapshot and a `git reset`. It now writes
+through one change window per replay, as `integrate_patch` does: each patch
+is applied to copies, what every file holds and will hold is recorded under
+`runtime/change_windows/<id>/` before the first write, and the only undo is
+restoring those files and moving `HEAD` back from the one commit the
+promotion made. `git` must be on `PATH` on every host.
+
+The status of each patch keeps its words (`applied`, `applied_3way`,
+`applied_nogit`, `already_present`, `present_in_dirty_worktree`), and a
+replay is still measured on the tree as it stands: uncommitted work is not
+set aside.
+
+* **A kill while the patches are written is rolled back on every tree.** The
+  window is named in `state.json` before the first write. On a tree without a
+  checkout the record used to be written after the patches, so a kill in
+  between left a pip-installed framework patched and the resume did not
+  restore it.
+* A recorded root inside a repository that does not track it, in a
+  repository without a commit, or below a `.git` file whose target is gone is
+  written as a plain tree. The enclosing repository is not read or written;
+  it used to be the tree the patch was applied to.
+* On a checkout a patch is tried at the strip levels 1, 0, 2 to 8, as on a
+  tree without one; it was tried at 1 only. A patch that no longer applies
+  as written lands as `applied_3way` only when its base blobs merge without
+  a conflict, computed outside the tree: a merge that conflicts writes
+  nothing (no conflict markers, no unmerged index entries to clean up).
+* The promotion commit holds the files the window recorded: the ones the
+  replay wrote and the ones it found already holding a patch
+  (`present_in_dirty_worktree`). They were the paths parsed from the patch
+  headers.
+* A rejected replay is taken back by restoring its files and moving `HEAD`
+  back from its own commit with a compare-and-swap; `git reset` is no longer
+  run. A `HEAD` that is neither that commit nor the one before it still
+  fails the rollback (`warm_replay_rollback_failed`).
+* `patches` on a round without `required_patch_timeline` are not applied. No
+  phase produces such a task; a hand-built one used to have its patches
+  applied for the round and reverted after it.
+* New refusal `change_window_failed:<error>` (the window's record could not
+  be written; nothing was touched) replaces `snapshot_failed:<error>`. The
+  promotion failures `validated_recipe_checkout_invalid:*` and
+  `validated_recipe_checkout_manifest_mismatch` no longer occur.
+* `state.json`: `warm_replay_pending` gains `recipe_window` and loses
+  `recipe_patch_trees`, `recipe_patch_target`, `recipe_patch_pre_sha`,
+  `recipe_patch_snapshot_manifest` and `recipe_overlays_committed`. A session
+  stopped by an earlier build with a replay pending stops on resume with
+  `warm_replay_rollback_failed`: restore its trees by hand, or start a new
+  session.
+* The round's result drops `warm_patch_trees`, `warm_patch_pre_sha`,
+  `warm_patch_target` and `warm_patch_snapshot_manifest`; `warm_patch_result`
+  drops `pre_sha`, `target_repo`, `snapshot_manifest` and `trees` and gains
+  `window`. Each row of `warm_patch_result.patches` still names its
+  `target_repo`. `<run>/warm_patch_snapshot`, `<run>/warm_patch_trees` and
+  `<run>/warm_patches/patch_backups` are no longer written; the copies of
+  the patches under `<run>/warm_patches/` are.
+* The stack entry of an adopted replay snapshots the files the window
+  recorded for its one tree, instead of the paths parsed from the patch
+  headers.
 
 ---
 
