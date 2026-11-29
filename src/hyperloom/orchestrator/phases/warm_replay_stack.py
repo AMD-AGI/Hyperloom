@@ -11,7 +11,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ..actions.executors._git import _git_head_sha
 from ..actions.executors.benchmark_run.warm_patches import RECIPE_WINDOW_KEY, window_rollback
 from ..delivery.change import reopen_window
 from ..delivery.checkout import checkout_of
@@ -103,8 +102,9 @@ def warm_replay_source_layer(pending: Mapping[str, Any], session_dir: str | Path
     if len(by_root) > 1:
         return handles
     root = Path(root_text)
-    base_sha = _git_head_sha(root)
     try:
+        checkout = checkout_of(root)
+        base_sha = checkout.head if checkout else ""
         snap = snapshot_source_layer(
             SourceLayer(
                 framework_root=root,
