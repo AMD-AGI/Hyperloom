@@ -478,7 +478,21 @@ check_rocm_toolchain_alignment() {
   return 0
 }
 
-# The first GPU as amd-smi names it, e.g. "AMD Instinct MI325X (gfx942)"; "unknown" when amd-smi names none.
+# Which GPU stack this host has: "rocm" where ROCm's own tools are installed, "cuda" where the cards are described by
+# nvidia-smi alone, "none" where neither is there. The SMI a host ships is the one its driver installs, so it decides --
+# nothing here looks for a vendor name. Every ROCm-only phase keys off this, so an AMD host runs exactly what it ran.
+gpu_platform() {
+  if command -v rocm-smi >/dev/null 2>&1 || command -v amd-smi >/dev/null 2>&1; then
+    echo "rocm"
+  elif command -v nvidia-smi >/dev/null 2>&1; then
+    echo "cuda"
+  else
+    echo "none"
+  fi
+}
+
+# The first GPU as the host's own SMI names it, e.g. "AMD Instinct MI325X (gfx942)" or
+# "NVIDIA GeForce RTX 5080 Laptop GPU (sm_120)"; "unknown" when the SMI names none.
 detect_gpu_label() {
   local asic="" name="" gfx=""
   command -v amd-smi >/dev/null 2>&1 && asic="$(amd-smi static --asic 2>/dev/null)"
@@ -486,6 +500,19 @@ detect_gpu_label() {
   gfx="$(printf '%s\n' "$asic" | sed -n 's/^[[:space:]]*TARGET_GRAPHICS_VERSION:[[:space:]]*//p' | head -1)"
   [ "$name" = "N/A" ] && name=""
   [ "$gfx" = "N/A" ] && gfx=""
+  # Only a host whose platform is CUDA is asked through nvidia-smi: a ROCm host that also has it installed still
+  # names its cards the way its own tool does, and reading the other tool there would describe a different library.
+  if [ -z "${name}${gfx}" ] && [ "$(gpu_platform)" = "cuda" ]; then
+    local nname="" cc=""
+    nname="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | sed 's/[[:space:]]*$//')"
+    # The compute capability is the arch the rest of the toolchain names a CUDA target by, spelled as it is there.
+    cc="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '[:space:].')"
+    [ "$nname" = "[N/A]" ] && nname=""
+    if [ -n "$nname" ]; then
+      if [ -n "$cc" ]; then echo "${nname} (sm_${cc})"; else echo "$nname"; fi
+      return 0
+    fi
+  fi
   if [ -z "${name}${gfx}" ]; then echo "unknown"; return 0; fi
   echo "${name:-unnamed GPU}${gfx:+ (${gfx})}"
 }
@@ -500,17 +527,30 @@ base_preflight() {
   [ -r /etc/os-release ] && os_name="$(. /etc/os-release 2>/dev/null; echo "${NAME:-} ${VERSION_ID:-}")"
   log "OS: ${os_name:-unknown}"
 
-  if command -v rocm-smi >/dev/null 2>&1; then
+  local platform
+  platform="$(gpu_platform)"
+
+  if [ "$platform" = "rocm" ]; then
     local rocm_ver=""
     [ -r /opt/rocm/.info/version ] && rocm_ver="$(cat /opt/rocm/.info/version 2>/dev/null)"
     log "ROCm: present${rocm_ver:+ (version ${rocm_ver})}"
+  elif [ "$platform" = "cuda" ]; then
+    # A CUDA host has no ROCm to install and needs none: the driver it already runs is the whole stack, and the engine
+    # is a CUDA build of vLLM. This is a description of the host, not a shortfall, so it does not fail the phase.
+    local cuda_driver=""
+    cuda_driver="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | tr -d '[:space:]')"
+    log "CUDA: no ROCm on this host (driver ${cuda_driver:-unknown}); its cards are read through nvidia-smi"
   else
     warn "ROCm: rocm-smi not found. ${IMAGE_HINT}"; rc=1
   fi
 
   DETECTED_GPU="$(detect_gpu_label)"
   if [ "$DETECTED_GPU" = "unknown" ]; then
-    warn "GPU: not described by amd-smi"
+    case "$platform" in
+      rocm) warn "GPU: not described by amd-smi" ;;
+      cuda) warn "GPU: not described by nvidia-smi" ;;
+      *) warn "GPU: no SMI on this host describes a GPU" ;;
+    esac
   else
     log "GPU: ${DETECTED_GPU}"
   fi
@@ -519,18 +559,26 @@ base_preflight() {
   if ! py="$(resolve_python)"; then die "no usable Python found (set PYTHON or provide /opt/venv). ${IMAGE_HINT}"; fi
   log "Python: ${py} ($("${py}" --version 2>&1))"
 
-  local torch_report tv thip
+  local torch_report tv thip tcuda
   torch_report="$("${py}" - <<'PY' 2>/dev/null || true
 try:
     import torch
-    print(f"{torch.__version__}|{getattr(torch.version,'hip',None) or ''}")
+    print(f"{torch.__version__}|{getattr(torch.version,'hip',None) or ''}|{getattr(torch.version,'cuda',None) or ''}")
 except Exception as exc:
-    print(f"ERR|{type(exc).__name__}: {str(exc)[:120]}")
+    print(f"ERR|{type(exc).__name__}: {str(exc)[:120]}|")
 PY
 )"
-  tv="${torch_report%%|*}"; thip="${torch_report#*|}"
+  IFS='|' read -r tv thip tcuda <<< "$torch_report"
   if [ "$tv" = "ERR" ] || [ -z "$torch_report" ]; then
     warn "torch: NOT importable (${thip:-unknown}). ${IMAGE_HINT}"; rc=1
+  elif [ "$platform" = "cuda" ]; then
+    # On a CUDA host the engine is a CUDA build, so the CUDA version is what has to be there -- and the ROCm-only
+    # checks below (HIP shared libraries, hipcc alignment, the torch-pinned ROCm triton) have nothing to read.
+    if [ -z "$tcuda" ]; then
+      warn "torch: ${tv} carries no CUDA build (cuda=None); a CUDA host needs one, e.g. the wheel vLLM pins"; rc=1
+    else
+      log "torch: ${tv} (cuda=${tcuda}) CUDA OK"
+    fi
   elif [ -z "$thip" ]; then
     warn "torch: ${tv} is NOT a ROCm build (hip=None); will crash on GPU. ${IMAGE_HINT}"; rc=1
   else
@@ -599,8 +647,11 @@ parser.parse_args([])'; then
   # vLLM's ROCm stack owns triton/aiter in isolated mode; SGLang owns sgl_kernel,
   # so only look for it once SGLang is the engine actually in play — an atom or
   # vLLM host has no use for it and should not be told a dependency is missing.
+  # aiter and sgl_kernel are ROCm libraries with no CUDA counterpart, so a CUDA host is asked for neither.
   local m dep_py deps="triton aiter"
-  if [ "$sglang_ok" -eq 1 ] || [ "$INSTALL_FRAMEWORK" = "sglang" ]; then
+  if [ "$(gpu_platform)" = "cuda" ]; then
+    deps="triton"
+  elif [ "$sglang_ok" -eq 1 ] || [ "$INSTALL_FRAMEWORK" = "sglang" ]; then
     deps="$deps sgl_kernel"
   fi
   for m in $deps; do
@@ -2890,7 +2941,13 @@ _default_workspace_root() {
   fi
 
   install_requested_framework
-  apply_rocm_profiler_hotfix
+  # Phase 3 installs ROCclr's HIP runtime and the roctracer profiler fix. Neither exists off a ROCm host, and a CUDA
+  # host has no profiler for Hyperloom to drive -- so the phase is skipped there rather than warned about.
+  if [ "$(gpu_platform)" = "rocm" ]; then
+    apply_rocm_profiler_hotfix
+  else
+    log "Phase 3: ROCm profiler hotfix skipped (no ROCm on this host)"
+  fi
   if [ "$INSTALL_FRAMEWORK" != "none" ] && [ "$SKIP_BASE_CHECK" -eq 0 ]; then
     base_preflight
   fi

@@ -22,8 +22,9 @@ from . import ray_dashboard, ssh_client, ssh_known_hosts
 from .external_state import build_external_state_from_env, external_service_url
 from .pd_handoff import SSH_BACKENDS
 
-#: The first probe that runs on the node answers.
-_PROBE_CMD = " || ".join(gpu_card.PROBES)
+#: The first probe that runs on the node answers: the ladder's own commands, chained with ``||`` because a node without
+#: AMD's SMI exits non-zero on the first two and its torch is then the one that describes the cards.
+_PROBE_CMD = " || ".join(gpu_card.PROBE_COMMANDS)
 
 # Ray Dashboard job terminal states (mirror multi_node.cluster_access).
 _TERMINAL_STATUSES = {"SUCCEEDED", "FAILED", "STOPPED"}

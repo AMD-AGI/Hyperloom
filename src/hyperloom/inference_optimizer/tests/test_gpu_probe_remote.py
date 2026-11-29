@@ -96,14 +96,14 @@ def test_the_ray_head_is_asked_with_each_probe_in_turn_and_reports_its_cards(mon
     client = _ray(monkeypatch, _MI325X_STATIC)
 
     assert gpu_probe.remote_cards(timeout_s=1) == [MI325X_CARD] * 4
-    assert client.entrypoints == [" || ".join(gpu_card.PROBES)]
+    assert client.entrypoints == [" || ".join(gpu_card.PROBE_COMMANDS)]
 
 
 def test_an_infera_pod_reports_its_cards_over_ssh(monkeypatch, tmp_path):
     _track_scratch_dirs(monkeypatch, tmp_path)
 
     def _fake_ssh_run(target, command, **_kwargs):
-        assert (target.host, command) == ("10.0.0.2", " || ".join(gpu_card.PROBES))
+        assert (target.host, command) == ("10.0.0.2", " || ".join(gpu_card.PROBE_COMMANDS))
         return subprocess.CompletedProcess(args=[command], returncode=0, stdout=_MI325X_STATIC, stderr="")
 
     monkeypatch.setattr(gpu_probe.ssh_client, "ssh_run", _fake_ssh_run)

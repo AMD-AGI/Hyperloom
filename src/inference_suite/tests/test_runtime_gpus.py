@@ -59,6 +59,16 @@ def no_kfd(monkeypatch, tmp_path) -> Path:
     return tmp_path / "no-kfd"
 
 
+@pytest.fixture(autouse=True)
+def amd_host(monkeypatch) -> None:
+    """Every case here describes an AMD host: the platform's own SMI reads its cards.
+
+    The accessor is the card ladder's answer for the host, so without this a developer's NVIDIA box would take the
+    ``nvidia-smi`` path and fail each case for a reason that has nothing to do with the case.
+    """
+    monkeypatch.setattr(gpus, "identity_probe", lambda: "amd-smi")
+
+
 def _gate(cancel=lambda: "") -> RoundGate:
     return RoundGate(Deadlines(boot_sec=600, round_sec=3600, eval_sec=600, silence_sec=600), cancel, 0.0)
 
