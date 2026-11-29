@@ -204,7 +204,9 @@ def _amd_smi_answers(monkeypatch, *, static, listed):
 
 def test_read_cards_numbers_the_cards_as_rocm_does(monkeypatch):
     static = [_row(0, asic={"num_compute_units": 10}), _row(1, asic={"num_compute_units": 11})]
-    _amd_smi_answers(monkeypatch, static=static, listed=[{"gpu": 0, "node_id": _ROCM_NODE_ID}, {"gpu": 1, "node_id": 2}])
+    _amd_smi_answers(
+        monkeypatch, static=static, listed=[{"gpu": 0, "node_id": _ROCM_NODE_ID}, {"gpu": 1, "node_id": 2}]
+    )
 
     assert [card.compute_units for card in read_cards()] == [11, 10]
 
@@ -263,7 +265,9 @@ def test_output_that_describes_no_card_or_one_without_its_arch_is_refused():
 
 def test_a_uuid_device_mask_names_a_card_by_its_serial_in_rocm_order(monkeypatch):
     static = [_row(0, asic={"asic_serial": "0x41311B60902C6BF9"}), _row(1, asic={"asic_serial": "0x93E19F9622C13CBB"})]
-    _amd_smi_answers(monkeypatch, static=static, listed=[{"gpu": 0, "node_id": _ROCM_NODE_ID}, {"gpu": 1, "node_id": 2}])
+    _amd_smi_answers(
+        monkeypatch, static=static, listed=[{"gpu": 0, "node_id": _ROCM_NODE_ID}, {"gpu": 1, "node_id": 2}]
+    )
 
     assert rocr_uuids() == ["gpu-93e19f9622c13cbb", "gpu-41311b60902c6bf9"]
 
@@ -408,7 +412,9 @@ def test_a_host_whose_own_tool_answers_is_never_asked_another(monkeypatch):
         raise AssertionError("nvidia-smi is not asked on a host whose amd-smi describes its cards")
 
     static = [_row(0), _row(1, asic={"target_graphics_version": "GFX950", "market_name": "AMD Instinct MI355X"})]
-    _amd_smi_answers(monkeypatch, static=static, listed=[{"gpu": 0, "node_id": _ROCM_NODE_ID}, {"gpu": 1, "node_id": 2}])
+    _amd_smi_answers(
+        monkeypatch, static=static, listed=[{"gpu": 0, "node_id": _ROCM_NODE_ID}, {"gpu": 1, "node_id": 2}]
+    )
     monkeypatch.setattr(gpu_card.subprocess, "run", run)
 
     assert [card.gfx for card in read_cards()] == ["gfx950", "gfx942"]
@@ -431,7 +437,6 @@ _TORCH_CUDA = {
 
 #: What ``nvidia-smi`` prints for that card: index, name, compute capability, memory MiB and top SM clock.
 _LAPTOP_ROW = f"0, {_LAPTOP}, 12.0, {_LAPTOP_MIB}, {_LAPTOP_CLOCK}\n"
-
 
 
 def test_a_cuda_builds_gcn_arch_name_is_read_as_a_name_not_an_arch():
@@ -523,4 +528,3 @@ def test_the_cublas_arch_rates_reproduce_the_published_dense_peaks():
 )
 def test_fp4_is_supported_on_the_blackwell_targets_and_not_on_cdna3(arch, supported):
     assert gpu_card.supports_precision(arch, "fp4") is supported
-

@@ -112,9 +112,7 @@ def _nvidia_vram_usage() -> list[GpuVram] | None:
     if not cards:
         return None
     held: dict[str, float] = {}
-    for row in _csv_rows(
-        (_NVIDIA_SMI, f"--query-compute-apps={_NVIDIA_APPS}", "--format=csv,noheader,nounits")
-    ) or ():
+    for row in _csv_rows((_NVIDIA_SMI, f"--query-compute-apps={_NVIDIA_APPS}", "--format=csv,noheader,nounits")) or ():
         if len(row) == 2:
             held[row[0]] = held.get(row[0], 0.0) + _mib(row[1])
     result: list[GpuVram] = []

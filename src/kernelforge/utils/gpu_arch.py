@@ -181,13 +181,13 @@ the implementer self-profiles with rocprofv3 when profiling is requested."""
 _NO_PROFILER = (
     "No profiler is available (no `rocprof-compute`, no `rocprofv3`), so the Analysis Agent stays static and the "
     "implementer gets no PMC counters. Judge a candidate by the driver's measured milliseconds and by the wall-clock "
-    "shape of the kernel, never by \"MFMA busy\" or \"wait\" ratios."
+    'shape of the kernel, never by "MFMA busy" or "wait" ratios.'
 )
 _HOST_PROFILER = (
     "No AMD profiler runs here (no `rocprof-compute`, no `rocprofv3`); `ncu` profiles the target when the host has "
     "it, which a deployment can check with `which ncu`. Without it the Analysis Agent stays static and the "
     "implementer gets no PMC counters: judge a candidate by the driver's measured milliseconds and the kernel's "
-    "wall-clock shape, never by \"MFMA busy\" or \"wait\" ratios."
+    'wall-clock shape, never by "MFMA busy" or "wait" ratios.'
 )
 
 # The NVIDIA family names an SM target is filed under. One spelling each, because the stored labels compare by it: the

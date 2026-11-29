@@ -132,6 +132,7 @@ _PUBLISHED_BANDWIDTH_GBPS: Mapping[str, float] = MappingProxyType(
 #: on an AMD one (it counts an RDNA card's compute units by half) -- so its count fills a card only here.
 _SM_ISA = re.compile(r"sm_\d+")
 
+
 @dataclass(frozen=True)
 class Probe:
     """One way of asking this machine which cards it has.
@@ -491,9 +492,7 @@ def _nvidia_card(index: int, row: list[str]) -> GpuCard:
     matched = re.fullmatch(r"(\d+)\.(\d+)", capability)
     gfx = f"sm_{matched.group(1)}{matched.group(2)}" if matched else ""
     if not (gfx and memory_mib):
-        missing = ", no ".join(
-            what for what, value in (("compute capability", gfx), (MEMORY, memory_mib)) if not value
-        )
+        missing = ", no ".join(what for what, value in (("compute capability", gfx), (MEMORY, memory_mib)) if not value)
         raise AmdSmiError(f"nvidia-smi: card {index} reports no {missing}")
     return GpuCard(
         name=_market_name(name),
