@@ -270,11 +270,9 @@ def _gap_record(
     }
 
 
-def _gap_blocked(pending: bool, memory: Memory | None, missing: int, steady: bool) -> str | None:
-    """Why the gap of ``missing`` bytes is not read now, ``None`` when it is: read once already, no cgroup limit to tell
-    a drop from reclaim, too small, the cached total fell within ``_GAP_STEADY_SEC``, or too little headroom."""
-    if not pending:
-        return _ALREADY_USED
+def _gap_blocked(memory: Memory | None, missing: int, steady: bool) -> str | None:
+    """Why a gap of ``missing`` bytes not yet read is not read now, ``None`` when it is: no cgroup limit to tell a drop
+    from reclaim, too small, the cached total fell within ``_GAP_STEADY_SEC``, or too little headroom."""
     if memory is None or not memory.cgroup_limit:
         return _NO_CGROUP_LIMIT
     if missing < _MIN_GAP:
@@ -555,7 +553,7 @@ class WeightPrefetch:
         steady = gap.steady()
         missing = watch.gap(covered)
         memory = self._host.memory()
-        reason = _gap_blocked(gap.pending, memory, missing, steady)
+        reason = _gap_blocked(memory, missing, steady) if gap.pending else _ALREADY_USED
         if reason is not None:
             self._gap_counts[reason] += 1
         # A new entry in place of the old, never the old one changed: write_outcome may copy the record meanwhile.
