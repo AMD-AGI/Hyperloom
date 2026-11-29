@@ -143,6 +143,24 @@ def already_applied(tree: Path, text: str, scratch: Path) -> bool:
     return False
 
 
+def stage_named_files(tree: Path, text: str, level: int, into: Path) -> Refused | None:
+    """Copy each file of ``tree`` the patch ``text`` names when read at ``level`` to the same path under ``into``, a
+    directory that is not there yet. The refusal, when the patch is one no level makes safe to apply or a path it
+    names at this one is, or lies beyond, something other than a file of the tree's own.
+
+    Raises:
+        OSError: The tree could not be read, or ``into`` written.
+    """
+    names = _vetted_names(text)
+    if isinstance(names, Refused):
+        return names
+    try:
+        _stage(tree, names, level, Path(os.path.abspath(into)))
+    except _NotAtThisLevel as why:
+        return Refused(Refusal.DOES_NOT_APPLY, f"-p{level}: {why}", (level,))
+    return None
+
+
 def _compute(tree: Path, text: str, scratch: Path, apply: Callable[[Path, Path, int], None]) -> Change | Refused:
     names = _vetted_names(text)
     if isinstance(names, Refused):
@@ -344,4 +362,5 @@ __all__ = [
     "already_applied",
     "compute_change",
     "compute_fuzzy",
+    "stage_named_files",
 ]

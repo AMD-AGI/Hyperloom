@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
+
+from hyperloom_common.patch_apply import Change
 
 from ....delivery.ledger import load_prepared_records, restore_records
 from ._apply_feedback import PatchApplyResult, PresenceCheck, build_apply_feedback
@@ -23,24 +26,6 @@ _HYPERLOOM_AUTO_STASH_MSG = "hyperloom-auto-stash: preserving user changes befor
 # Deliberately shares no substring with the auto-stash tag: _find_hyperloom_auto_stash
 # matches by message, and a quarantined merge must never be picked up and popped back.
 _HYPERLOOM_QUARANTINE_STASH_MSG = "hyperloom-quarantine: unresolved merge cleared before candidate run"
-
-
-def _detect_p_level(framework_root: Path, patch_path: Path) -> int | None:
-    """Return the first ``-p`` level whose ``--check`` applies cleanly.
-
-    Args:
-        framework_root: The git checkout to test against.
-        patch_path: The patch file to probe.
-
-    Returns:
-        The first ``-p<N>`` level that applies cleanly, or ``None`` when none
-        do.
-    """
-    for lvl in _P_LEVELS:
-        ok, _ = _run_git_apply(framework_root, patch_path, p_level=lvl, check_only=True)
-        if ok:
-            return lvl
-    return None
 
 
 def _run_git_apply(
@@ -71,32 +56,19 @@ def _run_git_apply(
     return cp.returncode == 0, cp.stderr.strip()
 
 
-def _git_apply(
-    framework_root: Path,
-    patch_path: Path,
-    *,
-    check_only: bool = False,
-) -> tuple[bool, str]:
-    """Run ``git apply -p<auto> [--check] <patch>`` inside
-    ``framework_root``, auto-detecting the strip level. Returns
-    ``(ok, stderr)``.
+def _write_change(tree: Path, change: Change) -> None:
+    """Make ``tree`` hold the post-image of every file of ``change``, which was computed in scratch.
 
-    Args:
-        framework_root: The git checkout to apply into.
-        patch_path: The patch file to apply.
-        check_only: Whether to only check (dry run) rather than mutate.
-
-    Returns:
-        A ``(ok, stderr)`` tuple; ``ok`` is True when the apply (or check)
-        succeeds.
+    Raises:
+        OSError: A file could not be written or removed; the files before it are written.
     """
-    lvl = _detect_p_level(framework_root, patch_path)
-    if lvl is None:
-        # Surface a representative error at the git-native default level.
-        return _run_git_apply(framework_root, patch_path, p_level=1, check_only=check_only)
-    if check_only:
-        return True, ""
-    return _run_git_apply(framework_root, patch_path, p_level=lvl, check_only=False)
+    for file in change.files:
+        target = tree / file.path
+        if file.post is None:
+            target.unlink()
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file.post, target)
 
 
 def _git_reverse_applies_cleanly(framework_root: Path, patch_path: Path) -> bool:
@@ -602,7 +574,6 @@ def restore_pending_integrate(pending: dict[str, Any], *, keep: bool = False) ->
 
 
 __all__ = [
-    "_git_apply",
     "_git_apply_reverse",
     "_git_reset_clean",
     "_run_git_apply",

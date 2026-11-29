@@ -26,6 +26,7 @@ from hyperloom_common.patch_apply import (
     already_applied,
     compute_change,
     compute_fuzzy,
+    stage_named_files,
 )
 
 _BODY = "".join(f"line {n}\n" for n in range(1, 31))
@@ -496,3 +497,32 @@ class TestFuzzy:
         assert isinstance(refused, Refused) and refused.reason is Refusal.DOES_NOT_APPLY
         assert (tree / "pkg" / "mod.py").read_text(encoding="utf-8") == _BODY
         assert sorted(path.name for path in tree.rglob("*")) == ["mod.py", "pkg"]
+
+
+def test_staging_copies_the_files_a_patch_names_at_one_level_and_nothing_else(tree, scratch):
+    (tree / "pkg" / "other.py").write_text("other\n", encoding="utf-8")
+    before = _state(tree)
+
+    assert stage_named_files(tree, _EDIT, 1, scratch / "one") is None
+    assert stage_named_files(tree, _EDIT, 2, scratch / "two") is None
+
+    assert _state(tree) == before
+    assert [path.relative_to(scratch).as_posix() for path in sorted(scratch.rglob("*.py"))] == ["one/pkg/mod.py"]
+    assert (scratch / "one" / "pkg" / "mod.py").read_text(encoding="utf-8") == _BODY
+    assert (scratch / "two").is_dir()
+
+
+def test_staging_refuses_a_link_at_its_level_and_a_patch_no_level_makes_safe(tmp_path, tree, scratch):
+    outside = tmp_path / "outside.py"
+    outside.write_text(_BODY, encoding="utf-8")
+    (tree / "pkg" / "mod.py").unlink()
+    (tree / "pkg" / "mod.py").symlink_to(outside)
+
+    at_level = stage_named_files(tree, _EDIT, 1, scratch / "one")
+    escaping = stage_named_files(tree, _EDIT.replace("b/pkg/mod.py", "b/../mod.py"), 1, scratch / "two")
+
+    assert isinstance(at_level, Refused)
+    assert (at_level.reason, at_level.tried_levels) == (Refusal.DOES_NOT_APPLY, (1,))
+    assert "symbolic link" in at_level.detail
+    assert isinstance(escaping, Refused) and escaping.reason is Refusal.ESCAPES_TREE
+    assert not (scratch / "two").exists()

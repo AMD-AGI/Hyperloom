@@ -12,7 +12,11 @@ from pathlib import Path
 import pytest
 
 from hyperloom.orchestrator.actions.executors.patching import patch_conflict_merge
-from hyperloom.orchestrator.actions.executors.integrate._integrate_apply import _apply_patch_series
+from hyperloom.orchestrator.actions.executors.integrate._integrate_apply import (
+    _apply_patch_series,
+    _merge_onto_kept_stack,
+)
+from hyperloom.orchestrator.actions.executors.patching._apply_feedback import PatchApplyResult
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge import STRATEGY_THREE_WAY
 
@@ -100,13 +104,16 @@ async def test_an_overlapping_edit_goes_back_to_its_author(repo: Path, monkeypat
     incoming = _authored(repo, "b", _BASE.replace("return 1", "return alpha_incoming()"))
     _keep(repo, landed)
     kept = (repo / _MODULE).read_text(encoding="utf-8")
+    (repo / "operator.py").write_text("STAGED = 1\n", encoding="utf-8")
+    _git(repo, "add", "operator.py")
+    index = _git(repo, "ls-files", "--stage")
     calls: list[object] = []
 
     def resolver() -> object:
         calls.append("resolver")
         return _resolver_returning("    return alpha_incoming()\n    return alpha_landed()\n")()
 
-    monkeypatch.setattr(patch_conflict_merge, "_conflict_resolver", resolver)
+    monkeypatch.setattr(patch_conflict_merge, "deployment_resolver", resolver)
 
     attempt, series = await _series(repo, incoming)
 
@@ -118,5 +125,37 @@ async def test_an_overlapping_edit_goes_back_to_its_author(repo: Path, monkeypat
     assert "patch does not apply" in stderr
     assert "three-way left conflicts" in stderr
     assert series.feedback
+    assert "no resolver available" in stderr
     assert (repo / _MODULE).read_text(encoding="utf-8") == kept
-    assert _git(repo, "status", "--porcelain") == ""
+    assert _git(repo, "status", "--porcelain") == "A  operator.py\n"
+    assert _git(repo, "ls-files", "--stage") == index
+
+
+async def test_a_merged_patch_is_written_to_the_tree_and_not_to_the_index(repo: Path) -> None:
+    landed = _authored(repo, "a", _BASE.replace("return 1", "return 10"))
+    incoming = _authored(repo, "b", _BASE.replace("return 2", "return 20"))
+    _keep(repo, landed)
+    index = _git(repo, "ls-files", "--stage")
+
+    await _series(repo, incoming)
+
+    assert _git(repo, "status", "--porcelain") == f" M {_MODULE}\n"
+    assert _git(repo, "ls-files", "--stage") == index
+
+
+async def test_a_tree_no_repository_tracks_has_no_merge_step(repo: Path) -> None:
+    """A directory git ignores inside a repository: the strict refusal stands, and the repository is not asked."""
+    landed = _authored(repo, "a", _BASE.replace("return 1", "return 10"))
+    incoming = _authored(repo, "b", _BASE.replace("return 2", "return 20"))
+    _keep(repo, landed)
+    (repo / ".gitignore").write_text("vendored/\n", encoding="utf-8")
+    vendored = repo / "vendored"
+    vendored.mkdir()
+    (vendored / _MODULE).write_text((repo / _MODULE).read_text(encoding="utf-8"), encoding="utf-8")
+
+    attempt = IntegrateAttempt(task_id="integrate-b", specialist_task_id="spec-b", framework_root=vendored)
+    strict = PatchApplyResult(ok=False, error="error: patch does not apply")
+
+    assert await _merge_onto_kept_stack(attempt, incoming, strict) is strict
+    assert attempt.merged_patches == []
+    assert (vendored / _MODULE).read_text(encoding="utf-8") == (repo / _MODULE).read_text(encoding="utf-8")
