@@ -88,7 +88,7 @@ def test_a_report_without_node_columns_fails_the_pd_analysis(tmp_path: Path) -> 
 
 
 def test_worst_policy_drops_every_candidate_when_only_prefill_is_idle(tmp_path: Path) -> None:
-    _verdicts, (kept, warnings, all_dropped) = _gate(_report(tmp_path, prefill_idle=85.0), gates.PD_GATE_POLICY_WORST)
+    _, (kept, warnings, all_dropped) = _gate(_report(tmp_path, prefill_idle=85.0), gates.PD_GATE_POLICY_WORST)
 
     assert kept == [] and all_dropped
     idle = [w for w in warnings if w["code"] == "high_gpu_idle_pct"]
@@ -97,7 +97,7 @@ def test_worst_policy_drops_every_candidate_when_only_prefill_is_idle(tmp_path: 
 
 
 def test_worst_policy_keeps_every_candidate_when_both_nodes_are_busy(tmp_path: Path) -> None:
-    _verdicts, (kept, warnings, all_dropped) = _gate(_report(tmp_path), gates.PD_GATE_POLICY_WORST)
+    _, (kept, warnings, all_dropped) = _gate(_report(tmp_path), gates.PD_GATE_POLICY_WORST)
 
     assert kept == _candidates() and not all_dropped and warnings == []
 
@@ -126,7 +126,7 @@ def test_an_under_recorded_idle_prefill_is_exempt_and_keeps_every_candidate(
 def test_per_node_policy_drops_only_the_idle_nodes_candidates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(gates.PD_GATE_POLICY_ENV, "per_node")
 
-    _verdicts, (kept, warnings, all_dropped) = _gate(_report(tmp_path, prefill_idle=85.0), gates.pd_gate_policy())
+    _, (kept, warnings, all_dropped) = _gate(_report(tmp_path, prefill_idle=85.0), gates.pd_gate_policy())
 
     assert [c["name"] for c in kept] == ["gemm_decode"] and not all_dropped
     assert [w["node"] for w in warnings] == ["prefill_0"]

@@ -14,7 +14,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ._trace_gates import WorkloadShares, _evaluate_idle_gate_with_graph_guard, _evaluate_low_compute_gate
 
@@ -110,18 +110,24 @@ def node_shares_record(verdicts: list[NodeGateVerdict], policy: str) -> dict[str
     }
 
 
-def gate_pd_candidates(
-    candidates: list[dict[str, Any]], verdicts: list[NodeGateVerdict], policy: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """Apply ``policy`` to ``candidates``; return the kept candidates, the gate warnings and whether all were dropped.
+class PdGateOutcome(NamedTuple):
+    """The candidates a PD gate policy kept, the gate warnings, and whether every candidate was dropped."""
+
+    kept: list[dict[str, Any]]
+    warnings: list[dict[str, Any]]
+    all_dropped: bool
+
+
+def gate_pd_candidates(candidates: list[dict[str, Any]], verdicts: list[NodeGateVerdict], policy: str) -> PdGateOutcome:
+    """Apply ``policy`` to ``candidates``.
 
     ``per_node`` matches a candidate to its node through ``tracelens_node``; a candidate without one is kept.
     """
     warnings = [warning for verdict in verdicts for warning in verdict.warnings]
     failing = {verdict.node for verdict in verdicts if verdict.failing}
     if not failing:
-        return candidates, warnings, False
+        return PdGateOutcome(candidates, warnings, False)
     if policy == PD_GATE_POLICY_PER_NODE:
         kept = [cand for cand in candidates if cand.get("tracelens_node") not in failing]
-        return kept, warnings, len(failing) == len(verdicts)
-    return [], warnings, True
+        return PdGateOutcome(kept, warnings, len(failing) == len(verdicts))
+    return PdGateOutcome([], warnings, True)

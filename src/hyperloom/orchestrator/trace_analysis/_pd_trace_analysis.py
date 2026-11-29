@@ -49,15 +49,15 @@ def _pd_agent_route_outcome(
     policy = pd_gate_policy()
     verdicts = evaluate_node_gates(node_shares(analysis_json), raw_traces, report_path)
     warnings.append(node_shares_record(verdicts, policy))
-    kept, gate_warnings, all_dropped = gate_pd_candidates(load_report_tasks(analysis_json), verdicts, policy)
-    warnings.extend(gate_warnings)
-    for warning in gate_warnings:
+    gated = gate_pd_candidates(load_report_tasks(analysis_json), verdicts, policy)
+    warnings.extend(gated.warnings)
+    for warning in gated.warnings:
         append_log(log_path, f"PD gate ({policy}) {warning.get('node')}: {warning.get('code')}")
     raw_candidates: list[dict[str, Any]] = []
-    if not all_dropped:
+    if not gated.all_dropped:
         raw_candidates = _inject_collective_candidates(
             skill_result.output_dir,
-            kept,
+            gated.kept,
             log_path=log_path,
             health_warnings=warnings,
         )
