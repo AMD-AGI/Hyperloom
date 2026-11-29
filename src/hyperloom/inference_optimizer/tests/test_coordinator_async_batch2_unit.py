@@ -1887,16 +1887,7 @@ async def test_resume_consistency_replays_pending_integrate_with_kept_result(coo
 
 
 @pytest.mark.asyncio
-async def test_resume_refuses_legacy_patch_without_task_evidence(coord: Coordinator, monkeypatch) -> None:
-    from hyperloom.orchestrator.actions.executors.patching import _patch_git as patch_git
-
-    reversed_calls: list[str] = []
-
-    def _fake_reverse(root, patch):
-        reversed_calls.append(str(patch))
-        return True, ""
-
-    monkeypatch.setattr(patch_git, "_git_apply_reverse", _fake_reverse)
+async def test_resume_refuses_legacy_patch_without_task_evidence(coord: Coordinator) -> None:
     coord.writeback._resumed_from["is_resume"] = True
     coord.shared_state.pending_integrate = {
         "task_id": "ti-crash",
@@ -1908,7 +1899,6 @@ async def test_resume_refuses_legacy_patch_without_task_evidence(coord: Coordina
     report = {"fixes": [], "warnings": []}
     await coord.writeback._resume_recover_pending_integrate(report)
 
-    assert reversed_calls == []
     assert coord.shared_state.pending_integrate["task_id"] == "ti-crash"
     assert any(row["kind"] == "pending_integrate_outcome_unknown" for row in report["warnings"])
 

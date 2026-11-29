@@ -130,6 +130,12 @@ def kernel_patch_backup_roots(session_dir: Path) -> list[Path]:
     return sorted((Path(session_dir) / "patches").glob(f"*/{_KERNEL_PATCH_BACKUPS}"))
 
 
+def change_windows_dir(session_dir: Path) -> Path:
+    """``<sd>/runtime/change_windows/`` — one directory per change applied to a live tree: its record, its ledger and
+    the files as they were before it."""
+    return Path(session_dir) / "runtime" / "change_windows"
+
+
 # Session-breakdown record fragments (recorder write-side spool).
 def breakdown_parts_dir(session_dir: Path) -> Path:
     """``<sd>/runtime/breakdown/parts/`` — per-producer breakdown record fragments."""

@@ -527,6 +527,20 @@ it.
   strategies and what they accept are unchanged; the merge steps in `error`,
   `patches_merged[].steps` and a Controller row's `reason` are worded
   differently. See [Upgrade](reference/upgrade.md).
+- **The kernel Controller's integration writes and undoes a patch through a
+  change window.** Each published patch is written into its repository with a
+  record, made before the first write, of what every file held
+  (`runtime/change_windows/<id>/` in the session), and is taken back by
+  restoring those files instead of `git apply -R`: files the patch created are
+  removed, and a file rewritten during the validation is restored. A pass
+  killed during a validation used to leave its patch in the repository, to be
+  measured by later rounds; the resume now undoes it, or stops with
+  `patch_recovery_incomplete`. A patch the repository already holds ends
+  `skipped_already_present` without an E2E round, where it was validated and
+  then ended `reverted_commit_failed`. The KEEP commit holds the files a patch
+  created, an untracked file at a path the patch edits is uncommitted work,
+  and a cancelled validation takes its patch back. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

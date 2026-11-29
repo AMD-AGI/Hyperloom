@@ -62,6 +62,13 @@ class ResumeConsistencyMixin:
             raise IntegrateRecoveryIncomplete(
                 "pending integrate recovery is incomplete; refusing resume before measurement"
             )
+        # (1a) A change written into a live tree by a pass that was killed before it kept or undid it.
+        if not self._resume_undo_open_change_windows(report):
+            state.set_stop_reason(PATCH_RECOVERY_INCOMPLETE_STOP_REASON)
+            state.save(self.session_dir)
+            raise IntegrateRecoveryIncomplete(
+                "a change left in a framework tree could not be undone; refusing resume before measurement"
+            )
         # (1b) In-flight targeted build: an off-loop compile cannot survive a
         # coordinator restart, so kill the orphan group, GC its attempt dir,
         # sweep its jit locks, fail the row, and clear the sentinel.

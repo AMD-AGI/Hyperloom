@@ -266,39 +266,6 @@ def test_preflight_missing_targets_read_error(tmp_path):
     assert records == []
 
 
-def test_git_apply_reverse_check_spawn_fail(tmp_path, monkeypatch):
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("git")))
-    ok, err = patch_git._git_apply_reverse(tmp_path, tmp_path / "p.patch")
-    assert ok is False and "spawn failed" in err
-
-
-def test_git_apply_reverse_real_fails(tmp_path, monkeypatch):
-    calls = {"n": 0}
-
-    def _run(*a, **k):
-        calls["n"] += 1
-        # first call (--check) ok, second (real) fails
-        return _CP(0, "") if calls["n"] == 1 else _CP(1, "reverse failed")
-
-    monkeypatch.setattr(gitmod.subprocess, "run", _run)
-    ok, err = patch_git._git_apply_reverse(tmp_path, tmp_path / "p.patch")
-    assert ok is False and "reverse failed" in err
-
-
-def test_git_apply_reverse_real_spawn_fail(tmp_path, monkeypatch):
-    calls = {"n": 0}
-
-    def _run(*a, **k):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return _CP(0, "")  # --check passes
-        raise FileNotFoundError("git")  # real reverse-apply spawn fails
-
-    monkeypatch.setattr(gitmod.subprocess, "run", _run)
-    ok, err = patch_git._git_apply_reverse(tmp_path, tmp_path / "p.patch")
-    assert ok is False and "spawn failed" in err
-
-
 _DIFF = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-old\n+new\n"
 
 

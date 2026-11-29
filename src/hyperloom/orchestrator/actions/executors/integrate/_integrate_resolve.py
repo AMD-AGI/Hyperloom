@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable, TypeVar
 from hyperloom_common.coerce import to_float
 from hyperloom.inference_optimizer.session.session_paths import enablement_stacks_dir, runs_dir
 
+from ....delivery.change import open_windows
 from ....state.shared_state import inject_stack_base_params
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import _enablement_lane_closed_skip, _enforce_critic_gate
@@ -103,11 +104,12 @@ class ResolveStageMixin:
                 ),
             }
         pending = getattr(shared_state, "pending_integrate", None)
-        if (
+        undecided = (
             isinstance(pending, dict)
             and pending
             and (pending.get("recovery") or {}).get("phase") not in ("restored", "accepted")
-        ):
+        )
+        if undecided or open_windows(self.session_dir):
             return {
                 "status": "failed",
                 "error_class": "integrate_restore_incomplete",

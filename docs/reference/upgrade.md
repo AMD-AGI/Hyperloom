@@ -856,6 +856,52 @@ that is accepted is written.
 * Merge drivers and conflict-marker settings in the repository's
   `.gitattributes` or git configuration do not apply to this merge.
 
+### Optional: the kernel Controller's integration writes and undoes a patch through a change window
+
+The integration of the kernel Controller's published patches wrote each patch
+into its repository, validated it, and committed it or took it back with
+`git apply -R`, falling back to restoring the tracked files to `HEAD`. It kept
+no record while a patch was written and undecided. Each publication now gets a
+change window, a directory `runtime/change_windows/<id>/` in the session that
+holds `record.json` (phase `open`, `committing`, `accepted` or `restored`),
+`ledger.jsonl` and a copy of every file as it was. What each file held and
+will hold is recorded there before the first write, and a patch is taken back
+by restoring those files. `state.json` is unchanged.
+
+* New status `skipped_already_present` in `integration/results/*.json` and
+  `summary.json`: the repository already holds the patch. Nothing is written
+  and no E2E round is run; the row counts in `skipped_count`, is not filed
+  under `last_action_failures`, and a pass that holds only such rows ends
+  `completed`. Such a patch used to be validated, end
+  `reverted_commit_failed` with `nothing to commit`, and be reverse-applied
+  out of the working tree.
+* A patch that is taken back leaves the repository as it was found: files it
+  created are removed, and a file something rewrote during the validation is
+  restored as well. A row's `reason` no longer ends with
+  `(revert: left files the patch created in place: ...)` or
+  `(revert failed: ...)`; a file that cannot be restored is named in
+  `(undo incomplete: ...)`.
+* The KEEP commit and the KEEP's source layer hold every file the patch wrote,
+  files it created included. A file git ignores is in the source layer and not
+  in the commit.
+* `skipped_dirty_worktree` also covers an untracked file at a path the patch
+  edits. Its `reason` reads
+  `uncommitted work on the files this patch changes: <paths>`.
+* A validation the run cancels takes its patch back before the cancellation
+  goes on. The patch used to stay in the repository.
+* A pass killed while a patch was written and undecided is undone when the
+  session resumes: the resume report holds `undid_open_change_window` with the
+  window, its owner and the files restored. A window that cannot be undone is
+  reported as `change_window_undo_failed` and the resume stops with
+  `patch_recovery_incomplete` before anything is measured. Such a patch used
+  to stay in the repository, was measured by every later round when the
+  repository is the served checkout, and made the next pass answer
+  `skipped_dirty_worktree` for its publication.
+* While a window is open, `integrate_patch` is refused with
+  `integrate_restore_incomplete`, as it is while an earlier integration is
+  unrestored, and a specialist's worktree is not refreshed from the tree. A
+  window stays open in a running session only when its undo could not finish.
+
 ---
 
 ## Upgrading from 1.1.x

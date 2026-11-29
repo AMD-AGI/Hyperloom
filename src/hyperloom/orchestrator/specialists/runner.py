@@ -1009,17 +1009,18 @@ class SpecialistRunner:
         return linked.path, source, linked.error, linked.admin
 
     def _integrate_in_flight(self) -> bool:
-        """Whether an integrate has mutated the framework tree without deciding on it yet."""
+        """Whether a change has been written into a framework tree without a decision on it yet."""
+        from ..delivery.change import open_windows
         from ..state.shared_state import SharedState
 
         if self.session_dir is None:
             return False
         try:
-            return bool(SharedState.load_or_init(self.session_dir).pending_integrate)
+            return bool(SharedState.load_or_init(self.session_dir).pending_integrate or open_windows(self.session_dir))
         except (OSError, ValueError):
             # An unreadable state cannot vouch for the tree.
             log.warning(
-                "specialist worktree: cannot read pending_integrate; not refreshing the snapshot", exc_info=True
+                "specialist worktree: cannot read the pending changes; not refreshing the snapshot", exc_info=True
             )
             return True
 

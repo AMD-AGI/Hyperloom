@@ -27,7 +27,6 @@ from hyperloom.orchestrator.actions.executors._accuracy_gate import framework_ru
 from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
 from hyperloom.orchestrator.actions.executors.patching._patch_git import (
     _git_apply_collect_feedback,
-    _git_apply_reverse,
 )
 from hyperloom.orchestrator.actions.executors.patching._patch_sources import (
     _resolve_framework_root,
@@ -277,18 +276,6 @@ def test_git_apply_fails_on_bad_patch(tmp_path: Path):
     assert applied.error
 
 
-def test_git_apply_reverse_rolls_back(tmp_path: Path):
-    repo = tmp_path / "repo"
-    init_git_repo(repo)
-    patch = tmp_path / "valid.patch"
-    patch.write_text(_VALID_PATCH, encoding="utf-8")
-    _git_apply_collect_feedback(repo, patch)
-    assert (repo / "src.py").read_text().endswith("return 2\n")
-    ok, err = _git_apply_reverse(repo, patch)
-    assert ok, err
-    assert (repo / "src.py").read_text().endswith("return 1\n")
-
-
 # Specialists author patches whose ``+++ b/<path>`` prefix is not a simple
 # ``-p1`` strip; the executor must auto-detect the strip level.
 def _deep_prefix_patch(depth: int) -> str:
@@ -314,9 +301,6 @@ def test_git_apply_auto_detects_deep_p_level(tmp_path: Path):
     applied = _git_apply_collect_feedback(repo, patch)
     assert applied.ok, f"auto -p detection should apply deep-prefix patch: {applied.error}"
     assert (repo / "src.py").read_text().endswith("return 2\n")
-    ok_r, err_r = _git_apply_reverse(repo, patch)
-    assert ok_r, err_r
-    assert (repo / "src.py").read_text().endswith("return 1\n")
 
 
 def _patch_for(rel_path: str) -> str:

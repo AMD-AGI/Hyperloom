@@ -1,0 +1,530 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The change window: the one way a change is written to a live tree, and the one way it is taken back.
+
+A window is a directory under the session, ``runtime/change_windows/<id>/``, holding a record of its phase, a ledger
+and a copy of every file as it was. A write is computed in scratch first; the window then records, per file, what the
+file holds and what it will hold, checkpoints the batch, and only then writes. Undoing a window restores each file to
+the first image recorded for it and removes what the window created: nothing else in the tree is read or written, and
+no repository is asked to reset, clean or reverse anything.
+
+A window ends ``accepted`` (the change stays) or ``restored``. Until then it is open, and every open window can be
+settled from its directory alone, by a process that never saw it opened: :func:`open_windows` lists them and
+:func:`reopen_window` gives one back. A window reopened that way first asks, per root a patch landed in, whether the
+tree is still the one it wrote; a tree that was replaced underneath is left alone and reported.
+
+On a checkout a kept change is also a commit of exactly the window's files. The record names the commit before HEAD
+moves, so an undo takes it back by compare-and-swap whichever side of the move a kill fell on.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import logging
+import os
+import shutil
+import uuid
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, replace
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from hyperloom.inference_optimizer.session.session_paths import change_windows_dir, fs_safe_id
+from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_json
+from hyperloom_common.patch_apply import (
+    Change,
+    ChangedFile,
+    Refusal,
+    Refused,
+    already_applied,
+    compute_change,
+    compute_fuzzy,
+)
+
+from .checkout import Checkout, advance_head, checkout_of, prepare_commit, uncommit
+from .ledger import FileImage, WrittenFile, image_of, load_writes, place_file, record_writes, restore_file
+
+log = logging.getLogger(__name__)
+
+_RECORD = "record.json"
+_SCRATCH = "scratch"
+_RECORD_VERSION = 2
+_DURABLE = WriteOptions(fsync=True, fsync_dir=True)
+
+LANDED_STRICT = "strict"
+LANDED_FUZZY = "fuzzy"
+INSTALLED = "installed"
+
+
+class Phase(str, Enum):
+    """Where a window stands. ``OPEN`` and ``COMMITTING`` still owe the tree a decision."""
+
+    OPEN = "open"
+    COMMITTING = "committing"
+    ACCEPTED = "accepted"
+    RESTORED = "restored"
+
+
+@dataclass(frozen=True)
+class HeadMove:
+    """A commit a window made: the checkout's top, the commit HEAD named before, and the commit holding the change."""
+
+    top: str
+    head_before: str
+    commit: str
+
+
+@dataclass(frozen=True)
+class ChangeRecord:
+    """What ``record.json`` of a window holds."""
+
+    id: str
+    owner: str
+    phase: Phase
+    commits: tuple[HeadMove, ...] = ()
+    message: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"version": _RECORD_VERSION, **asdict(self), "phase": self.phase.value}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ChangeRecord:
+        """The record ``data`` was written from.
+
+        Raises:
+            ValueError: ``data`` is not a record this build wrote.
+        """
+        try:
+            if data["version"] != _RECORD_VERSION:
+                raise ValueError(f"change window record of version {data['version']!r}")
+            return cls(
+                id=str(data["id"]),
+                owner=str(data["owner"]),
+                phase=Phase(data["phase"]),
+                commits=tuple(HeadMove(**move) for move in data["commits"]),
+                message=str(data["message"]),
+            )
+        except (KeyError, TypeError) as wrong:
+            raise ValueError(f"not a change window record: {wrong}") from wrong
+
+
+@dataclass(frozen=True)
+class Written:
+    """Files a window wrote in one batch, and how their content was arrived at."""
+
+    files: tuple[WrittenFile, ...]
+    how: str
+
+
+@dataclass(frozen=True)
+class Present:
+    """The tree already held everything the patch adds; nothing was written."""
+
+
+@dataclass(frozen=True)
+class Committed:
+    """The commit holding a window's files in one checkout: empty when HEAD already held them all. ``left_out`` are
+    the files that stay in the tree uncommitted because git would not take them."""
+
+    commit: str
+    left_out: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Undone:
+    """A window taken back. ``restored`` are the files that had to be written or removed; ``untouched`` the roots
+    whose files all held what they held before the window; ``replaced`` the roots found to be another tree than the
+    one the window wrote, which were left as they are."""
+
+    restored: tuple[str, ...] = ()
+    untouched: tuple[str, ...] = ()
+    replaced: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Unsettled:
+    """A window that could not be taken back and stays open: the files or checkouts still owed, and why."""
+
+    paths: tuple[str, ...]
+    errors: tuple[str, ...]
+
+
+def _read_record(directory: Path) -> ChangeRecord:
+    return ChangeRecord.from_dict(json.loads((directory / _RECORD).read_text(encoding="utf-8")))
+
+
+def open_window(session_dir: Path, owner: str, name: str) -> ChangeWindow:
+    """Open a window for one change ``owner`` makes, ``name`` saying which.
+
+    Raises:
+        OSError: The record could not be made durable. No window exists and no tree was touched.
+    """
+    window_id = f"{fs_safe_id(owner)}-{fs_safe_id(name)}-{uuid.uuid4().hex[:8]}"
+    window = ChangeWindow(change_windows_dir(session_dir) / window_id, ChangeRecord(window_id, owner, Phase.OPEN), [])
+    window.directory.mkdir(parents=True)
+    window._persist(window.record)
+    return window
+
+
+def reopen_window(session_dir: Path, window_id: str) -> ChangeWindow:
+    """The window ``window_id`` as its directory records it, to be settled by a process that did not open it.
+
+    Raises:
+        OSError: The window's directory cannot be read.
+        ValueError: The record or the ledger is not one this build wrote.
+    """
+    directory = change_windows_dir(session_dir) / window_id
+    return ChangeWindow(directory, _read_record(directory), load_writes(directory), reopened=True)
+
+
+def open_windows(session_dir: Path) -> tuple[ChangeRecord, ...]:
+    """The record of every window of the session that still owes its tree a decision.
+
+    A directory without a record is one :func:`open_window` was cut short in, before anything could be written.
+
+    Raises:
+        OSError: A record cannot be read.
+        ValueError: A record is not one this build wrote.
+    """
+    root = change_windows_dir(session_dir)
+    if not root.is_dir():
+        return ()
+    records = [_read_record(directory) for directory in sorted(root.iterdir()) if (directory / _RECORD).is_file()]
+    return tuple(record for record in records if record.phase in (Phase.OPEN, Phase.COMMITTING))
+
+
+@dataclass(frozen=True)
+class _Landing:
+    """How the files of one batch were arrived at: the fields every ledger row of the batch shares."""
+
+    how: str
+    patch: str = ""
+    level: int = 0
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class _RootRestore:
+    """What restoring one root came to: the files that had to be written or removed, and each file that could not be
+    restored with the reason."""
+
+    restored: list[str]
+    failed: dict[str, str]
+
+
+def _parents(path: str) -> list[Path]:
+    """The directories on the way to ``path``, innermost first, the root itself left out."""
+    return list(Path(path).parents)[:-1]
+
+
+def _made_dirs(root: Path, path: str) -> tuple[str, ...]:
+    """The directories below ``root`` on the way to ``path`` that are not there yet, outermost first."""
+    missing: list[str] = []
+    for parent in reversed(_parents(path)):
+        if not (root / parent).exists():
+            missing.append(parent.as_posix())
+    return tuple(missing)
+
+
+def _refuse_links(root: Path, path: str) -> None:
+    """Refuse a path that is, or lies beyond, a symbolic link: writing it would write outside ``root``."""
+    for part in (path, *(parent.as_posix() for parent in _parents(path))):
+        if (root / part).is_symlink():
+            raise OSError(errno.ELOOP, "is, or lies beyond, a symbolic link", str(root / path))
+
+
+def _remove_emptied_dirs(root: Path, path: str) -> None:
+    """Remove the directories a removal of ``path`` left empty, as applying a patch removes them."""
+    for parent in _parents(path):
+        if any((root / parent).iterdir()):
+            return
+        (root / parent).rmdir()
+
+
+class ChangeWindow:
+    """One change to live trees, from its first write to the decision to keep it or take it back."""
+
+    def __init__(
+        self, directory: Path, record: ChangeRecord, writes: list[WrittenFile], *, reopened: bool = False
+    ) -> None:
+        self.directory = directory
+        self._record = record
+        self._writes = writes
+        self._reopened = reopened
+        self._scratch_used = 0
+
+    @property
+    def record(self) -> ChangeRecord:
+        return self._record
+
+    @property
+    def id(self) -> str:
+        return self._record.id
+
+    def _persist(self, record: ChangeRecord) -> None:
+        atomic_write_json(
+            self.directory / _RECORD, record.to_dict(), fmt=JsonFormat(trailing_newline=True), options=_DURABLE
+        )
+        self._record = record
+
+    def _scratch(self) -> Path:
+        """A directory of one computation's own, removed when the window is settled."""
+        self._scratch_used += 1
+        return self.directory / _SCRATCH / f"{len(self._writes):04d}-{self._scratch_used}"
+
+    def _temp(self, target: Path) -> Path:
+        """The one name a file on its way to ``target`` has, so an undo can remove a write a kill cut short."""
+        return target.with_name(f".{target.name}.{self.id}.tmp")
+
+    def land(self, tree: Path, text: str, label: str) -> Written | Present | Refused:
+        """Apply the patch ``text`` to ``tree``: with exact context, at the first strip level that applies; a patch
+        the tree already holds writes nothing; on a tree no checkout tracks, where a patch written against another
+        version of a file has nothing to be merged from, a patch that does not apply exactly is tried with fuzz.
+
+        A refusal writes nothing. ``label`` names the landing in the ledger.
+
+        Raises:
+            GitUnavailable: Git could not be started, or did not answer in time.
+            OSError: The tree could not be read, or the change could not be recorded or written. Files written before
+                the failure are in the ledger, so an undo takes them back.
+        """
+        scratch = self._scratch()
+        change, how = compute_change(tree, text, scratch / "strict"), LANDED_STRICT
+        if isinstance(change, Refused):
+            if change.reason is not Refusal.DOES_NOT_APPLY:
+                return change
+            if already_applied(tree, text, scratch / "present"):
+                return Present()
+            if checkout_of(tree) is not None:
+                return change
+            fuzzy, how = compute_fuzzy(tree, text, scratch / "fuzzy"), LANDED_FUZZY
+            if isinstance(fuzzy, Refused):
+                return replace(fuzzy, detail=f"git apply:\n{change.detail}\npatch:\n{fuzzy.detail}")
+            change = fuzzy
+        if not change.files:
+            return Present()
+        return self.place(tree, change, how, text, label)
+
+    def place(self, root: Path, change: Change, how: str, text: str, label: str) -> Written:
+        """Write ``change``, computed from the patch ``text`` against ``root`` as it stands, into ``root``; ``how``
+        says how its content was arrived at.
+
+        Raises:
+            OSError: A file changed since the change was computed, or the change could not be recorded: nothing was
+                written. Or a file could not be written: the files before it are, and the ledger holds them all.
+        """
+        patch = f"patches/{len(self._writes):04d}.patch"
+        (self.directory / patch).parent.mkdir(exist_ok=True)
+        (self.directory / patch).write_bytes(text.encode("utf-8", "surrogateescape"))
+        return self._write(Path(os.path.abspath(root)), change.files, _Landing(how, patch, change.level, label))
+
+    def install(self, source: Path, target: Path, root: Path) -> Written:
+        """Make ``target``, a path below ``root``, hold the file ``source`` whole: an artifact no patch describes.
+
+        Raises:
+            OSError: ``target`` is, or lies beyond, a symbolic link or is no regular file, or the write could not be
+                recorded: nothing was written. Or the file could not be written.
+        """
+        root, target = Path(os.path.abspath(root)), Path(os.path.abspath(target))
+        path = target.relative_to(root).as_posix()
+        _refuse_links(root, path)
+        if image_of(target) == image_of(source):
+            return Written((), INSTALLED)
+        file = ChangedFile(path, target if target.exists() else None, source)
+        return self._write(root, (file,), _Landing(INSTALLED, label=source.name))
+
+    def _write(self, root: Path, files: Sequence[ChangedFile], landing: _Landing) -> Written:
+        """Record the batch, checkpoint it, then write it."""
+        (self.directory / "pre").mkdir(exist_ok=True)
+        rows: list[WrittenFile] = []
+        for file in files:
+            target = root / file.path
+            standing = image_of(target)
+            if standing.sha256 != (image_of(file.pre) if file.pre else FileImage()).sha256:
+                raise OSError(errno.EBUSY, "changed while the change to it was computed", str(target))
+            copy = ""
+            if standing.sha256:
+                copy = f"pre/{len(self._writes) + len(rows):04d}"
+                shutil.copy2(target, self.directory / copy)
+            rows.append(
+                WrittenFile(
+                    root=str(root),
+                    path=file.path,
+                    pre=standing,
+                    post=image_of(file.post) if file.post else FileImage(),
+                    pre_copy=copy,
+                    landing=landing.how,
+                    patch=landing.patch,
+                    level=landing.level,
+                    label=landing.label,
+                    made_dirs=_made_dirs(root, file.path) if file.post else (),
+                )
+            )
+        record_writes(self.directory, rows)
+        self._writes.extend(rows)
+        for row, file in zip(rows, files, strict=True):
+            if file.post is None:
+                row.target.unlink()
+                _remove_emptied_dirs(root, row.path)
+            else:
+                place_file(file.post, row.target, self._temp(row.target))
+        return Written(tuple(rows), landing.how)
+
+    def written(self, root: Path | None = None) -> tuple[WrittenFile, ...]:
+        """The files the window changed, in ``root`` or everywhere, one entry each: what the file held before the
+        window and what the window last made it hold."""
+        wanted = None if root is None else os.path.abspath(root)
+        by_target: dict[Path, WrittenFile] = {}
+        for write in self._writes:
+            if wanted in (None, write.root):
+                first = by_target.get(write.target, write)
+                by_target[write.target] = replace(write, pre=first.pre, pre_copy=first.pre_copy)
+        return tuple(by_target.values())
+
+    def commit(self, checkout: Checkout, message: str) -> Committed:
+        """Commit the window's files that lie in ``checkout``, as the tree holds them, on top of ``checkout.head``:
+        exactly those files, whatever else the index or the tree holds.
+
+        Raises:
+            OSError: Git refused a step, HEAD no longer names ``checkout.head``, or the record could not be made
+                durable. HEAD and the index are as found; the window is still to be undone or accepted.
+        """
+        top = Path(os.path.realpath(checkout.top))
+        files = [
+            (Path(os.path.realpath(write.target.parent)) / write.target.name).relative_to(top).as_posix()
+            for write in self.written()
+            if Path(os.path.realpath(write.root)).is_relative_to(top)
+        ]
+        prepared = prepare_commit(checkout, files, message)
+        if not prepared.commit:
+            return Committed("", prepared.left_out)
+        move = HeadMove(str(checkout.top), checkout.head, prepared.commit)
+        self._persist(
+            replace(self._record, phase=Phase.COMMITTING, commits=(*self._record.commits, move), message=message)
+        )
+        advance_head(checkout, prepared)
+        return Committed(prepared.commit, prepared.left_out)
+
+    def accept(self) -> None:
+        """Keep the change: the window owes its trees nothing more.
+
+        Raises:
+            OSError: The record could not be made durable; the window is still open.
+        """
+        self._persist(replace(self._record, phase=Phase.ACCEPTED))
+        shutil.rmtree(self.directory / _SCRATCH, ignore_errors=True)
+
+    def undo(self) -> Undone | Unsettled:
+        """Take the change back: every commit the window made, then every file to what it held before the window.
+
+        A file is restored whatever it holds now, so one the system itself rewrote after the window wrote it goes
+        back too. Undoing again, or after a kill part of the way, finishes what is left.
+        """
+        try:
+            self._take_back_commits()
+        except OSError as error:
+            return Unsettled(tuple(move.top for move in self._record.commits), (str(error),))
+        by_root: dict[str, dict[Path, list[WrittenFile]]] = {}
+        for write in self._writes:
+            by_root.setdefault(write.root, {}).setdefault(write.target, []).append(write)
+        restored: list[str] = []
+        untouched: list[str] = []
+        replaced: list[str] = []
+        failed: dict[str, str] = {}
+        for root, targets in by_root.items():
+            if self._reopened and self._replaced(Path(root), targets):
+                replaced.append(root)
+                continue
+            outcome = self._restore_root(Path(root), targets)
+            restored += outcome.restored
+            failed.update(outcome.failed)
+            if not outcome.restored:
+                untouched.append(root)
+        if failed:
+            return Unsettled(tuple(failed), tuple(f"{path}: {why}" for path, why in failed.items()))
+        try:
+            self._persist(replace(self._record, phase=Phase.RESTORED))
+        except OSError as error:
+            return Unsettled((str(self.directory / _RECORD),), (str(error),))
+        shutil.rmtree(self.directory / _SCRATCH, ignore_errors=True)
+        return Undone(tuple(restored), tuple(untouched), tuple(replaced))
+
+    def _restore_root(self, root: Path, targets: dict[Path, list[WrittenFile]]) -> _RootRestore:
+        """Restore every file of ``root`` and remove the directories made for them."""
+        outcome = _RootRestore([], {})
+        for target, writes in reversed(targets.items()):
+            try:
+                if restore_file(writes[0], self.directory, self._temp(target)):
+                    outcome.restored.append(str(target))
+            except OSError as error:
+                outcome.failed[str(target)] = str(error)
+        made = {made for writes in targets.values() for write in writes for made in write.made_dirs}
+        for directory in sorted(made, key=lambda made: made.count("/"), reverse=True):
+            try:
+                (root / directory).rmdir()
+            except OSError:  # not empty, or already gone: nothing of the window's is left in it
+                continue
+        return outcome
+
+    def _take_back_commits(self) -> None:
+        """Move HEAD of every checkout the window committed in back to the commit it found there.
+
+        Raises:
+            OSError: A checkout is gone, HEAD names neither the window's commit nor the one before it, or git refused.
+        """
+        for move in reversed(self._record.commits):
+            checkout = checkout_of(move.top)
+            if checkout is None:
+                raise OSError(errno.ENOENT, "no longer a checkout with a commit", move.top)
+            if checkout.head not in (move.commit, move.head_before):
+                detail = f"HEAD is {checkout.head}, neither the kept commit {move.commit} nor {move.head_before}"
+                raise OSError(errno.EBUSY, detail, move.top)
+            uncommit(checkout, move.commit, move.head_before)
+
+    def _replaced(self, root: Path, targets: dict[Path, list[WrittenFile]]) -> bool:
+        """Whether ``root`` is another tree than the one this window's patches landed in: no file holds what the
+        window wrote, at least one holds neither that nor what it held before, and no patch the window landed there
+        reverses. A root that only had files installed is never judged: those are restored wherever they are."""
+        patches = {(write.patch, write.label) for writes in targets.values() for write in writes if write.patch}
+        if not patches:
+            return False
+        strangers = 0
+        for target, writes in targets.items():
+            try:
+                standing = image_of(target)
+            except OSError:
+                strangers += 1
+                continue
+            if any(standing == write.post for write in writes):
+                return False
+            strangers += standing != writes[0].pre
+        if not strangers:
+            return False
+        for patch, _label in sorted(patches):
+            text = (self.directory / patch).read_bytes().decode("utf-8", "surrogateescape")
+            if already_applied(root, text, self._scratch()):
+                return False
+        log.warning("change window %s: %s is not the tree the change was written to; left as it is", self.id, root)
+        return True
+
+
+__all__ = [
+    "INSTALLED",
+    "LANDED_FUZZY",
+    "LANDED_STRICT",
+    "ChangeRecord",
+    "ChangeWindow",
+    "Committed",
+    "HeadMove",
+    "Phase",
+    "Present",
+    "Undone",
+    "Unsettled",
+    "Written",
+    "open_window",
+    "open_windows",
+    "reopen_window",
+]
