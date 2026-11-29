@@ -135,21 +135,6 @@ def test_external_pod_ssh_ports_follow_the_lws_ordinal(
     ]
 
 
-def test_infera_router_ips_are_frontend_ssh_targets(
-    _external_env: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The frontend's sshd sits past the decode stride, so it never shares a port with a GPU role."""
-    monkeypatch.setenv("HYPERLOOM_MN_EXT_SSH_PORT", "2222")
-    monkeypatch.setenv("HYPERLOOM_MN_EXT_ROUTER_IPS", "10.0.0.9")
-
-    state = ext.build_external_state_from_env()
-
-    assert state["router_pod_ips"] == ["10.0.0.9"]
-    assert [(p["role"], p["podIP"], p["sshPort"]) for p in state["router_pods"]] == [("router", "10.0.0.9", 2242)]
-    assert state["nodes"] == 2
-
-
 def test_external_aggregated_worker_ports_follow_the_lws_ordinal(
     _external_env: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -171,23 +156,6 @@ def test_load_multi_node_state_falls_back_to_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert ext.load_multi_node_state()["service_url"] == "http://frontend:8000"
-
-
-def test_repeated_pd_router_state_loads_resolve_the_service_host_once(
-    _external_env: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from hyperloom.inference_optimizer.multi_node._internal import pd_cluster
-
-    lookups: list[str] = []
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "sglangrouter")
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "torch_trace"))
-    monkeypatch.setattr(pd_cluster.socket, "gethostbyname", lambda host: lookups.append(host) or "192.168.0.5")
-    pd_cluster._resolve_host.cache_clear()
-
-    states = [ext.load_multi_node_state() for _ in range(5)]
-
-    assert [state["router_pod_ips"] for state in states] == [["192.168.0.5"]] * 5
-    assert lookups == ["frontend"]
 
 
 def test_load_multi_node_state_prefers_env_over_stale_disk(
@@ -247,6 +215,7 @@ def test_external_mode_signals_ignore_safe_creds(
 
 def test_provision_external_writes_state_and_skips_safe(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     args = argparse.Namespace(
@@ -256,7 +225,7 @@ def test_provision_external_writes_state_and_skips_safe(
         model="/models/test",
         no_kernel=True,
     )
-    _prepare_multi_node_state(args)
+    _prepare_multi_node_state(args, tmp_path)
     state_path = resolve_state_file()
     assert state_path.is_file()
     saved = json.loads(state_path.read_text(encoding="utf-8"))
@@ -267,6 +236,7 @@ def test_provision_external_writes_state_and_skips_safe(
 
 def test_provision_external_infera_requires_ssh(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("HYPERLOOM_MN_EXT_SSH_KEY", raising=False)
@@ -278,7 +248,7 @@ def test_provision_external_infera_requires_ssh(
         no_kernel=True,
     )
     with pytest.raises(SystemExit) as ei:
-        _prepare_multi_node_state(args)
+        _prepare_multi_node_state(args, tmp_path)
     assert ei.value.code == 2
 
 
@@ -294,6 +264,7 @@ def _adopt_rayjob(monkeypatch: pytest.MonkeyPatch) -> argparse.Namespace:
 
 def test_rayjob_with_head_ip_is_not_reported_benchmark_only(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -304,7 +275,7 @@ def test_rayjob_with_head_ip_is_not_reported_benchmark_only(
     monkeypatch.delenv("HYPERLOOM_MN_EXT_SSH_KEY", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_EXT_PREFILL_IPS", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_EXT_DECODE_IPS", raising=False)
-    _prepare_multi_node_state(_adopt_rayjob(monkeypatch))
+    _prepare_multi_node_state(_adopt_rayjob(monkeypatch), tmp_path)
 
     out = capsys.readouterr()
     assert "server_control=yes" in out.out
@@ -315,6 +286,7 @@ def test_rayjob_with_head_ip_is_not_reported_benchmark_only(
 
 def test_rayjob_without_head_ip_warns_results_are_meaningless(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -325,7 +297,7 @@ def test_rayjob_without_head_ip_warns_results_are_meaningless(
     monkeypatch.delenv("HYPERLOOM_MN_EXT_SSH_KEY", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_EXT_PREFILL_IPS", raising=False)
     monkeypatch.delenv("HYPERLOOM_MN_EXT_DECODE_IPS", raising=False)
-    _prepare_multi_node_state(_adopt_rayjob(monkeypatch))
+    _prepare_multi_node_state(_adopt_rayjob(monkeypatch), tmp_path)
 
     out = capsys.readouterr()
     assert "server_control=no (benchmark-only)" in out.out
@@ -402,44 +374,6 @@ def test_pd_leg_urls_carry_over_within_the_same_handoff(_external_env: Path) -> 
 
     assert state["pd_prefill_url"] == "http://10.32.17.187:30000"
     assert state["pd_decode_url"] == "http://10.32.17.185:30001"
-
-
-def test_baseline_record_and_engine_flags_carry_over_within_the_same_handoff(_external_env: Path) -> None:
-    """The restart path reads the session baseline and the probed engine flags back from disk."""
-    _write_disk_state(
-        baseline_args_source="inferencex",
-        baseline_prefill_args="--load-balance-method round_robin",
-        baseline_decode_args="--prefill-round-robin-balance",
-        baseline_transfer_backend="mori",
-        engine_cli_flags=["--load-balance-method"],
-    )
-
-    state = ext.load_multi_node_state()
-
-    assert state["baseline_args_source"] == "inferencex"
-    assert state["baseline_prefill_args"] == "--load-balance-method round_robin"
-    assert state["baseline_decode_args"] == "--prefill-round-robin-balance"
-    assert state["baseline_transfer_backend"] == "mori"
-    assert state["engine_cli_flags"] == ["--load-balance-method"]
-
-
-def test_profile_trace_paths_carry_over_within_the_same_handoff(_external_env: Path) -> None:
-    """Profile stamps ``profile_trace`` / ``*_trace``; a same-hand-off reload must keep them."""
-    _write_disk_state(
-        profile_trace="/shared/profile-traces/default-1/torch_trace",
-        steady_state_trace="/shared/profile-traces/default-1/torch_trace/decode/rank0.trace.json.gz",
-        decode_trace="/shared/profile-traces/default-1/torch_trace/decode/rank0.trace.json.gz",
-        prefill_trace="/shared/profile-traces/default-1/torch_trace/prefill/rank0.trace.json.gz",
-        profile_trace_shared=True,
-    )
-
-    state = ext.load_multi_node_state()
-
-    assert state["profile_trace"] == "/shared/profile-traces/default-1/torch_trace"
-    assert state["steady_state_trace"].endswith("decode/rank0.trace.json.gz")
-    assert state["decode_trace"].endswith("decode/rank0.trace.json.gz")
-    assert state["prefill_trace"].endswith("prefill/rank0.trace.json.gz")
-    assert state["profile_trace_shared"] is True
 
 
 def test_pd_leg_urls_are_dropped_when_the_cluster_was_replaced(_external_env: Path) -> None:
@@ -1026,6 +960,7 @@ def test_resume_needs_a_cluster_that_still_serves(
 
 def test_an_infera_handoff_left_on_the_default_backend_is_rejected(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1035,7 +970,7 @@ def test_an_infera_handoff_left_on_the_default_backend_is_rejected(
 
     args = argparse.Namespace(nodes=2, mn_backend="rayjob", model="/models/test", no_kernel=True)
     with pytest.raises(SystemExit) as excinfo:
-        _prepare_multi_node_state(args)
+        _prepare_multi_node_state(args, tmp_path)
 
     assert excinfo.value.code == 2
     err = capsys.readouterr().err
@@ -1045,6 +980,7 @@ def test_an_infera_handoff_left_on_the_default_backend_is_rejected(
 
 def test_a_genuine_benchmark_only_handoff_still_proceeds(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1059,13 +995,14 @@ def test_a_genuine_benchmark_only_handoff_still_proceeds(
     monkeypatch.setattr(mncli, "install_geak_on_pods_best_effort", lambda: 0)
 
     args = argparse.Namespace(nodes=2, mn_backend="rayjob", model="/models/test", no_kernel=True)
-    _prepare_multi_node_state(args)
+    _prepare_multi_node_state(args, tmp_path)
 
     assert "benchmark-only" in capsys.readouterr().out
 
 
 def test_benchmark_only_rayjob_handoff_skips_bootstrap_instead_of_aborting(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1081,7 +1018,7 @@ def test_benchmark_only_rayjob_handoff_skips_bootstrap_instead_of_aborting(
     monkeypatch.setattr(mncli, "install_geak_on_pods_best_effort", lambda: calls.append("geak") or 0)
 
     args = argparse.Namespace(nodes=2, mn_backend="rayjob", model="/models/test", no_kernel=False)
-    _prepare_multi_node_state(args)
+    _prepare_multi_node_state(args, tmp_path)
 
     assert calls == ["geak"]
     assert "skipping the head-pod bootstrap" in capsys.readouterr().err
@@ -1116,6 +1053,7 @@ def test_kill_inference_invalidates_the_launch_it_terminated(
 
 def test_adopting_a_rayjob_bootstraps_and_installs_geak(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Adoption still owes the cluster its session-side setup."""
@@ -1128,13 +1066,14 @@ def test_adopting_a_rayjob_bootstraps_and_installs_geak(
     monkeypatch.setattr(mncli, "install_geak_on_pods_best_effort", lambda: calls.append("geak") or 0)
 
     args = argparse.Namespace(nodes=2, mn_backend="rayjob", model="/models/test", no_kernel=False)
-    _prepare_multi_node_state(args)
+    _prepare_multi_node_state(args, tmp_path)
 
     assert calls == ["bootstrap", "geak"]
 
 
 def test_adopting_an_infera_cluster_skips_bootstrap_but_installs_geak(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Bootstrap is a Ray Dashboard call, so it is rayjob-only; GEAK is the infera half."""
@@ -1145,13 +1084,14 @@ def test_adopting_an_infera_cluster_skips_bootstrap_but_installs_geak(
     monkeypatch.setattr(mncli, "install_geak_on_pods_best_effort", lambda: calls.append("geak") or 0)
 
     args = argparse.Namespace(nodes=2, mn_backend="infera", model="/models/test", no_kernel=False)
-    _prepare_multi_node_state(args)
+    _prepare_multi_node_state(args, tmp_path)
 
     assert calls == ["geak"]
 
 
 def test_adopting_with_no_kernel_skips_the_geak_install(
     _external_env: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``--no-kernel`` opts out of the kernel phase, so the pods need no GEAK."""
@@ -1161,7 +1101,7 @@ def test_adopting_with_no_kernel_skips_the_geak_install(
     monkeypatch.setattr(mncli, "install_geak_on_pods_best_effort", lambda: calls.append("geak") or 0)
 
     args = argparse.Namespace(nodes=2, mn_backend="infera", model="/models/test", no_kernel=True)
-    _prepare_multi_node_state(args)
+    _prepare_multi_node_state(args, tmp_path)
 
     assert calls == []
 
@@ -1216,3 +1156,18 @@ def test_bootstrap_accepts_handed_over_rayjob_without_rayjob_id(
     args = argparse.Namespace(script=None, force=False, print_logs=False)
     with pytest.raises(_Reached):
         mncli.cmd_bootstrap(args)
+
+
+def test_infera_router_ips_are_frontend_ssh_targets(
+    _external_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The frontend's sshd sits past the decode stride, so it never shares a port with a GPU role."""
+    monkeypatch.setenv("HYPERLOOM_MN_EXT_SSH_PORT", "2222")
+    monkeypatch.setenv("HYPERLOOM_MN_EXT_ROUTER_IPS", "10.0.0.9")
+
+    state = ext.build_external_state_from_env()
+
+    assert state["router_pod_ips"] == ["10.0.0.9"]
+    assert [(p["role"], p["podIP"], p["sshPort"]) for p in state["router_pods"]] == [("router", "10.0.0.9", 2242)]
+    assert state["nodes"] == 2

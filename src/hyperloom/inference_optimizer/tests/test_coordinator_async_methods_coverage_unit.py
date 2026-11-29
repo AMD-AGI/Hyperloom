@@ -330,7 +330,6 @@ _ORCHESTRATION_ADVISORIES = (
     ("=== Current gaps ===", "shared_state", "to_gaps_summary"),
     (None, "conversation", "_specialist_findings_block"),
     ("=== External target gap (advisory) ===", "conversation", "target_gap_advisory_block"),
-    ("=== Specialist proposal scores (advisory) ===", "shared_state", "to_proposal_scores_summary"),
     ("=== Priors-match (advisory ordering) ===", "conversation", "_priors_match_advisory_block"),
     ("=== Intervention mix (telemetry) ===", "shared_state", "to_intervention_mix_summary"),
     ("=== Bottleneck redirect (advisory) ===", "conversation", "_bottleneck_redirect_advisory_block"),
@@ -523,7 +522,10 @@ def _escalate(hint: str) -> Intent:
 async def test_escalate_hint_outside_the_vocab_is_denied(coord: Coordinator, hint: str) -> None:
     await coord.router._handle_escalate_strategy_change("orchestration", _escalate(hint))
     assert coord.shared_state.pending_escalate_hint == ""
-    assert coord.shared_state.policy_denial_history[-1]["rule"] == "escalate_hint_not_in_vocab"
+    denied = [
+        m.payload for m in coord.bus.inbox_context_sync("orchestration") if m.payload.get("kind") == "policy_denied"
+    ]
+    assert [row["rule"] for row in denied] == ["escalate_hint_not_in_vocab"]
 
 
 @pytest.mark.asyncio
@@ -548,7 +550,7 @@ async def test_escalate_skip_to_kernel_deferred(coord: Coordinator) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["PRELUDE", "ENABLEMENT", "KERNEL_AGENT", "SWEEP"])
+@pytest.mark.parametrize("phase", ["PRELUDE", "ENABLEMENT", "KERNEL_AGENT", "CYCLE_END"])
 async def test_escalate_skip_to_kernel_outside_framework_agent_is_refused_to_its_sender(
     coord: Coordinator, phase: str
 ) -> None:

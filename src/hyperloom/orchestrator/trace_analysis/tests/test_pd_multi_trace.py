@@ -13,7 +13,7 @@ import yaml
 
 from hyperloom.orchestrator.trace_analysis import _pd_gates as gates
 from hyperloom.orchestrator.trace_analysis import _pd_jobs as jobs_mod
-from hyperloom.orchestrator.trace_analysis import _trace_gates
+from hyperloom.orchestrator.trace_analysis import _trace_gates, _trace_split
 from hyperloom.orchestrator.trace_analysis import tracelens_analysis as tla
 from hyperloom.orchestrator.trace_analysis import tracelens_skill_runner as tlr
 from hyperloom.orchestrator.trace_analysis._analysis_json import _member_to_candidate
@@ -180,8 +180,8 @@ def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Pat
     root, decode_traces, prefill_trace, decode_captures = _pd_layout(tmp_path)
     commands: list[list[str]] = []
     clamped: list[Path] = []
-    monkeypatch.setattr(jobs_mod, "run_command", _fake_splitter(commands))
-    monkeypatch.setattr(jobs_mod, "clamp_stream_overlaps", lambda p: clamped.append(p) or {"clamped_events": 0})
+    monkeypatch.setattr(_trace_split, "run_command", _fake_splitter(commands))
+    monkeypatch.setattr(jobs_mod, "clamp_or_skip_reason", lambda p: clamped.append(p) or {"clamped_events": 0})
     out = tmp_path / "tracelens"
 
     jobs = jobs_mod.pd_report_jobs(
@@ -210,8 +210,8 @@ def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Pat
 
 def test_focus_mode_applies_only_to_the_first_decode_node(tmp_path: Path, monkeypatch) -> None:
     root, decode_traces, prefill_trace, _capture = _pd_layout(tmp_path)
-    monkeypatch.setattr(jobs_mod, "run_command", _fake_splitter([]))
-    monkeypatch.setattr(jobs_mod, "clamp_stream_overlaps", lambda p: {"clamped_events": 0})
+    monkeypatch.setattr(_trace_split, "run_command", _fake_splitter([]))
+    monkeypatch.setattr(jobs_mod, "clamp_or_skip_reason", lambda p: {"clamped_events": 0})
     out = tmp_path / "tracelens"
 
     jobs = jobs_mod.pd_report_jobs(
@@ -230,7 +230,7 @@ def test_focus_mode_applies_only_to_the_first_decode_node(tmp_path: Path, monkey
 
 def test_a_missing_focus_chunk_records_the_n26_retry_hint(tmp_path: Path, monkeypatch) -> None:
     root, decode_traces, prefill_trace, _capture = _pd_layout(tmp_path)
-    monkeypatch.setattr(jobs_mod, "run_command", _fake_splitter([]))
+    monkeypatch.setattr(_trace_split, "run_command", _fake_splitter([]))
     warnings: list[dict] = []
 
     with pytest.raises(RuntimeError, match="steady_state_chunk_missing"):
@@ -422,8 +422,8 @@ def test_task_node_is_copied_into_the_candidate() -> None:
 
 def test_pd_entry_runs_the_agent_once_on_a_multi_trace_config(tmp_path: Path, monkeypatch) -> None:
     root, decode_traces, prefill_trace, _capture = _pd_layout(tmp_path)
-    monkeypatch.setattr(jobs_mod, "run_command", _fake_splitter([]))
-    monkeypatch.setattr(jobs_mod, "clamp_stream_overlaps", lambda p: {"clamped_events": 0})
+    monkeypatch.setattr(_trace_split, "run_command", _fake_splitter([]))
+    monkeypatch.setattr(jobs_mod, "clamp_or_skip_reason", lambda p: {"clamped_events": 0})
     monkeypatch.setattr(tla, "_check_tracelens_checkout", lambda args, log: (tmp_path, None, tmp_path / "SKILL.md"))
     monkeypatch.setattr(tla, "require_claude_sdk", lambda: None)
     monkeypatch.setattr(tla, "_gpu_arch_json", lambda run, **kw: None)
@@ -469,19 +469,3 @@ def test_pd_entry_runs_the_agent_once_on_a_multi_trace_config(tmp_path: Path, mo
     assert [(job["phase"], job["node"]) for job in config["jobs"]] == [("decode", 0), ("prefill", 0)]
     assert result.candidates == []
     assert any(w["code"] == "pd_node_shares" for w in run.trace_health_warnings)
-
-
-@pytest.mark.parametrize(("argv", "clamped"), [([], False), (["--clamp-stream-overlaps"], True)])
-def test_single_trace_chunk_is_clamped_only_when_asked(tmp_path: Path, monkeypatch, argv, clamped) -> None:
-    seen: list[Path] = []
-    summary = {"clamped_events": 0, "removed_ms": 0.0, "worst_event": "", "worst_removed_ms": 0.0}
-    monkeypatch.setattr(tla, "clamp_stream_overlaps", lambda p: seen.append(p) or summary)
-    args = tla._build_parser().parse_args(
-        ["--trace-input", str(tmp_path / "t.json.gz"), "--workspace-path", str(tmp_path / "ws"), *argv]
-    )
-    run = start_run(args, AnalysisRoute.AGENT)
-    chunk = tmp_path / "chunk.json.gz"
-
-    tla._clamp_chunk_stream_overlaps(run, chunk)
-
-    assert seen == ([chunk] if clamped else [])

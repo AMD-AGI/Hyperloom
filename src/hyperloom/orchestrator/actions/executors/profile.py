@@ -18,21 +18,24 @@ import yaml
 
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment
-from hyperloom_common.io import atomic_write_json, safe_mtime
+from hyperloom_common.io import atomic_write_json, safe_mtime, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
-from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root
-from hyperloom.inference_optimizer import framework_registry, multi_node
+from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root, mn_provisioned_trace_dir
+from hyperloom.inference_optimizer import framework_registry
 from .benchmark_result import round_succeeded
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from .baseline import BenchmarkRunExecutor
+from ._pd_profile_round import graph_capture_round, leave_capture_to_engines, trace_fs_round_start
 
 
 log = logging.getLogger(__name__)
 
 #: ``error_class`` of a multi-node profile skipped because its trace dir is not shared with the engine pods.
 PROFILE_TRACE_NOT_SHARED = "profile_trace_not_shared"
+#: ``error_class`` of a multi-node profile refused in an aggregated node-list session, which profiles PD roles only.
+PROFILE_AGGREGATED_NODE_LIST = "profile_aggregated_node_list"
 
 # Leading bytes of a trace to sample for sentinel substrings.
 _TRACE_INSPECT_BYTES = 2_000_000
@@ -284,9 +287,8 @@ def _certify_trace_dir(trace_dir: Path, trace_input: Path, framework: str) -> di
 
 # A run_dir keeps the capture sidecars beside its ``torch_trace``.
 def _capture_trace_files(trace_dir: Path) -> tuple[Path | None, list[Path]]:
-    """The graph-capture folder and its files under ``trace_dir``, a PD first-pod or role subdir, or its parent."""
-    pod_dirs = tuple(Path(multi_node.pd_pod_trace_dir(str(trace_dir), role, 0)) for role in ("decode", "prefill"))
-    bases = (trace_dir, *pod_dirs, trace_dir / "decode", trace_dir / "prefill", trace_dir.parent)
+    """The graph-capture folder under ``trace_dir`` (or a PD role's subdir, decode first, or its parent) and its files."""
+    bases = (trace_dir, trace_dir / "decode", trace_dir / "prefill", trace_dir.parent)
     capture_dirs = [base / name for base in bases for name in CAPTURE_TRACE_DIRS]
     capture = next((path for path in capture_dirs if path.is_dir()), None)
     if capture is None:
@@ -637,7 +639,7 @@ def _mn_round_trace_root() -> str:
 
     if not is_multi_node():
         return ""
-    provisioned = os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip()
+    provisioned = mn_provisioned_trace_dir()
     if provisioned:
         return provisioned
     scoped = mn_profile_trace_root() / f"default-{os.getpid()}" / "torch_trace"
@@ -652,87 +654,37 @@ def _mn_round_trace_root() -> str:
     return str(scoped)
 
 
-def _trace_fs_round_start(round_trace_root: str, fallback_unix: float) -> float:
-    """Return the round start on the trace filesystem's clock, read from a marker file's mtime.
+def _pd_profile_refusal(round_trace_root: str) -> dict[str, Any] | None:
+    """The refusal result of a multi-node profile whose trace dir the startup probe found not shared with the engine
+    pods, or of one in an aggregated node-list session, whose engines are profiled per PD role only; else ``None``."""
+    from hyperloom.inference_optimizer.multi_node.pd_session import TRACE_SHARE_ERROR_KEY, TRACE_SHARED_KEY, is_pd_state
+    from inference_suite.multinode import PdMode
 
-    Trace mtimes are stamped by the filesystem that stores them, so this round's
-    traces are compared against a time from that same clock; ``fallback_unix``
-    is returned when the marker cannot be written.
-    """
-    marker = Path(round_trace_root) / ".round_start"
-    try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text(f"{fallback_unix:.3f}\n", encoding="utf-8")
-        return marker.stat().st_mtime
-    except OSError as exc:
-        log.warning(
-            "profile_executor: cannot stamp round start under %s (%s); using the local clock", round_trace_root, exc
-        )
-        return fallback_unix
-
-
-_GRAPH_CAPTURE_PROFILE_ENV_KEYS = (
-    "SGLANG_GRAPH_BATCH_CAPTURE",
-    "DEBUG_CLR_GRAPH_PACKET_CAPTURE",
-    "DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING",
-    "DEBUG_HIP_GRAPH_CLASSIC_PATH",
-)
-_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
-
-
-def _graph_capture_profile_settings(config_path: Path) -> tuple[dict[str, str], str]:
-    """Graph-capture profiling env and server flag the profile YAML sets, as ``(env, flag)``; empty when unset."""
-    try:
-        cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError) as exc:
-        log.warning("profile_executor: cannot read %s for graph-capture profiling settings: %s", config_path, exc)
-        return {}, ""
-    bench = cfg.get("benchmark") if isinstance(cfg, dict) else None
-    envs = bench.get("envs") if isinstance(bench, dict) else None
-    if not isinstance(envs, dict):
-        return {}, ""
-    env = {key: str(envs[key]) for key in _GRAPH_CAPTURE_PROFILE_ENV_KEYS if key in envs}
-    flag = (
-        _PROFILE_CUDA_GRAPH_FLAG if _PROFILE_CUDA_GRAPH_FLAG in str(envs.get("EXTRA_SGLANG_ARGS") or "").split() else ""
-    )
-    return env, flag
-
-
-def _unshared_trace_dir_refusal(round_trace_root: str) -> dict[str, Any] | None:
-    """The skip result when the startup probe found the trace dir not shared with the engine pods, else ``None``."""
     from ._multi_node_env import _read_state
 
-    state = _read_state() or {}
-    if state.get("profile_trace_shared") is not False:
+    state = _read_state()
+    if state.get(TRACE_SHARED_KEY) is False:
+        reason = str(state.get(TRACE_SHARE_ERROR_KEY) or "not shared with the engine pods")
+        log.warning("profile_executor: skipping multi-node profile; trace dir %s: %s", round_trace_root, reason)
+        error_class = PROFILE_TRACE_NOT_SHARED
+        error = f"multi-node profile trace dir {round_trace_root} is not shared with the engine pods: {reason}"
+    elif is_pd_state(state) and state.get("pd_mode") == PdMode.AGGREGATED.value:
+        error_class = PROFILE_AGGREGATED_NODE_LIST
+        error = "multi-node profile rounds are not supported in an aggregated node-list session"
+    else:
         return None
-    reason = str(state.get("profile_trace_share_error") or "not shared with the engine pods")
-    log.warning("profile_executor: skipping multi-node profile; trace dir %s: %s", round_trace_root, reason)
-    return {
-        "status": "failed",
-        "error_class": PROFILE_TRACE_NOT_SHARED,
-        "error": f"multi-node profile trace dir {round_trace_root} is not shared with the engine pods: {reason}",
-        "trace_dir": round_trace_root,
-    }
+    return {"status": "failed", "error_class": error_class, "error": error, "trace_dir": round_trace_root}
 
 
-def _pd_cluster_session() -> bool:
-    """Whether the multi-node session serves an atomesh or sglangrouter PD cluster."""
-    from ._multi_node_env import _read_state
-
-    return str((_read_state() or {}).get("backend") or "").strip().lower() in multi_node.PD_ROUTER_BACKENDS
-
-
-# Restarts the multi-node server for this profiling round, with graph-capture profiling on for a PD cluster; returns
-# the refusal result when it failed.
+# Restarts the multi-node server for this profiling round, with graph-capture profiling on for a PD node-list
+# session; returns the refusal result when it failed.
 async def _restart_round_server(params: dict[str, Any], round_trace_root: str) -> dict[str, Any] | None:
     from ._multi_node_env import round_server_env
     from .serving._multi_node_server_lifecycle import RoundServer, ServerRestartFailed, restart_server_for_round
 
-    extra_env, flag = _graph_capture_profile_settings(_default_profile_config()) if _pd_cluster_session() else ({}, "")
-    extra_server_args = str(params.get("extra_server_args") or "")
-    tokens = extra_server_args.split()
-    if flag and flag not in tokens and "--disable-cuda-graph" not in tokens:
-        extra_server_args = f"{extra_server_args} {flag}".strip()
+    extra_server_args, extra_env = graph_capture_round(
+        str(params.get("extra_server_args") or ""), _default_profile_config()
+    )
     unset_envs = list(params.get("unset_envs") or ())
     try:
         await restart_server_for_round(
@@ -754,52 +706,20 @@ async def _restart_round_server(params: dict[str, Any], round_trace_root: str) -
     return None
 
 
-_PD_TRACE_POLL_S = 5.0
+async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = None) -> None:
+    """Start or stop torch profiling on the PD engines of a node-list session, else on the Infera workers."""
+    from ._multi_node_env import is_pd_session
+    from .serving._multi_node_server_lifecycle import trigger_infera_engine_profile
+    from .serving._pd_round_server import trigger_pd_engine_profile
+
+    await (trigger_pd_engine_profile if is_pd_session() else trigger_infera_engine_profile)(action, body)
 
 
-async def _await_pd_role_traces(root: str, roles: list[str], since_unix: float) -> None:
-    """Wait until each of ``roles`` has a trace written under ``root`` since ``since_unix``.
-
-    Polls every ``_PD_TRACE_POLL_S`` seconds for at most ``HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S`` (default 600).
-    """
-    import asyncio as _asyncio
-    import time as _time
-
-    from .serving._multi_node_server_lifecycle import select_pd_node_traces
-
-    timeout_s = float(os.environ.get("HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S", "600") or 600)
-    deadline = _time.monotonic() + timeout_s
-    while True:
-        found = await _asyncio.to_thread(select_pd_node_traces, root, since_unix)
-        missing = [role for role in roles if role not in found]
-        if not missing:
-            return
-        remaining = deadline - _time.monotonic()
-        if remaining <= 0:
-            log.warning(
-                "profile_executor: no PD trace from %s under %s after %.0fs; sending the safety stop",
-                missing,
-                root,
-                timeout_s,
-            )
-            return
-        await _asyncio.sleep(min(_PD_TRACE_POLL_S, remaining))
+_PD_POLL_S = 5.0
 
 
-# Runs the body with a warmup-then-bounded Infera engine profiling window around it. PD engines share the window in
-# ``time`` mode; in ``steps`` mode each closes its own after its steps, and one safety stop follows their traces.
-@contextlib.asynccontextmanager
-async def _infera_profile_window(round_trace_root: str, since_unix: float = 0.0):
-    import asyncio as _asyncio
-
-    from .serving._multi_node_server_lifecycle import (
-        PD_PROFILE_MODE_STEPS,
-        pd_profile_mode,
-        trigger_infera_engine_profile,
-        trigger_pd_engine_profile,
-    )
-
-    pd_by_steps = pd_profile_mode() == PD_PROFILE_MODE_STEPS
+def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
+    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's."""
     prof_body: dict[str, Any] = {}
     try:
         parsed = json.loads(os.environ.get("PROFILE_EXTRA_BODY") or "{}")
@@ -809,29 +729,140 @@ async def _infera_profile_window(round_trace_root: str, since_unix: float = 0.0)
         prof_body = {k: v for (k, v) in parsed.items() if k in ("output_dir",)}
     if round_trace_root:
         prof_body.setdefault("output_dir", round_trace_root)
-    warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)
-    window_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WINDOW_S", "8") or 8)
-    started = {"v": False}
-    pd_open: list[str] = []
+    return prof_body
+
+
+async def _await_pd_role_traces(root: str, roles: list[str], since_unix: float) -> None:
+    """Wait until each of ``roles`` has a trace written under ``root`` since ``since_unix``.
+
+    Polls every ``_PD_POLL_S`` seconds for at most the profile stop timeout.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    from .serving._multi_node_restart_settings import profile_stop_timeout
+    from .serving._pd_round_server import select_pd_node_traces
+
+    timeout_s = profile_stop_timeout()
+    deadline = _time.monotonic() + timeout_s
+    while True:
+        found = await _asyncio.to_thread(select_pd_node_traces, root, since_unix)
+        missing = [role for role in roles if role not in found]
+        if not missing:
+            return
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            log.warning("profile_executor: no PD trace from %s under %s after %.0fs", missing, root, timeout_s)
+            return
+        await _asyncio.sleep(min(_PD_POLL_S, remaining))
+
+
+async def _open_pd_windows_when_busy(prof_body: dict[str, Any], opened: list[str]) -> None:
+    """Start each PD role's step window once all its engines run requests, appending the started roles to ``opened``.
+
+    Waits ``HYPERLOOM_MN_PROFILE_WARMUP_S`` (default 60) first. A role whose load cannot be read, or that is still idle
+    after ``HYPERLOOM_MN_PROFILE_WARMUP_MAX_S`` (default 1800), is started anyway with a warning.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    from .serving._pd_round_server import PD_PROFILE_ROLES, pd_role_busy, trigger_pd_engine_profile
+
+    await _asyncio.sleep(float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60))
+    deadline = _time.monotonic() + float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_MAX_S", "1800") or 1800)
+    pending = list(PD_PROFILE_ROLES)
+    while pending:
+        busy = await pd_role_busy(pending)
+        expired = _time.monotonic() >= deadline
+        ready = [role for role in pending if busy.get(role) is not False or expired]
+        for role in ready:
+            if busy.get(role) is not True:
+                log.warning(
+                    "profile_executor: PD %s engines %s; opening its profile window anyway",
+                    role,
+                    "still idle at the warmup limit" if busy.get(role) is False else "report no load",
+                )
+        if ready:
+            opened.extend(await trigger_pd_engine_profile("start", prof_body, roles=ready))
+            pending = [role for role in pending if role not in ready]
+        if pending:
+            await _asyncio.sleep(_PD_POLL_S)
+
+
+@contextlib.asynccontextmanager
+async def _pd_step_profile_window(prof_body: dict[str, Any], since_unix: float):
+    """Run the body while each PD role records its own step window, opened once that role is busy.
+
+    Each engine closes its window after its steps; once the body has run, the roles that opened one are waited on for
+    their traces and then sent one safety stop.
+
+    Raises:
+        Exception: what opening a window raised, once the body has run.
+    """
+    import asyncio as _asyncio
+
+    from .serving._pd_round_server import trigger_pd_engine_profile
+
+    opened: list[str] = []
+    open_task = _asyncio.create_task(_open_pd_windows_when_busy(prof_body, opened))
     body_done = False
-
-    async def _bounded_profile_window() -> None:
-        await _asyncio.sleep(warmup_s)
-        await trigger_infera_engine_profile("start", prof_body)
-        roles = await trigger_pd_engine_profile("start", prof_body)
-        if pd_by_steps:
-            pd_open.extend(roles or [])
-        started["v"] = True
-        await _asyncio.sleep(window_s)
-        await trigger_infera_engine_profile("stop")
-        if not pd_by_steps:
-            await trigger_pd_engine_profile("stop")
-        started["v"] = False
-
-    prof_task = _asyncio.create_task(_bounded_profile_window())
+    failure: BaseException | None = None
     try:
         yield
         body_done = True
+    finally:
+        if not open_task.done():
+            open_task.cancel()
+            try:
+                await open_task
+            except (_asyncio.CancelledError, OSError, RuntimeError, ValueError) as exc:
+                log.debug("profile_executor: PD window task ended during cleanup: %r", exc)
+        elif not open_task.cancelled():
+            failure = open_task.exception()
+        if opened:
+            try:
+                if body_done and prof_body.get("output_dir"):
+                    await _await_pd_role_traces(str(prof_body["output_dir"]), opened, since_unix)
+            finally:
+                await trigger_pd_engine_profile("stop", roles=opened)
+    if failure is not None:
+        raise failure
+
+
+@contextlib.asynccontextmanager
+async def _engine_profile_window(round_trace_root: str, since_unix: float = 0.0):
+    """Run the body with a profiling window on the multi-node engines: per-role step windows on the PD engines of a
+    node-list session in ``steps`` mode, else a warmup-then-bounded window (the PD engines, else the Infera workers).
+
+    Raises:
+        Exception: what a profiling call of the window raised, once the body has run.
+    """
+    import asyncio as _asyncio
+
+    from ._multi_node_env import is_pd_session
+    from .serving._pd_round_server import PD_PROFILE_MODE_STEPS, pd_profile_mode
+
+    prof_body = _profile_start_body(round_trace_root)
+    if is_pd_session() and pd_profile_mode() == PD_PROFILE_MODE_STEPS:
+        async with _pd_step_profile_window(prof_body, since_unix):
+            yield
+        return
+    warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)
+    window_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WINDOW_S", "8") or 8)
+    started = {"v": False}
+
+    async def _bounded_profile_window() -> None:
+        await _asyncio.sleep(warmup_s)
+        await _trigger_engine_profiles("start", prof_body)
+        started["v"] = True
+        await _asyncio.sleep(window_s)
+        await _trigger_engine_profiles("stop")
+        started["v"] = False
+
+    prof_task = _asyncio.create_task(_bounded_profile_window())
+    failure: BaseException | None = None
+    try:
+        yield
     finally:
         if not prof_task.done():
             prof_task.cancel()
@@ -839,22 +870,17 @@ async def _infera_profile_window(round_trace_root: str, since_unix: float = 0.0)
                 await prof_task
             except (_asyncio.CancelledError, OSError, RuntimeError, ValueError) as exc:
                 log.debug("profile_executor: bounded profile task ended during cleanup: %r", exc)
+        elif not prof_task.cancelled():
+            failure = prof_task.exception()
         if started.get("v"):
-            await trigger_infera_engine_profile("stop")
-            if not pd_by_steps:
-                await trigger_pd_engine_profile("stop")
-        if pd_open:
-            try:
-                if body_done and prof_body.get("output_dir"):
-                    await _await_pd_role_traces(str(prof_body["output_dir"]), pd_open, since_unix)
-            finally:
-                await trigger_pd_engine_profile("stop")
+            await _trigger_engine_profiles("stop")
+    if failure is not None:
+        raise failure
 
 
-# Attaches this round's multi-node trace files. A PD cluster's prefill and decode traces land in per-engine subdirs and
-# are recorded as ``role_traces``, decode's being the main trace; otherwise the heaviest file is the main trace.
+# Attaches this round's multi-node trace files: a PD cluster's per-role traces (decode's main), else the heaviest file.
 def _record_mn_round_traces(result: dict[str, Any], round_trace_root: str, task_started_unix: float) -> None:
-    from .serving._multi_node_server_lifecycle import select_pd_node_traces
+    from .serving._pd_round_server import select_pd_node_traces
 
     trace_dir = Path(round_trace_root)
     if not trace_dir.is_dir():
@@ -877,7 +903,7 @@ def _record_mn_round_traces(result: dict[str, Any], round_trace_root: str, task_
         result["main_trace_path"] = role_traces.get("decode") or role_traces["prefill"]
         log.info("profile_executor: multi-node role traces selected: %s", role_traces)
     elif trace_files:
-        main_trace = max(trace_files, key=_trace_size_bytes)
+        main_trace = max(trace_files, key=safe_size)
         result["main_trace_path"] = str(main_trace)
         log.info(
             "profile_executor: multi-node main trace selected: %s (%d candidate traces this round)",
@@ -896,13 +922,6 @@ def _record_mn_round_traces(result: dict[str, Any], round_trace_root: str, task_
             "profile_executor: multi-node trace dir %s exists but no .trace.json.gz files found yet (server pods may still be flushing)",
             trace_dir,
         )
-    from hyperloom.inference_optimizer.multi_node import record_profile_paths
-
-    record_profile_paths(
-        profile_trace=str(trace_dir),
-        steady_state_trace=str(result.get("main_trace_path") or ""),
-        role_traces=role_traces,
-    )
 
 
 def _first_trace_dir_with(workspace: Path, finder: Any) -> tuple[Path | None, list[Path]]:
@@ -1000,14 +1019,6 @@ def profile_trace_path(result: Any) -> str:
 PROFILE_DEFAULT_TIMEOUT_SEC = 14400  # 4 h wall cap
 
 
-def _trace_size_bytes(path: Path) -> int:
-    """Size in bytes, or 0 when it cannot be read."""
-    try:
-        return path.stat().st_size
-    except OSError:
-        return 0
-
-
 def _is_split_chunk(path: Path, root: Path) -> bool:
     """True when ``path`` is steady-state splitter output below ``root``."""
     try:
@@ -1024,7 +1035,7 @@ def _trace_files_for_dir(trace_dir: Path) -> list[Path]:
         for p in trace_dir.rglob("*.trace.json.gz")
         if not is_capture_fragment(p, trace_dir) and not _is_split_chunk(p, trace_dir)
     ]
-    return sorted(candidates, key=lambda p: (-_trace_size_bytes(p), str(p)))
+    return sorted(candidates, key=lambda p: (-safe_size(p), str(p)))
 
 
 def _capture_sidecar_traces_for_dir(trace_dir: Path) -> list[Path]:
@@ -1163,6 +1174,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
             self._host_probe_status = f"probe_injection_failed: {exc}"
         with contextlib.suppress(OSError, ValueError, yaml.YAMLError):
             self._instrumentation_preflight = _instrumentation_preflight_row(read_benchmark_point(config_path).envs)
+        leave_capture_to_engines(config_path)
 
     def drain_instrumentation_report(self) -> dict[str, Any] | None:
         """Take the instrumentation report this executor produced, clearing it.
@@ -1235,15 +1247,15 @@ class ProfileExecutor(BenchmarkRunExecutor):
         round_trace_root = _mn_round_trace_root()
         log_mn_banner("profile_executor", log, trace_dir=round_trace_root)
         if round_trace_root:
-            unshared = _unshared_trace_dir_refusal(round_trace_root)
-            if unshared is not None:
-                return unshared
-            task_started_unix = _trace_fs_round_start(round_trace_root, task_started_unix)
+            refusal = _pd_profile_refusal(round_trace_root)
+            if refusal is not None:
+                return refusal
+            task_started_unix = trace_fs_round_start(round_trace_root, task_started_unix)
             refusal = await _restart_round_server(params, round_trace_root)
             if refusal is not None:
                 return refusal
             extra["mn_round_restarted"] = True
-        async with _infera_profile_window(round_trace_root, task_started_unix):
+        async with _engine_profile_window(round_trace_root, task_started_unix):
             result = await super().__call__(ctx)
         self._collect_rewrite_evidence(result)
         workspace_str = result.get("workspace")

@@ -14,6 +14,7 @@ import pytest
 from hyperloom.orchestrator.actions.executors import profile
 from hyperloom.orchestrator.actions.executors import roofline as rf
 from hyperloom.orchestrator.actions.executors import trace_analyze
+from hyperloom.orchestrator.actions.executors.trace_analyze import PD_ROLE_TRACE_KEY
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state._shared_state import variant_line
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -51,7 +52,7 @@ def _run(route: AnalysisRoute) -> trace_analyze._AnalysisRun:
 
 
 def test_agent_route_passes_the_pd_node_traces_to_the_tool() -> None:
-    payload = {"pd_node_traces": _PD_INPUT, "steady_state_mode": "decode_only_or_generic", "split_llm_inference": False}
+    payload = {"pd_node_traces": _PD_INPUT, "steady_state_mode": "decode_only_or_generic", PD_ROLE_TRACE_KEY: True}
 
     cmd, mode = trace_analyze._build_trace_analyze_cmd(
         payload, _run(AnalysisRoute.AGENT), session_dir=Path("/s"), workload={}
@@ -62,24 +63,13 @@ def test_agent_route_passes_the_pd_node_traces_to_the_tool() -> None:
 
 
 def test_non_llm_route_analyses_only_the_main_trace() -> None:
-    payload = {"pd_node_traces": _PD_INPUT, "steady_state_mode": "decode_only_or_generic", "split_llm_inference": False}
+    payload = {"pd_node_traces": _PD_INPUT, "steady_state_mode": "decode_only_or_generic", PD_ROLE_TRACE_KEY: True}
 
     cmd, _mode = trace_analyze._build_trace_analyze_cmd(
         payload, _run(AnalysisRoute.NON_LLM), session_dir=Path("/s"), workload={}
     )
 
     assert "--pd-node-traces" not in cmd
-
-
-@pytest.mark.parametrize(("clamp", "expected"), [(True, True), (False, False), (None, False)])
-def test_stream_overlap_clamp_flag_follows_the_payload(clamp, expected) -> None:
-    payload = {} if clamp is None else {"clamp_stream_overlaps": clamp}
-
-    cmd, _mode = trace_analyze._build_trace_analyze_cmd(
-        payload, _run(AnalysisRoute.AGENT), session_dir=Path("/s"), workload={}
-    )
-
-    assert ("--clamp-stream-overlaps" in cmd) is expected
 
 
 def test_roofline_no_longer_runs_the_per_role_or_csv_reports() -> None:
@@ -150,7 +140,7 @@ async def test_pd_profile_is_analysed_once_and_summarised_per_node(tmp_path: Pat
     assert len(payloads) == 1
     assert payloads[0]["pd_node_traces"] == _PD_INPUT
     assert payloads[0]["steady_state_mode"] == "decode_only_or_generic"
-    assert payloads[0]["clamp_stream_overlaps"] is True
+    assert payloads[0][PD_ROLE_TRACE_KEY] is True
     by_node = state.last_trace_analyze_by_role
     assert list(by_node) == ["decode_0", "prefill_0"]
     assert [k["name"] for k in by_node["decode_0"]["top"]] == ["d0", "d1", "d2", "d3", "d4"]

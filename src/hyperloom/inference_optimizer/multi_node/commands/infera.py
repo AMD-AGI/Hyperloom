@@ -18,10 +18,10 @@ from typing import Any
 from .._internal import infera_support
 from .._internal.env_safety import filter_forward_env
 from .._internal.log import info, warn, err
-from .._internal.pd_cluster import router_port
 from .._internal.server_args_safety import ServerArgsRejected, validate_server_args
 from .._internal.ssh_client import RemoteScript
 from .. import cluster_access as _mn_cli
+from .._internal.pd_handoff import is_ssh_backed
 from ..pod_entrypoints import KERNEL_NODE_OPS_DEPS, LAUNCHER_DEPS, SHAPE_GATE_DEPS, extract_pod_json
 from ..pod_entrypoints import read_bundled_pod_python_script, read_pod_script
 
@@ -38,9 +38,9 @@ def _infera_target_for_host(state: dict[str, Any], ip: str) -> dict[str, Any]:
 def _infera_require_state() -> dict[str, Any]:
     """Load infera state; require an ssh key + at least one GPU pod IP."""
     state = _mn_cli._load_state()
-    if state.get("backend") != "infera":
+    if not is_ssh_backed(state):
         raise _mn_cli.ConfigurationError(
-            "state backend is not 'infera'; the platform selects the backend, check "
+            "state backend is not 'infera' or a node-list cluster; the platform selects the backend, check "
             "INFERENCE_OPTIMIZER_MN_BACKEND and the HYPERLOOM_MN_EXT_* hand-off"
         )
     has_gpu_pods = bool(infera_support.gpu_ssh_targets_from_state(state))
@@ -376,21 +376,15 @@ def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framew
 def _infera_ensure_frontend(state: dict[str, Any], model: str, timeout: int) -> tuple[int, list[dict]]:
     """Start the frontend on each router pod that has none running; a running frontend is left as is.
 
-    Each frontend listens on its pod's :func:`router_port` for ``service_url``.
+    Each frontend listens on its pod's :func:`infera_support.frontend_port` for ``service_url``.
     """
-    from .._internal.pd_remote import ensure_payload
-
     service_url = str(state.get("service_url") or "")
     rc_total = 0
     results: list[dict] = []
     for target in infera_support.role_ssh_targets(state, "router"):
         ip = str(target["podIP"])
         ssh_port = int(target.get("sshPort") or 0)
-        command = (
-            f"python3 -m {infera_support.INFERA_FRONTEND_NEEDLE} --host 0.0.0.0 --port {router_port(ip, service_url)} "
-            f"--router-tokenizer-path {shlex.quote(model)}"
-        )
-        payload = ensure_payload("router", command, infera_support.INFERA_FRONTEND_NEEDLE)
+        payload = infera_support.frontend_ensure_payload(infera_support.frontend_port(ip, service_url), model)
         info(f"ensure-frontend: ssh -> {ip}:{ssh_port}")
         try:
             cp = _mn_cli._infera_ssh_bash_with_env(state, ip, payload, timeout=timeout, port=ssh_port)
@@ -398,12 +392,7 @@ def _infera_ensure_frontend(state: dict[str, Any], model: str, timeout: int) -> 
             results.append({"podIP": ip, "sshPort": ssh_port, "rc": 124, "error": "timeout"})
             rc_total = 1
             continue
-        rec = {
-            "podIP": ip,
-            "sshPort": ssh_port,
-            "rc": cp.returncode,
-            "summary": extract_pod_json(cp.stdout or ""),
-        }
+        rec: dict[str, Any] = {"podIP": ip, "sshPort": ssh_port, "rc": cp.returncode}
         if cp.returncode != 0:
             rec["stderr"] = (cp.stderr or "")[-1500:]
             rc_total = 1

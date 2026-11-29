@@ -20,6 +20,89 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The multibranch `tracelens` tool runs only TraceLens' report.** It no
+  longer takes `analysis_route`, a scriptable `framework` or
+  `HYPERLOOM_TRACE_ANALYSIS_ROUTE` to start the orchestrator's `agent` or
+  `non-llm` analysis instead, and it no longer leases a card for an arch
+  microbenchmark. The report was already the route every request without
+  those keys got, and the one the scheduler asks for. The `roofline` tool is
+  unchanged.
+- **`hyperloom session report` is removed.** The command rendered a
+  `session_breakdown.json` as Markdown (`session_report.md`), optionally with
+  an LLM-written summary. It ran only by hand: no session wrote
+  `session_report.md` on its own. Read `reports/final.md` for a session's
+  summary and `session_breakdown.json` for the recorded facts; neither
+  changes. `HYPERLOOM_REPORT_LLM_BACKEND`, `HYPERLOOM_REPORT_MODEL` and
+  `HYPERLOOM_REPORT_MAX_TOKENS` are no longer read. See
+  [Upgrade](reference/upgrade.md).
+- **The hosted single-session flow is retired.** `hyperloom hosted run` now
+  only checks the campaign spec, runs the installer and hands the run to
+  `hyperloom-multibranch hosted run`. A spec must set `"flow": "multibranch"`
+  or carry a `multibranch` section; an unchanged 1.2.0 single spec (neither,
+  which ran the single-session flow, measured locally) and a spec that still
+  says `"flow": "single"` end the run with a final `exit.json` (return code 2)
+  naming the retired flow and what to add. `placement.measurement` now
+  defaults to `hosted`, and a single run in flight does not resume. See
+  [Upgrade](reference/upgrade.md). The single flow's MCP host tools
+  (status, stop request), its progress events and its `hosted-gpu` /
+  `hosted-cpu` plug profiles are removed, and with them the
+  `hosted/control/stop.json` stop request the Coordinator read.
+  `HYPERLOOM_EVENTS_DIR` and `HYPERLOOM_MCP_HOST` / `_PORT` / `_TOKEN` are no
+  longer read or checked, and are still removed from the environment of every
+  child. `optimize --session-dir` stays. `options.conc_sweep` is no longer
+  part of the spec (it is ignored like any unknown field); a multi-branch run
+  takes its sweep switch from `multibranch.conc_sweep`.
+- **The plug kernel is removed.** `optimize` drops `--plug-profile`,
+  `--manifest`, `--plug` and `--plug-config` (each now exits 2 as an
+  unrecognized argument), no longer reads `HYPERLOOM_MANIFEST` or
+  `HYPERLOOM_MANIFEST_OVERRIDES`, and no longer writes or reads back
+  `plugs.resolved.json`. Its only filled sockets were the progress events,
+  whose hosted writer went with the single flow, and the native builds of a
+  checkout-built server, which `optimize` now opens directly. See
+  [Upgrade](reference/upgrade.md).
+- **forge-loop runs every round as lanes and has no planning stage.** Every
+  iteration is one round: one lane per focus the Analysis Agent divides its
+  evidence into (at most `--lanes`, and one lane with no focus when it divides
+  nothing or `--lanes` is 1), each lane a self-directed Implementer session,
+  then one candidate measured on the canonical tree. A round's only lane works
+  in the workspace itself; lanes that run side by side each work in their own
+  copy of it. When several lanes changed the kernel, an Implementer session on
+  the canonical tree merges them, starting from the lane that scored best. The
+  lanes of such a round share the campaign's GPU through a queue: a lane's
+  commands reach the device through `forge_device.py` in its copy and wait
+  their turn, and its stop check waits in the same queue. `--lanes` above 1 is
+  refused on a workspace whose repository is selected through `GIT_DIR` or
+  `GIT_WORK_TREE`, which a copy cannot carry. A lane that runs beside others
+  may stop on a correct candidate that is no faster overall; a round's only
+  lane still has to beat the current best. The search turns to a different mechanism after
+  one round without a new best and is reviewed after two, at every `--lanes`.
+  **Breaking:** the dispatch, specialist, synthesis and Plan Critic sessions,
+  the per-iteration lane queue and the stacking of archived candidates are
+  removed, with `--merge-stacking`, `--specialist-probe` and
+  `--specialist-probe-{max,budget-sec,scratch-root}`; passing one of these
+  options is an error. The `FORGE_SPECIALIST_PROBE*` variables are no longer
+  read: one that is still set is ignored, and the run starts normally. A
+  campaign created before this change is not resumed: its `run_state.json` carries
+  fields the loader rejects. `kernelforge export-runs` no longer emits
+  `plan_file`, `plan` from a plan file or `analysis_report`, and writes one
+  unit per round at every `--lanes`. The `kernelforge-run-v1` declaration and
+  the `kernelforge-v1` mapping drop `rationale.plan`, `rationale.plan_file`,
+  `reflection.analysis_report` and the decision label `ORCHESTRATION_ERROR`,
+  so Experiences collected from here on carry a new `schema_ref`; those
+  already in a KB keep theirs.
+- **The DeepSeek Harness reaches the gateway through the `llm-pi-ai` route.**
+  The `deepseek-official` adapter rejected the `redacted_thinking` blocks a
+  gateway returns with `UNSUPPORTED_CONTENT`; the `anthropic-messages` route
+  keeps and replays them. With `HYPERLOOM_DSH_MAX_TOKENS` unset, a request's
+  output cap is now 128000, the `llm-pi-ai` default; it was 256000.
+- **A hosted multi-branch test closes its sandbox when it ends.**
+  Make-before-break, which kept a finished test's sandbox until the next
+  test's ran where the grant fit at least three tests, is removed. A hosted
+  session now runs `min(max_gpus // tp, max_sandboxes)` tests at once, one
+  more than before on such a grant, and each test's sandbox queues for a
+  node. `hyperloom-multibranch run` no longer takes
+  `--[no-]make-before-break`. `multibranch.make_before_break` in a campaign
+  spec is accepted and ignored, with a warning in the log.
 - **A hosted multi-branch run sets the AgentX window and the server boot
   budget.** The campaign spec's `multibranch` block takes
   `agentx_duration_sec` and `agentx_objective` (for `workload: agentx` only),
@@ -91,6 +174,169 @@ it.
   created. **Upgrade note:** move from `vllm/vllm-openai-rocm:v0.33.0-rocm100` to
   `v0.34.0-rocm100`; on a ROCm 7.2.x bare-metal host use Docker, a ROCm 10 host, or
   `VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`.
+- **A multi-branch session reads and writes the workspace's Experience KB.**
+  With `HYPERLOOM_KB_URL` and `HYPERLOOM_KB_TOKEN` exported (the values
+  `hyperloom-setup` writes into `.env`), a session's briefs recall past
+  sessions' tests and learnings and its learnings tool their learnings, after
+  this session's and the RSI lesson pool's; a claim reads none. CLOSE writes the
+  session's tests and learnings there, spooling beside the service's data what
+  it does not take. An InferenceX session reads both schemas its tests are
+  written under, so a kernel change is recalled too. A loopback service is
+  started before the session, outside the session's process tree, and left
+  serving; one serving with other settings is not restarted
+  (`experience_kb_service ensure --no-restart`). Before, a session read and
+  wrote no Experience KB, whatever the environment named.
+- **The Experience KB service plans reads through Hyperloom's gateway
+  clients.** Its planner calls the Anthropic gateway when it has a key, else
+  the OpenAI one, with the clients the rest of Hyperloom uses: their custom
+  headers (`ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS`), connect
+  retries and usage ledger, and it asks for the plan as JSON text instead of
+  forcing a tool call. The model is `LOCAL_KB_PLANNER_MODEL`, else
+  `CLAUDE_MODEL` (or `CODEX_MODEL`), else the backend's default;
+  `ANTHROPIC_MODEL` no longer names it. Before, every read failed on an AMD
+  gateway, which refuses a call without its subscription header and a forced
+  tool choice, and an OpenAI-only workspace planned no reads.
+- **The EXPLORE screen pre-filter is removed.** The opt-in reduced-GPU probe
+  that 1.2.0 added behind `HYPERLOOM_EXPLORE_SCREEN=1` is gone: on the one grid
+  it was measured against, the order of variants did not transfer to fewer
+  GPUs, and it was off by default. `HYPERLOOM_EXPLORE_SCREEN` and its
+  `_MARGIN_PCT`, `_GPUS`, `_MODEL`, `_LAYERS`, `_ATTENTION_BACKEND` and
+  `_TIMEOUT_SEC` settings are no longer read, and no variant is skipped as
+  `screen_decisively_slower`. The measurement store and the InferaSim
+  projection are unchanged, and so is a run that never set the switch.
+- **A session reads its GPU from the machine; no board table is kept.** Every
+  start and resume reads the visible cards and prints the one it runs on (`GPU
+  card        : AMD Instinct MI325X (gfx942, 304 CUs, 262128 MiB, 2100 MHz)`).
+  Its arch, compute units, memory, bandwidth and top engine clock replace the
+  per-board rows, so a card needs no registration. The session asks `amd-smi
+  static --json` first, then `rocm-smi`, then torch's device properties
+  (`gcnArchName`); the last two give only the name, arch and memory, so such a
+  card has no vendor peak or AITER CSV check. A multi-node
+  run asks a remote node the same way. Child processes read the card from
+  `HYPERLOOM_GPU_CARD` and the manifest archives it as `gpu_card`. A host none
+  of the three can describe prints `GPU card        : none read (<reasons>)`
+  and runs without arch-specific launch rows or gates. When the visible cards
+  are not one kind (arch, compute units, memory) the launch warns, listing each
+  kind, and takes the first; a device mask may name cards by ROCm number or
+  UUID.
+- **`--gpu-type` accepts any name; the card's own name still wins.** The GPU
+  type is the label results, recipes and KB rows are filed under. It is the
+  model designation in the card's market name (`AMD Instinct MI355X` is
+  `mi355x`; `MI300XL` and `R9700S` are labels of their own), and it overrides a
+  given name that differs, with a `WARN` naming both, as the detected board
+  did. `--gpu-type`, then `TARGET_GPU_TYPE`, then `GPU_TYPE`, name the GPU when
+  the driver gives the card no model name or no card was read, and any name is
+  accepted there (the closed list of ten boards is gone); with none of them an
+  unnamed card is filed under its arch. A session with neither a card nor a
+  name exits 2 asking for `--gpu-type`. No framework is refused at launch as
+  not validated on a Radeon board (R9700, R9600D, W7900, W7900D).
+- **A recipe serves only the board it names.** InferenceX points, SGLang
+  cookbook cells and headings, and ATOM catalog runners and headings match the
+  session's GPU type by name. Boards sharing an arch and memory size no longer
+  borrow each other's recipes: an MI355X session no longer takes ATOM catalog
+  entries tuned on `mi350x`, nor MI350X and MI308X sessions the InferenceX
+  entries of MI355X and MI300X; they fall through to the next source or the
+  default table. A frozen `base_launch.json` serves another board only when
+  both queries record the same `gfx` and `memory_mib` (new query fields,
+  outside the digest), so one frozen by an earlier release serves its own board
+  only. To borrow another board's launch, pass it as `--reference-script`.
+- **The default table is keyed by the card's arch and has a fallback row per
+  framework** (`--trust-remote-code` only). An arch without a tuned row, or a
+  session without a card, runs the fallback with a warning (`the default table
+  has no sglang launch tuned for gfx1201, so its fallback launch runs it`)
+  instead of exiting with `it has no sglang row for r9700 (gfx1201)`.
+- **Arch-dependent behaviour follows the card's arch, not the board name.**
+  ENABLEMENT attempts targeted builds on every arch (Radeon boards were
+  refused). `mxfp4` schemes run on any gfx950 card, so an MI350X can use them.
+  `SGLANG_USE_AITER_FP8_PER_TOKEN` is injected on any gfx942 card. The AITER
+  model-config check compares CSV rows with the card's arch and compute units,
+  and is skipped without a card. KernelForge GEMM tuning is given the card's
+  arch (`auto` without one) instead of the GPU type. The GEAK handoff no longer
+  writes `expected_target` and `expected_gfx`. Compute partitions are sized by
+  what `amd-smi` reports for the partitioned GPU, never by a board table; where
+  it reports no compute units a declared `--compute-partition-mode` is refused.
+- **Roofline peaks and bandwidth come from the card and TraceLens.** Bandwidth
+  is the driver's `vram.max_bandwidth` (6144 GB/s on an MI325X, was 6000). The
+  compute peak is the measured `max_achievable_tflops` in TraceLens'
+  `<LABEL>.json` when the checkout has one, else the card's vendor peak
+  (compute units × top engine clock × the arch's rate); before, only MI300X and
+  MI325X had measured peaks. A card that reports no bandwidth, which includes
+  the Radeon boards, has no analytic ceiling, where the board table gave one;
+  the roofline TraceLens computes from a profile is unaffected. On Radeon the
+  driver's top clock level is below the boost clock AMD's published peak uses,
+  so the vendor peak computed there is 19% to 30% under the published figure.
+  `hyperloom conc-sweep` run on its own reads the card the session archived in
+  its manifest, else the machine's. **Upgrade note:** in a `TRACELENS_ROOT`
+  checkout you maintain, delete any `<LABEL>.json` an earlier Hyperloom wrote
+  with vendor peaks; it is now read as measured.
+- **Nothing defaults to MI355X.** `tracelens_analysis --target-platform` is
+  required, and a `trace_analyze` request with no GPU type fails with
+  `gpu_label_missing`. A custom workload no longer looks for `custom_mi355x.sh`
+  when nothing names the machine. `MLPERF_AGENTIC_HARDWARE` defaults to the
+  session's GPU type. An InferaSim projection with no GPU to price is refused,
+  and its HBM capacity defaults to the card's memory.
+- **Recipe KB borrows across GPU types only between rows that record the same
+  `gfx_arch`** and topology suffix, locally and remotely. Rows written before
+  this release match only their own GPU type until a session on it writes them
+  again. Remote searches no longer send `hardware_in`.
+- **The hosted runner checks the card by its facts.** A measurement sheet's
+  `hardware` gains `card` (null when the session read none). The runner
+  compares each visible GPU's arch, compute units and memory with it, instead
+  of matching the GPU type against a device-id table and the market name.
+  **Upgrade note:** a runner from an earlier release refuses the new sheets
+  with `spec.hardware: unknown key 'card'`; move the app and its runners
+  together.
+- **Multi-branch sessions take any `--gpu-type` and read their card**: locally
+  from the machine, hosted from the recording of `amd-smi static --json` that
+  `HYPERLOOM_RUNNER_GPU_CARD` names on the app host. The session is filed under
+  the `--gpu-type` it is given and warns when the card names itself otherwise;
+  the list of six boards is gone, and `r9700` and `w7900d` are no longer
+  limited to `--framework llamacpp`. The session stops before any test when the
+  variable is unset or the recording describes no one kind of card. The
+  roofline and TraceLens tools default to the session's GPU type. **Upgrade
+  note:** set `HYPERLOOM_RUNNER_GPU_CARD` on every hosted app host before
+  upgrading; see [Run hosted multi-branch on a new
+  cluster](how-to/hosted-multibranch-new-cluster.md).
+- **KernelForge maps only gfx ids and its four stored labels** (`mi300x`,
+  `mi355x`, `w7900`, `radeon8060s`) to an arch: pass `gfx942` or `gfx1201` for
+  an MI308X, MI325X or R9700. Any other name keeps its own spelling as a KB
+  key.
+- **The bare-metal installer prints the GPU as `amd-smi` reports it** (`GPU:
+  AMD Instinct MI325X (gfx942)`) and no longer warns `GPU arch <gfx> untested
+  (supported: gfx942/gfx950)`.
+- **`hyperloom_common.gpu_identity` is removed**, with no alias. **Upgrade
+  note:** read `hyperloom_common.gpu_card` instead: `session_card()`,
+  `read_cards()`, `cards_of(document)`, `GpuCard` and `board_label(name)`.
+- **Files outside a round's run directory are no longer copied into it.**
+  After an explore, integrate, rebench, concurrency-sweep or multi-branch
+  round, Hyperloom copied any `server.log`, `gpu_metrics.csv`,
+  `profile_*.trace.json.gz`, `inferencex_result*.json` or `results*.json`
+  written during the round at the top of `/workspace`, `$INFERENCEX_PATH` and
+  `$RESULT_DIR` into the round's run directory, where it could replace the
+  round's own server log or be read as its accuracy result. A round on
+  InferenceSuite writes all of these inside its run directory, so the copy is
+  removed, with `INFERENCE_OPTIMIZER_LEAK_ROOTS` and the
+  `harvested_leaked_artifact:<path>` warning. See
+  [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_RESCUE_PATHS` and
+  `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC` are no longer read.** Since
+  1.2.0 the first has changed nothing, and neither has an integer value of the
+  second; a value of the second that was not an integer raised `ValueError`
+  before the round ran and is now ignored. The result readers written for the
+  harness 1.2.0 removed go with them. See [Upgrade](reference/upgrade.md).
+- **`result_dir` is no longer a task parameter.** It named where the benchmark
+  script of the harness 1.2.0 removed wrote its results. `baseline`, `explore`
+  and `integrate` ignore it: an `integrate` bench's accuracy is always read
+  from the bench's own directory (a task carrying `result_dir` had it searched
+  in a directory no round writes), a malformed value no longer fails a
+  baseline or an explore round as `bad_param`, a baseline result no longer
+  carries the key, and the baseline fingerprint is six parameters instead of
+  seven. See [Upgrade](reference/upgrade.md).
+- **The session package no longer collects `benchmark_report.json` and
+  `summary.txt`.** No round writes either file; a round's `report.json`,
+  `launch.json`, `config.yaml`, `phase_marks.json` and
+  `inferencex_result.json` are collected as before. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

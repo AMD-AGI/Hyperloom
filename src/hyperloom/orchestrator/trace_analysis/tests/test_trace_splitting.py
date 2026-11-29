@@ -271,7 +271,7 @@ _KNOWN_ANNOTATION_MANIFEST = {
 
 
 class TestSplitManifest:
-    """Verify _run_trace_split reads the splitter's split_manifest.json."""
+    """Verify run_trace_split reads the splitter's split_manifest.json."""
 
     @staticmethod
     def _split(tmp_path, monkeypatch, *, manifest, llm_inference, chunk_name):
@@ -293,7 +293,7 @@ class TestSplitManifest:
             budget_minutes=1,
         )
         warnings: list[dict] = []
-        _chunk, meta = trace_split._run_trace_split(
+        _chunk, meta = trace_split.run_trace_split(
             args, trace_split.TraceSplitJob(tmp_path / "trace.json.gz", split_dir, tmp_path), tmp_path / "log", warnings
         )
         return split_dir, meta, warnings
@@ -385,9 +385,9 @@ def _tracelens_importable() -> bool:
     reason="TraceLens not installed",
 )
 class TestSplitterE2E:
-    """Run _run_trace_split on synthetic traces to verify end-to-end splitting.
+    """Run run_trace_split on synthetic traces to verify end-to-end splitting.
 
-    Calls _run_trace_split() directly — the same function main() uses — with
+    Calls run_trace_split() directly — the same function main() uses — with
     synthetic traces and the same args the orchestrator would set. This tests
     the full chain: argparse flags -> _build_split_cmd -> TraceLens splitter
     subprocess -> _collect_split_chunks -> _validate_selected_chunk.
@@ -424,7 +424,7 @@ class TestSplitterE2E:
         )
         tl_root = Path(tla.__file__).resolve().parent.parent.parent.parent.parent
 
-        chunk, meta = trace_split._run_trace_split(
+        chunk, meta = trace_split.run_trace_split(
             args,
             trace_split.TraceSplitJob(trace_path, split_dir, tl_root),
             log_path,
@@ -449,7 +449,7 @@ class TestSplitterE2E:
         )
         tl_root = Path(tla.__file__).resolve().parent.parent.parent.parent.parent
 
-        chunk, meta = trace_split._run_trace_split(
+        chunk, meta = trace_split.run_trace_split(
             args,
             trace_split.TraceSplitJob(trace_path, split_dir, tl_root),
             log_path,

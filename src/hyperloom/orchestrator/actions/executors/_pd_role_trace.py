@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
 """Per-node TraceLens summaries for PD-disaggregated multi-node clusters."""
 
 from __future__ import annotations
@@ -7,12 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.tracelens_report import member_name
+from hyperloom.orchestrator.trace_analysis import DECODE_ONLY_OR_GENERIC_MODE, UNSPLIT_MODE
 
 # The TraceLens input each PD role's trace yields: a decode engine's trace holds decode steps only, so its steady-state
 # chunk is taken with or without the decode-only label; a prefill engine's few steps are analysed whole.
-ROLE_STEADY_STATE_MODE = {"prefill": "unsplit", "decode": "decode_only_or_generic"}
+ROLE_STEADY_STATE_MODE = {"prefill": UNSPLIT_MODE, "decode": DECODE_ONLY_OR_GENERIC_MODE}
 
 _TOP_KERNELS = 5
+
+
+def hot_kernels(ta_result: dict[str, Any]) -> list[Any]:
+    """The hot kernels an analysis surfaced."""
+    return ta_result.get("hot_kernels_top15") or ta_result.get("hot_kernels") or []
 
 
 def node_trace_summaries(

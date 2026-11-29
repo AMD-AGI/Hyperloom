@@ -17,15 +17,14 @@ For the corresponding single-node flow, see
 
 ## Backends
 
-Hyperloom supports four multi-node control planes. All serve the same model and
+Hyperloom supports two multi-node control planes. Both serve the same model and
 differ only in how Hyperloom restarts the inference server each optimization round.
 
 | Backend | Control plane | Notes |
 |---------|--------------|-------|
 | `infera` | SSH | Hyperloom SSHes into each pod to launch or restart SGLang. Supports prefill/decode (PD) disaggregation. |
 | `rayjob` | Ray Dashboard REST API | Pods form a KubeRay cluster. Restarts go through the Ray Dashboard; no SSH required. |
-| `atomesh` | SSH | PD-disaggregated SGLang prefill and decode engines behind an atomesh router. `atom` is accepted as the same backend. |
-| `sglangrouter` | SSH | The same PD engines behind `sglang_router`. |
+| `atomesh`, `sglangrouter` | SSH | A PD-disaggregated cluster handed over as a node list (`HYPERLOOM_MN_NODE_LIST`); InferenceSuite launches its router and engines over SSH. `infera` also takes a node list. |
 
 ## Cluster hand-off
 
@@ -41,7 +40,8 @@ If the platform wrote a TopologyHandoff v1 file, it sets `TOPOLOGY_HANDOFF_FILE`
 its path and Hyperloom reads that file instead of the variables below: `backend`,
 `nodes`, `gpus_per_node`, `service_url`, plus the `ray` block (`head_ip`,
 `dashboard_token_file`) for rayjob or the `infera` block (`ssh_key_file`,
-`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`)
+`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`,
+`router_ips`)
 for infera. A file that cannot be used (unreadable, not JSON, unsupported schema
 major, missing or malformed field) stops the run with an error naming the file;
 there is no silent fallback to the variables. If both are present the file wins
@@ -66,15 +66,12 @@ The following table lists all hand-off variables.
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | no | `known_hosts` path. Omit to use a relaxed host-key check. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | no | Ray head IP — Dashboard on `:8265`, GCS on `:6379` (KubeRay's `<rayCluster>-head-svc`). Omit for benchmark-only mode with no per-round restarts. |
 | `HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN` | rayjob | no | Ray Dashboard auth token, if the dashboard requires authentication. |
-| `HYPERLOOM_MN_EXT_ROUTER_IPS` | atomesh, sglangrouter | no | Router pod IPs, comma-separated. Omit when the platform runs the router; it is then recorded from `HYPERLOOM_MN_EXT_SERVICE_URL`. |
-| `HYPERLOOM_MN_EXT_PREFILL_URL`, `HYPERLOOM_MN_EXT_DECODE_URL` | atomesh, sglangrouter | no | Engine URL of each role (default `http://<first role IP>:8000`). The engine listens on the URL's port. |
 
-For atomesh and sglangrouter, `HYPERLOOM_MN_EXT_SSH_KEY`, `HYPERLOOM_MN_EXT_SSH_PORT`,
-`HYPERLOOM_MN_EXT_PREFILL_IPS`, and `HYPERLOOM_MN_EXT_DECODE_IPS` are required for
-per-round restarts. `HYPERLOOM_MN_EXT_SSH_PORT` is the SSH port on every pod, with no
-per-role offset. A TopologyHandoff file for these backends carries the same fields in an
-optional `cluster` block (`ssh_key_file`, `ssh_port`, `known_hosts_file`, `router_ips`,
-`prefill_ips`, `decode_ips`) and no `ray` or `infera` block.
+A node-list cluster is handed over in one variable instead:
+
+| Variable | Backend | Required | Meaning |
+|----------|---------|----------|---------|
+| `HYPERLOOM_MN_NODE_LIST` | atomesh, sglangrouter, infera | atomesh and sglangrouter | JSON node list: framework, model, `service_url` and optional per-role engine URLs, `mode` (`disaggregated` by default, or `aggregated`), the router host and each role's hosts, `gpus_per_node`, `ssh` access (key path, shared port, per-host `ssh_port`), the KV transfer backend, the frontend, the operator's topology and args, and the launcher (`direct` over SSH, or `in_place`). Unknown keys are refused. Without `--mn-backend`, the node list's frontend selects the backend. |
 
 The container image and per-pod CPU or memory are the provisioning platform's
 inputs, not `optimize` flags.
@@ -168,20 +165,20 @@ The following flags are used in multi-node workload skill blocks.
 |------|---------|
 | `--model` | Model path under `${NFS_SHARED_ROOT}/models/...` or a HuggingFace repo ID |
 | `--nodes` | Node count; must be `>= 2` and match the cluster handed over |
-| `--mn-backend` | `infera`, `rayjob`, `atomesh` (alias `atom`), or `sglangrouter` |
+| `--mn-backend` | `rayjob`, `infera`, `atomesh`, or `sglangrouter` (atomesh and sglangrouter need `HYPERLOOM_MN_NODE_LIST`) |
 | `--gpus-per-node` | GPUs per pod (default 8); feeds the TP feasibility check |
 | `--tp` | Tensor parallelism degree |
 | `--ep` | Expert parallelism degree (MoE; often `ep == tp`) |
 | `--isl`, `--osl`, `--conc` | Benchmark input length, output length, and concurrency. The flag wins; on a fresh launch the corresponding env var is next, then the default. On a resume it is the pins in effect for this resume (its own `--extra-env`, or the launch's persisted pins when it passes none), then the session's recorded value, then the env var, then the default |
-| `--gpu-type`, `--precision` | Target GPU (for example `mi325x`) and dtype (`bf16`). `--precision` has its own ladder on both branches: the flag, then `$PRECISION`, then the session's recorded value, then the checkpoint's dtype, then the default. `--gpu-type` is a hint: on a fresh launch the hardware probe wins and a disagreeing flag only warns; a resume takes the GPU type from the session and ignores the flag |
+| `--gpu-type`, `--precision` | Target GPU (for example `mi325x`) and dtype (`bf16`). `--precision` has its own ladder on both branches: the flag, then `$PRECISION`, then the session's recorded value, then the checkpoint's dtype, then the default. The GPU type is the market name a remote node reports (through `amd-smi`, else `rocm-smi`, else torch), reduced to its model designation; `--gpu-type` (any name) is used when the node reports none, and a flag the card contradicts is overridden with a warning. A resume takes the GPU type from the session and ignores the flag, and reads the remote card again |
 | `--framework` | `sglang` |
 | `--target-gain`, `--max-hours` | Optimization goal and time budget |
 | `--pd-mode disaggregated` | Enable PD disaggregation (infera and rayjob) |
 | `--pd-prefill-nodes`, `--pd-prefill-tp` | Prefill topology |
 | `--pd-decode-nodes`, `--pd-decode-tp` | Decode topology |
-| `--pd-prefill-ep`, `--pd-prefill-extra-args`, `--pd-decode-ep`, `--pd-decode-extra-args` | Per-role EP and server args (infera, atomesh, and sglangrouter; rayjob rejects them) |
+| `--pd-prefill-ep`, `--pd-prefill-extra-args`, `--pd-decode-ep`, `--pd-decode-extra-args` | Per-role EP and server args (infera only; rayjob rejects them) |
 | `--pd-transfer-backend` | KV transfer plane for PD. Use `mooncake`; `nixl` can produce 0 output tokens |
-| `--server-args "..."` | Extra sglang args applied on every server restart |
+| `--server-args "..."` | Extra sglang args applied on every server restart. A node-list PD session refuses it, at adoption and on resume; pass `--pd-prefill-extra-args` / `--pd-decode-extra-args` |
 | `--no-framework-agent` | Skip the framework-tuning agent phase |
 
 ### Environment variables
@@ -193,26 +190,23 @@ The following variables are exported on the sandbox side before calling `optimiz
 | `RANDOM_RANGE_RATIO` | Sequence-length jitter for the benchmark |
 | `INFERENCE_SUITE_TOOL_CACHE` | InferenceSuite tool cache under `${NFS_SHARED_ROOT}`, staged by `install.sh` |
 | `TRACELENS_ROOT` | TraceLens checkout path under `${NFS_SHARED_ROOT}` |
-| `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts. atomesh and sglangrouter engines default both to `100000` when unset |
-| `MC_*` | Mooncake transfer settings, forwarded to the engine pods |
+| `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
+| `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
+| `HYPERLOOM_MN_PD_PROFILE_MODE` | `steps` (default): each PD role records its own step window; `time`: every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds |
+| `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS` / `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Steps a role records in `steps` mode (default 8 prefill, split by stage; 40 decode) |
+| `HYPERLOOM_MN_PROFILE_WARMUP_S` | Seconds into the benchmark before a profiling window may open (default 60) |
+| `HYPERLOOM_MN_PROFILE_WARMUP_MAX_S` | In `steps` mode, the longest a role's window waits for its engines to run requests (default 1800) |
+| `HYPERLOOM_MN_PD_GATE_POLICY` | How a multi-node PD analysis gates kernel candidates on each node's idle and compute shares: `worst` (default) or `per_node` |
 
-### PD cluster variables
-
-The following variables apply to atomesh and sglangrouter sessions.
-
-| Variable | Meaning |
-|----------|---------|
-| `INFERENCEX_PATH` | InferenceX checkout whose `benchmarks/multi_node/amd_utils/models.yaml` supplies the baseline per-role args when no `--server-args` / `--pd-*-extra-args` are given. An agentic run looks up `<model>-AgentX`, then `<model>`, then `<model>-DI`; other runs look up `<model>`, then `<model>-DI` |
-| `HYPERLOOM_MN_SGLANG_ROUTER_ARGS` | sglang_router health, circuit-breaker, and request-timeout args. Unset uses `--disable-circuit-breaker --health-failure-threshold 100 --health-check-timeout-secs 600 --health-check-interval-secs 30 --request-timeout-secs 14400` |
-| `HYPERLOOM_MN_PD_PROFILE_MODE` | Engine profiling window: `steps` (default) records a fixed step count per role; `time` records between one start and stop |
-| `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS`, `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Step count per role in `steps` mode (defaults `8` and `256`) |
-| `HYPERLOOM_MN_PROFILE_WITH_STACK` | `1`, `true`, `yes`, or `on` records Python stacks in engine traces (default off) |
-| `HYPERLOOM_MN_PD_GATE_POLICY` | Trace-analysis gates over PD nodes: `worst` (default) gates on the worst node; `per_node` gates each node |
-
-A PD profiling round starts its engines with graph-capture profiling
+A node-list profiling round turns the client-side profiler off and starts and stops
+torch profiling on each engine, launches the engines with graph-capture profiling
 (`--enable-profile-cuda-graph` and the profile config's graph-capture env), and its
 trace analysis truncates same-stream overlapping GPU events before TraceLens reads
-the trace. infera and rayjob rounds keep their own profiling path.
+the trace. In `steps` mode a role's window opens once all its engines report running
+requests on `GET /get_load`. A PD profile with two or more nodes is analysed in one
+TraceLens agent run over a `combine_by_node` config with one job per server node:
+decode nodes as their steady-state chunk, prefill nodes as captured. Other
+multi-node sessions profile as before.
 
 Forge is not in that list and does not need to be: it ships inside the Hyperloom
 wheel, so there is no checkout to export. `FORGE_PATH` is removed. Set

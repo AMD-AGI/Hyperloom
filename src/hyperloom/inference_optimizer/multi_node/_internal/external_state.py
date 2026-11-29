@@ -13,11 +13,21 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ...session.paths import workspace_root
+from inference_suite.multinode import NODE_LIST_ENV
+
 from ..state_paths import resolve_state_file, state_file_safe_to_read
 from .infera_support import ssh_role_port_offset
+from .pd_handoff import (
+    NODE_LIST_KEY,
+    PODS_KEY,
+    TRACE_SHARE_ERROR_KEY,
+    TRACE_SHARED_KEY,
+    handed_node_list,
+    node_list_backend,
+    pd_state,
+)
 from .ssh_client import DEFAULT_SSH_PORT
-from .topology_file import MN_BACKENDS, PD_ROUTER_BACKENDS, Lookup, handoff_lookup, normalize_mn_backend
+from .topology_file import Lookup, handoff_lookup
 
 log = logging.getLogger(__name__)
 
@@ -30,20 +40,10 @@ _SESSION_KEY_PREFIX = "last_"
 _HANDOFF_CARRIED_KEYS = (
     "pd_prefill_url",
     "pd_decode_url",
-    "baseline_args_source",
-    "baseline_identity",
-    "baseline_prefill_args",
-    "baseline_decode_args",
-    "baseline_transfer_backend",
-    "engine_cli_flags",
-    # TraceLens inputs ``record_profile_paths`` stamps; without these a same-hand-off
-    # reload drops the paths and GEAK falls back to profiling on its own.
-    "profile_trace",
-    "steady_state_trace",
-    "decode_trace",
-    "prefill_trace",
-    "profile_trace_shared",
-    "profile_trace_share_error",
+    "pd_launch",
+    "pd_launch_digest",
+    TRACE_SHARED_KEY,
+    TRACE_SHARE_ERROR_KEY,
 )
 
 # The fields that identify *which* cluster a state describes.
@@ -53,12 +53,12 @@ _HANDOFF_IDENTITY_KEYS = (
     "prefill_pod_ips",
     "decode_pod_ips",
     "worker_pod_ips",
-    "router_pod_ips",
 )
 
 # Port assumed when a ClusterIP service URL carries none.
 _DEFAULT_FRONTEND_PORT = "8888"
 
+_MN_BACKENDS = ("infera", "rayjob")
 # Mirrors the CLI's --mn-backend default (cli/multi_node.py::_resolve_mn_backend) so a hand-off and a fresh `optimize`
 # never disagree about the same cluster.
 _DEFAULT_MN_BACKEND = "rayjob"
@@ -66,8 +66,8 @@ _DEFAULT_MN_BACKEND = "rayjob"
 
 def _handoff_backend(get: Lookup, *, ssh_key: str, has_pod_ips: bool, head_ip: str) -> str:
     """Resolve which control plane a handed-over cluster speaks."""
-    explicit = normalize_mn_backend(get("INFERENCE_OPTIMIZER_MN_BACKEND"))
-    if explicit in MN_BACKENDS:
+    explicit = get("INFERENCE_OPTIMIZER_MN_BACKEND").strip().lower()
+    if explicit in _MN_BACKENDS:
         return explicit
     if ssh_key and has_pod_ips:
         return "infera"
@@ -122,6 +122,9 @@ def _service_url(get: Lookup) -> str:
 
 def external_service_url() -> str:
     """Return the handed-over cluster's benchmark URL, or empty when there is none."""
+    nodes = handed_node_list()
+    if nodes is not None:
+        return str(nodes.service_url)
     return _service_url(handoff_lookup())
 
 
@@ -152,6 +155,9 @@ def _record_pd_split(state: dict[str, Any], pd_mode: str, pn: int, dn: int) -> N
 
 def build_external_state_from_env() -> dict[str, Any]:
     """Synthesize multi-node state from ``TOPOLOGY_HANDOFF_FILE`` or, without it, ``HYPERLOOM_MN_EXT_*`` env vars."""
+    nodes = handed_node_list()
+    if nodes is not None:
+        return pd_state(nodes, node_list_backend(nodes))
     get = handoff_lookup()
     url = _service_url(get)
     if not url:
@@ -185,11 +191,7 @@ def build_external_state_from_env() -> dict[str, Any]:
         has_pod_ips=bool(prefill or decode or worker),
         head_ip=head_ip,
     )
-    router = _ips("HYPERLOOM_MN_EXT_ROUTER_IPS") if backend in ("infera", *PD_ROUTER_BACKENDS) else []
-    pod_count = _handoff_pod_count(pd_mode, prefill=prefill, decode=decode, worker=worker)
-    if backend in PD_ROUTER_BACKENDS:
-        pod_count = len(set(router + prefill + decode))
-    nodes = _handoff_nodes(get, pod_count)
+    nodes = _handoff_nodes(get, _handoff_pod_count(pd_mode, prefill=prefill, decode=decode, worker=worker))
     ray_address = f"{head_ip}:6379" if head_ip else ""
     ray_dash_token = get("HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN").strip()
 
@@ -210,9 +212,9 @@ def build_external_state_from_env() -> dict[str, Any]:
         "decode_pods": _external_pods(decode, "decode", ssh_port),
         "worker_pod_ips": worker,
         "worker_pods": _external_pods(worker, "worker", ssh_port),
-        "user_data_path": str(workspace_root()),
     }
-    if backend == "infera" and router:
+    router = _ips("HYPERLOOM_MN_EXT_ROUTER_IPS") if backend == "infera" else []
+    if router:
         state["router_pod_ips"] = router
         state["router_pods"] = _external_pods(router, "router", ssh_port)
     if ssh_key:
@@ -225,15 +227,14 @@ def build_external_state_from_env() -> dict[str, Any]:
     if ray_dash_token:
         state["ray_dashboard_token"] = ray_dash_token
     _record_pd_split(state, pd_mode, pn, dn)
-    if backend in PD_ROUTER_BACKENDS:
-        from .pd_cluster import stamp_pd_cluster
-
-        stamp_pd_cluster(state, get)
     return state
 
 
 def external_has_ssh_control() -> bool:
     """True when the hand-off supplies an SSH key plus at least one GPU pod IP."""
+    nodes = handed_node_list()
+    if nodes is not None:
+        return nodes.ssh is not None
     get = handoff_lookup()
     if not _service_url(get):
         return False
@@ -250,14 +251,12 @@ def external_has_ssh_control() -> bool:
 
 
 def external_has_server_control() -> bool:
-    """True when external mode can restart servers (SSH for infera/atomesh/sglangrouter, head IP for rayjob)."""
+    """True when external mode can restart servers (SSH for infera, head IP for rayjob)."""
     if not external_service_url():
         return False
     get = handoff_lookup()
-    if normalize_mn_backend(get("INFERENCE_OPTIMIZER_MN_BACKEND")) in PD_ROUTER_BACKENDS:
-        from .pd_cluster import pd_cluster_has_control
-
-        return pd_cluster_has_control(get)
+    if get(NODE_LIST_ENV).strip():
+        return external_has_ssh_control()
     if external_has_ssh_control():
         return True
     return bool(get("HYPERLOOM_MN_EXT_HEAD_IP").strip())
@@ -299,6 +298,12 @@ def _carry_disk_bookkeeping(disk: dict[str, Any], ext_state: dict[str, Any]) -> 
         carried = key.startswith(_SESSION_KEY_PREFIX) or key in _HANDOFF_CARRIED_KEYS
         if carried and key not in ext_state:
             ext_state[key] = value
+    # A node-list cluster's pods carry the commands of its launch, and its backend is the one adoption resolved; the
+    # hand-off alone gives neither.
+    if ext_state.get(NODE_LIST_KEY) is True:
+        for key in (PODS_KEY, "backend"):
+            if disk.get(key):
+                ext_state[key] = disk[key]
 
 
 def load_multi_node_state() -> dict[str, Any]:

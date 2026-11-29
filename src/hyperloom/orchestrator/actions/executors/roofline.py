@@ -21,7 +21,8 @@ from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure, remember_trace_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
 from ._multi_node_env import is_multi_node
-from ._pd_role_trace import ROLE_STEADY_STATE_MODE, node_trace_summaries
+from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
+from .trace_analyze import PD_ROLE_TRACE_KEY
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
     drain_instrumentation,
@@ -617,7 +618,7 @@ def _analysis_payload(task_params: dict[str, Any], *, trace_path: str, framework
 
 def _pd_main_role(profiled: _ProfileOutcome) -> str:
     """The PD role whose trace the profile adopted as its main trace, or '' outside a PD cluster."""
-    role_traces = profiled.result.get("role_traces") if isinstance(profiled.result, dict) else None
+    role_traces = profiled.result.get("role_traces")
     if not isinstance(role_traces, dict):
         return ""
     return next((role for role, path in role_traces.items() if path and path == profiled.trace_path), "")
@@ -661,9 +662,15 @@ def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis:
     return node_trace_summaries(analysis_json, node_traces, warnings)
 
 
-def _hot_kernels(ta_result: dict[str, Any]) -> list[Any]:
-    """The hot kernels an analysis surfaced."""
-    return ta_result.get("hot_kernels_top15") or ta_result.get("hot_kernels") or []
+def _record_pd_compute_bound_skip(recorder: Any) -> None:
+    """Record that a node-list PD session skips the compute-bound re-profile, which cannot drop its frozen DP flags."""
+    log.info("roofline: node-list PD session; the compute-bound re-profile is skipped (frozen DP attention stays)")
+    if recorder is not None:
+        recorder.record_compute_bound_reprofile(
+            attempted=False,
+            adopted=False,
+            reason="node-list PD session: the frozen launch keeps its DP attention",
+        )
 
 
 def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[str, Any]) -> bool:
@@ -673,7 +680,7 @@ def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[s
     per-kernel time into hipGraphLaunch wrappers.
     """
     trace_health = profile_result.get("trace_health") or {}
-    if _hot_kernels(ta_result) or not trace_health.get("per_kernel_attribution_degraded"):
+    if hot_kernels(ta_result) or not trace_health.get("per_kernel_attribution_degraded"):
         return False
     warning = {
         "code": "cuda_graph_attribution_degraded",
@@ -700,7 +707,7 @@ def _wants_compute_bound_reprofile(ta_result: dict[str, Any]) -> bool:
     batch is tiny.
     """
     return (
-        not _hot_kernels(ta_result)
+        not hot_kernels(ta_result)
         and is_multi_node()
         and os.environ.get(_AUTO_COMPUTE_BOUND_ENV, "1").strip() != "0"
         and _trace_is_high_idle(ta_result)
@@ -787,8 +794,7 @@ class RooflineExecutor:
         main_role = _pd_main_role(profiled)
         if main_role:
             payload.setdefault("steady_state_mode", ROLE_STEADY_STATE_MODE[main_role])
-            payload.setdefault("split_llm_inference", False)
-            payload["clamp_stream_overlaps"] = True
+            payload[PD_ROLE_TRACE_KEY] = True
             pd_input = _pd_multi_trace_input(profiled.result)
             if pd_input:
                 payload["pd_node_traces"] = pd_input
@@ -802,7 +808,10 @@ class RooflineExecutor:
         attribution_degraded = _flag_attribution_degraded(analysis.result, profiled.result)
         analysed = _AnalysedProfile(profiled, analysis)
         if _wants_compute_bound_reprofile(analysis.result):
-            analysed = await self._compute_bound_reprofile(ctx, recorder, arm, analysis) or analysed
+            if main_role:
+                _record_pd_compute_bound_skip(recorder)
+            else:
+                analysed = await self._compute_bound_reprofile(ctx, recorder, arm, analysis) or analysed
         return self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
 
     async def _profile_until_usable(
@@ -1010,7 +1019,7 @@ class RooflineExecutor:
         analysis = await _compute_bound_analysis(recorder, session_dir, cb_payload)
         if analysis is None:
             return None, "re-profile produced no usable trace"
-        cb_hot = _hot_kernels(analysis.result)
+        cb_hot = hot_kernels(analysis.result)
         if not cb_hot:
             log.info("roofline: compute-bound re-profile still host-bound / no hot kernels; keeping original result")
             return None, "still host-bound: re-analysis surfaced no hot kernels"
@@ -1037,7 +1046,7 @@ class RooflineExecutor:
         profile, analysis = analysed.profile, analysed.analysis
         status = "succeeded" if profile.warning is None else "recovered"
         trace_path = str(analysis.payload["trace_input"])
-        hot = _hot_kernels(analysis.result)
+        hot = hot_kernels(analysis.result)
         analysis_degraded = _analysis_degraded(analysis.result)
         self.shared_state.last_profile_trace = trace_path
         self.shared_state.last_profile_launch_evidence_path = str(profile.result.get("launch_evidence_path") or "")
@@ -1060,23 +1069,12 @@ class RooflineExecutor:
             detail=f"hot_kernels={len(hot)}",
             duration_s=time.monotonic() - started,
         )
-        steady = str(cached.get("steady_state_trace") or "")
-        try:
-            from hyperloom.inference_optimizer.multi_node import record_profile_paths
-
-            profile_dir = os.environ.get("HYPERLOOM_MN_PROFILE_TRACE_DIR", "").strip() or str(Path(trace_path).parent)
-            record_profile_paths(
-                profile_trace=profile_dir,
-                steady_state_trace=steady or trace_path,
-            )
-        except (OSError, RuntimeError, ValueError, TypeError):
-            log.debug("roofline: could not record profile paths into multi-node state", exc_info=True)
         result = {
             "status": status,
             "executed_at_iso": _now_iso(),
             "snapshot_id": cached.get("roofline_snapshot_id"),
             "last_profile_trace": trace_path,
-            "steady_state_trace": steady,
+            "steady_state_trace": cached.get("steady_state_trace", ""),
             "analysis_md_path": cached.get("analysis_md_path", ""),
             "kernel_roofline_path": cached.get("kernel_roofline_path", ""),
             "profile_workspace": profile.result.get("workspace"),

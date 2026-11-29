@@ -19,14 +19,15 @@ from hyperloom.common.perf_metric import agentx_active
 from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import BaselineInvocation
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
-from inference_suite.contracts import FailedStep, LifecycleMode
-from ..grid._grid_inputs import sanitize_result_dir, sanitize_script_name
+from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout
+from ..grid._grid_inputs import sanitize_script_name
 from ..workload._launch_evidence import RequestedLaunch, build_launch_evidence, persist_measurement_evidence
 from ..workload._workload_envs import (
     BenchmarkTarget,
     FrameworkScriptMismatchError,
     LaunchLayer,
     MaterializeOptions,
+    PromptDatasetError,
     materialize_benchmark_config,
 )
 from ..benchmark_result import (
@@ -34,7 +35,7 @@ from ..benchmark_result import (
 )
 from .._failed_step import failed_step_error_class
 from ....state.failure_evidence import with_failure_hint
-from .._round_folder import RoundFolder, round_report_path
+from .._round_folder import RoundFolder
 from .._suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, round_lifecycle, run_suite_round
 from ..agentx_point import ServerArgvInvalidError
 from .bringup import open_bringup_attempt, read_bringup_log, server_child_elapsed_sec
@@ -158,15 +159,14 @@ def _attempt_target(params: dict[str, Any], resolved_model: str, override_script
     )
 
 
-def _attempt_options(ctx: RunnerContext, shared_state: Any, drop_moe_runner_backend: bool) -> MaterializeOptions:
-    """How the attempt's config is materialized: quality-reference role, MoE-runner drop, FlyDSL, AgentX, grading."""
+def _attempt_options(ctx: RunnerContext, shared_state: Any) -> MaterializeOptions:
+    """How the attempt's config is materialized: quality-reference role, FlyDSL, AgentX, grading."""
     params = ctx.task.params
     return MaterializeOptions(
         # Only a genuine ``baseline`` task may establish/overwrite the quality reference;
         # ``replay_warm_recipe`` reuses this executor but must compare against the pure baseline reference
         # rather than redefine it.
         establish_quality_ref=_should_establish_quality_ref(getattr(ctx.task, "kind", ""), params),
-        drop_moe_runner_backend=drop_moe_runner_backend,
         flydsl_source_dirs=is_truthy(params.get("flydsl_source_dirs")),
         agentx_mode=agentx_active(benchmark_mode=getattr(shared_state, _BENCHMARK_MODE_ATTR, "")),
         grading=getattr(shared_state, "grading", None),
@@ -184,7 +184,6 @@ def _suite_round_failure(
         error = with_failure_hint(error_class, detail or step)
     else:
         error_class, error = "invalid_measurement", "the round report holds no positive throughput and served requests"
-    report_path = round_report_path(finished.workspace)
     return {
         "status": "failed",
         "error_class": error_class,
@@ -193,7 +192,7 @@ def _suite_round_failure(
         "run_status": measurement.get("run_status"),
         "output_dir": str(round_.output_dir),
         "workspace": str(finished.workspace),
-        "report_path": str(report_path),
+        "report_path": str(RunLayout(finished.workspace).report),
         "subprocess_runtime_sec": round(finished.runtime_sec, 2),
         "boot_observation_path": finished.boot_observation_ref,
         "nonfatal_warnings": warnings,
@@ -204,29 +203,16 @@ def _suite_round_failure(
 class _BenchmarkLaunchMixin:
     """Attempt setup and the measured round's result of a benchmark run."""
 
-    async def _run_once(
-        self,
-        ctx: RunnerContext,
-        *,
-        force_drop_moe_runner_backend: bool = False,
-        recorder: Any = None,
-        run_index: int = 0,
-    ) -> dict[str, Any]:
+    async def _run_once(self, ctx: RunnerContext, *, recorder: Any = None) -> dict[str, Any]:
         """Resolve what this baseline attempt runs with, write its config, and run its rounds."""
         params = ctx.task.params
         config_path = self._attempt_config_path(params)
         shared_state = ctx.extra.get("shared_state") or self.shared_state
-        fw, server_args = self._settle_attempt_server_args(
-            params,
-            shared_state,
-            drop_moe_runner_backend=force_drop_moe_runner_backend,
-        )
+        fw, server_args = self._settle_attempt_server_args(params, shared_state)
         output_dir = self._resolve_workspace(ctx, "baseline")
         output_dir.mkdir(parents=True, exist_ok=True)
-        # Orchestration-supplied script + result_dir overrides.
         try:
             override_script = sanitize_script_name(params.get("benchmark_script"))
-            override_result_dir = sanitize_result_dir(params.get("result_dir"))
         except ValueError as exc:
             return _attempt_failure("bad_param", exc, output_dir)
         base_extra_envs = self._attempt_extra_envs(params)
@@ -243,21 +229,20 @@ class _BenchmarkLaunchMixin:
                 output_dir,
                 launch=_attempt_launch_layer(params, server_args, base_extra_envs),
                 target=_attempt_target(params, resolved_model, override_script),
-                options=_attempt_options(ctx, shared_state, force_drop_moe_runner_backend),
+                options=_attempt_options(ctx, shared_state),
             )
-        except (FrameworkScriptMismatchError, ServerArgvInvalidError) as exc:
+        except (FrameworkScriptMismatchError, PromptDatasetError, ServerArgvInvalidError) as exc:
             return _attempt_failure(getattr(exc, "error_class", "framework_script_mismatch"), exc, output_dir)
         from ..agentx_point import activate_runtime
 
         activate_runtime(config_path, params.get("runtime_override") or {})
         # Report the invocation now, with the config final and the server not
         # yet booted. This frame is the only one that knows the args as a fact:
-        # the one-shot eager fallback and the MoE-runner drop have both had
-        # their say by here, and after the launch the same answer can only be
-        # guessed at by parsing the server's own log back.
+        # the one-shot eager fallback has had its say by here, and after the
+        # launch the same answer can only be guessed at by parsing the server's
+        # own log back.
         if recorder is not None:
             recorder.record_invocation(
-                run_index=run_index,
                 invocation=BaselineInvocation(
                     framework_args=server_args,
                     extra_envs=base_extra_envs,
@@ -270,15 +255,12 @@ class _BenchmarkLaunchMixin:
         return await self._run_attempt_rounds(
             BenchmarkAttempt(
                 timeout_sec=self._resolve_timeout(params),
-                override_result_dir=override_result_dir,
                 resolved_model=resolved_model,
                 materialized_config_path=config_path,
-                inferencex_path=os.environ.get("INFERENCEX_PATH", "").strip(),
                 effective_extra_server_args=server_args,
                 params=params,
                 ctx=ctx,
                 recorder=recorder,
-                run_index=run_index,
             ),
             output_dir,
         )
@@ -383,18 +365,16 @@ class _BenchmarkLaunchMixin:
                 **round_.capture_meta,
             }
         RoundFolder.read(layout.root).write_gpu_metrics(round_.output_dir)
-        measurement = extract_benchmark_measurement(None, workspace=layout.root, subprocess_started_unix=started_unix)
+        measurement = extract_benchmark_measurement(layout.root)
         finished = _BenchProcess(
             returncode=0 if ran.report.failed_step is None else 1,
-            stdout="",
-            stderr="",
             runtime_sec=max(0.0, time.time() - started_unix),
             started_unix=started_unix,
             boot_observation_ref=round_.capture_meta["boot_observation_path"],
             workspace=layout.root,
         )
-        # The run_dir is where this round's server log, ready stamp and eval results are.
-        ran_round = round_._replace(result_dir=layout.root, watchdog_server_log=str(layout.server_log))
+        # The run_dir is where this round's server log and ready stamp are.
+        ran_round = round_._replace(watchdog_server_log=str(layout.server_log))
         warnings = [*warnings, *(measurement.pop("nonfatal_warnings", []) or [])]
         if ran.report.failed_step is not None or not self._measurement_succeeded(measurement):
             return _suite_round_failure(ran_round, finished, measurement, warnings)
@@ -403,20 +383,14 @@ class _BenchmarkLaunchMixin:
         return result
 
     @staticmethod
-    async def _multi_node_engines_lost() -> str | None:
-        """Why a multi-node round's engines are gone (replaced or exited), or None when they run or the run is single-node.
+    async def _multi_node_engines_lost() -> str:
+        """Why a PD session's engines are gone (replaced or exited) or cannot be checked, or ``""`` when they run or
+        the session is not PD."""
+        from hyperloom.inference_optimizer.multi_node.pd_session import engines_lost
 
-        Also None when the hand-off grants no server control, which leaves no SSH access to check the engines.
-        """
-        from hyperloom.inference_optimizer.multi_node import external_has_server_control
+        from .._multi_node_env import _read_state, is_pd_session
 
-        from .._multi_node_env import is_multi_node
-
-        if not is_multi_node() or not external_has_server_control():
-            return None
-        from ..serving._multi_node_server_lifecycle import pd_engines_lost_reason
-
-        return await asyncio.to_thread(pd_engines_lost_reason)
+        return await asyncio.to_thread(engines_lost, _read_state()) if is_pd_session() else ""
 
     def _record_argv_refusal(self, round_: _BenchmarkRound, attempt_index: int, detail: str) -> None:
         """Record the parser's refusal at the parse rung, where enablement reads it as a terminal no patch repairs."""
@@ -466,15 +440,13 @@ class _BenchmarkLaunchMixin:
         warnings: list[str],
     ) -> dict[str, Any]:
         """The result of a round that measured, with the launch evidence of the server it measured attached."""
-        report_path = round_report_path(finished.workspace)
         result = {
             "status": "succeeded",
             **measurement,
             "nonfatal_warnings": warnings,
             "returncode": finished.returncode,
             "output_dir": str(round_.output_dir),
-            "result_dir": str(round_.result_dir),
-            "report_path": str(report_path) if report_path.exists() else None,
+            "report_path": str(RunLayout(finished.workspace).report),
             "workspace": str(finished.workspace),
             # Materialized YAML for THIS baseline.
             "materialized_config": str(round_.materialized_config_path),

@@ -10,7 +10,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -19,17 +18,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterator, Mapping
 
-from hyperloom_common.io import safe_mtime
 from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.env import EnvValueError, env_flag
+from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.inference_optimizer.multi_node._internal.env_safety import filter_forward_env
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
     ServerArgsRejected,
     validate_server_args,
 )
-from .._multi_node_env import _read_state, is_multi_node
-from ._multi_node_restart_settings import RestartSettings
+from .._multi_node_env import _read_state, is_multi_node, is_pd_session
+from ._multi_node_restart_settings import RestartSettings, ServerRestartFailed
 
 # Scoped env flag (set by the roofline compute-bound re-profile) that tells this restart to strip DP-attention /
 # dp-size from prefill+decode+shared server args, so the profiled server runs single-rank full-batch (compute-bound).
@@ -37,8 +36,6 @@ _COMPUTE_BOUND_PROFILE_ENV = "HYPERLOOM_MN_PROFILE_COMPUTE_BOUND"
 
 # Control variables the multi-node launcher reads out of this process' environment for one restart.
 _PROFILE_TRACE_DIR_ENV = "HYPERLOOM_MN_PROFILE_TRACE_DIR"
-# Folders the engines write their CUDA-graph captures to, in the profiler dir or one role subdir of it.
-_GRAPH_CAPTURE_DIR_NAMES = ("graph_capture_profile", "capture_traces", "graph_capture")
 _EXTRA_FWD_ENV = "HYPERLOOM_MN_EXTRA_FWD_ENV"
 _UNSET_FWD_ENV = "HYPERLOOM_MN_UNSET_FWD_ENV"
 _RESUME_RUNNING_ENV = "MULTI_NODE_RESTART_RESUME_RUNNING"
@@ -112,10 +109,6 @@ def _merge_sglang_defaults(extra_args: str, role_args: str = "") -> str:
             continue
         parts.append(default_token)
     return " ".join(p for p in parts if p)
-
-
-class ServerRestartFailed(RuntimeError):
-    """Raised when the per-round multi-node server restart did not succeed."""
 
 
 def _state_or_env(state: dict, state_key: str, env_key: str, default: str = "") -> str:
@@ -256,23 +249,6 @@ def _resolve_round_args(server: RoundServer) -> tuple[str, str, int, int]:
 _RESTART_LOCK: "asyncio.Lock | None" = None
 
 
-def _drop_graph_captures(torch_profiler_dir: str) -> None:
-    """Remove the CUDA-graph capture folders under ``torch_profiler_dir``, so they hold only the next server's captures.
-
-    A relaunched server rewrites only the batch sizes it captures; a capture of the previous server left beside them
-    is matched against replays it never ran.
-    """
-    root = Path(torch_profiler_dir)
-    for name in _GRAPH_CAPTURE_DIR_NAMES:
-        for folder in (root / name, *root.glob(f"*/{name}"), *root.glob(f"*/*/{name}")):
-            if not folder.is_dir():
-                continue
-            try:
-                shutil.rmtree(folder)
-            except OSError as exc:
-                log.warning("restart_server_for_round: cannot remove stale graph captures %s: %s", folder, exc)
-
-
 def _get_restart_lock() -> "asyncio.Lock":
     """Serialize multi-node server restart+wait (single shared cluster server)."""
     global _RESTART_LOCK
@@ -354,8 +330,13 @@ async def _apply_tracelens_patch_fanout(patch_set: str, torch_profiler_dir: str,
         )
 
 
-def _read_restart_settings() -> RestartSettings:
-    """The restart's settings; a malformed one fails the restart before it touches the cluster."""
+def _read_restart_settings(extra_server_args: str) -> RestartSettings:
+    """The restart's settings once ``extra_server_args`` pass the server-args safety check; a rejected arg or a
+    malformed setting fails the restart before it touches the cluster."""
+    try:
+        validate_server_args(extra_server_args, context="restart_server_for_round")
+    except ServerArgsRejected as exc:
+        raise ServerRestartFailed(str(exc)) from exc
     try:
         return RestartSettings.from_env()
     except EnvValueError as exc:
@@ -420,6 +401,38 @@ def _restart_namespace(
     )
 
 
+def _drop_graph_captures(torch_profiler_dir: str) -> None:
+    """Remove the CUDA-graph capture folders under ``torch_profiler_dir``, so they hold only the next server's captures.
+
+    A relaunched server rewrites only the batch sizes it captures; a capture of the previous server left beside them
+    is matched against replays it never ran.
+    """
+    root = Path(torch_profiler_dir)
+    for name in CAPTURE_TRACE_DIRS:
+        for folder in (root / name, *root.glob(f"*/{name}"), *root.glob(f"*/*/{name}")):
+            if not folder.is_dir():
+                continue
+            try:
+                shutil.rmtree(folder)
+            except OSError as exc:
+                log.warning("restart_server_for_round: cannot remove stale graph captures %s: %s", folder, exc)
+
+
+def _make_profiler_dir(torch_profiler_dir: str) -> None:
+    """Create the round's torch profiler dir when one is set and clear the previous server's graph captures in it.
+
+    Raises:
+        ServerRestartFailed: the dir cannot be created.
+    """
+    if not torch_profiler_dir:
+        return
+    try:
+        Path(torch_profiler_dir).mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ServerRestartFailed(f"cannot mkdir torch_profiler_dir {torch_profiler_dir!r}: {exc}") from exc
+    _drop_graph_captures(torch_profiler_dir)
+
+
 async def restart_server_for_round(
     server: RoundServer,
     *,
@@ -443,6 +456,15 @@ async def restart_server_for_round(
         log.info(
             "restart_server_for_round: external service URL (benchmark-only, no SSH control); skipping server restart"
         )
+        return
+    if is_pd_session():
+        from ._pd_round_server import restart_pd_round
+
+        settings = _read_restart_settings(server.extra_server_args)
+        async with _get_restart_lock():
+            _make_profiler_dir(torch_profiler_dir)
+            with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
+                await restart_pd_round(server.extra_server_args, settings.poll_timeout_s)
         return
 
     round_args = _resolve_round_args(server)
@@ -476,19 +498,10 @@ async def restart_server_for_round(
             _COMPUTE_BOUND_PROFILE_ENV,
         )
 
-    try:
-        validate_server_args(extra_server_args, context="restart_server_for_round")
-    except ServerArgsRejected as exc:
-        raise ServerRestartFailed(str(exc)) from exc
-    settings = _read_restart_settings()
+    settings = _read_restart_settings(extra_server_args)
 
     async with _get_restart_lock():
-        if torch_profiler_dir:
-            try:
-                Path(torch_profiler_dir).mkdir(parents=True, exist_ok=True)
-            except OSError as exc:
-                raise ServerRestartFailed(f"cannot mkdir torch_profiler_dir {torch_profiler_dir!r}: {exc}") from exc
-            _drop_graph_captures(torch_profiler_dir)
+        _make_profiler_dir(torch_profiler_dir)
         with _restart_env_scope(extra_env, unset_env, torch_profiler_dir):
             from .._server_patcher import resolve_sglang_patch_set
 
@@ -603,16 +616,7 @@ async def _restart_with_reclaim_retry(restart_and_wait: Callable[..., Awaitable[
 # Infera frontend profiling API (infera.server --enable-profiling).
 
 
-def _is_pd_disaggregated(state: dict) -> bool:
-    """Whether the multi-node state records a PD-disaggregated launch."""
-    mode = str(state.get("last_restart_pd_mode") or state.get("pd_mode") or "").strip().lower()
-    return mode == "disaggregated"
-
-
-async def trigger_infera_engine_profile(
-    action: str,
-    body: dict | None = None,
-) -> None:
+async def trigger_infera_engine_profile(action: str, body: dict | None = None) -> None:
     """Drive torch profiling on every Infera worker via the frontend fan-out API."""
     if not is_multi_node():
         return
@@ -621,208 +625,22 @@ async def trigger_infera_engine_profile(
         return
     service_url = str(state.get("service_url") or "").strip().rstrip("/")
     if not service_url:
-        log.warning(
-            "trigger_infera_engine_profile(%s): no service_url in state",
-            action,
-        )
+        log.warning("trigger_infera_engine_profile(%s): no service_url in state", action)
         return
-    try:
-        import httpx as _httpx
-    except ImportError:  # pragma: no cover
-        log.warning("httpx unavailable; cannot trigger infera profiling")
-        return
+    import httpx as _httpx
+
+    from ._multi_node_restart_settings import PROFILE_START_TIMEOUT_S, profile_stop_timeout
+
     route = "start" if action == "start" else "stop"
     url = f"{service_url}/v1/admin/profile/{route}"
     payload = dict(body or {}) if action == "start" else {}
-    if _is_pd_disaggregated(state):
-        # PD workers were launched with a per-role SGLANG_TORCH_PROFILER_DIR; a shared output_dir would merge them.
-        payload.pop("output_dir", None)
-    if action == "start":
-        client_timeout = 30.0
-    else:
-        client_timeout = float(os.environ.get("HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S", "600") or 600)
+    client_timeout = PROFILE_START_TIMEOUT_S if action == "start" else profile_stop_timeout()
     async with _httpx.AsyncClient(timeout=client_timeout) as client:
         try:
             resp = await client.post(url, json=payload)
-            log.info(
-                "infera profile %s -> %s HTTP %d",
-                route,
-                url,
-                resp.status_code,
-            )
+            log.info("infera profile %s -> %s HTTP %d", route, url, resp.status_code)
         except _httpx.HTTPError as exc:
             log.warning("infera profile %s -> %s failed (%s); continuing", route, url, exc)
-
-
-PD_PROFILE_ROLES = ("prefill", "decode")
-
-
-_RANK_TRACE_RE = re.compile(r"\A(?P<batch>.+)-TP-(?P<rank>\d+)(?:-(?P<stage>[A-Z]+))?\.trace\.json\.gz\Z")
-_ROLE_STAGE = {"prefill": "EXTEND", "decode": "DECODE"}
-
-
-def _engine_trace_dirs(state: dict[str, Any], root: str, role: str) -> dict[str, int]:
-    """Trace dir and node count of each ``role`` engine under ``root``, in pod order.
-
-    An atomesh/sglangrouter pod runs its own engine under :func:`multi_node.pd_pod_trace_dir`; an Infera role runs one
-    engine across all its pods under ``<root>/<role>``. A role with no pods in state counts as one engine on one node.
-    """
-    pods = max(1, len(multi_node.role_engine_pods(state, role)))
-    if str(state.get("backend") or "").strip().lower() in multi_node.PD_ROUTER_BACKENDS:
-        return {multi_node.pd_pod_trace_dir(root, role, index): 1 for index in range(pods)}
-    return {str(Path(root) / role): pods}
-
-
-def _first_gpu_traces(paths: list[Path], role: str, nodes: int) -> list[str]:
-    """The first GPU's trace of each node from the newest batch in ``paths``; the heaviest file when none is per-rank.
-
-    SGLang numbers TP ranks across an engine's nodes, so node ``n`` starts at rank ``n * ranks_per_node``. A
-    stage-split trace prefers the role's own stage.
-    """
-    batches: dict[str, dict[int, dict[str, Path]]] = {}
-    newest: dict[str, float] = {}
-    for path in paths:
-        match = _RANK_TRACE_RE.match(path.name)
-        if match is None:
-            continue
-        batch = match["batch"]
-        batches.setdefault(batch, {}).setdefault(int(match["rank"]), {})[match["stage"] or ""] = path
-        newest[batch] = max(newest.get(batch, 0.0), safe_mtime(path))
-    if not batches:
-        return [str(max(paths, key=lambda p: (p.stat().st_size, p.name)))] if paths else []
-    ranks = batches[max(newest, key=lambda batch: newest[batch])]
-    per_node = -(-(max(ranks) + 1) // nodes)
-    picks: list[str] = []
-    for node in range(nodes):
-        stages = ranks.get(node * per_node)
-        if stages:
-            picks.append(str(stages.get(_ROLE_STAGE.get(role, "")) or stages.get("") or sorted(stages.values())[0]))
-    return picks
-
-
-def select_pd_node_traces(root: str, since_unix: float) -> dict[str, list[str]]:
-    """Return, per PD role, the first GPU's trace of each node written since ``since_unix``, nodes in pod order."""
-    state = _read_state() or {}
-    selected: dict[str, list[str]] = {}
-    for role in PD_PROFILE_ROLES:
-        picks: list[str] = []
-        for trace_dir, nodes in _engine_trace_dirs(state, root, role).items():
-            fresh = [
-                path
-                for path in Path(trace_dir).glob("*.trace.json.gz")
-                if path.is_file() and safe_mtime(path) >= since_unix
-            ]
-            picks.extend(_first_gpu_traces(fresh, role, nodes))
-        if picks:
-            selected[role] = picks
-    return selected
-
-
-def select_pd_role_traces(root: str, since_unix: float) -> dict[str, str]:
-    """Return each PD role's first-node trace from :func:`select_pd_node_traces`."""
-    return {role: paths[0] for role, paths in select_pd_node_traces(root, since_unix).items()}
-
-
-PD_PROFILE_MODE_STEPS = "steps"
-PD_PROFILE_MODE_TIME = "time"
-# Per role: the step-count env override, its default, and whether the trace is split by forward stage.
-_PD_ROLE_PROFILE_STEPS = {
-    "prefill": ("HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS", 8, True),
-    "decode": ("HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS", 256, False),
-}
-
-
-def pd_profile_mode() -> str:
-    """The PD engine profiling mode, ``HYPERLOOM_MN_PD_PROFILE_MODE``: ``steps`` (default) or ``time``."""
-    mode = os.environ.get("HYPERLOOM_MN_PD_PROFILE_MODE", "").strip().lower()
-    return PD_PROFILE_MODE_TIME if mode == PD_PROFILE_MODE_TIME else PD_PROFILE_MODE_STEPS
-
-
-def _pd_step_window(role: str) -> dict[str, Any]:
-    """The step-window fields of ``role``'s start body: its step count, stage split and shape recording."""
-    env_key, default_steps, by_stage = _PD_ROLE_PROFILE_STEPS[role]
-    try:
-        steps = int(os.environ.get(env_key, "") or default_steps)
-    except ValueError:
-        steps = default_steps
-    return {"num_steps": max(1, steps), "profile_by_stage": by_stage, "record_shapes": True}
-
-
-async def trigger_pd_engine_profile(action: str, body: dict | None = None) -> list[str]:
-    """POST /start_profile or /stop_profile on every atomesh/sglangrouter prefill and decode pod.
-
-    The router does not write GPU traces. Each engine listens on its pod's
-    ``enginePort``, else the worker port. A role with no pods in state is reached through
-    ``HYPERLOOM_MN_EXT_<ROLE>_URL`` as pod 0. A start sends each engine its pod's
-    :func:`multi_node.pd_pod_trace_dir` under ``output_dir``, and ``with_stack``
-    (``HYPERLOOM_MN_PROFILE_WITH_STACK``, default off). In ``steps`` mode
-    (:func:`pd_profile_mode`) it also sends the role's step window: prefill records 8 steps split by stage, decode
-    256 steps (``HYPERLOOM_MN_PD_<ROLE>_PROFILE_STEPS``), both with shapes, and each engine closes its own window.
-    In ``time`` mode the window lasts until the stop.
-
-    Returns the roles with at least one engine that answered without an error status.
-    """
-    if not is_multi_node():
-        return []
-    state = _read_state() or {}
-    if str(state.get("backend") or "").strip().lower() not in multi_node.PD_ROUTER_BACKENDS:
-        return []
-    port = str(os.environ.get("HYPERLOOM_MN_WORKER_PORT", "8000") or "8000").strip() or "8000"
-    targets: list[tuple[str, int, str]] = []
-    for role in PD_PROFILE_ROLES:
-        role_pods = multi_node.role_engine_pods(state, role)
-        targets.extend(
-            (role, index, f"http://{pod['podIP']}:{pod.get('enginePort') or port}")
-            for index, pod in enumerate(role_pods)
-        )
-        engine_url = os.environ.get(f"HYPERLOOM_MN_EXT_{role.upper()}_URL", "").strip().rstrip("/")
-        if not role_pods and engine_url:
-            targets.append((role, 0, engine_url))
-    if not targets:
-        log.warning("trigger_pd_engine_profile(%s): no prefill/decode pods or engine URLs", action)
-        return []
-    try:
-        import httpx as _httpx
-    except ImportError:  # pragma: no cover
-        log.warning("httpx unavailable; cannot trigger pd-cluster profiling")
-        return []
-    route = "start_profile" if action == "start" else "stop_profile"
-    output_dir = str((body or {}).get("output_dir") or "").strip() if action == "start" else ""
-    with_stack = os.environ.get("HYPERLOOM_MN_PROFILE_WITH_STACK", "").strip().lower() in ("1", "true", "yes", "on")
-    by_steps = pd_profile_mode() == PD_PROFILE_MODE_STEPS
-    if action == "start":
-        client_timeout = 30.0
-    else:
-        client_timeout = float(os.environ.get("HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S", "600") or 600)
-
-    async def _post(client: Any, role: str, pod_index: int, base_url: str) -> bool:
-        """Send ``route`` to one engine and return whether it answered without an error status.
-
-        A transport error or error status is logged, not raised.
-        """
-        url = f"{base_url}/{route}"
-        payload: dict = _pd_step_window(role) if action == "start" and by_steps else {}
-        if output_dir:
-            pod_dir = multi_node.pd_pod_trace_dir(output_dir, role, pod_index)
-            try:
-                Path(pod_dir).mkdir(parents=True, exist_ok=True)
-            except OSError as exc:
-                log.debug("pd-cluster profile: cannot mkdir %s: %s", pod_dir, exc)
-            payload["output_dir"] = pod_dir
-        if action == "start":
-            payload["with_stack"] = with_stack
-        try:
-            resp = await client.post(url, json=payload)
-            log.info("pd-cluster profile %s %s -> %s HTTP %d", role, route, url, resp.status_code)
-        except _httpx.HTTPError as exc:
-            log.warning("pd-cluster profile %s -> %s failed (%s); continuing", route, url, exc)
-            return False
-        return resp.status_code < 400
-
-    # stop_profile returns after the trace export; engines start and stop together so each records the same window.
-    async with _httpx.AsyncClient(timeout=client_timeout) as client:
-        answered = await asyncio.gather(*(_post(client, *target) for target in targets))
-    return list(dict.fromkeys(role for (role, _index, _url), ok in zip(targets, answered) if ok))
 
 
 async def _probe_health(client: Any, health_url: str) -> tuple[bool, str]:
@@ -936,45 +754,19 @@ def _worker_startup_crashed(tail: str) -> str | None:
     return None
 
 
-def _worker_health_targets(state: dict, default_port: int) -> list[tuple[str, str, int]]:
-    """``(role, ip, port)`` per worker; a pod's ``enginePort`` overrides ``default_port``."""
-    seen: set[tuple[str, int]] = set()
-    targets: list[tuple[str, str, int]] = []
+def _worker_health_targets(state: dict) -> list[tuple[str, str, str]]:
+    seen: set[str] = set()
+    targets: list[tuple[str, str, str]] = []
     for role_key in ("prefill_pods", "decode_pods", "worker_pods"):
         for pod in state.get(role_key) or []:
             if not isinstance(pod, dict):
                 continue
             ip = str(pod.get("podIP") or "").strip()
-            port = int(pod.get("enginePort") or default_port)
-            if not ip or (ip, port) in seen:
+            if not ip or ip in seen:
                 continue
-            seen.add((ip, port))
-            targets.append((role_key.replace("_pods", ""), ip, port))
+            seen.add(ip)
+            targets.append((role_key.replace("_pods", ""), ip, str(pod.get("podId") or ip)))
     return targets
-
-
-def _pd_engines_not_running(state: dict) -> list[str]:
-    """Atom/sglangrouter engine pods whose launched server is gone; empty for other backends."""
-    if str(state.get("backend") or "").strip().lower() not in multi_node.PD_ROUTER_BACKENDS:
-        return []
-    from hyperloom.inference_optimizer.multi_node.commands.pd_cluster import engines_not_running
-
-    return engines_not_running(state)
-
-
-def pd_engines_lost_reason() -> str | None:
-    """Why the atomesh/sglangrouter engines launched for this round no longer serve it, or None when they do."""
-    gone = _pd_engines_not_running(_read_state() or {})
-    return _pd_launch_lost_reason(gone) if gone else None
-
-
-def _pd_launch_lost_reason(gone: list[str]) -> str:
-    return (
-        "launched engine exited on "
-        + str(gone)
-        + "; the container restarted with its platform entrypoint, so /health no longer reflects this round's "
-        "launch args (the engine's error is in the pod's previous container log)"
-    )
 
 
 def _worker_fastfail_reason(
@@ -1021,13 +813,11 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
     import httpx as _httpx
 
     port = settings.worker_port
-    state = _read_state()
-    targets = _worker_health_targets(state, port)
+    targets = _worker_health_targets(_read_state())
     if not targets:
         return
     started = _t.monotonic()
-    ready: set[tuple[str, int]] = set()
-    launch_checked = False
+    ready: set[str] = set()
     # Detokenizer-wedge fast-fail: bail early on a wedged worker instead of burning the full timeout.
     wedge_grace = settings.worker_wedge_grace_s
     fastfail = env_flag("HYPERLOOM_MN_WORKER_WEDGE_FASTFAIL", default=True)
@@ -1038,32 +828,17 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
     async with _httpx.AsyncClient(timeout=10.0) as client:
         while True:
             elapsed = int(_t.monotonic() - started)
-            for role, ip, worker_port in targets:
-                if (ip, worker_port) in ready:
+            for role, ip, _pid in targets:
+                if ip in ready:
                     continue
                 try:
-                    resp = await client.get("http://" + ip + ":" + str(worker_port) + "/health")
+                    resp = await client.get("http://" + ip + ":" + str(port) + "/health")
                 except _httpx.HTTPError:
                     continue
                 if resp.status_code == 200:
-                    ready.add((ip, worker_port))
-                    log.info(
-                        "worker /health OK (%s %s:%d) after %ds [%d/%d]",
-                        role,
-                        ip,
-                        worker_port,
-                        elapsed,
-                        len(ready),
-                        len(targets),
-                    )
-            pending = list(dict.fromkeys(ip for _r, ip, p in targets if (ip, p) not in ready))
-            # A pod that restarted its container serves its platform entrypoint: check once past the crash grace
-            # and again before declaring the workers ready.
-            if not pending or (not launch_checked and elapsed > crash_grace):
-                launch_checked = True
-                gone = await asyncio.to_thread(_pd_engines_not_running, state)
-                if gone:
-                    raise ServerRestartFailed(_pd_launch_lost_reason(gone))
+                    ready.add(ip)
+                    log.info("worker /health OK (%s %s) after %ds [%d/%d]", role, ip, elapsed, len(ready), len(targets))
+            pending = [ip for _r, ip, _p in targets if ip not in ready]
             if not pending:
                 log.info(
                     "all %d worker(s) /health-ready after %ds; proceeding to frontend probe", len(targets), elapsed
@@ -1091,10 +866,7 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
 
 
 def _shared_server_log_dir() -> str:
-    """Shared-FS dir the pods write server logs to; same default the SSH env forwarder applies."""
-    shared = os.path.expandvars(
-        os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip() or "$USER_DATA_PATH/server_logs"
-    )
+    shared = os.path.expandvars(os.environ.get("HYPERLOOM_MN_SERVER_LOG_DIR", "").strip())
     return shared if shared.startswith("/") and "$" not in shared else ""
 
 
@@ -1307,7 +1079,7 @@ async def _wait_for_server_health_async(settings: RestartSettings, timeout_s: in
     # actually serve traffic (Infera registers models in /v1/models before the worker is ready to accept requests;
     # this causes the first benchmark to get 503 "Model temporarily unavailable" for every request, surfacing as
     # `completed=0` -> `baseline_failed`).
-    wait_model_ready = str(state.get("backend") or "").strip().lower() in ("infera", *multi_node.PD_ROUTER_BACKENDS)
+    wait_model_ready = str(state.get("backend") or "").strip().lower() == "infera"
     wait = _ServingWait(settings, base, timeout_s)
     async with _httpx.AsyncClient(timeout=15.0) as client:
         while True:

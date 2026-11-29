@@ -24,7 +24,7 @@ A single JSON file: **`<session_dir>/session_breakdown.json`**.
 
 Beyond the envelope (`schema_version` / `exported_at_utc` / `exporter_version`), the JSON
 carries the sections below. This is the subset most consumers use, not the full set —
-`breakdown/exporter.py` (the `breakdown = {...}` literal) and `breakdown/schema.py` (with `schema_framework.py`, `schema_kernel.py`, `schema_conc_sweep.py` and `schema_phase.py`) are
+`breakdown/exporter.py` (the `breakdown = {...}` literal) and `breakdown/schema.py` (with `schema_framework.py`, `schema_kernel.py` and `schema_phase.py`) are
 authoritative.
 
 | Section             | What it carries                                                                                          |
@@ -57,8 +57,7 @@ watching this session live:
 1. **Always** at end-of-session (handled by `cli.py finally` — you do not need to dispatch this).
 2. After every KEEP'd explore, specialist, framework, or kernel result
    whose benchmark changed the final stack.
-3. After a successful sweep or conc_sweep when a live dashboard is
-   observing this session.
+3. After a successful sweep when a live dashboard is observing this session.
 4. **Never** mid-action — collectors expect a coherent state snapshot.
 
 Dispatch action `session_breakdown` — a single 1-minute action, no inputs
@@ -146,7 +145,6 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
 | `optimizations.available = false`                   | No operations were recorded, or the projection failed                                            | Read `unavailable_reason`. The empty arrays mean unknown, not none; a `warnings` entry says whether `state.json` knew of adopted work the recorder missed. |
 | `optimizations.validation.unclaimed_integration_count > 0` | A change recorded as integrated has no adoption crediting it                              | The adoption write was lost. `unattributed_gain_pct` is overstated by whatever those steps earned. |
 | `optimizations.entries[].gain_method = local_gain_projected` | The step recorded no finishing throughput                                              | Its gain is projected from the executor's own percentage, not measured against the chain. |
-| `kernel_lifecycle.detected = []`                    | `profile` action never ran or its `benchmark_report.json` had no `kernel_summary`                | Re-run profile, or fall back to `recommended` from `state.last_trace_analyze`.            |
 | Large `warnings[]`                                   | Multiple JSON parse failures on `optimization_attempts.jsonl`                                    | Inspect `kernel-agent-workspace/.../logs/` for the corresponding kernel-agent CLI logs.    |
 
 ## Versioning policy

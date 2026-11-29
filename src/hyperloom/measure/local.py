@@ -49,6 +49,7 @@ from hyperloom.common.outside_facts import (
     ENV_TP,
     ROCR_VISIBLE_DEVICES_ENV,
 )
+from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, LONG_CONTEXT_REAL_ACCEPTANCE
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.measure.attachments import AttachmentError, place_attachments, substitute
@@ -436,7 +437,7 @@ def _rebuilt_call(call: TestCall, environment: CompiledEnvironment, work: Path, 
             if unpatched:
                 record_unpatched(target)
             if farm is not None:
-                verify_farm(farm, place_farm(target, farm), python=python, cwd=work)
+                verify_farm(farm, place_farm(target, farm, inherited), python=python, cwd=work)
             points.append(target)
     except (AttachmentError, FarmError, NativeLayError, OSError, ValueError) as exc:
         raise TestCallRefused(f"the compiled environment cannot be rebuilt here: {exc}") from exc
@@ -462,7 +463,6 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     session = Path(tempfile.mkdtemp(prefix="hl-session-"))
     settings = {
         "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR": str(session),
-        "INFERENCE_OPTIMIZER_LEAK_ROOTS": str(call.cwd),
         "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": str(int(call.timeout_sec)),
     }
     if call.silence_timeout_sec is not None:
@@ -477,7 +477,12 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     settings.pop(BOOT_BUDGET_ENV, None)
     if call.boot_budget_sec is not None:
         settings[BOOT_BUDGET_ENV] = str(call.boot_budget_sec)
-    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV)
+    # Rendering and the server's context window read the prompt dataset from the process, so it holds the point's: a
+    # runner started where another one, or none, is exported measures what the session's points name.
+    settings.pop(DATASET_PATH_ENV, None)
+    if dataset := _point(call.points[0]).envs.get(DATASET_PATH_ENV):
+        settings[DATASET_PATH_ENV] = str(dataset)
+    cleared = (*AMBIENT_SHAPE_ENVS, BOOT_BUDGET_ENV, DATASET_PATH_ENV)
     saved = {key: os.environ.get(key) for key in (*cleared, *settings)}
     for key in cleared:
         os.environ.pop(key, None)
@@ -562,7 +567,7 @@ async def _grid(run: Run, point: int, name: str, *, watch_boot: bool = True, **l
             grid=[GridVariant(name, unset_envs=run.unset_envs)],
             output_root=Path(call.output_dir),
             recipe=GridRecipe(call.points[point], base=LaunchLayer(extra_envs=envs)),
-            launch=GridLaunch(call.result_dir, **launch),
+            launch=GridLaunch(**launch),
             stop=GridStop(call.session_deadline_sec, checkpoint=call.checkpoint and call.checkpoint.on(name == _TEST)),
         )
         ended = time.time()

@@ -19,6 +19,7 @@ import httpx
 from hyperloom_common.env import EnvValueError
 
 from ._internal.log import info, warn, err
+from ._internal.pd_handoff import is_ssh_backed
 from ._internal.server_args_safety import ServerArgsRejected, validate_server_args
 from .cluster_access import (
     EXIT_CONFIG_ERROR,
@@ -59,7 +60,6 @@ from .pod_entrypoints import (
 from .restart_pd_args import add_restart_pd_role_arguments, add_restart_pd_shape_arguments
 from ._internal.env_safety import filter_forward_env
 from ._internal.serving_probe import cluster_is_serving
-from ._internal.topology_file import PD_ROUTER_BACKENDS
 
 
 # Overall budget for the HTTP serving probe, spanning every request it makes: one /health per leg, /v1/models, then a
@@ -72,8 +72,9 @@ _DEFAULT_RESUME_PROBE_TIMEOUT_S = 30
 
 
 def install_geak_on_pods_best_effort() -> int:
-    """Install GEAK on the Infera GPU pods (provisioner hook); raised errors propagate, the return code is the caller's."""
-    if _load_state().get("backend") != "infera":
+    """Install GEAK on the SSH-reached GPU pods (provisioner hook); raised errors propagate, the return code is the
+    caller's."""
+    if not is_ssh_backed(_load_state()):
         return 0
     ns = argparse.Namespace(
         geak_src=None,
@@ -255,7 +256,7 @@ from .commands.infera import (
 
 def cmd_apply_patch(args: argparse.Namespace) -> int:
     """Fan out a kernel patch to every pod (head + workers)."""
-    if _load_state().get("backend") == "infera":
+    if is_ssh_backed(_load_state()):
         return _infera_apply_patch(args)
     state = _load_state()
     head_ip = (state.get("head_pod_ip") or "").strip()
@@ -305,7 +306,7 @@ def cmd_apply_patch(args: argparse.Namespace) -> int:
 
 def cmd_revert_patch(args: argparse.Namespace) -> int:
     """Fan out a kernel patch revert across the pods that originally received it."""
-    if _load_state().get("backend") == "infera":
+    if is_ssh_backed(_load_state()):
         return _infera_revert_patch(args)
     state = _load_state()
     head_ip = (state.get("head_pod_ip") or "").strip()
@@ -350,7 +351,7 @@ def cmd_revert_patch(args: argparse.Namespace) -> int:
 
 def cmd_finalize_patch(args: argparse.Namespace) -> int:
     """Delete backups after a patch becomes the accepted baseline."""
-    if _load_state().get("backend") == "infera":
+    if is_ssh_backed(_load_state()):
         return _infera_finalize_patch(args)
     state = _load_state()
     if not (state.get("head_pod_ip") or "").strip():
@@ -383,13 +384,8 @@ def cmd_finalize_patch(args: argparse.Namespace) -> int:
 
 def cmd_apply_tracelens_patch(args: argparse.Namespace) -> int:
     """Fan out the TraceLens SGLang patch set to every pod via apply_tracelens_patch_multinode.py; multi-node only."""
-    backend = _load_state().get("backend")
-    if backend == "infera":
+    if is_ssh_backed(_load_state()):
         return _infera_apply_tracelens_patch(args)
-    if backend in PD_ROUTER_BACKENDS:
-        from .commands.pd_cluster import apply_tracelens_patch
-
-        return apply_tracelens_patch(args)
     state = _load_state()
     head_ip = (state.get("head_pod_ip") or "").strip()
     if not head_ip:
@@ -733,15 +729,57 @@ def _restart_single_node(args: argparse.Namespace, state: dict) -> int:
     return 0
 
 
+def restart_pd_round(shared_args: str, ready_timeout_s: int) -> Any:
+    """Restart this PD session's cluster with one round's args over its frozen launch and record the pods of the
+    launch as run in the state file; returns the launch as run.
+
+    Raises:
+        PdSessionError: the launch cannot be verified, a host refused, or the cluster did not come up.
+    """
+    from .commands.infera import _collect_forward_env
+    from .pd_session import launch_options, restart_round
+
+    state = _load_state()
+    ran = restart_round(state, shared_args, launch_options(_collect_forward_env(), ready_timeout_s))
+    _save_state(state)
+    return ran
+
+
+def _pd_restart_server(args: argparse.Namespace) -> int:
+    """Restart a PD session's cluster with ``--extra-args`` over its frozen launch."""
+    from .pd_session import PdSessionError
+
+    try:
+        ran = restart_pd_round(str(args.extra_args or ""), int(args.poll_timeout))
+    except PdSessionError as exc:
+        err(f"restart-server: {exc}")
+        return 1
+    info(f"restart-server: PD cluster up, launch {ran.digest()}")
+    return 0
+
+
+def _pd_kill_inference(state: dict[str, Any]) -> int:
+    """Stop a PD session's router and engines."""
+    from .pd_session import PdSessionError, stop_cluster
+
+    try:
+        stop_cluster(state)
+    except PdSessionError as exc:
+        err(f"kill-inference: {exc}")
+        return 1
+    info("kill-inference: PD cluster stopped")
+    return 0
+
+
 def cmd_restart_server(args: argparse.Namespace) -> int:
     """Kill any prior vllm/sglang server and launch a new one."""
-    backend = _load_state().get("backend")
-    if backend == "infera":
-        return _infera_restart_server(args)
-    if backend in PD_ROUTER_BACKENDS:
-        from .commands.pd_cluster import restart_pd_cluster
+    from .pd_session import is_pd_state
 
-        return restart_pd_cluster(args)
+    state = _load_state()
+    if is_pd_state(state):
+        return _pd_restart_server(args)
+    if state.get("backend") == "infera":
+        return _infera_restart_server(args)
     rejected = _reject_unsupported_restart_args(args)
     if rejected:
         return rejected
@@ -760,13 +798,13 @@ def _record_kill_and_invalidate_launch(state: dict) -> None:
 
 def cmd_kill_inference(args: argparse.Namespace) -> int:
     """Kill vllm/sglang on the RayJob without starting replacements."""
-    backend = _load_state().get("backend")
-    if backend == "infera":
-        return _infera_kill_inference(args)
-    if backend in PD_ROUTER_BACKENDS:
-        from .commands.pd_cluster import kill_pd_cluster
+    from .pd_session import is_pd_state
 
-        return kill_pd_cluster(args)
+    loaded = _load_state()
+    if is_pd_state(loaded):
+        return _pd_kill_inference(loaded)
+    if loaded.get("backend") == "infera":
+        return _infera_kill_inference(args)
     state = _require_state("head_pod_ip")
     nnodes = int(state.get("nodes") or 1)
 

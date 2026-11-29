@@ -70,7 +70,7 @@ from ._kernel_search import refresh_kernel_search_roots
 from ._pd_gates import evaluate_node_gates, gate_pd_candidates, node_shares, node_shares_record, pd_gate_policy
 from ._pd_jobs import pd_node_name, pd_report_jobs
 from ._perf_report_analysis import analyze_perf_report
-from ._stream_overlap_repair import clamp_stream_overlaps
+from ._stream_overlap_repair import clamp_chunk_stream_overlaps
 from ._trace_gates import WorkloadShares, _evaluate_idle_gate_with_graph_guard, _evaluate_low_compute_gate
 from ._trace_inputs import (
     TraceInputs,
@@ -83,8 +83,9 @@ from ._trace_split import (
     STEADY_STATE_MODES,
     UNSPLIT_MODE,
     TraceSplitJob,
-    _run_trace_split,
-    copy_unsplit_trace,
+    default_split_num_steps,
+    run_trace_split,
+    use_unsplit_trace,
 )
 
 # trace_analyze heals a vanished checkout through this module's _ensure_tracelens_checkout.
@@ -200,8 +201,8 @@ def _tracelens_knows_arch(arch_json: Path | None, platform: str, out_dir: Path) 
 
     The run config names the platform: TraceLens' analysis steps need the name, and its report refuses a job that names
     both a platform and ``gpu_arch_json_path``. TraceLens resolves a name only from its bundled arch dir and from the
-    ``TL_EXTENSION`` packages, so an arch JSON resolved anywhere else (Hyperloom's spec from
-    :data:`hyperloom_common.gpu_identity.AMD_GPU_BOARDS`, a microbenchmark) is otherwise never read and a platform
+    ``TL_EXTENSION`` packages, so an arch JSON resolved anywhere else (Hyperloom's spec from the session's card, a
+    microbenchmark) is otherwise never read and a platform
     TraceLens does not bundle fails the run config's check (both routes) and the report. The JSON is served as a ``TL_EXTENSION`` package under ``out_dir``;
     the package root is put on ``sys.path`` and ``PYTHONPATH`` (for child processes); ``sys.path``, ``PYTHONPATH`` and
     ``TL_EXTENSION`` are restored on exit.
@@ -613,7 +614,7 @@ def _add_split_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--split-num-steps",
         type=int,
-        default=int(os.environ.get("TRACELENS_SPLIT_NUM_STEPS", "32") or 32),
+        default=default_split_num_steps(),
         help=(
             "Number of steady-state iterations for the splitter to extract "
             "(#127). Maps to --num-steps on TraceLens.TraceUtils.split_trace.main."
@@ -719,7 +720,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--session-id", default="")
     parser.add_argument("--model-name", default="")
     parser.add_argument("--framework", default="")
-    parser.add_argument("--target-platform", default="MI355X")
+    parser.add_argument(
+        "--target-platform",
+        required=True,
+        help="The GPU label of the cards the trace ran on (the session's --gpu-type); it names their arch JSON.",
+    )
     parser.add_argument(
         "--arch-gpus",
         type=parse_arch_gpus,
@@ -748,7 +753,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--clamp-stream-overlaps",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Truncate same-stream overrunning GPU events in the steady-state chunk (set for PD profiles).",
     )
     parser.add_argument(
@@ -905,9 +910,11 @@ def _preflight_trace_input(run: AnalysisRun, trace_input: Path, trace_files: lis
 
 
 def _split_steady_state(run: AnalysisRun, job: TraceSplitJob) -> Path:
-    """Split the analysed trace and return the steady-state chunk the perf report reads."""
+    """Split the analysed trace and return the steady-state chunk the perf report reads; an unsplit run reads it whole."""
     args = run.args
-    cli_trace_path, split_meta = _run_trace_split(
+    if args.steady_state_mode == UNSPLIT_MODE:
+        return use_unsplit_trace(run, job.analysis_trace_path, job.split_dir)
+    cli_trace_path, split_meta = run_trace_split(
         args,
         job,
         run.log_path,
@@ -952,43 +959,6 @@ def _split_steady_state(run: AnalysisRun, job: TraceSplitJob) -> Path:
         f"using {cli_trace_path.name} for perf report",
     )
     return cli_trace_path
-
-
-def _use_unsplit_trace(run: AnalysisRun, trace_path: Path, split_dir: Path) -> Path:
-    """Hand the whole captured trace to the perf report, as a copy under ``split_dir``."""
-    copied = copy_unsplit_trace(trace_path, split_dir)
-    run.run_meta["selection"].update(
-        {
-            "requested_mode": UNSPLIT_MODE,
-            "chunk_label": UNSPLIT_MODE,
-            "selected_chunk": str(copied),
-            "selected_chunk_count": 1,
-            "fell_back_to_full_trace": False,
-        }
-    )
-    note_step(run.run_meta, "split_trace", category="split", status="skipped", skip_reason=UNSPLIT_MODE)
-    run.artifacts["tracelens_trace_split_dir"] = str(split_dir)
-    run.artifacts["tracelens_steady_state_trace"] = str(copied)
-    append_log(run.log_path, f"--steady-state-mode={UNSPLIT_MODE} -> using {copied.name} for perf report")
-    return copied
-
-
-def _clamp_chunk_stream_overlaps(run: AnalysisRun, chunk_path: Path) -> None:
-    """Truncate same-stream overrunning GPU events in the steady-state chunk when ``--clamp-stream-overlaps`` is set."""
-    if not run.args.clamp_stream_overlaps:
-        return
-    try:
-        summary = clamp_stream_overlaps(chunk_path)
-    except (OSError, ValueError) as exc:
-        append_log(run.log_path, f"stream overlap clamp skipped for {chunk_path.name}: {exc}")
-        note_step(run.run_meta, "clamp_stream_overlaps", category="split", status="skipped", skip_reason=str(exc))
-        return
-    append_log(
-        run.log_path,
-        f"stream overlap clamp: {summary['clamped_events']} event(s), {summary['removed_ms']} ms removed "
-        f"(worst {summary['worst_event'] or '-'} {summary['worst_removed_ms']} ms) in {chunk_path.name}",
-    )
-    note_step(run.run_meta, "clamp_stream_overlaps", category="split", status="ok", **summary)
 
 
 def _discovered_capture_folder(run: AnalysisRun, trace_input: Path, analysis_trace_path: Path) -> Path | None:
@@ -1141,11 +1111,8 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
         current_step="split_trace",
     )
     split_dir = tracelens_dir / "trace_split"
-    if args.steady_state_mode == UNSPLIT_MODE:
-        cli_trace_path = _use_unsplit_trace(run, analysis_trace_path, split_dir)
-    else:
-        cli_trace_path = _split_steady_state(run, TraceSplitJob(analysis_trace_path, split_dir, tl_root))
-    _clamp_chunk_stream_overlaps(run, cli_trace_path)
+    cli_trace_path = _split_steady_state(run, TraceSplitJob(analysis_trace_path, split_dir, tl_root))
+    clamp_chunk_stream_overlaps(run, cli_trace_path)
 
     # Graph-capture folder for TraceLens inference graph replay analysis.
     capture_folder = _resolve_capture_folder(run, trace_input, analysis_trace_path)

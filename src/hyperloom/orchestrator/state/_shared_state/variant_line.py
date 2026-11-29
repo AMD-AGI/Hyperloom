@@ -8,8 +8,12 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import Any
 
+from inference_suite.server_log import cause_line
+
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.prompt_safety import flatten_for_prompt as _flatten_for_prompt
+
+from ..failure_evidence import failure_text
 
 # Width budget for artifact anchors.
 _ANCHOR_MAX_CHARS = 100
@@ -17,7 +21,7 @@ _ANCHOR_MAX_CHARS = 100
 # Anchors are dropped in this order while the set is over the width budget.
 _ANCHOR_DROP_ORDER = ("log=", "ws=")
 
-# A rejection reason, truncated to its actionable tail.
+# A rejection reason, truncated to its cause line's head, else to its actionable tail.
 _REASON_CHARS = 120
 
 # Reasons the gain column already conveys.
@@ -74,17 +78,16 @@ def format_diagnosis(entry: dict[str, Any]) -> str:
         parts.append(f"err={error_class}")
     reason = str(entry.get("reason") or "").strip()
     if reason and reason not in _REASONS_IMPLIED_BY_GAIN:
-        # error_excerpt on variant rows is tail-1200 (boot assertion at end); flatten+defang prevents
-        # section-header injection from untrusted log text.
-        body = _flatten_for_prompt(str(entry.get("error_excerpt") or reason))
-        parts.append(f"reason={body[-_REASON_CHARS:]}")
+        # flatten+defang prevents section-header injection from untrusted log text.
+        text = failure_text(entry)
+        cause = cause_line(text)
+        body = _flatten_for_prompt(cause or text)
+        parts.append(f"reason={body[:_REASON_CHARS] if cause else body[-_REASON_CHARS:]}")
     return "  " + " ".join(parts) if parts else ""
 
 
-def role_trace_text(role_trace: Any) -> str:
+def role_trace_text(role_trace: dict[str, Any]) -> str:
     """Render a ``{role or <role>_<n> node: summary}`` PD TraceLens map: top kernels with GPU share, and warnings."""
-    if not isinstance(role_trace, dict) or not role_trace:
-        return ""
     parts: list[str] = []
     keys = [key for prefix in ("prefill", "decode") for key in role_trace if str(key).split("_")[0] == prefix]
     for role in keys:

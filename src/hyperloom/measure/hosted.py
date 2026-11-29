@@ -40,6 +40,7 @@ from hyperloom.measure.bundle import (
     VerifiedBundle,
 )
 from hyperloom.measure.failures import (
+    RESULT_DOWNLOAD_INCOMPLETE,
     RUNNER_EXITED,
     RUNNER_START_TIMEOUT,
     SANDBOX_ACQUIRE_TIMEOUT,
@@ -48,7 +49,9 @@ from hyperloom.measure.failures import (
     FailureEvidence,
     classify_test_failure,
 )
+from hyperloom.measure.hosted_copy import DownloadIncomplete, copy_listed
 from hyperloom.measure.hosted_live import LiveOutputs, finite_number
+from hyperloom.measure.hosted_logs import SeenProgress, save_runner_files, write_progress
 from hyperloom.measure.hosted_log import (
     STATE_FINISHED,
     STATE_SENT,
@@ -61,8 +64,9 @@ from hyperloom.measure.hosted_log import (
     status_evidence,
     where,
 )
-from hyperloom.measure.hosted_spec import SpecContext, SpecRefused, build_spec, split_result_dir
-from hyperloom.measure.jit.publish import publish_contributions
+from hyperloom.measure.hosted_spec import SpecContext, SpecRefused, build_spec
+from hyperloom.measure.jit.prune import note_used
+from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.phases import ACQUIRED, LANDED, RUNNER_DONE, HostTimeline
@@ -80,7 +84,6 @@ from hyperloom.measure.sandboxes import (
     DEFAULT_TIMEOUT_SLACK_SEC,
     AcquireTimedOut,
     AttemptTag,
-    Handover,
     NoRunnerTemplate,
     PoolClosed,
     PoolLimits,
@@ -136,10 +139,6 @@ _VERIFIED, _ROUNDS_READ, _ARCHIVED, _MATERIALIZED, _JIT_PUBLISHED = (
     "jit_published",
 )
 _LANDING_SEC = "landing_sec"
-#: How long a test whose result landed waits for its runner to exit, where the sandbox can tell, before its sandbox is
-#: handed over to the next test; one whose runner is still there is released instead.
-_RUNNER_EXIT_WAIT_SEC = 30.0
-_LOG_SUFFIX = ".log"
 
 
 class HostedStartError(RuntimeError):
@@ -174,9 +173,7 @@ class HostedConfig:
     (``rule_pack_mismatch``); ``None`` accepts any pack. ``create_envs`` is the environment every authoritative sandbox is
     created with; the service's sealed runner template must accept those names (``accepted_envs``). ``jit_store`` is the
     shared compiled-code cache: the compiled files a signed result says its test added are published to it
-    after the result is accepted; ``None`` publishes nothing. ``handover`` keeps the sandbox of a test whose result
-    landed until the next test's sandbox runs (:class:`~.sandboxes.Handover`), so that the cluster's queue does not
-    give its node to another job between two tests; ``None`` closes every sandbox when its test ends.
+    after the result is accepted; ``None`` publishes nothing.
     """
 
     session_dir: Path
@@ -196,7 +193,6 @@ class HostedConfig:
     create_envs: Mapping[str, str] = field(default_factory=dict)
     staging_root: Path | None = None
     jit_store: DirJitStore | None = None
-    handover: Handover | None = None
     should_stop: Callable[[], bool] = field(default=lambda: False, compare=False)
 
     def __post_init__(self) -> None:
@@ -273,7 +269,6 @@ class _Attempt:
     started_unix: float
     stop: threading.Event
     timeline: HostTimeline
-    landed: bool = False  # the verified result is in the output directory
 
 
 def _outcome(
@@ -335,13 +330,14 @@ class HostedMeasurementBackend:
                 max_parallel_tests=config.max_parallel_tests,
                 timeout_slack_sec=config.timeout_slack_sec,
                 request_timeout_sec=config.runner_start_timeout_sec,
-                handover=config.handover,
             ),
             create_envs=config.create_envs,
         )
         self._journal: MeasurementJournal | None = None
         self._stops = _Stops()
         self._live = LiveOutputs(clock)
+        self._seen = SeenProgress()
+        self._jit_tally = PublishTally()
 
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
@@ -358,9 +354,9 @@ class HostedMeasurementBackend:
     def end_leftovers(self) -> list[str]:
         """Close the run's ``measurement`` sandboxes that no unfinished attempt of the journal names (its newest line
         ``submitted`` or ``sent``, which its test re-attaches); returns their ids. Call it after :meth:`start` and before
-        any test of a restarted run: a sandbox an earlier process kept for its next test (make-before-break), or made
-        and never journalled, is no test's, and would hold its GPUs and a slot until its own lifetime ends. A journal
-        that cannot be read closes nothing (logged). Blocks: it asks the service."""
+        any test of a restarted run: a sandbox an earlier process made and never journalled is no test's, and would
+        hold its GPUs and a slot until its own lifetime ends. A journal that cannot be read closes nothing (logged).
+        Blocks: it asks the service."""
         try:
             unfinished = self._unfinished_sandboxes()
         except JournalCorrupt:
@@ -383,6 +379,8 @@ class HostedMeasurementBackend:
         """Stop accepting tests and close every authoritative sandbox still running."""
         self._stops.close()
         self._pool.close()
+        if self._config.jit_store is not None:
+            self._jit_tally.warn_if_never_hit(self._config.jit_store)
 
     @property
     def pool(self) -> SandboxPool:
@@ -418,6 +416,7 @@ class HostedMeasurementBackend:
         finally:
             self._stops.end(call.task_id)
             self._live.forget(call.task_id)
+            self._seen.forget(call.task_id)
         return replace(outcome, phases=timeline.compose(outcome.phases))
 
     def _attempt(self, call: TestCall, stop: threading.Event, timeline: HostTimeline) -> TestOutcome:
@@ -454,7 +453,6 @@ class HostedMeasurementBackend:
             return acquired
         runner = acquired
         timeline.mark(ACQUIRED)
-        done_with_cards = False
         try:
             if stop.is_set():  # told to stop while it waited for the sandbox: nothing is sent to it
                 return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the test was stopped before it started")
@@ -464,45 +462,11 @@ class HostedMeasurementBackend:
                 )
             attempt = _Attempt(call, call.task_id, number, spec, spec.to_bytes(), runner, self._clock(), stop, timeline)
             self._submit(attempt)
-            outcome = self._finish(attempt)
-            done_with_cards = self._config.handover is not None and self._cards_given_back(attempt)
-            return outcome
+            return self._finish(attempt)
         except SandboxError as exc:
             return self._lost(call, runner, f"{type(exc).__name__}: {exc}")
         finally:
-            if done_with_cards:
-                self._pool.hand_over(runner)
-            else:
-                self._pool.release(runner)
-
-    def _cards_given_back(self, attempt: _Attempt) -> bool:
-        """Whether the test no longer uses its sandbox's GPUs, so the sandbox may wait for the next test's to run: its
-        result landed and its runner has exited where the sandbox can tell. The runner writes ``status.json`` last,
-        after the test's server was torn down; a sandbox that cannot tell when the runner exits is taken at that word.
-        A test that is stopping, or a runner that does not exit within :data:`_RUNNER_EXIT_WAIT_SEC`, gives its
-        sandbox back at once (logged)."""
-        if not attempt.landed or attempt.stop.is_set() or self._config.should_stop():
-            return False
-        handle = attempt.runner.handle
-        if handle is None or not isinstance(handle, _WatchesStartup):
-            return True
-        waited, step = 0.0, min(1.0, self._config.poll_interval_sec)
-        while True:
-            try:
-                if handle.startup_exit_code() is not None:
-                    return True
-            except SandboxError:
-                return False
-            if waited >= _RUNNER_EXIT_WAIT_SEC:
-                log.info(
-                    "test %s: its runner has not exited %.0fs after its result landed; sandbox %s is released",
-                    attempt.request_id,
-                    waited,
-                    attempt.runner.sandbox_id,
-                )
-                return False
-            self._sleep(step)
-            waited += step
+            self._pool.release(runner)
 
     def _build(self, call: TestCall) -> MeasurementSpec:
         remaining = None if call.session_deadline_sec is None else call.session_deadline_sec - time.monotonic()
@@ -659,24 +623,24 @@ class HostedMeasurementBackend:
             if status is not None:
                 return status
             if exited is not None:
-                self._save_logs(handle, Path(call.output_dir))
+                self._save_logs(handle, call)
                 detail = f"the runner exited with code {exited} without writing status.json"
                 return _infra(
                     call, HOSTED_INFRA_FAILURE_RC, RUNNER_EXITED, detail, facts=_facts_of(attempt.runner, None)
                 )
             if config.should_stop() or attempt.stop.is_set():
-                self._save_logs(handle, Path(call.output_dir))
+                self._save_logs(handle, call)
                 return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the run is stopping")
             silent = silence.silent_for(self._clock())
             if silent is not None:
-                self._save_logs(handle, Path(call.output_dir))
+                self._save_logs(handle, call)
                 detail = f"no output for {silent:.0f}s before the server was ready"
                 return _infra(
                     call, HOSTED_INFRA_FAILURE_RC, HUNG_BEFORE_READY, detail, facts=_facts_of(attempt.runner, None)
                 )
             if self._timed_out(attempt):
                 attempt.timeline.mark(RUNNER_DONE)
-                self._save_logs(handle, Path(call.output_dir))
+                self._save_logs(handle, call)
                 evidence = status_evidence(handle, STATUS_PATH)
                 ending = {"verdict": "timeout", "runner_status": evidence}
                 self._record_end(attempt, HOSTED_INFRA_FAILURE_RC, None, "timeout", ending)
@@ -699,6 +663,7 @@ class HostedMeasurementBackend:
             return last_output
         silence.observe(progress, self._clock())
         self._live.note(call.task_id, progress)
+        self._seen.note(call.task_id, progress, self._clock())
         latest = finite_number((progress or {}).get("last_output_unix")) or 0.0
         if latest > last_output and call.on_output is not None:
             call.on_output()
@@ -711,7 +676,7 @@ class HostedMeasurementBackend:
         call = attempt.call
         error_class = str(status.get("error_class") or "runner_failed")
         verdict = classify_test_failure(returncode=0, error_class=error_class)
-        self._save_logs(_handle(attempt.runner), Path(call.output_dir))
+        self._save_logs(_handle(attempt.runner), call)
         rc = HOSTED_INFRA_FAILURE_RC if verdict.disposition is Disposition.FAILED else HOSTED_SPEC_REJECTED_RC
         if verdict.disposition is Disposition.PROGRAM_ERROR and error_class != "spec_rejected":
             rc = HOSTED_RESULT_REJECTED_RC
@@ -741,14 +706,23 @@ class HostedMeasurementBackend:
             location = self._archive(attempt, verified, staging)
             step(_ARCHIVED)
             self._land(attempt, verified)
-            attempt.landed = True
             step(_MATERIALIZED)
             self._publish_jit(attempt, verified, staging)
             step(_JIT_PUBLISHED)
         except ResultRejected as exc:
+            # The sandbox is still up: keep the runner's logs, so a refused result can be diagnosed (best effort,
+            # every failure of the save is caught and logged inside it, so the refusal stays the outcome).
+            self._save_logs(_handle(attempt.runner), call)
             outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, "result_rejected", str(exc))
-            self._finish_record(attempt, outcome, {"verdict": "result_rejected", "reject": exc.reason.value})
+            extra = {"verdict": "result_rejected", "reject": exc.reason.value, "detail": bounded(exc.detail)}
+            self._finish_record(attempt, outcome, extra)
             self._emit("hyperloom.measurement_finished", attempt, {"accepted": False})
+            return outcome
+        except DownloadIncomplete as exc:
+            # The platform's file API, not the result: a new attempt downloads it again (logs kept, nothing landed).
+            self._save_logs(_handle(attempt.runner), call)
+            outcome = _infra(call, HOSTED_INFRA_FAILURE_RC, RESULT_DOWNLOAD_INCOMPLETE, str(exc))
+            self._finish_record(attempt, outcome, {"verdict": RESULT_DOWNLOAD_INCOMPLETE, "detail": str(exc)})
             return outcome
         except (ArchiveError, MaterializeError, SandboxError, OSError, ValueError) as exc:
             error_class = "archive_failed" if isinstance(exc, ArchiveError) else "result_read_failed"
@@ -764,12 +738,16 @@ class HostedMeasurementBackend:
         store, facts = self._config.jit_store, verified.result.jit_cache
         if store is None or facts is None:
             return
+        published = 0
         try:
             scratch = staging / "jit"
             scratch.mkdir()
-            publish_contributions(store, _handle(attempt.runner), facts, scratch)
+            published = publish_contributions(store, _handle(attempt.runner), facts, scratch)
         except OSError as exc:
             log.warning("jit cache: nothing was published (%s)", type(exc).__name__)
+        self._jit_tally.note(facts, published)
+        for kind in facts.kinds:  # the keys this test read or filled are in use: pruning keeps them
+            note_used(store, kind.kind, kind.key)
 
     def _staging_dir(self, attempt: _Attempt) -> Path:
         root = self._config.staging_root or Path(tempfile.gettempdir()) / "hyperloom-staging"
@@ -787,7 +765,7 @@ class HostedMeasurementBackend:
         for entry in listed.files:
             target = staging / entry.path
             target.parent.mkdir(parents=True, exist_ok=True)
-            handle.copy_out(f"{FILES_ROOT}/{entry.path}", target)
+            copy_listed(handle, FILES_ROOT, entry, target)
         return bundle_mod.verify_bundle(
             staging,
             bundle_mod.BundleExpectation(
@@ -842,9 +820,6 @@ class HostedMeasurementBackend:
         except MaterializeError:
             if not _already_landed(verified, output):
                 raise
-        relative, external = split_result_dir(attempt.call)
-        if external is not None and (output / relative).is_dir():
-            shutil.copytree(output / relative, external, dirs_exist_ok=True)
 
     def _decided(
         self, attempt: _Attempt, verified: VerifiedBundle, location: str, rounds: tuple[RoundOutcome, ...]
@@ -1009,14 +984,16 @@ class HostedMeasurementBackend:
         except Exception:
             log.exception("the events socket refused %s", event)
 
-    @staticmethod
-    def _save_logs(handle: Sandbox, output: Path) -> None:
-        """Best effort: keep the logs the runner wrote, so a failed or timed-out test can be diagnosed."""
+    def _save_logs(self, handle: Sandbox, call: TestCall) -> None:
+        """Best effort: keep the last progress read and the runner's logs, so a failed or timed-out test can be
+        diagnosed (:mod:`.hosted_logs`)."""
+        output = Path(call.output_dir)
         try:
-            names = [n for n in handle.list_dir(FILES_ROOT) if n.endswith(_LOG_SUFFIX)]
-            output.mkdir(parents=True, exist_ok=True)
-            for name in names:
-                handle.copy_out(f"{FILES_ROOT}/{name}", output / f"hosted-{name}")
+            write_progress(output, self._seen.get(call.task_id), self._clock())
+        except OSError:
+            log.warning("the last progress of %s could not be saved", call.task_id, exc_info=True)
+        try:
+            save_runner_files(handle, FILES_ROOT, output)
         except FileNotFoundError:
             log.debug("the runner wrote no files directory, so there are no logs to save")  # it failed before measuring
         except (SandboxError, OSError):
