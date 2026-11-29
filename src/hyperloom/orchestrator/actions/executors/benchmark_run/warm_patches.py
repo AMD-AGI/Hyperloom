@@ -158,6 +158,8 @@ async def _land_overlay(window: ChangeWindow, tree: _OverlayTree, text: str, lab
     if isinstance(landed, Present):
         held = named_files(tree.path, text)
         if held:
+            # Also when HEAD holds them: the stack entry of a promoted replay names a source snapshot, and the
+            # window's files are what that snapshot is taken of.
             window.claim(tree.path, held, label)
         return "present_in_dirty_worktree" if tree.checkout and dirty_paths(tree.checkout, held) else "already_present"
     if tree.checkout is None or landed.reason is not Refusal.DOES_NOT_APPLY:

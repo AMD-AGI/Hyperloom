@@ -22,7 +22,6 @@ from ...stop_attribution import stopped_by_the_run_class
 from .._accuracy_gate import accuracy_keep_block, eval_probe_summary
 from ..benchmark_run.accuracy import accuracy_round_due
 from ..framework_change._enablement_config import DEFAULT_SWITCH_OFF_PARITY_BAND_PCT
-from .._git import _git_head_sha
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import (
     _correctness_fix_refusals,
@@ -266,7 +265,8 @@ class PerfGateMixin:
             from ....source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
             from ....delivery.checkout import checkout_of, realized_diff
 
-            base_sha = _git_head_sha(framework_root)
+            tracked = checkout_of(framework_root)
+            base_sha = tracked.head if tracked else ""
             evidence["base_sha"] = base_sha
             rel_paths, declared_ops = _written_scope(attempt)
             evidence["source_artifacts_outside_root"] = _artifacts_outside_root(attempt)
