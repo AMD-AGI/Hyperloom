@@ -20,6 +20,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A session is resumed by the release that wrote it.** `optimize
+  --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
+  `final-only`, a restart of a hosted run and `forge-loop --resume` are not
+  supported on a session an earlier release wrote: finish it under that
+  release or start a new one. Nothing checks which release wrote a session,
+  and two such resumes do not stop cleanly (other measurement semantics, an
+  earlier release's `coordinator.db`); see [Upgrade](reference/upgrade.md).
 - **SGLang is given the run's `MAX_MODEL_LEN`, and a multi-branch InferenceX
   session settles one.** A `MAX_MODEL_LEN` the run states, set by the operator
   or settled by `hyperloom optimize`, is now SGLang's `--context-length`,
