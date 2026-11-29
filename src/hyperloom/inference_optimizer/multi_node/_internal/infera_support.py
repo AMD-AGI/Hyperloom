@@ -5,19 +5,52 @@ from __future__ import annotations
 import shlex
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from .server_args_safety import prepare_shell_safe_extra_args
 from .ssh_client import DEFAULT_SSH_PORT
 
-# SSH control plane: hostNetwork pods on the same node share one IP, so each GPU role binds a distinct MN_SSH_PORT
-# (decode offset by ROLE_STRIDE).
+# SSH control plane: hostNetwork pods on the same node share one IP, so each role binds a distinct MN_SSH_PORT
+# (decode offset by ROLE_STRIDE, the frontend by twice that).
 INFERA_SSH_PORT_ROLE_STRIDE = 10
+
+# Process the frontend pod serves the cluster with.
+INFERA_FRONTEND_NEEDLE = "infera.server"
+INFERA_FRONTEND_DEFAULT_PORT = 8000
+INFERA_FRONTEND_LOG = "/tmp/hyperloom-infera-frontend.log"
+
+
+def frontend_port(ip: str, service_url: str) -> int:
+    """Listen port of the frontend on ``ip``: the ``service_url`` port when the URL names that pod, else the default.
+
+    A service name in the URL maps its own port onto the pod, so only a URL naming the pod's IP fixes the port.
+    """
+    try:
+        parts = urlsplit(service_url.strip())
+        port = parts.port
+    except ValueError:
+        return INFERA_FRONTEND_DEFAULT_PORT
+    return port if port and parts.hostname == ip else INFERA_FRONTEND_DEFAULT_PORT
+
+
+def frontend_ensure_payload(port: int, model: str) -> str:
+    """Bash that starts the frontend detached on the pod unless a frontend process already runs there."""
+    command = (
+        f"python3 -m {INFERA_FRONTEND_NEEDLE} --host 0.0.0.0 --port {port} --router-tokenizer-path {shlex.quote(model)}"
+    )
+    return (
+        f"pgrep -f {shlex.quote('[' + INFERA_FRONTEND_NEEDLE[0] + ']' + INFERA_FRONTEND_NEEDLE[1:])} >/dev/null || "
+        f"(setsid nohup {command} >> {INFERA_FRONTEND_LOG} 2>&1 < /dev/null &)"
+    )
 
 
 def ssh_role_port_offset(role: str) -> int:
-    """Return the SSH port offset for a GPU service role."""
-    if (role or "").lower() == "decode":
+    """Return the SSH port offset for a service role; ``router`` is the frontend."""
+    r = (role or "").lower()
+    if r == "decode":
         return INFERA_SSH_PORT_ROLE_STRIDE
+    if r == "router":
+        return 2 * INFERA_SSH_PORT_ROLE_STRIDE
     return 0
 
 
@@ -49,7 +82,7 @@ def pod_targets_from_lists(
 
 
 def role_ssh_targets(state: dict[str, Any], role: str) -> list[dict[str, Any]]:
-    """SSH targets of one GPU service role (``prefill``, ``decode`` or ``worker``) from multi_node state."""
+    """SSH targets of one service role (``router``, ``prefill``, ``decode`` or ``worker``) from multi_node state."""
     return pod_targets_from_lists(
         state.get(f"{role}_pods"),
         state.get(f"{role}_pod_ips"),

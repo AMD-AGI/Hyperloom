@@ -11,7 +11,7 @@ import json
 import os
 import shlex
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ def _infera_require_state() -> dict[str, Any]:
 
 # Env-var prefixes forwarded from the controller's os.environ to the SSH-launched framework child (sandbox-side tuning
 # vars not present in the pod container env and not recovered from pid1).
-_FORWARD_ENV_PREFIXES = ("MORI_", "SGLANG_MORI_", "SGLANG_DISAGGREGATION_")
+_FORWARD_ENV_PREFIXES = ("MORI_", "SGLANG_MORI_", "SGLANG_DISAGGREGATION_", "MC_")
 
 
 def _collect_forward_env() -> dict[str, str]:
@@ -108,10 +108,17 @@ def _collect_forward_env() -> dict[str, str]:
 
 @dataclass(frozen=True)
 class _FanoutOptions:
-    """How one infera command runs its SSH fan-outs: the per-pod timeout and whether pod output is echoed."""
+    """How one infera command runs its SSH fan-outs: the per-pod timeout, whether pod output is echoed, and the PD role
+    whose own torch profiler subdir the pods write to (empty for none)."""
 
     poll_timeout: int
     print_logs: bool
+    role: str = ""
+
+
+def _ssh_timeout_record(ip: str, port: int) -> dict[str, Any]:
+    """The fan-out result of a pod whose SSH command timed out."""
+    return {"podIP": ip, "sshPort": port, "rc": 124, "error": "timeout"}
 
 
 def _infera_fanout_launch(
@@ -122,10 +129,13 @@ def _infera_fanout_launch(
     label: str,
     options: _FanoutOptions,
 ) -> tuple[int, list[dict]]:
-    """Ship + run launch_infera_node.py on each GPU pod over SSH."""
+    """Ship + run launch_infera_node.py on each GPU pod over SSH; a PD role gets its own torch profiler subdir."""
     poll_timeout = options.poll_timeout
+    role = options.role
     script = read_bundled_pod_python_script("launch_infera_node.py", LAUNCHER_DEPS)
     forward_env = _collect_forward_env()
+    if role and forward_env.get("SGLANG_TORCH_PROFILER_DIR"):
+        forward_env["SGLANG_TORCH_PROFILER_DIR"] = str(Path(forward_env["SGLANG_TORCH_PROFILER_DIR"]) / role)
     if forward_env:
         info(f"{label}: forwarding {len(forward_env)} tuning env vars to SSH child")
     results: list[dict] = []
@@ -144,7 +154,7 @@ def _infera_fanout_launch(
             )
         except subprocess.TimeoutExpired:
             warn(f"{label}: {ip}:{port} timed out after {poll_timeout}s")
-            results.append({"podIP": ip, "sshPort": port, "rc": 124, "error": "timeout"})
+            results.append(_ssh_timeout_record(ip, port))
             rc_total = 1
             continue
         parsed = extract_pod_json(cp.stdout or "")
@@ -319,7 +329,7 @@ def _infera_launch_pd_groups(
             f"nnodes={rnnodes} pods={len(targets)} kv={kv} extra={rextra!r}"
         )
         rc, all_results[role] = _infera_fanout_launch(
-            state, launch_args, list(targets), label=f"restart-{role}", options=fanout
+            state, launch_args, list(targets), label=f"restart-{role}", options=replace(fanout, role=role)
         )
         rc_total = rc_total or rc
     # Persist inferred PD topology so resume fast-path and KB keys match launch.
@@ -370,6 +380,33 @@ def _record_last_restart(state: dict[str, Any], args: argparse.Namespace, framew
     state["last_restart_forward_env"] = _mn_cli.per_round_forward_overrides()
 
 
+def _infera_ensure_frontend(state: dict[str, Any], model: str, timeout: int) -> tuple[int, list[dict]]:
+    """Start the frontend on each router pod that has none running; a running frontend is left as is.
+
+    Each frontend listens on its pod's :func:`infera_support.frontend_port` for ``service_url``.
+    """
+    service_url = str(state.get("service_url") or "")
+    rc_total = 0
+    results: list[dict] = []
+    for target in infera_support.role_ssh_targets(state, "router"):
+        ip = str(target["podIP"])
+        ssh_port = int(target.get("sshPort") or _mn_cli._infera_default_ssh_port(state))
+        payload = infera_support.frontend_ensure_payload(infera_support.frontend_port(ip, service_url), model)
+        info(f"ensure-frontend: ssh -> {ip}:{ssh_port}")
+        try:
+            cp = _mn_cli._infera_ssh_bash_with_env(state, ip, payload, timeout=timeout, port=ssh_port)
+        except subprocess.TimeoutExpired:
+            results.append(_ssh_timeout_record(ip, ssh_port))
+            rc_total = 1
+            continue
+        rec: dict[str, Any] = {"podIP": ip, "sshPort": ssh_port, "rc": cp.returncode}
+        if cp.returncode != 0:
+            rec["stderr"] = (cp.stderr or "")[-1500:]
+            rc_total = 1
+        results.append(rec)
+    return rc_total, results
+
+
 def _infera_restart_server(args: argparse.Namespace) -> int:
     """Infera restart: SSH fan-out launch_infera_node.py to every worker pod."""
     state = _infera_require_state()
@@ -412,18 +449,21 @@ def _infera_restart_server(args: argparse.Namespace) -> int:
                 f"infera resume: same config (framework={framework} model={args.model} "
                 f"tp={args.tp} pd_mode={pd_mode}) and all pods alive; skipping kill+launch"
             )
+            rc, frontend = _infera_ensure_frontend(state, args.model, probe_timeout)
             print(
                 json.dumps(
-                    {"backend": "infera", "pd_mode": pd_mode, "rc": 0, "resumed": True},
+                    {"backend": "infera", "pd_mode": pd_mode, "rc": rc, "resumed": True, "router": frontend},
                     indent=2,
                 )
             )
-            return 0
+            return 0 if rc == 0 else 1
 
     if pd_mode == "disaggregated":
         rc_total, all_results = _infera_launch_pd_groups(state, args, framework, kv, fanout)
     else:
         rc_total, all_results = _infera_launch_workers(state, args, framework, fanout)
+    rc, all_results["router"] = _infera_ensure_frontend(state, args.model, fanout.poll_timeout)
+    rc_total = rc_total or rc
 
     _record_last_restart(state, args, framework, pd_mode)
     _mn_cli._save_state(state)
