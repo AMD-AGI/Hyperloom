@@ -41,7 +41,7 @@ from inference_suite import RoundResult, stop
 from inference_suite.contracts import FailedStep
 
 from ..workload._agentx_checkpoint import AgentxCheckpoint, read_checkpoint
-from .._failed_step import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_RETURNCODE,
     ORCHESTRATOR_CANCELLED_RETURNCODE,

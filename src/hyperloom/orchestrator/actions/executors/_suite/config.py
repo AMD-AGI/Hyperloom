@@ -105,9 +105,9 @@ from inference_suite.contracts import (
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
 from inference_suite.golden import real_acceptance
 
-from ..gpu._gpu_pin import ROCR_AUTOFILL_ENV
-from ..workload._workload_envs import QUALITY_REF_ENV
-from .._profile_setup import (
+from ..gpu.gpu_pin import ROCR_AUTOFILL_ENV
+from ..workload.workload_envs import QUALITY_REF_ENV
+from ..profile_setup import (
     _DELAY_ITERATIONS,
     _MAX_ITERATIONS,
     SGLANG_NUM_STEPS,

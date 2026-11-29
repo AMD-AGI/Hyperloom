@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from hyperloom.common.url_safety import require_http_url
 
-from .._git import git_head_sha, run_git
+from hyperloom.rounds.git import git_head_sha, run_git
 
 log = logging.getLogger(__name__)
 

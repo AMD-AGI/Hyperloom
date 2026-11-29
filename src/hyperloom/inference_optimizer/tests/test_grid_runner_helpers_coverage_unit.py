@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Supplemental coverage for _grid_runner pure helpers: runtime override env branches, report parsing, and per-variant yaml env injection."""
+"""Supplemental coverage for grid_runner pure helpers: runtime override env branches, report parsing, and per-variant yaml env injection."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     removals_absent_from_args,
 )
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.grid import _capability_probe as cp
-from hyperloom.orchestrator.actions.executors import _benchmark_interpreter as bi
-from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.grid import capability_probe as cp
+from hyperloom.rounds import benchmark_interpreter as bi
+from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 
 
 def _variant(name: str, args: str = "", envs: dict | None = None) -> gr.GridVariant:

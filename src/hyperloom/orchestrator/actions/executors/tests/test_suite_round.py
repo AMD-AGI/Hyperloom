@@ -32,7 +32,7 @@ from hyperloom.rounds.subprocess_kill import (
     BOOT_BUDGET_ENV,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
 )
-from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED
 from hyperloom.orchestrator.actions.executors._suite.rounds import (
     RUN_DIR_PREFIX,

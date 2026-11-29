@@ -20,7 +20,7 @@ from inference_suite.contracts import Report, RunLayout
 from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import REPORT_FILE
 
-from .gpu._gpu_metrics import write_gpu_metrics_from_report
+from .gpu.gpu_metrics import write_gpu_metrics_from_report
 
 
 def is_round_folder(path: Path) -> bool:

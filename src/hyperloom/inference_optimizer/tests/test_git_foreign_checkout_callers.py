@@ -87,7 +87,7 @@ _GUARDED_MODULES = (
 
 @pytest.mark.parametrize("relpath", _GUARDED_MODULES)
 def test_no_unguarded_git_call_for_a_blocked_verb(relpath):
-    """These modules build argv themselves instead of using executors/_git.py."""
+    """These modules build argv themselves instead of using rounds/git.py."""
     from pathlib import Path
 
     import hyperloom

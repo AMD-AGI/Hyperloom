@@ -654,7 +654,7 @@ def _preflight(args: argparse.Namespace) -> tuple[str, str]:
     install_event = _begin_install_event(args)
     _normalize_preflight_env(args, install_event)
 
-    from hyperloom.orchestrator.actions.executors._benchmark_interpreter import resolve_probe_python
+    from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
 
     # The load client runs on the server's interpreter, so the client installs go there.
     benchmark_python = resolve_probe_python(_selected_framework(args))

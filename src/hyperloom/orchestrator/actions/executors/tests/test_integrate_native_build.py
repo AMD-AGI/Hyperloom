@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.delivery.change import open_window
 from hyperloom.orchestrator.state.shared_state import SharedState
