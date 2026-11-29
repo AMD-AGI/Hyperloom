@@ -24,13 +24,13 @@ import yaml
 
 from hyperloom.common.ports import DEV_SANDBOX_PORTS
 from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
-from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED
-from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX
+from hyperloom.rounds.suite import rounds as suite_rounds
+from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
+from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner
 from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
 from hyperloom.orchestrator.actions.executors.tests.test_grid_suite_round import _COLD, _HOT, suite, unheld  # noqa: F401
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _mlperf_point
+from hyperloom.rounds.tests.test_suite_config import _mlperf_point
 from hyperloom.orchestrator.rehearsal import READY, LaunchAttempt, LaunchScenario, ScriptedRounds, VirtualClock
 from hyperloom.orchestrator.specialists import rebench as sr
 from inference_suite.contracts import FixedWorkload, LifecycleMode, WorkloadKind

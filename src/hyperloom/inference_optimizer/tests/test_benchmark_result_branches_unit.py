@@ -10,7 +10,7 @@ import logging
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import benchmark_result as br
+from hyperloom.rounds import benchmark_result as br
 
 
 # ---- is_valid_measurement -------------------------------------------------

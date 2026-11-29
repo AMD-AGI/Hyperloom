@@ -101,14 +101,17 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
     # The multi-node facts a round asks for when it runs; that module is the multi-node owner's.
+    hyperloom.rounds.benchmark_result -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.actions.executors._multi_node_env
     # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.failed_step -> hyperloom.orchestrator.state.failure_evidence
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
@@ -559,14 +562,17 @@ ignore_imports =
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
     # The multi-node facts a round asks for when it runs; that module is the multi-node owner's.
+    hyperloom.rounds.benchmark_result -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.actions.executors._multi_node_env
     # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
     hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.failed_step -> hyperloom.orchestrator.state.failure_evidence
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
     hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
     hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch

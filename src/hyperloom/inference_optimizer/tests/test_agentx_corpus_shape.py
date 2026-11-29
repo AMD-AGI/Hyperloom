@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
+from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.state.task_registry import Task
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan

@@ -44,14 +44,14 @@ from inference_suite.contracts import (
     Telemetry,
 )
 
-from hyperloom.rounds.cancel_channel import cancel_scope_listener
-from hyperloom.rounds.accuracy_gate import ACCURACY_DIR
-from hyperloom.rounds.workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
-from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
-from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.rounds.gpu.gpu_pin import session_cards_mask
-from hyperloom.rounds.gpu.gpu_power import round_gpu_telemetry
-from hyperloom.rounds.subprocess_kill import (
+from ..cancel_channel import cancel_scope_listener
+from ..accuracy_gate import ACCURACY_DIR
+from ..workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
+from ..benchmark_interpreter import resolve_probe_python
+from ..failed_step import failed_step_error_class
+from ..gpu.gpu_pin import session_cards_mask
+from ..gpu.gpu_power import round_gpu_telemetry
+from ..subprocess_kill import (
     AgentxCheckpointMissed,
     resolve_benchmark_timeouts,
     resolve_boot_budget_sec,
@@ -213,7 +213,7 @@ def suite_route(session_dir: Path | None) -> SuiteRoute:
 
 def session_route(session_dir: Path) -> SuiteRoute | None:
     """What a round of the session at ``session_dir`` runs on inference_suite with, ``None`` when it froze no base."""
-    from .._multi_node_env import client_only_server_url
+    from hyperloom.orchestrator.actions.executors._multi_node_env import client_only_server_url
 
     frozen = frozen_base(session_dir)
     if frozen is None:

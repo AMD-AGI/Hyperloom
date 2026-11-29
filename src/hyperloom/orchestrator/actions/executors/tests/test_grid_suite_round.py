@@ -28,18 +28,18 @@ from hyperloom.common.deadline import Deadline
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from hyperloom.orchestrator.actions.executors.grid import _grid_base, _grid_runner
 from hyperloom.rounds.serving import server_lifecycle as _server_lifecycle
-from hyperloom.orchestrator.actions.executors._suite import held_test
-from hyperloom.orchestrator.actions.executors._suite.held_test import HeldPass, HeldTest, RoundPurpose
+from hyperloom.rounds.suite import held_test
+from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
+from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _CAPACITY_SERVER_LOG
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import run_grid
-from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED
-from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
-from hyperloom.orchestrator.actions.executors._suite.config import WARMUP_SEED
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _MODEL, _base
+from hyperloom.rounds.suite.config import MEASURED_SEED
+from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
+from hyperloom.rounds.suite.config import WARMUP_SEED
+from hyperloom.rounds.tests.test_suite_config import _MODEL, _base
 from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
 from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
 from hyperloom.orchestrator.rehearsal.scenario import ScenarioError

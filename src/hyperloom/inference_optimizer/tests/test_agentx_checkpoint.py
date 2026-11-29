@@ -32,7 +32,7 @@ from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_RETURNCODE,
     AgentxCheckpointMissed,
 )
-from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
+from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 
 from .conftest import write_benchmark_yaml
 

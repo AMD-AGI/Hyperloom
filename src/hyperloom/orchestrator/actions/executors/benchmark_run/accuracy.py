@@ -31,7 +31,13 @@ from hyperloom.rounds.accuracy_gate import (
 from hyperloom.rounds.failed_step import failed_step_error_class
 from ..grid._grid_inputs import session_grid_bounds
 from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
-from .._suite.rounds import AccuracyRound, SuiteRoundRefused, deadline_unix, run_accuracy_suite_round, session_route
+from hyperloom.rounds.suite.rounds import (
+    AccuracyRound,
+    SuiteRoundRefused,
+    deadline_unix,
+    run_accuracy_suite_round,
+    session_route,
+)
 from .records import (
     ACCURACY_EVAL_KIND_KEY,
     ACCURACY_STAGE_KEY,

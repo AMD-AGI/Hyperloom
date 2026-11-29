@@ -35,14 +35,14 @@ from hyperloom.rounds.workload.workload_envs import (
     PromptDatasetError,
     materialize_benchmark_config,
 )
-from ..benchmark_result import (
+from hyperloom.rounds.benchmark_result import (
     extract_benchmark_measurement,
 )
 from hyperloom.rounds.failed_step import failed_step_error_class
 from ....state.failure_evidence import with_failure_hint
 from hyperloom.rounds.round_folder import RoundFolder
-from .._suite.held_test import HeldRound, RoundPurpose
-from .._suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, run_suite_round
+from hyperloom.rounds.suite.held_test import HeldRound, RoundPurpose
+from hyperloom.rounds.suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, run_suite_round
 from hyperloom.rounds.agentx_point import ServerArgvInvalidError
 from .bringup import open_bringup_attempt, read_bringup_log, server_child_elapsed_sec
 from .records import (

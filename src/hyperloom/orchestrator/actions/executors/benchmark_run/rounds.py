@@ -22,7 +22,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
 )
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
 from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
-from .._suite.held_test import HeldPass, HeldTest, RoundPurpose
+from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose
 from .bringup import _disable_cuda_graph_flag, _with_cuda_graph_disabled
 from .records import (
     _BENCHMARK_MODE_ATTR,

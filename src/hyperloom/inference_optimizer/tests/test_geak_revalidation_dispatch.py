@@ -17,7 +17,7 @@ from inference_suite.argv import flag_occurrences
 
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, GridRecipe
 from hyperloom.orchestrator.actions.executors._proposal_identity import BaseControls, effective_fingerprint
-from hyperloom.orchestrator.actions.executors._suite.held_test import RoundPurpose
+from hyperloom.rounds.suite.held_test import RoundPurpose
 from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.rounds.serving.server_lifecycle import GpuHandoff
 from hyperloom_common.proctree import REAP_MARK_ENV

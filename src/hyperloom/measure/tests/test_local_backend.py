@@ -1301,7 +1301,7 @@ def test_a_round_the_lifecycle_holds_runs_from_the_point_itself_on_the_lifecycle
 
 
 def test_a_sweep_that_restarts_per_level_runs_every_level_from_its_own_point(monkeypatch, grid, tmp_path):
-    # Each level's server gets a free port of its own where its round reads the point (_suite.rounds._round_point).
+    # Each level's server gets a free port of its own where its round reads the point (suite.rounds._round_point).
     _Server(monkeypatch, eligible=False)
     call = _sweep_call(tmp_path, 8, 4)
 

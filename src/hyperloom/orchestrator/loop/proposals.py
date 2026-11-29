@@ -11,7 +11,7 @@ from hyperloom_common.coerce import to_float
 from hyperloom.common.framework_arm import is_upstream_pr_prescreen
 from hyperloom.orchestrator.lever import LEVER_CONFIG
 from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_PROPOSAL, STATUS_QUEUED, EventSpan, record_event
-from ..actions.executors.benchmark_result import is_valid_measurement
+from hyperloom.rounds.benchmark_result import is_valid_measurement
 from ..phases import machine_state as _phase_state
 from ..bus.message_bus import Message
 from ..policy.gate import SPECIALIST_ACTION_NAME

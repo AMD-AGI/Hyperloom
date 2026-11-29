@@ -3,9 +3,9 @@
 
 """Shared value types and helpers for the ``explore`` executor's grid runs.
 
-A grid round of a session that froze a base launch (:func:`._suite.rounds.suite_route`) runs through
-:func:`run_grid_suite_round`: as a round of the held test it names (:class:`._suite.held_test.HeldPass`), or else on a
-server held as the point's ``server_lifecycle`` block says (:func:`._suite.rounds.point_server`). Either way the round
+A grid round of a session that froze a base launch (:func:`.suite.rounds.suite_route`) runs through
+:func:`run_grid_suite_round`: as a round of the held test it names (:class:`.suite.held_test.HeldPass`), or else on a
+server held as the point's ``server_lifecycle`` block says (:func:`.suite.rounds.point_server`). Either way the round
 is handed back the way the grid reads a finished benchmark process: a round the session deadline or a cancel stopped
 exits with the sentinel the grid reads as the run's own stop, any other failed step exits ``1``, and the grid records
 it under that step's error class (:func:`failed_step_class`).
@@ -48,9 +48,9 @@ from hyperloom.rounds.subprocess_kill import (
     SESSION_TIME_EXHAUSTED_RETURNCODE,
     sync_agentx_phase_wait,
 )
-from .._suite.held_test import HeldPass, HeldRound
-from .._suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, deadline_unix, point_server
-from .._suite.rounds import run_suite_round
+from hyperloom.rounds.suite.held_test import HeldPass, HeldRound
+from hyperloom.rounds.suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, deadline_unix, point_server
+from hyperloom.rounds.suite.rounds import run_suite_round
 
 log = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ def variant_slot(output_root: Path, index: int, name: str) -> Path:
 def grid_run_dirs(output_root: Path) -> list[Path]:
     """Every inference_suite run_dir the rounds of ``run_grid`` calls left below ``output_root``, in no promised order.
 
-    A round runs in a run_dir of its own below the directory it is given (``_suite.rounds``), and ``run_grid`` gives it
+    A round runs in a run_dir of its own below the directory it is given (``suite.rounds``), and ``run_grid`` gives it
     a variant's slot, or for a discarded warmup pass a directory of the slot's; so the run_dirs are those directories'
     ``suite_run_*`` children. A directory that cannot be listed holds none.
     """

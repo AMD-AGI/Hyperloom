@@ -317,7 +317,7 @@ class EnablementGateMixin:
 
         from hyperloom.common.failure_signature import runnable_decision
 
-        from ..benchmark_result import is_valid_measurement
+        from hyperloom.rounds.benchmark_result import is_valid_measurement
 
         # A measurement exists only where the client completed requests, so it
         # witnesses the serving instead of inferring it from a log marker.

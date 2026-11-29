@@ -34,8 +34,8 @@ from hyperloom.rounds.workload.agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME
 from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS, refuse_cacheless_agentx_baseline
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder, read_round_launch
-from ._suite.config import CHECK_SERVER_ENVS, fixed_workload
-from ._suite.rounds import (
+from hyperloom.rounds.suite.config import CHECK_SERVER_ENVS, fixed_workload
+from hyperloom.rounds.suite.rounds import (
     SERVER_CPUS_ENV,
     TOOL_CACHE_ENV,
     SuiteRoundRefused,

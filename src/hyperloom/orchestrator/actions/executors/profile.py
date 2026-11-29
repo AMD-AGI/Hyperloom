@@ -23,7 +23,7 @@ from hyperloom.common.profile_args import sanitize_profile_server_args as _sanit
 from hyperloom_common.timeutil import now_iso
 from hyperloom.inference_optimizer.session.paths import asset_root, mn_profile_trace_root, mn_provisioned_trace_dir
 from hyperloom.inference_optimizer import framework_registry
-from .benchmark_result import round_succeeded
+from hyperloom.rounds.benchmark_result import round_succeeded
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from .baseline import BenchmarkRunExecutor

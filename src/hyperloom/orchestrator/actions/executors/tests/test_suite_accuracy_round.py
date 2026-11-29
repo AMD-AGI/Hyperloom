@@ -18,11 +18,11 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
+from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.rounds.accuracy_gate import ACCURACY_DIR
-from hyperloom.orchestrator.actions.executors._suite.config import accuracy_config
-from hyperloom.orchestrator.actions.executors._suite.rounds import (
+from hyperloom.rounds.suite.config import accuracy_config
+from hyperloom.rounds.suite.rounds import (
     TOOL_CACHE_ENV,
     AccuracyRound,
     SuiteRoundRefused,
@@ -32,7 +32,7 @@ from hyperloom.orchestrator.actions.executors._suite.rounds import (
 from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.rounds.agentx_point import seed_session_base
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome, run_accuracy_round
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _settings
+from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.orchestrator.state.base_launch import ServerBase
 from hyperloom.orchestrator.state.tests._session_base import freeze_base, session_base
 from inference_suite.compose import RoundFacts, compose

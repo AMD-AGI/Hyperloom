@@ -17,10 +17,10 @@ import yaml
 
 from hyperloom.common.agentx_workload import CANON_WARMUP_PER_LANE
 from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
+from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds import profile_setup
-from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED, suite_config
-from hyperloom.orchestrator.actions.executors._suite.rounds import (
+from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED, suite_config
+from hyperloom.rounds.suite.rounds import (
     TOOL_CACHE_ENV,
     SuiteRound,
     run_suite_round,
@@ -28,7 +28,7 @@ from hyperloom.orchestrator.actions.executors._suite.rounds import (
 )
 from hyperloom.rounds.agentx_point import LaunchChanges
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _settings
+from hyperloom.rounds.tests.test_suite_config import _settings
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from inference_suite.compose import RoundFacts, compose
 from inference_suite.contracts import (
@@ -401,7 +401,7 @@ def test_an_agentx_profile_setting_no_round_carries_is_refused(settings: dict, m
 
 
 def test_the_accuracy_round_serves_the_same_launch_as_the_measured_round() -> None:
-    from hyperloom.orchestrator.actions.executors._suite.config import accuracy_config
+    from hyperloom.rounds.suite.config import accuracy_config
 
     point = _point()
     point["benchmark"]["agentx"]["launch_overrides"]["executable"] = "/venv/candidate/bin/python"
@@ -422,7 +422,7 @@ def test_a_slot_running_the_base_unchanged_replays_it_with_no_layer_of_its_own()
 
 
 def test_a_replay_against_a_server_it_does_not_hold_sends_the_points_replay_and_samples_no_local_gpu() -> None:
-    from hyperloom.orchestrator.actions.executors._suite.config import agentx_client_config
+    from hyperloom.rounds.suite.config import agentx_client_config
 
     point, base = _point(envs={"DURATION": "1200"}), _base()
     del point["benchmark"]["timeout_seconds"]
@@ -451,7 +451,7 @@ def test_a_replay_against_a_server_it_does_not_hold_sends_the_points_replay_and_
 def test_a_replay_against_a_server_it_does_not_hold_is_refused_when_it_cannot_measure_it(
     point, server_url: str | None, message: str
 ) -> None:
-    from hyperloom.orchestrator.actions.executors._suite.config import agentx_client_config
+    from hyperloom.rounds.suite.config import agentx_client_config
 
     with pytest.raises(ConfigError, match=message):
         agentx_client_config(point(), _base(), replace(_settings(), server_url=server_url), 4800.0)
@@ -460,7 +460,7 @@ def test_a_replay_against_a_server_it_does_not_hold_is_refused_when_it_cannot_me
 def test_the_replay_against_an_agents_server_runs_on_the_sessions_frozen_base_and_staged_tools(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from hyperloom.orchestrator.actions.executors._suite.rounds import SuiteRoundRefused, external_agentx_config
+    from hyperloom.rounds.suite.rounds import SuiteRoundRefused, external_agentx_config
 
     session = tmp_path / "session"
     session.mkdir()

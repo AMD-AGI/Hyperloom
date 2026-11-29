@@ -97,9 +97,9 @@ from inference_suite.contracts import (
 )
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
 
-from hyperloom.rounds.gpu.gpu_pin import ROCR_AUTOFILL_ENV
-from hyperloom.rounds.workload.workload_envs import QUALITY_REF_ENVS
-from hyperloom.rounds.profile_setup import (
+from ..gpu.gpu_pin import ROCR_AUTOFILL_ENV
+from ..workload.workload_envs import QUALITY_REF_ENVS
+from ..profile_setup import (
     _DELAY_ITERATIONS,
     _MAX_ITERATIONS,
     SGLANG_NUM_STEPS,

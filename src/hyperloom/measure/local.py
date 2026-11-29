@@ -559,7 +559,7 @@ async def _grid(run: Run, point: int, name: str, *, watch_boot: bool = True, **l
     call, envs = run.call, launch.pop("base_extra_envs", None)
     launch.setdefault("warmup_round", name == _WARMUP)  # the held warmup draws its own prompts (_held_rounds)
     watched = _booting(run, point, launch) if watch_boot else contextlib.nullcontext()
-    # The round's server gets a free port where every round's point is read (``_suite.rounds._round_point``).
+    # The round's server gets a free port where every round's point is read (``suite.rounds._round_point``).
     with watched:
         started = time.time()
         results = await run_grid(

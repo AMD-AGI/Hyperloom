@@ -3,7 +3,7 @@
 
 """Real ``baseline`` ActionRunner — runs the benchmark rounds of a baseline measurement.
 
-Every round runs on inference_suite with the base launch its session froze (:func:`._suite.rounds.suite_route`).
+Every round runs on inference_suite with the base launch its session froze (:func:`.suite.rounds.suite_route`).
 ``BenchmarkRunExecutor`` is the benchmark round shared by every action that runs one; ``BaselineExecutor`` adds the
 baseline timeline event and the benchmark watchdog.
 """
@@ -38,8 +38,8 @@ from hyperloom.rounds.stop_attribution import (
 from inference_suite.contracts import FailedStep
 
 from .grid._grid_base import GridRound, run_grid_suite_round
-from ._suite.held_test import HeldPass, warms_up
-from ._suite.rounds import SuiteRoundRefused, SuiteRoute, suite_route
+from hyperloom.rounds.suite.held_test import HeldPass, warms_up
+from hyperloom.rounds.suite.rounds import SuiteRoundRefused, SuiteRoute, suite_route
 
 # The grid module is the namespace the helpers both benching arms share ended up in: how a sentinel returncode reads
 # back, how a round's cap is clamped to the budget, how the two session bounds are resolved, and the hygiene every

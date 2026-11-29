@@ -33,16 +33,16 @@ from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.serving import server_lifecycle
 from hyperloom.orchestrator.actions.executors.grid._grid_base import TS_SKIPPED_DEDUP, VariantResult
 from hyperloom.rounds.failed_step import failed_step_error_class
-from hyperloom.orchestrator.actions.executors._suite import held_test
-from hyperloom.orchestrator.actions.executors._suite.held_test import RoundPurpose
+from hyperloom.rounds.suite import held_test
+from hyperloom.rounds.suite.held_test import RoundPurpose
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome
-from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
-from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED
+from hyperloom.rounds.suite import rounds as suite_rounds
+from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
 from hyperloom.orchestrator.actions.executors import explore as explore_module
 from hyperloom.orchestrator.actions.executors.explore import ALREADY_MEASURED, BASELINE_NOOP, ExploreExecutor
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.actions.executors.tests.test_grid_suite_round import _COLD, _HOT, suite  # noqa: F401
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _base
+from hyperloom.rounds.tests.test_suite_config import _base
 from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
 from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
 from hyperloom.orchestrator.rehearsal.scenario import ScenarioError

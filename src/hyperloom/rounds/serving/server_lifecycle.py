@@ -28,7 +28,7 @@ _GPU_FREE_POLL_SECONDS = 5.0
 
 
 # The port ``resolve_lifecycle_params`` reports for a point it does not hold a server for. No round boots on it: a
-# point naming no ``PORT`` gets a free one where its round reads it (``_suite.rounds._round_point``).
+# point naming no ``PORT`` gets a free one where its round reads it (``suite.rounds._round_point``).
 REUSE_PORT_DEFAULT = 8888
 
 

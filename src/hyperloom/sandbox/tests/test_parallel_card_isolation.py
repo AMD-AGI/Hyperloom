@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors._suite.rounds import inherited_env_names
+from hyperloom.rounds.suite.rounds import inherited_env_names
 from hyperloom.sandbox.card_occupancy import OwnProcesses, read_holders
 from hyperloom.sandbox.tests.kernel_tree import KernelTree
 from inference_suite.compose import compose

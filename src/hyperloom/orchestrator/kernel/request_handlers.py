@@ -161,7 +161,7 @@ async def _measure_applied_integration(
     preapplied_git_patch: bool,
 ) -> HandlerResult:
     """Re-baseline an applied patch and grade it; a failure it returns has reverted the apply."""
-    from ..actions.executors.benchmark_result import is_valid_measurement
+    from hyperloom.rounds.benchmark_result import is_valid_measurement
 
     base_tput = float(payload.get("base_tput", 0.0))
     performance_policy = {

@@ -15,8 +15,8 @@ from hyperloom.rounds.stop_attribution import StoppedByTheRun
 from hyperloom.rounds.accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
 from ..grid._grid_runner import stopped_by_the_run
 from hyperloom.rounds.serving.server_argv import ConfigUnreadable, config_point
-from .._suite.held_test import HeldPass
-from .._suite.rounds import SuiteRoute
+from hyperloom.rounds.suite.held_test import HeldPass
+from hyperloom.rounds.suite.rounds import SuiteRoute
 from inference_suite.contracts import RunLayout
 
 if TYPE_CHECKING:

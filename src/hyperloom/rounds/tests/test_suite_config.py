@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors._suite.config import RoundSettings, fixed_workload, suite_config
-from hyperloom.orchestrator.actions.executors._suite.rounds import point_server
+from hyperloom.rounds.suite.config import RoundSettings, fixed_workload, suite_config
+from hyperloom.rounds.suite.rounds import point_server
 from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,

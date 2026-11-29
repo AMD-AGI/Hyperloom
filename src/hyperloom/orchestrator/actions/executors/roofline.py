@@ -231,7 +231,7 @@ def _profile_server_log_tail(profile_result: Any, max_bytes: int = 16384) -> str
     if not base:
         return ""
     try:
-        from .benchmark_result import find_server_logs
+        from hyperloom.rounds.benchmark_result import find_server_logs
 
         logs = find_server_logs(Path(str(base)))
         if not logs:

@@ -17,7 +17,7 @@ from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, constrain
 from inference_suite.contracts import RunLayout
 
 from hyperloom.rounds.stop_attribution import StoppedByTheRun
-from ..benchmark_result import served_complete_protocol
+from hyperloom.rounds.benchmark_result import served_complete_protocol
 from ._grid_base import GridVariant, SuiteRoundExit, VariantResult
 
 log = logging.getLogger(__name__)

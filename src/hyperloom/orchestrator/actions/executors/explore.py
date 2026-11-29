@@ -66,7 +66,7 @@ from .grid._grid_base import safe, variant_config_of
 from .grid._grid_base import apply_base_env
 from hyperloom.rounds.workload.agentx_checkpoint import round_checkpoint
 from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
-from ._suite.held_test import HeldPass, HeldTest, RoundPurpose, can_hold, warms_up
+from hyperloom.rounds.suite.held_test import HeldPass, HeldTest, RoundPurpose, can_hold, warms_up
 from .benchmark_run.accuracy import accuracy_round_due, record_accuracy_round, run_candidate_accuracy_round
 from .explore_prefilter._remeasure import STACK_REVALIDATE_SOURCE, is_stack_revalidation
 from .explore_prefilter.grid_payload import (

@@ -14,10 +14,10 @@ from dataclasses import replace
 import pytest
 
 from hyperloom.orchestrator.actions.executors import CHECK_SERVER_ENVS
-from hyperloom.orchestrator.actions.executors._suite.config import check_server_config, suite_config
-from hyperloom.orchestrator.actions.executors._suite.rounds import _server_phase_point
+from hyperloom.rounds.suite.config import check_server_config, suite_config
+from hyperloom.rounds.suite.rounds import _server_phase_point
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base, _agentx_point
-from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _launch, _settings
+from hyperloom.rounds.tests.test_suite_config import _launch, _settings
 from inference_suite.contracts import ConfigError, GoldenUse, LifecycleMode, WorkloadKind
 
 _TIMEOUT_SEC = 1200.0
