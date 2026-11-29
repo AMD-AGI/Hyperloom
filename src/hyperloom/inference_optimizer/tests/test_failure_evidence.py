@@ -323,7 +323,7 @@ class TestFailedStepClasses:
         from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
         from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
         from hyperloom.common.failure_signature import SERVE_FLAG
-        from hyperloom.orchestrator.actions.stop_attribution import STOPPED_BY_THE_RUN
+        from hyperloom.rounds.stop_attribution import STOPPED_BY_THE_RUN
 
         assert failed_step_error_class(FailedStep.FLAG_UNKNOWN) == ARGV_INVALID
         assert failed_step_error_class(FailedStep.GOLDEN_OWNED_TOUCHED) == SERVE_FLAG

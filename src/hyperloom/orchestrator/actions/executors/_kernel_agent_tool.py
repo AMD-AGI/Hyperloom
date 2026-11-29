@@ -361,7 +361,7 @@ async def _run_subprocess(
         """
         child_env = dict(base_env) if base_env is not None else os.environ.copy()
         from ._multi_node_env import infera_ssh_env_from_state, is_multi_node
-        from ._subprocess_kill import RoundWatch, run_with_session_kill
+        from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 
         if is_multi_node():
             ssh_env = infera_ssh_env_from_state()

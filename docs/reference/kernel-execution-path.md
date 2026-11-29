@@ -163,7 +163,7 @@ The seven rules from the retired `kernel_agent.md` live in executable Python:
 | IR-2 never modify source before GEAK submission | `_is_runtime_generated_kernel` gate in `request_handlers.py` |
 | IR-3 integration is mandatory after every KEEP | `phases/kernel_stack.py::KernelStackPhase.drain_pending_keep_integrates` (called by `intent_router.py`) |
 | IR-4 kill stale servers before restart | `_multi_node_server_lifecycle.py::restart_server_for_round` |
-| IR-5 safe process management | `orchestrator/actions/executors/_subprocess_kill.py` |
+| IR-5 safe process management | `rounds/subprocess_kill.py` |
 | IR-6 apply patches through `apply_kernel_patch()` | `actions/executors/_kernel_agent_tool.py::_maybe_apply_kernel_patch` → `orchestrator/kernel/apply_kernel_patch.py::apply_kernel_patch` |
 | IR-7 never modify GEAK config | GEAK invocation wrappers in `request_handlers.py` / `geak_runner.py` |
 

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from hyperloom.orchestrator.conc_sweep import points, runner
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, VariantResult
 from hyperloom.orchestrator.state import base_launch as state_base_launch
 from hyperloom.orchestrator.state.shared_state import SharedState

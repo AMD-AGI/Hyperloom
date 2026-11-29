@@ -18,7 +18,7 @@ from hyperloom.orchestrator.measurement.runtime_findings import KEEP_REASON_CORR
 
 from ....state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT, classify_failure_attribution
 from ....state.shared_state import SharedState, resolve_anchor_with_drift, resolve_graded_comparison
-from ...stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from .._accuracy_gate import accuracy_keep_block, eval_probe_summary
 from ..benchmark_run.accuracy import accuracy_round_due
 from ..framework_change._enablement_config import DEFAULT_SWITCH_OFF_PARITY_BAND_PCT

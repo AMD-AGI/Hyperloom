@@ -37,11 +37,12 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > agents > contracts > inference_optimizer > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > common)
 type = layers
 layers =
     hyperloom.cli
     hyperloom.orchestrator
+    hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
@@ -54,7 +55,7 @@ ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._aiter_jit
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
@@ -92,7 +93,7 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._aiter_jit
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_request_handlers
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
@@ -100,6 +101,20 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.workload._framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
 unmatched_ignore_imports_alerting = error
+
+
+[importlinter:contract:rounds-below-measure]
+name = the round library does not import the packages that drive it beside the Coordinator
+type = forbidden
+# hyperloom.measure, the sandbox and the hosted runner build on hyperloom.rounds;
+# none of them is a layer of hl-top-layers, so that contract cannot state it.
+source_modules = hyperloom.rounds
+forbidden_modules =
+    hyperloom.measure
+    hyperloom.sandbox
+    hyperloom.hosted
+ignore_imports =
+    hyperloom.**.tests.** -> **
 
 
 [importlinter:contract:kf-no-hyperloom]
@@ -423,7 +438,7 @@ ignore_imports =
     hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
     hyperloom.inference_optimizer.breakdown.critic_reviews -> hyperloom.inference_optimizer.breakdown.collectors._common
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._aiter_jit
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
@@ -461,7 +476,7 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._aiter_jit
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_request_handlers
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
@@ -526,7 +541,6 @@ ignore_imports =
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.selfcheck -> hyperloom.orchestrator.enablement.runtime.build_utils
-    hyperloom.orchestrator.specialists.subprocess_ -> hyperloom.orchestrator.actions.cancel_channel
     hyperloom.orchestrator.specialists.subprocess_ -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.actions.executors._proposal_identity
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.kernel.kernel_decisions

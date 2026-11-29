@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.actions.executors.workload import _agentx_checkpoint
 from hyperloom.orchestrator.actions.executors._suite import held_test
 from hyperloom.orchestrator.actions.executors import _multi_node_env
@@ -27,7 +27,7 @@ from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import
     read_checkpoint,
 )
 from hyperloom.orchestrator.actions.executors.grid._grid_base import GridRound, run_grid_suite_round
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_RETURNCODE,
     BOOT_BUDGET_ENV,
     ORCHESTRATOR_CANCELLED_RETURNCODE,

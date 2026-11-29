@@ -22,7 +22,7 @@ from typing import Any
 
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
 from hyperloom.measure.tests.hosted_fixtures import freeze_session_base, runner_template, spec_context
-from hyperloom.orchestrator.actions.cancel_channel import current_cancel_scope
+from hyperloom.rounds.cancel_channel import current_cancel_scope
 from hyperloom.orchestrator.actions.executors import RoundWatch
 from hyperloom.sandbox.card_occupancy import CardGuard, CardReading, read_holders
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind

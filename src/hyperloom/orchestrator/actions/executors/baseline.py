@@ -31,7 +31,7 @@ from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from ...loop.sub_agent_runner import RunnerContext
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows
 from ...phases import machine_state as _phase_state
-from ..stop_attribution import (
+from hyperloom.rounds.stop_attribution import (
     SESSION_TIME_EXHAUSTED_CLASS,
     STOPPED_BY_THE_RUN,
 )
@@ -46,7 +46,7 @@ from ._suite.rounds import SuiteRoundRefused, SuiteRoute, suite_route
 # launch needs.
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
 from .grid._grid_base import sync_benchmark_timeout
-from ._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_PREFLIGHT_ERROR_CLASS,
     resolve_benchmark_timeouts,
 )

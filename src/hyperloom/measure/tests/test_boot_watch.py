@@ -37,7 +37,7 @@ from hyperloom.orchestrator.actions.executors import (
     VariantResult,
     run_with_session_kill,
 )
-from hyperloom.orchestrator.actions.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 
 #: A server that tunes kernels for as long as it is allowed to and never says it is ready.
 TUNING_SERVER = (

@@ -162,7 +162,7 @@ def cycle_reloop_min_remaining_sec(state: Any) -> float:
     Returns:
         float: The effective floor in seconds.
     """
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     effective = _default_cycle_reloop_min_remaining_sec()
     max_minutes = _max_minutes(state)

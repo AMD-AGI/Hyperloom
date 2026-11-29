@@ -3,7 +3,7 @@
 
 """Return codes only the hosted measurement implementation produces.
 
-They continue past the negative sentinels the local flow already uses (down to -919 in ``_subprocess_kill``), so no
+They continue past the negative sentinels the local flow already uses (down to -919 in ``subprocess_kill``), so no
 process exit status can collide with them. Downstream code treats them as ordinary non-zero return codes;
 :mod:`hyperloom.measure.failures` decides what each one means.
 """

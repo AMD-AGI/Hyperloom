@@ -33,7 +33,7 @@ from hyperloom.measure.short_prompts.outputs import read_outputs as short_output
 from hyperloom.measure.short_prompts.tests.support import staged_plan as short_plan
 from hyperloom.measure.socket import SessionFacts
 from hyperloom.orchestrator.actions.executors import CHECK_SERVER_ENVS
-from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.tests.test_base_launch_contract import _base
 from hyperloom.measure.tests.test_local_backend import _agentx_point, _call, _point
 from hyperloom.measure.tests.test_local_short_prompts import _CheckGrid as _ShortGrid

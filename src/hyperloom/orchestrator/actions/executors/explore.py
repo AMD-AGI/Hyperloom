@@ -50,7 +50,7 @@ from ...state.shared_state import (
     resolve_graded_comparison,
     stack_base_params,
 )
-from ..stop_attribution import StoppedByTheRun, stopped_by_the_run_class, variant_budget_stop
+from hyperloom.rounds.stop_attribution import StoppedByTheRun, stopped_by_the_run_class, variant_budget_stop
 from ._accuracy_gate import AccuracyReference, parse_eval_results
 from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
 from ._proposal_identity import (
@@ -65,7 +65,7 @@ from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_D
 from .grid._grid_base import safe, variant_config_of
 from .grid._grid_base import apply_base_env
 from .workload._agentx_checkpoint import round_checkpoint
-from ._subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
+from hyperloom.rounds.subprocess_kill import AGENTX_EARLY_STOP_ERROR_CLASS
 from ._suite.held_test import HeldPass, HeldTest, RoundPurpose, can_hold, warms_up
 from .benchmark_run.accuracy import accuracy_round_due, record_accuracy_round, run_candidate_accuracy_round
 from .explore_prefilter._remeasure import STACK_REVALIDATE_SOURCE, is_stack_revalidation
@@ -617,7 +617,7 @@ class _ExploreRound:
                 float(self.warmup_expected_sec or 0.0) if self.use_warm_decision else 0.0
             )
         else:
-            from ._subprocess_kill import resolve_benchmark_timeouts
+            from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
             needed = resolve_benchmark_timeouts()[1]
         self.run_stop = variant_budget_stop(self.session_deadline_sec, self.phase_deadline, needed)

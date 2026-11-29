@@ -424,7 +424,7 @@ omit = [
     # Multi-node internals (SSH, probes, Ray dashboard, state hand-off).
     "src/hyperloom/inference_optimizer/multi_node/_internal/*",
     # Subprocess wrappers + multi-node server lifecycle.
-    "src/hyperloom/orchestrator/actions/executors/_subprocess_kill.py",
+    "src/hyperloom/rounds/subprocess_kill.py",
     "src/hyperloom/orchestrator/actions/executors/serving/_multi_node_server_lifecycle.py",
     "src/hyperloom/orchestrator/actions/executors/_multi_node_env.py",
     # Kernel tools that need real traces or a live framework install.

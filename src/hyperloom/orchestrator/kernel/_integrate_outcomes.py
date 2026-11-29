@@ -16,7 +16,7 @@ from ..actions.executors._kernel_agent_tool import (
     _maybe_finalize_kernel_patch,
     _maybe_revert_kernel_patch,
 )
-from ..actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN, stopped_by_the_run_class
+from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN, stopped_by_the_run_class
 from ._integrate_payload import _integrate_mode, _is_paired_gemm_measurement, _preapplied_snapshot_payload
 from .keep_thresholds import STACK_INCREMENTAL_KEEP_THRESHOLD_PCT
 from .patch_lifecycle import cleanup_verdict as _cleanup_verdict

@@ -871,7 +871,7 @@ async def _prepare_run(args: argparse.Namespace) -> _ProviderIntent:
         if _scope_error:
             print(f"ERROR: {_scope_error}.", file=sys.stderr)
             raise SystemExit(2)
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     resolve_benchmark_timeouts()
     return _ProviderIntent(claude_follows_codex=claude_follows_codex, codex_follows_claude=codex_follows_claude)

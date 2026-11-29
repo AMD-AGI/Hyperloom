@@ -22,8 +22,8 @@ from hyperloom.inference_optimizer.protocol.action_surfaces import (
 )
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
-from ..actions.cancel_channel import CancelScope, use_cancel_scope
-from ..actions.executors._subprocess_kill import (
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
     STOP_GATE_POLL_SECONDS,
 )
@@ -768,7 +768,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             float: A positive wall-clock budget in seconds.
         """
         from ..specialists.profile import NO_LEASE_EXTENSION, resolve_specialist_profile, wall_budget_base_min
-        from ..actions.executors._subprocess_kill import resolve_benchmark_timeouts
+        from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
         macro_cycle = int(self.shared_state.macro_cycle or 0)
         cap_min = 240.0

@@ -37,7 +37,7 @@ from hyperloom.orchestrator.actions.executors import (
     PatchedServer,
     VariantResult,
 )
-from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_boot_budget_sec
+from hyperloom.rounds.subprocess_kill import resolve_boot_budget_sec
 from inference_suite.contracts import Deadlines, FailedStep, RunLayout
 from inference_suite.tests import test_config_contract
 

@@ -21,7 +21,7 @@ from hyperloom.orchestrator.actions.executors._suite.held_test import RoundPurpo
 from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
 from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import GpuHandoff
 from hyperloom_common.proctree import REAP_MARK_ENV
-from hyperloom.orchestrator.actions.executors._subprocess_kill import run_with_session_kill
+from hyperloom.rounds.subprocess_kill import run_with_session_kill
 from hyperloom.orchestrator.phases import machine_state as ps
 from hyperloom.orchestrator.state.shared_state import ESCALATE_HINT_SKIP_TO_SWEEP
 

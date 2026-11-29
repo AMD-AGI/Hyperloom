@@ -22,7 +22,7 @@ from ._profile_setup import VLLM_PATCH_PROFILER_FIELDS
 from ._server_patcher import ensure_vllm_patched_for_tracelens
 from .grid._grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from .serving._server_lifecycle import resolve_lifecycle_params
-from ._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     BOOT_BUDGET_ENV,
     COOPERATIVE_REAP_BUDGET_SEC,
     ORCHESTRATOR_CANCELLED_RETURNCODE,

@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from hyperloom.orchestrator.actions.cancel_channel import current_cancel_scope
+from hyperloom.rounds.cancel_channel import current_cancel_scope
 from hyperloom.orchestrator.bus.message_bus import MessageBus
 from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection

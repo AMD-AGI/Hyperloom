@@ -123,7 +123,7 @@ from hyperloom.orchestrator.actions.executors import (
     run_grid,
     teardown_variant_server,
 )
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, current_cancel_scope, use_cancel_scope
+from hyperloom.rounds.cancel_channel import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.orchestrator.state.base_launch import freeze_base
 
 __all__ = ["LocalMeasurementBackend", "SUPPORTED_KINDS", "TestCallRefused"]

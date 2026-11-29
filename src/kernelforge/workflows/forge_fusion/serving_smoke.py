@@ -41,7 +41,7 @@ _SERVING_CRASH_MARKERS = (
     "HIP error",
     "aborting with error",
 )
-# Ready markers cover both frameworks (aligned with Hyperloom _subprocess_kill):
+# Ready markers cover both frameworks (aligned with Hyperloom subprocess_kill):
 # SGLang "...fired up..." (substring of the full banner) and vLLM's uvicorn/FastAPI
 # lines. "Uvicorn running on" is included because some vLLM builds emit it while
 # "Application startup complete" can lag.

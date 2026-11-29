@@ -34,7 +34,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import (
     KernelRewriteRun,
     LaneRunFields,
 )
-from ..actions.stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from ..state.analysis_failures import analysis_skip_reason, no_gpu_trace_reason, remembered_trace_failure
 from ..state.task_registry import TERMINAL_STATES, TaskNotFound, TaskSpec
 from ..bus.message_bus import Message

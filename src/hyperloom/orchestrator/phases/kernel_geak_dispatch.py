@@ -247,7 +247,7 @@ class _GeakDispatchMixin:
         reaped when it returns, however it detached.
         """
         from hyperloom_common.proctree import REAP_MARK_ENV
-        from ..actions.executors._subprocess_kill import RoundWatch, run_with_session_kill
+        from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 
         runner_timeout, kill_timeout, budget_known = timeouts
         cmd = [

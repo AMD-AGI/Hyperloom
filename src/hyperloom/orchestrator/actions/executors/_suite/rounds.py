@@ -44,14 +44,14 @@ from inference_suite.contracts import (
     Telemetry,
 )
 
-from ...cancel_channel import cancel_scope_listener
+from hyperloom.rounds.cancel_channel import cancel_scope_listener
 from .._accuracy_gate import ACCURACY_DIR
 from ..workload._agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
 from .._benchmark_interpreter import resolve_probe_python
 from .._failed_step import failed_step_error_class
 from ..gpu._gpu_pin import session_cards_mask
 from ..gpu._gpu_power import round_gpu_telemetry
-from .._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     AgentxCheckpointMissed,
     resolve_benchmark_timeouts,
     resolve_boot_budget_sec,

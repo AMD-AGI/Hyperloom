@@ -44,7 +44,7 @@ from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt,
 from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
 from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
 from hyperloom.orchestrator.state.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY
-from hyperloom.orchestrator.actions.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
+from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout, WorkloadKind
 from inference_suite.runtime.process import Reaped
 from inference_suite.tests.test_compose import _launch

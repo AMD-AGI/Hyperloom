@@ -27,7 +27,7 @@ from hyperloom.common.env_safety import redact_secret_values
 
 from ....state import failure_evidence
 from hyperloom.inference_optimizer.trace.task_progress import heartbeat_while_output_flows, report_progress
-from ...stop_attribution import (
+from hyperloom.rounds.stop_attribution import (
     ORCHESTRATOR_CANCELLED_CLASS,
     PHASE_TIME_EXHAUSTED_CLASS,
     SESSION_TIME_EXHAUSTED_CLASS,
@@ -36,7 +36,7 @@ from ...stop_attribution import (
 )
 from ..workload._benchmark_runtime import apply_runtime_benchmark_overrides
 from ..workload._agentx_checkpoint import AgentxCheckpoint, checkpoint_summary, read_checkpoint
-from .._subprocess_kill import (
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
     ORCHESTRATOR_CANCELLED_RETURNCODE,
@@ -200,7 +200,7 @@ def _variant_progress_note(
     }
 
 
-# The returncode side of :mod:`...stop_attribution`: the same two causes, keyed by the sentinel a subprocess comes
+# The returncode side of :mod:`hyperloom.rounds.stop_attribution`: the same two causes, keyed by the sentinel a subprocess comes
 # back with.
 _STOPPED_BY_THE_RUN: dict[int, StoppedByTheRun] = {
     SESSION_TIME_EXHAUSTED_RETURNCODE: STOPPED_BY_THE_RUN[SESSION_TIME_EXHAUSTED_CLASS],

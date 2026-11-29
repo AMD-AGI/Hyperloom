@@ -30,7 +30,7 @@ from hyperloom.orchestrator.actions.executors.patching.patch_conflict_merge impo
     deployment_resolver,
     merge_onto,
 )
-from hyperloom.orchestrator.actions.stop_attribution import StoppedByTheRun
+from hyperloom.rounds.stop_attribution import StoppedByTheRun
 from hyperloom.orchestrator.delivery.change import ChangeWindow, Unsettled, open_window
 from hyperloom.orchestrator.delivery.checkout import Checkout, checkout_of, dirty_paths, read_blob
 from hyperloom.orchestrator.delivery.ledger import WrittenFile

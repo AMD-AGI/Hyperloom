@@ -1487,7 +1487,7 @@ async def test_controller_entry_uses_session_writeback_for_every_mode(tmp_path, 
 @pytest.mark.asyncio
 async def test_a_controller_the_orchestrator_cancelled_is_not_this_cycles_result(tmp_path, monkeypatch):
     """A stop mid-Controller leaves the cycle unsettled, so the resumed entry runs a fresh Controller."""
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
+    from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
     from hyperloom.orchestrator.kernel import controller_submit
     from hyperloom.orchestrator.phases.controller_settlement import kernel_controller_settled
 

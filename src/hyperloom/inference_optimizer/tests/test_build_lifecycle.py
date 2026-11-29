@@ -272,7 +272,7 @@ async def test_scope_cancelled_build_does_not_spawn(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+    from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 
@@ -303,7 +303,7 @@ async def test_scope_cancellation_reaps_build_and_preserves_cleanup_evidence(
     from types import SimpleNamespace
     from unittest.mock import Mock
 
-    from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+    from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
     from hyperloom.orchestrator.actions.executors import targeted_build_executor as tbe
     from hyperloom.orchestrator.enablement.runtime.targeted_build import BuildHandle
     from hyperloom.orchestrator.loop.sub_agent_runner import ExecutionCleanupUnconfirmed, RunnerContext

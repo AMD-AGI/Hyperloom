@@ -11,9 +11,9 @@ from inference_suite.server_log import READY_MARKERS, LogCursor
 
 
 def test_the_ready_table_is_the_only_one_the_launcher_reads() -> None:
-    from hyperloom.orchestrator.actions.executors import _subprocess_kill
+    from hyperloom.rounds import subprocess_kill
 
-    tables = [value for value in vars(_subprocess_kill).values() if isinstance(value, tuple)]
+    tables = [value for value in vars(subprocess_kill).values() if isinstance(value, tuple)]
     assert not [table for table in tables if set(table) & set(READY_MARKERS)]
     assert "OpenAI server is ready to accept requests" in READY_MARKERS
 
