@@ -409,9 +409,9 @@ def _load_line(rank: str, ended: bool) -> str:
     return f"[2026-11-28 10:00:00 {rank}] Load weight {word}\n"
 
 
-def test_the_main_weights_are_loaded_only_once_every_rank_that_began_has_ended(tmp_path):
+def test_the_weights_are_loaded_only_once_every_rank_that_began_has_ended(tmp_path):
     """A rank logs its end before the barrier that waits for the others: one rank's end while another still loads is
-    not the end of the load; the draft's load after every target end does not undo it."""
+    not the end of the load."""
     server_watch, log = _watch(tmp_path, _load_line("TP0", False) + _load_line("TP1", False))
     server_watch.advance(1.0)
     assert not server_watch.weights_loaded_logged
@@ -420,6 +420,23 @@ def test_the_main_weights_are_loaded_only_once_every_rank_that_began_has_ended(t
     server_watch.advance(2.0)
     assert not server_watch.weights_loaded_logged, "TP0 still reads the checkpoint"
     with log.open("a") as fh:
-        fh.write(_load_line("TP0", True) + _load_line("TP0", False) + _load_line("TP1", False))
+        fh.write(_load_line("TP0", True))
     server_watch.advance(3.0)
-    assert server_watch.weights_loaded_logged, "every target load ended before the draft's began"
+    assert server_watch.weights_loaded_logged
+
+
+def test_a_speculative_server_has_its_weights_once_its_draft_load_ends(tmp_path):
+    """The draft loads after every rank's target load; the target's end alone leaves the draft's reads unprotected."""
+    log = tmp_path / "server.log"
+    log.write_text("".join(_load_line(rank, ended) for ended in (False, True) for rank in ("TP0", "TP1")))
+    server_watch = ServerWatch(log, 0, _DEADLINES, now=0.0, weight_loads=2)
+    server_watch.advance(1.0)
+    assert not server_watch.weights_loaded_logged, "the target is loaded, the draft is not"
+    with log.open("a") as fh:
+        fh.write(_load_line("TP0", False) + _load_line("TP1", False) + _load_line("TP0", True))
+    server_watch.advance(2.0)
+    assert not server_watch.weights_loaded_logged, "TP1 still reads the draft"
+    with log.open("a") as fh:
+        fh.write(_load_line("TP1", True))
+    server_watch.advance(3.0)
+    assert server_watch.weights_loaded_logged

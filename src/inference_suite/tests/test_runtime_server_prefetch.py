@@ -120,3 +120,9 @@ def test_the_record_names_the_load_end_as_what_stopped_the_reads(tmp_path, monke
 
     record = json.loads((tmp_path / "r1" / WEIGHT_PREFETCH).read_text(encoding="utf-8"))
     assert record["stopped_by"] == "weights_loaded", "the first stop's reason, not the later one at ready"
+
+
+def test_a_draft_model_adds_a_weight_load() -> None:
+    assert server._weight_loads(["python", "-m", "sglang.launch_server", "--tp", "8"]) == 1
+    assert server._weight_loads(["sglang", "--speculative-algorithm", "EAGLE", "--tp", "8"]) == 2
+    assert server._weight_loads(["sglang", "--speculative_algorithm=NEXTN"]) == 2

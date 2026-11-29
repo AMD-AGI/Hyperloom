@@ -14,8 +14,9 @@ copies the bytes the server logged during the round into its run_dir's ``server.
 Ready means three things at once: ``/health`` answers 200, the process is alive, and the log shows a ready marker.
 Until then, when ``HYPERLOOM_WEIGHT_PREFETCH`` says so, the model's checkpoint is read into the page cache alongside the
 boot (:mod:`hyperloom_common.weight_prefetch`), and what that did is written to the run_dir's ``weight_prefetch.json``.
-The reads end earlier when the log says every rank loaded the main model's weights: the checkpoint has then been consumed, and
-reading it again while the server warms up only competes with its neighbours for the file system.
+The reads end earlier when the log says every rank loaded the model's weights, a speculative server's draft included: the
+checkpoint has then been consumed, and reading it again while the server warms up only competes with its neighbours for the
+file system.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from hyperloom_common.cpu_list import runnable_cpus
 from hyperloom_common.proctree import proc_identity, tree_cpu_sec, tree_io_bytes, tree_rss_bytes
 from hyperloom_common.weight_prefetch import WeightPrefetch, start_weight_prefetch
 
+from inference_suite.argv import argv_flag_occurrences, last_alias_value
 from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteConfig
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
 from inference_suite.contracts.report import FailedStep, LogRange
@@ -58,6 +60,8 @@ _COPY_CHUNK = 1 << 20
 _PREFETCH_WEIGHTS_LOADED = "weights_loaded"
 _PREFETCH_READY = "ready"
 _PREFETCH_BOOT_STOPPED = "boot_stopped"
+#: SGLang's flag that gives a server a draft model, loaded after the target from the same log's begin and end lines.
+_SPECULATIVE_ALGORITHM = frozenset({"speculative-algorithm"})
 
 
 @dataclass(frozen=True)
@@ -159,6 +163,11 @@ def stop(pid_dir: Path | str) -> Reaped:
     return outcome
 
 
+def _weight_loads(argv: tuple[str, ...] | list[str]) -> int:
+    """How many weight loads the server logs before it holds its weights: two with a draft model, else one."""
+    return 2 if last_alias_value(argv_flag_occurrences(argv), _SPECULATIVE_ALGORITHM) else 1
+
+
 def server_url(server: ServerConfig) -> str:
     """The URL the round's server answers at; the client argv ``launch.json`` records and the one run share it."""
     return f"http://{server.host}:{server.port}"
@@ -252,6 +261,7 @@ class ServerLifecycle:
             self._config.deadlines,
             started,
             BootReaders(cpu=lambda: tree_cpu_sec(pid), rss=lambda: tree_rss_bytes(pid), io=lambda: tree_io_bytes(pid)),
+            weight_loads=_weight_loads(self._launch.argv),
         )
         reason = _PREFETCH_BOOT_STOPPED
         try:
