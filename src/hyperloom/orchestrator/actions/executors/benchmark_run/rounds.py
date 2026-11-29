@@ -39,7 +39,6 @@ from .records import (
 )
 from .warm_patches import (
     _apply_warm_patches,
-    _rollback_warm_kernel_apply_results,
     _stamp_warm_patch_outcome,
     _warm_patches_applied,
 )
@@ -251,40 +250,34 @@ class _BenchmarkRoundsMixin:
     def _roll_back_failed_patches(
         self,
         patch_application: Mapping[str, Any],
-        params: Mapping[str, Any],
         output_dir: Path,
         live_shared_state: Any,
     ) -> dict[str, Any]:
-        kernel_rollback = _rollback_warm_kernel_apply_results(
-            params.get("warm_kernel_apply_results"),
-            params.get("warm_kernel_snapshots"),
-        )
-        recipe_rollback = patch_application.get("rollback") or {
+        """Report a required overlay that failed, by whether its own trees came back.
+
+        The kernel half was applied by the prelude and stays recorded in the pending replay: the prelude's settle
+        reverts it and clears the record.
+        """
+        rollback = patch_application.get("rollback") or {
             "ok": not patch_application.get("snapshot_manifest"),
             "errors": [],
         }
-        rollback_errors = [
-            *list(recipe_rollback.get("errors") or []),
-            *list(kernel_rollback.get("errors") or []),
-        ]
-        rolled_back = bool(recipe_rollback.get("ok") and kernel_rollback.get("ok"))
-        rollback_result = {
-            "ok": rolled_back,
-            "recipe": recipe_rollback,
-            "kernel": kernel_rollback,
-            "errors": rollback_errors,
-        }
+        rolled_back = bool(rollback.get("ok"))
         if live_shared_state is not None:
             if rolled_back:
-                # A successful rollback leaves nothing pending, so this replaces the record rather than merging.
-                live_shared_state.warm_replay_pending = {}
+                # The restored trees owe nothing more, so the settle must not find them in the record again.
+                live_shared_state.warm_replay_pending = {
+                    key: value
+                    for key, value in (live_shared_state.warm_replay_pending or {}).items()
+                    if not key.startswith("recipe_patch_")
+                }
                 self._save_warm_replay_pending(live_shared_state)
             else:
                 live_shared_state.set_stop_reason("warm_replay_rollback_failed")
                 self._save_warm_replay_pending(
                     live_shared_state,
                     status="rollback_failed",
-                    rollback_errors=rollback_errors,
+                    rollback_errors=list(rollback.get("errors") or []),
                 )
         return {
             "status": "required_patch_failed" if rolled_back else "required_patch_rollback_failed",
@@ -292,8 +285,7 @@ class _BenchmarkRoundsMixin:
             "error": str(patch_application.get("failure") or "required recipe timeline patch failed"),
             "required_patch_failure": patch_application,
             "failed_patch_ref": patch_application.get("failed_ref"),
-            "warm_kernel_rolled_back": bool(kernel_rollback.get("ok")),
-            "warm_replay_rollback": rollback_result,
+            "warm_replay_rollback": rollback,
             "workspace": str(output_dir),
         }
 

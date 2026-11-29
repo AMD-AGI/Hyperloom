@@ -448,6 +448,24 @@ def test_multi_file_manifest_and_target_snapshot_both_roll_back(
     assert (live / "pkg/a.py").read_text(encoding="utf-8") == "old-a\n"
     assert (live / "pkg/b.py").read_text(encoding="utf-8") == "old-b\n"
 
+    # The same apply reverted again owes nothing: its files are already back.
+    assert revert_warm_kernel_patches([applied], [snapshot]) == {"ok": True, "errors": []}
+    assert (live / "pkg/a.py").read_text(encoding="utf-8") == "old-a\n"
+
+
+def test_a_kernel_revert_that_fails_is_still_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hyperloom.orchestrator.actions.executors import _kernel_agent_tool
+
+    monkeypatch.setattr(
+        _kernel_agent_tool,
+        "_maybe_revert_kernel_patch",
+        lambda _applied: {"status": "skipped", "reason": "no applied patch manifest"},
+    )
+
+    rollback = revert_warm_kernel_patches([{"manifest_path": "/session/kernel/manifest.json"}])
+
+    assert rollback == {"ok": False, "errors": ["RuntimeError:no applied patch manifest"]}
+
 
 @pytest.mark.asyncio
 async def test_inactive_without_record(tmp_path: Path) -> None:

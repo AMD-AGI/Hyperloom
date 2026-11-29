@@ -242,7 +242,7 @@ class BenchmarkRunExecutor(_BaselineAccuracyMixin, _BenchmarkLaunchMixin, _Bench
             return refused
         application = self._prepare_round_patches(params, output_dir, shared_state)
         if isinstance(application, Mapping) and application.get("status") == "failed":
-            return self._roll_back_failed_patches(application, params, output_dir, shared_state)
+            return self._roll_back_failed_patches(application, output_dir, shared_state)
         try:
             if double_run:
                 return await self._run_cold_start_guarded_rounds(attempt, output_dir, application)

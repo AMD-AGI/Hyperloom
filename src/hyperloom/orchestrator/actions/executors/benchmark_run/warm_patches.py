@@ -732,7 +732,8 @@ def revert_warm_kernel_patches(
             continue
         try:
             reverted = _maybe_revert_kernel_patch(apply_result)
-            if reverted.get("status") != "ok":
+            # The kernel owner answers a second revert of one apply with ``skipped``: the files are already back.
+            if reverted.get("status") != "ok" and not reverted.get("already_reverted"):
                 raise RuntimeError(
                     str(
                         reverted.get("error")
@@ -747,17 +748,3 @@ def revert_warm_kernel_patches(
         restored = restore_warm_kernel_snapshots(snapshots)
         errors.extend(restored.get("errors") or [])
     return {"ok": not errors, "errors": errors}
-
-
-def _rollback_warm_kernel_apply_results(
-    results: Any,
-    snapshots: Any = None,
-) -> dict[str, Any]:
-    """Rollback kernel mutations and report whether every restore succeeded."""
-    if not isinstance(results, list):
-        return {"ok": False, "errors": ["invalid_apply_results"]}
-
-    return revert_warm_kernel_patches(
-        [r for r in results if isinstance(r, dict)],
-        list(snapshots) if isinstance(snapshots, list) else None,
-    )

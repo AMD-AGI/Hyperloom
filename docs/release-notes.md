@@ -558,6 +558,15 @@ it.
   `unrestored_operator_files` change shape, and `stash_failed`,
   `artifact_backup_failed` and the `patch_reverse_dry_run` check no longer
   occur. See [Upgrade](reference/upgrade.md).
+- **A warm replay whose required overlay fails no longer stops the session.**
+  A replay with a kernel overlay and a required patch timeline had its kernel
+  overlay taken back twice when a patch did not apply, by the round and again
+  by the settle; the second revert counted as a failure and the session
+  stopped with `warm_replay_rollback_failed` on restored trees. The kernel
+  overlay is now taken back once, by the settle, the replay ends
+  `required_patch_failed` and the session goes on; a resume that finds the
+  overlay already taken back does the same. The round's result drops
+  `warm_kernel_rolled_back`. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

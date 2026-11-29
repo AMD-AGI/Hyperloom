@@ -3444,6 +3444,118 @@ def test_a_resume_rolls_back_a_replay_that_died_after_committing_its_overlays(tm
     assert (tree / "python" / "sglang" / "srt" / "environ.py").read_text(encoding="utf-8") == _STOCK_ENVIRON
 
 
+_STALE_OVERLAY = """\
+diff --git a/python/sglang/srt/environ.py b/python/sglang/srt/environ.py
+--- a/python/sglang/srt/environ.py
++++ b/python/sglang/srt/environ.py
+@@ -1,2 +1,2 @@
+ # sglang environ
+-SGLANG_Y = 0
++SGLANG_Y = 1
+"""
+_KERNEL_PATCH = """\
+diff --git a/pkg/kernel.py b/pkg/kernel.py
+--- a/pkg/kernel.py
++++ b/pkg/kernel.py
+@@ -1 +1 @@
+-stock-kernel
++replayed-kernel
+"""
+
+
+def _combined_replay_whose_overlay_fails(tmp_path: Path) -> tuple[Coordinator, Path, Path, _StubTask, dict]:
+    """A combined replay: the kernel half landed, and the second required overlay does not apply.
+
+    Returns the Coordinator, the framework checkout, the kernel file, the replay task and the round's result.
+    """
+    from hyperloom.orchestrator.actions.executors._kernel_agent_tool import _maybe_apply_kernel_patch
+    from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
+
+    tree = _stock_sglang_tree(tmp_path / "sglang")
+    kernel_root, materialized = tmp_path / "kernels", tmp_path / "materialized"
+    for root, text in ((kernel_root, "stock-kernel\n"), (materialized, "replayed-kernel\n")):
+        (root / "pkg").mkdir(parents=True)
+        (root / "pkg" / "kernel.py").write_text(text, encoding="utf-8")
+    kernel_patch = tmp_path / "kernel.patch"
+    kernel_patch.write_text(_KERNEL_PATCH, encoding="utf-8")
+    kernel_file = kernel_root / "pkg" / "kernel.py"
+    applied = _maybe_apply_kernel_patch(
+        {
+            "patch_path": str(kernel_patch),
+            "target_file": str(kernel_file),
+            "snapshot_dir": str(materialized),
+            "kernel_repo": str(kernel_root),
+        },
+        session_dir=tmp_path,
+        kernel_id="replayed",
+    )
+    assert applied["status"] == "ok"
+    assert kernel_file.read_text(encoding="utf-8") == "replayed-kernel\n"
+
+    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
+    coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 5.0}
+    coord.shared_state.warm_replay_pending = {
+        "task_id": "warm",
+        "status": "enqueued",
+        "kernel_apply_results": [applied],
+        "kernel_snapshots": [],
+    }
+    params = {
+        "baseline_tput_anchor": 600.0,
+        "required_patch_timeline": True,
+        "patches": [
+            {"patch_file": f"patch/overlays/000001/0{idx}.patch", "patch_content": text, "framework_root": str(tree)}
+            for idx, text in enumerate((_PPE_OVERLAY, _STALE_OVERLAY))
+        ],
+        "warm_kernel_apply_results": [applied],
+        "warm_kernel_snapshots": [],
+    }
+    workspace = tmp_path / "runs" / "replay_warm_recipe" / "warm"
+    workspace.mkdir(parents=True)
+    executor = BaselineExecutor(session_dir=tmp_path)
+    application = executor._prepare_round_patches(params, workspace, coord.shared_state)
+    assert application["status"] == "failed"
+    result = executor._roll_back_failed_patches(application, workspace, coord.shared_state)
+    return coord, tree, kernel_file, _StubTask(task_id="warm", params=params, state="failed"), result
+
+
+def test_a_failed_required_overlay_leaves_the_kernel_half_to_the_settle(tmp_path):
+    coord, tree, kernel_file, task, result = _combined_replay_whose_overlay_fails(tmp_path)
+
+    assert result["status"] == result["error_class"] == "required_patch_failed"
+    assert "warm_kernel_rolled_back" not in result
+    assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+    assert kernel_file.read_text(encoding="utf-8") == "replayed-kernel\n"
+    pending = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["warm_replay_pending"]
+    assert pending["kernel_apply_results"] == task.params["warm_kernel_apply_results"]
+    assert not [key for key in pending if key.startswith("recipe_patch_")]
+
+    verdict = coord.phase_prelude.promote_warm_replay(result, task=task)
+
+    assert verdict is Verdict.FAILED
+    assert kernel_file.read_text(encoding="utf-8") == "stock-kernel\n"
+    assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+    outcome = coord.shared_state.warm_replay_outcome
+    assert (outcome["status"], outcome["error_class"]) == ("failed", "required_patch_failed")
+    assert coord.shared_state.stop_reason in (None, "")
+    assert coord.shared_state.warm_replay_pending == {}
+
+
+def test_a_resume_after_the_kernel_half_was_reverted_but_not_saved_rolls_back_cleanly(tmp_path):
+    coord, tree, kernel_file, task, result = _combined_replay_whose_overlay_fails(tmp_path)
+    before_the_settle = json.loads((tmp_path / "state.json").read_text(encoding="utf-8"))["warm_replay_pending"]
+    assert coord.phase_prelude.rollback_combined_warm(result, task) == {"ok": True, "errors": []}
+
+    coord.shared_state.warm_replay_pending = before_the_settle
+    rollback = coord.phase_prelude.rollback_combined_warm({}, None)
+
+    assert rollback == {"ok": True, "errors": []}
+    assert kernel_file.read_text(encoding="utf-8") == "stock-kernel\n"
+    assert _tree_git(tree, "status", "--porcelain", "--ignored") == ""
+    assert coord.shared_state.stop_reason in (None, "")
+    assert coord.shared_state.warm_replay_pending == {}
+
+
 def test_a_refused_replay_leaves_an_overlay_the_tree_already_held_uncommitted(tmp_path):
     from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import (
         _apply_warm_patches,
