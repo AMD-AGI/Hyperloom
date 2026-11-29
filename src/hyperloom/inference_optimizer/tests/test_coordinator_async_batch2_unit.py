@@ -2978,7 +2978,9 @@ async def test_an_agent_cannot_queue_an_integrate_patch_that_names_no_specialist
     coord.shared_state.phase = "FRAMEWORK_AGENT"
     coord.shared_state.baseline_tput = 1000.0
 
-    await coord.router.handle_intent("orchestration", _integrate_request(channel, {"source_phase": "FRAMEWORK_AGENT"}))
+    params = {"source_phase": "FRAMEWORK_AGENT", "enablement_launch_only": True}
+
+    await coord.router.handle_intent("orchestration", _integrate_request(channel, params))
 
     assert await _observed(coord, "policy_denied", "rule") == ["integrate_patch_no_specialist"]
     assert await _integrate_tasks(coord) == []

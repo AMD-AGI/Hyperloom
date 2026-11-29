@@ -238,8 +238,6 @@ class IntentRouter(CoordinatorCollaborator):
             )
         specialist_task_id = str(params.get("specialist_task_id") or "").strip()
         if not specialist_task_id:
-            if params.get("enablement_launch_only"):
-                return None
             return PolicyDenied(
                 "integrate_patch names no specialist",
                 rule="integrate_patch_no_specialist",
