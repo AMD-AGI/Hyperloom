@@ -3959,7 +3959,9 @@ What is measured does not change: the checkout's `HEAD` plus the candidate.
   restored). A symbolic link you changed or added is left in place during the
   measurement.
 * After a KEEP the uncommitted work goes back on top of the kept commit. A
-  file you and the candidate both changed is merged; when it does not merge
+  file you and the candidate both changed is merged. It does not merge when
+  both changed the same lines, when one of you removed or renamed the file
+  the other changed, or when both created it; then
   the result is `failed` with `integrate_restore_incomplete`, the session
   stops with `patch_recovery_incomplete`, `recovery_errors` names the file and
   the copy of yours kept under the window, and `hyperloom optimize --resume`
@@ -4002,10 +4004,10 @@ What is measured does not change: the checkout's `HEAD` plus the candidate.
   written back) and reports `reversed` only when a patch file had to be taken
   out. `tree_replaced` is a list of roots, judged from the candidate's files:
   a root is replaced when none of them holds what the candidate wrote, at
-  least one holds something else than before the candidate, and no patch of
-  the candidate reverses there; a tree where every such file holds what it
-  held before is not reported, and uncommitted work set aside goes back into
-  it. `unrestored_stash_oid` becomes `unrestored_operator_files`
+  least one holds something the window never recorded for it (neither your
+  file nor `HEAD`'s), and no patch of the candidate reverses there; a tree
+  where every such file holds what it held before is not reported, and
+  uncommitted work set aside goes back into it. `unrestored_stash_oid` becomes `unrestored_operator_files`
   (`{"window", "files"}`): uncommitted work that was set aside in a replaced
   tree stays under the window's directory. `<git dir>/hyperloom-source-tree-id`
   is no longer written or read, so a candidate file edited by hand after a

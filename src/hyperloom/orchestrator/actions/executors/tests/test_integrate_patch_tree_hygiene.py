@@ -131,14 +131,15 @@ def _enclosed(root: Path) -> Path:
 
 
 def _below_the_top(root: Path) -> Path:
-    """A package directory of a checkout whose top holds other files and uncommitted work of the operator's."""
+    """A package directory of a checkout whose top holds other files and uncommitted work of the operator's, an edit
+    of the file the candidate changes among it."""
     outer = root.parent
     _fill(outer, {"setup.py": "SETUP = 1\n", ".gitignore": "*.so\n"})
     _fill(root)
     _git(outer, "init", "-q", "-b", "main")
     _git(outer, "add", "-A")
     _git(outer, "commit", "-qm", "base")
-    _fill(outer, {"setup.py": "SETUP = 2\n", "notes.md": "mine\n"})
+    _fill(outer, {"setup.py": "SETUP = 2\n", "notes.md": "mine\n", f"{root.name}/engine.py": _ENGINE_MINE})
     return root
 
 
@@ -305,8 +306,13 @@ async def test_a_candidate_for_a_directory_below_its_checkouts_top_is_written_th
         "framework/engine.py",
         "framework/fast/path.py",
     ]
-    assert _git(top, "status", "--porcelain=v1").splitlines() == [" M setup.py", "?? notes.md"]
+    assert _git(top, "status", "--porcelain=v1").splitlines() == [
+        " M framework/engine.py",
+        " M setup.py",
+        "?? notes.md",
+    ]
     assert (top / "setup.py").read_text(encoding="utf-8") == "SETUP = 2\n"
+    assert (site.tree / "engine.py").read_text(encoding="utf-8") == "mine\n" + _ENGINE_KEPT
 
 
 @pytest.mark.asyncio
@@ -521,6 +527,21 @@ def _placing_the_second_candidate_file(real):
     return seam
 
 
+def _once_the_shared_file_went_back(real):
+    """Dies on the restore after the one of the file both the operator and the candidate changed."""
+    went_back = False
+
+    def seam(first, directory, temp):
+        nonlocal went_back
+        if went_back:
+            raise _Kill
+        restored = real(first, directory, temp)
+        went_back = first.path.endswith("engine.py")
+        return restored
+
+    return seam
+
+
 def _refreshing_the_checkout_index(real):
     def seam(found, files, env=None):
         if env is None:
@@ -550,6 +571,7 @@ _KILLS = {
     "committed, not accepted": (ChangeWindow, "accept", _always(_dies), 110.0),
     "mid give-back": (change, "restore_file", _counted(2), 110.0),
     "mid undo": (change, "restore_file", _counted(3), 90.0),
+    "mid undo, shared file back": (change, "restore_file", _once_the_shared_file_went_back, 90.0),
 }
 _CHECKOUT_ONLY = {"mid set-aside", "committing persisted", "HEAD moved, index not refreshed", "mid give-back"}
 
@@ -568,7 +590,7 @@ def _no_cleanup_after_death(monkeypatch) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("point", list(_KILLS))
-@pytest.mark.parametrize("kind", ["dirty_checkout", "plain"])
+@pytest.mark.parametrize("kind", ["dirty_checkout", "below_the_top", "plain"])
 async def test_a_kill_at_any_point_is_settled_by_the_resume_pass(tmp_path: Path, monkeypatch, kind, point) -> None:
     if kind == "plain" and point in _CHECKOUT_ONLY:
         pytest.skip("a tree without a checkout has no uncommitted work to set aside and no commit")
