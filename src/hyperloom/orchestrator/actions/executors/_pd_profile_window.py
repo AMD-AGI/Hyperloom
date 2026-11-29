@@ -86,10 +86,8 @@ async def pd_step_profile_window(prof_body: dict[str, Any], since_unix: float):
     finally:
         if not open_task.done():
             open_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await open_task
-            except (asyncio.CancelledError, OSError, RuntimeError, ValueError) as exc:
-                log.debug("profile_executor: PD window task ended during cleanup: %r", exc)
         elif not open_task.cancelled():
             failure = open_task.exception()
         if opened:

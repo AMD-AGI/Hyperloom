@@ -23,8 +23,7 @@ from ._analysis_run import AnalysisRun
 from ._collective_candidates_inject import _inject_collective_candidates
 from ._io_utils import append_log
 from ._pd_gates import evaluate_node_gates, gate_pd_candidates, node_shares, node_shares_record, pd_gate_policy
-from ._pd_jobs import PdSplitContext, pd_node_name, pd_report_jobs
-from .analysis_route import AnalysisRoute
+from ._pd_jobs import PdSplitContext, pd_node_traces, pd_report_jobs
 from .tracelens_skill_runner import (
     TraceLensSkillRequest,
     TraceLensSkillRunResult,
@@ -76,11 +75,7 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
     health. Each node is gated on its own report column.
     """
     args = run.args
-    if run.route is not AnalysisRoute.AGENT:
-        raise RuntimeError("pd_multi_trace_requires_agent_route: a PD multi-trace analysis runs the TraceLens agent")
-    node_traces = {role: list(paths or []) for role, paths in (pd_input.get("role_node_traces") or {}).items()}
-    if not node_traces.get("decode"):
-        raise RuntimeError("pd_multi_trace_without_decode: no decode node trace to focus the analysis on")
+    node_traces = pd_input["role_node_traces"]
     _step(run, "check_tracelens_dependencies")
     tl_root, tl_internal_root, skill = tla._check_tracelens_checkout(args, run.log_path)
     tla.require_claude_sdk()
@@ -101,11 +96,7 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
     )
     run.run_meta["selection"].update({"requested_mode": focus_mode, "pd_jobs": jobs})
     run.artifacts["tracelens_steady_state_trace"] = jobs[0]["trace_path"]
-    raw_traces = {
-        pd_node_name(phase, node): Path(trace)
-        for phase, paths in node_traces.items()
-        for node, trace in enumerate(paths)
-    }
+    raw_traces = {node: Path(trace) for node, trace in pd_node_traces(node_traces).items()}
     focus = jobs[0]
     request = TraceLensSkillRequest(
         skill_path=skill,

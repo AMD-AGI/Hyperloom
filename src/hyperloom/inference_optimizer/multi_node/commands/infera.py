@@ -390,7 +390,7 @@ def _infera_ensure_frontend(state: dict[str, Any], model: str, timeout: int) -> 
     results: list[dict] = []
     for target in infera_support.role_ssh_targets(state, "router"):
         ip = str(target["podIP"])
-        ssh_port = int(target.get("sshPort") or 0)
+        ssh_port = int(target.get("sshPort") or _mn_cli._infera_default_ssh_port(state))
         payload = infera_support.frontend_ensure_payload(infera_support.frontend_port(ip, service_url), model)
         info(f"ensure-frontend: ssh -> {ip}:{ssh_port}")
         try:

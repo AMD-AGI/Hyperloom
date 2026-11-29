@@ -15,7 +15,7 @@ _RUNTIME_REL = Path("runtime") / "multi_node_state.json"
 
 def resolve_state_file() -> Path:
     """Return the multi-node CLI state file path for the current process."""
-    explicit = os.environ.get("MULTI_NODE_STATE_FILE", "").strip() or os.environ.get("MULTI_NODE_STATE", "").strip()
+    explicit = os.environ.get("MULTI_NODE_STATE_FILE", "").strip()
     if explicit:
         return Path(explicit)
     pinned = os.environ.get(ENV_CURRENT_SESSION_DIR, "").strip()

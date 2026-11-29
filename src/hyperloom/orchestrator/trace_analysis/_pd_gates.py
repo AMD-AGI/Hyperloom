@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,15 +31,16 @@ def pd_gate_policy() -> str:
 
 
 def node_shares(analysis_json: Path) -> dict[str, WorkloadShares]:
-    """Each node's shares from ``analysis.json`` ``executive_summary.node_metrics``, in column order."""
-    try:
-        report = json.loads(analysis_json.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    """Each node's shares from ``analysis.json`` ``executive_summary.node_metrics``, in column order.
+
+    Raises:
+        RuntimeError: the report has no per-node Executive Summary columns.
+    """
+    report = json.loads(analysis_json.read_text(encoding="utf-8"))
     summary = report.get("executive_summary") if isinstance(report, dict) else None
     metrics = summary.get("node_metrics") if isinstance(summary, dict) else None
-    if not isinstance(metrics, dict):
-        return {}
+    if not isinstance(metrics, dict) or not metrics:
+        raise RuntimeError(f"pd_node_metrics_missing: no per-node Executive Summary columns in {analysis_json}")
     return {
         str(node): WorkloadShares(
             idle_pct=values.get("idle_pct"),
@@ -57,7 +58,7 @@ class NodeGateVerdict:
 
     node: str
     shares: WorkloadShares
-    warnings: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[dict[str, Any]]
     exempt: bool = False
 
     @property

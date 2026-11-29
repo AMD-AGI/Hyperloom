@@ -20,6 +20,7 @@ from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure, remember_trace_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
 from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
 from .trace_analyze import PD_ROLE_TRACE_KEY
@@ -649,11 +650,7 @@ def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis:
     selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
     pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
     if pd_input:
-        node_traces = {
-            f"{role}_{node}": str(trace)
-            for role in ("decode", "prefill")
-            for node, trace in enumerate((pd_input.get("role_node_traces") or {}).get(role) or [])
-        }
+        node_traces = pd_node_traces(pd_input.get("role_node_traces") or {})
     else:
         node_traces = {main_role: str((profile_result.get("role_traces") or {}).get(main_role) or "")}
     warnings = [

@@ -40,6 +40,15 @@ def pd_node_name(phase: str, node: int) -> str:
     return f"{phase}_{node}"
 
 
+def pd_node_traces(role_node_traces: dict[str, list[str]]) -> dict[str, str]:
+    """Each PD node's raw trace by its TraceLens node id, decode nodes first."""
+    return {
+        pd_node_name(phase, node): str(trace)
+        for phase in _PHASE_ORDER
+        for node, trace in enumerate(role_node_traces.get(phase) or [])
+    }
+
+
 def _decode_chunk(
     trace_path: Path,
     split: PdSplitContext,
@@ -71,8 +80,8 @@ def pd_report_jobs(
     split: PdSplitContext,
     *,
     platform: str,
-    focus_mode: str = DECODE_ONLY_OR_GENERIC_MODE,
-    health_warnings: list[dict[str, Any]] | None = None,
+    focus_mode: str,
+    health_warnings: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """One job per server node, decode first: decode nodes as split chunks, prefill nodes as captured.
 
@@ -91,7 +100,7 @@ def pd_report_jobs(
                     split,
                     pd_node_name(phase, node),
                     focus_mode if focus else DECODE_ONLY_OR_GENERIC_MODE,
-                    health_warnings if focus and health_warnings is not None else [],
+                    health_warnings if focus else [],
                 )
             job: dict[str, Any] = {"phase": phase, "node": node, "trace_path": str(trace_path), "platform": platform}
             if capture_folder is not None:

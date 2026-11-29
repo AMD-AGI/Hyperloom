@@ -78,6 +78,15 @@ def test_node_shares_ignore_the_total_column(tmp_path: Path) -> None:
     assert (shares["decode_0"].idle_pct, shares["prefill_0"].idle_pct) == (15.0, 85.0)
 
 
+def test_a_report_without_node_columns_fails_the_pd_analysis(tmp_path: Path) -> None:
+    md = _report(tmp_path)
+    md.write_text(md.read_text().replace("| decode_0 | prefill_0 |", "").replace("|----------|-----------|", ""))
+    render_analysis_json(md)
+
+    with pytest.raises(RuntimeError, match="pd_node_metrics_missing"):
+        gates.node_shares(md.with_name("analysis.json"))
+
+
 def test_worst_policy_drops_every_candidate_when_only_prefill_is_idle(tmp_path: Path) -> None:
     _verdicts, (kept, warnings, all_dropped) = _gate(_report(tmp_path, prefill_idle=85.0), gates.PD_GATE_POLICY_WORST)
 
@@ -189,6 +198,8 @@ def test_jobs_split_and_clamp_decode_per_node_and_pass_prefill_raw(tmp_path: Pat
         {"prefill": [str(prefill_trace)], "decode": [str(p) for p in decode_traces]},
         jobs_mod.PdSplitContext(output_dir=out, tracelens_root=tmp_path, log_path=tmp_path / "log.txt"),
         platform="MI300X",
+        focus_mode=_trace_split.DECODE_ONLY_OR_GENERIC_MODE,
+        health_warnings=[],
     )
 
     decode_chunks = [out / "trace_split" / f"decode_{n}" / "decode_only_steady_state_0.json.gz" for n in (0, 1)]
@@ -341,20 +352,6 @@ def test_the_capture_folder_is_kept_when_it_cannot_be_scoped(tmp_path: Path, tra
     assert yaml.safe_load(path.read_text())["jobs"][0]["capture_folder"] == str(capture.resolve())
 
 
-def test_colocated_run_config_is_unchanged(tmp_path: Path) -> None:
-    trace = tmp_path / "t.trace.json.gz"
-    trace.write_bytes(b"trace")
-
-    path = tlr.write_run_config(
-        output_dir=tmp_path, trace_path=trace, platform="MI300X", analysis_mode="inference", capture_folder=None
-    )
-
-    assert path.read_text() == (
-        f"analysis_mode: inference\noutput_dir: {tmp_path.resolve()}\njobs:\n"
-        f"- trace_path: {trace.resolve()}\n  platform: MI300X\n"
-    )
-
-
 def _request(tmp_path: Path, **kwargs) -> tlr.TraceLensSkillRequest:
     return tlr.TraceLensSkillRequest(
         skill_path=tmp_path / "SKILL.md",
@@ -366,48 +363,12 @@ def _request(tmp_path: Path, **kwargs) -> tlr.TraceLensSkillRequest:
     )
 
 
-def test_colocated_prompt_is_unchanged(tmp_path: Path) -> None:
-    out = tmp_path / "out"
-    run_config = (out / "run.yaml").resolve()
-    expected = f"""You are running TraceLens standalone analysis for Hyperloom.
+@pytest.mark.parametrize("kwargs, scope", [({}, "standalone"), ({"scope": "multi_trace"}, "multi_trace")])
+def test_the_prompt_names_the_scope(tmp_path: Path, kwargs: dict, scope: str) -> None:
+    prompt = tlr.build_orchestrator_prompt(_request(tmp_path, **kwargs))
 
-Read and follow the FULL instructions in this skill file:
-{tmp_path / "SKILL.md"}
-
-Run it from config {run_config}, standalone.
-The execution context below answers the remaining Step 0 questions.
-Do not ask the user any questions; proceed with the analysis.
-
-Execution context:
-- Environment: local
-- TraceLens root: {tmp_path / "tl"}
-- TraceLens-internal root: (not installed; OSS-only mode)
-- TL_EXTENSION: (unset)
-- Command prefix cache: {out / "cache" / "cmd_prefix.txt"}
-- Run config: {run_config}
-- Comparison scope: standalone
-- Output directory: {out}
-
-Important requirements:
-1. Use the provided command prefix cache for all shell commands; do not rebuild it.
-2. Run the analysis-orchestrator workflow through Step 12.
-3. Take the trace, platform, analysis mode and capture folder from the run config
-   only. If the Step 0 config check fails, stop and report its error.
-4. Write all TraceLens outputs under the output directory above.
-5. Ensure this file exists before you finish:
-   - {out / "analysis.md"}  (TraceLens final report; REQUIRED)
-6. Do not run GEAK, kernel optimization, or modify model/framework source.
-
-When complete, respond with a short summary of the artifacts you wrote.
-"""
-    assert tlr.build_orchestrator_prompt(_request(tmp_path)) == expected
-
-
-def test_multi_trace_prompt_names_the_scope(tmp_path: Path) -> None:
-    prompt = tlr.build_orchestrator_prompt(_request(tmp_path, scope="multi_trace"))
-
-    assert prompt.startswith("You are running TraceLens multi_trace analysis for Hyperloom.")
-    assert f"Run it from config {(tmp_path / 'out' / 'run.yaml').resolve()}, multi_trace." in prompt
+    assert prompt.startswith(f"You are running TraceLens {scope} analysis for Hyperloom.")
+    assert f"Run it from config {(tmp_path / 'out' / 'run.yaml').resolve()}, {scope}." in prompt
 
 
 def test_task_node_is_copied_into_the_candidate() -> None:

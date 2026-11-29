@@ -113,10 +113,7 @@ def pd_profile_mode() -> str:
 def _pd_step_window(role: str) -> dict[str, Any]:
     """The step-window fields of ``role``'s start body: its step count, stage split and shape recording."""
     env_key, default_steps, by_stage = _PD_ROLE_PROFILE_STEPS[role]
-    try:
-        steps = int(os.environ.get(env_key, "") or default_steps)
-    except ValueError:
-        steps = default_steps
+    steps = int(os.environ.get(env_key, "") or default_steps)
     return {"num_steps": max(1, steps), "profile_by_stage": by_stage, "record_shapes": True}
 
 

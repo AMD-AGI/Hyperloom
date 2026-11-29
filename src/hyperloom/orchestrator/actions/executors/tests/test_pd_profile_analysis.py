@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,6 +27,12 @@ _PD_INPUT = {
     "role_node_traces": {"decode": ["/t/decode/1-TP-0.trace.json.gz"], "prefill": ["/t/prefill/1-TP-0.trace.json.gz"]},
     "trace_dir": "/t",
 }
+
+
+def test_the_cli_imports_without_tracelens() -> None:
+    probe = "import sys; sys.modules['TraceLens'] = None; import hyperloom.inference_optimizer.cli.executors"
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr[-2000:]
 
 
 def test_capture_health_check_finds_a_role_capture_folder(tmp_path: Path) -> None:

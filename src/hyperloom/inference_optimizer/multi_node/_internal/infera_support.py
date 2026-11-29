@@ -26,7 +26,7 @@ def frontend_port(ip: str, service_url: str) -> int:
     A service name in the URL maps its own port onto the pod, so only a URL naming the pod's IP fixes the port.
     """
     try:
-        parts = urlsplit((service_url or "").strip())
+        parts = urlsplit(service_url.strip())
         port = parts.port
     except ValueError:
         return INFERA_FRONTEND_DEFAULT_PORT
