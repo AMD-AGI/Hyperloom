@@ -1,80 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Path-scoped patch snapshot / restore / commit primitives for git worktrees."""
+"""Proof that an accepted patch stack rebuilds the tree it was kept in: replayed from its base commit in an isolated
+clone, or, for a root without one, read back from the tree that holds it."""
 
 from __future__ import annotations
 
 import atexit
 import hashlib
-import json
 import os
 import shutil
 import tempfile
 import subprocess
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Sequence
 
-from hyperloom_common.git_safety import repo_root, safe_directory_args
-from hyperloom_common.unified_diff import strip_path_components
-
-from ....specialists.patch_safety import patch_file_targets
-from ._nogit_patch import _P_LEVELS, _PATCH_DEV_NULL
-
-
-def _target_resolves(framework_root: Path, raw: str, lvl: int) -> bool:
-    """Whether patch target ``raw`` stripped at ``-p<lvl>`` names an existing path."""
-    if not raw or raw == _PATCH_DEV_NULL:
-        return False
-    try:
-        return (framework_root / strip_path_components(raw, lvl)).exists()
-    except OSError:
-        return False
-
-
-def _commit_strip_level(framework_root: Path, pairs: list[tuple[str, str]]) -> int:
-    """Pick the ``-p`` strip level resolving the most targets to existing files."""
-    best_lvl, best_hits = 1, -1
-    for lvl in _P_LEVELS:
-        hits = sum(_target_resolves(framework_root, raw, lvl) for old, new in pairs for raw in (new, old))
-        if hits > best_hits:
-            best_hits, best_lvl = hits, lvl
-    return best_lvl
-
-
-def _split_patch_targets(
-    framework_root: Path, pairs: list[tuple[str, str]], upserted: list[str], deleted: list[str]
-) -> None:
-    """Append one patch's upserted and deleted targets that are not listed yet."""
-    lvl = _commit_strip_level(framework_root, pairs)
-    for old, new in pairs:
-        rel_new = strip_path_components(new, lvl) if new and new != _PATCH_DEV_NULL else None
-        rel_old = strip_path_components(old, lvl) if old and old != _PATCH_DEV_NULL else None
-        try:
-            new_exists = bool(rel_new) and (framework_root / rel_new).exists()
-        except OSError:
-            new_exists = False
-        if rel_new and new_exists:
-            if rel_new not in upserted:
-                upserted.append(rel_new)
-        elif rel_old:
-            if rel_old not in deleted:
-                deleted.append(rel_old)
-
-
-def _patch_touched_paths_split(framework_root: Path, patches: list[Path]) -> tuple[list[str], list[str]]:
-    """Classify applied patch targets as upserted or deleted."""
-    upserted: list[str] = []
-    deleted: list[str] = []
-    for patch in patches:
-        try:
-            text = patch.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        pairs = patch_file_targets(text)
-        if pairs:
-            _split_patch_targets(framework_root, pairs, upserted, deleted)
-    return upserted, deleted
+from hyperloom_common.git_safety import repo_root
+from hyperloom_common.patch_apply import STRIP_LEVELS
 
 
 #: Git's own identity for the throwaway replay commits; the source repository's
@@ -434,7 +376,7 @@ def _step_inventory(tree: Path, *, prefix: str = "") -> dict[str, str] | None:
 
 def _apply_at_some_level(tree: Path, patch: Path) -> bool:
     """Apply ``patch`` inside ``tree`` at the first level that takes it."""
-    for level in _P_LEVELS:
+    for level in STRIP_LEVELS:
         check = _git(tree, "apply", "--check", f"-p{level}", str(patch), timeout=60)
         if check is None or check.returncode != 0:
             continue
@@ -562,7 +504,7 @@ def overlay_inventory_without_base(tree: Path, patch: Path) -> dict[str, str] | 
     an untrustworthy path, or any ambiguity about which reading applies.
     """
     proven: list[int] = []
-    for level in _P_LEVELS:
+    for level in STRIP_LEVELS:
         reverses = _git(tree, "apply", "-R", "--check", f"-p{level}", str(patch), timeout=60)
         if reverses is not None and reverses.returncode == 0:
             proven.append(level)
@@ -682,175 +624,7 @@ def replayed_stack_ops(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _patch_touched_paths(framework_root: Path, patches: list[Path]) -> list[str]:
-    """Repo-relative paths to stage, for callers that need no upsert/delete split."""
-    upserted, deleted = _patch_touched_paths_split(framework_root, patches)
-    return list(dict.fromkeys(upserted + deleted))
-
-
-def _patch_touched_paths_from_text(patch_content: str) -> list[str]:
-    """Repo-relative paths a diff's headers may resolve to, before it is applied."""
-    paths: list[str] = []
-    for pair in patch_file_targets(patch_content):
-        for raw in pair:
-            if raw in (_PATCH_DEV_NULL, ""):
-                continue
-            for level in _P_LEVELS:
-                path = Path(strip_path_components(raw, level))
-                if not path.is_absolute() and ".." not in path.parts:
-                    paths.append(path.as_posix())
-    return list(dict.fromkeys(paths))
-
-
-def _index_entries(repo_path: str, paths: list[str]) -> dict[str, str]:
-    """Map each tracked path to its ``git ls-files -s`` record."""
-    result = subprocess.run(
-        ["git", *safe_directory_args(["ls-files", "-s", "-z", "--", *paths], cwd=repo_path)],
-        cwd=repo_path,
-        capture_output=True,
-        timeout=30,
-        check=True,
-    )
-    entries: dict[str, str] = {}
-    for record in result.stdout.decode(errors="replace").split("\0"):
-        if record:
-            entries[record.partition("\t")[2]] = record
-    return entries
-
-
-def _create_patch_snapshot(
-    repo_path: str,
-    patch_contents: list[str],
-    output_dir: Path,
-) -> dict[str, Any]:
-    """Snapshot the worktree content, mode and index entry of patch-touched paths."""
-    touched = list(
-        dict.fromkeys(path for content in patch_contents for path in _patch_touched_paths_from_text(content))
-    )
-    if not touched:
-        raise ValueError("patch has no touched text paths")
-    snapshot_dir = output_dir / "warm_patch_snapshot"
-    if snapshot_dir.exists():
-        shutil.rmtree(snapshot_dir)
-    snapshot_dir.mkdir(parents=True, exist_ok=True)
-    root = Path(repo_path).resolve()
-    index_entries = _index_entries(repo_path, touched)
-    rows: list[dict[str, Any]] = []
-    for index, rel in enumerate(touched):
-        target = (root / rel).resolve()
-        target.relative_to(root)
-        if (root / rel).is_symlink():
-            raise ValueError(f"patch target must not be a symlink: {rel}")
-        backup = snapshot_dir / f"{index:04d}.bin"
-        existed = target.is_file() and not target.is_symlink()
-        mode = target.stat().st_mode & 0o7777 if existed else None
-        if existed:
-            backup.write_bytes(target.read_bytes())
-        rows.append(
-            {
-                "path": rel,
-                "existed": existed,
-                "mode": mode,
-                "backup": str(backup) if existed else "",
-                "index_entry": index_entries.get(rel, ""),
-            }
-        )
-    manifest_path = snapshot_dir / "manifest.json"
-    manifest = {
-        "repo_path": str(root),
-        "paths": rows,
-        "manifest_path": str(manifest_path),
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    return manifest
-
-
-def _snapshot_backup_bytes(row: dict[str, Any]) -> bytes:
-    """The content a snapshot row backed up for its path."""
-    return Path(str(row.get("backup") or "")).read_bytes()
-
-
-def _restore_worktree_path(target: Path, row: dict[str, Any]) -> None:
-    """Put one snapshotted path back on disk: its backed-up bytes and mode, or absent when it did not exist."""
-    if row.get("existed"):
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(_snapshot_backup_bytes(row))
-        if row.get("mode") is not None:
-            target.chmod(int(row["mode"]))
-    elif target.exists() or target.is_symlink():
-        target.unlink()
-
-
-def _restore_index_entry(repo: str, rel: str, entry: str) -> None:
-    """Put ``rel``'s git index entry back to ``entry``, removing it when the snapshot recorded none."""
-    if not entry:
-        subprocess.run(
-            ["git", "update-index", "--force-remove", "--", rel],
-            cwd=repo,
-            capture_output=True,
-            timeout=15,
-            check=True,
-        )
-        return
-    metadata, entry_path = entry.split("\t", 1)
-    mode, blob, stage = metadata.split()
-    if stage != "0" or entry_path != rel:
-        raise ValueError("unsupported pre-existing unmerged index entry")
-    subprocess.run(
-        ["git", "update-index", "--cacheinfo", mode, blob, rel],
-        cwd=repo,
-        capture_output=True,
-        timeout=15,
-        check=True,
-    )
-
-
-def _verify_restored_row(repo: str, row: dict[str, Any], entry: str) -> None:
-    """Raise unless the worktree bytes and the index entry came back exactly as the snapshot recorded them."""
-    rel = str(row.get("path") or "")
-    target = Path(repo) / rel
-    if row.get("existed"):
-        if not target.is_file() or target.read_bytes() != _snapshot_backup_bytes(row):
-            raise OSError("worktree restore verification failed")
-    elif target.exists() or target.is_symlink():
-        raise OSError("removed path still exists after restore")
-    if _index_entries(repo, [rel]).get(rel, "") != entry:
-        raise OSError("index restore verification failed")
-
-
-def _restore_snapshot_row(repo: str, row: dict[str, Any]) -> str:
-    """Restore one snapshotted path and its index entry; return why it failed, or ``""`` when it took."""
-    rel = str(row.get("path") or "")
-    entry = str(row.get("index_entry") or "").strip()
-    try:
-        _restore_worktree_path(Path(repo) / rel, row)
-        _restore_index_entry(repo, rel, entry)
-        _verify_restored_row(repo, row, entry)
-    except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
-        return f"{rel}:{type(exc).__name__}:{exc}"
-    return ""
-
-
-def _restore_patch_snapshot(manifest: dict[str, Any]) -> dict[str, Any]:
-    """Restore exact touched paths/index entries; never reset unrelated work."""
-    repo = str(manifest.get("repo_path") or "")
-    errors: list[str] = []
-    for row in manifest.get("paths") or []:
-        if not isinstance(row, dict):
-            continue
-        failure = _restore_snapshot_row(repo, row)
-        if failure:
-            errors.append(failure)
-    return {"ok": not errors, "errors": errors}
-
-
 __all__ = [
-    "_commit_strip_level",
-    "_create_patch_snapshot",
-    "_patch_touched_paths",
-    "_patch_touched_paths_from_text",
-    "_patch_touched_paths_split",
-    "_restore_patch_snapshot",
     "overlay_inventory_without_base",
     "replayed_stack_ops",
 ]

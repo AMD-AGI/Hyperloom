@@ -310,8 +310,9 @@ async def test_patch_ref_is_read_when_the_entry_carries_no_content(fake_repo, re
             "",
             "path_escapes_tree",
         ),
+        ("@@ -1 +1 @@\n-patched = False\n+patched = True\n", "", "missing_touched_paths"),
     ],
-    ids=["ref-missing", "no-content-no-ref", "not-a-diff", "escapes-tree"],
+    ids=["ref-missing", "no-content-no-ref", "not-a-diff", "escapes-tree", "names-no-file"],
 )
 async def test_an_overlay_that_is_not_one_to_apply_refuses_the_replay(
     fake_repo, replay, session_dir, content, patch_ref, reason

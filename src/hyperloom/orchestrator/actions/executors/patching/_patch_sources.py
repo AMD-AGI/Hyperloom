@@ -19,11 +19,10 @@ from hyperloom.inference_optimizer.framework_paths import (
     resolve_session_framework_root,
 )
 
-from . import _patch_snapshot
+from . import _stack_replay_proof
 from ....delivery.checkout import checkout_of
 from ....specialists.patch_safety import resolve_patch_apply_root
 from .._integrate_attempt import IntegrateAttempt
-from ._nogit_patch import _is_within
 from ._patch_artifacts import _resolve_artifact_target
 
 log = logging.getLogger(__name__)
@@ -418,7 +417,7 @@ def _resolve_patch_paths(
             )
             continue
         resolved = p.resolve()
-        if not any(_is_within(resolved, root) for root in allowed_roots):
+        if not any(resolved.is_relative_to(root) for root in allowed_roots):
             log.warning(
                 "integrate_patch: patch %r resolves outside the specialist workspace (%s); dropping for safety",
                 c,
@@ -452,7 +451,7 @@ def _declared_stack_ops(patch_root: str, patches: list[Path], *, base_sha: str) 
     tree, over the ORDERED stack, because a patch's preimage is the tree its
     predecessors left behind rather than this root's base or the final tree.
     """
-    replayed = _patch_snapshot.replayed_stack_ops(Path(patch_root), patches, base_sha=base_sha)
+    replayed = _stack_replay_proof.replayed_stack_ops(Path(patch_root), patches, base_sha=base_sha)
     if replayed is not None:
         return replayed
     if base_sha:
@@ -481,7 +480,7 @@ def _declared_stack_ops(patch_root: str, patches: list[Path], *, base_sha: str) 
     # what the overlay must contain, not evidence that the patch applied cleanly.
     overlaid: dict[str, dict[str, str]] = {}
     for patch in patches:
-        ops = _patch_snapshot.overlay_inventory_without_base(Path(patch_root), patch)
+        ops = _stack_replay_proof.overlay_inventory_without_base(Path(patch_root), patch)
         if ops is None:
             log.warning(
                 "integrate_patch: enablement KEEP cannot resolve %s against the "

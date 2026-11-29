@@ -15,8 +15,6 @@ from hyperloom_common.coerce import to_float
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 
-from ._nogit_patch import _is_within
-
 
 @dataclass
 class _ArtifactSpec:
@@ -97,17 +95,17 @@ def _resolve_artifact_target(rel_target: str) -> tuple[Path, str, Path] | None:
     if Path(rel).is_absolute():
         cand = Path(rel).resolve()
         for root in roots:
-            if _is_within(cand, root):
+            if cand.is_relative_to(root):
                 return cand, cand.relative_to(root).as_posix(), root
         return None
     # Prefer a root whose tree already holds the target's parent dir.
     for root in roots:
         for cand in _artifact_candidates(root, rel):
-            if _is_within(cand, root) and cand.parent.is_dir():
+            if cand.is_relative_to(root) and cand.parent.is_dir():
                 return cand, cand.relative_to(root).as_posix(), root
     for root in roots:
         for cand in _artifact_candidates(root, rel):
-            if _is_within(cand, root):
+            if cand.is_relative_to(root):
                 return cand, cand.relative_to(root).as_posix(), root
     return None
 
@@ -168,7 +166,7 @@ def _resolve_artifact_specs(
             errors.append({"artifact": src_rel, "error": "source_not_found"})
             continue
         src_resolved = src.resolve()
-        if not any(_is_within(src_resolved, root) for root in allowed_roots):
+        if not any(src_resolved.is_relative_to(root) for root in allowed_roots):
             errors.append({"artifact": src_rel, "error": "source_outside_workspace"})
             continue
         resolved = _resolve_artifact_target(tgt_rel)

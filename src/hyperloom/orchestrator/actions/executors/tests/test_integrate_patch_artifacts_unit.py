@@ -16,7 +16,6 @@ from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts a
 from hyperloom.orchestrator.actions.executors.integrate._integrate_apply import _install_artifacts
 from hyperloom.orchestrator.delivery import change
 from hyperloom.orchestrator.delivery.change import ChangeWindow, open_window
-from hyperloom.orchestrator.delivery import ledger
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.task_registry import Task
 
@@ -298,34 +297,6 @@ def _git_repo(path: Path) -> Path:
     subprocess.run(["git", "-C", str(path), "add", "-A"], check=True, capture_output=True, env=env)
     subprocess.run(["git", "-C", str(path), "commit", "-m", "init"], check=True, capture_output=True, env=env)
     return path
-
-
-@pytest.mark.parametrize("existed", [False, True])
-def test_restore_never_follows_a_replaced_target_symlink(tmp_path, existed):
-    unrelated = tmp_path / "unrelated"
-    unrelated.write_text("DO NOT TOUCH")
-    target = tmp_path / "candidate"
-    try:
-        target.symlink_to(unrelated)
-    except OSError:
-        pytest.skip("file symlinks unavailable")
-    backup = tmp_path / "original.bak"
-    backup.write_text("ORIGINAL")
-    record = {
-        "target": str(target),
-        "existed": existed,
-        "backup": str(backup) if existed else None,
-        "pre_image_sha256": ledger.file_digest(backup) if existed else "",
-    }
-    restored, errors = ledger.restore_records([record])
-    assert unrelated.read_text() == "DO NOT TOUCH"
-    if existed:
-        assert errors
-        assert restored == []
-    else:
-        assert not errors
-        assert restored == [str(target)]
-        assert not target.is_symlink()
 
 
 # ---- _resolve_artifact_target: absolute-within-root (Option A) ------------

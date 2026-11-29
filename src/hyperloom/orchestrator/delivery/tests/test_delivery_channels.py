@@ -5,17 +5,11 @@
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
-from hyperloom.orchestrator.actions.executors.patching._nogit_patch import (
-    _apply_patch_no_git,
-    _reverse_applies_cleanly,
-)
-from hyperloom.orchestrator.delivery import file_digest, ledger
+from hyperloom.orchestrator.delivery import ledger
+from hyperloom.orchestrator.delivery.change import Undone, Written, open_window, reopen_window
 from hyperloom.orchestrator.delivery.deliverable import declared_targets
 from hyperloom_common.git_safety import recorded_admin_dir
 from hyperloom.orchestrator.specialists import subprocess_harvest
@@ -72,50 +66,26 @@ def test_an_uncommitted_worktree_edit_is_still_harvested(tmp_path: Path) -> None
     assert "copy_of_mod.py" not in diff
 
 
-@pytest.mark.skipif(shutil.which("patch") is None, reason="POSIX patch is not installed")
-def test_the_non_git_channel_records_every_backup_before_it_mutates(tmp_path: Path) -> None:
+def test_a_change_to_a_tree_without_a_repository_is_on_disk_before_the_tree_is_written(tmp_path: Path) -> None:
     root = tmp_path / "wheel"
     root.mkdir()
     target = root / "mod.py"
     target.write_text("one\n", encoding="utf-8")
-    pre_image = file_digest(target)
-    patch = tmp_path / "p.diff"
-    patch.write_text(
-        "--- a/mod.py\n+++ b/mod.py\n@@ -1 +1 @@\n-one\n+two\n",
-        encoding="utf-8",
-    )
-    backup_root = tmp_path / "backups"
+    pre_image = ledger.file_digest(target)
+    session = tmp_path / "session"
+    window = open_window(session, "test", "wheel")
 
-    result = _apply_patch_no_git(root, patch, backup_root)
-    assert result.ok, result.error
+    landed = window.land(root, "--- a/mod.py\n+++ b/mod.py\n@@ -1 +1 @@\n-one\n+two\n", "edit")
+
+    assert isinstance(landed, Written)
     assert target.read_text(encoding="utf-8") == "two\n"
+    # The record is on disk, not only in the window the caller happens to hold.
+    (recorded,) = ledger.load_writes(window.directory)
+    assert recorded.target == target
+    assert recorded.pre.sha256 == pre_image
+    assert (window.directory / recorded.pre_copy).read_text(encoding="utf-8") == "one\n"
 
-    # The record is on disk, not only in the list the caller happens to hold.
-    persisted = ledger.load_records(backup_root)
-    assert [r["target"] for r in persisted] == [str(target)]
-    assert persisted[0]["pre_image_sha256"] == pre_image
-
-    # A process that lost the in-memory records still restores the tree.
-    _reverted, errors = ledger.restore_records(ledger.load_records(backup_root))
-    assert not errors, errors
+    # A process that never held the window still restores the tree.
+    undone = reopen_window(session, window.id).undo()
+    assert isinstance(undone, Undone) and undone.restored == (str(target),)
     assert target.read_text(encoding="utf-8") == "one\n"
-
-
-@pytest.mark.skipif(shutil.which("patch") is None, reason="POSIX patch is not installed")
-def test_a_near_miss_is_not_accepted_as_already_applied(tmp_path: Path) -> None:
-    root = tmp_path / "wheel"
-    root.mkdir()
-    target = root / "mod.py"
-    patch = tmp_path / "p.diff"
-    patch.write_text(
-        "--- a/mod.py\n+++ b/mod.py\n@@ -1,3 +1,3 @@\n ctx\n-one\n+two\n ctx2\n",
-        encoding="utf-8",
-    )
-
-    target.write_text("ctx\ntwo\nctx2\n", encoding="utf-8")
-    assert _reverse_applies_cleanly(root, patch)
-
-    # The same file with an unrelated extra line is not the post-image, however
-    # willing ``patch`` is to match it one line down.
-    target.write_text("extra\nctx\ntwo\nctx2\n", encoding="utf-8")
-    assert not _reverse_applies_cleanly(root, patch), "an offset-only match is not the post-image"

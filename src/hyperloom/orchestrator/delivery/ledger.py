@@ -4,8 +4,7 @@
 """Durable record of what a change writes to a live tree, made before the first write.
 
 A change window records, per file, what the file held and what it will hold, checkpoints the batch, and only then
-writes; :func:`restore_file` takes a file back to the first of the images recorded for it. The backup records of a
-no-git apply are the older shape of the same ledger and are read by the functions that take a backup root.
+writes; :func:`restore_file` takes a file back to the first of the images recorded for it.
 """
 
 from __future__ import annotations
@@ -22,12 +21,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.io import append_jsonl, fsync_directory
+from hyperloom_common.io import fsync_directory
 
 log = logging.getLogger(__name__)
-
-#: Filename of the ledger within a backup root.
-LEDGER_NAME = "backup_ledger.jsonl"
 
 #: Filename of the ledger within a change window's directory.
 WINDOW_LEDGER = "ledger.jsonl"
@@ -58,72 +54,6 @@ def file_digest(path: Path) -> str:
     return digest.hexdigest()
 
 
-def ledger_path(backup_root: Path | str) -> Path:
-    """Return ``<backup_root>/backup_ledger.jsonl``."""
-    return Path(backup_root) / LEDGER_NAME
-
-
-def append_record(backup_root: Path | str, record: Mapping[str, Any]) -> bool:
-    """Append one backup record, before the file it describes is mutated.
-
-    Args:
-        backup_root: Directory the apply writes its backups under.
-        record: The backup record to persist.
-
-    Returns:
-        bool: Whether the record reached disk. A caller that gets ``False``
-        must not mutate the file the record describes.
-    """
-    target = ledger_path(backup_root)
-    try:
-        append_jsonl(target, dict(record), make_parents=True, fsync=True)
-    except OSError as exc:
-        log.error("delivery: could not append backup ledger %s (%s)", target, exc)
-        return False
-    return True
-
-
-def load_records(backup_root: Path | str) -> list[dict[str, Any]]:
-    """Read back every persisted backup record, in the order they were taken.
-
-    Args:
-        backup_root: Directory the apply wrote its backups under.
-
-    Returns:
-        list[dict[str, Any]]: The records, empty when no backup was ever taken
-        under this root. A malformed line is skipped so the surviving records
-        still restore the files they name.
-    """
-    target = ledger_path(backup_root)
-    try:
-        text = target.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
-    out: list[dict[str, Any]] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            row = json.loads(stripped)
-        except ValueError:
-            log.warning("delivery: skipping malformed backup ledger line in %s", target)
-            continue
-        if isinstance(row, dict) and row.get("kind") == _CHECKPOINT:
-            continue
-        out.append(row)
-    return out
-
-
-def _backup_of(record: Mapping[str, Any]) -> Any:
-    """The copy a record names.
-
-    ``backup_path`` is the legacy no-git key, read until no resumable backup ledger or warm-tree ``nogit_backups``
-    record can carry it.
-    """
-    return record.get("backup_path", record.get("backup"))
-
-
 def _names_absolute_path(value: Any) -> bool:
     """Whether *value* is a non-empty string naming an absolute path."""
     return isinstance(value, str) and bool(value) and Path(value).is_absolute()
@@ -141,69 +71,6 @@ def _is_file_mode(value: Any) -> bool:
     exactly rather than with ``isinstance``.
     """
     return type(value) is int and 0 <= value <= 0o7777
-
-
-def _validate_restore_record(record: Mapping[str, Any]) -> None:
-    target = record.get("target")
-    if not _names_absolute_path(target):
-        raise ValueError(f"invalid backup target: {target!r}")
-    existed = record.get("existed")
-    if not isinstance(existed, bool):
-        raise ValueError(f"invalid backup existence: {target}")
-    backup = _backup_of(record)
-    if backup is not None and not _names_absolute_path(backup):
-        raise ValueError(f"invalid backup path: {target}")
-    mode = record.get("mode")
-    if mode is not None and not _is_file_mode(mode):
-        raise ValueError(f"invalid backup mode: {target}")
-    if existed and not (backup and _is_sha256(record.get("pre_image_sha256"))):
-        raise ValueError(f"incomplete backup preimage: {target}")
-
-
-def mark_prepared(backup_root: Path | str) -> bool:
-    """Commit all preceding backup bytes before the corresponding mutation starts."""
-    target = ledger_path(backup_root)
-    try:
-        data = target.read_bytes() if target.exists() else b""
-        for record in load_records(backup_root):
-            backup = _backup_of(record)
-            if backup:
-                # Windows fsync needs write access; POSIX also accepts read-only backup descriptors.
-                with Path(backup).open("rb+" if os.name == "nt" else "rb") as stream:
-                    os.fsync(stream.fileno())
-        return append_record(backup_root, _checkpoint(data))
-    except (OSError, ValueError, TypeError) as exc:
-        log.error("delivery: could not commit prepared backups %s (%s)", target, exc)
-        return False
-
-
-def load_prepared_records(backup_root: Path | str) -> list[dict[str, Any]]:
-    """Read the records the last checkpoint committed, discarding any later tail.
-
-    One root is shared by every mutation batch an attempt takes, so the ledger
-    reads as ``records… checkpoint`` repeated: a batch's records are all written
-    before it mutates anything, and its checkpoint is written before the first
-    mutation of the batch starts. Records past the last checkpoint therefore
-    describe mutations that never ran, and restoring from them would overwrite
-    live content with a preimage that was never displaced. Dropping that tail is
-    what lets the committed prefix -- an earlier patch of the same attempt, fully
-    applied -- still be reverted when a later batch dies mid-preparation.
-
-    Args:
-        backup_root: Directory the apply wrote its backups under.
-
-    Returns:
-        list[dict[str, Any]]: The committed records, in the order they were
-        taken; empty when no batch ever committed under this root.
-
-    Raises:
-        ValueError: The committed prefix does not match its checkpoint, or holds
-            a record that cannot describe a restore.
-    """
-    committed = _committed_rows(ledger_path(backup_root))
-    for record in committed:
-        _validate_restore_record(record)
-    return committed
 
 
 def _checkpoint(data: bytes) -> dict[str, Any]:
@@ -242,60 +109,6 @@ def _committed_rows(ledger: Path) -> list[dict[str, Any]]:
     if staged:
         log.warning("delivery: ignoring %d uncommitted record(s) in %s", len(staged), ledger)
     return committed
-
-
-def _restore_target(name: str, record: Mapping[str, Any]) -> None:
-    """Bring one target back to its first preimage and verify the result."""
-    target = Path(name)
-    if not record["existed"]:
-        target.unlink(missing_ok=True)
-        if target.exists():
-            raise OSError(f"created target still present: {name}")
-        return
-    if target.is_symlink():
-        raise ValueError(f"existing backup target became a symlink: {name}")
-    backup = _backup_of(record)
-    digest = record["pre_image_sha256"]
-    if file_digest(target) != digest:
-        if file_digest(Path(backup)) != digest:
-            raise ValueError(f"missing or corrupt backup: {name}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(backup, target)
-    mode = record.get("mode")
-    if mode is not None:
-        target.chmod(mode)
-    if file_digest(target) != digest:
-        raise OSError(f"preimage verification failed: {name}")
-
-
-def restore_records(records: Sequence[Mapping[str, Any]]) -> tuple[list[str], list[str]]:
-    """Restore each target's first preimage, verifying before reporting completion.
-
-    Intermediate backups are not recovery destinations: after A -> B -> C the
-    target must end at A, including when a retry follows a partially completed
-    restore. A target already at that preimage needs no surviving backup file.
-    """
-    first: dict[str, Mapping[str, Any]] = {}
-    errors: list[str] = []
-    for record in records:
-        try:
-            _validate_restore_record(record)
-            target = os.path.abspath(record["target"])
-            if any(parent.is_symlink() for parent in Path(target).parents):
-                raise ValueError(f"backup target parent is a symlink: {target}")
-            first.setdefault(target, record)
-        except (OSError, ValueError, TypeError) as exc:
-            errors.append(str(exc))
-    if errors:
-        return [], errors
-    restored: list[str] = []
-    for name, record in reversed(first.items()):
-        try:
-            _restore_target(name, record)
-            restored.append(name)
-        except (OSError, ValueError, TypeError) as exc:
-            errors.append(f"{name}: {exc}")
-    return restored, errors
 
 
 @dataclass(frozen=True)
@@ -453,20 +266,13 @@ def restore_file(first: WrittenFile, directory: Path, temp: Path) -> bool:
 
 __all__ = [
     "ABSENT",
-    "LEDGER_NAME",
     "WINDOW_LEDGER",
     "FileImage",
     "WrittenFile",
-    "append_record",
     "file_digest",
     "image_of",
-    "ledger_path",
-    "load_prepared_records",
-    "load_records",
     "load_writes",
-    "mark_prepared",
     "place_file",
     "record_writes",
     "restore_file",
-    "restore_records",
 ]

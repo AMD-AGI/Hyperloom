@@ -17,7 +17,6 @@ from hyperloom_common.patch_apply import Refusal, named_files
 
 from ....delivery.change import ChangeWindow, Present, Unsettled, Written, open_window
 from ....delivery.checkout import Checkout, checkout_of, dirty_paths, read_blob
-from ..patching._patch_snapshot import _patch_touched_paths_from_text
 from ..patching.patch_conflict_merge import STRATEGY_THREE_WAY, MergeRefused, merge_onto
 
 log = logging.getLogger(__name__)
@@ -99,7 +98,7 @@ def _warm_patch_text(patch: Mapping[str, Any]) -> _OverlayText:
 
 
 def _unusable_patch_reason(content: str, patch_file: str) -> str:
-    from ....specialists.patch_safety import is_unified_diff, patch_escapes_tree
+    from ....specialists.patch_safety import is_unified_diff, patch_escapes_tree, patch_file_targets
 
     if not is_unified_diff(content) or "GIT binary patch" in content:
         log.warning("baseline_executor: skipping warm patch %s — not a unified diff", patch_file)
@@ -108,7 +107,7 @@ def _unusable_patch_reason(content: str, patch_file: str) -> str:
     if escape is not None:
         log.warning("baseline_executor: skipping warm patch %s — path escapes tree: %r", patch_file, escape)
         return "path_escapes_tree"
-    if not _patch_touched_paths_from_text(content):
+    if all(side in ("", "/dev/null") for pair in patch_file_targets(content) for side in pair):
         return "missing_touched_paths"
     return ""
 

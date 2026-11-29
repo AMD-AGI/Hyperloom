@@ -29,8 +29,6 @@ from hyperloom.orchestrator.actions.executors.patching._patch_sources import (
     _resolve_framework_root,
     _resolve_patch_paths,
 )
-from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _is_git_tree
-from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _apply_patch_no_git
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.delivery.change import ChangeWindow, Phase, open_windows, window_record
@@ -2018,54 +2016,6 @@ async def test_setup_replay_runs_off_the_event_loop_thread(tmp_path: Path, monke
     assert seen["ident"] != loop_ident
     assert result is not None
     assert result["status"] == "no_patches"
-
-
-def test_is_git_tree_non_git(tmp_path: Path) -> None:
-    assert _is_git_tree(tmp_path) is False
-
-
-def test_is_git_tree_git_repo(tmp_path: Path) -> None:
-    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
-    assert _is_git_tree(tmp_path) is True
-
-
-def test_apply_patch_no_git_rejects_path_traversal_before_apply(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    framework_root = tmp_path / "fw"
-    framework_root.mkdir()
-    outside = tmp_path / "outside.py"
-    outside.write_text("SAFE\n", encoding="utf-8")
-    patch_file = tmp_path / "escape.patch"
-    patch_file.write_text(
-        "diff --git a/../outside.py b/../outside.py\n"
-        "--- a/../outside.py\n"
-        "+++ b/../outside.py\n"
-        "@@ -1 +1 @@\n"
-        "-SAFE\n"
-        "+PWNED\n",
-        encoding="utf-8",
-    )
-    calls: list[list[str]] = []
-
-    def fake_run(cmd, *args, **kwargs):
-        calls.append(list(cmd))
-        # Dry-run accepts the target so the test exercises Hyperloom's own
-        # boundary check before real apply.
-        if "--dry-run" in cmd:
-            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
-        raise AssertionError("real patch apply must not run for escaping targets")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-
-    result = _apply_patch_no_git(framework_root, patch_file, tmp_path / "backups")
-
-    assert result.ok is False
-    assert "escapes framework root" in result.error
-    assert result.backups == []
-    assert outside.read_text(encoding="utf-8") == "SAFE\n"
-    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(

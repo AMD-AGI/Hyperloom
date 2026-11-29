@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
-from hyperloom.orchestrator.actions.executors.patching import _patch_snapshot as patch_snapshot
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_refusals as integrate_refusals
 from hyperloom.orchestrator.tests._helpers import git_repo_tracking
@@ -249,51 +248,6 @@ def test_preflight_missing_targets_read_error(tmp_path):
     # A directory path -> read_text raises OSError -> skipped
     records = integrate_refusals._preflight_missing_targets(tmp_path, [tmp_path])
     assert records == []
-
-
-_DIFF = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-old\n+new\n"
-
-
-def test_patch_touched_paths_returns_only_patched_file(tmp_path):
-    # Patch-targeted file exists; an unrelated dirty file does not.
-    (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "mod.py").write_text("new\n", encoding="utf-8")
-    (tmp_path / "unrelated.py").write_text("dirty\n", encoding="utf-8")
-    patch = tmp_path / "p.patch"
-    patch.write_text(_DIFF, encoding="utf-8")
-
-    touched = patch_snapshot._patch_touched_paths(tmp_path, [patch])
-    assert touched == ["pkg/mod.py"]
-    assert "unrelated.py" not in touched
-
-
-def test_patch_touched_paths_skips_unresolvable_and_creations(tmp_path):
-    # Creation patch: new file present (strip level 1), old is /dev/null.
-    (tmp_path / "new.py").write_text("content\n", encoding="utf-8")
-    create = "--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+content\n"
-    patch = tmp_path / "c.patch"
-    patch.write_text(create, encoding="utf-8")
-    assert patch_snapshot._patch_touched_paths(tmp_path, [patch]) == ["new.py"]
-
-
-def test_patch_touched_paths_emits_deleted_path(tmp_path):
-    """A pure-deletion patch emits the OLD path so git add -A stages the removal."""
-    delete = "--- a/pkg/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-content\n"
-    patch = tmp_path / "d.patch"
-    patch.write_text(delete, encoding="utf-8")
-    assert patch_snapshot._patch_touched_paths(tmp_path, [patch]) == ["pkg/gone.py"]
-
-
-def test_patch_touched_paths_mixed_create_and_delete(tmp_path):
-    """A patch that creates one file and deletes another emits both paths."""
-    (tmp_path / "kept.py").write_text("hi\n", encoding="utf-8")
-    mixed = "--- /dev/null\n+++ b/kept.py\n@@ -0,0 +1 @@\n+hi\n--- a/dropped.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
-    patch = tmp_path / "m.patch"
-    patch.write_text(mixed, encoding="utf-8")
-    assert sorted(patch_snapshot._patch_touched_paths(tmp_path, [patch])) == [
-        "dropped.py",
-        "kept.py",
-    ]
 
 
 @pytest.mark.parametrize("patch_dir", ["patches", "worktree/patches"], ids=["workspace", "worktree"])
