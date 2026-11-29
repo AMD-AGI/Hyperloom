@@ -17,6 +17,7 @@ from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.actions.executors.workload import _agentx_checkpoint
 from hyperloom.orchestrator.actions.executors._suite import held_test
+from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors._suite.held_test import HeldPass, HeldTest, RoundPurpose
 from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import (
@@ -60,7 +61,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (cache / "staging_manifest.json").write_bytes(_STAGED)
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: f"/venv/{framework}/python")
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
     return session_dir
 
 
@@ -103,7 +104,7 @@ def test_every_point_of_a_session_with_a_frozen_base_runs_on_the_suite(session) 
 
 
 def test_a_client_only_session_runs_external_rounds_against_its_server(session, tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: "http://10.0.0.2:30000")
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: "http://10.0.0.2:30000")
     rounds = _rounds()
     monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
     point = _write_point(tmp_path / "slot" / "point.yaml")

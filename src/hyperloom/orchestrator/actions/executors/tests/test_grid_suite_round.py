@@ -30,6 +30,7 @@ from hyperloom.orchestrator.actions.executors.grid import _grid_base, _grid_runn
 from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
 from hyperloom.orchestrator.actions.executors._suite import held_test
 from hyperloom.orchestrator.actions.executors._suite.held_test import HeldPass, HeldTest, RoundPurpose
+from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _CAPACITY_SERVER_LOG
@@ -82,7 +83,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setenv(_SCRUBBED_ENV, "1")
     monkeypatch.setattr(_grid_runner, "_resolve_session_dir", lambda: session)
     monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: sys.executable)
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
     stopped: list[Path] = []
 
     def record_stop(pid_dir):
@@ -446,9 +447,7 @@ class _cancelled_scope:
 def test_a_multi_node_variant_restarts_the_cluster_and_measures_it_externally_after_a_discarded_pass(
     monkeypatch, suite
 ):
-    from hyperloom.orchestrator.actions.executors import _multi_node_env
-
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: "http://10.0.0.2:30000")
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: "http://10.0.0.2:30000")
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
     monkeypatch.setattr(_multi_node_env, "mn_bench_warmup_enabled", lambda: True)
     restarts: list[str] = []
@@ -607,12 +606,11 @@ def test_a_multi_node_variant_is_admitted_for_a_warmup_round_beside_its_two_pass
     monkeypatch, suite, left_sec, passes
 ):
     """The grid admits a variant before its config says the host holds no server: room for one round it never runs."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env
 
     async def restart(run, at, rounds):
         return None
 
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: "http://10.0.0.2:30000")
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: "http://10.0.0.2:30000")
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
     monkeypatch.setattr(_multi_node_env, "mn_bench_warmup_enabled", lambda: True)
     monkeypatch.setattr(_grid_runner, "_restart_multi_node_server", restart)

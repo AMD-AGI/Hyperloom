@@ -20,8 +20,6 @@ from hyperloom.inference_optimizer.grid_server_args import merge_server_args
 from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
 from inference_suite.argv import tokenize_server_args_preserving_json
 
-from .._multi_node_env import is_multi_node
-
 log = logging.getLogger(__name__)
 
 
@@ -103,6 +101,8 @@ def _expert_parallel_arg(text: str, framework: str | None, envs: Mapping[str, An
     Raises:
         ValueError: When ``text`` pins an expert-parallel size other than ``envs["EP"]``.
     """
+    from .._multi_node_env import is_multi_node
+
     size = int(envs.get("EP") or 1)
     row = expert_parallel_flag(framework)
     if row is None or size <= 1 or is_multi_node():

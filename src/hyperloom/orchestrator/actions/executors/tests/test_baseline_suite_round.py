@@ -25,6 +25,7 @@ import yaml
 
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from hyperloom.orchestrator.actions.executors._suite import held_test
+from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED, WARMUP_SEED
 from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
@@ -93,7 +94,7 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     (cache / "staging_manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: sys.executable)
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: None)
 
     stopped: list[Path] = []
     monkeypatch.setattr(held_test, "stop", lambda pid_dir: stopped.append(Path(pid_dir)) or Reaped((), ()))
@@ -566,9 +567,7 @@ def test_an_eval_failure_of_a_suite_round_is_eval_rooted() -> None:
 
 def _multi_node(monkeypatch) -> list[str]:
     """Make the session a multi-node one whose cluster restarts are recorded, not run; returns the restarts."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_env
-
-    monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: "http://10.0.0.2:30000")
+    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: "http://10.0.0.2:30000")
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
     monkeypatch.setattr(_multi_node_env, "mn_bench_warmup_enabled", lambda: True)
     restarts: list[str] = []

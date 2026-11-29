@@ -51,7 +51,6 @@ from .._benchmark_interpreter import _resolve_probe_python
 from .._failed_step import failed_step_error_class
 from ..gpu._gpu_pin import session_cards_mask
 from ..gpu._gpu_power import round_gpu_telemetry
-from .._multi_node_env import client_only_server_url
 from .._subprocess_kill import (
     AgentxCheckpointMissed,
     resolve_benchmark_timeouts,
@@ -214,6 +213,8 @@ def suite_route(session_dir: Path | None) -> SuiteRoute:
 
 def session_route(session_dir: Path) -> SuiteRoute | None:
     """What a round of the session at ``session_dir`` runs on inference_suite with, ``None`` when it froze no base."""
+    from .._multi_node_env import client_only_server_url
+
     frozen = frozen_base(session_dir)
     if frozen is None:
         return None
