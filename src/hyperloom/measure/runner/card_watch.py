@@ -35,11 +35,14 @@ one to one, by memory within 512 MiB, with a process of the test by what its ope
 say it holds there, such as a server and the processes it spawned, a rank of a server with several on each of its cards,
 each process of the test pairing with one holder across all the cards (a rank reports its memory on every render node
 of its server), the holders of a card passed by a launcher's place keeping their processes too, memory being the only
-evidence, each process pairing only on the card where it is expected to hold memory (where it reports its most; the ranks
-of a server pairing with one holder per card between them): while a process of the test is
-not listed, or listed more than 512 MiB from what its files say, a foreign holder within 512 MiB of what it reports on
-that card passes there and on no other card (a single-card process's card, a rank's own card, or the card of the server
-none of the other ranks pairs on); and no memory may be held that no process of this container accounts for): the result says so in its ``method``.
+evidence, each process pairing only on the card where it is expected to hold memory (where it reports its most), at most
+one of the processes that report memory on several cards pairing on each card, and the holders paired on a card holding
+together within 512 MiB of what their processes report there: while a process of the test is not listed, or listed more
+than 512 MiB from what its files say, one foreign holder passes on its expected card and on no other (a single-card
+process's card, a rank's own card, or the card of the server none of the other ranks pairs on), within 512 MiB of what
+that process reports there when the test's own holders are listed at what their files say (ranks whose files say as
+much on every card can pass it on from card to card, each card within 512 MiB); and no memory may be held
+that no process of this container accounts for): the result says so in its ``method``.
 """
 
 from __future__ import annotations
