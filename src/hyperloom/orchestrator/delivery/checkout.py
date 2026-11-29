@@ -90,12 +90,15 @@ class KeptCommit:
 @dataclass(frozen=True)
 class PreparedCommit:
     """A commit of kept files that exists as an object and that HEAD does not name yet. ``commit`` is empty when HEAD
-    already held ``files``; ``left_out`` as for :class:`KeptCommit`; ``subject`` is the first line of its message."""
+    already held ``files``; ``left_out`` as for :class:`KeptCommit`; ``subject`` is the first line of its message;
+    ``index_before`` is what the checkout's index held for ``files`` when the commit was built, one
+    ``<mode> <object> <stage>\t<path>`` entry each: none for a path it did not hold, several for an unmerged one."""
 
     commit: str
     files: tuple[str, ...]
     left_out: tuple[str, ...] = ()
     subject: str = ""
+    index_before: tuple[str, ...] = ()
 
 
 def checkout_of(tree: Path | str) -> Checkout | None:
@@ -115,13 +118,13 @@ def checkout_of(tree: Path | str) -> Checkout | None:
     return Checkout(applied.root, head.stdout.strip(), "" if below == "." else below)
 
 
-def _git(checkout: Checkout, *args: str, env: Mapping[str, str] | None = None) -> str:
+def _git(checkout: Checkout, *args: str, env: Mapping[str, str] | None = None, stdin: str | None = None) -> str:
     """The output of ``git <args>`` in ``checkout``, paths taken literally.
 
     Raises:
         OSError: Git did not succeed; the message is what it said.
     """
-    done = checkout_git(checkout.top, "--literal-pathspecs", *args, env=env)
+    done = checkout_git(checkout.top, "--literal-pathspecs", *args, env=env, stdin=stdin)
     if done.returncode != 0:
         said = done.stderr.strip() or f"exit status {done.returncode}"
         raise OSError(errno.EIO, f"git {args[0]}: {said}", str(checkout.top))
@@ -188,7 +191,9 @@ def uncommitted_change(checkout: Checkout, scratch: Path, exclude: Sequence[str]
     pre_root, post_root = scratch / _PRE, scratch / _POST
     for root in (pre_root, post_root):
         root.mkdir(parents=True)
-    paths = [path for path in _status_paths(checkout) if not path.endswith("/") and not _under(path, exclude)]
+    # A file removed from the index alone is listed twice: as deleted and as untracked.
+    listed = dict.fromkeys(_status_paths(checkout))
+    paths = sorted(path for path in listed if not path.endswith("/") and not _under(path, exclude))
     env = {_INDEX_FILE: str(scratch / "index")}
     _git(checkout, "read-tree", checkout.head, env=env)
     modes = _head_modes(checkout, paths, env)
@@ -196,7 +201,7 @@ def uncommitted_change(checkout: Checkout, scratch: Path, exclude: Sequence[str]
     for batch in _batches(at_head):
         _git(checkout, "checkout-index", f"--prefix={post_root}{os.sep}", "--", *batch, env=env)
     files: list[ChangedFile] = []
-    for path in sorted(set(paths)):
+    for path in paths:
         standing = checkout.top / path
         if modes.get(path) == _GITLINK_MODE or (standing.is_dir() and not standing.is_symlink()):
             continue
@@ -275,7 +280,13 @@ def prepare_commit(checkout: Checkout, files: Iterable[str], message: str) -> Pr
         if tree == _git(checkout, _REV_PARSE, f"{checkout.head}^{{tree}}").strip():
             return PreparedCommit("", taken, left_out)
         commit = _git(checkout, "commit-tree", tree, "-p", checkout.head, "-m", message, env=env).strip()
-    return PreparedCommit(commit, taken, left_out, message.splitlines()[0] if message else "")
+    index_before = tuple(
+        entry
+        for batch in _batches(taken)
+        for entry in _git(checkout, "ls-files", "--stage", "-z", "--", *batch).split(_NUL)
+        if entry
+    )
+    return PreparedCommit(commit, taken, left_out, message.splitlines()[0] if message else "", index_before)
 
 
 def advance_head(checkout: Checkout, prepared: PreparedCommit) -> None:
@@ -310,29 +321,20 @@ def commit_paths(checkout: Checkout, files: Iterable[str], message: str) -> Kept
     return KeptCommit(prepared.commit, prepared.left_out)
 
 
-def uncommit(checkout: Checkout, commit: str, head_before: str) -> None:
-    """Take ``commit``, made by :func:`commit_paths` on ``head_before``, back: HEAD names ``head_before`` again and
-    the index holds the files of the commit as ``head_before`` does. The tree is not written. A HEAD already at
-    ``head_before`` is left there, so this can be run again after it was cut short.
+def uncommit(checkout: Checkout, prepared: PreparedCommit, head_before: str) -> None:
+    """Take the commit ``prepared`` holds, built on ``head_before``, back, whether or not HEAD reached it: HEAD names
+    ``head_before`` and the index holds for the commit's files what it held when the commit was built, a staged edit
+    and an unresolved merge included. The tree is not written. This can be run again after it was cut short.
 
     Raises:
         OSError: HEAD names neither commit, or git refused a step.
     """
     if _git(checkout, _REV_PARSE, _HEAD).strip() != head_before:
-        _git(checkout, _UPDATE_REF, "-m", "hyperloom: undo a kept commit", _HEAD, head_before, commit)
-    changed = _git(checkout, "diff-tree", "-r", _NO_RENAMES, "--name-only", "-z", head_before, commit)
-    paths = [path for path in changed.split(_NUL) if path]
-    held: dict[str, str] = {}
-    for batch in _batches(paths):
-        for entry in _git(checkout, "ls-tree", "-z", head_before, "--", *batch).split(_NUL):
-            if entry:
-                meta, _, path = entry.partition("\t")
-                mode, _kind, oid = meta.split(" ")
-                held[path] = f"{mode},{oid},{path}"
-    for batch in _batches(paths):
-        entries = [arg for path in batch if path in held for arg in ("--cacheinfo", held[path])]
-        gone = [path for path in batch if path not in held]
-        _git(checkout, _UPDATE_INDEX, "--add", *entries, *(("--force-remove", "--", *gone) if gone else ()))
+        _git(checkout, _UPDATE_REF, "-m", "hyperloom: undo a kept commit", _HEAD, head_before, prepared.commit)
+    # An entry of mode 0 removes every stage of its path; the entries as they were are then put in again.
+    emptied = [f"0 {'0' * len(head_before)}\t{path}" for path in prepared.files]
+    records = "".join(entry + _NUL for entry in (*emptied, *prepared.index_before))
+    _git(checkout, _UPDATE_INDEX, "-z", "--index-info", stdin=records)
 
 
 def realized_diff(checkout: Checkout, commit: str, dest: Path) -> bool:

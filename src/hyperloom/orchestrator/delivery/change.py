@@ -49,7 +49,15 @@ from hyperloom_common.patch_apply import (
     compute_fuzzy,
 )
 
-from .checkout import Checkout, advance_head, checkout_of, prepare_commit, uncommit, uncommitted_change
+from .checkout import (
+    Checkout,
+    PreparedCommit,
+    advance_head,
+    checkout_of,
+    prepare_commit,
+    uncommit,
+    uncommitted_change,
+)
 from .ledger import FileImage, WrittenFile, image_of, load_writes, place_file, record_writes, restore_file
 
 log = logging.getLogger(__name__)
@@ -57,7 +65,7 @@ log = logging.getLogger(__name__)
 _RECORD = "record.json"
 _SCRATCH = "scratch"
 _SET_ASIDE_DIR = "set_aside"
-_RECORD_VERSION = 2
+_RECORD_VERSION = 3
 _DURABLE = WriteOptions(fsync=True, fsync_dir=True)
 
 LANDED_STRICT = "strict"
@@ -79,11 +87,18 @@ class Phase(str, Enum):
 
 @dataclass(frozen=True)
 class HeadMove:
-    """A commit a window made: the checkout's top, the commit HEAD named before, and the commit holding the change."""
+    """A commit a window made: the checkout's top, the commit HEAD named before, the commit holding the change, the
+    files in it, and what the checkout's index held for them before (see :class:`PreparedCommit`)."""
 
     top: str
     head_before: str
     commit: str
+    files: tuple[str, ...]
+    index_before: tuple[str, ...]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> HeadMove:
+        return cls(**{**data, "files": tuple(data["files"]), "index_before": tuple(data["index_before"])})
 
 
 @dataclass(frozen=True)
@@ -113,7 +128,7 @@ class ChangeRecord:
                 id=str(data["id"]),
                 owner=str(data["owner"]),
                 phase=Phase(data["phase"]),
-                commits=tuple(HeadMove(**move) for move in data["commits"]),
+                commits=tuple(HeadMove.from_dict(move) for move in data["commits"]),
                 message=str(data["message"]),
             )
         except (KeyError, TypeError) as wrong:
@@ -229,7 +244,7 @@ class _Landing:
 
 @dataclass(frozen=True)
 class _RootRestore:
-    """What restoring one root came to: the files that had to be written or removed, and each file that could not be
+    """What putting files back came to: the files that had to be written or removed, and each file that could not be
     restored with the reason."""
 
     restored: list[str]
@@ -251,10 +266,11 @@ def _parents(path: str) -> list[Path]:
 
 
 def _made_dirs(root: Path, path: str) -> tuple[str, ...]:
-    """The directories below ``root`` on the way to ``path`` that are not there yet, outermost first."""
+    """The directories below ``root`` on the way to ``path`` that are not there yet, outermost first. One a file
+    stands in the place of is not there: the batch that writes ``path`` removes that file first."""
     missing: list[str] = []
     for parent in reversed(_parents(path)):
-        if not (root / parent).exists():
+        if not (root / parent).is_dir():
             missing.append(parent.as_posix())
     return tuple(missing)
 
@@ -284,7 +300,6 @@ class ChangeWindow:
         self._record = record
         self._writes = writes
         self._reopened = reopened
-        self._scratch_used = 0
 
     @property
     def record(self) -> ChangeRecord:
@@ -301,9 +316,9 @@ class ChangeWindow:
         self._record = record
 
     def _scratch(self) -> Path:
-        """A directory of one computation's own, removed when the window is settled."""
-        self._scratch_used += 1
-        return self.directory / _SCRATCH / f"{len(self._writes):04d}-{self._scratch_used}"
+        """A directory of one computation's own, not there yet, removed when the window is settled. One a kill left
+        behind is never met again: no two computations share a name, in this process or a later one."""
+        return self.directory / _SCRATCH / f"{len(self._writes):04d}-{uuid.uuid4().hex[:8]}"
 
     def _temp(self, target: Path) -> Path:
         """The one name a file on its way to ``target`` has, so an undo can remove a write a kill cut short."""
@@ -406,13 +421,16 @@ class ChangeWindow:
         return Written(tuple(self._enter(root, files, _Landing(FOUND, label=label))), FOUND)
 
     def _write(self, root: Path, files: Sequence[ChangedFile], landing: _Landing) -> Written:
-        """Record the batch, checkpoint it, then write it."""
+        """Record the batch, checkpoint it, then write it: the removals first, so that a file gives way to a directory
+        the batch puts files in."""
         rows = self._enter(root, files, landing)
-        for row, file in zip(rows, files, strict=True):
+        batch = list(zip(rows, files, strict=True))
+        for row, file in batch:
             if file.post is None:
                 row.target.unlink()
                 _remove_emptied_dirs(root, row.path)
-            else:
+        for row, file in batch:
+            if file.post is not None:
                 place_file(file.post, row.target, self._temp(row.target))
         return Written(tuple(rows), landing.how)
 
@@ -475,7 +493,7 @@ class ChangeWindow:
         prepared = prepare_commit(checkout, files, message)
         if not prepared.commit:
             return Committed("", prepared.left_out)
-        move = HeadMove(str(checkout.top), checkout.head, prepared.commit)
+        move = HeadMove(str(checkout.top), checkout.head, prepared.commit, prepared.files, prepared.index_before)
         self._persist(
             replace(self._record, phase=Phase.COMMITTING, commits=(*self._record.commits, move), message=message)
         )
@@ -495,15 +513,21 @@ class ChangeWindow:
         by_target: dict[Path, list[WrittenFile]] = {}
         for write in self._writes:
             by_target.setdefault(write.target, []).append(write)
+        owed = [
+            writes
+            for writes in by_target.values()
+            if writes[0].landing == SET_ASIDE and writes[-1].landing != GIVEN_BACK
+        ]
+        untouched = [writes[0] for writes in owed if not any(map(_is_candidate, writes))]
+        put_back = self._put_back(untouched, untouched)
+        if put_back.failed:
+            failures = "; ".join(f"{path}: {why}" for path, why in put_back.failed.items())
+            raise OSError(errno.EIO, f"uncommitted work could not be given back: {failures}")
         conflicts: list[str] = []
-        for target, writes in by_target.items():
-            if writes[0].landing != SET_ASIDE or writes[-1].landing == GIVEN_BACK:
-                continue
-            if not any(map(_is_candidate, writes)):
-                restore_file(writes[0], self.directory, self._temp(target))
-            elif not self._merge_back(writes[0]):
+        for writes in owed:
+            if any(map(_is_candidate, writes)) and not self._merge_back(writes[0]):
                 kept = self.directory / writes[0].pre_copy if writes[0].pre_copy else "a removal"
-                conflicts.append(f"{target} (the uncommitted work on it is kept as {kept})")
+                conflicts.append(f"{writes[0].target} (the uncommitted work on it is kept as {kept})")
         if conflicts:
             raise OSError(errno.EBUSY, "uncommitted work does not merge with the kept change: " + "; ".join(conflicts))
         self._persist(replace(self._record, phase=Phase.ACCEPTED))
@@ -535,25 +559,32 @@ class ChangeWindow:
         """Take the change back: every commit the window made, then every file to what it held before the window.
 
         A file is restored whatever it holds now, so one the system itself rewrote after the window wrote it goes
-        back too. Undoing again, or after a kill part of the way, finishes what is left.
+        back too, and to the first image of it whichever root it was written through. Undoing again, or after a kill
+        part of the way, finishes what is left.
         """
         try:
             self._take_back_commits()
         except OSError as error:
             return Unsettled(tuple(move.top for move in self._record.commits), (str(error),))
         by_root: dict[str, dict[Path, list[WrittenFile]]] = {}
+        first: dict[Path, WrittenFile] = {}
         for write in self._writes:
             by_root.setdefault(write.root, {}).setdefault(write.target, []).append(write)
+            first.setdefault(write.target, write)
         restored: list[str] = []
         untouched: list[str] = []
         kept_aside: list[str] = []
         failed: dict[str, str] = {}
-        replaced = [root for root, targets in by_root.items() if self._reopened and self._replaced(Path(root), targets)]
+        try:
+            replaced = [root for root, targets in by_root.items() if self._reopened and self._replaced(root, targets)]
+        except OSError as error:
+            return Unsettled(tuple(by_root), (str(error),))
         for root, targets in by_root.items():
             if root in replaced or self._only_set_aside_around(root, targets, replaced):
-                kept_aside += [str(target) for target, writes in targets.items() if writes[0].landing == SET_ASIDE]
+                kept_aside += [str(target) for target in targets if first[target].landing == SET_ASIDE]
                 continue
-            outcome = self._restore_root(Path(root), targets)
+            every = [write for writes in targets.values() for write in writes]
+            outcome = self._put_back([first[target] for target in reversed(targets)], every)
             restored += outcome.restored
             failed.update(outcome.failed)
             if not outcome.restored:
@@ -565,7 +596,7 @@ class ChangeWindow:
         except OSError as error:
             return Unsettled((str(self.directory / _RECORD),), (str(error),))
         shutil.rmtree(self.directory / _SCRATCH, ignore_errors=True)
-        return Undone(tuple(restored), tuple(untouched), tuple(replaced), tuple(kept_aside))
+        return Undone(tuple(restored), tuple(untouched), tuple(replaced), tuple(dict.fromkeys(kept_aside)))
 
     @staticmethod
     def _only_set_aside_around(root: str, targets: dict[Path, list[WrittenFile]], replaced: Sequence[str]) -> bool:
@@ -575,22 +606,28 @@ class ChangeWindow:
             return False
         return any(Path(below).is_relative_to(root) for below in replaced)
 
-    def _restore_root(self, root: Path, targets: dict[Path, list[WrittenFile]]) -> _RootRestore:
-        """Restore every file of ``root`` and remove the directories made for them."""
+    def _put_back(self, firsts: Sequence[WrittenFile], writes: Sequence[WrittenFile]) -> _RootRestore:
+        """Restore each file to the image its row in ``firsts`` holds of it, and remove the directories made for
+        ``writes``. The files the window created go first and the directories next, so that a file which gave way to
+        a directory comes back in its place."""
         outcome = _RootRestore([], {})
-        for target, writes in reversed(targets.items()):
+        self._restore_files([first for first in firsts if not first.pre.sha256], outcome)
+        made = {Path(write.root) / made for write in writes for made in write.made_dirs}
+        for directory in sorted(made, key=lambda made: len(made.parts), reverse=True):
             try:
-                if restore_file(writes[0], self.directory, self._temp(target)):
-                    outcome.restored.append(str(target))
-            except OSError as error:
-                outcome.failed[str(target)] = str(error)
-        made = {made for writes in targets.values() for write in writes for made in write.made_dirs}
-        for directory in sorted(made, key=lambda made: made.count("/"), reverse=True):
-            try:
-                (root / directory).rmdir()
+                directory.rmdir()
             except OSError:  # not empty, or already gone: nothing of the window's is left in it
                 continue
+        self._restore_files([first for first in firsts if first.pre.sha256], outcome)
         return outcome
+
+    def _restore_files(self, firsts: Sequence[WrittenFile], outcome: _RootRestore) -> None:
+        for first in firsts:
+            try:
+                if restore_file(first, self.directory, self._temp(first.target)):
+                    outcome.restored.append(str(first.target))
+            except OSError as error:
+                outcome.failed[str(first.target)] = str(error)
 
     def _take_back_commits(self) -> None:
         """Move HEAD of every checkout the window committed in back to the commit it found there.
@@ -605,14 +642,21 @@ class ChangeWindow:
             if checkout.head not in (move.commit, move.head_before):
                 detail = f"HEAD is {checkout.head}, neither the kept commit {move.commit} nor {move.head_before}"
                 raise OSError(errno.EBUSY, detail, move.top)
-            uncommit(checkout, move.commit, move.head_before)
+            uncommit(
+                checkout, PreparedCommit(move.commit, move.files, index_before=move.index_before), move.head_before
+            )
 
-    def _replaced(self, root: Path, targets: dict[Path, list[WrittenFile]]) -> bool:
+    def _replaced(self, root: str, targets: dict[Path, list[WrittenFile]]) -> bool:
         """Whether ``root`` is another tree than the one this window's patches landed in: no file holds what the
-        window wrote, at least one holds neither that nor what it held before, and no patch the window landed there
-        reverses. A root that only had files installed is never judged: those are restored wherever they are. Work
-        set aside is no evidence either way: the commit it was set aside to is what a replacement would hold too. Nor
-        is a file the window found as it needed it, which it never wrote."""
+        change made it hold, at least one holds no image the window recorded for it, and no patch the window landed
+        there reverses. A root that only had files installed is never judged: those are restored wherever they are.
+        Work set aside is no evidence the tree is the window's: the commit it was set aside to is what a replacement
+        would hold too. Nor is a file the window found as it needed it, which it never wrote. A file an undo cut short
+        already gave back holds an image the window recorded, so the tree it is in is not taken for another.
+
+        Raises:
+            OSError: Git gave no answer, or a patch of the window or its scratch cannot be read or written.
+        """
         judged = {
             target: [write for write in writes if write.landing not in (SET_ASIDE, FOUND)]
             for target, writes in targets.items()
@@ -621,6 +665,9 @@ class ChangeWindow:
         patches = {(write.patch, write.label) for writes in judged.values() for write in writes if write.patch}
         if not patches:
             return False
+        recorded: dict[Path, set[FileImage]] = {}
+        for write in self._writes:
+            recorded.setdefault(write.target, set()).update((write.pre, write.post))
         strangers = 0
         for target, writes in judged.items():
             try:
@@ -630,12 +677,12 @@ class ChangeWindow:
                 continue
             if any(standing == write.post for write in writes):
                 return False
-            strangers += standing != writes[0].pre
+            strangers += standing not in recorded[target]
         if not strangers:
             return False
         for patch, _label in sorted(patches):
             text = (self.directory / patch).read_bytes().decode("utf-8", "surrogateescape")
-            if already_applied(root, text, self._scratch()):
+            if already_applied(Path(root), text, self._scratch()):
                 return False
         log.warning("change window %s: %s is not the tree the change was written to; left as it is", self.id, root)
         return True

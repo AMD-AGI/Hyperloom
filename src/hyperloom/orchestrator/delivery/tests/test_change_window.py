@@ -473,6 +473,16 @@ def test_a_head_that_names_another_commit_leaves_the_window_owed(repo: Path, ses
 
 
 def _kill_before_the_first_write(monkeypatch) -> None:
+    real = change.record_writes
+
+    def recorded_then_dies(directory: Path, writes) -> None:
+        real(directory, writes)
+        raise _Kill
+
+    monkeypatch.setattr(change, "record_writes", recorded_then_dies)
+
+
+def _kill_once_the_removals_are_done(monkeypatch) -> None:
     monkeypatch.setattr(change, "place_file", _counted(change.place_file, 1))
 
 
@@ -493,6 +503,7 @@ def _kill_before_the_ledger_is_checkpointed(monkeypatch) -> None:
     [
         _kill_before_the_ledger_is_checkpointed,
         _kill_before_the_first_write,
+        _kill_once_the_removals_are_done,
         _kill_between_two_writes,
         _kill_with_a_file_half_placed,
     ],
@@ -604,6 +615,25 @@ def test_a_kill_part_of_the_way_through_an_undo_is_finished_by_the_resume(
     assert _state(tree.parent) == before
 
 
+@pytest.mark.parametrize("resumed", [False, True], ids=["by its own process", "by the resume"])
+def test_a_file_written_through_two_roots_goes_back_to_its_first_image(
+    session: Path, tmp_path: Path, resumed: bool
+) -> None:
+    tree = _fill(tmp_path / "tree", {**_FILES, "cfg/t.json": "stock\n"})
+    built = _fill(tmp_path / "artifacts", {"t.json": "tuned\n", "made.py": "REBUILT = 1\n"})
+    before = _state(tree)
+    window = open_window(session, "test", "two roots")
+    window.land(tree, _CANDIDATE, "candidate")
+    # An artifact root inside the tree: one file the patch created, one the tree always held.
+    window.install(built / "made.py", tree / "new/sub/made.py", tree / "new")
+    window.install(built / "t.json", tree / "cfg/t.json", tree / "cfg")
+
+    undone = _resume(session)[0] if resumed else window.undo()
+
+    assert isinstance(undone, Undone) and undone.replaced == ()
+    assert _state(tree) == before
+
+
 def test_an_accepted_window_is_not_reopened_by_the_resume(repo: Path, session: Path) -> None:
     window = open_window(session, "test", "kept")
     window.land(repo, _CANDIDATE, "candidate")
@@ -668,6 +698,45 @@ def test_a_tree_whose_every_file_was_rewritten_is_restored_while_its_patch_still
 
     assert _resume(session) == [Undone((str(tree / "mod.py"),), (), ())]
     assert (tree / "mod.py").read_text() == _FILES["mod.py"]
+
+
+def test_a_resume_killed_while_judging_a_replaced_tree_is_finished_by_the_next(
+    session: Path, tmp_path: Path, monkeypatch
+) -> None:
+    tree = _fill(tmp_path / "tree")
+    open_window(session, "test", "replaced").land(tree, _CANDIDATE, "candidate")
+    shutil.rmtree(tree)
+    _fill(tree, {**_FILES, "mod.py": "another version\n"})
+    replacement = _state(tree)
+
+    def dies_computing(_tree: Path, _text: str, scratch: Path) -> bool:
+        (scratch / "p1" / "pre").mkdir(parents=True)
+        raise _Kill
+
+    monkeypatch.setattr(change, "already_applied", dies_computing)
+    with pytest.raises(_Kill):
+        _resume(session)
+    monkeypatch.undo()
+
+    assert _resume(session) == [Undone((), (), (str(tree),))]
+    assert _state(tree) == replacement
+    assert open_windows(session) == ()
+
+
+def test_a_replaced_tree_that_cannot_be_judged_leaves_the_window_owed(session: Path, tmp_path: Path) -> None:
+    tree = _fill(tmp_path / "tree")
+    window = open_window(session, "test", "unjudged")
+    window.land(tree, _CANDIDATE, "candidate")
+    shutil.rmtree(tree)
+    _fill(tree, {**_FILES, "mod.py": "another version\n"})
+    replacement = _state(tree)
+    (window.directory / "patches" / "0000.patch").unlink()
+
+    (owed,) = _resume(session)
+
+    assert isinstance(owed, Unsettled) and owed.paths == (str(tree),)
+    assert _state(tree) == replacement
+    assert [record.id for record in open_windows(session)] == [window.id]
 
 
 # what cannot be settled
@@ -743,7 +812,7 @@ def test_a_record_that_cannot_be_made_durable_leaves_the_undo_owed(repo: Path, s
 
 @pytest.mark.parametrize(
     "record",
-    ["{", json.dumps({"version": 1, "phase": "ready"}), json.dumps({"version": 2, "id": "x", "phase": "applied"})],
+    ["{", json.dumps({"version": 1, "phase": "ready"}), json.dumps({"version": 3, "id": "x", "phase": "applied"})],
     ids=["not json", "another version", "another shape"],
 )
 def test_a_record_this_build_did_not_write_is_not_read_as_one(session: Path, repo: Path, record: str) -> None:
@@ -904,6 +973,22 @@ def test_a_kept_change_is_committed_without_the_work_set_aside_which_then_goes_b
     assert _resume(session) == []
 
 
+def test_a_kept_commit_taken_back_leaves_what_was_staged_for_its_files_staged(tmp_path: Path, session: Path) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    _git(repo, "add", "mod.py")
+    before = _state(repo)
+    window = open_window(session, "test", "staged")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo, _OVERLAPPING, "candidate")
+    window.commit(checkout_of(repo), "hyperloom: keep")
+    assert _state(repo)["git"][2] != before["git"][2]
+
+    (undone,) = _resume(session)
+
+    assert isinstance(undone, Undone)
+    assert _state(repo) == before
+
+
 def test_work_that_does_not_merge_with_the_kept_change_leaves_the_window_owed(tmp_path: Path, session: Path) -> None:
     repo = _dirty_checkout(tmp_path / "repo")
     (repo / "mod.py").write_text(_FILES["mod.py"].replace("two", "2"), encoding="utf-8")
@@ -941,6 +1026,96 @@ def test_a_kill_while_giving_work_back_is_undone_by_the_resume(tmp_path: Path, s
     monkeypatch.undo()
 
     assert all(isinstance(outcome, Undone) for outcome in _resume(session))
+    assert _state(repo) == before
+
+
+#: Changes the file the operator of :func:`_dirty_checkout` staged an edit of, as a patch for ``pkg`` names it.
+_KEEP_BELOW = """diff --git a/keep.py b/keep.py
+--- a/keep.py
++++ b/keep.py
+@@ -1 +1 @@
+-KEEP = 1
++KEEP = 3
+"""
+
+
+def _directory_replaced_by_a_file(root: Path) -> Path:
+    """A checkout whose operator replaced a tracked directory by a file and left both uncommitted."""
+    _dirty_checkout(root)
+    shutil.rmtree(root / "pkg" / "old")
+    (root / "pkg" / "old").write_text("a file now\n", encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize("patch", [_OVERLAPPING, _OVERLAPPING.replace("pkg/built.so", "pkg/old/built.so")])
+def test_a_directory_the_operator_replaced_by_a_file_is_set_aside_and_comes_back(
+    tmp_path: Path, session: Path, patch: str
+) -> None:
+    repo = _directory_replaced_by_a_file(tmp_path / "repo")
+    before = _state(repo)
+    stashed = tmp_path / "stashed"
+    shutil.copytree(repo, stashed, symlinks=True)
+    _git(stashed, "stash", "push", "-q", "-u")
+    window = open_window(session, "test", "swap")
+
+    window.set_aside_uncommitted(checkout_of(repo))
+
+    assert _files(repo) == _files(stashed)
+    window.land(repo, patch, "candidate")
+    assert isinstance(window.undo(), Undone)
+    assert _state(repo) == before
+
+
+def test_a_keep_gives_back_the_file_the_operator_put_where_a_directory_was(tmp_path: Path, session: Path) -> None:
+    repo = _directory_replaced_by_a_file(tmp_path / "repo")
+    before = _state(repo)
+    window = open_window(session, "test", "swap kept")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo, _OVERLAPPING, "candidate")
+
+    window.commit(checkout_of(repo), "hyperloom: keep")
+    window.accept()
+
+    kept = _state(repo)
+    assert kept["pkg/old"] == before["pkg/old"] and "pkg/old/gone.py" not in kept
+    assert _git(repo, "show", "--name-only", "--format=", "HEAD").split() == ["mod.py"]
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["by its own process", "by the resume"])
+def test_work_set_aside_at_the_top_survives_a_change_to_the_same_file_landed_below_it(
+    tmp_path: Path, session: Path, resumed: bool
+) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    before = _state(repo)
+    window = open_window(session, "test", "below")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo / "pkg", _KEEP_BELOW, "candidate")
+    assert (repo / "pkg" / "keep.py").read_text(encoding="utf-8") == "KEEP = 3\n"
+
+    undone = _resume(session)[0] if resumed else window.undo()
+
+    assert isinstance(undone, Undone) and undone.replaced == () and undone.kept_aside == ()
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize("below", ["", "pkg"], ids=["at the top", "below the top"])
+@pytest.mark.parametrize("kill_at", range(2, 7))
+def test_an_undo_cut_short_among_work_set_aside_is_finished_by_the_resume(
+    tmp_path: Path, session: Path, monkeypatch, below: str, kill_at: int
+) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    before = _state(repo)
+    window = open_window(session, "test", "killed")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo / below, _KEEP_BELOW if below else _OVERLAPPING, "candidate")
+    monkeypatch.setattr(change, "restore_file", _counted(change.restore_file, kill_at))
+    with pytest.raises(_Kill):
+        window.undo()
+    monkeypatch.undo()
+
+    (undone,) = _resume(session)
+
+    assert isinstance(undone, Undone) and undone.replaced == () and undone.kept_aside == ()
     assert _state(repo) == before
 
 

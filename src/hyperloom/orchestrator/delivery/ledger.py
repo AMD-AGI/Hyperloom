@@ -119,15 +119,19 @@ class FileImage:
     mode: int | None = None
 
 
+#: What reading a path raises when nothing is there: no entry, or a file where the way to it needs a directory.
+_NOTHING_THERE = (FileNotFoundError, NotADirectoryError)
+
+
 def image_of(path: Path) -> FileImage:
-    """What ``path`` holds now.
+    """What ``path`` holds now. A path beyond a file holds nothing.
 
     Raises:
         OSError: Something other than a regular file is there, or the file cannot be read.
     """
     try:
         found = os.lstat(path)
-    except FileNotFoundError:
+    except _NOTHING_THERE:
         return FileImage()
     if not stat.S_ISREG(found.st_mode):
         raise OSError(errno.EINVAL, "not a regular file", str(path))
@@ -248,7 +252,10 @@ def restore_file(first: WrittenFile, directory: Path, temp: Path) -> bool:
             failed.
     """
     target = first.target
-    temp.unlink(missing_ok=True)
+    try:
+        temp.unlink()
+    except _NOTHING_THERE:
+        pass
     if image_of(target) == first.pre:
         return False
     if not first.pre.sha256:

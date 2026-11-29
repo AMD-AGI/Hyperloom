@@ -14,10 +14,13 @@ import pytest
 from hyperloom.orchestrator.delivery.checkout import (
     Checkout,
     KeptCommit,
+    PreparedCommit,
+    advance_head,
     checkout_of,
     commit_paths,
     dirty_paths,
     read_blob,
+    prepare_commit,
     realized_diff,
     uncommit,
     uncommitted_change,
@@ -364,16 +367,22 @@ def test_an_index_that_cannot_be_written_takes_the_commit_back(repo: Path) -> No
 # -- taking a commit back --------------------------------------------------------------------------------------------
 
 
+def _committed(checkout: Checkout, files: list[str]) -> PreparedCommit:
+    prepared = prepare_commit(checkout, files, MESSAGE)
+    advance_head(checkout, prepared)
+    return prepared
+
+
 def test_uncommit_moves_head_back_and_the_index_holds_the_files_as_before(repo: Path) -> None:
     _write(repo / "other.py", "staged\n")
     _git(repo, "add", "other.py")
     base, index_before = _head(repo), _git(repo, "ls-files", "-s")
     files = _candidate(repo)
     checkout = _checkout(repo)
-    kept = commit_paths(checkout, files, MESSAGE)
+    prepared = _committed(checkout, files)
 
-    uncommit(checkout, kept.commit, base)
-    uncommit(checkout, kept.commit, base)
+    uncommit(checkout, prepared, base)
+    uncommit(checkout, prepared, base)
 
     assert _head(repo) == base
     assert _git(repo, "ls-files", "-s") == index_before
@@ -381,16 +390,66 @@ def test_uncommit_moves_head_back_and_the_index_holds_the_files_as_before(repo: 
     assert _git(repo, "status", "--porcelain") == "M  other.py\n D pkg/gone.py\n M pkg/mod.py\n?? pkg/new.py\n"
 
 
+def test_uncommit_gives_the_index_back_what_was_staged_for_the_committed_files(repo: Path) -> None:
+    _write(repo / "pkg/mod.py", "staged = 1\n")
+    _write(repo / "pkg/added.py", "added\n")
+    _git(repo, "add", "pkg/mod.py", "pkg/added.py")
+    _git(repo, "rm", "-q", "--cached", "pkg/gone.py")
+    base, index_before = _head(repo), _git(repo, "ls-files", "-s")
+    files = [*_candidate(repo), "pkg/added.py"]
+    checkout = _checkout(repo)
+    prepared = _committed(checkout, files)
+    assert _git(repo, "ls-files", "-s") != index_before
+
+    uncommit(checkout, prepared, base)
+
+    assert _head(repo) == base
+    assert _git(repo, "ls-files", "-s") == index_before
+
+
+def test_uncommit_gives_the_index_back_an_unresolved_merge_of_a_committed_file(repo: Path) -> None:
+    _git(repo, "checkout", "-q", "-b", "side")
+    _write(repo / "pkg/mod.py", "value = 'side'\n")
+    _git(repo, "commit", "-qam", "side")
+    _git(repo, "checkout", "-q", "main")
+    _write(repo / "pkg/mod.py", "value = 'main'\n")
+    _git(repo, "commit", "-qam", "main")
+    _git(repo, "merge", "side", check=False)
+    _git(repo, "update-ref", "-d", "MERGE_HEAD")
+    base, unmerged = _head(repo), _git(repo, "ls-files", "-s")
+    assert _git(repo, "ls-files", "-u") != ""
+    checkout = _checkout(repo)
+    prepared = _committed(checkout, _candidate(repo))
+    assert _git(repo, "ls-files", "-u") == ""
+
+    uncommit(checkout, prepared, base)
+
+    assert _git(repo, "ls-files", "-s") == unmerged
+
+
+def test_uncommit_before_head_moved_leaves_head_and_the_index_as_found(repo: Path) -> None:
+    _write(repo / "pkg/mod.py", "staged = 1\n")
+    _git(repo, "add", "pkg/mod.py")
+    base, index_before = _head(repo), _git(repo, "ls-files", "-s")
+    checkout = _checkout(repo)
+    prepared = prepare_commit(checkout, _candidate(repo), MESSAGE)
+
+    uncommit(checkout, prepared, base)
+
+    assert _head(repo) == base
+    assert _git(repo, "ls-files", "-s") == index_before
+
+
 def test_uncommit_refuses_a_head_that_is_neither_commit(repo: Path) -> None:
     base = _head(repo)
     checkout = _checkout(repo)
-    kept = commit_paths(checkout, _candidate(repo), MESSAGE)
+    prepared = _committed(checkout, _candidate(repo))
     _write(repo / "other.py", "later\n")
     _git(repo, "commit", "-qam", "later work")
     later = _head(repo)
 
     with pytest.raises(OSError, match="update-ref"):
-        uncommit(checkout, kept.commit, base)
+        uncommit(checkout, prepared, base)
 
     assert _head(repo) == later
 
@@ -492,6 +551,18 @@ def test_uncommitted_change_writes_heads_file_as_a_checkout_would_and_skips_a_fi
     assert sorted(files) == ["doc.txt", "tool.sh"]
     assert files["doc.txt"].post.read_bytes() == b"one\r\n"
     assert os.access(files["tool.sh"].post, os.X_OK)
+
+
+def test_a_file_removed_from_the_index_alone_is_uncommitted_work_once(repo: Path, tmp_path: Path) -> None:
+    _git(repo, "rm", "-q", "--cached", "pkg/mod.py", "other.py")
+    _write(repo / "other.py", "edited\n")
+    assert _git(repo, "status", "--porcelain") == "D  other.py\nD  pkg/mod.py\n?? other.py\n?? pkg/mod.py\n"
+
+    files = uncommitted_change(_checkout(repo), tmp_path / "scratch")
+
+    assert [(file.path, file.pre.read_bytes(), file.post.read_bytes()) for file in files] == [
+        ("other.py", b"edited\n", b"other\n")
+    ]
 
 
 def test_a_clean_checkout_has_no_uncommitted_change(repo: Path, tmp_path: Path) -> None:

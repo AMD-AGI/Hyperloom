@@ -564,8 +564,11 @@ class _PinnedGit:
     git: tuple[str, ...]
     env: Mapping[str, str]
 
-    def run(self, args: Sequence[str], timeout: float, *, umask: int) -> subprocess.CompletedProcess[str]:
-        """``git <args>`` with every driver program the config defines blanked, under ``umask`` (-1: this process's)."""
+    def run(
+        self, args: Sequence[str], timeout: float, *, umask: int, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """``git <args>`` with every driver program the config defines blanked, under ``umask`` (-1: this process's),
+        reading ``stdin`` when the command takes its input there."""
         blanked = blank_driver_programs(list(self.git), self.worktree, dict(self.env), timeout)
         # Decoded as file names are, so a path git prints goes back to git unchanged.
         return subprocess.run(
@@ -573,6 +576,7 @@ class _PinnedGit:
             cwd=self.worktree,
             env=self.env,
             umask=umask,
+            input=stdin,
             capture_output=True,
             encoding="utf-8",
             errors="surrogateescape",
@@ -649,6 +653,7 @@ def checkout_git(
     *args: str,
     timeout: float = _DEFAULT_TIMEOUT_SEC,
     env: Mapping[str, str] | None = None,
+    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``git <args>`` in the checkout ``top``, a tree an operator named, against the git directory its ``.git`` is
     or names.
@@ -657,7 +662,8 @@ def checkout_git(
     git directory), under this process's umask. What it configures is not: git runs as :func:`app_git` runs it, so no
     hook, filter, signing program, pager or transport starts, and neither the system's nor the account's config is
     read. A repository nested in the tree is the caller's to keep out (see the module docstring). ``env`` adds
-    variables of the caller's (an index file, an identity) under the ones that keep this so.
+    variables of the caller's (an index file, an identity) under the ones that keep this so; ``stdin`` is what a
+    command that reads its input there is given.
 
     Returns for every exit status: whether ``top`` holds what the command asked about is the caller's question.
 
@@ -667,7 +673,7 @@ def checkout_git(
     """
     pinned = _pinned(top, *_checkout_git_dirs(top), env)
     try:
-        return pinned.run(args, timeout, umask=-1)
+        return pinned.run(args, timeout, umask=-1, stdin=stdin)
     except _NO_ANSWER as failure:
         raise GitUnavailable.after(failure, top) from failure
 
