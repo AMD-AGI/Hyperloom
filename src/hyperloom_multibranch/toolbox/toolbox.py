@@ -707,7 +707,7 @@ class RealToolbox:
     async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
         try:
             entry = self._log.get(request_id)
-            if entry is not None and entry.waiting:
+            if entry is not None:
                 await self._record_and_write(entry, {"withdrawal": reason})
         finally:
             self._tasks.pop(request_id, None)

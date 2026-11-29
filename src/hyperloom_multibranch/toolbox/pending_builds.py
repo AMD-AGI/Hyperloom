@@ -160,12 +160,12 @@ class PendingBuilds:
         return tuple(BuildNeed(inputs, driver.lookup(inputs)) for inputs in driver.needs(request, environment))
 
     def check_deadline(self, needs: tuple[BuildNeed, ...], deadline: float, test_seconds: float, now: float) -> None:
-        """Refuse when the slowest build not ready, if any, then one test, ends past ``deadline`` (0: no deadline): with
+        """Refuse when the slowest build not ready, if any, then one test, ends past ``deadline``: with
         ``build_after_deadline`` when it waits for a build, else with ``test_after_deadline``. A test that waits for no
         build and has no ``test_seconds`` (no test of its kind has finished) is not checked."""
 
         unready = [(self._eta(need), need.inputs.component) for need in needs if self._must_build(need)]
-        if not deadline or not (unready or test_seconds):
+        if not (unready or test_seconds):
             return
         eta, component = max(unready, default=(0.0, ""))
         late = now + eta + test_seconds - deadline
