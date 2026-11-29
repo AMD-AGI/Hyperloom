@@ -561,7 +561,9 @@ class WeightPrefetch:
                             "weight prefetch: %.1f GiB of the checkpoint is no longer cached; reading it",
                             missing / _GIB,
                         )
-                        rule = self._read_pass(covered, watch, bounded=True, reason=_GAP, gap_bytes=missing)
+                        rule = self._read_pass(
+                            covered, watch, bounded=True, reason=_GAP, details={"gap_bytes": missing}
+                        )
                         gap.restart()
                 continue
             if refills >= _MAX_REFILLS:
@@ -572,14 +574,15 @@ class WeightPrefetch:
             if settled is None:
                 return
             watch.reset()
-            rule = self._read_pass(self._files, watch, bounded=False, reason=rule, settled=settled)
+            rule = self._read_pass(self._files, watch, bounded=False, reason=rule, details=settled)
             covered = watched
             gap.restart()
 
-    def _settle(self, watch: _Watch) -> tuple[float, bool] | None:
+    def _settle(self, watch: _Watch) -> dict[str, object] | None:
         """After a drop was found: sample the cache every ``_POLL_INTERVAL_SEC`` until it has not fallen for
         ``_GAP_STEADY_SEC``, so that the refill starts once the loader's drop has ended, or until ``_SETTLE_MAX_SEC``
-        have passed; the seconds waited and whether the wait reached ``_SETTLE_MAX_SEC``, ``None`` once stopped. A
+        have passed; the seconds waited (``settle_sec``) and whether the wait reached ``_SETTLE_MAX_SEC``
+        (``settle_capped``), as the refill's ``pass_log`` entry records them, ``None`` once stopped. A
         sample here looks for no drop: the one found is still under way."""
         started = self._clock()
         steady = _Steady(watch, clock=self._clock)
@@ -596,7 +599,7 @@ class WeightPrefetch:
             waited,
             "the cache still falling" if capped else f"the cache steady for {_GAP_STEADY_SEC:.0f} s",
         )
-        return round(waited, 1), capped
+        return {"settle_sec": round(waited, 1), "settle_capped": capped}
 
     def _gap_due(self, watch: _Watch, gap: _GapWatch, covered: Sequence[_Chosen]) -> int:
         """After a sample between passes: the gap of ``covered``, as ``watch`` last sampled it, when it is to be read
@@ -699,20 +702,20 @@ class WeightPrefetch:
         *,
         bounded: bool,
         reason: str,
-        gap_bytes: int | None = None,
-        settled: tuple[float, bool] | None = None,
+        details: Mapping[str, object] | None = None,
     ) -> str | None:
         """Read what of ``chosen`` is not cached, in pieces in that order, ``streams`` pieces at a time (each within the
         live headroom when ``bounded``), looking at the cache every ``_POLL_INTERVAL_SEC`` meanwhile for a collapse;
         the rule that found a drop meanwhile (the pass then ends early), else ``None``. ``reason`` is what the pass is
-        read for, as :attr:`outcome` records it, with ``gap_bytes`` for a pass over the gap and ``settled`` (what
-        :meth:`_settle` returned) for a refill."""
+        read for, as :attr:`outcome` records it, with ``details`` added to its entry (``gap_bytes`` for a pass over the
+        gap, what :meth:`_settle` returned for a refill)."""
         self.outcome.passes += 1
-        record: dict[str, object] = {"pass": self.outcome.passes, "reason": reason, "start": _stamp()}
-        if gap_bytes is not None:
-            record["gap_bytes"] = gap_bytes
-        if settled is not None:
-            record["settle_sec"], record["settle_capped"] = settled
+        record: dict[str, object] = {
+            "pass": self.outcome.passes,
+            "reason": reason,
+            "start": _stamp(),
+            **(details or {}),
+        }
         self.outcome.pass_log.append(record)
         self._interrupt.clear()
         if self._stop.is_set():

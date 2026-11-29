@@ -1299,13 +1299,11 @@ class Replay:
         prefetch = WeightPrefetch(_model(tmp_path, self.host.sizes))
         prefetch._clock, prefetch._wait = lambda: self.now, self.wait
 
-        def read_pass(chosen, watch, *, bounded, reason, gap_bytes=None, settled=None):
+        def read_pass(chosen, watch, *, bounded, reason, details=None):
             """The pass of :meth:`WeightPrefetch._read_pass` on this clock: one stream at ``rate``, a look a second."""
             self.passes.append((reason, int(self.now)))
             prefetch.outcome.passes += 1
-            record = {"pass": prefetch.outcome.passes, "reason": reason, "gap_bytes": gap_bytes}
-            if settled is not None:
-                record["settle_sec"], record["settle_capped"] = settled
+            record = {"pass": prefetch.outcome.passes, "reason": reason, **(details or {})}
             prefetch.outcome.pass_log.append(record)
             tally, started, rule = wp._PassTally(bounded=bounded), self.now, None
             pieces = [
