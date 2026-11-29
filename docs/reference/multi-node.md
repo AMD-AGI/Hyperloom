@@ -193,7 +193,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 | `TRACELENS_ROOT` | TraceLens checkout path under `${NFS_SHARED_ROOT}` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
-| `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window |
+| `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window, opened once all its engines report running requests on `GET /get_load` |
 | `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS` / `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Steps a role records in `steps` mode (default 8 prefill, split by stage; 40 decode) |
 | `HYPERLOOM_MN_PROFILE_WARMUP_S` | Seconds into the benchmark before a profiling window may open (default 60) |
 | `HYPERLOOM_MN_PROFILE_WARMUP_MAX_S` | In `steps` mode, the longest a role's window waits for its engines to run requests (default 1800) |
@@ -202,8 +202,7 @@ A node-list profiling round turns the client-side profiler off and starts and st
 torch profiling on each engine, launches the engines with graph-capture profiling
 (`--enable-profile-cuda-graph` and the profile config's graph-capture env), and its
 trace analysis truncates same-stream overlapping GPU events before TraceLens reads
-the trace. In `steps` mode a role's window opens once all its engines report running
-requests on `GET /get_load`. Other multi-node sessions profile as before.
+the trace. Other multi-node sessions profile as before.
 
 Forge is not in that list and does not need to be: it ships inside the Hyperloom
 wheel, so there is no checkout to export. `FORGE_PATH` is removed. Set
