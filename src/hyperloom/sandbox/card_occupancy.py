@@ -489,30 +489,38 @@ def _pairs(holders: Sequence[Holder], memory: Mapping[int, Mapping[int, int]]) -
     the process it leaves free. The count is exact: each card's pairings are tried in full and the cards are joined over
     the sets of several-card processes they use (the holders and processes of a round are few)."""
     expected = {process: _own_cards(on) for process, on in memory.items()}
-    several = [process for process, on in memory.items() if len(on) > 1]
     states: dict[frozenset[int], int] = {frozenset(): 0}
     for card in sorted({holder.card for holder in holders}):
         vrams = [holder.vram for holder in holders if holder.card == card]
-        alone = [on[card] for on in memory.values() if len(on) == 1 and card in on]
-        options: dict[int | None, int] = {None: _card_pairs(vrams, alone, 0)}
-        for process in several:
-            if card not in expected[process]:
-                continue
-            figure = memory[process][card]
-            for index, vram in enumerate(vrams):
-                if abs(vram - figure) <= UNACCOUNTED_VRAM_TOLERANCE:
-                    rest = _card_pairs([*vrams[:index], *vrams[index + 1 :]], alone, vram - figure)
-                    if rest >= 0:
-                        options[process] = max(options.get(process, 0), rest + 1)
+        options = _card_options(card, vrams, memory, expected)
         joined: dict[frozenset[int], int] = {}
         for used, count in states.items():
             for process, more in options.items():
-                if more < 0 or process in used:
-                    continue
-                key = used if process is None else used | {process}
-                joined[key] = max(joined.get(key, -1), count + more)
+                if process not in used:
+                    key = used if process is None else used | {process}
+                    joined[key] = max(joined.get(key, -1), count + more)
         states = joined
     return max(states.values(), default=0)
+
+
+def _card_options(
+    card: int, vrams: Sequence[int], memory: Mapping[int, Mapping[int, int]], expected: Mapping[int, frozenset[int]]
+) -> dict[int | None, int]:
+    """The most holders of ``card``, with ``vrams``, that pair there (see :func:`_pairs`): under ``None`` with the
+    single-card processes of the test only, and under each process that reports memory on several cards and is
+    ``expected`` on ``card`` with that process pairing one of them as well. A process under which none pair is left out."""
+    alone = [on[card] for on in memory.values() if len(on) == 1 and card in on]
+    options: dict[int | None, int] = {None: max(_card_pairs(vrams, alone, 0), 0)}
+    for process, on in memory.items():
+        if len(on) == 1 or card not in expected[process]:
+            continue
+        for index, vram in enumerate(vrams):
+            if abs(vram - on[card]) > UNACCOUNTED_VRAM_TOLERANCE:
+                continue
+            rest = _card_pairs([*vrams[:index], *vrams[index + 1 :]], alone, vram - on[card])
+            if rest >= 0:
+                options[process] = max(options.get(process, 0), rest + 1)
+    return options
 
 
 def _card_pairs(vrams: Sequence[int], figures: Sequence[int], drift: int) -> int:
