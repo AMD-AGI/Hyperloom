@@ -346,9 +346,16 @@ class _ExploreRound:
         }
 
     def _composed_args(self, args: str, remove_args: list[str]) -> str:
-        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped."""
+        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped.
+
+        A replacing stack's own removals are not applied again, as ``_build_variant_yaml`` does not: its args already
+        carry them, and a flag a KEEP removed and set again stays.
+        """
         return compose_server_args(
-            inherited_args=self.inherited_args, base_extra_args=args, remove_args=remove_args, args_mode=self.args_mode
+            inherited_args=self.inherited_args,
+            base_extra_args=args,
+            remove_args=[] if self.args_mode == "replace" else remove_args,
+            args_mode=self.args_mode,
         )
 
     def launched_stack(self) -> dict[str, Any]:
@@ -943,13 +950,18 @@ class _ExploreRound:
         )
 
     def _next_effective_args(self, gv: GridVariant, run_remove_args: list[str]) -> str:
-        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args."""
+        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args.
+
+        Composed as ``_build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
+        keeps its own mode, so an append variant that removes a flag and sets it again keeps the value it set.
+        """
+        replacing = self.args_mode == "replace"
         return compose_server_args(
-            inherited_args=self.inherited_args,
+            inherited_args="" if replacing else self.inherited_args,
             base_extra_args=self.args,
             variant_extra_args=gv.extra_server_args,
             remove_args=run_remove_args,
-            args_mode="replace" if self.args_mode == "replace" else gv.args_mode,
+            args_mode=gv.args_mode,
         )
 
     def _next_stack_args(self, gv: GridVariant) -> str:
