@@ -126,10 +126,9 @@ _FIRST = "first"
 _COLLAPSE = "collapse"
 _LEVEL = "level"
 _GAP = "gap"
-#: The gap between passes read once: at least this many bytes of the files a pass has read no longer cached, for at least
-#: ``_GAP_STEADY_SEC`` in which the cached total did not fall (a drop in progress is left to the collapse and level rules).
-_MIN_GAP = 16 * _GIB
-_GAP_STEADY_SEC = 10.0
+#: The gap between passes is read once ``_MIN_GAP`` of the files a pass has read is no longer cached, after this long in
+#: which the cached total did not fall (a drop in progress is left to the collapse and level rules).
+_GAP_STEADY_SEC = _COLLAPSE_WINDOW_SEC
 #: How often a sample of the cache is kept for the run_dir record, and how many of the last are kept (30 minutes).
 _HISTORY_EVERY_SEC = 10.0
 _HISTORY_SAMPLES = 180
@@ -149,6 +148,8 @@ _MARGIN_SHARE = 10
 _MIN_BUDGET = _MARGIN_FLOOR // 2  # 8 GiB
 #: Below this much cached, a loss is not looked at: too little for a drop to matter, or to tell it from reclaim.
 _MIN_COLLAPSE = _MARGIN_FLOOR  # 16 GiB
+#: The least gap (bytes of the files a pass has read no longer cached) read between passes.
+_MIN_GAP = _MARGIN_FLOOR  # 16 GiB
 #: How much of a file one ``mincore`` call maps, so its page vector stays small.
 _RESIDENCY_WINDOW = _GIB
 #: How long :meth:`WeightPrefetch.stop` waits for the reads to end.
