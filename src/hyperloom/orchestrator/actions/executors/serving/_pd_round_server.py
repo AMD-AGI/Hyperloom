@@ -105,9 +105,9 @@ def select_pd_node_traces(root: str, since_unix: float) -> dict[str, list[str]]:
 
 
 def pd_profile_mode() -> str:
-    """The PD engine profiling mode, ``HYPERLOOM_MN_PD_PROFILE_MODE``: ``steps`` (default) or ``time``."""
+    """The PD engine profiling mode, ``HYPERLOOM_MN_PD_PROFILE_MODE``: ``time`` (default) or ``steps``."""
     mode = os.environ.get("HYPERLOOM_MN_PD_PROFILE_MODE", "").strip().lower()
-    return PD_PROFILE_MODE_TIME if mode == PD_PROFILE_MODE_TIME else PD_PROFILE_MODE_STEPS
+    return PD_PROFILE_MODE_STEPS if mode == PD_PROFILE_MODE_STEPS else PD_PROFILE_MODE_TIME
 
 
 def _pd_step_window(role: str) -> dict[str, Any]:

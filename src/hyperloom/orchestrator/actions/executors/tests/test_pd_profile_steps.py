@@ -52,8 +52,9 @@ def _starts(seen: list[tuple[str, str, dict]]) -> dict[str, dict]:
     return {role: body for role, path, body in seen if path == "/start_profile"}
 
 
-def test_steps_mode_is_the_default_and_sends_each_role_its_step_window(engines, tmp_path: Path) -> None:
+def test_steps_mode_sends_each_role_its_step_window(engines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen, _status, _load = engines
+    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "steps")
 
     asyncio.run(rs.trigger_pd_engine_profile("start", {"output_dir": str(tmp_path)}))
 
@@ -77,6 +78,7 @@ def test_steps_mode_is_the_default_and_sends_each_role_its_step_window(engines, 
 
 def test_steps_mode_step_counts_and_stack_follow_env(engines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen, _status, _load = engines
+    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "steps")
     monkeypatch.setenv("HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS", "4")
     monkeypatch.setenv("HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS", "16")
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WITH_STACK", "1")
@@ -88,11 +90,8 @@ def test_steps_mode_step_counts_and_stack_follow_env(engines, monkeypatch: pytes
     assert starts["prefill"]["with_stack"] is True and starts["decode"]["with_stack"] is True
 
 
-def test_time_mode_sends_only_the_output_dir_and_stack_flag(
-    engines, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_time_mode_is_the_default_and_sends_only_the_output_dir_and_stack_flag(engines, tmp_path: Path) -> None:
     seen, _status, _load = engines
-    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "time")
 
     asyncio.run(rs.trigger_pd_engine_profile("start", {"output_dir": str(tmp_path)}))
     asyncio.run(rs.trigger_pd_engine_profile("stop"))
@@ -155,7 +154,7 @@ def window(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WARMUP_S", "0")
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WINDOW_S", "0")
     monkeypatch.delenv("HYPERLOOM_MN_PROFILE_WARMUP_MAX_S", raising=False)
-    monkeypatch.delenv("HYPERLOOM_MN_PD_PROFILE_MODE", raising=False)
+    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "steps")
     monkeypatch.delenv("HYPERLOOM_MN_STOP_PROFILE_TIMEOUT_S", raising=False)
     monkeypatch.delenv("PROFILE_EXTRA_BODY", raising=False)
     return events, busy, polls

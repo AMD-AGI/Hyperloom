@@ -504,7 +504,6 @@ def test_pd_engine_profile_reaches_every_engine_of_the_frozen_launch(
     nodes = {**_NODES, "prefill_url": "http://pre:8010", "decode_url": "http://dec:8020"}
     monkeypatch.setenv(pd_session.NODE_LIST_ENV, json.dumps(nodes))
     monkeypatch.delenv("HYPERLOOM_MN_PROFILE_WITH_STACK", raising=False)
-    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "time")
     seen = _record_posts(monkeypatch)
     out = tmp_path / "round"
 
@@ -524,7 +523,6 @@ def test_pd_engine_profile_reaches_every_engine_of_the_frozen_launch(
 def test_pd_engine_profile_with_stack_follows_env(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _adopt(session)
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WITH_STACK", "1")
-    monkeypatch.setenv("HYPERLOOM_MN_PD_PROFILE_MODE", "time")
     seen = _record_posts(monkeypatch)
     asyncio.run(pd_round.trigger_pd_engine_profile("start"))
     assert seen == [

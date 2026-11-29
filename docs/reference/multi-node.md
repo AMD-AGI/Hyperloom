@@ -193,7 +193,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 | `TRACELENS_ROOT` | TraceLens checkout path under `${NFS_SHARED_ROOT}` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
-| `HYPERLOOM_MN_PD_PROFILE_MODE` | `steps` (default): each PD role records its own step window; `time`: every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds |
+| `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window |
 | `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS` / `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Steps a role records in `steps` mode (default 8 prefill, split by stage; 40 decode) |
 | `HYPERLOOM_MN_PROFILE_WARMUP_S` | Seconds into the benchmark before a profiling window may open (default 60) |
 | `HYPERLOOM_MN_PROFILE_WARMUP_MAX_S` | In `steps` mode, the longest a role's window waits for its engines to run requests (default 1800) |
