@@ -42,7 +42,10 @@ from typing import NoReturn
 import pytest
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
+from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom_common import bwrap as bwrap_module
+from hyperloom_common import gpu_card
+from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common import agent_isolation, visible_devices
@@ -192,10 +195,19 @@ def test_reference_help_says_which_name_briefs_inferencex_reference_launches(
     assert f"is given as --reference {INFERENCEX_REFERENCE}=DIR;" in words
 
 
-def test_run_defaults() -> None:
+def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+
     assert _settings() == RunSettings(
         Workload(
-            "/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
+            "/models/Llama-3-8B",
+            "vllm",
+            2,
+            16,
+            "fp8",
+            "mi300x",
+            KernelOptimizer.FORGE,
+            InferenceXShape(1024, 512, max_model_len=1024 + 512 + 4096),
         ),
         max_hours=MB_DEFAULT_MAX_HOURS,
         max_gpu_hours=0.0,
@@ -229,37 +241,15 @@ def test_a_gpu_type_names_the_same_board_in_any_case() -> None:
     assert _settings("--gpu-type", "MI355X").workload.gpu_type == "mi355x"
 
 
-def test_a_session_runs_on_mi325x() -> None:
-    assert _settings("--gpu-type", "MI325X").workload.gpu_type == "mi325x"
+@pytest.mark.parametrize("given", ["MI325X", "MI308X", "R9700", "radeon8060s"])
+def test_a_session_runs_under_any_gpu_type_it_is_given(given: str) -> None:
+    assert _settings("--gpu-type", given).workload.gpu_type == given.lower()
 
 
 def test_a_llamacpp_session_runs_on_w7900d() -> None:
     workload = _settings("--gpu-type", "W7900D", "--framework", "llamacpp").workload
 
     assert (workload.gpu_type, workload.framework) == ("w7900d", "llamacpp")
-
-
-def test_an_unknown_gpu_type_is_refused_naming_the_types_a_session_runs_on(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["run", *WORKLOAD_ARGS, "--gpu-type", "MI308X"])
-
-    assert exc.value.code == cli.EXIT_USAGE
-    err = capsys.readouterr().err
-    assert "invalid choice: 'mi308x'" in err
-    # argparse quotes the choices before Python 3.12.8 and lists them bare from it on.
-    assert "(choose from mi300x, mi325x, mi350x, mi355x, r9700, w7900d)" in err.replace("'", "")
-
-
-@pytest.mark.parametrize("board", ["r9700", "W7900D"])
-@pytest.mark.parametrize("framework", ["vllm", "sglang"])
-def test_a_board_of_llamacpp_alone_is_refused_for_another_framework(
-    board: str, framework: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit) as exc:
-        cli.main(["run", *WORKLOAD_ARGS, "--gpu-type", board, "--framework", framework])
-
-    assert exc.value.code == cli.EXIT_USAGE
-    assert f"error: --gpu-type {board.lower()} is taken only with --framework llamacpp" in capsys.readouterr().err
 
 
 def test_an_agentx_run_has_no_sequence_lengths_and_is_graded_on_p50_interactivity_at_its_conc_alone() -> None:
@@ -346,16 +336,49 @@ def test_a_run_records_the_prompt_dataset_exported_when_it_starts_and_an_agentx_
 ) -> None:
     monkeypatch.setenv("DATASET_PATH", " /data/prompts.jsonl ")
 
-    assert _settings().workload.inferencex == InferenceXShape(1024, 512, "/data/prompts.jsonl")
+    assert _settings().workload.inferencex.dataset == "/data/prompts.jsonl"
     assert _settings(workload=AGENTX_ARGS).workload.inferencex is None
 
 
-def test_a_manifest_written_before_the_prompt_dataset_was_recorded_reads_back_on_random_prompts(tmp_path: Path) -> None:
+def test_a_run_records_the_context_hyperloom_optimize_settles_for_the_model_its_servers_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "Llama-3-8B").mkdir()
+    (tmp_path / "Llama-3-8B" / "config.json").write_text(json.dumps({"max_position_embeddings": 32768}))
+    monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path))
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    monkeypatch.delenv("DATASET_PATH", raising=False)
+
+    assert _settings().workload.inferencex.max_model_len == 1024 + 512 + 4096
+    monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
+    assert _settings().workload.inferencex.max_model_len == 32768
+    monkeypatch.setenv("MAX_MODEL_LEN", "10240")
+    assert _settings().workload.inferencex.max_model_len == 10240
+    monkeypatch.setenv("MAX_MODEL_LEN", "ten")
+    with pytest.raises(ValueError, match="MAX_MODEL_LEN='ten' is invalid"):
+        _settings()
+
+
+def test_a_dataset_session_whose_model_is_not_on_disk_yet_says_its_context_is_a_planning_estimate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path))
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
+
+    assert _settings().workload.inferencex.max_model_len == 1024 + 512 + 4096
+    assert "using a planning estimate" in capsys.readouterr().err
+
+
+def test_a_manifest_written_before_the_prompt_dataset_and_context_were_recorded_reads_back_on_neither(
+    tmp_path: Path,
+) -> None:
     settings = _settings()
     document = encode(
         SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "", {})
     )
     del document["settings"]["workload"]["inferencex"]["dataset"]
+    del document["settings"]["workload"]["inferencex"]["max_model_len"]
     _write(tmp_path / "MB-manifest.json", document)
 
     assert read_manifest(tmp_path / "MB-manifest.json").settings.workload.inferencex == InferenceXShape(1024, 512)
@@ -420,8 +443,6 @@ def test_parallel_tests_default_fills_the_machine() -> None:
         ["run", *WORKLOAD_ARGS, "--agent-share-minutes", "inf"],
         ["run", *WORKLOAD_ARGS, "--conc", "many"],
         ["run", *WORKLOAD_ARGS[:-2]],
-        ["run", *WORKLOAD_ARGS, "--gpu-type", "h100"],
-        ["run", *WORKLOAD_ARGS, "--gpu-type", "mi308x"],
         ["run", *WORKLOAD_ARGS, "--kernel-optimizer", "triton"],
         ["run", *_without(WORKLOAD_ARGS, "--workload")],
         ["run", *WORKLOAD_ARGS, "--workload", "sharegpt"],
@@ -925,8 +946,11 @@ def test_a_benchmark_yaml_the_operator_names_exits_two(
 def ready_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """No Experience KB, no Recipe KB, the launcher's image named, the InferenceX client staged in the application's
     tool cache, a model the price sheet lists, a writable RSI archive outside the test's workspace, the framework's
-    package installed in the image, and the workloads' checkpoints under ``HL_MODEL_BASE``."""
+    package installed in the image, the workloads' checkpoints under ``HL_MODEL_BASE``, and eight MI355Xs on this
+    machine, whose card the session publishes and leaves unpublished afterwards."""
 
+    monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI355X_CARD] * 8)
+    monkeypatch.setenv(SESSION_CARD_ENV, "")
     for name in ("HYPERLOOM_KB_URL", "HYPERLOOM_KB_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     for name, value in zip(IMAGE_VARS, IMAGE):

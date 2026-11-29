@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from hyperloom_common import gpu_card
 from hyperloom_common.coerce import to_float, to_int, to_str_list
 from hyperloom.common.gain_math import accuracy_passed, gain_pct, graded_gate_row
 from hyperloom.common.model_paths import resolve_session_model_path
@@ -91,7 +92,7 @@ from .grid._explore_variants import (
     variant_with_eval_off,
 )
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
-from .grid._grid_inputs import sanitize_result_dir, sanitize_script_name
+from .grid._grid_inputs import sanitize_script_name
 from .grid._grid_runner import (
     GridLaunch,
     GridRecipe,
@@ -202,9 +203,10 @@ def _anchor_the_params(params: dict[str, Any], ss: Any) -> None:
         params.update(stack_base_params(cb))
 
 
-def _sanitized_overrides(params: dict[str, Any]) -> tuple[str | None, str | None]:
+def _sanitized_script(params: dict[str, Any]) -> str | None:
+    """The ``benchmark_script`` override; a malformed one refuses the round."""
     try:
-        return sanitize_script_name(params.get("benchmark_script")), sanitize_result_dir(params.get("result_dir"))
+        return sanitize_script_name(params.get("benchmark_script"))
     except ValueError as exc:
         raise _RoundRefused("bad_param", str(exc)) from exc
 
@@ -222,7 +224,7 @@ class _ExploreRound:
         self.output_root = output_root
         self.ss = extra.get("shared_state")
         self.phase_deadline = extra.get("phase_deadline")
-        script, self.result_dir = _sanitized_overrides(params)
+        script = _sanitized_script(params)
         self.target = BenchmarkTarget(
             model_path=resolve_session_model_path(
                 params=params,
@@ -427,7 +429,7 @@ class _ExploreRound:
             serving=ServingStack.of_recipe(
                 self.bench,
                 model_path=self.target.model_path,
-                gpu_type=self.target.gpu_type or str(getattr(self.ss, "gpu_type", "") or ""),
+                gfx=gpu_card.session_gfx(),
                 stack_fingerprint=getattr(self.ss, "stack_fingerprint_meta", None),
             ),
             base_server_args=self._composed_args(self.base_args, self.base_remove_args),
@@ -690,7 +692,6 @@ class _ExploreRound:
             output_root=slot,
             recipe=self._recipe(),
             launch=GridLaunch(
-                result_dir=self.result_dir,
                 server_lifecycle=lifecycle,
                 server_already_ready=self.use_warm_decision,
                 ready_server_log=warmup.server_log_path if warmup is not None else None,
@@ -710,11 +711,7 @@ class _ExploreRound:
             grid=[run_gv],
             output_root=warmup_slot,
             recipe=self._recipe(),
-            launch=GridLaunch(
-                result_dir=self.result_dir,
-                server_lifecycle=lifecycle,
-                warmup_round=True,
-            ),
+            launch=GridLaunch(server_lifecycle=lifecycle, warmup_round=True),
             stop=GridStop(
                 session_deadline_sec=self.session_deadline_sec, variant_expected_sec=self.warmup_expected_sec
             ),
