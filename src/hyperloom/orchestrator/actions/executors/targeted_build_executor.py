@@ -189,6 +189,6 @@ class TargetedBuildExecutor:
                 "failure_class": result.failure_class,
                 "failure_summary": result.failure_summary or result.error,
             }
-            from ._aiter_jit import sweep_stale_aiter_locks_if_dead
+            from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
             sweep_stale_aiter_locks_if_dead(aiter_jit_dir=Path(str(result.attempt_root or "")) / "aiter_jit")

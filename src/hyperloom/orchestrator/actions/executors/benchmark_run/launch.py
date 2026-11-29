@@ -72,7 +72,7 @@ async def _prepare_aiter_serving_so(extra_envs: dict[str, Any]) -> None:
 
     Nothing restores what this drops, so it is parked on the cache's own filesystem (the
     preflight's default) rather than copied into the run directory, which sits on shared NFS.
-    It runs under this host's preflight lock (:mod:`.._aiter_serving_once`), waiting for another
+    It runs under this host's preflight lock (:mod:`hyperloom.rounds.aiter_serving_once`), waiting for another
     session's preflight or the GEMM tuning lane, and builds nothing: the boot's servers build what
     it parked, at their first call of it.
 
@@ -89,7 +89,7 @@ async def _prepare_aiter_serving_so(extra_envs: dict[str, Any]) -> None:
         if str(key).startswith("AITER_CONFIG_") and str(value).strip()
     }
     environ = {**os.environ, **{str(key): str(value) for key, value in (extra_envs or {}).items()}}
-    from .._aiter_serving_once import prepare_serving_so_once
+    from hyperloom.rounds.aiter_serving_once import prepare_serving_so_once
 
     try:
         preflight = await asyncio.to_thread(prepare_serving_so_once, csv_envs, environ)

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
+from hyperloom.rounds import accuracy_gate as ag
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import ACCURACY_ROUND_KEY, _BaselineAccuracyMixin
 from hyperloom.orchestrator.actions.executors.benchmark_run.records import carry_eval_score, record_eval_score
 from hyperloom.orchestrator.kernel.integrate_accuracy import _integrate_eval_score

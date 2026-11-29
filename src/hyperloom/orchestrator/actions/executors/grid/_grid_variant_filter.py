@@ -24,7 +24,7 @@ from ._grid_base import (
     GridVariant,
     apply_variant_env,
 )
-from ..framework_change._spec_decode_pin import speculative_pin_reason
+from hyperloom.rounds.spec_decode_pin import speculative_pin_reason
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.inference_optimizer.speculative_capability import (
     CAPABILITY_UNSUPPORTED,

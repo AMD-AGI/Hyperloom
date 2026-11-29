@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterator, Mapping, NamedTuple
 
 from hyperloom.rounds.stop_attribution import StoppedByTheRun
-from .._accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
+from hyperloom.rounds.accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
 from ..grid._grid_runner import stopped_by_the_run
 from ..serving._server_argv import ConfigUnreadable, config_point
 from .._suite.held_test import HeldPass

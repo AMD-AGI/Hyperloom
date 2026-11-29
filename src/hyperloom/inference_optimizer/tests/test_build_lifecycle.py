@@ -608,12 +608,12 @@ async def test_resume_kills_orphan_and_clears_sentinel(resume_coord):
 
 
 def _jit_sweep_bug(coord, monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _aiter_jit
+    from hyperloom.rounds import aiter_jit
 
     def _bug(**_kwargs):
         raise KeyError("lock table")
 
-    monkeypatch.setattr(_aiter_jit, "sweep_stale_aiter_locks_if_dead", _bug)
+    monkeypatch.setattr(aiter_jit, "sweep_stale_aiter_locks_if_dead", _bug)
     coord.shared_state.pending_targeted_build = {"task_id": "", "aiter_jit_dir": str(tmp_path / "aiter_jit")}
     return coord.writeback._resume_recover_pending_targeted_build, KeyError, "lock table"
 

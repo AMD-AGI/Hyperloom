@@ -18,7 +18,7 @@ import pytest
 import hyperloom.orchestrator.kernel.request_handlers as krh_mod
 import hyperloom.orchestrator.phases.kernel_gemm_tuning as kernel_gemm_tuning_mod
 from hyperloom_common.env import EnvValueError
-from hyperloom.orchestrator.actions.executors import _aiter_serving_once as serving_once
+from hyperloom.rounds import aiter_serving_once as serving_once
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.paths import make_session_dir
@@ -2191,11 +2191,11 @@ class TestValidateForgeGemmTuningE2E:
             return {"action": "invalidate"}
 
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.prepare_serving_so_for_csvs",
+            "hyperloom.rounds.aiter_jit.prepare_serving_so_for_csvs",
             _prepare,
         )
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+            "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
             _drop,
         )
         monkeypatch.setattr(

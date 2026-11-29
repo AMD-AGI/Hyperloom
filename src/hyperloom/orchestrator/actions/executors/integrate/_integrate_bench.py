@@ -17,7 +17,7 @@ from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
 
 from ....bringup import write_boot_observation
-from .._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     AccuracyReference,
     framework_run_eval_envs,
     grade_accuracy,
@@ -43,7 +43,7 @@ from ..grid._grid_variant_filter import (
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_results import _PatchBench
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS
-from ..framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from ..benchmark_run.accuracy import record_accuracy_round, run_candidate_accuracy_round
 from ..explore import filter_context_copy_drafts
 from ..workload._workload_envs import BenchmarkTarget, LaunchLayer, MaterializeOptions, default_baseline_config

@@ -23,7 +23,7 @@ from hyperloom.orchestrator.tests._helpers import (
 
 from hyperloom.orchestrator.actions.executors import _setup_replay as sr_mod
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
-from hyperloom.orchestrator.actions.executors._accuracy_gate import framework_run_eval_envs
+from hyperloom.rounds.accuracy_gate import framework_run_eval_envs
 from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
 from hyperloom.orchestrator.actions.executors.patching._patch_sources import (
     _resolve_framework_root,

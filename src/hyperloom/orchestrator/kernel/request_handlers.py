@@ -263,7 +263,7 @@ async def _graded_integration(
     preapplied_git_patch: bool,
 ) -> HandlerResult:
     """Grade a measured integration on throughput and accuracy into its KEEP/REVERT result."""
-    from ..actions.executors._accuracy_gate import EVAL_KIND_CONTEXT_TOO_SMALL
+    from hyperloom.rounds.accuracy_gate import EVAL_KIND_CONTEXT_TOO_SMALL
     from ..measurement.integrate_performance import assess_integrate_performance
 
     payload = measured.payload

@@ -42,8 +42,8 @@ from ._suite.rounds import (
     external_agentx_config,
     staged_tool_cache,
 )
-from .framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
-from .framework_change._spec_decode_pin import (
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
+from hyperloom.rounds.spec_decode_pin import (
     SpeculativeDecodingPinnedError,
     declared_acceptance_reason,
     refuse_unpinned_speculative_change,

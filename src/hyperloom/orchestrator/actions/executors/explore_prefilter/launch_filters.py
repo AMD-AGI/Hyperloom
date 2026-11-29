@@ -15,7 +15,7 @@ import yaml
 
 from hyperloom_common.coerce import to_str_list
 from hyperloom.common.launch_log_evidence import settings_the_engine_rewrote
-from ..framework_change._spec_decode_context_copy import context_copy_refusal
+from hyperloom.rounds.spec_decode_context_copy import context_copy_refusal
 from ..grid._explore_variants import variant_fingerprint
 from ..grid._grid_base import GridVariant
 from ..grid._grid_runner import GridRecipe, build_variant_yaml

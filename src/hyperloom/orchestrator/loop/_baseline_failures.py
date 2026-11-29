@@ -14,7 +14,7 @@ from hyperloom_common.coerce import to_float
 from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.breakdown.stop_reasons import AGENTX_PREFLIGHT_STOP_REASON, HOST_GPUS_UNAVAILABLE
 
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     BASELINE_EVAL_ACCURACY_FLOOR_KEY,
     BASELINE_EVAL_FAILED_KEY,
     BASELINE_EVAL_FAILURE_KIND_KEY,
@@ -350,7 +350,7 @@ class BaselineFailureMixin:
         result_payload: dict[str, Any],
         err_class: str,
     ) -> dict[str, Any]:
-        from ..actions.executors._accuracy_gate import eval_enablement_allowed
+        from hyperloom.rounds.accuracy_gate import eval_enablement_allowed
         from ..actions.executors._multi_node_env import is_multi_node
 
         stopped_by_the_run = stopped_by_the_run_class(err_class) is not None

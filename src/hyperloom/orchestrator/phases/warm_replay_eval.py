@@ -11,7 +11,7 @@ from typing import Any
 
 from hyperloom.common.gain_math import finite_score
 
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_DEFINITION_DIGEST_KEY,
     AccuracyReference,

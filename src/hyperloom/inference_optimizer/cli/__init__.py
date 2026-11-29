@@ -63,7 +63,7 @@ from .bootstrap import (
     SettledLaunch,
     warn_without_target_gpu,
 )
-from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
+from hyperloom.rounds.aiter_jit import clean_stale_aiter_locks
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
 from .credentials import (

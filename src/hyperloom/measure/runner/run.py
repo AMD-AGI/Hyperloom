@@ -102,7 +102,7 @@ from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, sp
 from hyperloom.measure.surface import extract_surface
 from hyperloom.rounds.cancel_channel import CancelScope
 from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
-from hyperloom.orchestrator.actions.executors._aiter_serving_once import build_image_own_once
+from hyperloom.rounds.aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
 from inference_suite.contracts import NormalisedManifest
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
@@ -583,7 +583,7 @@ def _drop_compile_dir(ctx: _Context) -> None:
 def _build_image_own_once() -> None:
     """Check aiter's serving modules against the image's own tables for this card before the test's servers are given
     their JIT directories, and build what that moves aside once for this container
-    (:func:`~hyperloom.orchestrator.actions.executors._aiter_serving_once.build_image_own_once` with
+    (:func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once` with
     :func:`~hyperloom.measure.runner.native.prewarm.preflight_build`): each test's servers build into a directory of
     their own, so a module only they built would be built again by every later test. The test's directories, made after
     this, link what was built. The test's own tables and build variables are not what is checked: the test is not given

@@ -51,7 +51,7 @@ from ...state.shared_state import (
     stack_base_params,
 )
 from hyperloom.rounds.stop_attribution import StoppedByTheRun, stopped_by_the_run_class, variant_budget_stop
-from ._accuracy_gate import AccuracyReference, parse_eval_results
+from hyperloom.rounds.accuracy_gate import AccuracyReference, parse_eval_results
 from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
 from ._proposal_identity import (
     BaseControls,
@@ -110,7 +110,7 @@ from .grid._grid_variant_filter import (
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
 from hyperloom.inference_optimizer.grid_server_args import compose_server_args
-from .framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
 from .serving._server_argv import ConfigUnreadable, config_point

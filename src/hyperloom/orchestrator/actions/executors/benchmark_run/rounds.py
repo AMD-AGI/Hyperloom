@@ -494,7 +494,7 @@ class _BenchmarkRoundsMixin:
     ) -> None:
         from hyperloom.inference_optimizer import framework_registry
 
-        from .._accuracy_gate import eval_probe_summary, parse_eval_results, read_eval_probe
+        from hyperloom.rounds.accuracy_gate import eval_probe_summary, parse_eval_results, read_eval_probe
 
         # Parse accuracy eval results (GSM8K for serving, or the image-quality gate for scriptable frameworks).
         eval_framework = (report or {}).get("framework") or os.environ.get("FRAMEWORK") or None

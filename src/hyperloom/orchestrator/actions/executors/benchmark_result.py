@@ -204,7 +204,7 @@ def is_valid_measurement(result: dict[str, Any] | None) -> bool:
         return False
     if _is_scriptable_measurement(result):
         # A scriptable run whose image-quality gate failed is not selectable, regardless of throughput.
-        from ._accuracy_gate import quality_gate_passed
+        from hyperloom.rounds.accuracy_gate import quality_gate_passed
 
         qg = result.get("quality_gate")
         if not quality_gate_passed(qg, require=False):

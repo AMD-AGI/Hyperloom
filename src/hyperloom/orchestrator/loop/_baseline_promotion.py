@@ -20,7 +20,7 @@ from hyperloom.inference_optimizer.framework_registry import server_args_env_nam
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 import yaml
 
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     BASELINE_EVAL_EVIDENCE_KEY,
     BASELINE_EVAL_FAILURE_KIND_KEY,

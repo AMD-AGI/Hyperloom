@@ -77,7 +77,7 @@ def test_is_valid_measurement_scriptable_gate(monkeypatch):
     assert br.is_valid_measurement({"quality_gate": {"passed": True}, "output_throughput": 5.0}) is True
     # Scriptable run whose quality gate fails is not selectable.
     monkeypatch.setattr(br, "quality_gate_passed", lambda qg, require=False: False, raising=False)
-    import hyperloom.orchestrator.actions.executors._accuracy_gate as ag
+    import hyperloom.rounds.accuracy_gate as ag
 
     monkeypatch.setattr(ag, "quality_gate_passed", lambda qg, require=False: False)
     assert br.is_valid_measurement({"quality_gate": {"passed": False}, "output_throughput": 5.0}) is False

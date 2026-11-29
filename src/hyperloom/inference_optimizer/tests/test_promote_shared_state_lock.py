@@ -1853,7 +1853,7 @@ async def test_lift_copies_source_snapshot_into_stack_entry(session_dir):
 @pytest.mark.asyncio
 async def test_drain_cancels_queued_baselines_but_spares_revalidation(session_dir):
     """A succeeded baseline drains its backlog; the enablement revalidation survives."""
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+    from hyperloom.rounds.accuracy_gate import (
         ENABLEMENT_REVALIDATION_REASON,
     )
 

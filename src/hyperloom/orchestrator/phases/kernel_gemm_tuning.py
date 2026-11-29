@@ -36,7 +36,7 @@ def _gemm_candidate_runtime(tuner_name: str, env: Mapping[str, str]) -> dict[str
 
 # Last-resort location of the aiter checkout inside the standard serving container.
 _CONTAINER_AITER_CONFIG_DIR = Path("/sgl-workspace/aiter/aiter/configs")
-#: What the lane says it does while it holds this host's preflight lock (``_aiter_serving_once``), moving serving modules
+#: What the lane says it does while it holds this host's preflight lock (``hyperloom.rounds.aiter_serving_once``), moving serving modules
 #: aside: never while a launch preflight of another session builds or installs them.
 _GEMM_LANE_MOVE = "the GEMM tuning lane's move of serving modules"
 
@@ -852,8 +852,8 @@ class _GemmTuningMixin:
         base_tput: float,
     ) -> dict[str, Any] | None:
         # The integrate verdict, a row carrying ``fault``, or ``None`` when the run itself was stopped.
-        from ..actions.executors._aiter_jit import drop_serving_so_for_envs, prepare_serving_so_for_csvs
-        from ..actions.executors._aiter_serving_once import under_host_lock
+        from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs, prepare_serving_so_for_csvs
+        from hyperloom.rounds.aiter_serving_once import under_host_lock
         from ..state.kernel_decision_settings import _MAX_INTEGRATE_FAULT_ATTEMPTS
 
         tuner_name = cand["tuner"]
@@ -1090,8 +1090,8 @@ class _GemmTuningMixin:
 
     async def _validate_gemm_tuning_e2e(self, result: dict[str, Any]) -> None:
         """Sequentially E2E-validate each tuning candidate's env independently."""
-        from ..actions.executors._aiter_jit import drop_serving_so_for_envs
-        from ..actions.executors._aiter_serving_once import under_host_lock
+        from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs
+        from hyperloom.rounds.aiter_serving_once import under_host_lock
 
         candidates = self._gemm_canonical_candidates(result)
         if not candidates:

@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 def _sweep_integrate_aiter_locks(*, reason: str) -> dict[str, Any]:
     """Best-effort orphaned-lock sweep immediately before an integrate boot."""
-    from ..actions.executors._aiter_jit import sweep_stale_aiter_locks_if_dead
+    from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
     try:
         stats = sweep_stale_aiter_locks_if_dead()
@@ -69,7 +69,7 @@ def _compiled_registry_error_text(
     The excerpt names the kernel aiter could not find, which is the only thing that
     identifies the module at fault when the round's env does not.
     """
-    from ..actions.executors._aiter_jit import is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import is_aiter_jit_registry_mismatch
 
     for name in _INTEGRATE_LOG_NAMES:
         path = workspace / name
@@ -126,7 +126,7 @@ async def _retry_after_registry_mismatch(
     executor: Any, ctx: Any, result: dict[str, Any], *, workspace: Path, reason: str
 ) -> dict[str, Any]:
     """Drop the serving modules a JIT registry miss names, then run the baseline once more."""
-    from ..actions.executors._aiter_jit import drop_serving_so_for_envs, result_is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import drop_serving_so_for_envs, result_is_aiter_jit_registry_mismatch
 
     envs = _integrate_extra_envs(ctx)
     log_sizes = _workspace_log_sizes(workspace)
@@ -136,7 +136,7 @@ async def _retry_after_registry_mismatch(
     # AITER_CONFIG_FMOE maps to no serving module at all. Read the module out of
     # the kernel the error named, or the drop unlinks nothing and the retry
     # repeats the failure.
-    from ..actions.executors._aiter_jit import registry_mismatch_modules
+    from hyperloom.rounds.aiter_jit import registry_mismatch_modules
 
     named_modules = registry_mismatch_modules(
         str(result.get("error") or ""),
@@ -177,7 +177,7 @@ async def _run_integrate_rebaseline_with_lock_retry(
     reason: str,
 ) -> dict[str, Any]:
     """Run one integrate baseline and retry once after a JIT registry miss or baton stall."""
-    from ..actions.executors._aiter_jit import find_aiter_baton_wait, result_is_aiter_jit_registry_mismatch
+    from hyperloom.rounds.aiter_jit import find_aiter_baton_wait, result_is_aiter_jit_registry_mismatch
 
     prelaunch_sweep = _sweep_integrate_aiter_locks(reason=reason)
     first_started_unix = time.time()

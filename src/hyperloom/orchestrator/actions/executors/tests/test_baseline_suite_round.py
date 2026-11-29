@@ -31,7 +31,7 @@ from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED
 from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
 from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _MODEL, _base, _mlperf_point
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     BASELINE_ACCURACY_STOP_REASON,
     BASELINE_EVAL_EVIDENCE_KEY,
     BASELINE_EVAL_FAILED_KEY,

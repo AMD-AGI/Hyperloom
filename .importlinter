@@ -54,7 +54,7 @@ layers =
 ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._aiter_jit
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
@@ -90,7 +90,7 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.specialists.domains
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._aiter_jit
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
@@ -439,7 +439,7 @@ ignore_imports =
     hyperloom_multibranch.**.tests.** -> **
     hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
     hyperloom.inference_optimizer.breakdown.critic_reviews -> hyperloom.inference_optimizer.breakdown.collectors._common
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._aiter_jit
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
@@ -475,7 +475,7 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.specialists.domains
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._aiter_jit
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
@@ -505,13 +505,11 @@ ignore_imports =
     hyperloom.orchestrator.actions.executors.targeted_build_executor -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.bus.resource_lock -> hyperloom.orchestrator.state.task_states
     hyperloom.orchestrator.enablement.build -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.actions.executors._accuracy_gate
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.loop.offload
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.enablement.params -> hyperloom.orchestrator.actions.executors.patching._apply_feedback
     hyperloom.orchestrator.enablement.recipe.keep_probe -> hyperloom.orchestrator.actions.executors.serving._server_argv
-    hyperloom.orchestrator.enablement.revalidation -> hyperloom.orchestrator.actions.executors._accuracy_gate
     hyperloom.orchestrator.enablement.setup_script -> hyperloom.orchestrator.enablement.recipe.projections
     hyperloom.orchestrator.gpu_lanes -> hyperloom.orchestrator.specialists.profile
     hyperloom.orchestrator.kernel._forge_lane_budget -> hyperloom.orchestrator.phases.machine_state

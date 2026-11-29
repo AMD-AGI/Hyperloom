@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.common.gain_math import accuracy_passed
-from hyperloom.orchestrator.actions.executors._accuracy_gate import parse_eval_results
+from hyperloom.rounds.accuracy_gate import parse_eval_results
 
 
 _GSM8K_RESULTS = {
@@ -130,7 +130,7 @@ def test_warm_decision_gated_variant_grades_from_warmup_round(tmp_path):
 
 def test_integrate_patch_grade_ignores_discarded_warmup_round(tmp_path):
     """``grade_accuracy`` grades from the grid slot (the parent of the measured ``benchmark_*`` workspace)."""
-    from hyperloom.orchestrator.actions.executors._accuracy_gate import AccuracyReference, grade_accuracy
+    from hyperloom.rounds.accuracy_gate import AccuracyReference, grade_accuracy
 
     slot = tmp_path / "variant_00_integrate-patch"
     # Measured round (slot root): high score that PASSES the gate vs baseline.

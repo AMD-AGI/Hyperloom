@@ -47,7 +47,7 @@ from .._suite.held_test import HeldPass, HeldTest, RoundPurpose, warms_up
 from .._suite.rounds import SuiteRoundRefused, suite_route
 from ..benchmark_config import composed_benchmark_timeout_sec
 from ..workload._launch_evidence import RequestedLaunch, build_launch_evidence, persist_measurement_evidence
-from ..framework_change._spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
+from hyperloom.rounds.spec_decode_pin import SpeculativeDecodingPinnedError, refuse_unpinned_speculative_change
 from hyperloom.common.agentx_workload import pin_mlperf_round_concurrency
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom_common.coerce import to_str_list
@@ -368,7 +368,7 @@ async def _report_finished_variant(grid: list[GridVariant], results: list[Varian
 
 def _sweep_stale_aiter_locks() -> None:
     try:
-        from .._aiter_jit import sweep_stale_aiter_locks_if_dead
+        from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
         sweep = sweep_stale_aiter_locks_if_dead()
         if sweep.get("deleted"):

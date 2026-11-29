@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from ..actions.executors._accuracy_gate import (
+from hyperloom.rounds.accuracy_gate import (
     ACCURACY_DEFINITION_DIGEST_KEY,
     EVAL_DEFINITION_DIGEST_KEY,
     AccuracyReference,

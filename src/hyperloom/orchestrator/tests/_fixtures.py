@@ -59,7 +59,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     # Not imported here: that would pull the executors (and their third-party deps) into every test, including the
     # packaging lint that runs on bare pytest. A test that reaches the module has imported it by collection time, and
     # the sandbox already wins over the probe paths for discovery.
-    aiter_jit = sys.modules.get("hyperloom.orchestrator.actions.executors._aiter_jit")
+    aiter_jit = sys.modules.get("hyperloom.rounds.aiter_jit")
     if aiter_jit is not None:
         monkeypatch.setattr(aiter_jit, "AITER_JIT_PROBE_PATHS", ())
     _isolate_framework_trees(monkeypatch)

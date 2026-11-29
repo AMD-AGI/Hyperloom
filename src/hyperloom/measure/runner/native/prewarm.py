@@ -12,7 +12,7 @@ table_modules`) therefore compiles it at the first prefill of every fresh contai
 (:func:`~hyperloom.measure.runner.native.aiter_modules.buildable_modules`) with the CPU build runner of aiter's touched
 modules, from the image's own tree with no root changed, and installs each into the image's ``aiter/jit`` with
 ``os.replace``, then records it in the manifest beside them
-(:data:`~hyperloom.orchestrator.actions.executors._aiter_jit.AITER_PREWARM_MANIFEST`, whose format the launch preflight
+(:data:`~hyperloom.rounds.aiter_jit.AITER_PREWARM_MANIFEST`, whose format the launch preflight
 owns and reads).
 
 This writes into the image deliberately, and that is safe: no candidate's code or table takes part (the farm is laid from
@@ -24,7 +24,7 @@ before, under the watchdog above.
 Given the card's CU count (``cu_num``), the build reads it as ``CU_NUM``, so aiter compiles the tables' rows of exactly
 that ``(gfx, cu_num)`` (it takes the count of ``GFX_CU_NUM_MAP`` otherwise, which a partitioned card does not have), and
 the built modules must pass the launch preflight's own coverage test for it
-(:func:`~hyperloom.orchestrator.actions.executors._aiter_jit.serving_modules_cover_rows`, over every table the image's
+(:func:`~hyperloom.rounds.aiter_jit.serving_modules_cover_rows`, over every table the image's
 launch loads) before anything is installed, or that preflight would move them aside again.
 
 The build runs under the environment a test's server has when nothing of the test sets a build variable
@@ -35,7 +35,7 @@ that runs this), and the manifest records the value of each variable a module's 
 
 The measure runner runs it before each test for the modules the launch preflight's check of the image's own tables moves
 aside (:func:`preflight_build`, which the runner gives
-:func:`~hyperloom.orchestrator.actions.executors._aiter_serving_once.build_image_own_once`): each test's servers build
+:func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once`): each test's servers build
 into a JIT directory of their own, so without it every test would build them again. It can also be run by hand before
 the first test of a container: ``python -m hyperloom.measure.runner.native.prewarm --gfx gfx950``.
 """
@@ -78,7 +78,7 @@ from hyperloom.measure.runner.native.aiter_modules import (
 from hyperloom.measure.runner.native.builder import BuildMachine
 from hyperloom.measure.runner.native.isolated import IsolatedBuilds, Isolation, Unisolated, local_isolation
 from hyperloom.measure.runner.native.planning import NativePlanner, NativeSite
-from hyperloom.orchestrator.actions.executors._aiter_jit import (
+from hyperloom.rounds.aiter_jit import (
     AITER_ENV_TO_SERVING_MODULES,
     AITER_ENV_TO_TUNED_FILE,
     AITER_PREWARM_MANIFEST,
@@ -246,13 +246,13 @@ def _install(jit: Path, built: Mapping[str, Path], entries: Mapping[str, dict[st
 
 
 def _entries(package: Path, built: Mapping[str, Path], build: _Build) -> dict[str, dict[str, Any]]:
-    """The manifest (:data:`~hyperloom.orchestrator.actions.executors._aiter_jit.AITER_PREWARM_MANIFEST`) after
+    """The manifest (:data:`~hyperloom.rounds.aiter_jit.AITER_PREWARM_MANIFEST`) after
     installing ``built``: its earlier entries, with the built modules' replaced by ``{"name", "sha256", "tables_sha256",
     "gfx", "build_variables", "build_environment", "built_at"}`` and ``cu_num`` when the build was given one.
 
     A cleanup that moves session-built modules aside may leave a module listed whose file still has the listed ``sha256``
     and whose tables are still the listed ones
-    (:func:`~hyperloom.orchestrator.actions.executors._aiter_jit.tuned_tables_sha256`), when the round leaves its table
+    (:func:`~hyperloom.rounds.aiter_jit.tuned_tables_sha256`), when the round leaves its table
     unset: it is what aiter builds at the first call."""
     common: dict[str, Any] = {"tables_sha256": tuned_tables_sha256(package / _CONFIGS_DIR), "gfx": build.gfx}
     if build.cu_num is not None:
@@ -359,7 +359,7 @@ def preflight_build(package: Path, tables: Sequence[str], gfx: str, cu_num: int)
     """Build into the image's aiter at ``package`` the modules of the ``AITER_CONFIG_*`` variables ``tables`` for ``gfx``
     and ``cu_num``, with the CPU build runner and the image's interpreter, and give the report as a mapping: the ``build``
     the measure runner hands
-    :func:`~hyperloom.orchestrator.actions.executors._aiter_serving_once.build_image_own_once` for what the launch
+    :func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once` for what the launch
     preflight's check of the image's own tables moved aside."""
     return asdict(_prewarm_image(package, gfx, cu_num, tables, _IMAGE_PYTHON))
 

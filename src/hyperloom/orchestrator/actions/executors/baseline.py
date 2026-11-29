@@ -50,7 +50,7 @@ from hyperloom.rounds.subprocess_kill import (
     AGENTX_PREFLIGHT_ERROR_CLASS,
     resolve_benchmark_timeouts,
 )
-from ._accuracy_gate import materialized_run_eval_disabled
+from hyperloom.rounds.accuracy_gate import materialized_run_eval_disabled
 
 from .workload._workload_envs import (
     default_baseline_config,

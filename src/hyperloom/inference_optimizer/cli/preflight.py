@@ -537,7 +537,7 @@ def _emit_preflight_diagnostics(
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     """One canonical, grep-friendly diagnostics block at the end of preflight."""
-    from hyperloom.orchestrator.actions.executors._aiter_jit import probe_aiter_jit_cache as _probe_aiter_jit_cache
+    from hyperloom.rounds.aiter_jit import probe_aiter_jit_cache as _probe_aiter_jit_cache
     from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
     from ..session.paths import asset_root
 

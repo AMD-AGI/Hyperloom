@@ -4,7 +4,7 @@
 """The launch preflight of aiter's serving modules under this host's lock, and the build once of what a caller whose
 servers never build into the image moves aside.
 
-:func:`~._aiter_jit.prepare_serving_so_for_csvs` moves a serving module aside when the tables a boot loads name kernels
+:func:`~.aiter_jit.prepare_serving_so_for_csvs` moves a serving module aside when the tables a boot loads name kernels
 the module lacks for this card, so that the next server builds it. :func:`prepare_serving_so_once` runs it under a lock
 in this host's ``/tmp``, never on a shared mount, so a second session's preflight, or the GEMM tuning lane
 (:func:`under_host_lock`), waits for it with no bound (and says for whom). Every account on the host shares ``/tmp``: the
@@ -43,8 +43,8 @@ from typing import Any, TypeVar
 
 from hyperloom_common.fs_utils import is_private_dir, read_text_nofollow, write_text_nofollow
 
-from . import _aiter_jit
-from ._aiter_jit import AITER_ENV_TO_SERVING_MODULES, prepare_serving_so_for_csvs, tuned_tables_sha256
+from . import aiter_jit as _aiter_jit
+from .aiter_jit import AITER_ENV_TO_SERVING_MODULES, prepare_serving_so_for_csvs, tuned_tables_sha256
 
 __all__ = [
     "HOST_DIR",
@@ -86,7 +86,7 @@ class Rebuild:
 
 @dataclass(frozen=True)
 class ServingPreflight:
-    """The preflight's outcome (:func:`~._aiter_jit.prepare_serving_so_for_csvs`), and the build of what it moved aside,
+    """The preflight's outcome (:func:`~.aiter_jit.prepare_serving_so_for_csvs`), and the build of what it moved aside,
     ``None`` when it moved nothing."""
 
     outcome: dict[str, Any]

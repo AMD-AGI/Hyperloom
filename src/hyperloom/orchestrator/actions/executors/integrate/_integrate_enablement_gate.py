@@ -25,7 +25,7 @@ from ....delivery.checkout import checkout_of
 from ....enablement.recipe import keep_probe, keep_records
 from ....enablement.recipe.projections import project_launch_evidence
 from ..framework_change import _framework_switch_manifest as _switch_manifest
-from .._accuracy_gate import enablement_correctness
+from hyperloom.rounds.accuracy_gate import enablement_correctness
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_results import _PatchBench, _uncommitted_revert
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS, RESULT_BENCHED

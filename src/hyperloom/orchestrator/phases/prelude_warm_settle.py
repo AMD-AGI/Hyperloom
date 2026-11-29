@@ -28,7 +28,7 @@ from hyperloom.inference_optimizer.session.optimization_journal import (
     Verdict,
     derive_journal_outcome,
 )
-from ..actions.executors._accuracy_gate import AccuracyReference
+from hyperloom.rounds.accuracy_gate import AccuracyReference
 from ..actions.executors.benchmark_run.warm_patches import RECIPE_WINDOW_KEY, revert_warm_kernel_patches
 from ..state.shared_state import resolve_graded_comparison
 from ..state.task_registry import Task
@@ -369,7 +369,7 @@ class _WarmReplaySettleMixin:
         # warm_replay is an optimization candidate, so it must clear the
         # image-quality gate against the baseline reference before promotion.
         # ``require=False`` keeps a missing/skipped gate non-blocking.
-        from ..actions.executors._accuracy_gate import quality_gate_passed
+        from hyperloom.rounds.accuracy_gate import quality_gate_passed
 
         qg = result.get("quality_gate")
         if qg is not None and not quality_gate_passed(qg, require=False):

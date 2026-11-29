@@ -471,7 +471,7 @@ class ResumeRecoveryMixin:
 
         jit_dir = str(pending.get("aiter_jit_dir") or "").strip()
         if jit_dir:
-            from ..actions.executors._aiter_jit import sweep_stale_aiter_locks_if_dead
+            from hyperloom.rounds.aiter_jit import sweep_stale_aiter_locks_if_dead
 
             sweep_stale_aiter_locks_if_dead(aiter_jit_dir=Path(jit_dir))
             summary["swept_jit_dir"] = jit_dir

@@ -17,7 +17,7 @@ import pytest
 
 from hyperloom.orchestrator.tests._helpers import patch_integrate_patch_roots
 
-from hyperloom.orchestrator.actions.executors import _accuracy_gate
+from hyperloom.rounds import accuracy_gate
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply as integrate_apply
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_resolve as integrate_resolve
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
@@ -606,7 +606,7 @@ async def test_bench_patch_missing_baseline_skips_with_warning(tmp_path, monkeyp
 
     monkeypatch.setattr(integrate_bench, "run_grid", _fake_run_grid)
     monkeypatch.setattr(integrate_bench, "parse_eval_results", _passing_eval_results)
-    monkeypatch.setattr(_accuracy_gate, "parse_eval_results", _passing_eval_results)
+    monkeypatch.setattr(accuracy_gate, "parse_eval_results", _passing_eval_results)
     ex = IntegratePatchExecutor(session_dir=tmp_path)
     with caplog.at_level("WARNING"):
         _, gate = await ex._bench_patch(

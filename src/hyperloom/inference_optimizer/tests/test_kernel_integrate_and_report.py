@@ -766,7 +766,7 @@ async def test_integrate_retries_once_after_aiter_jit_registry_mismatch(tmp_path
         integrate_rebaseline, "_sweep_integrate_aiter_locks", lambda **_kwargs: {"scanned": 0, "deleted": 0}
     )
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+        "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
         _drop,
     )
     calls = 0
@@ -811,7 +811,7 @@ async def test_integrate_registry_retry_does_not_restamp_unrelated_retry_failure
         integrate_rebaseline, "_sweep_integrate_aiter_locks", lambda **_kwargs: {"scanned": 0, "deleted": 0}
     )
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+        "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
         lambda *args, **kwargs: {"action": "invalidate"},
     )
     calls = 0
