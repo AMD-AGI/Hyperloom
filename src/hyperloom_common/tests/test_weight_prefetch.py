@@ -158,7 +158,7 @@ def run(machine):
         prefetch = WeightPrefetch(model)
         prefetch.start()
         if not prefetch.join(watch_sec):
-            prefetch.stop()
+            prefetch.stop("ready")
         assert prefetch.join(10.0), "the prefetch ends once stopped"
         return prefetch
 
@@ -476,7 +476,7 @@ def _after_each_pass(tmp_path, machine, host: FakeHost, after_pass, *, passes: i
         if done == passes or prefetch.join(0.02):
             break
     threading.Event().wait(0.3)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(10.0)
     return prefetch
 
@@ -628,7 +628,7 @@ def test_a_cache_that_stays_warm_is_not_read_again(tmp_path, machine) -> None:
     prefetch = WeightPrefetch(_model(tmp_path, sizes))
     prefetch.start()
     assert not prefetch.join(0.2), "it keeps watching the cache until it is stopped"
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(5.0)
     assert prefetch.outcome.passes == 1 and host.read_bytes() == {next(iter(sizes)): 4 * GIB}
     outcome = prefetch.outcome
@@ -652,7 +652,7 @@ def test_stop_ends_a_read_in_progress(tmp_path, machine) -> None:
     prefetch = WeightPrefetch(_model(tmp_path, sizes))
     prefetch.start()
     assert reading.wait(10.0)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(5.0)
 
 
@@ -676,7 +676,7 @@ def test_a_pass_that_ends_after_a_stop_gave_up_waiting_leaves_the_written_entry_
     prefetch = WeightPrefetch(_model(tmp_path, sizes))
     prefetch.start()
     assert reading.wait(10.0)
-    prefetch.stop()
+    prefetch.stop("ready")
     open_entry = prefetch.outcome.pass_log[0]
     record = tmp_path / "weight_prefetch.json"
     prefetch.write_outcome(record)
@@ -775,7 +775,7 @@ def test_it_is_off_unless_the_environment_turns_it_on(tmp_path, machine) -> None
     prefetch = start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "1"})
     assert prefetch is not None
     assert host.read_seen.wait(10.0)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert host.reads == [(next(iter(sizes)), (0, GIB))]
 
 

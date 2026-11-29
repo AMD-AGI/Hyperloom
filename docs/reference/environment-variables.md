@@ -745,7 +745,9 @@ from these benchmark limits and retain their existing contracts.
 A server that maps its safetensors files reads them by page faults, which on a
 network file system run at tens of MB/s per rank. With this switch on, the
 process that boots a measured server also reads the checkpoint into the page
-cache with 8 sequential streams from the spawn until the server is ready
+cache with 8 sequential streams from the spawn until the server's log says
+its main model's weights are loaded (SGLang's `Load weight end`, vLLM's
+`Loading weights took`), or until the server is ready when it never says so
 (`hyperloom_common.weight_prefetch`): only a checkpoint on a network or FUSE
 file system, in the loader's order, only as much as the memory headroom
 allows (`memory.max - memory.current` less a tenth of the limit, at least
@@ -766,7 +768,8 @@ while the cgroup still has at least 16 GiB of headroom (reclaim happens only at
 the limit). `weight_prefetch.json` records each pass (start, end, reason, bytes
 and files read, out of room), each drop found (time, rule, cache before and
 after), the most the cache held and, while no drop was found, a sample every
-10 s of the last 30 minutes. A
+10 s of the last 30 minutes, and why and when it stopped (`stopped_by`:
+`weights_loaded`, `ready` or `boot_stopped`; `stopped_at`). A
 checkpoint the round's account neither owns nor may write is read once and not
 refilled: Linux does not tell such an account which of its pages are cached, so
 each file is read whole by its size within the same headroom, and what the

@@ -215,3 +215,18 @@ def test_scan_increment_detects_llama_server_ready(tmp_path):
     for line in ("main: server is listening on http://127.0.0.1:8080", "srv  server_on_li: listening on http://h:1"):
         log_path.write_text(f"{line}\n")
         assert server_log._scan_increment(str(log_path), 0).saw_ready is True
+
+
+def test_the_cursor_reports_the_main_weights_loaded_line_of_sglang_and_vllm(tmp_path):
+    """SGLang's per-rank ``Load weight end`` and vLLM's ``Loading weights took`` say the main weights are loaded; the
+    plain ``Loading weights`` a loader prints as it starts does not."""
+    log_path = tmp_path / "server.log"
+    log_path.write_text("INFO loading weights\n[2026-11-28 10:00:00 TP0] Load weight begin. avail mem=235.00 GB\n")
+    cursor = LogCursor()
+    assert cursor.advance(str(log_path)).saw_weights_loaded is False
+    with log_path.open("a") as fh:
+        fh.write("[2026-11-28 10:10:00 TP0] Load weight end. elapsed=600.00 s, type=DeepseekV4ForCausalLM\n")
+    assert cursor.advance(str(log_path)).saw_weights_loaded is True
+    vllm = tmp_path / "vllm.log"
+    vllm.write_text("(Worker pid=30) INFO 11-11 23:11:00 [default_loader.py:1] Loading weights took 40.00 seconds\n")
+    assert server_log._scan_increment(str(vllm), 0).saw_weights_loaded is True

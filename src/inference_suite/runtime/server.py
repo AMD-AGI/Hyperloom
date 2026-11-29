@@ -14,6 +14,8 @@ copies the bytes the server logged during the round into its run_dir's ``server.
 Ready means three things at once: ``/health`` answers 200, the process is alive, and the log shows a ready marker.
 Until then, when ``HYPERLOOM_WEIGHT_PREFETCH`` says so, the model's checkpoint is read into the page cache alongside the
 boot (:mod:`hyperloom_common.weight_prefetch`), and what that did is written to the run_dir's ``weight_prefetch.json``.
+The reads end earlier when the log says the main model's weights are loaded: the checkpoint has then been consumed, and
+reading it again while the server warms up only competes with its neighbours for the file system.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from pathlib import Path
 
 from hyperloom_common.cpu_list import runnable_cpus
 from hyperloom_common.proctree import proc_identity, tree_cpu_sec, tree_io_bytes, tree_rss_bytes
-from hyperloom_common.weight_prefetch import start_weight_prefetch
+from hyperloom_common.weight_prefetch import WeightPrefetch, start_weight_prefetch
 
 from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteConfig
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
@@ -52,6 +54,10 @@ _HEALTH_PATH = "/health"
 _HEALTH_TIMEOUT_SEC = 5.0
 _HTTP_OK = 200
 _COPY_CHUNK = 1 << 20
+#: Why a boot's checkpoint prefetch was stopped, as ``weight_prefetch.json``'s ``stopped_by`` records it.
+_PREFETCH_WEIGHTS_LOADED = "weights_loaded"
+_PREFETCH_READY = "ready"
+_PREFETCH_BOOT_STOPPED = "boot_stopped"
 
 
 @dataclass(frozen=True)
@@ -247,11 +253,14 @@ class ServerLifecycle:
             started,
             BootReaders(cpu=lambda: tree_cpu_sec(pid), rss=lambda: tree_rss_bytes(pid), io=lambda: tree_io_bytes(pid)),
         )
+        reason = _PREFETCH_BOOT_STOPPED
         try:
-            stop = self._await_ready(spawned, watch)
+            stop = self._await_ready(spawned, watch, prefetch)
+            if stop is None:
+                reason = _PREFETCH_READY
         finally:
             if prefetch is not None:
-                prefetch.stop()
+                prefetch.stop(reason)
                 prefetch.write_outcome(self._layout.weight_prefetch)
         if stop is not None:
             self._teardown_stop = self._teardown()
@@ -282,7 +291,7 @@ class ServerLifecycle:
             launch_digest=self._launch.digest,
         ).write(self._pidfile)
 
-    def _await_ready(self, spawned: Spawned, watch: ServerWatch) -> Stop | None:
+    def _await_ready(self, spawned: Spawned, watch: ServerWatch, prefetch: WeightPrefetch | None) -> Stop | None:
         stamped: float | None = None
         while True:
             now = time.monotonic()
@@ -290,6 +299,9 @@ class ServerLifecycle:
             if stop is not None:
                 return stop
             watch.advance(now)
+            if prefetch is not None and watch.weights_loaded_logged:
+                prefetch.stop(_PREFETCH_WEIGHTS_LOADED)
+                prefetch = None
             if watch.boot_active_at is not None and watch.boot_active_at != stamped:
                 stamped = watch.boot_active_at
                 self._layout.write_boot_active_stamp(time.time())

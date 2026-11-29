@@ -80,6 +80,11 @@ READY_MARKERS: tuple[str, ...] = (
     "listening on http://",
 )
 
+#: Lines that mean the server finished loading its main model's weights: SGLang's per-rank ``Load weight end`` and
+#: vLLM's ``Loading weights took``. A speculative server loads its target model first, so the first such line is the
+#: target's.
+WEIGHTS_LOADED_MARKERS: tuple[str, ...] = ("Load weight end", "Loading weights took")
+
 # The benchmark body's own stderr, beside ``server.log`` rather than in it or the parent's pipe.
 _BENCHMARK_LOG_NAME: str = "benchmark_stderr.log"
 
@@ -216,6 +221,7 @@ class LogScan(NamedTuple):
     saw_measured_begin: bool = False
     #: The last whole line a server log gained in this pass, ``None`` when none gained one.
     server_line: str | None = None
+    saw_weights_loaded: bool = False
 
     def including(self, scan: "_IncrementScan", previous_offset: int) -> "LogScan":
         """What this pass has found once one log's increment is folded in."""
@@ -226,6 +232,7 @@ class LogScan(NamedTuple):
             saw_warmup_begin=self.saw_warmup_begin or scan.saw_warmup_begin,
             saw_measured_begin=self.saw_measured_begin or scan.saw_measured_begin,
             server_line=self.server_line,
+            saw_weights_loaded=self.saw_weights_loaded or scan.saw_weights_loaded,
         )
 
 
@@ -241,6 +248,7 @@ class _IncrementScan(NamedTuple):
     #: The last whole line with text that the increment holds, other than a health probe's access line (a monitor's poll
     #: is answered while the engine builds), ``None`` when it holds none.
     last_line: str | None = None
+    saw_weights_loaded: bool = False
 
 
 #: Access lines for the endpoints monitors poll on their own tick. An HTTP front end whose engine died keeps answering
@@ -330,6 +338,7 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     saw_ready = any(marker in chunk for marker in READY_MARKERS)
     saw_warmup_begin = any(marker in chunk for marker in _AGENTX_WARMUP_BEGIN_MARKERS)
     saw_measured_begin = any(marker in chunk for marker in _AGENTX_MEASURED_BEGIN_MARKERS)
+    saw_weights_loaded = any(marker in chunk for marker in WEIGHTS_LOADED_MARKERS)
     complete = [line for line in chunk[: tail_at + 1].splitlines() if line.strip()] if tail_at >= 0 else []
     spoken = [line for line in complete if not _HEALTH_PROBE_LINE.search(line)]
     active = not complete or bool(spoken)
@@ -341,11 +350,13 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
         residual=next_residual,
         active=active,
         last_line=spoken[-1] if spoken else None,
+        saw_weights_loaded=saw_weights_loaded,
     )
 
 
 __all__ = [
     "READY_MARKERS",
+    "WEIGHTS_LOADED_MARKERS",
     "LogCursor",
     "LogScan",
     "cause_line",

@@ -174,6 +174,8 @@ class ServerWatch:
         self._build: _Build | None = None
         self._built_sec = 0.0
         self.ready_logged = False
+        #: Whether the log has said the server finished loading its main model's weights.
+        self.weights_loaded_logged = False
         cpu = self._cpu = readers.cpu
         self._cpu_read_at = now
         self._cpu_used = None if cpu is None else cpu()
@@ -191,6 +193,7 @@ class ServerWatch:
     def advance(self, now: float) -> None:
         scan = self._cursor.advance(self._log)
         self.ready_logged = self.ready_logged or scan.saw_ready
+        self.weights_loaded_logged = self.weights_loaded_logged or scan.saw_weights_loaded
         if scan.grew:
             self._last_output = now
         if scan.server_line is not None:

@@ -6,7 +6,8 @@
 A server that maps its safetensors files and reads them by page faults reads a network file system one fault at a time,
 tens of MB/s per rank, where a few sequential streams read the same files at gigabytes per second.
 :class:`WeightPrefetch` reads the files the loader reads with a few streams in background threads, from the moment the
-server is spawned until it is ready, so that its faults find the pages cached. It reads them in the loader's order
+server is spawned until its caller stops it (when the server's log says the main weights are loaded, else when it is
+ready), so that its faults find the pages cached. It reads them in the loader's order
 (:func:`checkpoint_files`), the order the loader consumes them in.
 
 It runs alongside the server rather than before it. The server's own start (process start, distributed and device
@@ -200,7 +201,10 @@ class PrefetchOutcome:
     headroom ran out and whether a drop ended it. ``drops`` has one entry per drop found: when, by which rule, and the
     sampled cache of the checkpoint before (the most of the window, or the most ever for ``level``) and after.
     ``cache_peak_bytes`` is the most the sampled cache held and when; while no drop was found, ``cache_samples_gib``
-    keeps the last samples, one every ``_HISTORY_EVERY_SEC``, as ``[seconds since start, cached GiB, headroom GiB]``."""
+    keeps the last samples, one every ``_HISTORY_EVERY_SEC``, as ``[seconds since start, cached GiB, headroom GiB]``.
+
+    ``stopped_by`` is why :meth:`WeightPrefetch.stop` was first called (the caller names it, e.g. ``weights_loaded``,
+    ``ready`` or ``boot_stopped``) and ``stopped_at`` when, in UTC; both ``None`` while it was not."""
 
     model_dir: str
     fs_type: str | None = None
@@ -222,6 +226,8 @@ class PrefetchOutcome:
     cache_peak_bytes: int = 0
     cache_peak_at: str | None = None
     cache_samples_gib: list[list[float | None]] = field(default_factory=list)
+    stopped_by: str | None = None
+    stopped_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -366,8 +372,12 @@ class WeightPrefetch:
         self._thread = threading.Thread(target=self._run, name="weight-prefetch", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
-        """Ask the reads to stop and wait a few seconds for them; a read still blocked is left to finish alone."""
+    def stop(self, reason: str) -> None:
+        """Ask the reads to stop and wait a few seconds for them; a read still blocked is left to finish alone. The
+        first call's ``reason`` and time are recorded in :attr:`outcome`; a later call only waits again."""
+        if self.outcome.stopped_by is None:
+            self.outcome.stopped_by = reason
+            self.outcome.stopped_at = _stamp()
         self._stop.set()
         self._interrupt.set()
         self.join(_STOP_WAIT_SEC)
