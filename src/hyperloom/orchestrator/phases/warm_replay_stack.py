@@ -11,13 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from ..actions.executors._git import _git_head_sha, _run_git_cp
-from ..actions.executors.patching._nogit_patch import _is_git_tree
 from ..actions.executors.benchmark_run.warm_patches import _revert_warm_patch_state
 from ..actions.executors.patching._patch_snapshot import (
-    _git_commit_kept,
     _patch_touched_paths,
     _patch_touched_paths_split,
 )
+from ..delivery.checkout import checkout_of, commit_paths
 from ..enablement.runtime.adapters import get_adapter
 from ..source_snapshot import MANIFEST_NAME, SourceLayer, snapshot_source_layer
 
@@ -127,19 +126,21 @@ def committing_overlays(pending: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def commit_warm_replay_overlays(result: Mapping[str, Any]) -> list[str]:
-    """Commit the overlays a promoted warm replay applied on each git framework tree; return why a tree could not be.
+    """Commit the overlays a promoted warm replay applied on each checkout; return why a tree could not be.
 
-    Every integrate_patch candidate stashes a dirty tree before it applies, so overlays left uncommitted would be
-    benched away from every candidate after the promotion. A root that is not a git tree holds them as written.
+    Every integrate_patch candidate stashes a dirty checkout before it applies, so overlays left uncommitted would be
+    benched away from every candidate after the promotion. A root no checkout tracks holds them as written.
     """
     failed = []
     for root_text, overlays in _landed_overlays(result).items():
         root = Path(root_text)
-        if not _is_git_tree(root):
-            continue
-        ok, note = _git_commit_kept(root, "hyperloom KEEP replay_warm_recipe", _patch_touched_paths(root, overlays))
-        if not ok:
-            failed.append(f"{root}: {note or 'git commit failed'}")
+        try:
+            checkout = checkout_of(root)
+            if checkout is not None:
+                touched = checkout.paths(_patch_touched_paths(root, overlays))
+                commit_paths(checkout, touched, "hyperloom KEEP replay_warm_recipe")
+        except OSError as error:
+            failed.append(f"{root}: {error}")
     return failed
 
 

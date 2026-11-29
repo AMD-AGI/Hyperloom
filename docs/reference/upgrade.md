@@ -3817,6 +3817,40 @@ removed it, and a retry of the same specialist task built into it.
 * A process killed during the install still leaves the directory: no record
   names it at that point.
 
+### Optional: a KEEP commit holds the kept files only and runs no hook
+
+A KEEP in a framework checkout is recorded as a commit: an `integrate_patch`
+KEEP, a promoted warm replay's overlays, a kernel rewrite the Controller
+validated, and the kept source layers a resume reinstalls. That commit was
+`git add` of the kept paths followed by `git commit` under the repository's
+and the account's git configuration. It is now built from `HEAD` plus exactly
+the kept files and moves `HEAD` only if `HEAD` is still the commit it was
+built on.
+
+* Hooks (`pre-commit`, `commit-msg`, `post-commit`, `reference-transaction`),
+  commit signing and clean filters no longer run for this commit. A hook that
+  refused it used to end the candidate `reverted` with `keep_commit_failed`
+  (`reverted_commit_failed` for a Controller rewrite, `promotion_failed` for a
+  warm replay, `patch_recovery_incomplete` on resume); the KEEP now stands. A
+  file under a clean filter (Git LFS, for example) is committed as it is in
+  the tree.
+* Content staged for other paths is no longer part of the commit and stays
+  staged. An unmerged index elsewhere no longer fails the commit.
+* A kept file that a `.gitignore` rule names, and one inside a nested
+  repository, stays in the tree uncommitted and the KEEP stands; the log names
+  the file. `git add` refused such a file, which ended the candidate
+  `keep_commit_failed`.
+* A framework tree that lies inside a repository which does not track it (a
+  virtual environment under a project checkout), a repository without a
+  commit, and a tree whose `.git` file names a directory that is gone get no
+  KEEP commit: they are trees without a checkout, where a kept file is durable
+  as written. The commit used to be attempted in the enclosing repository. An
+  enablement KEEP records such a root with `is_git: false` and no `base_sha`.
+* `realized.patch` in a KEEP's source snapshot is rendered the same way on
+  every host, whatever `diff.*` settings the account has: `a/` and `b/`
+  prefixes, a binary file with its content, a rename as a removal and a
+  creation, line endings byte for byte.
+
 ---
 
 ## Upgrading from 1.1.x
