@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from ._capture_shapes import discover_capture_folder, is_capture_fragment
+from ._pd_jobs import pd_node_traces
 from ._stream_overlap_repair import clamp_or_skip_reason
 from ._trace_inputs import count_gpu_kernel_events, discover_trace_inputs
 from ._trace_split import (
@@ -29,6 +30,7 @@ __all__ = [
     "discover_capture_folder",
     "discover_trace_inputs",
     "is_capture_fragment",
+    "pd_node_traces",
     "run_command",
     "run_trace_split",
 ]
