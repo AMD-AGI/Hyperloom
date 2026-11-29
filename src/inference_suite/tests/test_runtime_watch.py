@@ -440,3 +440,16 @@ def test_a_speculative_server_has_its_weights_once_its_draft_load_ends(tmp_path)
         fh.write(_load_line("TP1", True))
     server_watch.advance(3.0)
     assert server_watch.weights_loaded_logged
+
+
+def test_one_rank_s_two_loads_do_not_pass_for_the_other_s_draft(tmp_path):
+    """Ranks logged one after the other: TP0's target and TP1's target are two loads, but neither rank loaded its draft."""
+    log = tmp_path / "server.log"
+    log.write_text("".join(_load_line(rank, ended) for rank in ("TP0", "TP1") for ended in (False, True)))
+    server_watch = ServerWatch(log, 0, _DEADLINES, now=0.0, weight_loads=2)
+    server_watch.advance(1.0)
+    assert not server_watch.weights_loaded_logged
+    with log.open("a") as fh:
+        fh.write("".join(_load_line(rank, ended) for rank in ("TP0", "TP1") for ended in (False, True)))
+    server_watch.advance(2.0)
+    assert server_watch.weights_loaded_logged

@@ -126,3 +126,4 @@ def test_a_draft_model_adds_a_weight_load() -> None:
     assert server._weight_loads(["python", "-m", "sglang.launch_server", "--tp", "8"]) == 1
     assert server._weight_loads(["sglang", "--speculative-algorithm", "EAGLE", "--tp", "8"]) == 2
     assert server._weight_loads(["sglang", "--speculative_algorithm=NEXTN"]) == 2
+    assert server._weight_loads(["sglang", "--speculative-algorithm", "NONE"]) == 1

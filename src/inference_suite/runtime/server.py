@@ -165,7 +165,8 @@ def stop(pid_dir: Path | str) -> Reaped:
 
 def _weight_loads(argv: tuple[str, ...] | list[str]) -> int:
     """How many weight loads the server logs before it holds its weights: two with a draft model, else one."""
-    return 2 if last_alias_value(argv_flag_occurrences(argv), _SPECULATIVE_ALGORITHM) else 1
+    algorithm = last_alias_value(argv_flag_occurrences(argv), _SPECULATIVE_ALGORITHM)
+    return 2 if algorithm and algorithm.upper() != "NONE" else 1
 
 
 def server_url(server: ServerConfig) -> str:

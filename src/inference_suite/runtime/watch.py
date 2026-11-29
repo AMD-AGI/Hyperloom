@@ -177,8 +177,9 @@ class ServerWatch:
         self.ready_logged = False
         #: Whether the log has said every rank finished each of the server's ``weight_loads`` weight loads.
         self.weights_loaded_logged = False
-        self._loading_ranks: dict[str, int] = {}
-        self._weight_loads_left = weight_loads
+        self._weight_loads = weight_loads
+        self._loading_ranks: set[str] = set()
+        self._loads_ended: dict[str, int] = {}
         cpu = self._cpu = readers.cpu
         self._cpu_read_at = now
         self._cpu_used = None if cpu is None else cpu()
@@ -205,19 +206,21 @@ class ServerWatch:
             self._sample_cpu(now)
 
     def _follow_weight_loads(self, events: tuple[tuple[str, bool], ...]) -> None:
-        """A weight load is done once a rank's end line leaves no rank between its begin and end lines. A rank logs its
-        end before it waits for the others, so the first end alone is not enough. A speculative server loads its draft
-        only after every rank's target load, so its weights are loaded at the end of its second load, not its first."""
+        """The weights are loaded once every rank that logged a begin line has logged ``weight_loads`` end lines and is
+        not inside another load. A rank logs its end before it waits for the others, so the first end alone is not
+        enough; counting per rank keeps one rank's target load from passing for another's draft. A speculative server
+        loads its draft only after every rank's target load, so it has its weights at the end of its second load."""
         if self.weights_loaded_logged or not events:
             return
         for rank, end in events:
-            self._loading_ranks[rank] = self._loading_ranks.get(rank, 0) + (-1 if end else 1)
-            if end and all(count <= 0 for count in self._loading_ranks.values()):
-                self._loading_ranks.clear()
-                self._weight_loads_left -= 1
-                if self._weight_loads_left <= 0:
-                    self.weights_loaded_logged = True
-                    return
+            if not end:
+                self._loading_ranks.add(rank)
+                continue
+            self._loading_ranks.discard(rank)
+            self._loads_ended[rank] = self._loads_ended.get(rank, 0) + 1
+            if not self._loading_ranks and min(self._loads_ended.values()) >= self._weight_loads:
+                self.weights_loaded_logged = True
+                return
 
     def _sample_cpu(self, now: float) -> None:
         """Read the CPU time every :data:`CPU_SAMPLE_SEC`; a stretch that used :data:`CPU_ACTIVE_SHARE` of a CPU is
