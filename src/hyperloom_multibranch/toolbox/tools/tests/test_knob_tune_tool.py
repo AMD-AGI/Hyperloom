@@ -33,7 +33,7 @@ from hyperloom_multibranch.toolbox import mcp_tools
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _stack, _text, read_pages
 from hyperloom_multibranch.toolbox.tools import knob_tune
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolFailure, ToolRequest
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 _MMVQ = "int f() {\n    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {\n        return 1;\n    }\n}\n"
 _HEADER = (

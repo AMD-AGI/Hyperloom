@@ -30,7 +30,7 @@ from hyperloom.inference_optimizer.runtime_environment import prepend_launch_pat
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name
 from inference_suite.contracts import BaseLaunch, ConfigError, LaunchDelta, ProfileConfig, ServerConfig
 from inference_suite.frameworks import Framework
-from ._benchmark_interpreter import resolve_probe_python
+from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
 
 log = logging.getLogger(__name__)
 

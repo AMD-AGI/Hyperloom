@@ -36,7 +36,7 @@ from inference_suite.contracts import ProbeOutcome, ReportError, RunLayout
 from inference_suite.contracts.launch import Launch
 from inference_suite.contracts.layout import REPORT_FILE
 
-from ._round_folder import RoundFolder, is_round_folder
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
 
 log = logging.getLogger(__name__)
 

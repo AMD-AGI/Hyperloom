@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.grid_server_args import (
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid import _capability_probe as cp
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
-from hyperloom.orchestrator.actions.executors import _benchmark_interpreter as bi
+from hyperloom.rounds import benchmark_interpreter as bi
 from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
 
 # Patch compatibility-filter helpers in the ``_grid_variant_filter`` sibling, where apply_compatibility_filter

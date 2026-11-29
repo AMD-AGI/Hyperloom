@@ -67,7 +67,7 @@ from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
-from ..gpu._gpu_pin import pin_rocr_visible_devices
+from hyperloom.rounds.gpu.gpu_pin import pin_rocr_visible_devices
 from ..serving._server_argv import add_server_arg_unless_pinned, seal_server_argv
 from .._profile_setup import _AtomTracelensCaps, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile_caps
 from .._profile_setup import fit_capture_to_speculative

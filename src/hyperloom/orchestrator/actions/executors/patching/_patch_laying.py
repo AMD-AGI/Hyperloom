@@ -34,7 +34,7 @@ from typing import Callable, Sequence
 from hyperloom_common.fs_utils import is_private_dir
 from hyperloom_common.unified_diff import parse_unified_diff, strip_path_components
 
-from .._file_lock import best_effort_file_lock
+from hyperloom.rounds.file_lock import best_effort_file_lock
 
 log = logging.getLogger(__name__)
 

@@ -32,7 +32,7 @@ from hyperloom.orchestrator.conc_sweep import runner as conc_sweep
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.actions.executors.serving import _server_lifecycle
 from hyperloom.orchestrator.actions.executors.grid._grid_base import TS_SKIPPED_DEDUP, VariantResult
-from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors._suite import held_test
 from hyperloom.orchestrator.actions.executors._suite.held_test import RoundPurpose
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome

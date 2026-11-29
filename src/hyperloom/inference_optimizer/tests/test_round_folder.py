@@ -13,8 +13,8 @@ import pytest
 from hyperloom.common.round_measurement import round_measurement
 from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors.grid import _round_report
-from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import GPU_ARTIFACT_NAME
-from hyperloom.orchestrator.actions.executors._round_folder import RoundFolder
+from hyperloom.rounds.gpu.gpu_metrics import GPU_ARTIFACT_NAME
+from hyperloom.rounds.round_folder import RoundFolder
 from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
 from inference_suite.contracts import FailedStep, FixedMetrics, ReportError, RunLayout, RunStatus
 from inference_suite.tests.test_compose import _launch

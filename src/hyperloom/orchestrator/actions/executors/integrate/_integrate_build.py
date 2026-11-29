@@ -17,7 +17,7 @@ from typing import Any
 
 from ....state.failure_evidence import FAILURE_ATTRIBUTION_ENVIRONMENT
 from .._integrate_attempt import IntegrateAttempt
-from ..candidate_builds import CandidateBuilds, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import CandidateBuilds, TreeBuildStatus
 
 log = logging.getLogger(__name__)
 

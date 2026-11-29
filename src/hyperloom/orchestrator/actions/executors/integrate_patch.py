@@ -21,7 +21,7 @@ from .integrate._integrate_enablement_gate import EnablementGateMixin
 from .integrate._integrate_perf_gate import PerfGateMixin
 from .integrate._integrate_resolve import ResolveStageMixin
 from .integrate._integrate_vocabulary import KEEP_STATUSES, RESULT_BENCHED, RESULT_FRAMEWORK_CHANGED, RESULT_GRADED
-from .candidate_builds import CandidateBuilds
+from hyperloom.rounds.candidate_builds import CandidateBuilds
 
 
 log = logging.getLogger(__name__)

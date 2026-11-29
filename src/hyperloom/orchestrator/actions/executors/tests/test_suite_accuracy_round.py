@@ -19,7 +19,7 @@ import yaml
 
 from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
-from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from hyperloom.orchestrator.actions.executors._accuracy_gate import ACCURACY_DIR
 from hyperloom.orchestrator.actions.executors._suite.config import accuracy_config
 from hyperloom.orchestrator.actions.executors._suite.rounds import (

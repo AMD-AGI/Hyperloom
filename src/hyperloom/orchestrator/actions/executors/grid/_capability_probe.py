@@ -12,7 +12,7 @@ import subprocess
 from hyperloom_common.env import is_truthy
 from hyperloom.common.env_safety import ungrounded_env_file_reason
 
-from .._benchmark_interpreter import resolve_probe_python
+from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
 from ._grid_base import GridVariant
 
 

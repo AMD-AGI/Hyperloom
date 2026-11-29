@@ -32,7 +32,7 @@ from ..actions.executors.workload._agentx_switch import geak_grading_fields, gea
 from ..bus.message_bus import Message
 from ..kernel.geak_config import _geak_has_accepted_kernel
 from ..kernel.lane_budget import INSUFFICIENT_BUDGET
-from ..actions.executors.gpu._gpu_pin import (
+from hyperloom.rounds.gpu.gpu_pin import (
     coerce_tp,
     resolve_gpu_pin,
     resolve_handoff_gpu_ids,

@@ -12,7 +12,7 @@ from typing import Any
 from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
 from hyperloom.inference_optimizer.session.session_paths import kernel_patch_backup_roots
 
-from ..actions.executors._git import run_git_cp
+from hyperloom.rounds.git import run_git_cp
 from ..delivery.checkout import checkout_of, commit_paths
 from ..kernel.kept_patch_restore import KeptPatchRestoreError, restore_kept_patches_on_pods
 from ..source_snapshot import SourceLayerInstall, install_source_layers

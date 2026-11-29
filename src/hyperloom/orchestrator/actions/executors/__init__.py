@@ -32,8 +32,8 @@ from hyperloom.rounds.subprocess_kill import (
 )
 from .workload._agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME, AgentxCheckpoint
 from .workload._agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS, refuse_cacheless_agentx_baseline
-from ._failed_step import failed_step_error_class
-from ._round_folder import RoundFolder, is_round_folder, read_round_launch
+from hyperloom.rounds.failed_step import failed_step_error_class
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder, read_round_launch
 from ._suite.config import CHECK_SERVER_ENVS, fixed_workload
 from ._suite.rounds import (
     SERVER_CPUS_ENV,

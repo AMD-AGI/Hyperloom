@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from ...delivery.ledger import WrittenFile
     from ...enablement.runtime.stack_actions import EnablementStackAction, ProvisionResult
     from ...state.shared_state import SharedState
-    from .candidate_builds import TreeBuild
+    from hyperloom.rounds.candidate_builds import TreeBuild
 
 
 @dataclass(slots=True)

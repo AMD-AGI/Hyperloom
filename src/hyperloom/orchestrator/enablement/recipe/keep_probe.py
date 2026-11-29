@@ -262,7 +262,7 @@ def probe_keep_environment(
     the build attempt this round's probe was opened for when no provisioning
     stage ran; their versions are the probe's observation either way.
     """
-    from ...actions.executors._benchmark_interpreter import resolve_probe_python
+    from hyperloom.rounds.benchmark_interpreter import resolve_probe_python
 
     provision_result = evidence.provision_result
     override: dict[str, Any] = {}

@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .._round_folder import RoundFolder
+from hyperloom.rounds.round_folder import RoundFolder
 from ..benchmark_result import extract_benchmark_measurement, harvest_mn_gpu_metrics
 from ._grid_base import WARMUP_ROUND_DIR
 

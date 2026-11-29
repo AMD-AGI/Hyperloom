@@ -34,9 +34,9 @@ from ..workload._workload_envs import (
 from ..benchmark_result import (
     extract_benchmark_measurement,
 )
-from .._failed_step import failed_step_error_class
+from hyperloom.rounds.failed_step import failed_step_error_class
 from ....state.failure_evidence import with_failure_hint
-from .._round_folder import RoundFolder
+from hyperloom.rounds.round_folder import RoundFolder
 from .._suite.held_test import HeldRound, RoundPurpose
 from .._suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, run_suite_round
 from ..agentx_point import ServerArgvInvalidError

@@ -14,7 +14,7 @@ from hyperloom.orchestrator.state.base_launch import session_cards
 
 from ._agentx_switch import apply_agentx_switch
 from ._framework_runtime import apply_scriptable_runtime_defaults
-from ..gpu._gpu_pin import pin_rocr_visible_devices
+from hyperloom.rounds.gpu.gpu_pin import pin_rocr_visible_devices
 
 
 def _apply_sizing_env_overrides(envs: dict[str, Any]) -> None:
