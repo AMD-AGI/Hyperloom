@@ -11,6 +11,7 @@ import shutil
 import subprocess
 
 from hyperloom_common.git_safety import safe_directory_args
+from hyperloom_common.patch_apply import STRIP_LEVELS
 from hyperloom_common.unified_diff import parse_patch_manifest, strip_path_components
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -23,8 +24,7 @@ from ._apply_feedback import ApplyFeedback, PatchApplyResult, PresenceCheck, rea
 log = logging.getLogger(__name__)
 
 
-# Candidate ``-p`` strip levels, tried in priority order (``-p1`` first).
-_P_LEVELS: tuple[int, ...] = (1, 0, 2, 3, 4, 5, 6, 7, 8)
+_P_LEVELS = STRIP_LEVELS
 
 _PATCH_DEV_NULL = "/dev/null"
 
