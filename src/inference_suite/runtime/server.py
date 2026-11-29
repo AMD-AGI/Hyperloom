@@ -164,7 +164,8 @@ def stop(pid_dir: Path | str) -> Reaped:
 
 
 def _weight_loads(argv: tuple[str, ...] | list[str]) -> int:
-    """How many weight loads the server logs before it holds its weights: two with a draft model, else one."""
+    """How many weight loads the server logs before it holds its weights: two with a draft model, loaded after every
+    rank's target load, else one."""
     algorithm = last_alias_value(argv_flag_occurrences(argv), _SPECULATIVE_ALGORITHM)
     return 2 if algorithm and algorithm.upper() != "NONE" else 1
 
@@ -262,7 +263,6 @@ class ServerLifecycle:
             self._config.deadlines,
             started,
             BootReaders(cpu=lambda: tree_cpu_sec(pid), rss=lambda: tree_rss_bytes(pid), io=lambda: tree_io_bytes(pid)),
-            weight_loads=_weight_loads(self._launch.argv),
         )
         reason = _PREFETCH_BOOT_STOPPED
         try:
@@ -304,13 +304,14 @@ class ServerLifecycle:
 
     def _await_ready(self, spawned: Spawned, watch: ServerWatch, prefetch: WeightPrefetch | None) -> Stop | None:
         stamped: float | None = None
+        weight_loads = _weight_loads(self._launch.argv)
         while True:
             now = time.monotonic()
             stop = self._gate.check(now)
             if stop is not None:
                 return stop
             watch.advance(now)
-            if prefetch is not None and watch.weights_loaded_logged:
+            if prefetch is not None and watch.weight_loads_ended >= weight_loads:
                 prefetch.stop(_PREFETCH_WEIGHTS_LOADED)
                 prefetch = None
             if watch.boot_active_at is not None and watch.boot_active_at != stamped:

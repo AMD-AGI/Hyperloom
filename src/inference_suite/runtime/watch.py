@@ -165,7 +165,6 @@ class ServerWatch:
         deadlines: Deadlines,
         now: float,
         readers: BootReaders = BootReaders(),
-        weight_loads: int = 1,
     ) -> None:
         self._log = str(log_path)
         self._cursor = LogCursor({self._log: offset})
@@ -175,9 +174,6 @@ class ServerWatch:
         self._build: _Build | None = None
         self._built_sec = 0.0
         self.ready_logged = False
-        #: Whether the log has said every rank finished each of the server's ``weight_loads`` weight loads.
-        self.weights_loaded_logged = False
-        self._weight_loads = weight_loads
         self._loading_ranks: set[str] = set()
         self._loads_ended: dict[str, int] = {}
         cpu = self._cpu = readers.cpu
@@ -206,21 +202,21 @@ class ServerWatch:
             self._sample_cpu(now)
 
     def _follow_weight_loads(self, events: tuple[tuple[str, bool], ...]) -> None:
-        """The weights are loaded once every rank that logged a begin line has logged ``weight_loads`` end lines and is
-        not inside another load. A rank logs its end before it waits for the others, so the first end alone is not
-        enough; counting per rank keeps one rank's target load from passing for another's draft. A speculative server
-        loads its draft only after every rank's target load, so it has its weights at the end of its second load."""
-        if self.weights_loaded_logged or not events:
-            return
         for rank, end in events:
-            if not end:
+            if end:
+                self._loading_ranks.discard(rank)
+                self._loads_ended[rank] = self._loads_ended.get(rank, 0) + 1
+            else:
                 self._loading_ranks.add(rank)
-                continue
-            self._loading_ranks.discard(rank)
-            self._loads_ended[rank] = self._loads_ended.get(rank, 0) + 1
-            if not self._loading_ranks and min(self._loads_ended.values()) >= self._weight_loads:
-                self.weights_loaded_logged = True
-                return
+
+    @property
+    def weight_loads_ended(self) -> int:
+        """How many weight loads every rank that logged a begin line has ended, 0 while any rank is inside one. A rank
+        logs its end before it waits for the others, so one rank's end says nothing about the others; counting per rank
+        keeps one rank's load from passing for another's."""
+        if self._loading_ranks or not self._loads_ended:
+            return 0
+        return min(self._loads_ended.values())
 
     def _sample_cpu(self, now: float) -> None:
         """Read the CPU time every :data:`CPU_SAMPLE_SEC`; a stretch that used :data:`CPU_ACTIVE_SHARE` of a CPU is

@@ -409,47 +409,43 @@ def _load_line(rank: str, ended: bool) -> str:
     return f"[2026-11-28 10:00:00 {rank}] Load weight {word}\n"
 
 
-def test_the_weights_are_loaded_only_once_every_rank_that_began_has_ended(tmp_path):
+def test_a_load_ends_only_once_every_rank_that_began_has_ended(tmp_path):
     """A rank logs its end before the barrier that waits for the others: one rank's end while another still loads is
     not the end of the load."""
     server_watch, log = _watch(tmp_path, _load_line("TP0", False) + _load_line("TP1", False))
     server_watch.advance(1.0)
-    assert not server_watch.weights_loaded_logged
+    assert server_watch.weight_loads_ended == 0
     with log.open("a") as fh:
         fh.write(_load_line("TP1", True))
     server_watch.advance(2.0)
-    assert not server_watch.weights_loaded_logged, "TP0 still reads the checkpoint"
+    assert server_watch.weight_loads_ended == 0, "TP0 still reads the checkpoint"
     with log.open("a") as fh:
         fh.write(_load_line("TP0", True))
     server_watch.advance(3.0)
-    assert server_watch.weights_loaded_logged
+    assert server_watch.weight_loads_ended == 1
 
 
-def test_a_speculative_server_has_its_weights_once_its_draft_load_ends(tmp_path):
-    """The draft loads after every rank's target load; the target's end alone leaves the draft's reads unprotected."""
+def test_a_draft_load_counts_once_every_rank_has_ended_it(tmp_path):
+    """The draft loads after every rank's target load; while a rank still reads it, only the target counts."""
     log = tmp_path / "server.log"
     log.write_text("".join(_load_line(rank, ended) for ended in (False, True) for rank in ("TP0", "TP1")))
-    server_watch = ServerWatch(log, 0, _DEADLINES, now=0.0, weight_loads=2)
+    server_watch = ServerWatch(log, 0, _DEADLINES, now=0.0)
     server_watch.advance(1.0)
-    assert not server_watch.weights_loaded_logged, "the target is loaded, the draft is not"
+    assert server_watch.weight_loads_ended == 1
     with log.open("a") as fh:
         fh.write(_load_line("TP0", False) + _load_line("TP1", False) + _load_line("TP0", True))
     server_watch.advance(2.0)
-    assert not server_watch.weights_loaded_logged, "TP1 still reads the draft"
+    assert server_watch.weight_loads_ended == 0, "TP1 still reads the draft"
     with log.open("a") as fh:
         fh.write(_load_line("TP1", True))
     server_watch.advance(3.0)
-    assert server_watch.weights_loaded_logged
+    assert server_watch.weight_loads_ended == 2
 
 
 def test_one_rank_s_two_loads_do_not_pass_for_the_other_s_draft(tmp_path):
-    """Ranks logged one after the other: TP0's target and TP1's target are two loads, but neither rank loaded its draft."""
+    """Ranks logged one after the other: TP0's target and TP1's target are one load each, not a target and a draft."""
     log = tmp_path / "server.log"
     log.write_text("".join(_load_line(rank, ended) for rank in ("TP0", "TP1") for ended in (False, True)))
-    server_watch = ServerWatch(log, 0, _DEADLINES, now=0.0, weight_loads=2)
+    server_watch = ServerWatch(log, 0, _DEADLINES, now=0.0)
     server_watch.advance(1.0)
-    assert not server_watch.weights_loaded_logged
-    with log.open("a") as fh:
-        fh.write("".join(_load_line(rank, ended) for rank in ("TP0", "TP1") for ended in (False, True)))
-    server_watch.advance(2.0)
-    assert server_watch.weights_loaded_logged
+    assert server_watch.weight_loads_ended == 1
