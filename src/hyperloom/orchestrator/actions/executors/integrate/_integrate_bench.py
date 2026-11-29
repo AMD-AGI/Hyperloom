@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +17,6 @@ from hyperloom.inference_optimizer.grid_server_args import compose_server_args
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import prepare_grid_benchmark_config
 
 from ....bringup import write_boot_observation
-from ....delivery import file_digest
-from ....delivery.ledger import append_record, load_records, mark_prepared
 from .._accuracy_gate import (
     AccuracyReference,
     framework_run_eval_envs,
@@ -46,7 +43,6 @@ from ..grid._grid_variant_filter import (
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_results import _PatchBench
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS
-from ..patching._patch_artifacts import _ArtifactSpec
 from ..framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 from ..benchmark_run.accuracy import record_accuracy_round, run_candidate_accuracy_round
 from ..explore import filter_context_copy_drafts
@@ -55,90 +51,6 @@ from ..workload._workload_envs import BenchmarkTarget, LaunchLayer, MaterializeO
 
 class BenchStageMixin:
     """Put the applied patch and its artifacts in front of the benchmark, and read what the boot reported back."""
-
-    def _backup_artifacts(
-        self,
-        specs: list[_ArtifactSpec],
-        *,
-        backup_root: Path,
-    ) -> list[dict[str, str]]:
-        """Commit every artifact target's preimage without touching the tree.
-
-        Runs before the attempt's first mutation, so each record describes the
-        tree as the attempt found it. The checkpoint that closes the batch is
-        what :func:`restore_pending_integrate` later reads: until it lands, no
-        artifact may be installed.
-
-        Args:
-            specs: The resolved artifact specs whose targets will be installed.
-            backup_root: Directory under which clobbered targets are saved.
-
-        Returns:
-            Per-artifact error records; empty when the whole plan is committed.
-        """
-        errors: list[dict[str, str]] = []
-        backup_root.mkdir(parents=True, exist_ok=True)
-        for idx, spec in enumerate(specs):
-            try:
-                existed = spec.target.exists()
-                backup_path: str | None = None
-                mode = spec.target.stat().st_mode & 0o7777 if existed else None
-                if existed:
-                    backup_path = str(backup_root / f"{idx:03d}_{spec.target.name}.bak")
-                    shutil.copy2(spec.target, backup_path)
-                record = {
-                    "target": str(spec.target),
-                    "rel_target": spec.rel_target,
-                    "root": str(spec.root),
-                    "kind": spec.kind,
-                    "existed": existed,
-                    "backup": backup_path,
-                    "source": str(spec.source),
-                    "pre_image_sha256": file_digest(Path(backup_path)) if backup_path else "",
-                    "mode": mode,
-                }
-                if existed and not record["pre_image_sha256"]:
-                    raise OSError(f"artifact backup unreadable: {spec.target}")
-                if not append_record(backup_root, record):
-                    raise OSError(f"artifact backup ledger write failed: {spec.target}")
-            except OSError as exc:
-                errors.append({"artifact": spec.rel_target, "error": repr(exc)})
-        if not errors and not mark_prepared(backup_root):
-            errors.append({"artifact": "", "error": "artifact backup checkpoint could not be persisted"})
-        return errors
-
-    def _apply_artifacts(
-        self,
-        specs: list[_ArtifactSpec],
-        *,
-        backup_root: Path,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-        """Install non-diff tuned artifacts over their committed preimages.
-
-        Args:
-            specs: The resolved artifact specs to install.
-            backup_root: Directory :meth:`_backup_artifacts` committed under.
-
-        Returns:
-            A ``(applied, errors)`` tuple: the committed record of each artifact
-            now installed, in order, and per-artifact error records.
-        """
-        committed = {str(row["target"]): row for row in load_records(backup_root)}
-        applied: list[dict[str, Any]] = []
-        errors: list[dict[str, str]] = []
-        for spec in specs:
-            record = committed.get(str(spec.target))
-            if record is None:
-                errors.append({"artifact": spec.rel_target, "error": "no committed preimage for this target"})
-                continue
-            try:
-                spec.target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(spec.source, spec.target)
-            except OSError as exc:
-                errors.append({"artifact": spec.rel_target, "error": repr(exc)})
-                continue
-            applied.append(record)
-        return applied, errors
 
     async def _bench_patch(
         self,

@@ -103,13 +103,7 @@ class ResolveStageMixin:
                     "fans out via `multi_node apply-patch`) or run single-node."
                 ),
             }
-        pending = getattr(shared_state, "pending_integrate", None)
-        undecided = (
-            isinstance(pending, dict)
-            and pending
-            and (pending.get("recovery") or {}).get("phase") not in ("restored", "accepted")
-        )
-        if undecided or open_windows(self.session_dir):
+        if open_windows(self.session_dir):
             return {
                 "status": "failed",
                 "error_class": "integrate_restore_incomplete",
@@ -166,7 +160,7 @@ class ResolveStageMixin:
             }
 
         # Critic-verdict gate — enforced BEFORE any side effect (setup replay,
-        # stash, patch/artifact apply, pod fan-out). Paths that bypass PolicyGate
+        # set-aside, patch/artifact apply, pod fan-out). Paths that bypass PolicyGate
         # (notably a queued/resume-dispatched task) are not re-validated there, so
         # a forged coordinator.db row with no genuine Critic verdict must be
         # rejected here, all-or-nothing, before it can install packages or mutate

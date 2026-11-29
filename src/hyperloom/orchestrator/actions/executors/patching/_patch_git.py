@@ -6,16 +6,12 @@
 from __future__ import annotations
 
 import logging
-import shutil
 from pathlib import Path
 from typing import Any
-
-from hyperloom_common.patch_apply import Change
 
 from ....delivery.ledger import load_prepared_records, restore_records
 from ._apply_feedback import PatchApplyResult, PresenceCheck, build_apply_feedback
 from .._git import _git_head_sha, _run_git_cp
-from .._integrate_attempt import IntegrateAttempt
 from ._nogit_patch import _P_LEVELS, _is_git_tree, _reverse_probe_levels
 
 log = logging.getLogger(__name__)
@@ -54,21 +50,6 @@ def _run_git_apply(
     if cp is None:
         return False, "git apply spawn failed"
     return cp.returncode == 0, cp.stderr.strip()
-
-
-def _write_change(tree: Path, change: Change) -> None:
-    """Make ``tree`` hold the post-image of every file of ``change``, which was computed in scratch.
-
-    Raises:
-        OSError: A file could not be written or removed; the files before it are written.
-    """
-    for file in change.files:
-        target = tree / file.path
-        if file.post is None:
-            target.unlink()
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(file.post, target)
 
 
 def _git_reverse_applies_cleanly(framework_root: Path, patch_path: Path) -> bool:
@@ -148,23 +129,6 @@ def _git_apply_collect_feedback(framework_root: Path, patch_path: Path) -> Patch
         )
         return PatchApplyResult(ok=True, present_by=PresenceCheck.GIT_REVERSE_APPLY)
     return _git_apply_failure(framework_root, patch_path, tried_levels, "\n".join(level_stderrs))
-
-
-def _uncommitted_revert(attempt: IntegrateAttempt, failure: str, what: str, **evidence: Any) -> dict[str, Any]:
-    """Revert accepted work that could not be committed, since the next revert to HEAD would erase it unseen."""
-    log.error("integrate_patch: %s could not be committed (%s); reverting", what, failure)
-    return {
-        "status": "reverted",
-        "error_class": "keep_commit_failed",
-        "error": failure,
-        "specialist_task_id": attempt.specialist_task_id,
-        "patches_applied": [],
-        "patches_reverted": [],
-        "artifacts_reverted": [],
-        "reason": f"{what} could not be committed: {failure}",
-        "workspace": str(attempt.output_root),
-        **evidence,
-    }
 
 
 def _find_hyperloom_auto_stash(framework_root: Path) -> str:

@@ -102,7 +102,7 @@ async def _resumed_leg(session: Path, monkeypatch: pytest.MonkeyPatch) -> dict[s
     monkeypatch.setattr(
         coord.writeback,
         "_resume_rollback_pending_integrate",
-        lambda pending, _gone_scope=None: {"reversed": list(pending["patches"]), "failed": []},
+        lambda pending: {"reversed": list(pending["patches"]), "failed": []},
     )
     await coord.writeback.replay_for_resume()
     proposals = len(coord.state.pending_proposals)

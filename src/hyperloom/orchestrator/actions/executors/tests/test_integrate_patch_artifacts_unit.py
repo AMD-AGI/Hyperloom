@@ -1,27 +1,24 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit coverage for non-diff tuned-artifact integration:
-``_resolve_artifact_specs`` sandbox validation and the
-``_backup_artifacts`` / ``_apply_artifacts`` / restore round-trip."""
+"""Unit coverage for non-diff tuned-artifact integration: ``_resolve_artifact_specs`` sandbox validation, and
+installing an artifact through the attempt's change window and taking it back."""
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import integrate_patch as ip
 from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts as patch_artifacts
-from hyperloom.orchestrator.actions.executors._git import _git_head_sha
-from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
+from hyperloom.orchestrator.actions.executors.integrate._integrate_apply import _install_artifacts
+from hyperloom.orchestrator.delivery import change
+from hyperloom.orchestrator.delivery.change import ChangeWindow, open_window
 from hyperloom.orchestrator.delivery import ledger
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.task_registry import Task
-from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 
 
 def _make_workspace(tmp_path: Path) -> Path:
@@ -155,40 +152,135 @@ def test_resolve_artifact_specs_missing_source_or_target(tmp_path, monkeypatch):
     assert errors[0]["error"] == "missing_source_or_target"
 
 
-# ---- _backup_artifacts / _apply_artifacts / restore round-trip ------------
+# ---- installing through the change window, and taking it back ----
 def _spec(source: Path, target: Path, rel: str) -> patch_artifacts._ArtifactSpec:
     resolved = target.resolve()
     root = Path(str(resolved)[: -len(rel)]) if rel and str(resolved).endswith(rel) else resolved.parent
     return patch_artifacts._ArtifactSpec(source=source.resolve(), target=resolved, rel_target=rel, root=root)
 
 
-def _install(tmp_path: Path, specs: list[patch_artifacts._ArtifactSpec], backup_root: Path):
-    """Run the two phases in their production order and return the apply result."""
-    executor = IntegratePatchExecutor(session_dir=tmp_path)
-    assert executor._backup_artifacts(specs, backup_root=backup_root) == []
-    return executor._apply_artifacts(specs, backup_root=backup_root)
+def _window(tmp_path: Path) -> ChangeWindow:
+    return open_window(tmp_path / "session", "integrate_patch", "t")
 
 
-def _reverted(applied: list[dict]) -> list[str]:
-    """The framework-relative targets a restore of ``applied`` actually undid."""
-    restored, _errors = ledger.restore_records(applied)
-    names = {str(rec["target"]): str(rec.get("rel_target") or rec["target"]) for rec in applied}
-    return [names[target] for target in restored]
+def test_install_then_undo_restores_a_clobbered_target(tmp_path):
+    src = tmp_path / "src.json"
+    src.write_text("NEW", encoding="utf-8")
+    target = tmp_path / "fw" / "cfg.json"
+    target.parent.mkdir(parents=True)
+    target.write_text("ORIGINAL", encoding="utf-8")
+    window = _window(tmp_path)
+
+    applied, errors = _install_artifacts(window, [_spec(src, target, "fw/cfg.json")])
+
+    assert errors == []
+    assert [(row["rel_target"], row["existed"], row["source"]) for row in applied] == [
+        ("fw/cfg.json", True, str(src.resolve()))
+    ]
+    assert Path(applied[0]["backup"]).read_text(encoding="utf-8") == "ORIGINAL"
+    assert target.read_text(encoding="utf-8") == "NEW"
+
+    assert window.undo().restored == (str(target.resolve()),)
+    assert target.read_text(encoding="utf-8") == "ORIGINAL"
 
 
-def _pending_artifact_restore(target: Path, backup_root: Path) -> dict:
-    """A ready non-git integrate whose one artifact ``target`` was prepared under ``backup_root``."""
-    return {
-        "artifacts": [{"target": str(target)}],
-        "patches": [],
-        "workspace": str(backup_root.parent),
-        "recovery": {
-            "version": 1,
-            "phase": "ready",
-            "root": str(backup_root.parent),
-            "artifacts_prepared": True,
-        },
-    }
+def test_install_then_undo_deletes_a_created_target(tmp_path):
+    src = tmp_path / "src.json"
+    src.write_text("NEW", encoding="utf-8")
+    target = tmp_path / "fw" / "configs" / "new_cfg.json"
+    (tmp_path / "fw").mkdir()
+    window = _window(tmp_path)
+
+    applied, errors = _install_artifacts(window, [_spec(src, target, "fw/configs/new_cfg.json")])
+
+    assert errors == []
+    assert (applied[0]["existed"], applied[0]["backup"]) == (False, None)
+    assert target.read_text(encoding="utf-8") == "NEW"
+
+    window.undo()
+    assert not target.parent.exists()
+
+
+def test_a_target_installed_twice_goes_back_to_what_it_held_first_however_often_it_is_undone(tmp_path):
+    first = tmp_path / "first.json"
+    second = tmp_path / "second.json"
+    first.write_text("B", encoding="utf-8")
+    second.write_text("C", encoding="utf-8")
+    target = tmp_path / "fw" / "cfg.json"
+    target.parent.mkdir()
+    target.write_text("A", encoding="utf-8")
+    window = _window(tmp_path)
+
+    applied, errors = _install_artifacts(
+        window, [_spec(first, target, "fw/cfg.json"), _spec(second, target, "fw/cfg.json")]
+    )
+
+    assert errors == []
+    assert target.read_text(encoding="utf-8") == "C"
+    assert [Path(row["backup"]).read_text(encoding="utf-8") for row in applied] == ["A", "A"]
+
+    window.undo()
+    assert target.read_text(encoding="utf-8") == "A"
+    window.undo()
+    assert target.read_text(encoding="utf-8") == "A"
+
+
+def test_an_install_that_cannot_be_recorded_leaves_the_target_as_it_was(tmp_path, monkeypatch):
+    source = tmp_path / "new.json"
+    source.write_text("B", encoding="utf-8")
+    other = tmp_path / "other.json"
+    other.write_text("D", encoding="utf-8")
+    target = tmp_path / "target.json"
+    target.write_text("A", encoding="utf-8")
+    window = _window(tmp_path)
+
+    def full(_directory, _writes):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(change, "record_writes", full)
+    applied, errors = _install_artifacts(
+        window, [_spec(source, target, "target.json"), _spec(other, tmp_path / "second.json", "second.json")]
+    )
+
+    assert applied == []
+    assert [row["artifact"] for row in errors] == ["target.json", "second.json"]
+    assert "no space left" in errors[0]["error"]
+    assert target.read_text(encoding="utf-8") == "A"
+    assert not (tmp_path / "second.json").exists()
+
+
+@pytest.mark.parametrize("predates", [False, True], ids=["created by the patch", "predates the attempt"])
+def test_an_artifact_over_a_file_the_attempts_patch_wrote_goes_back_to_what_the_attempt_found(tmp_path, predates):
+    """The artifact's target is a file a patch of the same attempt wrote first. What the attempt found there, a file
+    or nothing, is what an undo leaves: not the patch's content."""
+    repo = _git_repo(tmp_path / "fw")
+    target = repo / "X.json"
+    if predates:
+        target.write_text("ORIGINAL\n", encoding="utf-8")
+    source = tmp_path / "tuned.json"
+    source.write_text("ARTIFACT", encoding="utf-8")
+    old = "-ORIGINAL\n" if predates else ""
+    header = "--- a/X.json\n" if predates else "--- /dev/null\n"
+    hunk = "@@ -1 +1 @@\n" if predates else "@@ -0,0 +1 @@\n"
+    patch = (
+        f"{header}+++ b/X.json\n{hunk}{old}+PATCH\n"
+        "--- a/src.py\n+++ b/src.py\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2\n"
+    )
+    window = _window(tmp_path)
+    window.land(repo, patch, "001.patch")
+    assert target.read_text(encoding="utf-8") == "PATCH\n"
+
+    applied, errors = _install_artifacts(window, [_spec(source, target, "X.json")])
+
+    assert errors == []
+    assert applied[0]["existed"] is predates
+    assert target.read_text(encoding="utf-8") == "ARTIFACT"
+
+    window.undo()
+    assert (target.read_text(encoding="utf-8") if predates else target.exists()) == (
+        "ORIGINAL\n" if predates else False
+    )
+    assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
 
 
 def _git_repo(path: Path) -> Path:
@@ -206,365 +298,6 @@ def _git_repo(path: Path) -> Path:
     subprocess.run(["git", "-C", str(path), "add", "-A"], check=True, capture_output=True, env=env)
     subprocess.run(["git", "-C", str(path), "commit", "-m", "init"], check=True, capture_output=True, env=env)
     return path
-
-
-def test_apply_then_revert_restores_clobbered_target(tmp_path):
-    src = tmp_path / "src.json"
-    src.write_text("NEW", encoding="utf-8")
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir(parents=True)
-    target.write_text("ORIGINAL", encoding="utf-8")
-
-    applied, errors = _install(tmp_path, [_spec(src, target, "fw/cfg.json")], tmp_path / "backups")
-    assert errors == []
-    assert len(applied) == 1
-    assert applied[0]["existed"] is True
-    assert applied[0]["backup"] is not None
-    assert target.read_text(encoding="utf-8") == "NEW"
-
-    assert _reverted(applied) == ["fw/cfg.json"]
-    assert target.read_text(encoding="utf-8") == "ORIGINAL"
-
-
-def test_apply_then_revert_deletes_created_target(tmp_path):
-    src = tmp_path / "src.json"
-    src.write_text("NEW", encoding="utf-8")
-    target = tmp_path / "fw" / "new_cfg.json"
-
-    applied, errors = _install(tmp_path, [_spec(src, target, "fw/new_cfg.json")], tmp_path / "backups")
-    assert errors == []
-    assert applied[0]["existed"] is False
-    assert applied[0]["backup"] is None
-    assert target.read_text(encoding="utf-8") == "NEW"
-
-    assert _reverted(applied) == ["fw/new_cfg.json"]
-    assert not target.exists()
-
-
-def test_live_artifact_restore_unwinds_same_target_and_is_idempotent(tmp_path):
-    first = tmp_path / "first.json"
-    second = tmp_path / "second.json"
-    first.write_text("B", encoding="utf-8")
-    second.write_text("C", encoding="utf-8")
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir()
-    target.write_text("A", encoding="utf-8")
-    applied, errors = _install(
-        tmp_path,
-        [_spec(first, target, "fw/cfg.json"), _spec(second, target, "fw/cfg.json")],
-        tmp_path / "backups",
-    )
-    assert errors == []
-    assert target.read_text(encoding="utf-8") == "C"
-
-    ledger.restore_records(applied)
-    assert target.read_text(encoding="utf-8") == "A"
-    ledger.restore_records(applied)
-    assert target.read_text(encoding="utf-8") == "A"
-
-
-def test_artifact_backup_persists_restore_evidence_before_anything_is_installed(tmp_path):
-    source = tmp_path / "new.json"
-    source.write_text("B", encoding="utf-8")
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir()
-    target.write_text("A", encoding="utf-8")
-    backup_root = tmp_path / "backups"
-    executor = IntegratePatchExecutor(session_dir=tmp_path)
-
-    assert executor._backup_artifacts([_spec(source, target, "fw/cfg.json")], backup_root=backup_root) == []
-    # The evidence has to be complete while the tree is still untouched.
-    assert target.read_text(encoding="utf-8") == "A"
-    records = ledger.load_prepared_records(backup_root)
-    assert records, "artifact mutation must leave durable restore evidence"
-    assert any(record["target"] == str(target.resolve()) for record in records)
-    assert any(path.read_bytes() == b"A" for path in backup_root.iterdir() if path.name != ledger.LEDGER_NAME)
-
-    applied, errors = executor._apply_artifacts([_spec(source, target, "fw/cfg.json")], backup_root=backup_root)
-    assert errors == []
-    assert target.read_text(encoding="utf-8") == "B"
-    applied.clear()
-    assert ledger.load_prepared_records(backup_root) == records
-
-
-def test_live_artifact_restore_does_not_claim_missing_backup_as_success(tmp_path):
-    source = tmp_path / "new.json"
-    source.write_text("B", encoding="utf-8")
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir()
-    target.write_text("A", encoding="utf-8")
-    applied, errors = _install(tmp_path, [_spec(source, target, "fw/cfg.json")], tmp_path / "backups")
-    assert errors == []
-    backup = Path(applied[0]["backup"])
-    content = backup.read_bytes()
-    backup.unlink()
-
-    assert "fw/cfg.json" not in _reverted(applied)
-    assert target.read_text(encoding="utf-8") == "B"
-    backup.write_bytes(content)
-    assert "fw/cfg.json" in _reverted(applied)
-    assert target.read_text(encoding="utf-8") == "A"
-
-
-def test_recovery_deletes_an_artifact_whose_target_the_patch_created(tmp_path):
-    """A preimage taken after the patches describes the patch's own output.
-
-    The artifact target did not exist when the attempt started; the patch
-    created it and the artifact then clobbered it. Recording ``existed=True``
-    there makes the restore write the patch's content back and makes the git
-    sweep spare the file, so the reverted tree keeps a file no accepted stack
-    ever produced.
-    """
-    repo = _git_repo(tmp_path / "fw")
-    recovery_root = tmp_path / "recovery"
-    backup_root = recovery_root / "artifact_backups"
-    source = tmp_path / "tuned.json"
-    source.write_text("ARTIFACT", encoding="utf-8")
-    target = repo / "X.json"
-    spec = _spec(source, target, "X.json")
-    executor = IntegratePatchExecutor(session_dir=tmp_path)
-
-    assert executor._backup_artifacts([spec], backup_root=backup_root) == []
-    # The patch runs between the two phases, creating the artifact's target.
-    target.write_text("PATCH\n", encoding="utf-8")
-    (repo / "src.py").write_text("def f():\n    return 2\n", encoding="utf-8")
-    applied, errors = executor._apply_artifacts([spec], backup_root=backup_root)
-    assert errors == []
-    assert applied[0]["existed"] is False
-    assert target.read_text(encoding="utf-8") == "ARTIFACT"
-
-    pending = {
-        "patches": ["001.patch"],
-        "artifacts": [{"target": str(target), "rel_target": "X.json"}],
-        "framework_source_root": str(repo),
-        "recovery": {
-            "version": 1,
-            "phase": "ready",
-            "root": str(recovery_root),
-            "git_head": _git_head_sha(repo),
-            "artifacts_prepared": True,
-        },
-    }
-    summary = ip.restore_pending_integrate(pending)
-    assert summary["failed"] == []
-    assert summary["artifacts_reverted"] == ["X.json"]
-    assert not target.exists(), "an artifact target the attempt created was left in the tree"
-    assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
-
-
-def test_recovery_restores_an_artifact_target_that_predates_the_attempt(tmp_path):
-    """The mirror case: a target that was already there comes back, not away."""
-    repo = _git_repo(tmp_path / "fw")
-    target = repo / "cfg.json"
-    target.write_text("ORIGINAL\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, capture_output=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@t.local", "commit", "-m", "cfg"],
-        check=True,
-        capture_output=True,
-    )
-    recovery_root = tmp_path / "recovery"
-    backup_root = recovery_root / "artifact_backups"
-    source = tmp_path / "tuned.json"
-    source.write_text("ARTIFACT", encoding="utf-8")
-    spec = _spec(source, target, "cfg.json")
-    executor = IntegratePatchExecutor(session_dir=tmp_path)
-
-    assert executor._backup_artifacts([spec], backup_root=backup_root) == []
-    (repo / "src.py").write_text("def f():\n    return 2\n", encoding="utf-8")
-    applied, errors = executor._apply_artifacts([spec], backup_root=backup_root)
-    assert errors == []
-    assert applied[0]["existed"] is True
-
-    pending = {
-        "patches": ["001.patch"],
-        "artifacts": [{"target": str(target), "rel_target": "cfg.json"}],
-        "framework_source_root": str(repo),
-        "recovery": {
-            "version": 1,
-            "phase": "ready",
-            "root": str(recovery_root),
-            "git_head": _git_head_sha(repo),
-            "artifacts_prepared": True,
-        },
-    }
-    summary = ip.restore_pending_integrate(pending)
-    assert summary["failed"] == []
-    assert summary["artifacts_reverted"] == ["cfg.json"]
-    assert target.read_text(encoding="utf-8") == "ORIGINAL\n"
-    assert (repo / "src.py").read_text(encoding="utf-8") == "def f():\n    return 1\n"
-
-
-def test_recovery_reverts_the_patches_when_the_artifact_phase_never_started(tmp_path):
-    """No witness means no artifact was installed, which is nothing to undo.
-
-    The artifact phase is planned but the apply died in the patch loop before
-    reaching it, so ``artifact_backups/`` does not exist at all. Reading the
-    plan as an obligation strands the patches that did land: the pending record
-    stays at ``ready`` and the framework tree keeps a candidate nobody graded.
-    """
-    recovery_root = tmp_path / "recovery"
-    backup_root = recovery_root / "patch_backups"
-    backup_root.mkdir(parents=True)
-    target = tmp_path / "src.py"
-    backup = backup_root / "000_src.py.bak"
-    backup.write_text("def f():\n    return 1\n", encoding="utf-8")
-    assert ledger.append_record(
-        backup_root,
-        {
-            "target": str(target),
-            "existed": True,
-            "backup": str(backup),
-            "pre_image_sha256": ledger.file_digest(backup),
-        },
-    )
-    assert ledger.mark_prepared(backup_root)
-    target.write_text("def f():\n    return 2\n", encoding="utf-8")
-
-    pending = {
-        "patches": ["001.patch", "002.patch"],
-        "artifacts": [{"target": str(tmp_path / "tuned.json"), "rel_target": "tuned.json"}],
-        "framework_source_root": str(tmp_path),
-        "recovery": {"version": 1, "phase": "ready", "root": str(recovery_root)},
-    }
-    summary = ip.restore_pending_integrate(pending)
-    assert summary["failed"] == []
-    assert summary["artifacts_reverted"] == []
-    assert summary["reversed"] == ["002.patch", "001.patch"]
-    assert pending["recovery"]["phase"] == "restored"
-    assert target.read_text(encoding="utf-8") == "def f():\n    return 1\n"
-    assert not (recovery_root / "artifact_backups").exists()
-
-
-@pytest.mark.parametrize("damage", ["deleted", "emptied", "prefix_rewritten"])
-def test_recovery_refuses_a_witnessed_artifact_ledger_that_lost_its_evidence(tmp_path, damage):
-    """With a witness on record, missing evidence is damage, not absence."""
-    source = tmp_path / "new.json"
-    source.write_text("B", encoding="utf-8")
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir()
-    target.write_text("A", encoding="utf-8")
-    backup_root = tmp_path / "out" / "artifact_backups"
-    applied, errors = _install(tmp_path, [_spec(source, target, "fw/cfg.json")], backup_root)
-    assert errors == []
-    backup = Path(applied[0]["backup"])
-    path = ledger.ledger_path(backup_root)
-    if damage == "deleted":
-        path.unlink()
-    elif damage == "emptied":
-        path.write_text("", encoding="utf-8")
-    else:
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        record = json.loads(lines[0])
-        record["pre_image_sha256"] = "0" * 64
-        path.write_text(json.dumps(record) + "\n" + "".join(lines[1:]), encoding="utf-8")
-
-    pending = _pending_artifact_restore(target, backup_root)
-    assert ip.restore_pending_integrate(pending)["failed"]
-    assert pending["recovery"]["phase"] == "ready"
-    assert target.read_text(encoding="utf-8") == "B"
-    assert backup.read_text(encoding="utf-8") == "A"
-
-
-@pytest.mark.parametrize("damage", ["bad_mode", "bad_backup", "relative_target"])
-def test_recovery_refuses_an_invalid_record_inside_the_committed_prefix(tmp_path, damage):
-    """A checkpoint certifies the bytes, not that they describe a restore."""
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir()
-    target.write_text("B", encoding="utf-8")
-    backup_root = tmp_path / "out" / "artifact_backups"
-    backup_root.mkdir(parents=True)
-    backup = backup_root / "000_cfg.json.bak"
-    backup.write_text("A", encoding="utf-8")
-    record = {
-        "target": str(target),
-        "rel_target": "fw/cfg.json",
-        "existed": True,
-        "backup": str(backup),
-        "pre_image_sha256": ledger.file_digest(backup),
-        "mode": 0o644,
-    }
-    record.update(
-        {"mode": "777"}
-        if damage == "bad_mode"
-        else {"backup": []}
-        if damage == "bad_backup"
-        else {"target": "fw/cfg.json"}
-    )
-    assert ledger.append_record(backup_root, record)
-    assert ledger.mark_prepared(backup_root)
-
-    pending = _pending_artifact_restore(target, backup_root)
-    assert ip.restore_pending_integrate(pending)["failed"]
-    assert pending["recovery"]["phase"] == "ready"
-    assert target.read_text(encoding="utf-8") == "B"
-    assert backup.read_text(encoding="utf-8") == "A"
-
-
-@pytest.mark.parametrize("tail", ["{broken\n", '{"target": "relative", "existed": true}\n'])
-def test_recovery_ignores_a_tail_written_after_the_last_checkpoint(tmp_path, tail):
-    """Records past the checkpoint describe mutations that never ran."""
-    source = tmp_path / "new.json"
-    source.write_text("B", encoding="utf-8")
-    target = tmp_path / "fw" / "cfg.json"
-    target.parent.mkdir()
-    target.write_text("A", encoding="utf-8")
-    backup_root = tmp_path / "out" / "artifact_backups"
-    _applied, errors = _install(tmp_path, [_spec(source, target, "fw/cfg.json")], backup_root)
-    assert errors == []
-    path = ledger.ledger_path(backup_root)
-    path.write_text(path.read_text(encoding="utf-8") + tail, encoding="utf-8")
-
-    pending = _pending_artifact_restore(target, backup_root)
-    assert ip.restore_pending_integrate(pending)["failed"] == []
-    assert pending["recovery"]["phase"] == "restored"
-    assert target.read_text(encoding="utf-8") == "A"
-
-
-@pytest.mark.parametrize("checkpoint", ["missing", "incomplete"])
-def test_non_git_recovery_ignores_an_unproven_ledger_tail(tmp_path, checkpoint):
-    """An uncommitted tail is never restored from, and never vetoes a prefix.
-
-    ``patch_backups`` is one ledger shared by every patch of an attempt, so a
-    later patch dying mid-preparation appends records with no checkpoint after
-    them. Those records precede mutations that never ran, and treating them as
-    proof that the whole ledger is unusable is what left the earlier, fully
-    applied patch in the framework tree.
-    """
-    target = tmp_path / "cfg.json"
-    target.write_text("B", encoding="utf-8")
-    backup_root = tmp_path / "out" / "patch_backups"
-    backup_root.mkdir(parents=True)
-    backup = backup_root / "original.bak"
-    backup.write_text("A", encoding="utf-8")
-    if checkpoint == "incomplete":
-        assert ledger.mark_prepared(backup_root)
-    record = {
-        "target": str(target),
-        "existed": True,
-        "backup": str(backup),
-        "pre_image_sha256": ledger.file_digest(backup),
-    }
-    assert ledger.append_record(backup_root, record)
-    pending = {
-        "patches": ["candidate.patch"],
-        "artifacts": [],
-        "workspace": str(backup_root.parent),
-        "framework_source_root": str(tmp_path),
-        "recovery": {"version": 1, "phase": "ready", "root": str(backup_root.parent)},
-    }
-    assert ledger.load_prepared_records(backup_root) == []
-    # Nothing committed means nothing to undo, and nothing is touched either.
-    assert ip.restore_pending_integrate(pending)["failed"] == []
-    assert target.read_text(encoding="utf-8") == "B"
-    assert backup.read_text(encoding="utf-8") == "A"
-
-    pending["recovery"]["phase"] = "ready"
-    assert ledger.mark_prepared(backup_root)
-    assert ledger.load_prepared_records(backup_root) == [record]
-    assert ip.restore_pending_integrate(pending)["failed"] == []
-    assert pending["recovery"]["phase"] == "restored"
-    assert target.read_text(encoding="utf-8") == "A"
 
 
 @pytest.mark.parametrize("existed", [False, True])
@@ -593,26 +326,6 @@ def test_restore_never_follows_a_replaced_target_symlink(tmp_path, existed):
         assert not errors
         assert restored == [str(target)]
         assert not target.is_symlink()
-
-
-def test_artifact_ledger_failure_leaves_the_target_uninstallable(tmp_path, monkeypatch):
-    source = tmp_path / "new.json"
-    source.write_text("B", encoding="utf-8")
-    target = tmp_path / "target.json"
-    target.write_text("A", encoding="utf-8")
-    backup_root = tmp_path / "backups"
-    spec = _spec(source, target, "target.json")
-    executor = IntegratePatchExecutor(session_dir=tmp_path)
-    monkeypatch.setattr(integrate_bench, "append_record", lambda *_args: False)
-
-    assert executor._backup_artifacts([spec], backup_root=backup_root)
-    assert target.read_text(encoding="utf-8") == "A"
-
-    # No committed preimage, so the install must refuse rather than clobber.
-    applied, errors = executor._apply_artifacts([spec], backup_root=backup_root)
-    assert applied == []
-    assert errors
-    assert target.read_text(encoding="utf-8") == "A"
 
 
 # ---- _resolve_artifact_target: absolute-within-root (Option A) ------------

@@ -16,9 +16,9 @@ import pytest
 
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import REBENCH_UNMEASURED_GIVEN_UP
 from hyperloom.orchestrator.actions.executors import _multi_node_env
-from hyperloom.orchestrator.actions.executors import integrate_patch as integrate_patch_module
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
+from hyperloom.orchestrator.delivery.change import ChangeWindow, Phase, Unsettled, window_record
 from hyperloom.orchestrator.enablement.recipe import keep_probe
 from hyperloom.orchestrator.loop._promote_outcome import IntegrateRecoveryIncomplete
 from hyperloom.orchestrator.phases.geak_rebench import REVALIDATION_UNMEASURED
@@ -195,6 +195,11 @@ def resume():
         coord.db.raw.close()
 
 
+def _window_phase(session: Path) -> Phase:
+    """The phase of the change window the session's pending integration names."""
+    return window_record(session, SharedState.load_or_init(session).pending_integrate["recovery"]["window"]).phase
+
+
 def _source(session: Path) -> str:
     return (session / "framework" / "src.py").read_text()
 
@@ -252,7 +257,7 @@ async def test_source_measurement_killed_mid_bench_is_rolled_back_on_resume_and_
     bench.ending = "killed_mid_bench"
     await _measure(coordinator)
     bench.die_at_snapshot(coordinator)
-    assert SharedState.load_or_init(session).pending_integrate["recovery"]["phase"] == "ready"
+    assert _window_phase(session) is Phase.OPEN
     assert _source(session) == _PATCHED
 
     resumed = await resume(session)
@@ -281,15 +286,11 @@ async def test_source_measurement_whose_restore_failed_is_restored_on_resume(
     session = coordinator.session_dir
     bench.ending = ending
     with monkeypatch.context() as live:
-        live.setattr(
-            integrate_patch_module,
-            "restore_pending_integrate",
-            lambda _pending, *, keep=False: {"reversed": [], "artifacts_reverted": [], "failed": ["tree busy"]},
-        )
+        live.setattr(ChangeWindow, "undo", lambda _window: Unsettled((str(session / "framework"),), ("tree busy",)))
         await _measure(coordinator)
     assert _source(session) == _PATCHED
     assert coordinator.shared_state.geak_result["revalidation_status"] == "failed"
-    assert coordinator.shared_state.pending_integrate["recovery"]["phase"] == "ready"
+    assert _window_phase(session) is Phase.OPEN
     coordinator.db.raw.close()
 
     resumed = await resume(session)
@@ -311,7 +312,7 @@ async def test_journal_of_an_integration_that_was_not_a_covered_step_is_still_he
     path.write_text(json.dumps(on_disk))
 
     assert (await resume(session)).refusal == _REFUSAL
-    assert SharedState.load_or_init(session).pending_integrate["recovery"]["phase"] == "ready"
+    assert _window_phase(session) is Phase.OPEN
     assert _source(session) == _PATCHED
 
 
@@ -331,5 +332,5 @@ async def test_kept_candidate_killed_before_promotion_is_held_not_rolled_back(co
     bench.die_at_snapshot(coordinator)
 
     assert (await resume(session)).refusal == _REFUSAL
-    assert SharedState.load_or_init(session).pending_integrate["recovery"]["phase"] == "accepted"
+    assert _window_phase(session) is Phase.ACCEPTED
     assert _source(session) == _PATCHED

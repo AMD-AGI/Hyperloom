@@ -541,6 +541,23 @@ it.
   created, an untracked file at a path the patch edits is uncommitted work,
   and a cancelled validation takes its patch back. See
   [Upgrade](reference/upgrade.md).
+- **`integrate_patch` applies, keeps and reverts a candidate through a change
+  window, and a REVERT no longer leaves ignored files behind.** A candidate
+  was reverted with `git reset --hard` and `git clean -fd`, which left every
+  file it had created under an ignore rule in the tree for later rounds to
+  measure; a kill before the uncommitted work was stashed stopped every
+  resume; and a tree inside a repository that does not track it had that
+  repository stashed and reset. The candidate is now applied to copies and
+  written with a record of every file made first, uncommitted work is set
+  aside as files and given back on every exit (index and unresolved merges
+  included), and the only undo is restoring the recorded files: no stash
+  entry, no reset, no clean. A KEEP puts the uncommitted work back on top of
+  its commit. A kill at any point is rolled back by the resume. `git` is
+  required on every host. `pending_integrate.recovery` in `state.json` is now
+  `{"window": id}`, the resume report's `tree_replaced` and
+  `unrestored_operator_files` change shape, and `stash_failed`,
+  `artifact_backup_failed` and the `patch_reverse_dry_run` check no longer
+  occur. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

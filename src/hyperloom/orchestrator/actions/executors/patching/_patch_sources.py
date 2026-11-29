@@ -20,8 +20,8 @@ from hyperloom.inference_optimizer.framework_paths import (
 )
 
 from . import _patch_snapshot
+from ....delivery.checkout import checkout_of
 from ....specialists.patch_safety import resolve_patch_apply_root
-from .._git import _git_head_sha
 from .._integrate_attempt import IntegrateAttempt
 from ._nogit_patch import _is_within
 from ._patch_artifacts import _resolve_artifact_target
@@ -82,7 +82,7 @@ def _candidate_mutation_roots(*, params: dict[str, Any], done_payload: dict[str,
 
     A declared ``framework_source_root`` is resolved here too: it is the tree the
     patches land in whenever it differs from the session's own, and the round
-    does not otherwise name it until the stash, by which point setup has run.
+    does not otherwise name it until its change window opens, by which point setup has run.
     """
     explicit = str(params.get("framework_source_root") or "").strip() or None
     # No patch input, so this returns the declared root when one resolves and
@@ -138,7 +138,8 @@ def _note_pre_mutation_head(
         return
     durable = attempt.shared_state.enablement.base_sha_by_root if enablement else {}
     if key not in heads:
-        heads[key] = durable.get(key) or _git_head_sha(Path(key))
+        checkout = None if durable.get(key) else checkout_of(key)
+        heads[key] = durable.get(key) or (checkout.head if checkout is not None else "")
     if enablement and heads[key]:
         _persist_base_sha_for_root(attempt, key, heads[key], session_dir=session_dir)
 

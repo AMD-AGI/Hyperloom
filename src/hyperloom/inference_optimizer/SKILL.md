@@ -447,8 +447,11 @@ like a reverted patch; once that streak marks the arm dry, the
 local-exploration arm stops dispatching for the cycle.
 
 Every diff lands through `integrate_patch`, with `patch_source` naming where
-it came from. KEEP commits to the live tree so the next candidate stacks on
-top; REVERT does `git reset --hard`. A candidate the tree already holds is not
+it came from. Uncommitted work in the checkout is set aside first, so the
+candidate is measured on `HEAD` plus its own files. KEEP commits exactly those
+files so the next candidate stacks on top, and the uncommitted work goes back
+on top of them; REVERT restores every file the candidate wrote, files it
+created included, and gives the uncommitted work back as it was. A candidate the tree already holds is not
 benchmarked: when every patch in the set reverse-applies cleanly and the round
 changes nothing else, it ends `already_present`, with that evidence on the
 result. Resume skips completed candidates by idempotency key.

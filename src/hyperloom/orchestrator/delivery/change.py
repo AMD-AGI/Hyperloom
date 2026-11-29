@@ -16,6 +16,10 @@ tree is still the one it wrote; a tree that was replaced underneath is left alon
 
 On a checkout a kept change is also a commit of exactly the window's files. The record names the commit before HEAD
 moves, so an undo takes it back by compare-and-swap whichever side of the move a kill fell on.
+
+A checkout's uncommitted work can be set aside first, so that what is measured is its HEAD plus the change. It is set
+aside as writes of the window like any other, so an undo gives it back as it restores everything else, and accepting
+the window gives it back on top of the kept change.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.inference_optimizer.session.session_paths import change_windows_dir, fs_safe_id
+from hyperloom_common.git_safety import scratch_git
 from hyperloom_common.io import JsonFormat, WriteOptions, atomic_write_json
 from hyperloom_common.patch_apply import (
     Change,
@@ -44,19 +49,22 @@ from hyperloom_common.patch_apply import (
     compute_fuzzy,
 )
 
-from .checkout import Checkout, advance_head, checkout_of, prepare_commit, uncommit
+from .checkout import Checkout, advance_head, checkout_of, prepare_commit, uncommit, uncommitted_change
 from .ledger import FileImage, WrittenFile, image_of, load_writes, place_file, record_writes, restore_file
 
 log = logging.getLogger(__name__)
 
 _RECORD = "record.json"
 _SCRATCH = "scratch"
+_SET_ASIDE_DIR = "set_aside"
 _RECORD_VERSION = 2
 _DURABLE = WriteOptions(fsync=True, fsync_dir=True)
 
 LANDED_STRICT = "strict"
 LANDED_FUZZY = "fuzzy"
 INSTALLED = "installed"
+SET_ASIDE = "set_aside"
+GIVEN_BACK = "given_back"
 
 
 class Phase(str, Enum):
@@ -137,11 +145,13 @@ class Committed:
 class Undone:
     """A window taken back. ``restored`` are the files that had to be written or removed; ``untouched`` the roots
     whose files all held what they held before the window; ``replaced`` the roots found to be another tree than the
-    one the window wrote, which were left as they are."""
+    one the window wrote, which were left as they are; ``kept_aside`` the files of uncommitted work that were set
+    aside in such a tree and not written into the one that replaced it: their copies stay in the window's directory."""
 
     restored: tuple[str, ...] = ()
     untouched: tuple[str, ...] = ()
     replaced: tuple[str, ...] = ()
+    kept_aside: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -180,6 +190,16 @@ def reopen_window(session_dir: Path, window_id: str) -> ChangeWindow:
     return ChangeWindow(directory, _read_record(directory), load_writes(directory), reopened=True)
 
 
+def window_record(session_dir: Path, window_id: str) -> ChangeRecord:
+    """What the window ``window_id`` records of itself.
+
+    Raises:
+        OSError: The record cannot be read.
+        ValueError: The record is not one this build wrote.
+    """
+    return _read_record(change_windows_dir(session_dir) / window_id)
+
+
 def open_windows(session_dir: Path) -> tuple[ChangeRecord, ...]:
     """The record of every window of the session that still owes its tree a decision.
 
@@ -213,6 +233,15 @@ class _RootRestore:
 
     restored: list[str]
     failed: dict[str, str]
+
+
+def _is_candidate(write: WrittenFile) -> bool:
+    """Whether ``write`` is part of the change itself, not of setting uncommitted work aside or giving it back."""
+    return write.landing not in (SET_ASIDE, GIVEN_BACK)
+
+
+def _is_link(image: Path | None) -> bool:
+    return image is not None and image.is_symlink()
 
 
 def _parents(path: str) -> list[Path]:
@@ -278,6 +307,33 @@ class ChangeWindow:
     def _temp(self, target: Path) -> Path:
         """The one name a file on its way to ``target`` has, so an undo can remove a write a kill cut short."""
         return target.with_name(f".{target.name}.{self.id}.tmp")
+
+    def set_aside_uncommitted(self, checkout: Checkout, exclude: Sequence[Path] = ()) -> Written:
+        """Make every file of ``checkout`` that differs from its HEAD hold what HEAD holds, and remove each file HEAD
+        does not have, so that the tree is that commit until the change lands. Staged and unstaged edits, deletions
+        and untracked files are set aside; ignored files, nested repositories and anything at or below a path of
+        ``exclude`` stay, and so does a symbolic link, which a window does not write. The index is not written.
+
+        Undoing the window gives every file back as it was; accepting it gives them back on top of the kept change.
+        A window sets aside once.
+
+        Raises:
+            GitUnavailable: Git could not be started, or did not answer in time.
+            OSError: Git could not say, or the files could not be recorded or written. Files written before the
+                failure are in the ledger, so an undo gives them back.
+        """
+        top = Path(os.path.realpath(checkout.top))
+        kept = [
+            inside.relative_to(top).as_posix()
+            for inside in (Path(os.path.realpath(path)) for path in exclude)
+            if inside.is_relative_to(top)
+        ]
+        files = uncommitted_change(checkout, self.directory / _SET_ASIDE_DIR, kept)
+        links = [file.path for file in files if _is_link(file.pre) or _is_link(file.post)]
+        if links:
+            log.warning("change window %s: symbolic links left as they stand: %s", self.id, ", ".join(links))
+        regular = [file for file in files if file.path not in links]
+        return self._write(Path(os.path.abspath(checkout.top)), regular, _Landing(SET_ASIDE))
 
     def land(self, tree: Path, text: str, label: str) -> Written | Present | Refused:
         """Apply the patch ``text`` to ``tree``: with exact context, at the first strip level that applies; a patch
@@ -374,12 +430,12 @@ class ChangeWindow:
         return Written(tuple(rows), landing.how)
 
     def written(self, root: Path | None = None) -> tuple[WrittenFile, ...]:
-        """The files the window changed, in ``root`` or everywhere, one entry each: what the file held before the
-        window and what the window last made it hold."""
-        wanted = None if root is None else os.path.abspath(root)
+        """The files the change wrote, in ``root`` or everywhere, one entry each: what the file held before the
+        change and what the change last made it hold. Uncommitted work set aside is no part of the change."""
+        wanted = None if root is None else os.path.realpath(root)
         by_target: dict[Path, WrittenFile] = {}
-        for write in self._writes:
-            if wanted in (None, write.root):
+        for write in filter(_is_candidate, self._writes):
+            if wanted in (None, os.path.realpath(write.root)):
                 first = by_target.get(write.target, write)
                 by_target[write.target] = replace(write, pre=first.pre, pre_copy=first.pre_copy)
         return tuple(by_target.values())
@@ -409,13 +465,53 @@ class ChangeWindow:
         return Committed(prepared.commit, prepared.left_out)
 
     def accept(self) -> None:
-        """Keep the change: the window owes its trees nothing more.
+        """Keep the change: uncommitted work that was set aside goes back on top of it, and the window owes its trees
+        nothing more. A set-aside file the change did not write is put back as it was; one the change also wrote is
+        merged with what the change made of it.
 
         Raises:
-            OSError: The record could not be made durable; the window is still open.
+            OSError: A set-aside file does not merge with the kept change (the message names it and the copy of it
+                the window keeps), a file could not be written, or the record could not be made durable. The window
+                is still open, and undoing it gives every file back.
         """
+        by_target: dict[Path, list[WrittenFile]] = {}
+        for write in self._writes:
+            by_target.setdefault(write.target, []).append(write)
+        conflicts: list[str] = []
+        for target, writes in by_target.items():
+            if writes[0].landing != SET_ASIDE or writes[-1].landing == GIVEN_BACK:
+                continue
+            if not any(map(_is_candidate, writes)):
+                restore_file(writes[0], self.directory, self._temp(target))
+            elif not self._merge_back(writes[0]):
+                kept = self.directory / writes[0].pre_copy if writes[0].pre_copy else "a removal"
+                conflicts.append(f"{target} (the uncommitted work on it is kept as {kept})")
+        if conflicts:
+            raise OSError(errno.EBUSY, "uncommitted work does not merge with the kept change: " + "; ".join(conflicts))
         self._persist(replace(self._record, phase=Phase.ACCEPTED))
         shutil.rmtree(self.directory / _SCRATCH, ignore_errors=True)
+
+    def _merge_back(self, aside: WrittenFile) -> bool:
+        """Merge the file ``aside`` set aside with what the change made of it, into the tree. Whether they merged: a
+        file one side removed, or created where the other created one, and lines both sides changed do not."""
+        target = aside.target
+        if image_of(target) == aside.pre:
+            return True
+        base = self.directory / _SET_ASIDE_DIR / "post" / aside.path
+        if not (aside.pre.sha256 and aside.post.sha256 and target.is_file()):
+            return False
+        work = self._scratch()
+        work.mkdir(parents=True)
+        merged = work / "merged"
+        shutil.copy2(target, merged)
+        # Git rewrites the first file in place, byte for byte: output read through a pipe is decoded as text.
+        done = scratch_git(work, "merge-file", merged.name, str(base), str(self.directory / aside.pre_copy))
+        if done.returncode != 0:
+            return False
+        if aside.pre.mode != aside.post.mode:
+            merged.chmod(aside.pre.mode or 0)
+        self._write(Path(aside.root), (ChangedFile(aside.path, target, merged),), _Landing(GIVEN_BACK))
+        return True
 
     def undo(self) -> Undone | Unsettled:
         """Take the change back: every commit the window made, then every file to what it held before the window.
@@ -432,11 +528,12 @@ class ChangeWindow:
             by_root.setdefault(write.root, {}).setdefault(write.target, []).append(write)
         restored: list[str] = []
         untouched: list[str] = []
-        replaced: list[str] = []
+        kept_aside: list[str] = []
         failed: dict[str, str] = {}
+        replaced = [root for root, targets in by_root.items() if self._reopened and self._replaced(Path(root), targets)]
         for root, targets in by_root.items():
-            if self._reopened and self._replaced(Path(root), targets):
-                replaced.append(root)
+            if root in replaced or self._only_set_aside_around(root, targets, replaced):
+                kept_aside += [str(target) for target, writes in targets.items() if writes[0].landing == SET_ASIDE]
                 continue
             outcome = self._restore_root(Path(root), targets)
             restored += outcome.restored
@@ -450,7 +547,15 @@ class ChangeWindow:
         except OSError as error:
             return Unsettled((str(self.directory / _RECORD),), (str(error),))
         shutil.rmtree(self.directory / _SCRATCH, ignore_errors=True)
-        return Undone(tuple(restored), tuple(untouched), tuple(replaced))
+        return Undone(tuple(restored), tuple(untouched), tuple(replaced), tuple(kept_aside))
+
+    @staticmethod
+    def _only_set_aside_around(root: str, targets: dict[Path, list[WrittenFile]], replaced: Sequence[str]) -> bool:
+        """Whether ``root`` holds nothing of the window's but work set aside, around a tree that was replaced: the
+        checkout's top, when the change landed in a directory below it."""
+        if any(write.landing != SET_ASIDE for writes in targets.values() for write in writes):
+            return False
+        return any(Path(below).is_relative_to(root) for below in replaced)
 
     def _restore_root(self, root: Path, targets: dict[Path, list[WrittenFile]]) -> _RootRestore:
         """Restore every file of ``root`` and remove the directories made for them."""
@@ -487,12 +592,17 @@ class ChangeWindow:
     def _replaced(self, root: Path, targets: dict[Path, list[WrittenFile]]) -> bool:
         """Whether ``root`` is another tree than the one this window's patches landed in: no file holds what the
         window wrote, at least one holds neither that nor what it held before, and no patch the window landed there
-        reverses. A root that only had files installed is never judged: those are restored wherever they are."""
-        patches = {(write.patch, write.label) for writes in targets.values() for write in writes if write.patch}
+        reverses. A root that only had files installed is never judged: those are restored wherever they are. Work
+        set aside is no evidence either way: the commit it was set aside to is what a replacement would hold too."""
+        judged = {
+            target: [write for write in writes if write.landing != SET_ASIDE] for target, writes in targets.items()
+        }
+        judged = {target: writes for target, writes in judged.items() if writes}
+        patches = {(write.patch, write.label) for writes in judged.values() for write in writes if write.patch}
         if not patches:
             return False
         strangers = 0
-        for target, writes in targets.items():
+        for target, writes in judged.items():
             try:
                 standing = image_of(target)
             except OSError:
@@ -512,6 +622,7 @@ class ChangeWindow:
 
 
 __all__ = [
+    "GIVEN_BACK",
     "INSTALLED",
     "LANDED_FUZZY",
     "LANDED_STRICT",
@@ -521,10 +632,12 @@ __all__ = [
     "HeadMove",
     "Phase",
     "Present",
+    "SET_ASIDE",
     "Undone",
     "Unsettled",
     "Written",
     "open_window",
     "open_windows",
     "reopen_window",
+    "window_record",
 ]

@@ -10,8 +10,6 @@ import hashlib
 import json
 import os
 import shutil
-import stat
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,17 +30,10 @@ from hyperloom.orchestrator.delivery.change import (
     reopen_window,
 )
 from hyperloom.orchestrator.delivery.checkout import checkout_of
+from hyperloom.orchestrator.tests._git_trees import Kill as _Kill
+from hyperloom.orchestrator.tests._git_trees import fill, tree_files as _files, tree_state as _state
+from hyperloom.orchestrator.tests._git_trees import git as _git
 from hyperloom_common.patch_apply import Change, Refusal, Refused, compute_change
-
-_ENV = {
-    **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
-    "GIT_CONFIG_NOSYSTEM": "1",
-    "GIT_CONFIG_GLOBAL": "/dev/null",
-    "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@example.com",
-    "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.com",
-}
 
 _FILES = {
     "mod.py": "one\ntwo\nthree\nfour\nfive\n",
@@ -110,20 +101,8 @@ new mode 100755
 _DRIFTED = _CANDIDATE.split("diff --git a/new/")[0].replace(" four\n", " for\n")
 
 
-class _Kill(BaseException):
-    """The process dying at a seam: nothing between the seam and the test catches it."""
-
-
-def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, env=_ENV, capture_output=True, text=True, check=True)
-    return done.stdout
-
-
 def _fill(root: Path, files: dict[str, str] = _FILES) -> Path:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text, encoding="utf-8")
-    return root
+    return fill(root, files)
 
 
 def _checkout(root: Path) -> Path:
@@ -190,28 +169,6 @@ def repo(tmp_path: Path) -> Path:
 @pytest.fixture
 def session(tmp_path: Path) -> Path:
     return tmp_path / "session"
-
-
-def _state(root: Path) -> dict[str, object]:
-    """Everything an undo has to give back: each file's bytes and mode, each directory, and what git says of the
-    repository the tree lies in, if any."""
-    files: dict[str, object] = {}
-    for here, dirs, names in os.walk(root):
-        dirs[:] = [name for name in dirs if name != ".git"]
-        files[os.path.relpath(here, root) + "/"] = "dir"
-        for name in names:
-            path = Path(here) / name
-            mode = stat.S_IMODE(path.lstat().st_mode)
-            files[str(path.relative_to(root))] = (hashlib.sha256(path.read_bytes()).hexdigest(), mode)
-    inside = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=root, env=_ENV, capture_output=True)
-    if inside.returncode == 0:
-        head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], cwd=root, env=_ENV, capture_output=True)
-        files["git"] = (
-            _git(root, "status", "--porcelain=v1", "-z", "--ignored"),
-            head.stdout,
-            _git(root, "ls-files", "-s"),
-        )
-    return files
 
 
 def _resume(session: Path) -> list[Undone | Unsettled]:
@@ -795,3 +752,208 @@ def test_a_directory_the_opening_was_cut_short_in_is_no_window(session: Path) ->
     (session / "runtime" / "change_windows" / "test-cut-short-0000").mkdir(parents=True)
 
     assert open_windows(session) == ()
+
+
+# uncommitted work set aside
+
+
+def _dirty_checkout(root: Path) -> Path:
+    """A checkout whose operator left a staged edit, an unstaged edit above the candidate's, a deletion, untracked
+    files (one in a directory of its own), an ignored file and a repository nested in the tree."""
+    root.mkdir(parents=True, exist_ok=True)
+    _fill(root, {**_FILES, ".gitignore": "*.so\n"})
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    _fill(
+        root,
+        {
+            "pkg/keep.py": "KEEP = 2\n",
+            "mod.py": "zero\n" + _FILES["mod.py"] + "six\n",
+            "notes.md": "mine\n",
+            "drafts/idea.py": "IDEA = 1\n",
+            "pkg/mine.so": "mine\n",
+            "vendored/lib.py": "LIB = 1\n",
+        },
+    )
+    _git(root, "add", "pkg/keep.py")
+    (root / "run.sh").unlink()
+    _git(root / "vendored", "init", "-q", "-b", "main")
+    return root
+
+
+#: Changes ``mod.py`` where the operator of :func:`_dirty_checkout` did not, and creates an ignored file.
+_OVERLAPPING = _CANDIDATE.split("diff --git a/new/")[0] + _BUILT_ONLY
+
+
+def test_work_set_aside_leaves_the_tree_a_stash_would_and_the_index_alone(tmp_path: Path, session: Path) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    before = _state(repo)
+    index = _git(repo, "ls-files", "-s")
+    stashed = tmp_path / "stashed"
+    shutil.copytree(repo, stashed, symlinks=True)
+    _git(stashed, "stash", "push", "-q", "-u")
+    window = open_window(session, "test", "aside")
+
+    aside = window.set_aside_uncommitted(checkout_of(repo))
+
+    assert sorted(file.path for file in aside.files) == [
+        "drafts/idea.py",
+        "mod.py",
+        "notes.md",
+        "pkg/keep.py",
+        "run.sh",
+    ]
+    assert _files(repo) == _files(stashed)
+    assert _git(repo, "ls-files", "-s") == index
+    assert window.written() == ()
+
+    assert isinstance(window.undo(), Undone)
+    assert _state(repo) == before
+
+
+def test_what_is_excluded_and_a_symbolic_link_are_not_set_aside(tmp_path: Path, session: Path) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    inside = repo / "session"
+    _fill(inside, {"state.json": "{}\n"})
+    (repo / "data").symlink_to(tmp_path)
+    before = _state(repo)
+    window = open_window(session, "test", "aside")
+
+    aside = window.set_aside_uncommitted(checkout_of(repo), exclude=(inside,))
+
+    assert not {"session/state.json", "data"} & {file.path for file in aside.files}
+    assert (inside / "state.json").is_file() and (repo / "data").is_symlink()
+    assert isinstance(window.undo(), Undone)
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize("seam", ["record_writes", "place_file"])
+@pytest.mark.parametrize("kill_at", [1, 2])
+def test_a_kill_while_setting_aside_is_undone_by_the_resume(
+    tmp_path: Path, session: Path, monkeypatch, seam, kill_at
+) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    before = _state(repo)
+    window = open_window(session, "test", "killed")
+    monkeypatch.setattr(change, seam, _counted(getattr(change, seam), kill_at))
+    try:
+        window.set_aside_uncommitted(checkout_of(repo))
+        window.land(repo, _OVERLAPPING, "candidate")
+    except _Kill:
+        pass
+    else:
+        pytest.fail("the seam was not reached")
+    monkeypatch.undo()
+
+    assert all(isinstance(outcome, Undone) for outcome in _resume(session))
+    assert _state(repo) == before
+    assert open_windows(session) == ()
+
+
+def test_a_kept_change_is_committed_without_the_work_set_aside_which_then_goes_back_on_top(
+    tmp_path: Path, session: Path
+) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    before = _state(repo)
+    head = _git(repo, "rev-parse", "HEAD").strip()
+    window = open_window(session, "test", "kept")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo, _OVERLAPPING, "candidate")
+    assert (repo / "mod.py").read_text(encoding="utf-8") == _FILES["mod.py"].replace("two", "TWO")
+
+    committed = window.commit(checkout_of(repo), "hyperloom: keep")
+    window.accept()
+
+    assert committed.left_out == ("pkg/built.so",)
+    assert _git(repo, "rev-parse", "HEAD^").strip() == head
+    assert _git(repo, "show", "--name-only", "--format=", "HEAD").split() == ["mod.py"]
+    assert _git(repo, "show", "HEAD:mod.py") == _FILES["mod.py"].replace("two", "TWO")
+    assert (repo / "mod.py").read_text(encoding="utf-8") == "zero\none\nTWO\nthree\nfour\nfive\nsix\n"
+    kept = _state(repo)
+    for name in ("pkg/keep.py", "notes.md", "drafts/idea.py", "pkg/mine.so", "vendored/lib.py"):
+        assert kept[name] == before[name]
+    assert "run.sh" not in kept
+    assert _git(repo, "status", "--porcelain=v1").splitlines() == [
+        " M mod.py",
+        "M  pkg/keep.py",
+        " D run.sh",
+        "?? drafts/",
+        "?? notes.md",
+        "?? vendored/",
+    ]
+    assert window.record.phase is Phase.ACCEPTED
+    assert _resume(session) == []
+
+
+def test_work_that_does_not_merge_with_the_kept_change_leaves_the_window_owed(tmp_path: Path, session: Path) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    (repo / "mod.py").write_text(_FILES["mod.py"].replace("two", "2"), encoding="utf-8")
+    before = _state(repo)
+    window = open_window(session, "test", "conflict")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo, _OVERLAPPING, "candidate")
+    window.commit(checkout_of(repo), "hyperloom: keep")
+
+    with pytest.raises(OSError, match="does not merge with the kept change") as refused:
+        window.accept()
+
+    kept_copy = next(
+        window.directory / write.pre_copy for write in ledger.load_writes(window.directory) if write.path == "mod.py"
+    )
+    assert str(repo / "mod.py") in str(refused.value) and str(kept_copy) in str(refused.value)
+    assert kept_copy.read_text(encoding="utf-8") == _FILES["mod.py"].replace("two", "2")
+    assert "<<<<<<<" not in (repo / "mod.py").read_text(encoding="utf-8")
+    assert [record.id for record in open_windows(session)] == [window.id]
+
+    assert all(isinstance(outcome, Undone) for outcome in _resume(session))
+    assert _state(repo) == before
+
+
+def test_a_kill_while_giving_work_back_is_undone_by_the_resume(tmp_path: Path, session: Path, monkeypatch) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    before = _state(repo)
+    window = open_window(session, "test", "killed")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo, _OVERLAPPING, "candidate")
+    window.commit(checkout_of(repo), "hyperloom: keep")
+    monkeypatch.setattr(change, "restore_file", _counted(change.restore_file, 3))
+    with pytest.raises(_Kill):
+        window.accept()
+    monkeypatch.undo()
+
+    assert all(isinstance(outcome, Undone) for outcome in _resume(session))
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize("below", ["", "pkg"], ids=["at the top", "below the top"])
+def test_work_set_aside_in_a_tree_that_was_replaced_stays_in_the_window(tmp_path: Path, session: Path, below) -> None:
+    repo = _dirty_checkout(tmp_path / "repo")
+    patch = _CANDIDATE.split("diff --git a/new/")[0] if not below else _BUILT_ONLY.replace("pkg/built.so", "made.py")
+    patch = patch + ("" if below else _BUILT_ONLY)
+    window = open_window(session, "test", "replaced")
+    window.set_aside_uncommitted(checkout_of(repo))
+    window.land(repo / below, patch, "candidate")
+    pristine = tmp_path / "pristine"
+    _git(tmp_path, "clone", "-q", str(repo), str(pristine))
+    shutil.rmtree(repo)
+    pristine.rename(repo)
+    if below:
+        (repo / "pkg" / "made.py").write_text("another build made this\n", encoding="utf-8")
+    else:
+        (repo / "mod.py").write_text("another version\n", encoding="utf-8")
+    replacement = _state(repo)
+
+    (undone,) = _resume(session)
+
+    assert isinstance(undone, Undone) and undone.replaced == (str(repo / below).rstrip("/"),)
+    assert sorted(Path(path).name for path in undone.kept_aside) == [
+        "idea.py",
+        "keep.py",
+        "mod.py",
+        "notes.md",
+        "run.sh",
+    ]
+    assert _state(repo) == replacement
+    kept = {write.path: window.directory / write.pre_copy for write in ledger.load_writes(window.directory)}
+    assert kept["notes.md"].read_text(encoding="utf-8") == "mine\n"

@@ -36,6 +36,7 @@ from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _is_g
 from hyperloom.orchestrator.actions.executors.patching._nogit_patch import _apply_patch_no_git
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
+from hyperloom.orchestrator.delivery.change import ChangeWindow, Phase, open_windows, window_record
 from hyperloom.common.bringup import LadderStage
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.rehearsal import boot_log_for
@@ -557,9 +558,9 @@ async def test_same_executor_second_attempt_does_not_reuse_runtime(tmp_path, mon
     assert second["specialist_task_id"] == "spec-second"
     assert len(provisioned) == 1
     for task_id in ("first", "second"):
-        writes = [row for row in saved if row["task_id"] == task_id]
-        assert writes[0]["recovery"]["phase"] == "before_stash"
-        assert writes[-1]["recovery"]["phase"] == "restored"
+        window = {row["recovery"]["window"] for row in saved if row["task_id"] == task_id}
+        assert len(window) == 1
+        assert window_record(session, window.pop()).phase is Phase.RESTORED
     assert saved[-1]["attempt_venv_root"] == ""
 
 
@@ -1833,10 +1834,6 @@ def _fake_spec(repo: Path):
     )
 
 
-def _refuse_the_stash(mp, _repo: Path):
-    mp.setattr(integrate_apply, "_git_stash_if_dirty", lambda _root: ("failed", "user changes present"))
-
-
 def _reject_the_artifact(mp, repo: Path):
     mp.setattr(integrate_results, "_resolve_artifact_specs", lambda **_kw: ([_fake_spec(repo)], []))
     mp.setattr(
@@ -1849,11 +1846,11 @@ def _reject_the_artifact(mp, repo: Path):
 def _fail_the_artifact_install(mp, repo: Path):
     mp.setattr(integrate_results, "_resolve_artifact_specs", lambda **_kw: ([_fake_spec(repo)], []))
     mp.setattr(integrate_results, "_validate_aiter_gemm_artifacts", lambda *_a, **_k: [])
-    mp.setattr(
-        integrate_bench.BenchStageMixin,
-        "_apply_artifacts",
-        lambda _self, _specs, *, backup_root: ([], [{"artifact": "cfg.csv", "error": "install_failed"}]),
-    )
+
+    def refuse(_window, _source, _target, _root):
+        raise OSError("install_failed")
+
+    mp.setattr(ChangeWindow, "install", refuse)
 
 
 @pytest.mark.asyncio
@@ -1861,11 +1858,10 @@ def _fail_the_artifact_install(mp, repo: Path):
     ("arrange", "patch_contents", "error_class"),
     [
         (lambda _mp, _repo: None, [_BAD_PATCH], "git_apply_failed"),
-        (_refuse_the_stash, None, "stash_failed"),
         (_reject_the_artifact, None, "artifact_not_runtime_ready"),
         (_fail_the_artifact_install, None, "artifact_install_failed"),
     ],
-    ids=["patch_apply_failure", "refused_stash", "failed_artifact_validation", "artifact_install_failure"],
+    ids=["patch_apply_failure", "failed_artifact_validation", "artifact_install_failure"],
 )
 async def test_setup_ledger_is_durable_before_an_apply_stage_exit(
     tmp_path: Path, monkeypatch, arrange, patch_contents, error_class
@@ -2604,12 +2600,9 @@ async def test_executor_refuses_an_unvetted_blob_without_invoking_git(tmp_path: 
     _write_specialist_workspace(session_dir, "t-spec-vet", patch_contents=[blob])
 
     def _explode(*_a, **_k):
-        raise AssertionError("git apply was reached with an unvetted patch")
+        raise AssertionError("an unvetted patch reached the tree's change window")
 
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.integrate._integrate_apply._git_apply_collect_feedback",
-        _explode,
-    )
+    monkeypatch.setattr(ChangeWindow, "land", _explode)
 
     executor = IntegratePatchExecutor(session_dir=session_dir)
     result = await executor(
@@ -2706,13 +2699,9 @@ async def test_mlperf_integrate_patch_is_gated_on_inline_accuracy(tmp_path: Path
 
 
 @pytest.mark.asyncio
-async def test_unreadable_head_refuses_before_the_operator_work_is_stashed(tmp_path: Path, monkeypatch):
-    """A git tree whose HEAD cannot be read is refused before anything moves.
-
-    Refused after the sentinel and the auto-stash instead, the operator's
-    uncommitted work stays parked in the stash behind a sentinel that blocks
-    every later round.
-    """
+async def test_a_window_that_cannot_be_opened_refuses_before_anything_moves(tmp_path: Path, monkeypatch):
+    """Without a durable record of what is about to be written, nothing is: no sentinel is left to block later
+    rounds, and the operator's uncommitted work stays where it is."""
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     session_dir = tmp_path / "session"
@@ -2721,9 +2710,11 @@ async def test_unreadable_head_refuses_before_the_operator_work_is_stashed(tmp_p
     init_git_repo(repo)
     (repo / "notes.txt").write_text("operator work in progress\n", encoding="utf-8")
     _write_specialist_workspace(session_dir, "t-spec-head")
-    # A HEAD that stays unreadable also fails the stash, so only a failed read
-    # that the stash survives reaches this path; the read alone is stubbed.
-    monkeypatch.setattr(integrate_apply, "_git_head_sha", lambda _root: "")
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(integrate_apply, "open_window", refuse)
     state = SharedState()
     state.record_specialist_patch_verdict("t-spec-head", "approve")
     ctx = _make_ctx(
@@ -2732,14 +2723,13 @@ async def test_unreadable_head_refuses_before_the_operator_work_is_stashed(tmp_p
     )
     ctx.extra["shared_state"] = state
 
-    with pytest.raises(OSError, match="HEAD"):
+    with pytest.raises(OSError, match="read-only"):
         await IntegratePatchExecutor(session_dir=session_dir)(ctx)
 
     assert (repo / "notes.txt").read_text(encoding="utf-8") == "operator work in progress\n"
-    stashes = subprocess.run(["git", "-C", str(repo), "stash", "list"], capture_output=True, text=True, check=True)
-    assert stashes.stdout == ""
     assert state.pending_integrate == {}
     assert state.stop_reason == ""
+    assert open_windows(session_dir) == ()
     assert (repo / "src.py").read_text().endswith("return 1\n")
 
 

@@ -17,7 +17,8 @@ import pytest
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.inference_optimizer.session.geak_rebench_verdict import REBENCH_UNMEASURED_GIVEN_UP
 from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import AccuracyRoundOutcome
-from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench, _integrate_enablement_gate
+from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench
+from hyperloom.orchestrator.delivery.change import ChangeWindow
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_GRADED
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import FrameworkScriptMismatchError
@@ -420,10 +421,10 @@ async def test_graded_bench_below_the_keep_bar_settles_no_promote(coordinator, t
 async def test_cleared_candidate_whose_keep_cannot_be_committed_stays_open(coordinator, tmp_path, monkeypatch):
     repo = _framework_tree(tmp_path, monkeypatch)
 
-    def refused(checkout, files, message):
+    def refused(_window, _checkout, _message):
         raise OSError("git update-ref: cannot lock ref 'HEAD'")
 
-    monkeypatch.setattr(_integrate_enablement_gate, "commit_paths", refused)
+    monkeypatch.setattr(ChangeWindow, "commit", refused)
     slot = tmp_path / "variant_00"
 
     async def round_without_a_score(slot, launch, state, *, session):

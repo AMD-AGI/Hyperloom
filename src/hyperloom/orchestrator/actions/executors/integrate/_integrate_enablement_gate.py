@@ -9,7 +9,6 @@ import logging
 import os
 import subprocess
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any
 
 from hyperloom.inference_optimizer import framework_paths
@@ -22,15 +21,13 @@ from ....bringup import (
     verdict_of,
 )
 from ....bringup.persist import LoadedObservation
-from ....delivery.checkout import checkout_of, commit_paths
+from ....delivery.checkout import checkout_of
 from ....enablement.recipe import keep_probe, keep_records
 from ....enablement.recipe.projections import project_launch_evidence
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from .._accuracy_gate import enablement_correctness
 from .._integrate_attempt import IntegrateAttempt
-from ._integrate_results import _PatchBench
-from ..patching._patch_git import _uncommitted_revert
-from ..patching._patch_snapshot import _patch_touched_paths
+from ._integrate_results import _PatchBench, _uncommitted_revert
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS, RESULT_BENCHED
 from ..patching._patch_sources import _declared_stack_ops, _patch_stack_by_root, _read_patch_texts
 from ..serving._server_argv import ConfigUnreadable
@@ -545,10 +542,11 @@ class EnablementGateMixin:
 
     @staticmethod
     def _commit_accepted_work(attempt: IntegrateAttempt, message: str) -> tuple[str, bool]:
-        """Commit this round's patch and artifact writes so they survive a later revert.
+        """Commit the files this round's change window wrote in the framework root's checkout, so the accepted stack
+        is what HEAD names.
 
-        A root no checkout tracks needs no commit: nothing there resets the tree
-        between rounds, so the writes are already durable.
+        A root no checkout tracks needs no commit: the kept files are the tree. A file written into another
+        repository belongs to no commit here.
 
         Returns:
             ``(failure_note, head_advanced)``. ``failure_note`` is empty on
@@ -556,22 +554,13 @@ class EnablementGateMixin:
             landed, which is what makes ``HEAD^..HEAD`` this round's diff.
         """
         framework_root = attempt.framework_root
-        if framework_root is None:
+        if framework_root is None or attempt.window is None:
             return "", False
-        root_resolved = framework_root.resolve()
         try:
             checkout = checkout_of(framework_root)
             if checkout is None:
                 return "", False
-            touched = _patch_touched_paths(framework_root, attempt.applied)
-            # An artifact installed into a sibling root is not addressable by a
-            # rel path under this one, so it belongs to no commit here.
-            artifact_rels = [
-                str(a["rel_target"])
-                for a in attempt.applied_artifacts
-                if a.get("rel_target") and Path(str(a["root"])).resolve() == root_resolved
-            ]
-            kept = commit_paths(checkout, checkout.paths(touched + artifact_rels), message)
-        except (OSError, RuntimeError) as exc:
+            kept = attempt.window.commit(checkout, message)
+        except OSError as exc:
             return f"git commit failed: {exc}", False
         return "", bool(kept.commit)

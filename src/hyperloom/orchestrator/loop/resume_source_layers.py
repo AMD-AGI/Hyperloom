@@ -48,8 +48,8 @@ def _committed_past(root: Path, rel: str, op: str, source: Path) -> bool:
 def _commit_installed_layers(result: SourceLayerInstall) -> list[str]:
     """Commit the kept files on each checkout so HEAD is the accepted stack; return why a root could not be.
 
-    Every candidate that follows stashes a dirty checkout before it applies, so a layer left uncommitted would be
-    benched away. A root no checkout tracks is left as installed.
+    Every candidate that follows sets a checkout's uncommitted work aside before it applies, so a layer left
+    uncommitted would be benched away. A root no checkout tracks is left as installed.
     """
     failed = []
     superseded = set(result.superseded)

@@ -11,7 +11,7 @@ import pytest
 
 from hyperloom.orchestrator.actions.executors import _git as gitmod
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
-from hyperloom.orchestrator.actions.executors.integrate import _integrate_enablement_gate as integrate_enablement_gate
+from hyperloom.orchestrator.actions.executors.patching import _patch_snapshot as patch_snapshot
 from hyperloom.orchestrator.actions.executors.patching import _patch_git as patch_git
 from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_refusals as integrate_refusals
@@ -277,7 +277,7 @@ def test_patch_touched_paths_returns_only_patched_file(tmp_path):
     patch = tmp_path / "p.patch"
     patch.write_text(_DIFF, encoding="utf-8")
 
-    touched = integrate_enablement_gate._patch_touched_paths(tmp_path, [patch])
+    touched = patch_snapshot._patch_touched_paths(tmp_path, [patch])
     assert touched == ["pkg/mod.py"]
     assert "unrelated.py" not in touched
 
@@ -288,7 +288,7 @@ def test_patch_touched_paths_skips_unresolvable_and_creations(tmp_path):
     create = "--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+content\n"
     patch = tmp_path / "c.patch"
     patch.write_text(create, encoding="utf-8")
-    assert integrate_enablement_gate._patch_touched_paths(tmp_path, [patch]) == ["new.py"]
+    assert patch_snapshot._patch_touched_paths(tmp_path, [patch]) == ["new.py"]
 
 
 def test_patch_touched_paths_emits_deleted_path(tmp_path):
@@ -296,7 +296,7 @@ def test_patch_touched_paths_emits_deleted_path(tmp_path):
     delete = "--- a/pkg/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-content\n"
     patch = tmp_path / "d.patch"
     patch.write_text(delete, encoding="utf-8")
-    assert integrate_enablement_gate._patch_touched_paths(tmp_path, [patch]) == ["pkg/gone.py"]
+    assert patch_snapshot._patch_touched_paths(tmp_path, [patch]) == ["pkg/gone.py"]
 
 
 def test_patch_touched_paths_mixed_create_and_delete(tmp_path):
@@ -305,7 +305,7 @@ def test_patch_touched_paths_mixed_create_and_delete(tmp_path):
     mixed = "--- /dev/null\n+++ b/kept.py\n@@ -0,0 +1 @@\n+hi\n--- a/dropped.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
     patch = tmp_path / "m.patch"
     patch.write_text(mixed, encoding="utf-8")
-    assert sorted(integrate_enablement_gate._patch_touched_paths(tmp_path, [patch])) == [
+    assert sorted(patch_snapshot._patch_touched_paths(tmp_path, [patch])) == [
         "dropped.py",
         "kept.py",
     ]
@@ -375,39 +375,6 @@ def _committed_repo(path: Path) -> str:
     return _git_out(path, "rev-parse", "HEAD").strip()
 
 
-def test_a_revert_pops_the_stash_back_after_the_candidate_staged_a_file_the_stash_also_holds(tmp_path):
-    """The stash cannot pop over a candidate-created path, so the revert has to remove it from the index too."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    base = _committed_repo(repo)
-    (repo / "shared.py").write_text("user\n")
-    state, stash_ref = patch_git._git_stash_if_dirty(repo)
-    assert state == "stashed"
-    stash_oid = _git_out(repo, "rev-parse", stash_ref).strip()
-    (repo / "shared.py").write_text("candidate\n")
-    (repo / "f.py").write_text("candidate\n")
-    _git_out(repo, "add", "-A")
-    pending = {
-        "framework_source_root": str(repo),
-        "patches": ["candidate.patch"],
-        "artifacts": [],
-        "recovery": {
-            "version": 1,
-            "phase": "ready",
-            "root": str(tmp_path / "recovery"),
-            "git_head": base,
-            "stash_oid": stash_oid,
-        },
-    }
-
-    out = ip.restore_pending_integrate(pending)
-
-    assert out["failed"] == []
-    assert pending["recovery"]["phase"] == "restored"
-    assert (repo / "shared.py").read_text() == "user\n"
-    assert (repo / "f.py").read_text() == "orig\n"
-
-
 def test_a_patch_that_does_not_apply_leaves_the_tree_untouched(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -423,27 +390,6 @@ def test_a_patch_that_does_not_apply_leaves_the_tree_untouched(tmp_path):
     assert not result.ok and result.feedback is not None
     assert result.present_by is None
     assert _git_out(repo, "status", "--porcelain") == ""
-
-
-def test_accepted_attempt_reports_stash_failure_without_claiming_completion(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(
-        patch_git, "_run_git_cp", lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout="oid stash@{0}\n")
-    )
-    monkeypatch.setattr(patch_git, "_git_restore_stash_if_needed", lambda *a, **k: "boom")
-    pending = {
-        "framework_source_root": str(tmp_path),
-        "recovery": {
-            "version": 1,
-            "phase": "ready",
-            "root": str(tmp_path / "recovery"),
-            "stash_oid": "oid",
-        },
-    }
-    out = ip.restore_pending_integrate(pending, keep=True)
-    assert out["failed"] == ["boom"]
-    assert pending["recovery"]["phase"] == "ready"
 
 
 @pytest.mark.parametrize("patch_dir", ["patches", "worktree/patches"], ids=["workspace", "worktree"])
@@ -510,55 +456,6 @@ def test_read_done_payload(tmp_path):
 
 def _executor():
     return ip.IntegratePatchExecutor(session_dir=None)
-
-
-@pytest.mark.parametrize("head,checkout_ok", [("base", True), ("changed", True), ("base", False)])
-def test_restore_uses_exact_attempt_git_base_or_refuses(tmp_path, monkeypatch, head, checkout_ok):
-    calls = []
-    monkeypatch.setattr(patch_git, "_git_head_sha", lambda _root: head)
-    monkeypatch.setattr(
-        patch_git, "_git_reset_clean", lambda root, _base, **_kwargs: (calls.append(root) or checkout_ok, "denied")
-    )
-    pending = {
-        "framework_source_root": str(tmp_path),
-        "patches": ["a.patch", "b.patch"],
-        "artifacts": [],
-        "recovery": {"version": 1, "phase": "ready", "root": str(tmp_path / "recovery"), "git_head": "base"},
-    }
-    result = ip.restore_pending_integrate(pending)
-    if head == "base" and checkout_ok:
-        assert result["failed"] == []
-        assert result["reversed"] == ["b.patch", "a.patch"]
-        assert pending["recovery"]["phase"] == "restored"
-    else:
-        assert result["failed"]
-        assert result["reversed"] == []
-    assert len(calls) == (1 if head == "base" else 0)
-
-
-def test_a_git_tree_that_lost_its_base_is_not_reported_as_restored(tmp_path):
-    """A git attempt takes no per-file backups, so without its HEAD nothing can undo it."""
-    from hyperloom.orchestrator.tests._helpers import init_git_repo
-
-    root = tmp_path / "framework"
-    init_git_repo(root, seed_file="cfg.txt", seed_text="ORIGINAL\n")
-    (root / "cfg.txt").write_text("PATCHED\n", encoding="utf-8")
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    pending = {
-        "framework_source_root": str(root),
-        "workspace": str(workspace),
-        "patches": [str(workspace / "p.diff")],
-        "artifacts": [],
-        "recovery": {"version": 1, "phase": "ready", "root": str(workspace), "git_head": ""},
-    }
-
-    summary = ip.restore_pending_integrate(pending)
-
-    assert summary["failed"]
-    assert summary["reversed"] == []
-    assert pending["recovery"]["phase"] != "restored"
-    assert (root / "cfg.txt").read_text(encoding="utf-8") == "PATCHED\n"
 
 
 class _Verdict:
