@@ -556,8 +556,9 @@ it.
   required on every host. `pending_integrate.recovery` in `state.json` is now
   `{"window": id}`, the resume report's `tree_replaced` and
   `unrestored_operator_files` change shape, and `stash_failed`,
-  `artifact_backup_failed` and the `patch_reverse_dry_run` check no longer
-  occur. See [Upgrade](reference/upgrade.md).
+  `artifact_backup_failed`, the `patch_reverse_dry_run` check and
+  `retry_feedback[].rejected_hunks` no longer occur. See
+  [Upgrade](reference/upgrade.md).
 - **A warm replay whose required overlay fails no longer stops the session.**
   A replay with a kernel overlay and a required patch timeline had its kernel
   overlay taken back twice when a patch did not apply, by the round and again

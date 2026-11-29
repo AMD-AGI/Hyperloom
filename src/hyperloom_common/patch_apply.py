@@ -39,6 +39,8 @@ _PRE, _POST = "pre", "post"
 _DEV_NULL = "/dev/null"
 _GIT_DIR = ".git"
 _PATCH_TIMEOUT_SEC = 120.0
+#: How bytes that are no UTF-8 pass through text unchanged.
+_KEEP_BYTES = "surrogateescape"
 _GIT_HEADER = re.compile(r"(?m)^diff --git ")
 _OLD_SIDE = re.compile(r"(?m)^--- ")
 #: A header line that makes its path a symbolic link or a nested repository's commit.
@@ -220,7 +222,7 @@ def _patch_file(scratch: Path, text: str) -> Path:
     """``text`` as a file in ``scratch``, ending in a newline: git reads a last line without one as a corrupt patch."""
     scratch.mkdir(parents=True, exist_ok=True)
     patch_file = scratch / "patch.diff"
-    patch_file.write_bytes((text if text.endswith("\n") else text + "\n").encode("utf-8", "surrogateescape"))
+    patch_file.write_bytes((text if text.endswith("\n") else text + "\n").encode("utf-8", _KEEP_BYTES))
     return patch_file
 
 
@@ -292,14 +294,18 @@ def _gnu_patch(directory: Path, patch_file: Path, level: int) -> None:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             encoding="utf-8",
-            errors="surrogateescape",
+            errors=_KEEP_BYTES,
             timeout=_PATCH_TIMEOUT_SEC,
             check=False,
         )
     except subprocess.TimeoutExpired as late:
         raise OSError(errno.ETIMEDOUT, f"patch timed out after {late.timeout:g} s", str(directory)) from late
     if done.returncode != 0:
-        raise _NotAtThisLevel(done.stderr.strip() or done.stdout.strip())
+        said = done.stderr.strip() or done.stdout.strip()
+        # The scratch the reject file lies in is gone once the refusal is read, so the hunks travel with it.
+        if rejects.is_file():
+            said += "\nrejected hunks:\n" + rejects.read_text(encoding="utf-8", errors=_KEEP_BYTES).strip()
+        raise _NotAtThisLevel(said)
 
 
 def _files_below(root: Path) -> dict[str, Path]:
