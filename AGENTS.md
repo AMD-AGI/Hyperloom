@@ -110,11 +110,13 @@ doc is the authority on where that boundary lives.
   integration code lands — see [`CONTRIBUTING.md`](CONTRIBUTING.md) § *Proposing a new
   framework or platform*.
 - **Don't grow the debt.** A new broad `except Exception` / bare `except` either re-raises,
-  or is the outermost handler on its path and logs the error with its traceback, or
-  isolates one item a loop must survive -- logging with the traceback, recording the
-  failure in a status the caller reads that a real result never carries, and naming what
-  it isolates in a comment on the `except` line. Otherwise catch the specific error or let
-  it raise (review-pr rule S8). No new feature flag or env toggle to route around a design
+  or logs the error with its traceback and makes the failure visible where it is owned: the
+  outermost entry ends as a failure, a one-item isolation records the failure in a status
+  the caller reads (and names what it isolates on the `except` line), or a WARNING-level
+  explicit failure result the caller branches on. A handler that logs and carries on --
+  best-effort cleanup, telemetry, a periodic tick -- or returns a value the caller cannot
+  tell from success does not qualify. Otherwise catch the specific error or let it raise
+  (review-pr rule S8). No new feature flag or env toggle to route around a design
   problem; a flag is a decision deferred.
 - **Trust the caller.** Validate at the system boundary, then trust internal callers. The
   agents driving this system are capable, so redundant re-checks, layered fallbacks, and
