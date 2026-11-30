@@ -470,3 +470,87 @@ def test_datasets_loads_through_the_tree_offline_and_takes_its_locks_there(tmp_p
         locks = [path for path in _entries(tree) if path.endswith(".lock")]
         assert locks and not [path for path in locks if (tree / path).is_symlink()], "its locks are the tree's own"
     assert {path: (cache / path).stat().st_mtime_ns for path in _entries(cache)} == before, "the cache was only read"
+
+
+# --- GSM8K from a cache this account cannot write ---------------------------------------------------------------------
+
+# GSM8K as ``datasets`` prepares it (``openai___gsm8k/main/0.0.0/<hash>``, arrow files named for the builder): prepared
+# by its own Parquet builder from a tiny local copy, then moved where an online load of the Hub repository leaves it,
+# since a builder fed local files names its configuration after them (``main-<hash>``).
+_PREPARE_GSM8K = textwrap.dedent(
+    """
+    import shutil
+    import sys
+    from pathlib import Path
+    import datasets
+    from datasets.packaged_modules.parquet.parquet import Parquet
+    cache, scratch = Path(sys.argv[1]), Path(sys.argv[2])
+    files = {}
+    for split, questions in {"train": ["t1", "t2"], "test": ["q1", "q2", "q3"]}.items():
+        files[split] = str(scratch / f"{split}.parquet")
+        datasets.Dataset.from_dict({"question": questions, "answer": ["#### 1"] * len(questions)}).to_parquet(files[split])
+    builder = Parquet(
+        cache_dir=str(scratch / "build"), dataset_name="gsm8k", config_name="main", data_files=files, hash="0123abcd"
+    )
+    builder.download_and_prepare()
+    prepared = cache / "openai___gsm8k" / "main" / "0.0.0" / "0123abcd"
+    prepared.parent.mkdir(parents=True)
+    shutil.move(builder._output_dir, prepared)
+    """
+)
+# Both splits the task reads: ``test`` scored, ``train`` its few-shot examples.
+_LOAD_GSM8K = (
+    "import datasets; d = datasets.load_dataset('openai/gsm8k', 'main'); "
+    "print(','.join(d['train']['question']) + ';' + ','.join(d['test']['question']))"
+)
+
+
+def _set_mode(root: Path, *, writable: bool) -> None:
+    """Every directory and file below ``root`` (and ``root``) read-only, or writable again by its owner."""
+    paths = [root, *root.rglob("*")]
+    for path in reversed(paths) if not writable else paths:
+        if path.is_dir():
+            path.chmod(0o755 if writable else 0o555)
+        else:
+            path.chmod(0o644 if writable else 0o444)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="a mode refuses nothing to root; this needs a cache it cannot write")
+def test_gsm8k_loads_offline_from_a_cache_it_cannot_write_through_the_tree_of_an_accuracy_sheet(tmp_path: Path) -> None:
+    pytest.importorskip("datasets")
+    cache, scratch = tmp_path / "shared", tmp_path / "prepare"
+    scratch.mkdir()
+    subprocess.run(
+        [sys.executable, "-c", _PREPARE_GSM8K, str(cache), str(scratch)], check=True, env=_offline(cache, tmp_path)
+    )
+    staged = _staged(tmp_path / "staged")
+    environ = {DATASETS_CACHE_ENV: str(cache)}
+    _set_mode(cache, writable=False)
+    try:
+        before = {path: (cache / path).stat().st_mtime_ns for path in _entries(cache)}
+        direct = subprocess.run(
+            [sys.executable, "-c", _LOAD_GSM8K], env=_offline(cache, tmp_path), capture_output=True, text=True
+        )
+        assert direct.returncode != 0 and "PermissionError" in direct.stderr, "the cache itself refuses the load"
+
+        def needed() -> DatasetsNeeded:
+            return datasets_needed([_point(agentx=False)], base_client_env={}, accuracy=True, staged_root=staged)
+
+        with local_datasets_cache(environ, tmp_path / "work", needed, []) as tree:
+            assert tree is not None and environ[DATASETS_CACHE_ENV] == str(tree)
+            loaded = subprocess.run(
+                [sys.executable, "-c", _LOAD_GSM8K],
+                env=_offline(tree, tmp_path),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert loaded.stdout.strip() == "t1,t2;q1,q2,q3"
+            locks = [path for path in _entries(tree) if path.endswith(".lock")]
+            assert locks and not [path for path in locks if (tree / path).is_symlink()], "its locks are the tree's own"
+        assert {path: (cache / path).stat().st_mtime_ns for path in _entries(cache)} == before, (
+            "the cache was only read"
+        )
+        assert not [path for path in _entries(cache) if path.endswith(".lock")]
+    finally:
+        _set_mode(cache, writable=True)
