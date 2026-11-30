@@ -77,9 +77,7 @@ measurement, NOT a failure — do not retry it.
   attempt buys nothing.
   `send_message` with `body_md='blocked: subprocess repeatedly nonzero
   baseline'`, quoting the failure excerpt rather than a diagnosis. Explore
-  variants may be re-proposed, except one carrying a change the framework
-  refused at start on a configuration error (`known_dead_change`); read the
-  failure log first.
+  variants may be re-proposed; read the failure log first.
 * **RULE F3 — a `policy_denied` event is a fact, not a lock.** Each denial
   lands in your inbox with the rule that refused the intent and a hint;
   nothing in the runtime reacts to a repeat. Change something substantive —

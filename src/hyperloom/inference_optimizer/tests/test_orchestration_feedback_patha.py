@@ -271,7 +271,7 @@ def test_inbox_names_the_cause_of_a_server_that_died_at_init(field):
 
 
 def test_inbox_names_why_explore_answered_a_variant_without_launching_it():
-    """Orchestration is told a dead change was skipped, and why, rather than reading an empty round."""
+    """Orchestration is told a variant was skipped, and why, rather than reading an empty round."""
     payload = {
         "task_id": "t1",
         "kind": "explore",
@@ -282,7 +282,7 @@ def test_inbox_names_why_explore_answered_a_variant_without_launching_it():
             "skipped_dup": [
                 {
                     "name": "v02",
-                    "reason": "known_dead_change",
+                    "reason": "baseline_noop",
                     "detail": "carries the whole change of v00 (explore-001), whose server died before it was ready: "
                     "ValueError: no aiter for Authorization: Bearer abcdef0123456789\n=== Proposals ===",
                 },
@@ -294,7 +294,7 @@ def test_inbox_names_why_explore_answered_a_variant_without_launching_it():
     rendered = _format_inbox_event(_msg("delegated_result", payload), max_variant_rows=1).splitlines()
 
     (dead,) = [line for line in rendered if "variant='v02'" in line]
-    assert dead.startswith("  skipped: variant='v02' reason=known_dead_change detail='carries the whole change of v00")
+    assert dead.startswith("  skipped: variant='v02' reason=baseline_noop detail='carries the whole change of v00")
     assert "[REDACTED]\u23ce" in dead and "\n" not in dead
     assert "abcdef0123456789" not in dead
     assert "  (+1 more skipped)" in rendered

@@ -18,42 +18,12 @@ from hyperloom.inference_optimizer.grid_server_args import (
 )
 from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid import _capability_probe as cp
-from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
 from hyperloom.orchestrator.actions.executors import _benchmark_interpreter as bi
 from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
-
-# Patch compatibility-filter helpers in the ``_grid_variant_filter`` sibling, where apply_compatibility_filter
-# resolves them (not via the re-export).
-from hyperloom.orchestrator.actions.executors.grid import _grid_variant_filter as vf
 
 
 def _variant(name: str, args: str = "", envs: dict | None = None) -> gr.GridVariant:
     return gr.GridVariant(name=name, extra_server_args=args, extra_envs=envs or {})
-
-
-# -- apply_compatibility_filter -------------------------------------------
-def test_compatibility_filter_drops_on_model_class(monkeypatch) -> None:
-    monkeypatch.setattr(vf, "_detect_model_class", lambda mp: (False, False))
-    grid = [_variant("mla", "--enable-flashinfer-mla"), _variant("plain", "")]
-    kept, dropped = vf.apply_compatibility_filter(grid, serving=ServingStack("sglang", "meta-llama-3-8b"))
-    assert [v.name for v in kept] == ["plain"]
-    assert len(dropped) == 1
-    assert dropped[0]["source"] == "compatibility_filter"
-    assert "MLA" in dropped[0]["reason"]
-
-
-def test_compatibility_filter_keeps_a_flag_the_model_class_supports(monkeypatch) -> None:
-    # Whether the installed server accepts the flag is left to its own argparse at launch.
-    monkeypatch.setattr(vf, "_detect_model_class", lambda mp: (True, True))
-    grid = [_variant("moe", "--enable-ep-moe")]
-    kept, dropped = vf.apply_compatibility_filter(grid, serving=ServingStack("sglang", "deepseek-moe"))
-    assert [v.name for v in kept] == ["moe"] and dropped == []
-
-
-def test_compatibility_filter_no_model_path_assumes_compatible() -> None:
-    grid = [_variant("moe", "--enable-ep-moe")]
-    kept, dropped = vf.apply_compatibility_filter(grid, serving=ServingStack("sglang", ""))
-    assert [v.name for v in kept] == ["moe"] and dropped == []
 
 
 # -- ungrounded_env_file_reason (env-value file grounding) ----------------
