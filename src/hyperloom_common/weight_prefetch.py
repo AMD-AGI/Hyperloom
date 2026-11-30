@@ -14,7 +14,7 @@ pages cached. It reads them in the loader's order
 It runs alongside the server rather than before it. The server's own start (process start, distributed and device
 set-up, shard loading) overlaps the reads instead of waiting for them. A loader may drop the checkpoint's page cache
 while it starts (SGLang's engram host table calls ``POSIX_FADV_DONTNEED`` on every checkpoint file before it pre-faults
-its shard, and may again in ``finish_load``), which discards what was read before. So until the server is ready it
+its shard, and may again in ``finish_load``), which discards what was read before. So until it is stopped it
 samples, every ``_POLL_INTERVAL_SEC``, how much of the checkpoint is cached (``mincore`` on a few pages spread over each
 file), and when the cached total collapses, at least ``_COLLAPSE_SHARE`` of the most it held in the last
 ``_COLLAPSE_WINDOW_SEC`` gone, it ends the pass in progress, waits for the drop to end and reads the whole checkpoint
@@ -40,7 +40,7 @@ least ``_MIN_GAP`` while the cached total did not fall for ``_GAP_STEADY_SEC``, 
 least ``_MIN_COLLAPSE`` of headroom, it reads what is not cached of those files (``mincore`` over each file), in the
 loader's order and bounded by the live headroom like the first pass; once per server. It reads whatever is not cached,
 whatever took it: a drop during a pass, pages the kernel reclaimed at the cgroup limit, or a fall after a pass ended. It looks after every sample between passes
-until the server is ready, so any such stretch will do, and records why a look did not read the gap. This read is not a
+until it is stopped, so any such stretch will do, and records why a look did not read the gap. This read is not a
 refill: the refills stay for a collapse. Without a cgroup limit the gap is not filled: ``MemAvailable`` counts the cache
 itself, so the headroom there does not tell a drop from reclaim.
 
@@ -470,7 +470,7 @@ class _Steady:
 
 class _GapWatch(_Steady):
     """When the gap may be read, between passes: ``pending`` until it was read once, and :meth:`steady` since the last
-    pass ended. It is looked at after every sample between passes, so any such stretch before the server is ready will
+    pass ended. It is looked at after every sample between passes, so any such stretch before it is stopped will
     do."""
 
     def __init__(self, watch: _Watch, clock: Callable[[], float] = time.monotonic) -> None:

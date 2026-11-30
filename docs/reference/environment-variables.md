@@ -771,7 +771,7 @@ readable `config.json`; and a launch that takes its flags from `--config`.
 The prefetch reads only a checkpoint on a network or FUSE
 file system, in the loader's order, only as much as the memory headroom
 allows (`memory.max - memory.current` less a tenth of the limit, at least
-16 GiB, looked at again before each 1 GiB it reads). Until the server is ready
+16 GiB, looked at again before each 1 GiB it reads). Until the reads stop
 it samples every second how much of the checkpoint is cached. When that total
 collapses, at least three quarters of the most it held in the last 10 s gone
 (a loader that drops the checkpoint's page cache, such as SGLang's engram host
@@ -806,7 +806,7 @@ loader's order, as far as the headroom goes, once per server. It reads whatever
 is not cached, whatever took it: a drop during a pass, pages the kernel
 reclaimed at the cgroup limit, or a fall after a pass ended. That pass is not a refill: the two
 refills stay for a collapse. The gap is looked at every second between passes
-until the server is ready, and any 10 s without a fall (by more than 1 GiB between
+until the reads stop, and any 10 s without a fall (by more than 1 GiB between
 two samples) will do, so falls from other servers every 30-90 s only delay it by
 10 s each. On a host without a cgroup memory limit the gap is
 not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
