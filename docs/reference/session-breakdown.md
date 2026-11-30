@@ -146,6 +146,27 @@ when it closes, so the keys that recorded them are removed from the
   `enablement_setup.sh` are no longer written.
 - `ext.human_review`, with its `count` and `rows[]`. Nothing replaces it.
 
+The same event no longer repeats what `state.json` and its own rows already
+hold. These keys are removed with the same disposition:
+
+- `ext.result.kept_patches`, `kept_artifacts`, `setup_commands`,
+  `accepted_config`, `accepted_config_path`, `framework_root`,
+  `active_runtime` and `attempt_runtimes`: read the fields of the same names
+  under `enablement` in `state.json`. `ext.result` keeps `outcome`, `reason`
+  and `stall_streak`.
+- `ext.engaged`: the event exists only for a lane that was engaged.
+- `ext.attempts.count`, `settled`, `landed`, `validation_pending` and
+  `advanced`, and `ext.revalidations.count` and `promoted`: count
+  `ext.attempts.rows[]` by `status` and `advanced`, and
+  `ext.revalidations.rows[]` by `verdict`.
+- `landed` and `validation_pending` on each `ext.attempts.rows[]` row, and
+  `keep_ref` on each `ext.revalidations.rows[]` row: a kept round landed when
+  a later window's `verdict` is `promoted`.
+- `files` on each `ext.attempts.rows[]` row: list
+  `reports/enablement/<task_id>/`.
+- `ext.builds`, with its `count`, `failed` and `rows[]`: read
+  `enablement.build_manifest` in `state.json`.
+
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
 `unattributed_gain_pct` are null when no adoption could be measured, rather than

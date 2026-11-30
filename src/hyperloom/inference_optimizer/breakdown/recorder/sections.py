@@ -93,7 +93,6 @@ BASELINE_EVENT_SECTIONS: tuple[str, ...] = (
 ENABLEMENT_EVENT_SECTIONS: tuple[str, ...] = (
     "enablement_event",
     "enablement_attempt",
-    "enablement_build",
     "enablement_revalidation",
 )
 

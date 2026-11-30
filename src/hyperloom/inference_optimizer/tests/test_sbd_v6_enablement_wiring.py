@@ -323,14 +323,9 @@ async def test_a_kept_round_records_the_patch_it_landed(_bound_session):
     events = _events(_bound_session)
     assert len(events) == 1
     assert events[0]["status"] == "running"
-    ext = _ext()
-    assert ext["attempts"]["landed"] == 0
-    assert ext["attempts"]["validation_pending"] == 1
-    row = ext["attempts"]["rows"][0]
+    row = _ext()["attempts"]["rows"][0]
     assert row["failure_kind"] == "missing_model_arch"
     assert row["status"] == "kept"
-    assert row["validation_pending"] is True
-    assert row["landed"] is False
 
 
 @pytest.mark.asyncio
@@ -369,8 +364,7 @@ async def test_the_stall_cap_closes_the_lane_as_failed(_bound_session):
     events = _events(_bound_session)
     assert events[0]["status"] == "failed"
     assert events[0]["ext"]["result"]["reason"] == "enablement_attempts_exhausted"
-    assert events[0]["ext"]["attempts"]["count"] == ENABLEMENT_MAX_ATTEMPTS
-    assert events[0]["ext"]["attempts"]["landed"] == 0
+    assert len(events[0]["ext"]["attempts"]["rows"]) == ENABLEMENT_MAX_ATTEMPTS
 
 
 @pytest.mark.asyncio
@@ -418,37 +412,10 @@ async def test_a_kept_round_does_not_close_the_lane(_bound_session):
     assert events[0]["status"] == "running"
     row = _ext()["attempts"]["rows"][0]
     assert row["status"] == "kept"
-    assert row["validation_pending"] is True
-    assert row["landed"] is False
-    assert row["files"] == []
 
 
 @pytest.mark.asyncio
-async def test_the_rearm_hands_the_round_its_archive(_bound_session):
-    lane = _lane(_bound_session)
-    lane.shared_state.enablement.last_specialist_task_id = "spec-1"
-    config = _bound_session / "runs" / "integrate_patch" / "spec-1" / "integrate_patch.with_envs.yaml"
-    config.parent.mkdir(parents=True)
-    config.write_text("tp: 8\n", encoding="utf-8")
-
-    await lane.maybe_rearm_enablement(
-        {
-            "enablement": True,
-            "status": "kept",
-            "specialist_task_id": "spec-1",
-            "enablement_accepted_config_path": str(config),
-        }
-    )
-
-    rows = _ext()["attempts"]["rows"]
-    # The archive and the verdict are two calls on one tick, onto one row.
-    assert len(rows) == 1
-    assert {"path": "reports/enablement/spec-1/launch_config.yaml", "role": "launch_config"} in rows[0]["files"]
-    assert rows[0]["status"] == "kept"
-
-
-@pytest.mark.asyncio
-async def test_a_snapshot_that_raised_leaves_the_row_silent(_bound_session, monkeypatch):
+async def test_a_snapshot_that_raised_still_rules_the_round(_bound_session, monkeypatch):
     monkeypatch.setattr(
         "hyperloom.orchestrator.enablement.lane.snapshot_round",
         lambda *a, **k: (_ for _ in ()).throw(OSError("no space left on device")),
@@ -464,10 +431,8 @@ async def test_a_snapshot_that_raised_leaves_the_row_silent(_bound_session, monk
 
     await lane.maybe_rearm_enablement({"enablement": True, "status": "reverted", "specialist_task_id": "spec-1"})
 
-    # Absent, not empty: an archive that blew up did not establish that
-    # nothing landed. The round is still ruled.
+    # The round is still ruled.
     row = _ext()["attempts"]["rows"][0]
-    assert "files" not in row
     assert row["status"] == "reverted"
 
 
@@ -591,40 +556,6 @@ async def test_the_revalidation_enqueue_records_the_window_it_opened(_bound_sess
     assert rows[0]["task_id"] == task_id
     assert rows[0]["config_path"] == "/s/accepted.yaml"
     assert "closed_at" not in rows[0]
-
-
-def test_the_build_executor_records_the_build_it_ran(_bound_session):
-    from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
-    from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
-
-    action = TargetedBuildAction(gap_id="g7", framework="vllm", component="aiter", capability="fp4_moe", ref="abc123")
-    result = types.SimpleNamespace(
-        ok=False,
-        failure_class="compile_error",
-        failure_summary="hipcc: unsupported arch",
-        error="",
-        attempt_root="/s/enablement/builds/build-7",
-        to_state=lambda: {
-            "ok": False,
-            "failure_class": "compile_error",
-            "failure_summary": "hipcc: unsupported arch",
-            "action": {"component": "aiter", "gpu_arch": "gfx942", "max_jobs": 32},
-            "installed_versions": {"aiter_ref": "abc123"},
-            "attempt_root": "/s/enablement/builds/build-7",
-        },
-    )
-    enablement_event.record_trigger(
-        enablement_event.LaneTrigger(origin=enablement_event.ORIGIN_BOOT, mode="all", kind="compiled_miss")
-    )
-
-    TargetedBuildExecutor._record_result(result, None, action=action, task_id="build-7")
-
-    builds = _ext()["builds"]
-    assert builds["count"] == 1
-    assert builds["failed"] == 1
-    assert builds["rows"][0]["task_id"] == "build-7"
-    assert builds["rows"][0]["component"] == "aiter"
-    assert builds["rows"][0]["ref"] == "abc123"
 
 
 @pytest.mark.asyncio

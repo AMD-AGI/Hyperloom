@@ -89,7 +89,6 @@ def test_every_entry_point_writes_into_one_event(_bound_session):
     enablement_event.record_dispatch(
         enablement_event.AuthoringDispatch(task_id="spec-1", attempt=1, failure_kind="import_error")
     )
-    enablement_event.record_build(task_id="build-1", entry={"ok": True, "action": {"component": "aiter"}})
     enablement_event.record_revalidation(generation=1, task_id="base-9")
 
     assert len(_events(_bound_session)) == 1
@@ -180,14 +179,13 @@ def test_the_dispatch_and_the_verdict_settle_one_row(_bound_session):
         enablement_event.AuthoringDispatch(task_id="spec-1", attempt=1, failure_kind="missing_fused_moe")
     )
     enablement_event.record_round(
-        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result=_kept(), stall_streak=0, succeeded=True)
+        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result=_kept(), stall_streak=0)
     )
 
     rows = _ext(_bound_session)["attempts"]["rows"]
     assert len(rows) == 1
     assert rows[0]["failure_kind"] == "missing_fused_moe"
     assert rows[0]["status"] == enablement_event.ROUND_KEPT
-    assert rows[0]["landed"] is True
 
 
 def test_a_round_dispatched_and_never_ruled_says_so(_bound_session):
@@ -200,10 +198,9 @@ def test_a_round_dispatched_and_never_ruled_says_so(_bound_session):
 
     event = _event(_bound_session)
     assert event["status"] == EVENT_STATUS_INTERRUPTED
-    attempts = event["ext"]["attempts"]
-    assert attempts["count"] == 1
-    assert attempts["settled"] == 0
-    assert attempts["rows"][0].get("status") in (None, "")
+    rows = event["ext"]["attempts"]["rows"]
+    assert len(rows) == 1
+    assert rows[0].get("status") in (None, "")
 
 
 def test_the_round_that_landed_the_fix_is_identifiable(_bound_session):
@@ -226,17 +223,12 @@ def test_the_round_that_landed_the_fix_is_identifiable(_bound_session):
                 attempt=attempt,
                 result={"enablement": True, "status": status, "patches_applied": [f"/s/p{attempt}.diff"]},
                 stall_streak=1 if status == enablement_event.ROUND_REVERTED else 0,
-                succeeded=status == enablement_event.ROUND_KEPT,
             )
         )
 
-    attempts = _ext(_bound_session)["attempts"]
-    assert attempts["count"] == 3
-    assert attempts["landed"] == 1
-    assert attempts["advanced"] == 1
-    assert [row["attempt"] for row in attempts["rows"]] == [1, 2, 3]
-    landed = [row for row in attempts["rows"] if row["landed"]]
-    assert [row["attempt"] for row in landed] == [3]
+    rows = _ext(_bound_session)["attempts"]["rows"]
+    assert [row["attempt"] for row in rows] == [1, 2, 3]
+    assert [row["attempt"] for row in rows if row["status"] == enablement_event.ROUND_KEPT] == [3]
 
 
 def test_the_gap_a_round_revealed_is_not_the_gap_it_faced(_bound_session):
@@ -254,7 +246,6 @@ def test_the_gap_a_round_revealed_is_not_the_gap_it_faced(_bound_session):
                 "enablement_launch_log": "gap 2: AttributeError rope_scaling",
             },
             stall_streak=0,
-            succeeded=False,
         )
     )
 
@@ -276,7 +267,6 @@ def test_a_round_the_lane_synthesised_keeps_its_own_row(_bound_session):
             attempt=2,
             result={"enablement": True, "status": "reverted", "reason": "round_finished_without_rearm"},
             stall_streak=1,
-            succeeded=False,
         )
     )
 
@@ -310,7 +300,6 @@ def test_a_round_records_the_products_it_contributed(_bound_session):
                 enablement_active_runtime={"venv_root": "/venv/a", "installed_versions": {"sglang": "0.4.2"}},
             ),
             stall_streak=0,
-            succeeded=True,
         )
     )
 
@@ -334,48 +323,11 @@ def test_the_stall_streak_is_recorded_per_round(_bound_session):
                 attempt=attempt,
                 result={"enablement": True, "status": "reverted"},
                 stall_streak=attempt,
-                succeeded=False,
             )
         )
 
     rows = _ext(_bound_session)["attempts"]["rows"]
     assert [row["stall_streak_after"] for row in rows] == [1, 2]
-
-
-def test_a_build_the_lane_ran_is_recorded_with_its_verdict(_bound_session):
-    _boot_trigger()
-    enablement_event.record_build(
-        task_id="build-1",
-        entry={
-            "ok": False,
-            "failure_class": "compile_error",
-            "failure_summary": "hipcc: no such arch",
-            "action": {"component": "aiter", "gpu_arch": "gfx942", "max_jobs": 32},
-            "installed_versions": {"aiter_ref": "abc123"},
-            "build_log_path": "/s/enablement/builds/build-1/build.log",
-        },
-        novelty_key="aiter:abc123",
-    )
-
-    builds = _ext(_bound_session)["builds"]
-    assert builds["count"] == 1
-    assert builds["failed"] == 1
-    row = builds["rows"][0]
-    assert row["component"] == "aiter"
-    assert row["ref"] == "abc123"
-    assert row["gpu_arch"] == "gfx942"
-    assert row["novelty_key"] == "aiter:abc123"
-    assert row["failure_class"] == "compile_error"
-
-
-def test_a_build_with_no_verdict_is_not_a_failed_build(_bound_session):
-    _boot_trigger()
-    enablement_event.record_build(task_id="build-1", entry={"action": {"component": "vllm"}})
-
-    builds = _ext(_bound_session)["builds"]
-    assert builds["count"] == 1
-    assert builds["failed"] == 0
-    assert "ok" not in builds["rows"][0]
 
 
 def test_a_revalidation_window_records_opening_and_closing(_bound_session):
@@ -398,10 +350,8 @@ def test_a_revalidation_window_records_opening_and_closing(_bound_session):
         ),
     )
 
-    revalidations = _ext(_bound_session)["revalidations"]
-    assert revalidations["count"] == 1
-    assert revalidations["promoted"] == 1
-    row = revalidations["rows"][0]
+    (row,) = _ext(_bound_session)["revalidations"]["rows"]
+    assert row["promoted"] is True
     assert row["config_path"] == "/s/accepted.yaml"
     assert row["accuracy"] == 0.71
     assert row["opened_at"] and row["closed_at"]
@@ -443,17 +393,12 @@ def test_a_window_the_run_stopped_is_not_a_window_that_failed(_bound_session):
 def test_a_lane_that_landed_its_repair_succeeds(_bound_session):
     _boot_trigger()
     enablement_event.record_round(
-        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result=_kept(), stall_streak=0, succeeded=True)
+        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result=_kept(), stall_streak=0)
     )
     enablement_event.finish(
         enablement_event.LaneTerminal(
             outcome=enablement_event.OUTCOME_SUCCEEDED,
             reason="kept",
-            kept_patches=["/s/patches/moe.diff"],
-            setup_commands=["pip install -e ."],
-            accepted_config={"extra_server_args": "--tp 8", "extra_envs": {}},
-            active_runtime={"venv_root": "/venv/a"},
-            attempt_runtimes=[{"venv_root": "/venv/old"}, {"venv_root": "/venv/a"}],
         )
     )
 
@@ -461,8 +406,6 @@ def test_a_lane_that_landed_its_repair_succeeds(_bound_session):
     assert event["status"] == "succeeded"
     result = event["ext"]["result"]
     assert result["outcome"] == enablement_event.OUTCOME_SUCCEEDED
-    assert result["kept_patches"] == ["/s/patches/moe.diff"]
-    assert [runtime["promoted"] for runtime in result["attempt_runtimes"]] == [False, True]
 
 
 def test_a_lane_that_hit_the_stall_cap_fails(_bound_session):
@@ -490,7 +433,6 @@ def test_a_lane_the_session_outlived_is_interrupted_not_judged(_bound_session):
             attempt=1,
             result={"enablement": True, "status": enablement_event.ROUND_ADVANCED},
             stall_streak=0,
-            succeeded=False,
         )
     )
 
@@ -499,7 +441,7 @@ def test_a_lane_the_session_outlived_is_interrupted_not_judged(_bound_session):
     event = _event(_bound_session)
     assert event["status"] == EVENT_STATUS_INTERRUPTED
     assert event["ext"]["result"] is None
-    assert event["ext"]["attempts"]["advanced"] == 1
+    assert [row["advanced"] for row in event["ext"]["attempts"]["rows"]] == [True]
 
 
 def test_the_lane_closes_the_event_it_opened(_bound_session):
@@ -518,12 +460,6 @@ def test_a_lane_that_closed_having_run_no_round_is_skipped(_bound_session):
     assert _event(_bound_session)["status"] == "skipped"
 
 
-def test_engagement_is_a_property_of_the_event_existing(_bound_session):
-    _boot_trigger()
-
-    assert _ext(_bound_session)["engaged"] is True
-
-
 def test_nothing_recorded_outside_a_session_raises(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "hyperloom.inference_optimizer.session.session_binding.bound_session_or_none",
@@ -531,11 +467,9 @@ def test_nothing_recorded_outside_a_session_raises(tmp_path, monkeypatch):
     )
     _boot_trigger()
     enablement_event.record_dispatch(enablement_event.AuthoringDispatch(task_id="spec-1", attempt=1))
-    enablement_event.record_archive(task_id="spec-1", attempt=1, files=[{"path": "p", "role": "patch"}])
     enablement_event.record_round(
-        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result={}, stall_streak=0, succeeded=False)
+        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result={}, stall_streak=0)
     )
-    enablement_event.record_build(task_id="build-1", entry={"ok": True})
     enablement_event.record_revalidation(generation=1)
     enablement_event.record_revalidation_outcome(enablement_event.RevalidationOutcome(generation=1, promoted=False))
     enablement_event.finish(enablement_event.LaneTerminal(outcome=enablement_event.OUTCOME_SUCCEEDED))
@@ -544,64 +478,10 @@ def test_nothing_recorded_outside_a_session_raises(tmp_path, monkeypatch):
 def test_a_malformed_result_does_not_cost_the_round_its_row(_bound_session):
     _boot_trigger()
     enablement_event.record_round(
-        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result=None, stall_streak=0, succeeded=False)
+        enablement_event.AuthoringRound(task_id="spec-1", attempt=1, result=None, stall_streak=0)
     )
 
-    assert _ext(_bound_session)["attempts"]["count"] == 1
-
-
-def test_the_archive_merges_onto_the_round_the_dispatch_opened(_bound_session):
-    _boot_trigger()
-    enablement_event.record_dispatch(enablement_event.AuthoringDispatch(task_id="spec-1", attempt=1))
-    enablement_event.record_archive(
-        task_id="spec-1",
-        attempt=1,
-        files=[
-            {"path": "reports/enablement/spec-1/patches/moe.diff", "role": "patch"},
-            {"path": "reports/enablement/spec-1/launch_config.yaml", "role": "launch_config"},
-            {"path": "reports/enablement/spec-1/server.log", "role": "server_log"},
-        ],
-    )
-    enablement_event.record_round(
-        enablement_event.AuthoringRound(
-            task_id="spec-1",
-            attempt=1,
-            result=_kept(
-                enablement_accepted_config_path="/s/runs/integrate_patch/spec-1/integrate_patch.with_envs.yaml"
-            ),
-            stall_streak=0,
-            succeeded=True,
-        )
-    )
-
-    rows = _ext(_bound_session)["attempts"]["rows"]
-    assert len(rows) == 1
-    assert rows[0]["files"] == [
-        {"path": "reports/enablement/spec-1/patches/moe.diff", "role": "patch"},
-        {"path": "reports/enablement/spec-1/launch_config.yaml", "role": "launch_config"},
-        {"path": "reports/enablement/spec-1/server.log", "role": "server_log"},
-    ]
-    # The round's own paths stay, as identity rather than as a way to fetch.
-    assert rows[0]["patches_applied"] == ["/s/patches/moe.diff"]
-
-
-def test_a_copy_the_archive_refused_is_named_nowhere(_bound_session):
-    _boot_trigger()
-    enablement_event.record_archive(task_id="spec-1", attempt=1, files=[])
-    enablement_event.record_round(
-        enablement_event.AuthoringRound(
-            task_id="spec-1",
-            attempt=1,
-            result=_kept(
-                enablement_accepted_config_path="/s/runs/integrate_patch/spec-1/integrate_patch.with_envs.yaml"
-            ),
-            stall_streak=0,
-            succeeded=True,
-        )
-    )
-
-    row = _ext(_bound_session)["attempts"]["rows"][0]
-    assert row["files"] == []
+    assert len(_ext(_bound_session)["attempts"]["rows"]) == 1
 
 
 def test_an_unreadable_spool_on_finish_does_not_raise(_bound_session, monkeypatch):

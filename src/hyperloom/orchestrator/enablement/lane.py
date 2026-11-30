@@ -416,9 +416,10 @@ class EnablementLane(CoordinatorCollaborator):
             outcome: One of the ``enablement_event.OUTCOME_*`` constants.
             reason: Why the lane ended, recorded on the event.
         """
-        _finish_lane_event(
-            self.shared_state,
-            LaneEnd(outcome=outcome, reason=reason, stall_streak=await self.rounds.consecutive_stalled()),
+        enablement_event.finish(
+            enablement_event.LaneTerminal(
+                outcome=outcome, reason=reason, stall_streak=await self.rounds.consecutive_stalled()
+            )
         )
 
     async def maybe_rearm_enablement(self, res: dict[str, Any]) -> None:
@@ -607,21 +608,6 @@ def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
 
 
 @dataclass(frozen=True)
-class LaneEnd:
-    """How the enablement lane ended.
-
-    Attributes:
-        outcome: One of the ``enablement_event.OUTCOME_*`` constants.
-        reason: Why the lane ended, recorded on the event.
-        stall_streak: Consecutive stalled rounds when it ended.
-    """
-
-    outcome: str
-    reason: str
-    stall_streak: int
-
-
-@dataclass(frozen=True)
 class RoundSettlement:
     """What the rearm knows about the authoring round it records.
 
@@ -632,26 +618,6 @@ class RoundSettlement:
 
     attempt: int
     stall_streak: int
-
-
-def _finish_lane_event(state: Any, end: LaneEnd) -> None:
-    """Assemble and emit the terminal enablement_event.finish call."""
-    lane = state.enablement
-    enablement_event.finish(
-        enablement_event.LaneTerminal(
-            outcome=end.outcome,
-            reason=end.reason,
-            kept_patches=lane.kept_patches,
-            kept_artifacts=lane.kept_artifacts,
-            setup_commands=lane.setup_commands,
-            accepted_config=lane.accepted_config,
-            accepted_config_path=str(lane.accepted_config_path or ""),
-            active_runtime=lane.active_runtime,
-            attempt_runtimes=lane.attempt_runtimes,
-            framework_root=str(lane.framework_root or ""),
-            stall_streak=end.stall_streak,
-        )
-    )
 
 
 def _authoring_round_id(holder: str) -> str:
@@ -702,14 +668,6 @@ def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, att
     archive = RoundArchive(session_dir)
     try:
         archive = snapshot_round(session_dir, res)
-        # Where the copies come into being, and from the archive rather
-        # than from ``res``. Inside the try so that a snapshot which raised
-        # leaves the row silent instead of claiming nothing landed.
-        enablement_event.record_archive(
-            task_id=_round_task_id(state, res),
-            attempt=attempt,
-            files=archive.to_list(),
-        )
     except (OSError, ValueError):
         log.warning("enablement: artifact write failed", exc_info=True)
     # Absolute and not the session-relative path the archive records: the
@@ -728,16 +686,11 @@ def _record_enablement_round(state: Any, res: dict[str, Any], settlement: RoundS
     of the coordinator: the round's own facts are in ``res``. ``attempt`` is the
     ordinal the dispatch filed it under.
     """
-    stall_streak = settlement.stall_streak
-    lane = state.enablement
-    succeeded = bool(lane.succeeded)
     enablement_event.record_round(
         enablement_event.AuthoringRound(
             task_id=_round_task_id(state, res),
             attempt=int(settlement.attempt or 0),
             result=res,
-            stall_streak=int(stall_streak or 0),
-            succeeded=succeeded,
-            validation_pending=bool(lane.validation_pending),
+            stall_streak=int(settlement.stall_streak or 0),
         )
     )
