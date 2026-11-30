@@ -647,7 +647,7 @@ def _round_task_id(state: Any, res: dict[str, Any]) -> str:
 
 
 def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path) -> None:
-    """Archive one round's deliverables."""
+    """Archive one round's deliverables and point a KEEP's accepted config at its archived copy."""
     archive = RoundArchive(session_dir)
     try:
         archive = snapshot_round(session_dir, res)

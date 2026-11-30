@@ -1065,8 +1065,7 @@ def test_a_requirement_string_still_resolves_to_its_distribution():
 
     ``vllm>=0.10``, ``vllm[all]`` and ``aiter @ https://...`` all raise
     PackageNotFoundError verbatim, so every one was skipped and the map came
-    back empty -- which reads downstream as an acquisition that pinned nothing,
-    and reports a valid pinned wheel as ``runtime_rebuild_required``.
+    back empty -- which reads downstream as an acquisition that pinned nothing.
     """
     import sys
 
