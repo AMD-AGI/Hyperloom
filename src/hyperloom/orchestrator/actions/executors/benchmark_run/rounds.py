@@ -12,6 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Mapping
 
+from hyperloom.common.agentx_workload import is_mlperf_backend
 from hyperloom.common.gain_math import incremental_gain_pct
 from hyperloom.common.perf_metric import is_agentx_mode
 from hyperloom_common.timeutil import now_iso
@@ -500,12 +501,12 @@ class _BenchmarkRoundsMixin:
         eval_framework = (report or {}).get("framework") or os.environ.get("FRAMEWORK") or None
         shared_state = round_.ctx_extra.get("shared_state") or self.shared_state
         benchmark_mode = str(getattr(shared_state, _BENCHMARK_MODE_ATTR, "") or "")
+        agentx = is_agentx_mode(benchmark_mode)
+        if agentx and not is_mlperf_backend():
+            # Its accuracy is a round of its own, run after this one in the same slot and read where that round ends.
+            log.info("baseline_executor: an AgentX round carries no eval; its accuracy round is read when it has run")
         # RUN_EVAL gates ONLY the serving lm-eval GSM8K run.
-        if (
-            round_.run_eval_disabled
-            and not framework_registry.is_scriptable(eval_framework)
-            and not is_agentx_mode(benchmark_mode)
-        ):
+        elif round_.run_eval_disabled and not framework_registry.is_scriptable(eval_framework) and not agentx:
             # Serving RUN_EVAL was off this run (a profile round or a discarded warmup round), so lm-eval did not
             # execute and there is no fresh accuracy to read.
             log.info(
