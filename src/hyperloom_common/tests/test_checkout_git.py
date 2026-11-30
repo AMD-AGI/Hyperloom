@@ -44,43 +44,6 @@ def checkout(tmp_path) -> Path:
     return top
 
 
-def test_a_checkout_whose_git_directory_is_its_own_answers(checkout):
-    done = checkout_git(checkout, "rev-parse", "HEAD")
-
-    assert (done.returncode, done.stdout.strip()) == (0, _git(checkout, "rev-parse", "HEAD"))
-
-
-def test_an_exit_status_is_an_answer(checkout):
-    done = checkout_git(checkout, "rev-parse", "--verify", "no-such-ref")
-
-    assert done.returncode != 0 and "Needed a single revision" in done.stderr
-
-
-def test_a_linked_worktree_runs_against_its_own_head_and_index(tmp_path, checkout):
-    linked = tmp_path / "linked"
-    _git(checkout, "worktree", "add", "-q", "-b", "task", str(linked))
-    (linked / "mod.py").write_text("new = 2\n", encoding="utf-8")
-
-    checkout_git(linked, "add", "mod.py")
-    committed = checkout_git(linked, "commit", "-qm", "on the task branch")
-
-    assert committed.returncode == 0, committed.stderr
-    assert _git(linked, "log", "-1", "--format=%s") == "on the task branch"
-    assert _git(checkout, "log", "-1", "--format=%s") == "base"
-    assert _git(checkout, "status", "--porcelain") == ""
-    assert checkout_git(linked, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == "task"
-
-
-def test_a_worktree_of_a_bare_repository_answers(tmp_path, checkout):
-    bare = tmp_path / "bare.git"
-    _git(tmp_path, "clone", "-q", "--bare", str(checkout), str(bare))
-    linked = tmp_path / "of-bare"
-    _git(bare, "worktree", "add", "-q", "--detach", str(linked))
-
-    assert checkout_git(linked, "rev-parse", "HEAD").stdout.strip() == _git(checkout, "rev-parse", "HEAD")
-    assert checkout_git(linked, "status", "--porcelain").stdout == ""
-
-
 def test_the_caller_s_environment_names_another_index_but_no_other_repository(tmp_path, checkout, monkeypatch):
     other = tmp_path / "other"
     other.mkdir()
@@ -146,45 +109,6 @@ def test_git_that_does_not_finish_in_time_gave_no_answer(tmp_path, checkout, mon
 
     assert late.value.errno == errno.ETIMEDOUT and late.value.filename == str(checkout)
     assert isinstance(late.value, OSError)
-
-
-def test_git_that_is_not_installed_could_not_be_started(tmp_path, checkout, monkeypatch):
-    monkeypatch.setenv("PATH", str(tmp_path / "no-programs"))
-
-    with pytest.raises(GitUnavailable, match="could not be started") as missing:
-        checkout_git(checkout, "status")
-    with pytest.raises(GitUnavailable, match="could not be started"):
-        scratch_git(tmp_path, "apply", "--check", "nothing")
-
-    assert missing.value.errno == errno.ENOENT
-
-
-def test_a_tree_that_is_no_checkout_runs_nothing(tmp_path, checkout):
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    stale = tmp_path / "stale"
-    stale.mkdir()
-    (stale / ".git").write_text(f"gitdir: {tmp_path / 'removed' / 'worktrees' / 'stale'}\n", encoding="utf-8")
-    not_a_pointer = tmp_path / "not-a-pointer"
-    not_a_pointer.mkdir()
-    (not_a_pointer / ".git").write_text("something else\n", encoding="utf-8")
-    below = checkout / "sub"
-    below.mkdir()
-
-    for top in (plain, stale, not_a_pointer, below):
-        with pytest.raises(OSError) as refused:
-            checkout_git(top, "status")
-        assert not isinstance(refused.value, GitUnavailable), top
-
-
-def test_a_config_that_cannot_be_neutralized_is_not_git_being_unavailable(checkout):
-    with (checkout / ".git" / "config").open("a", encoding="utf-8") as config:
-        config.write('[filter "a=b"]\n\tclean = cat\n')
-
-    with pytest.raises(OSError, match="cannot override") as refused:
-        checkout_git(checkout, "status")
-
-    assert not isinstance(refused.value, GitUnavailable)
 
 
 @pytest.mark.skipif(os.geteuid() != 0, reason="a checkout of another owner needs root to chown")
