@@ -16,12 +16,14 @@ from hyperloom.orchestrator.bus.storage.connection import SqliteConnection, open
 
 
 def test_open_connection_closes_the_connection_when_setup_fails(tmp_path):
+    database = tmp_path / "test.db"
     opened: list[sqlite3.Connection] = []
     real_connect = sqlite3.connect
 
     def _tracking_connect(*args, **kwargs):
         conn = real_connect(*args, **kwargs)
-        opened.append(conn)
+        if args[0] == database:
+            opened.append(conn)
         return conn
 
     with (
@@ -35,7 +37,7 @@ def test_open_connection_closes_the_connection_when_setup_fails(tmp_path):
         ),
         pytest.raises(RuntimeError, match="schema boom"),
     ):
-        open_connection(tmp_path / "test.db")
+        open_connection(database)
 
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError):

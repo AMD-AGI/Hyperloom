@@ -8,6 +8,7 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from functools import cache
+from typing import NamedTuple
 
 DDL = [
     # leases — lane ownership. Composite PK (lane, holder_id).
@@ -116,49 +117,58 @@ DDL = [
 
 
 class DatabaseFromAnotherRelease(RuntimeError):
-    """The database holds tables this release does not create, or creates with other columns."""
+    """The database does not hold exactly the tables this release creates."""
 
 
-def _layout(conn: sqlite3.Connection) -> dict[str, tuple[tuple[object, ...], ...]]:
-    """Each table of ``conn`` with its columns as SQLite describes them (name, type, NOT NULL, default, key rank)."""
-    tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+class _Table(NamedTuple):
+    columns: tuple[str, ...]
+    definition: str
+
+
+def _layout(conn: sqlite3.Connection) -> dict[str, _Table]:
+    """Each table of ``conn`` with its column names and its ``CREATE TABLE`` statement as SQLite keeps it."""
+    rows = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
     return {
-        table: tuple(tuple(column)[1:] for column in conn.execute(f'PRAGMA table_info("{table}")'))
-        for table in tables
-        if not table.startswith("sqlite_")
+        name: _Table(
+            tuple(column[1] for column in conn.execute(f'PRAGMA table_info("{name}")')), " ".join(str(sql).split())
+        )
+        for name, sql in rows.fetchall()
     }
 
 
 @cache
-def _declared_layout() -> dict[str, tuple[tuple[object, ...], ...]]:
+def _declared_layout() -> dict[str, _Table]:
     with closing(sqlite3.connect(":memory:")) as scratch:
         for stmt in DDL:
             scratch.execute(stmt)
         return _layout(scratch)
 
 
+def _difference(table: str, found: _Table | None, declared: _Table | None) -> str:
+    if declared is None:
+        return f"table {table}: this release has no such table"
+    if found is None:
+        return f"table {table} is missing"
+    names = sorted(set(found.columns) ^ set(declared.columns))
+    return f"table {table}: " + (f"columns {', '.join(names)} differ" if names else "its definition differs")
+
+
 def refuse_other_layout(conn: sqlite3.Connection) -> None:
     """Refuse a database some other release wrote, before anything is read from it or written to it.
 
-    A session is resumed only by the release that wrote it, and nothing migrates a database: a table created with
-    other columns keeps them under ``CREATE TABLE IF NOT EXISTS``, and the first write that names a column it lacks,
-    or omits one it requires, fails long after the session was admitted. The layout is compared with the one
-    :data:`DDL` creates, so a change to a table needs no version to be raised beside it.
+    A session is resumed only by the release that wrote it, and nothing migrates a database: a table created another
+    way keeps its shape under ``CREATE TABLE IF NOT EXISTS``, and the first write its columns or constraints do not
+    take fails long after the session was admitted. Each table's statement is compared with the one :data:`DDL`
+    creates, so a change to a table needs no version to be raised beside it. A database with no table yet is new.
 
     Raises:
         DatabaseFromAnotherRelease: Naming the first table that differs.
     """
-    declared = _declared_layout()
-    for table, columns in sorted(_layout(conn).items()):
-        if table not in declared:
-            difference = "this release has no such table"
-        elif columns != declared[table]:
-            ours, theirs = ({column[0] for column in found} for found in (declared[table], columns))
-            names = sorted(ours ^ theirs)
-            difference = f"columns {', '.join(map(str, names))} differ" if names else "its column definitions differ"
-        else:
-            continue
-        raise DatabaseFromAnotherRelease(
-            f"coordinator.db was written by another Hyperloom release (table {table}: {difference}). A session is "
-            "resumed only by the release that wrote it: finish it under that release, or start a new session."
-        )
+    found, declared = _layout(conn), _declared_layout()
+    for table in sorted(set(found) | set(declared) if found else ()):
+        if found.get(table) != declared.get(table):
+            raise DatabaseFromAnotherRelease(
+                f"coordinator.db was written by another Hyperloom release ({_difference(table, found.get(table), declared.get(table))}). "
+                "A session is resumed only by the release that wrote it: finish it under that release, or start a new "
+                "session."
+            )

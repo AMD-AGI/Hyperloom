@@ -61,16 +61,22 @@ anything is read from its state or written to it, exit 2:
 ERROR: --resume-from coordinator.db was written by another Hyperloom release (table leases: columns acquired_at differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
 ```
 
-The database's tables are compared with the ones this release creates; no
+Each table of the database is compared with the one this release creates; no
 version is recorded, so the refusal follows any change of a table. Opening such
-a database by any other route raises the same error and leaves the file as it
-was. A session recorded at a phase this release does not have is refused with
+a database by any other route raises the same error and changes none of its
+rows. A session recorded at a phase this release does not have is refused with
 the phase machine's message.
 
-One resume is not refused: a session measured under other measurement
-semantics whose database this release could have written is admitted, and new
-candidates are graded against the baseline and the KEEPs the earlier release
-measured. 1.2.0 and this release measure alike.
+Nothing else is compared, so these are not refused:
+
+* A session measured under other measurement semantics whose database this
+  release could have written is admitted, and new candidates are graded against
+  the baseline and the KEEPs the earlier tree measured. 1.2.0 and this release
+  measure alike.
+* A `state.json` another tree wrote beside such a database loads with the keys
+  this release does not know dropped.
+* A multi-branch session has no such database: `hyperloom-multibranch run
+  --resume` reads back one 1.2.0 wrote.
 
 ### Required: removed flags
 
