@@ -92,7 +92,7 @@ from .grid._explore_variants import (
     variant_with_eval_off,
 )
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
-from .grid._grid_inputs import sanitize_result_dir, sanitize_script_name
+from .grid._grid_inputs import sanitize_script_name
 from .grid._grid_runner import (
     GridLaunch,
     GridRecipe,
@@ -203,9 +203,10 @@ def _anchor_the_params(params: dict[str, Any], ss: Any) -> None:
         params.update(stack_base_params(cb))
 
 
-def _sanitized_overrides(params: dict[str, Any]) -> tuple[str | None, str | None]:
+def _sanitized_script(params: dict[str, Any]) -> str | None:
+    """The ``benchmark_script`` override; a malformed one refuses the round."""
     try:
-        return sanitize_script_name(params.get("benchmark_script")), sanitize_result_dir(params.get("result_dir"))
+        return sanitize_script_name(params.get("benchmark_script"))
     except ValueError as exc:
         raise _RoundRefused("bad_param", str(exc)) from exc
 
@@ -223,7 +224,7 @@ class _ExploreRound:
         self.output_root = output_root
         self.ss = extra.get("shared_state")
         self.phase_deadline = extra.get("phase_deadline")
-        script, self.result_dir = _sanitized_overrides(params)
+        script = _sanitized_script(params)
         self.target = BenchmarkTarget(
             model_path=resolve_session_model_path(
                 params=params,
@@ -345,9 +346,16 @@ class _ExploreRound:
         }
 
     def _composed_args(self, args: str, remove_args: list[str]) -> str:
-        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped."""
+        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped.
+
+        A replacing stack's own removals are not applied again, as ``_build_variant_yaml`` does not: its args already
+        carry them, and a flag a KEEP removed and set again stays.
+        """
         return compose_server_args(
-            inherited_args=self.inherited_args, base_extra_args=args, remove_args=remove_args, args_mode=self.args_mode
+            inherited_args=self.inherited_args,
+            base_extra_args=args,
+            remove_args=[] if self.args_mode == "replace" else remove_args,
+            args_mode=self.args_mode,
         )
 
     def launched_stack(self) -> dict[str, Any]:
@@ -691,7 +699,6 @@ class _ExploreRound:
             output_root=slot,
             recipe=self._recipe(),
             launch=GridLaunch(
-                result_dir=self.result_dir,
                 server_lifecycle=lifecycle,
                 server_already_ready=self.use_warm_decision,
                 ready_server_log=warmup.server_log_path if warmup is not None else None,
@@ -711,11 +718,7 @@ class _ExploreRound:
             grid=[run_gv],
             output_root=warmup_slot,
             recipe=self._recipe(),
-            launch=GridLaunch(
-                result_dir=self.result_dir,
-                server_lifecycle=lifecycle,
-                warmup_round=True,
-            ),
+            launch=GridLaunch(server_lifecycle=lifecycle, warmup_round=True),
             stop=GridStop(
                 session_deadline_sec=self.session_deadline_sec, variant_expected_sec=self.warmup_expected_sec
             ),
@@ -947,13 +950,18 @@ class _ExploreRound:
         )
 
     def _next_effective_args(self, gv: GridVariant, run_remove_args: list[str]) -> str:
-        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args."""
+        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args.
+
+        Composed as ``_build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
+        keeps its own mode, so an append variant that removes a flag and sets it again keeps the value it set.
+        """
+        replacing = self.args_mode == "replace"
         return compose_server_args(
-            inherited_args=self.inherited_args,
+            inherited_args="" if replacing else self.inherited_args,
             base_extra_args=self.args,
             variant_extra_args=gv.extra_server_args,
             remove_args=run_remove_args,
-            args_mode="replace" if self.args_mode == "replace" else gv.args_mode,
+            args_mode=gv.args_mode,
         )
 
     def _next_stack_args(self, gv: GridVariant) -> str:

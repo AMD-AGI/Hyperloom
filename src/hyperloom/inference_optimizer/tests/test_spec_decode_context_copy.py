@@ -145,8 +145,7 @@ def sub_agent_runner(tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def _isolate(tmp_path_factory, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(tmp_path_factory.mktemp("leak_root")))
+def _isolate(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_NOISE_PCT", raising=False)
@@ -325,7 +324,6 @@ async def _integrate(
         framework="vllm",
         benchmark_mode=benchmark_mode,
         current_best={"tput": _BASE_TPUT, "extra_server_args": stack_args},
-        get_specialist_patch_verdict=lambda _sid: "approve",
         save=lambda _path: None,
     )
     return await IntegratePatchExecutor(session_dir=session_dir)(ctx), benched

@@ -96,6 +96,39 @@ it.
   coordinator database, so a relative value no longer ends the run with
   return code 2. `hyperloom optimize`, `recover` and `session events` still
   refuse one.
+- **The trace analysis drops the outputs of the retired per-kernel dispatch,
+  and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
+  and `tracelens_report.json` lose the harness, GEAK prompt and invocation
+  fields that only Hyperloom's own per-kernel selection and dispatch read, the
+  trace certificate loses its step annotations, and `state.json` loses the
+  matching `last_trace_analyze` keys; earlier sessions still resume. mori EP
+  dispatch and combine kernels are classified by the source the trace resolved
+  for them and no longer hold the KERNEL phase open. Only the roofline executor
+  analyses a trace, so a session run with `--no-enable-roofline` gets no
+  analysis unless the block-FP8 GEMM shape capture runs one. A kernel request
+  for `trace_analyze`, or for any other kind with no handler, is denied by
+  PolicyGate (`rule=request_kind`) and leaves no failure row, where an unknown
+  kind was answered with a failed `unknown_kernel_kind` response.
+  `HYPERLOOM_MODELS_ROOT` is no longer read, and the wheel no longer ships
+  `vendor_operator_playbooks.json`. See [Upgrade](reference/upgrade.md).
+- **SGLang is given the run's `MAX_MODEL_LEN`, and a multi-branch InferenceX
+  session settles one.** A `MAX_MODEL_LEN` the run states, set by the operator
+  or settled by `hyperloom optimize`, is now SGLang's `--context-length`,
+  clamped to the model's native window, where it was only a ceiling on the
+  larger of ISL+OSL+2048 and 8192. A fixed-length `hyperloom optimize` run
+  with ISL+OSL above 4096 gets ISL+OSL+4096 (8192/1024: 11264 to 13312, the
+  `--max-model-len` vLLM was already given), and an explicit `MAX_MODEL_LEN`
+  above the old cap is served up to the native window (1024/1024 with
+  `MAX_MODEL_LEN=131072` on a model of 32768 positions: 8192 to 32768).
+  `hyperloom-multibranch run --workload inferencex` now settles the context as
+  optimize does and exports it to every test, where every test took the
+  benchmark configuration's 8192: an 8k/1k session no longer needs
+  `MAX_MODEL_LEN` set by hand; a session with `DATASET_PATH` serves the
+  model's native window; a session with ISL+OSL below 4096 serves less
+  (1024/1024: 6144, with a 2048-token completion budget for its accuracy
+  evaluation instead of 4096); and on ATOM the settled value replaces
+  `baseline_atom.yaml`'s 4096. A session resumed from a manifest an earlier
+  build wrote keeps the 8192.
 - **The multibranch `tracelens` tool runs only TraceLens' report.** It no
   longer takes `analysis_route`, a scriptable `framework` or
   `HYPERLOOM_TRACE_ANALYSIS_ROUTE` to start the orchestrator's `agent` or
@@ -103,6 +136,14 @@ it.
   microbenchmark. The report was already the route every request without
   those keys got, and the one the scheduler asks for. The `roofline` tool is
   unchanged.
+- **The multibranch `tracelens` tool ignores the request keys it no longer
+  reads.** `analysis_route` is ignored and a scriptable `framework` no longer
+  picks another route; `capture_folder`, `graph_capture_path`,
+  `capture_folder_path`, `budget_minutes` and `steady_state_mode` are ignored,
+  and a malformed value in one of them is no longer refused. The tool runs
+  TraceLens' report: the capture folder is found next to the trace, the window
+  is `mixed`, and each command gets 3600 s. No caller in Hyperloom sets any of
+  these keys.
 - **`hyperloom session report` is removed.** The command rendered a
   `session_breakdown.json` as Markdown (`session_report.md`), optionally with
   an LLM-written summary. It ran only by hand: no session wrote
@@ -136,6 +177,22 @@ it.
   whose hosted writer went with the single flow, and the native builds of a
   checkout-built server, which `optimize` now opens directly. See
   [Upgrade](reference/upgrade.md).
+- **`hyperloom optimize` has no Critic agent.** Orchestration is the only LLM
+  role that takes turns. A `propose_action` that passes PolicyGate and
+  admission is queued in the same step, and the Coordinator queues the
+  `integrate_patch` of a finished specialist's deliverable itself; KEEP or
+  REVERT is decided as before, by the measurement gate. **Breaking:**
+  `--critic-mock`, `--critic-agent`, `--critic-protocol` and `--critic-prompt`
+  are rejected; `INFERENCE_OPTIMIZER_DEFAULT_CRITIC_BACKEND`,
+  `CRITIC_AGENT_ROOT`, `CRITIC_AGENT_PROBE_TIMEOUT_SEC`,
+  `CRITIC_AGENT_MAX_COMPLETION_TOKENS`, `CRITIC_AGENT_LLM_CONNECT_TIMEOUT_S`,
+  `CRITIC_AGENT_LLM_RW_TIMEOUT_S`, `CRITIC_SESSION_MEMORY_DIR` and
+  `CRITIC_WEB_TOOLS_ENABLED` are no longer read; the `web` packaging extra
+  and the `hyperloom.agents.critic` package are gone; the `review_verdict`
+  intent, the `proposal`, `review_verdict` and `advice` bus topics, the
+  `critic` section of `session_breakdown.json` and its `critic_review` rows
+  are no longer written; and resuming a session started before this change
+  is not supported. See [Upgrade](reference/upgrade.md).
 - **forge-loop runs every round as lanes and has no planning stage.** Every
   iteration is one round: one lane per focus the Analysis Agent divides its
   evidence into (at most `--lanes`, and one lane with no focus when it divides
@@ -346,7 +403,7 @@ it.
   checkout you maintain, delete any `<LABEL>.json` an earlier Hyperloom wrote
   with vendor peaks; it is now read as measured.
 - **Nothing defaults to MI355X.** `tracelens_analysis --target-platform` is
-  required, and a `trace_analyze` request with no GPU type fails with
+  required, and a trace analysis with no GPU type fails with
   `gpu_label_missing`. A custom workload no longer looks for `custom_mi355x.sh`
   when nothing names the machine. `MLPERF_AGENTIC_HARDWARE` defaults to the
   session's GPU type. An InferaSim projection with no GPU to price is refused,
@@ -383,6 +440,36 @@ it.
 - **`hyperloom_common.gpu_identity` is removed**, with no alias. **Upgrade
   note:** read `hyperloom_common.gpu_card` instead: `session_card()`,
   `read_cards()`, `cards_of(document)`, `GpuCard` and `board_label(name)`.
+- **Files outside a round's run directory are no longer copied into it.**
+  After an explore, integrate, rebench, concurrency-sweep or multi-branch
+  round, Hyperloom copied any `server.log`, `gpu_metrics.csv`,
+  `profile_*.trace.json.gz`, `inferencex_result*.json` or `results*.json`
+  written during the round at the top of `/workspace`, `$INFERENCEX_PATH` and
+  `$RESULT_DIR` into the round's run directory, where it could replace the
+  round's own server log or be read as its accuracy result. A round on
+  InferenceSuite writes all of these inside its run directory, so the copy is
+  removed, with `INFERENCE_OPTIMIZER_LEAK_ROOTS` and the
+  `harvested_leaked_artifact:<path>` warning. See
+  [Upgrade](reference/upgrade.md).
+- **`INFERENCE_OPTIMIZER_RESCUE_PATHS` and
+  `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC` are no longer read.** Since
+  1.2.0 the first has changed nothing, and neither has an integer value of the
+  second; a value of the second that was not an integer raised `ValueError`
+  before the round ran and is now ignored. The result readers written for the
+  harness 1.2.0 removed go with them. See [Upgrade](reference/upgrade.md).
+- **`result_dir` is no longer a task parameter.** It named where the benchmark
+  script of the harness 1.2.0 removed wrote its results. `baseline`, `explore`
+  and `integrate` ignore it: an `integrate` bench's accuracy is always read
+  from the bench's own directory (a task carrying `result_dir` had it searched
+  in a directory no round writes), a malformed value no longer fails a
+  baseline or an explore round as `bad_param`, a baseline result no longer
+  carries the key, and the baseline fingerprint is six parameters instead of
+  seven. See [Upgrade](reference/upgrade.md).
+- **The session package no longer collects `benchmark_report.json` and
+  `summary.txt`.** No round writes either file; a round's `report.json`,
+  `launch.json`, `config.yaml`, `phase_marks.json` and
+  `inferencex_result.json` are collected as before. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

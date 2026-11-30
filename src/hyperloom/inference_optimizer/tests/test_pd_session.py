@@ -320,7 +320,7 @@ def test_an_engine_profile_call_that_fails_fails_the_window(monkeypatch) -> None
     monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WARMUP_S", "0")
 
     async def run_window() -> None:
-        async with profile._engine_profile_window(""):
+        async with profile._engine_profile_window("", 0.0):
             await asyncio.sleep(0.05)
 
     with pytest.raises(pd_session.PdSessionError):
