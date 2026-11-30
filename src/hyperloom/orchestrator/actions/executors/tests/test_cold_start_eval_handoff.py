@@ -297,3 +297,37 @@ def test_a_replay_whose_recipe_turns_the_eval_off_still_returns_its_forced_measu
     assert result["accuracy"] == pytest.approx(0.89)
     assert result["accuracy_source"].startswith(str(slot / "measure_round"))
     assert not list((slot / "warmup_round").rglob("results*.json"))
+
+
+@pytest.mark.parametrize("accuracy_round_ran", [False, True], ids=["before-its-accuracy-round", "after"])
+def test_an_agentx_measured_round_reads_no_eval_of_its_own_and_warns_of_none(
+    tmp_path, monkeypatch, caplog, accuracy_round_ran
+):
+    """Its accuracy is a round of its own, run after the measured one and read where that round ends."""
+    monkeypatch.delenv("HYPERLOOM_AGENTIC_BACKEND", raising=False)
+    run_dir = tmp_path / "measure_round" / "run"
+    run_dir.mkdir(parents=True)
+    if accuracy_round_ran:
+        eval_dir = run_dir / "accuracy" / "eval"
+        eval_dir.mkdir(parents=True)
+        results = {"results": {"gsm8k": {"exact_match,strict-match": 0.84}}}
+        (eval_dir / "results_2026-08-19T00-00-00.json").write_text(json.dumps(results), encoding="utf-8")
+    result = _round(tmp_path / "measure_round", 65.0, e2el_mean_ms=12.0)
+    round_ = _BenchmarkRound(
+        config_path=tmp_path / "point.yaml",
+        output_dir=tmp_path / "measure_round",
+        ctx_extra={"shared_state": SimpleNamespace(benchmark_mode="agentx")},
+        framework="vllm",
+        watchdog_server_log=None,
+        capture_meta={},
+        timeout_sec=60.0,
+        session_deadline_sec=None,
+        held=None,
+        run_eval_disabled=True,
+    )
+
+    with caplog.at_level("WARNING"):
+        _EvaluatingRounds(score=0.0)._stamp_round_quality(round_, result, {"framework": "vllm"}, [])
+
+    assert "accuracy" not in result
+    assert caplog.records == []
