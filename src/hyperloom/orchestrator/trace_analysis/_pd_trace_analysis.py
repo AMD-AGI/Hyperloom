@@ -41,13 +41,20 @@ def _pd_agent_route_outcome(
     raw_traces: dict[str, Path],
     warnings: list[dict[str, Any]],
     log_path: Path,
+    policy: str,
 ) -> tla.RouteOutcome:
-    """Gate each PD node on its own ``analysis.md`` column and read the surviving candidates from ``analysis.json``."""
+    """Gate each PD node on its own ``analysis.md`` column under ``policy`` and read the surviving candidates from
+    ``analysis.json``."""
     report_path = skill_result.report_path
     analysis_json = render_analysis_json(report_path)
     warnings.extend(tla._trace_quality_warnings(tla._poor_quality_reasons(analysis_json), analysis_json))
-    policy = pd_gate_policy()
     verdicts = evaluate_node_gates(node_shares(analysis_json), raw_traces, report_path)
+    for verdict in verdicts:
+        append_log(
+            log_path,
+            f"PD gate ({policy}) {verdict.node}: idle_pct={verdict.shares.idle_pct} "
+            f"compute_pct={verdict.shares.compute_pct} exempt={verdict.exempt} failing={verdict.failing}",
+        )
     warnings.append(node_shares_record(verdicts, policy))
     gated = gate_pd_candidates(load_report_tasks(analysis_json), verdicts, policy)
     warnings.extend(gated.warnings)
@@ -72,9 +79,10 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
     """Build one job per PD node, write the ``combine_by_node`` run config and run the agent skill on it once.
 
     The first decode job is the focus: its chunk takes ``--steady-state-mode`` and its raw trace feeds graph-capture
-    health. Each node is gated on its own report column.
+    health. Each node is gated on its own report column; an invalid gate policy fails the run before any work.
     """
     args = run.args
+    policy = pd_gate_policy()
     node_traces = pd_input["role_node_traces"]
     _step(run, "check_tracelens_dependencies")
     tl_root, tl_internal_root, skill = tla._check_tracelens_checkout(args, run.log_path)
@@ -114,7 +122,7 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
         )
         skill_result = tla._run_agent_skill(request, args, run.log_path)
         run.artifacts.update(skill_result.artifact_paths)
-        outcome = _pd_agent_route_outcome(skill_result, raw_traces, run.trace_health_warnings, run.log_path)
+        outcome = _pd_agent_route_outcome(skill_result, raw_traces, run.trace_health_warnings, run.log_path, policy)
     return tla._finalize_route(run, outcome, tracelens_dir)
 
 

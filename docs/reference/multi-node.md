@@ -192,7 +192,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 | `INFERENCE_SUITE_TOOL_CACHE` | InferenceSuite tool cache under `${NFS_SHARED_ROOT}`, staged by `install.sh` |
 | `TRACELENS_ROOT` | TraceLens checkout path under `${NFS_SHARED_ROOT}` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
-| `HYPERLOOM_MN_PD_GATE_POLICY` | How a multi-node PD analysis gates kernel candidates on each node's idle and compute shares: `worst` (default) or `per_node` |
+| `HYPERLOOM_MN_PD_GATE_POLICY` | How a multi-node PD analysis gates kernel candidates on each node's idle and compute shares: `worst` (default) or `per_node`; any other value fails the analysis |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
 | `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window, opened once all its engines report running requests on `GET /v1/loads` |
 | `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS` / `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Steps a role records in `steps` mode (default 8 prefill, split by stage; 40 decode) |

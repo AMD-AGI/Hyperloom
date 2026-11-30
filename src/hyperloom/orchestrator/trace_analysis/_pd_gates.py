@@ -5,7 +5,7 @@
 
 Each node is gated on its own Executive Summary column, never the Total column. A node whose high idle share is a
 graph under-recording artifact of its own raw trace is exempt. Policy ``worst`` (default) drops every candidate when
-any non-exempt node fails; ``per_node`` drops only the failing nodes' candidates.
+any non-exempt node fails; ``per_node`` drops only the failing nodes' candidates; any other value is refused.
 """
 
 from __future__ import annotations
@@ -25,9 +25,18 @@ _FAILING_CODES = ("high_gpu_idle_pct", "low_gpu_compute_pct")
 
 
 def pd_gate_policy() -> str:
-    """The PD gate policy, ``HYPERLOOM_MN_PD_GATE_POLICY``: ``worst`` (default) or ``per_node``."""
+    """The PD gate policy, ``HYPERLOOM_MN_PD_GATE_POLICY``: ``worst`` (default when unset) or ``per_node``.
+
+    Raises:
+        ValueError: the variable holds any other value.
+    """
     policy = os.environ.get(PD_GATE_POLICY_ENV, "").strip().lower()
-    return PD_GATE_POLICY_PER_NODE if policy == PD_GATE_POLICY_PER_NODE else PD_GATE_POLICY_WORST
+    if policy not in ("", PD_GATE_POLICY_WORST, PD_GATE_POLICY_PER_NODE):
+        raise ValueError(
+            f"{PD_GATE_POLICY_ENV}={policy!r} is not a PD gate policy; use {PD_GATE_POLICY_WORST!r} "
+            f"or {PD_GATE_POLICY_PER_NODE!r}"
+        )
+    return policy or PD_GATE_POLICY_WORST
 
 
 def node_shares(analysis_json: Path) -> dict[str, WorkloadShares]:

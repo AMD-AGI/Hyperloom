@@ -180,10 +180,29 @@ def test_gate_policy_reads_per_node_ignoring_case_and_padding(monkeypatch: pytes
     assert gates.pd_gate_policy() == gates.PD_GATE_POLICY_PER_NODE
 
 
+@pytest.mark.parametrize("value", ["per-node", "pernode", "best"])
+def test_an_unknown_gate_policy_is_refused_naming_the_valid_values(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv(gates.PD_GATE_POLICY_ENV, value)
+
+    with pytest.raises(ValueError, match="worst.*per_node"):
+        gates.pd_gate_policy()
+
+
+def test_the_pd_entry_refuses_an_unknown_gate_policy_before_any_work(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv(gates.PD_GATE_POLICY_ENV, "per-node")
+    monkeypatch.setattr(tla, "_check_tracelens_checkout", lambda *a: pytest.fail("work started"))
+    args = tla._build_parser().parse_args(
+        ["--trace-input", str(tmp_path), "--workspace-path", str(tmp_path / "ws"), "--target-platform", "MI300X"]
+    )
+
+    with pytest.raises(ValueError, match="per-node"):
+        pdta._analyse_pd_traces(start_run(args, AnalysisRoute.AGENT), {"role_node_traces": {"decode": ["/t/d"]}})
+
+
 def test_gate_policy_defaults_to_worst(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(gates.PD_GATE_POLICY_ENV, raising=False)
     assert gates.pd_gate_policy() == gates.PD_GATE_POLICY_WORST
-    monkeypatch.setenv(gates.PD_GATE_POLICY_ENV, "bogus")
+    monkeypatch.setenv(gates.PD_GATE_POLICY_ENV, "WORST")
     assert gates.pd_gate_policy() == gates.PD_GATE_POLICY_WORST
 
 
@@ -197,9 +216,12 @@ def test_pd_route_outcome_records_every_nodes_shares(tmp_path: Path, monkeypatch
         {},
         warnings,
         tmp_path / "log.txt",
+        gates.PD_GATE_POLICY_WORST,
     )
 
     assert outcome.raw_candidates == []
+    log_text = (tmp_path / "log.txt").read_text()
+    assert "prefill_0: idle_pct=85.0" in log_text and "decode_0: idle_pct=15.0" in log_text
     shares = next(w for w in warnings if w["code"] == "pd_node_shares")
     assert shares["policy"] == "worst"
     assert shares["nodes"]["prefill_0"]["idle_pct"] == 85.0 and shares["nodes"]["prefill_0"]["failing"]
