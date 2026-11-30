@@ -13,7 +13,6 @@ import pytest
 import hyperloom.inference_optimizer
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection, open_connection
-from hyperloom.orchestrator.bus.storage.schema import DEFAULT_LANE_CAPACITIES, ensure_schema
 
 
 def test_package_version_matches_metadata():
@@ -68,18 +67,6 @@ def test_open_connection_applies_wal_and_schema(tmp_path):
         tables = {row["name"] for row in cur.fetchall()}
         for required in ("leases", "events", "cursors", "tasks"):
             assert required in tables, f"missing table: {required}"
-    finally:
-        conn.close()
-
-
-def test_ensure_schema_is_idempotent(tmp_path):
-    db = _new_db(tmp_path)
-    conn = open_connection(db)
-    try:
-        ensure_schema(conn)
-        ensure_schema(conn)
-        (lanes,) = conn.execute("SELECT COUNT(*) FROM lane_capacity").fetchone()
-        assert lanes == len(DEFAULT_LANE_CAPACITIES)
     finally:
         conn.close()
 

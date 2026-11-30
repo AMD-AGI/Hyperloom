@@ -213,28 +213,6 @@ def _variant_source_layer(bv: Mapping[str, Any]) -> dict[str, Any]:
     return fields
 
 
-class _StackKey(NamedTuple):
-    action: str
-    variant: str
-
-
-def _stacked_keep_keys(stack: Any) -> set[_StackKey]:
-    return {
-        _StackKey(str(entry.get("action") or ""), str(entry.get("variant_name") or ""))
-        for entry in (stack or [])
-        if isinstance(entry, dict)
-    }
-
-
-def _orphan_stack_key(kind: str, result: Mapping[str, Any]) -> _StackKey | None:
-    if kind == "integrate_patch":
-        return _StackKey(kind, str(result.get("specialist_task_id") or ""))
-    if kind == "explore":
-        best = result.get("best_variant") or {}
-        return _StackKey(kind, str((best.get("name") if isinstance(best, dict) else "") or ""))
-    return None
-
-
 class CurrentBestLiftMixin:
     """Accepting a winner as the run's new current best."""
 
@@ -442,7 +420,6 @@ class CurrentBestLiftMixin:
             "extra_server_args": launch.full_args,
             "extra_envs": envs,
             "final_overlay": launch.overlay,
-            "optimization_stack": list(self.shared_state.optimization_stack),
             "ttft_mean_ms": bv.get("ttft_mean_ms"),
             **constraint_fields(bv),
             "tpot_mean_ms": bv.get("tpot_mean_ms"),
