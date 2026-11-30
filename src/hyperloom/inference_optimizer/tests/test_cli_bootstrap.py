@@ -212,7 +212,7 @@ def test_seed_records_the_launch_verdict_for_the_partition_shape(
     """The verdict carries provenance the published env cannot express."""
     _neutralize_seed_io(monkeypatch)
 
-    verdict = {"mode": "CPX", "partitions": 8, "cu_per_partition": 32, "cu_probed": True}
+    verdict = {"mode": "CPX", "partitions": 8, "cu_per_partition": 32, "gib_per_partition": 36.0}
     state = cb._seed_shared_state(
         tmp_path,
         _args(),
@@ -399,11 +399,11 @@ def test_snapshot_skeleton_and_session_dir_helpers(
     monkeypatch,
     capsys,
 ) -> None:
-    cb._snapshot_system_prompts(tmp_path, prompts={"orch": "hello", "critic": ""}, macro_cycle=0)
+    cb._snapshot_system_prompts(tmp_path, prompts={"orch": "hello", "kernel_agent": ""}, macro_cycle=0)
     assert (tmp_path / "agents" / "orch" / "system_prompt.snapshot.md").read_text(
         encoding="utf-8",
     ) == "hello"
-    assert (tmp_path / "agents" / "critic" / "system_prompt.snapshot.md").read_text(
+    assert (tmp_path / "agents" / "kernel_agent" / "system_prompt.snapshot.md").read_text(
         encoding="utf-8",
     ) == "(empty)"
 

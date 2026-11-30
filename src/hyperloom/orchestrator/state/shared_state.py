@@ -295,7 +295,7 @@ class SharedState(
     kernel_enabled: bool = True
     # KERNEL-phase backend, recorded once when the session is created: "geak" (default) or "forge".
     kernel_optimizer: str = "geak"
-    # Snapshot of the last GEAK e2e run (result.json + final_launch.sh / bench_e2e.sh handles).
+    # The last GEAK e2e run's result.json, with the verdict the rebench settled on it.
     geak_result: dict[str, Any] = field(default_factory=dict)
     # Terminal result of the phase-level KernelForge rewrite controller.
     kernel_rewrite_controller_result: dict[str, Any] = field(default_factory=dict)
@@ -492,10 +492,6 @@ class SharedState(
     # ``current_best.action`` in effect when ``last_profile_workload`` was recorded, so the backfill in
     # ``current_profile_workload_context`` can tell a same-arm reuse from a stale one.
     last_profile_workload_action: str = ""
-    # Rolling log of PolicyGate denials (newest last, cap 50).
-    policy_denial_history: list[dict[str, Any]] = field(default_factory=list)
-    # Per-(action_name, rule) consecutive denial counter.
-    policy_denial_streak: dict[str, int] = field(default_factory=dict)
     # Server EXTRA_SGLANG_ARGS in effect when last_profile_trace was captured; identical args means the same trace.
     last_profile_args: str = ""
     # Merged host-side rewrite evidence document from the most recent profile (see ``_framework_rewrite_evidence``).
@@ -510,6 +506,8 @@ class SharedState(
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
+    # PD cluster only: compact TraceLens summary per role ("prefill" / "decode") from the latest roofline.
+    last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
     # Outer roofline failure counter; bumped on fail, reset on success.
@@ -549,15 +547,6 @@ class SharedState(
     # Maps an authoring specialist task_id -> originating FRAMEWORK candidate id (PR URL), so the authored-outcome
     # bridge can key the progress row on the PR-URL that ``_select_next_framework_agent_candidate`` checks.
     framework_agent_specialist_candidate_map: dict[str, str] = field(
-        default_factory=dict,
-    )
-    # Re-author rounds per candidate id (capped); needs_review verdicts increment.
-    specialist_reauthor_attempts: dict[str, int] = field(
-        default_factory=dict,
-    )
-    # Backstop: per-candidate-key count of Critic-review submissions; past the abort threshold the pump force-stamps
-    # ``repeated_review_abort`` and stops re-selecting it, bounding one candidate's share of the phase budget.
-    framework_agent_review_counts: dict[str, int] = field(
         default_factory=dict,
     )
     # Apply-failure re-author attempts per candidate id, capped by ``_AUTHORED_LANE_MAX_ATTEMPTS``.
@@ -609,11 +598,6 @@ class SharedState(
     explore_search: dict[str, Any] = field(default_factory=dict)
     # specialist sub-agent rolling state; one entry per config-arm round (round_id, tasks, proposals_total/kept/rejected/skipped, etc.).
     specialist_rounds: list[dict[str, Any]] = field(default_factory=list)
-    # Per-kb_anchor coverage counters: config-arm rounds since a specialist was dispatched / since a KEEP landed.
-    rounds_since_last_specialist: dict[str, int] = field(default_factory=dict)
-    rounds_since_last_keep: dict[str, int] = field(default_factory=dict)
-    # Patch verdict ledger keyed by review subject (a specialist task_id, or a candidate id for a PR pre-screen); Critic must approve/advise before PolicyGate allows the integrate_patch delegate.
-    specialist_patch_verdicts: dict[str, str] = field(default_factory=dict)
     # Intervention-mix ledger ({change_type∈{config,code_patch,config_attempt,code_patch_attempt}}); Robustness detects config-only loops.
     intervention_mix: list[dict[str, Any]] = field(default_factory=list)
     # Research scout bookkeeping; master switch ``--no-research-scout``; seen_pr_ids shared with FRAMEWORK to avoid re-mining.
@@ -742,8 +726,6 @@ class SharedState(
         # The charge anchor belongs to a live leg, not to the file: only
         # ``begin_leg`` arms it, so ``elapsed_charged_sec`` alone survives a load.
         filtered["leg_anchor_unix"] = 0.0
-        if not isinstance(filtered.get("specialist_patch_verdicts"), dict):
-            filtered["specialist_patch_verdicts"] = {}
         if not isinstance(filtered.get("pending_kernel_integrations"), dict):
             filtered["pending_kernel_integrations"] = {}
         if not isinstance(filtered.get("current_best"), dict):

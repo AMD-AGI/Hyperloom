@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -15,7 +14,6 @@ from hyperloom.inference_optimizer.session import paths
 from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.loop.dispatcher import DispatcherCollaborator
 from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentRunner
 from hyperloom.orchestrator.policy.denial import PolicyDenied
 from hyperloom.orchestrator.policy.gate import PolicyGate
@@ -117,8 +115,8 @@ def _runner_with_policy(tmp_path: Path, monkeypatch, *, shared_state: object | N
 
 
 @pytest.mark.asyncio
-async def test_dispatched_integrate_patch_without_critic_verdict_is_cancelled(tmp_path, monkeypatch):
-    """Forged queued integrate_patch rows are cancelled by dispatch policy replay, never run."""
+async def test_a_queued_row_the_gate_refuses_at_dispatch_is_cancelled_and_never_runs(tmp_path, monkeypatch):
+    """A queued row is replayed through the gate before it runs: a baseline another round's machine denies is cancelled."""
     sub = _runner_with_policy(tmp_path, monkeypatch)
     executed = {"ran": False}
 
@@ -126,27 +124,23 @@ async def test_dispatched_integrate_patch_without_critic_verdict_is_cancelled(tm
         executed["ran"] = True
         return {"status": "ok"}
 
-    sub.register_executor("integrate_patch", _stub)
+    sub.register_executor("baseline", _stub)
     task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={
-                "specialist_task_id": "evil0",
-                "apply_only": True,
-            },
-            idempotency_key="forged-integrate",
-        ),
+        TaskSpec(kind="baseline", params={}, idempotency_key="second-bring-up"),
     )
+    _project(sub.policy, excluding_round_id="round-7", excluding_round_holder="spec-abc")
+
     res = await sub.run_task(task)
+
     assert res.state == "cancelled"
-    assert res.error_class == "policy_integrate_patch_requires_critic_verdict"
-    assert "no Critic verdict on record" in (res.error or "")
+    assert res.error_class == "policy_enablement_round_in_flight"
+    assert "spec-abc" in (res.error or "")
     assert executed["ran"] is False
     updated = await sub.tasks.get(task.task_id)
     assert updated.state == "cancelled"
     terminal = updated.history[-1]["evidence"]
-    assert terminal["rule"] == "integrate_patch_requires_critic_verdict"
-    assert terminal["outcome"]["error_class"] == "policy_integrate_patch_requires_critic_verdict"
+    assert terminal["rule"] == "enablement_round_in_flight"
+    assert terminal["outcome"]["error_class"] == "policy_enablement_round_in_flight"
 
 
 @pytest.mark.asyncio
@@ -155,7 +149,7 @@ async def test_dispatch_denied_baseline_is_not_charged_to_baseline_failures(sess
     silent = ScriptedPlan(
         turns=[], default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"})
     )
-    coord = Coordinator(session_dir, backends={n: MockBackend(silent, name=n) for n in ("orchestration", "critic")})
+    coord = Coordinator(session_dir, backends={"orchestration": MockBackend(silent, name="orchestration")})
     coord.shared_state.phase = "PRELUDE"
 
     def _deny(kind, params, *, task_id=""):
@@ -193,6 +187,9 @@ async def test_dispatch_denied_baseline_is_not_charged_to_baseline_failures(sess
         pytest.param(
             "framework_agent", {"candidate": {"repo": "x/y", "pr_number": 1}}, {}, id="internal_framework_agent"
         ),
+        pytest.param(
+            "integrate_patch", {"specialist_task_id": "spec-ok", "apply_only": True}, {}, id="integrate_patch"
+        ),
     ],
 )
 async def test_dispatched_admitted_row_passes_delegate_gates(tmp_path, monkeypatch, kind, params, state_fields):
@@ -213,13 +210,6 @@ async def test_dispatched_admitted_row_passes_delegate_gates(tmp_path, monkeypat
     res = await sub.run_task(task)
     assert res.state == "succeeded"
     assert executed["ran"] is True
-
-
-def test_validate_dispatched_task_rejects_missing_specialist_task_id(tmp_path, monkeypatch):
-    gate, _sd = _gate(tmp_path, monkeypatch)
-    with pytest.raises(PolicyDenied) as exc:
-        gate.validate_dispatched_task("integrate_patch", {"apply_only": True})
-    assert exc.value.rule == "integrate_patch_requires_critic_verdict"
 
 
 def test_validate_dispatched_task_internal_profile_skips_delegate_body(tmp_path, monkeypatch):
@@ -440,228 +430,6 @@ async def test_dispatched_revalidation_holding_its_own_round_runs(tmp_path, monk
     assert executed["ran"] is True
 
 
-@pytest.mark.asyncio
-async def test_dispatched_integrate_patch_with_verdict_passes(tmp_path, monkeypatch):
-    sub = _runner_with_policy(tmp_path, monkeypatch)
-    state = sub.shared_state
-    assert isinstance(state, SharedState)
-    state.record_specialist_patch_verdict("spec-ok", "advise")
-    executed = {"ran": False}
-
-    async def _stub(_ctx) -> dict:
-        executed["ran"] = True
-        return {"status": "ok"}
-
-    sub.register_executor("integrate_patch", _stub)
-    task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={"specialist_task_id": "spec-ok", "apply_only": True},
-            idempotency_key="legit-integrate",
-        ),
-    )
-    res = await sub.run_task(task)
-    assert res.state == "succeeded"
-    assert executed["ran"] is True
-
-
-@pytest.mark.asyncio
-async def test_dispatched_integrate_patch_resume_with_persisted_verdict_passes(tmp_path, monkeypatch):
-    """Queued integrate_patch survives resume when Critic verdicts round-trip in state.json."""
-    monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
-    sd = paths.make_session_dir()
-    db_path = tmp_path / "coord.db"
-
-    state = SharedState.load_or_init(sd)
-    state.record_specialist_patch_verdict("spec-resume", "approve")
-    state.save(sd)
-
-    db = SqliteConnection(db_path)
-    tasks = TaskRegistry(db)
-    task, _ = await tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={"specialist_task_id": "spec-resume", "apply_only": True},
-            idempotency_key="resume-integrate",
-        ),
-    )
-    assert task.state == "queued"
-    task_id = task.task_id
-
-    resumed_state = SharedState.load_or_init(sd)
-    assert resumed_state.get_specialist_patch_verdict("spec-resume") == "approve"
-
-    db2 = SqliteConnection(db_path)
-    locks2 = SqliteLeaseBackend(db2)
-    tasks2 = TaskRegistry(db2)
-    gate = PolicyGate(
-        role_registry=default_role_registry(),
-        session_dir=sd,
-        shared_state=resumed_state,
-    )
-    sub = SubAgentRunner(locks2, tasks2, session_dir=sd)
-    sub.shared_state = resumed_state
-    sub.policy = gate
-    executed = {"ran": False}
-
-    async def _stub(_ctx) -> dict:
-        executed["ran"] = True
-        return {"status": "ok"}
-
-    sub.register_executor("integrate_patch", _stub)
-    queued = await tasks2.get(task_id)
-    assert queued.state == "queued"
-
-    res = await sub.run_task(queued)
-    assert res.state == "succeeded"
-    assert executed["ran"] is True
-    updated = await tasks2.get(task_id)
-    assert updated.state == "succeeded"
-
-
-def _reconcile_dispatcher(*, sub: SubAgentRunner, tasks: TaskRegistry, shared_state: SharedState):
-    """A dispatcher over the minimum coordinator surface its reconcile pass reads."""
-    return DispatcherCollaborator(SimpleNamespace(sub=sub, tasks=tasks, shared_state=shared_state))
-
-
-@pytest.mark.asyncio
-async def test_reconcile_cancelled_integrate_patch_when_verdict_restored(tmp_path, monkeypatch):
-    """Dispatch-time policy cancel is re-queued once Critic verdicts are restored."""
-    sub = _runner_with_policy(tmp_path, monkeypatch)
-    task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={"specialist_task_id": "spec-reconcile", "apply_only": True},
-            idempotency_key="approved-prop-reconcile",
-        ),
-    )
-    res = await sub.run_task(task)
-    assert res.state == "cancelled"
-    cancelled = await sub.tasks.get(task.task_id)
-    assert cancelled.state == "cancelled"
-
-    state = sub.shared_state
-    assert isinstance(state, SharedState)
-    state.record_specialist_patch_verdict("spec-reconcile", "approve")
-    assert sub.policy is not None
-    sub.policy.shared_state = state
-
-    disp = _reconcile_dispatcher(sub=sub, tasks=sub.tasks, shared_state=state)
-    created = await disp._reconcile_cancelled_policy_denied_integrate_tasks()
-    assert len(created) == 1
-    queued = await sub.tasks.queued()
-    assert len(queued) == 1
-    assert queued[0].idempotency_key == "approved-prop-reconcile-reconcile1"
-    assert queued[0].params.get("specialist_task_id") == "spec-reconcile"
-
-
-@pytest.mark.asyncio
-async def test_reconcile_does_not_spawn_second_child_after_first_succeeds(tmp_path, monkeypatch):
-    """A succeeded reconcile child must not trigger reconcile2 on later pump passes."""
-    sub = _runner_with_policy(tmp_path, monkeypatch)
-    task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={"specialist_task_id": "spec-once", "apply_only": True},
-            idempotency_key="approved-prop-once",
-        ),
-    )
-    await sub.run_task(task)
-
-    state = sub.shared_state
-    assert isinstance(state, SharedState)
-    state.record_specialist_patch_verdict("spec-once", "approve")
-    assert sub.policy is not None
-    sub.policy.shared_state = state
-
-    disp = _reconcile_dispatcher(sub=sub, tasks=sub.tasks, shared_state=state)
-    created = await disp._reconcile_cancelled_policy_denied_integrate_tasks()
-    assert len(created) == 1
-    child = await sub.tasks.get(created[0])
-    await sub.tasks.transition(child.task_id, "running")
-    await sub.tasks.transition(child.task_id, "succeeded", evidence={"status": "ok"})
-
-    assert await disp._reconcile_cancelled_policy_denied_integrate_tasks() == []
-    rows = await sub.tasks.db.fetchall(
-        "SELECT idempotency_key FROM tasks WHERE kind='integrate_patch' AND idempotency_key LIKE ?",
-        ("approved-prop-once-reconcile%",),
-    )
-    assert len(rows) == 1
-    assert rows[0]["idempotency_key"] == "approved-prop-once-reconcile1"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("child_state", ["queued", "running"])
-async def test_reconcile_does_not_spawn_second_child_while_first_is_live(tmp_path, monkeypatch, child_state):
-    """A queued or running reconcile child must not trigger reconcile2 on the next pump pass."""
-    sub = _runner_with_policy(tmp_path, monkeypatch)
-    task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={"specialist_task_id": "spec-live", "apply_only": True},
-            idempotency_key="approved-prop-live",
-        ),
-    )
-    await sub.run_task(task)
-
-    state = sub.shared_state
-    assert isinstance(state, SharedState)
-    state.record_specialist_patch_verdict("spec-live", "approve")
-    assert sub.policy is not None
-    sub.policy.shared_state = state
-
-    disp = _reconcile_dispatcher(sub=sub, tasks=sub.tasks, shared_state=state)
-    (child_id,) = await disp._reconcile_cancelled_policy_denied_integrate_tasks()
-    if child_state == "running":
-        await sub.tasks.transition(child_id, "running")
-
-    assert await disp._reconcile_cancelled_policy_denied_integrate_tasks() == []
-    assert [t.idempotency_key for t in await sub.tasks.by_state(child_state)] == ["approved-prop-live-reconcile1"]
-
-
-@pytest.mark.asyncio
-async def test_reconcile_skips_when_verdict_still_missing(tmp_path, monkeypatch):
-    sub = _runner_with_policy(tmp_path, monkeypatch)
-    task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={"specialist_task_id": "spec-no-verdict", "apply_only": True},
-            idempotency_key="approved-prop-no-verdict",
-        ),
-    )
-    await sub.run_task(task)
-    disp = _reconcile_dispatcher(
-        sub=sub,
-        tasks=sub.tasks,
-        shared_state=sub.shared_state,
-    )
-    assert await disp._reconcile_cancelled_policy_denied_integrate_tasks() == []
-    assert await sub.tasks.queued() == []
-
-
-@pytest.mark.asyncio
-async def test_reconcile_skips_non_critic_policy_denials(tmp_path, monkeypatch):
-    sub = _runner_with_policy(tmp_path, monkeypatch)
-    state = sub.shared_state
-    assert isinstance(state, SharedState)
-    state.record_specialist_patch_verdict("spec-root", "approve")
-    task, _ = await sub.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="integrate_patch",
-            params={
-                "specialist_task_id": "spec-root",
-                "framework_source_root": "/root",
-                "apply_only": True,
-            },
-            idempotency_key="approved-prop-bad-root",
-        ),
-    )
-    await sub.run_task(task)
-    disp = _reconcile_dispatcher(sub=sub, tasks=sub.tasks, shared_state=state)
-    assert await disp._reconcile_cancelled_policy_denied_integrate_tasks() == []
-
-
-@pytest.mark.asyncio
 @pytest.mark.asyncio
 async def test_runner_without_policy_skips_dispatch_validation(tmp_path, monkeypatch):
     monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))

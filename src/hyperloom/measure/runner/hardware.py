@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the machine says about its GPUs: model, power cap, partition mode, ECC counts, memory in use.
+"""What the machine says about its GPUs: what card each is, power cap, partition mode, ECC counts, memory in use.
 
 A card is numbered as ``ROCR_VISIBLE_DEVICES`` numbers it. The memory in use is read from the driver's counters of each
 card (:mod:`hyperloom.common.kfd_topology`), the rest through ``amd-smi`` and ``rocm-smi``, which number the cards by PCI
@@ -23,12 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from hyperloom_common.amd_smi import AmdSmiError, gpu_rows, gpus_in_rocm_order, run_amd_smi
-from hyperloom_common.gpu_identity import (
-    AMD_GPU_BOARDS,
-    gfx_arch_for_gpu_type,
-    gpu_type_for_device_id,
-    normalise_device_id,
-)
+from hyperloom_common.gpu_card import GpuCard, cards_of
 from hyperloom.common.gpu_power_settings import reading_matches, socket_power_cap_w
 from hyperloom.common.kfd_topology import KfdUnreadable, card_pci_addresses, card_vram, vram_busy
 
@@ -58,18 +53,12 @@ Runner = Callable[[Sequence[str]], str | None]
 
 @dataclass(frozen=True)
 class GpuFacts:
-    """What one GPU says about itself.
-
-    ``model`` is the market name amd-smi prints; it is kept for the record and is not what identifies the card (a node's
-    VBIOS may call an MI355X "AMD Instinct MI355 OAM"). ``device_id`` and ``gfx_arch`` identify it.
-    """
+    """What one GPU says about itself."""
 
     index: int
-    model: str | None
+    card: GpuCard
     power_cap_w: float | None
     partition_mode: str | None
-    device_id: str | None = None
-    gfx_arch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -126,28 +115,25 @@ def _amd_smi_cards(visible: Sequence[int]) -> dict[int, int] | None:
 
 
 def read_gpu_facts(visible: Sequence[int], run: Runner = amd_smi_or_none) -> list[GpuFacts] | None:
-    """Model, power cap and partition mode of each visible GPU, or ``None`` when ``amd-smi`` cannot say."""
+    """The card, power cap and partition mode of each visible GPU, or ``None`` when ``amd-smi`` cannot say."""
     static = _gpu_data(["static", _JSON], run)
-    cards = None if static is None else _amd_smi_cards(visible)
-    if cards is None:
+    indices = None if static is None else _amd_smi_cards(visible)
+    if indices is None:
         return None
-    rows = {item["gpu"]: item for item in static}
+    rows = {row["gpu"]: row for row in static}
+    visible_rows = {gpu: rows[index] for gpu, index in indices.items() if index in rows}
+    try:
+        cards = cards_of(list(visible_rows.values()))
+    except AmdSmiError:
+        return None
     partitions = {item["gpu"]: item.get("partition") for item in _gpu_data(["static", "--partition", _JSON], run) or []}
-    return [_facts(card, rows[index], partitions.get(index) or {}) for card, index in cards.items() if index in rows]
+    return [_facts(gpu, cards[row["gpu"]], row, partitions.get(row["gpu"])) for gpu, row in visible_rows.items()]
 
 
-def _facts(card: int, item: dict[str, Any], partition: dict[str, Any]) -> GpuFacts:
-    mode = "/".join(str(partition[k]) for k in ("accelerator_partition", "memory_partition") if partition.get(k))
-    asic = item.get("asic") if isinstance(item.get("asic"), dict) else {}
-    arch = asic.get("target_graphics_version")
-    return GpuFacts(
-        card,
-        asic.get("market_name"),
-        socket_power_cap_w(item.get("limit")),
-        mode or None,
-        normalise_device_id(asic.get("device_id")),
-        arch.strip().lower() if isinstance(arch, str) and arch.strip() else None,
-    )
+def _facts(gpu: int, card: GpuCard, row: dict[str, Any], partition: dict[str, Any] | None) -> GpuFacts:
+    modes = partition or {}
+    mode = "/".join(str(modes[k]) for k in ("accelerator_partition", "memory_partition") if modes.get(k))
+    return GpuFacts(gpu, card, socket_power_cap_w(row.get("limit")), mode or None)
 
 
 def _every_card(
@@ -247,44 +233,21 @@ def released_gpus(visible: Sequence[int]) -> list[int] | None:
     return busy
 
 
-#: What amd-smi prints for a card whose VBIOS carries no market name.
-_GENERIC_MODEL = "amdradeongraphics"
-
-
-def _wrong_card(gpu: GpuFacts, gpu_type: str) -> bool:
-    """Whether ``gpu`` is a different card from the requested type, judged by what the silicon says before its name.
-
-    The device id names the board when it belongs to one; failing that, a different architecture is a different card;
-    only when neither can say is the market name compared, as a substring. A card that gives only the driver's generic
-    name names no board, so nothing read from it contradicts the operator's ``--gpu-type``: it is taken as that type,
-    with a warning.
-    """
-    wanted = gpu_type.replace(" ", "").lower()
-    model = None if gpu.model is None else gpu.model.replace(" ", "").lower()
-    if wanted in AMD_GPU_BOARDS:
-        board = gpu_type_for_device_id(gpu.device_id)
-        if board is not None:
-            return board != wanted
-        arch = gfx_arch_for_gpu_type(wanted)
-        if gpu.gfx_arch is not None and arch is not None and gpu.gfx_arch != arch:
-            return True
-    if model == _GENERIC_MODEL:
-        log.warning("GPU %s names no board (%s): taken as %s, the --gpu-type given", gpu.index, gpu.model, gpu_type)
-        return False
-    return model is not None and wanted not in model
-
-
 def check_hardware(
-    facts: Sequence[GpuFacts], *, gpu_type: str, gpu_count: int, power_cap_w: float | None, partition_mode: str | None
+    facts: Sequence[GpuFacts],
+    *,
+    card: GpuCard | None,
+    gpu_count: int,
+    power_cap_w: float | None,
+    partition_mode: str | None,
 ) -> list[str]:
-    """What differs between the machine and the sheet's ``hardware``; a value the machine did not give is not compared."""
+    """What differs between the machine and the sheet's ``hardware``; a value either side did not give is not compared."""
     problems = []
     if len(facts) < gpu_count:
         problems.append(f"{len(facts)} GPUs visible, {gpu_count} needed")
     for gpu in facts:
-        if _wrong_card(gpu, gpu_type):
-            seen = ", ".join(x for x in (gpu.device_id and f"device id {gpu.device_id}", gpu.gfx_arch) if x)
-            problems.append(f"GPU {gpu.index} is {gpu.model}{f' ({seen})' if seen else ''}, not {gpu_type}")
+        if card is not None and not gpu.card.same_kind(card):
+            problems.append(f"GPU {gpu.index} is {gpu.card.describe()}, not {card.describe()}")
         cap = gpu.power_cap_w
         if power_cap_w is not None and cap is not None and not reading_matches(cap, power_cap_w):
             problems.append(f"GPU {gpu.index} power cap {cap} W, not {power_cap_w} W")

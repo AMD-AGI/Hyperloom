@@ -58,10 +58,6 @@ class ContextProvider:
         """Return the intervention-mix summary projection."""
         return self._safe(self.shared_state.to_intervention_mix_summary, "intervention_mix")
 
-    def why_denied(self, top_k: int = 6) -> str:
-        """Return a summary of recent policy denials."""
-        return self._safe(lambda: self.shared_state.to_policy_denial_summary(top_k=top_k), "why_denied")
-
     def analysis_md(self) -> str:
         """Return the current ``analysis.md`` contents."""
         return self._safe(self.analysis_reader, "analysis_md")
@@ -197,13 +193,6 @@ CONTEXT_TOOL_SPECS: tuple[tuple[str, str, dict[str, Any], str], ...] = (
         "intervention_mix",
     ),
     (
-        "why_denied",
-        "Return the most recent PolicyGate denials (action / rule / hint) "
-        "so you can see why a proposed intent was rejected and self-correct.",
-        _TOPK_SCHEMA,
-        "why_denied",
-    ),
-    (
         "show_analysis_md",
         "Return the latest TraceLens report snapshot (analysis.md, or analysis.json on the non-llm route).",
         _NO_ARGS_SCHEMA,
@@ -229,7 +218,7 @@ CONTEXT_TOOL_SPECS: tuple[tuple[str, str, dict[str, Any], str], ...] = (
         "get_recent_outcomes",
         "Return the most recent action outcomes — the async results of "
         "prior delegate/request work (delegated_result: kind / state / "
-        "status / kept / gain / tput / error) plus review verdicts — so "
+        "status / kept / gain / tput / error) — so "
         "you can close the act->observe loop within this turn instead of "
         "waiting for the next-tick delta. Pass top_k to widen the window.",
         _TOPK_SCHEMA,

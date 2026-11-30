@@ -59,7 +59,7 @@ from .specialist_context_sections import (
 
 
 # Per-task-kind brief appended by _section_mandate; only the per-dispatch dynamic
-# context (PR lead, critic feedback, apply errors, residual questions) lives in
+# context (PR lead, apply errors, residual questions) lives in
 # ``inp.notes``. Boilerplate that is the same for every dispatch of a given kind
 # lives here so it is maintained in one place.
 _TASK_KIND_BRIEFS: dict[str, str] = {
@@ -865,10 +865,6 @@ def _section_pd_disaggregation(inp: SpecialistPromptInputs) -> list[str]:
         "device selection affects decode start latency.",
         "- **Balance**: tune the prefill:decode node/TP ratio to the workload shape "
         + "— a saturated role caps end-to-end throughput.",
-        "",
-        "Per-role GPU telemetry is in the benchmark report's "
-        "`gpu_monitor_by_role` (prefill vs decode util / power / VRAM); use it to "
-        "confirm which role is the bottleneck BEFORE proposing changes.",
     ]
 
 

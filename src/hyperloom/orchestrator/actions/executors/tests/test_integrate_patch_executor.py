@@ -38,6 +38,7 @@ from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.rehearsal import boot_log_for
 from hyperloom.orchestrator.state.shared_state import EnablementRound
 from hyperloom.orchestrator.state.task_registry import Task
+from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_resolve as integrate_resolve
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply as integrate_apply
@@ -513,7 +514,6 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
         phase="ENABLEMENT",
         current_best={},
         enablement=EnablementRound(),
-        get_specialist_patch_verdict=lambda _subject: "approve",
         save=lambda _path: saved.append(json.loads(json.dumps(state.pending_integrate))),
     )
     ctx = _make_ctx(
@@ -559,7 +559,6 @@ async def test_upstream_resolve_threads_attempt_and_preserves_fetch_failure(tmp_
 
     captured = []
     state = SharedState(current_best={"tput": 200.0, "extra_server_args": "--live"})
-    state.record_specialist_patch_verdict("candidate", "approve")
     root = tmp_path / "framework"
     root.mkdir()
 
@@ -845,6 +844,7 @@ async def test_executor_rejects_inapplicable_aiter_model_config(
     """A non-runnable model-config seed must never reach the E2E benchmark."""
     from hyperloom.orchestrator.state.shared_state import SharedState
 
+    publish_card(monkeypatch, MI355X_CARD)
     session_dir = tmp_path / "session"
     workspace = session_dir / "runs" / "specialist" / "t-spec-placeholder"
     workspace.mkdir(parents=True)
@@ -877,8 +877,7 @@ async def test_executor_rejects_inapplicable_aiter_model_config(
 
     executor = IntegratePatchExecutor(session_dir=session_dir)
     monkeypatch.setattr(executor, "_bench_patch", _should_not_benchmark)
-    state = SharedState(gpu_type="mi355x")
-    state.record_specialist_patch_verdict("t-spec-placeholder", "approve")
+    state = SharedState()
     task = Task(
         task_id="t-int-placeholder",
         kind="integrate_patch",
@@ -898,7 +897,8 @@ async def test_executor_rejects_inapplicable_aiter_model_config(
 
 
 @pytest.mark.asyncio
-async def test_executor_accepts_runtime_ready_aiter_model_config(tmp_path: Path):
+async def test_executor_accepts_runtime_ready_aiter_model_config(tmp_path: Path, monkeypatch):
+    publish_card(monkeypatch, MI355X_CARD)
     session_dir = tmp_path / "session"
     workspace = session_dir / "runs" / "specialist" / "t-spec-tuned"
     workspace.mkdir(parents=True)
@@ -932,7 +932,6 @@ async def test_executor_accepts_runtime_ready_aiter_model_config(tmp_path: Path)
             "t-int-tuned",
             {
                 "specialist_task_id": "t-spec-tuned",
-                "gpu_type": "mi355x",
                 "apply_only": True,
             },
         )
@@ -940,6 +939,21 @@ async def test_executor_accepts_runtime_ready_aiter_model_config(tmp_path: Path)
 
     assert result["status"] == "applied_no_bench"
     assert target.read_text(encoding="utf-8") == artifact.read_text(encoding="utf-8")
+
+
+def test_an_aiter_model_config_is_not_checked_without_a_session_card(tmp_path: Path):
+    from hyperloom.orchestrator.actions.executors.patching._patch_artifacts import (
+        _ArtifactSpec,
+        _validate_aiter_gemm_artifacts,
+    )
+
+    artifact = tmp_path / "a8w8_blockscale_tuned_gemm_qwen3_14b.csv"
+    artifact.write_text("gfx,cu_num,us,kernelName\ngfx942,304,0,placeholder\n", encoding="utf-8")
+    target = tmp_path / "fw" / "aiter" / "configs" / "model_configs" / artifact.name
+    spec = _ArtifactSpec(source=artifact, target=target, rel_target=artifact.name, root=tmp_path, kind="model_config")
+
+    assert _validate_aiter_gemm_artifacts([spec], card=None) == []
+    assert _validate_aiter_gemm_artifacts([spec], card=MI355X_CARD)[0]["error"] == "no_target_gpu_rows"
 
 
 @pytest.mark.asyncio
@@ -1690,7 +1704,6 @@ async def _round_exiting_after_setup(tmp_path: Path, monkeypatch, *, arrange, pa
         phase="ENABLEMENT",
         enablement=EnablementRound(setup_executions=list(ledger or [])),
         save=lambda _dir: None,
-        get_specialist_patch_verdict=lambda _subject: "approve",
     )
     task = Task(
         task_id="t-int-ledger",
@@ -1821,7 +1834,6 @@ async def test_base_sha_is_captured_before_the_setup_commands_run(tmp_path: Path
         phase="ENABLEMENT",
         enablement=EnablementRound(),
         save=lambda _dir: None,
-        get_specialist_patch_verdict=lambda _subject: "approve",
     )
     task = Task(
         task_id="t-int-order",
@@ -1881,7 +1893,6 @@ async def test_base_sha_of_an_explicit_root_predates_the_setup_commands(tmp_path
         phase="ENABLEMENT",
         enablement=EnablementRound(),
         save=lambda _dir: None,
-        get_specialist_patch_verdict=lambda _subject: "approve",
     )
     task = Task(
         task_id="t-int-explicit",
@@ -2225,7 +2236,6 @@ async def test_executor_grades_real_patch_bench(
             "workload_identity": "agentx-workload",
         },
         baseline_accuracy=0.9,
-        get_specialist_patch_verdict=lambda _sid: "approve",
         save=lambda _path: None,
     )
     if missing:
@@ -2317,8 +2327,6 @@ async def test_executor_rebinds_base_from_live_current_best(tmp_path: Path, monk
         },
         baseline_tput=1083.0,
         baseline_accuracy=0.95,
-        specialist_patch_verdicts={"t-spec-toctou": "approve"},
-        get_specialist_patch_verdict=lambda sid: "approve",
         save=lambda _path: None,
     )
 
@@ -2584,7 +2592,6 @@ async def test_mlperf_integrate_patch_is_gated_on_inline_accuracy(tmp_path: Path
         agentx_backend="mlperf",
         current_best={"tput": 100.0, "duration_seconds": 3500.0, "request_error_rate": 0.0},
         baseline_accuracy=0.72,
-        get_specialist_patch_verdict=lambda _sid: "approve",
         save=lambda _path: None,
     )
     executor = IntegratePatchExecutor(session_dir=session_dir)
@@ -2624,7 +2631,6 @@ async def test_unreadable_head_refuses_before_the_operator_work_is_stashed(tmp_p
     # that the stash survives reaches this path; the read alone is stubbed.
     monkeypatch.setattr(integrate_apply, "_git_head_sha", lambda _root: "")
     state = SharedState()
-    state.record_specialist_patch_verdict("t-spec-head", "approve")
     ctx = _make_ctx(
         "t-int-head",
         {"specialist_task_id": "t-spec-head", "framework_source_root": str(repo), "apply_only": True},
@@ -2691,7 +2697,6 @@ async def test_a_scriptable_source_patch_over_the_latency_budget_is_reverted(
         latency_budget_ms=250.0,
         current_best={"tput": 100.0},
         baseline_accuracy=0.0,
-        get_specialist_patch_verdict=lambda _sid: "approve",
         save=lambda _path: None,
     )
     executor = IntegratePatchExecutor(session_dir=session_dir)
@@ -2743,7 +2748,6 @@ async def test_the_closure_baseline_is_read_before_the_first_setup_command(tmp_p
         phase="ENABLEMENT",
         enablement=EnablementRound(setup_executions=list(prior_ledger)),
         save=lambda _dir: None,
-        get_specialist_patch_verdict=lambda _subject: "approve",
     )
     params = {
         "specialist_task_id": "t-spec-base",
@@ -2819,7 +2823,6 @@ async def test_a_source_patch_over_the_power_budget_is_reverted(
         power_budget_w=700.0,
         current_best={"tput": 100.0},
         baseline_accuracy=0.0,
-        get_specialist_patch_verdict=lambda _sid: "approve",
         save=lambda _path: None,
     )
     executor = IntegratePatchExecutor(session_dir=session_dir)

@@ -184,12 +184,12 @@ def _explain_stop_reason(stop_reason) -> str:
     return STOP_REASON_EXPLANATIONS.get(str(stop_reason or "").strip(), "")
 
 
-def _platform_fingerprint(gpu_type: str | None = None) -> dict[str, Any]:
+def _platform_fingerprint() -> dict[str, Any]:
     """Platform record for the run report, scoped to this session's node count."""
     # Local import keeps this free of executor import order.
     from ._multi_node_env import is_multi_node
 
-    return platform_fingerprint(gpu_type, multi_node=is_multi_node())
+    return platform_fingerprint(multi_node=is_multi_node())
 
 
 def _format_composite_perf_section(summary: dict[str, Any]) -> list[str]:
@@ -299,7 +299,7 @@ def _build_summary_dict(
         "crash_count": state.crash_count,
         "server_boot_failures": _count_server_boot_failures(session_dir),
         "pruned_families": state.pruned_families,
-        "platform": _platform_fingerprint(getattr(state, "gpu_type", None)),
+        "platform": _platform_fingerprint(),
         "max_minutes": state.max_minutes,
         "report_generated_at": datetime.now(timezone.utc).isoformat(),
         "event_counts_by_topic": ev_counts,
@@ -528,10 +528,7 @@ def _format_compute_partition_section(summary: dict[str, Any]) -> list[str]:
     lines.append("")
     lines.append(f"- mode              : `{shape['mode']}` ({partitions} partitions)")
     if shape.get("cu_per_partition"):
-        # Absent is its own answer.
-        probed = shape.get("cu_probed")
-        origin = "" if probed is None else (" (from the device)" if probed else " (derived from the board table)")
-        lines.append(f"- CU per partition  : {shape['cu_per_partition']}{origin}")
+        lines.append(f"- CU per partition  : {shape['cu_per_partition']}")
     if shape.get("gib_per_partition"):
         lines.append(f"- HBM per partition : `{float(shape['gib_per_partition']):.1f}` GiB")
     # Omitted where nothing fans out: the number would describe a placement that never happened, directly above a
@@ -853,15 +850,7 @@ def _read_ko_summary_totals(path: Path) -> dict[str, int]:
 def _highlight(payload: dict, topic: str, from_agent: str) -> dict[str, Any]:
     """Pick the most useful 1-line summary out of an event's payload."""
     summary = ""
-    if topic == "proposal":
-        summary = f"action_name={payload.get('action_name')}"
-    elif topic == "review_verdict":
-        summary = f"verdict={payload.get('verdict')} reason={(payload.get('reasoning') or '')[:60]}"
-    elif topic == "decision":
-        summary = (
-            f"kind={payload.get('kind')} action={payload.get('action_name')} task={(payload.get('task_id') or '')[:8]}"
-        )
-    elif topic == "delegated_result":
+    if topic == "delegated_result":
         out_tput = (payload.get("result") or {}).get("output_throughput")
         decision = (payload.get("result") or {}).get("decision")
         summary = f"kind={payload.get('kind')} state={payload.get('state')} tput={out_tput} decision={decision}"
@@ -939,8 +928,6 @@ class ReportExecutor:
     """ActionRunner for the ``report`` action."""
 
     DEFAULT_HIGHLIGHT_TOPICS = (
-        "proposal",
-        "review_verdict",
         "decision",
         "delegated_result",
         "response",

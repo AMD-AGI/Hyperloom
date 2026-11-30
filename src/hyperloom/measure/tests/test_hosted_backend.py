@@ -209,17 +209,6 @@ def test_events_announce_start_and_finish(rig, tmp_path) -> None:
     assert seen[1][1]["accepted"] is True and seen[0][1]["request_id"] == "req-1"
 
 
-def test_a_result_dir_outside_the_output_dir_is_copied_back_to_its_place(rig, tmp_path) -> None:
-    r = rig()
-    external = tmp_path / "elsewhere" / "results"
-    call = make_call(tmp_path, result_dir=str(external))
-    spec_name = "result_dir_results"
-    outcome = r.backend.run_test(call)
-    assert outcome.returncode == 0
-    assert _spec_of(r, "req-1").outputs.result_dir == spec_name
-    assert not external.exists(), "the fake runner wrote no files below the result dir, so nothing to copy"
-
-
 # -- failures the runner reports ----------------------------------------------------------------------------------
 
 
@@ -734,6 +723,18 @@ def test_a_restarted_application_reattaches_instead_of_measuring_twice(rig, tmp_
     assert (record.state, record.attempt) == (STATE_FINISHED, 1) and record.extra["verified"] is True
     report = call.output_dir / REPORT_PATH
     assert json.loads(report.read_text())["fixed"]["output_throughput"] == 1234.0
+
+
+def test_a_restart_closes_the_runs_sandboxes_that_no_unfinished_attempt_names(rig, tmp_path) -> None:
+    """A dead process left a sandbox it never journalled: the next start closes it, and leaves the one an unfinished
+    attempt (``sent``) names for its test to re-attach."""
+    r = rig()
+    call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
+    _crash_mid_wait(r, call)
+    unfinished = r.backend.journal.latest("req-1").sandbox_id
+    stray = r.provider.create("runner-1", role="measurement", timeout_sec=600, metadata={"hyperloom.run-id": "run-1"})
+    assert r.another_backend().end_leftovers() == [stray.sandbox_id]
+    assert [info.sandbox_id for info in r.provider.find({}, role="measurement")] == [unfinished]
 
 
 @pytest.mark.parametrize("when", ["before it runs", "while it measures"])

@@ -627,7 +627,7 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("pending", "expected", "warning_marker"),
+    ("pending", "expected"),
     [
         (
             {
@@ -645,7 +645,6 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
                 "self_reported_tput": 1125.0,
                 "self_reported_basis": "geak_harness",
             },
-            "AWAITING",
         ),
         (
             {
@@ -664,53 +663,10 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
                 "self_reported_tput": 1125.0,
                 "self_reported_basis": "geak_harness",
             },
-            "DROPPED",
-        ),
-        (
-            {
-                "status": "rebench_declined",
-                "revalidation_error": "no_slot_free",
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            {
-                "revalidation_pending": False,
-                "status": "rebench_declined",
-                "revalidation_error": "no_slot_free",
-                "revalidation_error_class": None,
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            "DROPPED",
-        ),
-        (
-            {
-                "status": "overlay_unloadable",
-                "revalidation_error": "geak_overlay_unloadable",
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            {
-                "revalidation_pending": False,
-                "status": "overlay_unloadable",
-                "revalidation_error": "geak_overlay_unloadable",
-                "revalidation_error_class": None,
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            "DROPPED",
         ),
     ],
 )
-async def test_close_sequencer_records_the_unsettled_geak_candidate_the_final_report_flags(
-    coord, tmp_path, monkeypatch, pending, expected, warning_marker
-):
-    from hyperloom.inference_optimizer.breakdown.reporters._renderers.final import render
-
+async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_path, monkeypatch, pending, expected):
     monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
@@ -722,15 +678,10 @@ async def test_close_sequencer_records_the_unsettled_geak_candidate_the_final_re
 
     close = collect_v6_close([], recorded=assemble_parts(tmp_path, warnings=[])["close"])
     assert close["geak_candidate"] == expected
-    section = render({"outcome": {"final": {}, "baseline": {}, "validation": {}}, "close": close, "timeline": []})
-    assert [warning_marker in fact for fact in section.key_facts] == [True]
-    assert len(section.warnings) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(coord, tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.breakdown.reporters._renderers.final import render
-
     monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "cycle_end_done"
@@ -746,9 +697,6 @@ async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(c
     second = collect_v6_close([], recorded=assemble_parts(tmp_path, warnings=[])["close"])
 
     assert "geak_candidate" not in second
-    section = render({"outcome": {"final": {}, "baseline": {}, "validation": {}}, "close": second, "timeline": []})
-    assert not any("GEAK candidate" in fact for fact in section.key_facts)
-    assert section.warnings == []
 
 
 @pytest.mark.asyncio
@@ -1026,10 +974,7 @@ async def test_phase_transition_into_close_runs_sequencer_e2e(tmp_path: Path):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
@@ -1084,7 +1029,7 @@ class TestEveryTerminalReachesAWrittenReport:
         idle = ScriptedPlan(turns=[MockTurn(intents=[])])
         return Coordinator(
             session_dir=session_dir,
-            backends={name: MockBackend(idle) for name in ("orchestration", "critic")},
+            backends={"orchestration": MockBackend(idle)},
             role_registry=default_role_registry(),
             advisory=AdvisoryServices(knowledge_plane=None),
         )
@@ -1317,10 +1262,7 @@ async def test_the_sequencer_delivers_the_finished_close_section_in_the_package(
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
     coord = Coordinator(
         session_dir=session_dir,
-        backends={
-            "orchestration": MockBackend(idle_plan),
-            "critic": MockBackend(idle_plan),
-        },
+        backends={"orchestration": MockBackend(idle_plan)},
         role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
@@ -1355,10 +1297,7 @@ async def test_recipe_kb_t4_hook_short_circuits_when_sequencer_done(tmp_path: Pa
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
@@ -1379,10 +1318,7 @@ async def test_recipe_kb_t4_hook_still_runs_when_sequencer_not_done(tmp_path: Pa
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
@@ -1433,10 +1369,7 @@ def _remote_t4_coordinator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "remote")
     monkeypatch.setenv("KB_STORE_URL", "https://kb-store.example.test")
     monkeypatch.setenv("KB_STORE_TOKEN", "test-token")
@@ -1503,10 +1436,7 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.REMOTE,
         local_root=str(tmp_path / "knowledge"),
@@ -1577,10 +1507,7 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.LOCAL,
         local_root=str(tmp_path / "knowledge"),

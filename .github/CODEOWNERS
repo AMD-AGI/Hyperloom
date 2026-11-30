@@ -35,7 +35,6 @@
 
 # Hyperloom Core
 /src/hyperloom/inference_optimizer/                             @AMD-AGI/SaFE
-/src/hyperloom/agents/critic/                                   @AMD-AGI/SaFE
 /src/hyperloom/orchestrator/trace_analysis/                     @AMD-AGI/SaFE
 /src/hyperloom/orchestrator/kernel/apply_kernel_patch.py        @AMD-AGI/SaFE
 /src/hyperloom/orchestrator/kernel/patch_restore.py             @AMD-AGI/SaFE
@@ -89,4 +88,3 @@
 
 # GEAK integration
 /src/hyperloom/orchestrator/kernel/geak_runner.py               @iraj465 @yueliu14 @chao-xu-spec @AMD-AGI/SaFE
-/src/hyperloom/orchestrator/actions/executors/_geak_sweep.py    @iraj465 @yueliu14 @chao-xu-spec @AMD-AGI/SaFE

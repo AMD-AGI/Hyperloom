@@ -50,10 +50,10 @@ Consult these SharedState surfaces in order before re-proposing:
 
 ## Baseline fingerprint (PRELUDE)
 
-The `baseline` fingerprint is exactly seven params fields:
-`benchmark_script` / `result_dir` / `extra_server_args` /
+The `baseline` fingerprint is exactly six params fields:
+`benchmark_script` / `extra_server_args` /
 `extra_envs` / `model_path` / `gpu_type` / `config_path`.
-Those seven are the WHOLE fingerprint. A baseline
+Those six are the WHOLE fingerprint. A baseline
 may also come back `status='succeeded'` with `decision='no_promote'`
 and `extras.anchor_kept_tput`: it ran fine but measured below the
 established anchor, so the anchor was kept. That is a completed
@@ -62,11 +62,11 @@ measurement, NOT a failure — do not retry it.
 ## Decision rules
 
 * **RULE F1 — same fingerprint, twice failed → change at least one
-  of the seven fingerprint fields.** (PRELUDE only.) Because you run as a
+  of the six fingerprint fields.** (PRELUDE only.) Because you run as a
   persistent conversation you remember the attempts you already made this
   session — do not re-propose a baseline whose params fingerprint
   matches a recent failure; it will fail the same way. Changing a
-  field OUTSIDE the seven does not count and does not get you a new
+  field OUTSIDE the six does not count and does not get you a new
   attempt: the proposal is dropped as a duplicate and you have burned
   a tick. Change the launch: `params.extra_server_args` or
   `params.extra_envs`.
@@ -80,16 +80,11 @@ measurement, NOT a failure — do not retry it.
   variants may be re-proposed, except one carrying a change the framework
   refused at start on a configuration error (`known_dead_change`); read the
   failure log first.
-* **RULE F3 — `policy_denial_streak` is a pure fact, not a lock.** The
-  `mcp__inference_optimizer_context__why_denied` context tool (and the
-  `Recent policy denials` block in the state projection) shows repeated
-  (action, rule) collisions. The system no longer reacts to the streak —
-  there is NO auto-prune at streak≥5 and NO `policy_loop` stop at
-  streak≥10; the run continues until the wall-clock deadline or another
-  stop_reason fires. So the streak is purely a signal for YOU: the same
-  params keep colliding with the same invariant, so change something
-  substantive — a new `params.grid` variant or a sibling action family.
-  Re-emitting the identical denied intent just wastes a tick.
+* **RULE F3 — a `policy_denied` event is a fact, not a lock.** Each denial
+  lands in your inbox with the rule that refused the intent and a hint;
+  nothing in the runtime reacts to a repeat. Change something substantive —
+  a new `params.grid` variant or a sibling action family; re-emitting the
+  identical intent wastes a tick.
 * **RULE F4 — `error_class='engine_execute_timeout'` is not a boot failure.**
   The server was serving when one vLLM model step outran
   `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS` and the engine shut down
