@@ -34,6 +34,8 @@ _RAW_BYTES = "surrogateescape"
 _BASH = "/bin/bash"
 #: Owner-only mode of files the driver writes: pidfiles, environment snapshots and launch logs.
 _PRIVATE_MODE = 0o600
+#: The container's init process, whose environment stands in for a server's that reads empty.
+_CONTAINER_PID = 1
 #: The container's console, the launch's output is duplicated to when it is writable.
 _CONSOLE = "/proc/1/fd/1"
 #: Output goes to the launch log and, when writable, to the container's stdout.
@@ -150,13 +152,21 @@ def read_environ(pid: int) -> list[str]:
 
 
 def baseline_environ(pid: int, snapshot: str) -> list[str]:
-    """The environment ``pid`` had before its first replacement, kept at ``snapshot`` on first use."""
+    """The environment ``pid`` had before its first replacement, kept at ``snapshot`` on first use.
+
+    A server whose environment reads empty (one that rewrote its process title over it, as ``setproctitle`` does)
+    takes the container's (PID 1); an empty environment is never kept.
+    """
     try:
         with open(snapshot, "rb") as kept:
-            return _split_environ(kept.read())
+            items = _split_environ(kept.read())
+        if items:
+            return items
     except OSError:
         pass
-    items = read_environ(pid)
+    items = read_environ(pid) or read_environ(_CONTAINER_PID)
+    if not items:
+        return items
     staged = os.open(snapshot + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _PRIVATE_MODE)
     with os.fdopen(staged, "wb") as handle:
         handle.write(b"".join(item.encode(_UTF8, _RAW_BYTES) + b"\0" for item in items))
