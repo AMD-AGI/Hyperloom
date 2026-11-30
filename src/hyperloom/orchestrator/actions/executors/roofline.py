@@ -18,7 +18,7 @@ from hyperloom.common.provenance import detect_kineto_backend
 from hyperloom_common.timeutil import now_iso
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
-from ...state.analysis_failures import remember_roofline_failure, remember_trace_failure
+from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
 from ._multi_node_env import is_multi_node
 from ._pd_combined_report import report_pd_profile
@@ -761,7 +761,6 @@ class RooflineExecutor:
 
         analysis = await self._analyze(ctx, recorder, payload)
         if not isinstance(analysis, _AnalysisOutcome):
-            remember_trace_failure(self.shared_state, payload, analysis)
             return analysis
         if main_role:
             await self._record_role_analyses(ctx, profiled, main_role, analysis, framework=arm.framework)
@@ -800,7 +799,7 @@ class RooflineExecutor:
 
         A failed profile is not re-run: the same configuration fails the same way, and the session degrades instead.
         """
-        from .profile import profile_executor
+        from .profile import PROFILE_TRACE_NOT_SHARED, profile_executor
 
         session_dir = Path(ctx.extra["session_dir"])
         run = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL) if recorder is not None else 0
@@ -818,6 +817,8 @@ class RooflineExecutor:
                 recorder, run, session_dir, arm, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
             )
         log.warning("roofline profile failed (%s): %s", unusable.error_class, unusable.message)
+        if unusable.error_class == PROFILE_TRACE_NOT_SHARED and not self.shared_state.gpu_trace_unsupported_reason:
+            self.shared_state.gpu_trace_unsupported_reason = unusable.message
         await _end_profile_run(recorder, run, session_dir, arm, _RunEnd("failed", unusable.result, unusable.failure))
         captured = await _fail_on_capture(recorder, ctx.task, session_dir, arm, unusable)
         if captured is not None:

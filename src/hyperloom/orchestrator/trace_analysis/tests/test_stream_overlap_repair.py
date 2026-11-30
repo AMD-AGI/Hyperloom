@@ -90,7 +90,7 @@ def test_steady_state_chunk_is_clamped_only_when_asked(tmp_path: Path, monkeypat
             "--workspace-path",
             str(tmp_path / "ws"),
             "--target-platform",
-            "MI355X",
+            "MI300X",
             *argv,
         ]
     )

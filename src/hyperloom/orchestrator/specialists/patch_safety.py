@@ -15,7 +15,7 @@ freeform). It provides:
 
 Pure / dependency-light: imports only stdlib, git via subprocess, and the
 stdlib-only ``hyperloom_common.unified_diff`` so it can be imported from the
-runner, the Critic backend, and tests without cycles.
+runner and tests without cycles.
 """
 
 from __future__ import annotations
@@ -43,9 +43,9 @@ from hyperloom_common.unified_diff import strip_diff_path, strip_path_components
 # The ban is scoped to specialist-authored output by where it is applied, not
 # by what it lists: ``strip_forbidden_proposal_fields`` runs on the specialist
 # exit payload alone. ``predicted_gain_pct`` therefore belongs here even though
-# it is a *required* field of a ``propose_action`` intent -- there the number
-# is the Coordinator's estimate, in a specialist's ``proposal_set`` it is the
-# same self-reported claim as ``expected_gain_pct`` under a different name.
+# Orchestration may put one in a delegate's params -- there the number is the
+# delegator's estimate, in a specialist's ``proposal_set`` it is the same
+# self-reported claim as ``expected_gain_pct`` under a different name.
 FORBIDDEN_PROPOSAL_FIELDS: frozenset[str] = frozenset(
     {
         "expected_gain",
@@ -523,7 +523,7 @@ def strip_forbidden_proposal_fields(payload: dict[str, Any]) -> list[str]:
     :data:`FORBIDDEN_PROPOSAL_FIELDS` on each ``proposal_set`` entry.
 
     Measured gain is the Coordinator's, so a self-reported gain, priority or
-    confidence field never reaches review or scheduling. The names returned are
+    confidence field never reaches scheduling. The names returned are
     what the caller's audit note records.
 
     Args:
@@ -712,7 +712,7 @@ def vet_patches(
     Structural rejects, task-owned work artifacts and grounded Python
     comment-only patches are dropped. Each survivor resolves its own root.
     Unresolved or ambiguous roots and stale-but-valid patches are kept with
-    their verdict recorded for integrate_patch and the Critic to adjudicate.
+    their verdict recorded for integrate_patch to adjudicate.
 
     Args:
         patch_paths: File paths of the candidate patches to vet.

@@ -66,35 +66,6 @@ class _TasksStub:
         return t, False
 
 
-def _make_intent(prompt: str, verdict: str):
-    import re
-
-    from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-
-    m = re.search(r"msg_id=([a-f0-9]+)", prompt)
-    msg_id = m.group(1) if m else "x"
-    return Intent(
-        type=IntentType.REVIEW_VERDICT,
-        payload={
-            "target_proposal_msg_id": msg_id,
-            "verdict": verdict,
-            "reasoning": "ok",
-        },
-    )
-
-
-class _ApproveCritic:
-    def __init__(self) -> None:
-        self.call_count = 0
-
-    async def run(self, prompt: str, **_: Any) -> Any:
-        self.call_count += 1
-        return SimpleNamespace(
-            intents=[_make_intent(prompt, "approve")],
-            raw_text="(approve)",
-        )
-
-
 class _BusStub:
     record_observation = MessageBus.record_observation
 
@@ -116,7 +87,6 @@ def _stub(tmp_path: Path) -> Coordinator:
     coord = make_coordinator(tmp_path)
     coord.tasks = _TasksStub()
     coord.bus = _BusStub()
-    coord.backends = {"critic": _ApproveCritic()}
     return coord
 
 
@@ -139,62 +109,17 @@ def _pump(stub: Coordinator) -> None:
     asyncio.run(stub.phase_framework._pump_framework_agent_phase())
 
 
-def _pump_then_materialize(stub: Coordinator) -> None:
-    """Run the pump (resolves audit route + submits a candidate proposal) then materialise it."""
-    asyncio.run(stub.phase_framework._pump_framework_agent_phase())
-    pendings = [
-        p
-        for p in stub.state.pending_proposals.values()
-        if getattr(p, "action_name", "") == "integrate_patch" and not getattr(p, "decided", False)
-    ]
-    for p in pendings:
-        asyncio.run(stub.phase_framework.materialize_candidate(p))
-        p.decided = True
+def test_an_unknown_route_dispatches_both_tracks(
+    tmp_path: Path,
+):
+    """A candidate whose audit route is not one the pump knows runs the raw-diff + authoring tracks."""
+    stub = _stub(tmp_path)
 
-
-def _materialize(stub: Coordinator, *, audit_step: str = "") -> None:
-    from hyperloom.orchestrator.state.pending_proposal import PendingProposal
-
-    pending = PendingProposal(
-        proposal_msg_id="m-fpr",
-        from_agent="coordinator",
-        action_name="integrate_patch",
-        predicted_gain_pct=0.0,
-        payload={
-            "candidate": dict(_CANDIDATE),
-            "framework_agent_candidate_id": _CANDIDATE["pr_url"],
-            "batch_id": "b1",
-            "audit": {},
-            "audit_step": audit_step,
-        },
+    asyncio.run(
+        stub.phase_framework._route_framework_agent_candidate(
+            {**_CANDIDATE, "batch_id": "b1", "route": "audit_inconclusive"}
+        )
     )
-    asyncio.run(stub.phase_framework.materialize_candidate(pending))
-
-
-def test_pump_submits_candidate_proposal(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """The pump submits the candidate as a ``framework_agent`` proposal; no task is created inline."""
-
-    stub = _stub(tmp_path)
-    _seed_batch(stub, _CANDIDATE)
-
-    _pump(stub)
-
-    assert stub.tasks.created == []
-    pendings = [p for p in stub.state.pending_proposals.values() if p.action_name == "integrate_patch"]
-    assert len(pendings) == 1
-    assert pendings[0].payload["framework_agent_candidate_id"] == _CANDIDATE["pr_url"]
-
-
-def test_materialize_unknown_route_dispatches_both_tracks(
-    tmp_path: Path,
-):
-    """An approved candidate with an unknown audit route runs the raw-diff + authoring tracks."""
-    stub = _stub(tmp_path)
-
-    _materialize(stub, audit_step="")
 
     kinds = [c["kind"] for c in stub.tasks.created]
     assert kinds.count("integrate_patch") == 1
@@ -212,6 +137,19 @@ def test_materialize_unknown_route_dispatches_both_tracks(
     assert _CANDIDATE["diff_url"] == pr_lead.get("diff_url") or _CANDIDATE["diff_url"] in params.get("notes", "")
     assert "needs_gpu" not in params
     assert spec["requires_lanes"] == ["research_lane"]
+
+
+def test_a_candidate_integrate_patch_rides_the_decaying_keep_curve(tmp_path: Path):
+    """An upstream-PR candidate grades against the same per-cycle bar as explore and integrate_patch."""
+    from hyperloom.orchestrator.phases.machine_state import decaying_keep_threshold_pct
+
+    stub = _stub(tmp_path)
+    stub.shared_state.macro_cycle = 2
+
+    asyncio.run(stub.phase_framework._enqueue_framework_agent_task(dict(_CANDIDATE)))
+
+    (created,) = [c for c in stub.tasks.created if c["kind"] == "integrate_patch"]
+    assert created["params"]["keep_threshold_pct"] == pytest.approx(decaying_keep_threshold_pct(2))
 
 
 def test_reauthor_attempt_propagates_into_specialist_and_integrate_params(tmp_path: Path):
@@ -263,12 +201,12 @@ def test_the_route_the_discovery_specialist_returns_picks_the_track(
     stub = _stub(tmp_path)
     _seed_batch(stub, dict(_CANDIDATE, route=route))
 
-    _pump_then_materialize(stub)
+    _pump(stub)
 
     assert sorted(c["kind"] for c in stub.tasks.created) == sorted(kinds)
 
 
-def test_authoring_inflight_detects_specialist_and_proposals(tmp_path: Path):
+def test_authoring_inflight_detects_specialist_and_integrate_tasks(tmp_path: Path):
     stub = _stub(tmp_path)
     # One unprocessed candidate so the signal has a valid target.
     _CAND_ID = "https://github.com/ROCm/vllm/pull/999"
@@ -308,36 +246,6 @@ def test_authoring_inflight_detects_specialist_and_proposals(tmp_path: Path):
     stub.tasks._queued.append(SimpleNamespace(kind="integrate_patch", task_id="k2", params={}))
     assert asyncio.run(stub.phase_framework._framework_agent_authoring_inflight()) is False
     stub.tasks._queued.clear()
-
-    # A pending framework_agent Critic proposal for the unprocessed candidate counts.
-    stub.state.pending_proposals = {
-        "m1": SimpleNamespace(
-            action_name="integrate_patch",
-            decided=False,
-            payload={"framework_agent_candidate_id": _CAND_ID},
-        ),
-    }
-    assert asyncio.run(stub.phase_framework._framework_agent_authoring_inflight()) is True
-
-    # A pending framework-owned integrate_patch proposal for the unprocessed candidate counts.
-    stub.state.pending_proposals = {
-        "m2": SimpleNamespace(
-            action_name="integrate_patch",
-            decided=False,
-            payload={"params": {"framework_agent_authoring": True, "framework_agent_candidate_id": _CAND_ID}},
-        ),
-    }
-    assert asyncio.run(stub.phase_framework._framework_agent_authoring_inflight()) is True
-
-    # A bare (kernel-style) integrate_patch proposal does NOT count.
-    stub.state.pending_proposals = {
-        "m3": SimpleNamespace(
-            action_name="integrate_patch",
-            decided=False,
-            payload={"params": {}},
-        ),
-    }
-    assert asyncio.run(stub.phase_framework._framework_agent_authoring_inflight()) is False
 
 
 def test_record_authored_outcome_writes_progress(
@@ -550,24 +458,32 @@ async def test_enqueue_authoring_stamps_recovery_failed_when_unrecoverable(tmp_p
     assert "cand-x" in stub.phase_framework._framework_processed_candidate_keys()
 
 
+def _ended_task(task_id: str, params: dict[str, Any], result: dict[str, Any]) -> Any:
+    """A terminal task whose runner recorded ``result`` on the row."""
+    history = [{"evidence": {"outcome": {"result": result, "error": None}, "cleanup_confirmed": True}}]
+    return SimpleNamespace(task_id=task_id, params=params, history=history)
+
+
+def _booked(task_id: str, kind: str) -> Any:
+    """The event that says ``task_id``'s result was booked."""
+    return SimpleNamespace(topic="delegated_result", payload={"task_id": task_id, "kind": kind, "state": "succeeded"})
+
+
+_LOCAL_AUTHORING = {"framework_agent_authoring": True, "framework_agent_candidate_id": "local_explore:2"}
+_LOCAL_DELIVERABLE = {
+    "specialist_done": {"patches_written": ["patches/local.patch"], "proposal_set": [{"name": "local-source-change"}]}
+}
+
+
 @pytest.mark.asyncio
 async def test_recover_authored_outcome_uses_persisted_integrate_result(tmp_path: Path):
     stub = _stub(tmp_path)
     stub.shared_state.phase = "FRAMEWORK_AGENT"
-    specialist_task = SimpleNamespace(
-        task_id="specialist-local-2",
-        params={
-            "framework_agent_authoring": True,
-            "framework_agent_candidate_id": "local_explore:2",
-        },
-    )
-    integrate_task = SimpleNamespace(
-        task_id="integrate-local-2",
-        params={
-            "framework_agent_authoring": True,
-            "framework_agent_candidate_id": "local_explore:2",
-            "specialist_task_id": specialist_task.task_id,
-        },
+    specialist_task = _ended_task("specialist-local-2", _LOCAL_AUTHORING, _LOCAL_DELIVERABLE)
+    integrate_task = _ended_task(
+        "integrate-local-2",
+        {**_LOCAL_AUTHORING, "specialist_task_id": specialist_task.task_id},
+        {"status": "reverted", "delta_pct": -0.2},
     )
 
     async def _get(task_id: str) -> Any:
@@ -576,27 +492,8 @@ async def test_recover_authored_outcome_uses_persisted_integrate_result(tmp_path
 
     stub.tasks.get = _get
     stub.bus.messages = [
-        SimpleNamespace(
-            topic="delegated_result",
-            payload={
-                "task_id": specialist_task.task_id,
-                "kind": "specialist",
-                "result": {
-                    "specialist_done": {
-                        "patches_written": ["patches/local.patch"],
-                        "proposal_set": [{"name": "local-source-change"}],
-                    }
-                },
-            },
-        ),
-        SimpleNamespace(
-            topic="delegated_result",
-            payload={
-                "task_id": integrate_task.task_id,
-                "kind": "integrate_patch",
-                "result": {"status": "reverted", "delta_pct": -0.2},
-            },
-        ),
+        _booked(specialist_task.task_id, "specialist"),
+        _booked(integrate_task.task_id, "integrate_patch"),
     ]
 
     recovered = await stub.phase_framework._recover_framework_agent_authoring_outcome(
@@ -608,6 +505,21 @@ async def test_recover_authored_outcome_uses_persisted_integrate_result(tmp_path
     assert len(rows) == 1
     assert rows[0]["status"] == "reverted"
     assert rows[0]["provenance"] == "authored"
+
+
+@pytest.mark.asyncio
+async def test_recover_authored_outcome_ignores_an_attempt_whose_result_was_never_booked(tmp_path: Path):
+    """An attempt that was retried instead of booked has its run error on its row and settles nothing."""
+    stub = _stub(tmp_path)
+    stub.shared_state.phase = "FRAMEWORK_AGENT"
+    retried = _ended_task("specialist-retried", _LOCAL_AUTHORING, {})
+    retried.history[0]["evidence"]["outcome"]["error"] = "RuntimeError('subprocess died')"
+    stub.bus.messages = []
+
+    recovered = await stub.phase_framework._recover_framework_agent_authoring_outcome(specialist_task=retried)
+
+    assert recovered is False
+    assert stub.shared_state.framework_agent_phase_progress == []
 
 
 @pytest.mark.asyncio
@@ -644,7 +556,6 @@ async def test_dispatcher_records_authored_outcome_after_phase_transition(tmp_pa
     await stub.dispatcher.reap_dispatched_task(task, result)
 
     assert recorded == [("reverted", False)]
-    assert result.result["reauthor_attempt"] == 1
 
 
 def test_empty_outcome_fires_when_patch_dropped_by_vetting(tmp_path: Path):
@@ -930,13 +841,21 @@ async def test_an_authored_patch_that_fails_to_apply_reauthors_its_pr_candidate(
     result = SubAgentResult(
         task_id=task.task_id,
         state="succeeded",
-        result={"status": "apply_failed", "lane": "perf_framework", "specialist_task_id": "spec-60076"},
+        result={
+            "status": "apply_failed",
+            "lane": "perf_framework",
+            "specialist_task_id": "spec-60076",
+            "retry_feedback": [{"patch": "moe.patch", "stderr": "error: patch failed: fused_moe.py:41"}],
+        },
     )
 
     await stub.phase_framework.on_integrate_patch_settled(task, result, Verdict.FAILED)
 
     assert stub.shared_state.apply_fail_reauthor_attempts == {pr_url: 1}
-    params = stub.tasks.created[-1]["params"]
+    retry = stub.tasks.created[-1]
+    assert retry["idempotency_key"].endswith(":reauthor:1")
+    params = retry["params"]
+    assert "error: patch failed: fused_moe.py:41" in params["notes"]
     assert params["framework_agent_candidate_id"] == pr_url
     assert params["framework_batch_id"] == "b1"
     assert params["pr_lead"]["diff_url"] == f"{pr_url}.diff"
@@ -947,7 +866,7 @@ async def test_an_authored_patch_that_fails_to_apply_reauthors_its_pr_candidate(
 
 @pytest.fixture
 def parallel_phase(tmp_path, monkeypatch):
-    """A FRAMEWORK phase with five PR candidates, capacity 3, and recorded review submissions."""
+    """A FRAMEWORK phase with five PR candidates, capacity 3, and recorded candidate routings."""
     from hyperloom.orchestrator.phases.framework import FrameworkPhase
 
     stub = _stub(tmp_path)
@@ -956,14 +875,14 @@ def parallel_phase(tmp_path, monkeypatch):
     stub.submitted = []
     stub.discoveries = []
 
-    async def _submit(_self, candidate, *, audit, audit_step):
+    async def _route(_self, candidate):
         stub.submitted.append(candidate["pr_url"])
 
     async def _discover(_self, *, reason):
         stub.discoveries.append(reason)
         return False
 
-    monkeypatch.setattr(FrameworkPhase, "_submit_framework_agent_candidate_for_review", _submit)
+    monkeypatch.setattr(FrameworkPhase, "_route_framework_agent_candidate", _route)
     monkeypatch.setattr(FrameworkPhase, "_maybe_enqueue_candidate_discovery", _discover)
     return stub
 
