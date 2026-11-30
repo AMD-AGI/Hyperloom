@@ -17,9 +17,8 @@ tree is still the one it wrote; a tree that was replaced underneath is left alon
 On a checkout a kept change is also a commit of exactly the window's files. The record names the commit before HEAD
 moves, so an undo takes it back by compare-and-swap whichever side of the move a kill fell on.
 
-A checkout's uncommitted work can be set aside first, so that what is measured is its HEAD plus the change. It is set
-aside as writes of the window like any other, so an undo gives it back as it restores everything else, and accepting
-the window gives it back on top of the kept change.
+A checkout's uncommitted work can be set aside first, as writes of the window, so that what is measured is its HEAD
+plus the change: an undo gives it back, and accepting the window gives it back on top of the kept change.
 """
 
 from __future__ import annotations
