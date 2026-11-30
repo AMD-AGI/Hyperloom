@@ -65,6 +65,44 @@ test at once than the default did, and each test's sandbox queues for a node.
 `INFERENCE_OPTIMIZER_PROPOSAL_SCORER_TIMEOUT_SEC` is no longer read and is
 silently ignored, so drop it.
 
+### Required: a credential session's coordinator database is back in the session directory
+
+`HYPERLOOM_LEDGER_DIR` is no longer read: stop setting it. A session whose
+`--extra-env` or `--server-args` hold a credential now keeps its coordinator
+database at `storage/coordinator.db` in the session directory, mode 600, with
+its `-wal`, `-shm` and `-journal` files beside it, instead of in
+`${TMPDIR:-/tmp}/hyperloom-ledger-<uid>/<session id>-<hash>/` or below
+`HYPERLOOM_LEDGER_DIR`.
+
+* A credential session started by an earlier build kept its database outside
+  the session directory; this build does not look there. Finish such a
+  session before upgrading. To resume one anyway, copy the database (and any
+  `-wal` file beside it) to `<session>/storage/coordinator.db` as the account
+  that made the session, `chmod 600`, then resume; without it the resume opens
+  whatever `storage/` holds (an earlier credential-free leg's database, or a
+  new empty one) and the resume guard cannot see work the earlier legs left
+  running.
+* `runtime/ledger_private.json` is no longer written or read; delete it or
+  leave it.
+* The `ResumeBlocked` refusal that named `HYPERLOOM_LEDGER_DIR` (a credential
+  session that has run, resumed with no ledger) no longer occurs: the same
+  account resumes it in any container. Another account is still refused,
+  naming the file it cannot read, or with `DatabaseNotPrivate` when the
+  database in `storage/` is not its own: a run that resumes with a credential
+  must run as the account that made the session.
+* `DatabaseNotPrivate` now names a database or side file in `storage/`
+  (another account's, a link, or one that cannot be narrowed to 600), not a
+  directory on the way to a ledger, and `hyperloom optimize`, `recover` and
+  `session events` end with it as one `ERROR:` line and exit code 2.
+* Python callers: `hyperloom.inference_optimizer.session.paths` no longer has
+  `ENV_LEDGER_DIR`, `PRIVATE_DB_DIR_PREFIX`, `named_ledger_dir`,
+  `session_ledger_key`, `private_db_path_for`, `shared_db_path_for`,
+  `private_db_exists` or `ledger_mark_path`; `db_path_for` always returns
+  `<session>/storage/coordinator.db`. `resume_guard.require_own_ledger`,
+  `resume_guard.recorded_state` and `state_file.database_target` are removed;
+  open the database at `db_path_for(session)` with
+  `state_file.database_file_mode(state)`.
+
 ### Required: `session_breakdown.json` drops `ensemble_scores`
 
 The schema stays `v6.1`, but neither a specialist round's action row nor a

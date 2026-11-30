@@ -37,6 +37,7 @@ _BACKEND_UNHEALTHY_STOP_SEC: float = 3600.0
 # How many turns in a row may be answered without an intent before the session stops.
 _NO_INTENT_STOP_TURNS: int = 50
 from ..phases import machine_state as _phase_state
+from hyperloom.inference_optimizer.session.paths import db_path_for
 from hyperloom.inference_optimizer.session.session_binding import bind_session
 from ..roles.base import Backend, BackendError, BackendTurnResult, LLMCallFailed
 from ..bus.cursor_store import CursorStore
@@ -50,7 +51,7 @@ from ..state.round_store import RoundStore
 from ..bus.gpu_pool import SpecialistGpuPool, resolve_gpu_specialist_devices, resolve_whole_machine_devices
 from ..bus.resource_lock import SqliteLeaseBackend
 from ..state.shared_state import SharedState, effective_closing_grace_sec
-from ..state.state_file import database_target
+from ..state.state_file import database_file_mode
 from .signals import SignalDrain
 from .intent_router import IntentRouter
 from .reactor_turn import (
@@ -248,11 +249,10 @@ class Coordinator:
 
     def _open_persistence(self) -> None:
         """Open the session database and the bus, lease, task, cursor, round and sub-agent layers over it."""
-        db_path, file_mode = database_target(self.session_dir, self.shared_state)
         # The session directory can sit on a networked filesystem where WAL's
         # shared-memory mapping corrupts the database, so the mode is resolved
         # before the file is opened.
-        self.db = SqliteConnection(db_path, file_mode=file_mode)
+        self.db = SqliteConnection(db_path_for(self.session_dir), file_mode=database_file_mode(self.shared_state))
 
         self.bus = MessageBus(self.db)
         self.locks = SqliteLeaseBackend(self.db, research_lane_capacity=self.shared_state.research_lane_capacity)

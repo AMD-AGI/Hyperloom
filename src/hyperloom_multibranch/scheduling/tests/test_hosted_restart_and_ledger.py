@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A restart that cannot read the earlier session leaves it and starts a new one; a resume of a credential session
-with no ledger of its own is refused. The first is about closing a session that cannot be closed, the second about
-resuming the same session, and neither swallows the other: what the second raises is never taken for the first's
-"cannot read what the earlier session left"."""
+"""A restart that cannot read the earlier session leaves it and starts a new one; a resume the guard blocks, or of a
+credential session whose database is not this account's, is refused. The first is about closing a session that cannot
+be closed, the second about resuming the same session, and neither swallows the other: what the second raises is never
+taken for the first's "cannot read what the earlier session left"."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ def _left(root):
 @pytest.mark.parametrize(
     "refusal",
     [
-        ResumeBlocked("this session holds a credential and has run before ... Set HYPERLOOM_LEDGER_DIR ..."),
-        DatabaseNotPrivate("/tmp/hyperloom-ledger-1000 (owner 0:0 0755) is not a directory of this account's"),
+        ResumeBlocked("cannot read state.json (owner 1001:1001 0600). A session that holds a credential ..."),
+        DatabaseNotPrivate("storage/coordinator.db (owner 1001:1001 0664) is not a regular file of this account's"),
         JournalNotReadable("reports/optimization_journal.json is there but cannot be read"),
     ],
     ids=["resume-blocked", "database-not-private", "journal-not-readable"],

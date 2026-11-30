@@ -57,29 +57,17 @@ def _opens_a_ledger(command: str, rest: list[str]) -> bool:
     return command in ("optimize", "recover") or (command == "session" and rest[:1] == ["events"])
 
 
-def _ledger_dir_error(command: str, rest: list[str]) -> str | None:
-    """The one-line error for a ``HYPERLOOM_LEDGER_DIR`` that is not an absolute path, for the commands that open a
-    session's coordinator database; ``None`` otherwise."""
-    if not _opens_a_ledger(command, rest):
-        return None
-    from hyperloom.inference_optimizer.session.paths import named_ledger_dir
-
-    try:
-        named_ledger_dir()
-    except ValueError as exc:
-        return f"ERROR: {exc}"
-    return None
-
-
 def _ledger_refusals(command: str, rest: list[str]) -> tuple[type[Exception], ...]:
-    """What a command that opens a session's coordinator database may refuse with from deep inside a run: a resume
-    that has no ledger to inspect (``ResumeBlocked``), ended with one line and exit code 2, as the guard does at the
-    start of a resume; nothing for the other commands."""
+    """What a command that opens a session's coordinator database may refuse with from deep inside a run: a resume the
+    guard blocks (``ResumeBlocked``) or a database that holds a credential and is not this account's owner-only file
+    (``DatabaseNotPrivate``), ended with one line and exit code 2, as the guard does at the start of a resume; nothing
+    for the other commands."""
     if not _opens_a_ledger(command, rest):
         return ()
     from hyperloom.inference_optimizer.session.resume_guard import ResumeBlocked
+    from hyperloom.orchestrator.bus.storage.connection import DatabaseNotPrivate
 
-    return (ResumeBlocked,)
+    return (ResumeBlocked, DatabaseNotPrivate)
 
 
 def _dispatch(command: str, rest: list[str]) -> int:
@@ -104,9 +92,6 @@ def main(argv: list[str] | None = None) -> int:
         print(_usage(), file=sys.stderr)
         return 2
     command, rest = args[0], args[1:]
-    if (error := _ledger_dir_error(command, rest)) is not None:
-        print(error, file=sys.stderr)
-        return 2
     try:
         return _dispatch(command, rest)
     except _ledger_refusals(command, rest) as exc:

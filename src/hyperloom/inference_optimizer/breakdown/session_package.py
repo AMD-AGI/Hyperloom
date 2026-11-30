@@ -36,6 +36,7 @@ from hyperloom_common.shared_storage import (
     write_shared_bytes,
 )
 from hyperloom.common.env_safety import redact_secret_env_values
+from hyperloom.common.session_files import pins_hold_credentials
 from inference_suite.contracts.layout import (
     AGENTX_TIMELINE,
     CONFIG_FILE,
@@ -263,6 +264,22 @@ def _write_loose_manifest(loose_dir: Path, manifest: dict, shared: int | None = 
         log.warning("session package: failed to write loose manifest")
 
 
+_DATABASE_REL = "storage/coordinator.db"
+
+
+def _holds_credential(session_dir: Path) -> bool:
+    """Whether the operator's pins hold a credential (those ``state.json`` records and those this run exports): the bus
+    stores the launches that carry them, so the coordinator database then never leaves the session. A ``state.json``
+    that cannot be read counts as holding one."""
+    try:
+        state = json.loads((session_dir / _STATE_JSON_REL).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        state = {}
+    except (OSError, ValueError):
+        return True
+    return pins_hold_credentials(state if isinstance(state, dict) else {})
+
+
 def _is_packageable(path: Path, session_dir: Path) -> bool:
     """Whether ``path`` is a regular file resolving inside ``session_dir``."""
     return is_path_within(path, session_dir) and path.is_file()
@@ -288,7 +305,8 @@ def _select(session_dir: Path) -> tuple[list[Path], list[str], list[str]]:
 
     A glob is reported "unmatched" only when it selected zero files; one
     whose matches all failed the session boundary, or were already taken by
-    :data:`RESERVED_PATHS`, still counts as a hit.
+    :data:`RESERVED_PATHS`, still counts as a hit. The coordinator database of
+    a session that holds a credential is never selected.
 
     Args:
         session_dir: Session directory whose files are matched against the
@@ -300,6 +318,8 @@ def _select(session_dir: Path) -> tuple[list[Path], list[str], list[str]]:
         the boundary check.
     """
     by_rel = {p.relative_to(session_dir).as_posix(): p for p in _iter_session_files(session_dir)}
+    if _DATABASE_REL in by_rel and _holds_credential(session_dir):
+        del by_rel[_DATABASE_REL]
 
     matched: list[Path] = []
     seen: set[Path] = set()

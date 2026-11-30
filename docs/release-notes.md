@@ -20,6 +20,23 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A session that holds a credential keeps its coordinator database in the
+  session directory, and `HYPERLOOM_LEDGER_DIR` is no longer read.** When
+  `--extra-env` or `--server-args` carry a credential, the database is
+  `storage/coordinator.db` in the session directory, mode 600, as it is for
+  every other session (664 there), where it lived below
+  `${TMPDIR:-/tmp}/hyperloom-ledger-<uid>/` or the directory
+  `HYPERLOOM_LEDGER_DIR` named. A resume in a new container finds it, so a
+  session that has run is no longer refused for having no ledger, and
+  `runtime/ledger_private.json` is no longer written or read. A relative
+  `HYPERLOOM_LEDGER_DIR` no longer ends `hyperloom optimize`, `recover`,
+  `session events` or `hyperloom hosted run` with exit code 2. A database or
+  side file in `storage/` that is not this account's own regular file, or
+  cannot be narrowed to 600, refuses the open with `DatabaseNotPrivate` (one
+  line, exit code 2): an account that resumes another account's session with
+  a credential is refused instead of starting an empty database of its own.
+  See [Upgrade](reference/upgrade.md).
+
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation

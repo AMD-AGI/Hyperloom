@@ -704,6 +704,32 @@ def test_exported_state_json_masks_extra_env_credentials_but_keeps_knobs(tmp_pat
     assert (sd / "state.json").read_text(encoding="utf-8") == on_disk
 
 
+@pytest.mark.parametrize(
+    ("recorded", "exported", "shipped"),
+    [
+        ({"operator_extra_env": {"HF_TOKEN": "hf_plaintextvalue"}}, {}, False),
+        ({"operator_server_args": "--tp 8 --api-key plaintextvalue"}, {}, False),
+        ({}, {"INFERENCE_OPTIMIZER_SERVER_ARGS": "--tp 8 --api-key plaintextvalue"}, False),
+        ({"operator_extra_env": {"SGLANG_USE_AITER": "1"}}, {}, True),
+    ],
+    ids=["recorded-env-token", "recorded-server-args-key", "exported-server-args-key", "knobs-only"],
+)
+def test_the_coordinator_database_of_a_session_that_holds_a_credential_never_leaves_it(
+    tmp_path: Path, dest: Path, monkeypatch: pytest.MonkeyPatch, recorded, exported, shipped
+) -> None:
+    sd = tmp_path / "session"
+    _build_session(sd)
+    _write(sd / "state.json", json.dumps({"session_id": "sid", **recorded}))
+    for name, value in exported.items():
+        monkeypatch.setenv(name, value)
+    out = package_session_artifacts(sd, session_id="sid")
+
+    assert out is not None
+    assert ("storage/coordinator.db" in _zip_names(out)) is shipped
+    assert (dest / "storage" / "coordinator.db").exists() is shipped
+    assert _manifest(out)["complete"] is True
+
+
 def test_state_json_that_cannot_be_inspected_is_not_shipped(tmp_path: Path, dest: Path) -> None:
     sd = tmp_path / "session"
     _build_session(sd)

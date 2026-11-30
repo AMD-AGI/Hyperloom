@@ -5,12 +5,9 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import hashlib
 import re
-import stat
 from pathlib import Path
 from uuid import uuid4
 
@@ -59,16 +56,6 @@ ARCHIVE_DIRNAME = "archive"
 #: Top-level session subdirectories that belong to the application alone: never copied into a sandbox, packaged or
 #: shown to a specialist.  Whatever copies a session directory elsewhere must leave these out.
 PRIVATE_SESSION_SUBDIRS: tuple[str, ...] = (ARCHIVE_DIRNAME,)
-
-#: Where an account keeps the coordinator database of a session that holds a credential, below ``${TMPDIR:-/tmp}``:
-#: ``hyperloom-ledger-<uid>/<session id>-<hash of the id>/``, keyed by the session's id, not by the path it is mounted at. Not in the session directory, which the
-#: group can write: SQLite reaches a database, and makes its journal files, by path, so any directory on that path that
-#: another account can rename entries in lets it put a database of its own there while one is opened.
-PRIVATE_DB_DIR_PREFIX = "hyperloom-ledger-"
-#: A directory of this account's, ``0700``, that outlives the container, named instead of the one below ``TMPDIR`` (an
-#: operator prepares it: below a sticky parent, or one only this account can write in): a container's ``TMPDIR`` is its
-#: own disk, so a run resumed in a new container (after a preemption, say) finds no database there.
-ENV_LEDGER_DIR = "HYPERLOOM_LEDGER_DIR"
 
 #: The workspace root and its ``runtime/``, where the installer puts what later steps source or run (GEAK litellm config,
 #: source mirrors): the group may enter and read them, only their owner may change them, so no other account can swap
@@ -207,75 +194,9 @@ def make_session_dir(model_name: str | os.PathLike[str] | None = None, *, target
     return sd
 
 
-def shared_db_path_for(session_dir: Path) -> Path:
-    """Return the coordinator database path in the session directory, where every account of the group can open it."""
-    return Path(session_dir) / "storage" / "coordinator.db"
-
-
-def named_ledger_dir() -> Path | None:
-    """The directory ``HYPERLOOM_LEDGER_DIR`` names for this account's ledgers, or ``None`` when it is not set.
-
-    Raises:
-        ValueError: When it is not an absolute path: a relative one names a different ledger from each working directory.
-    """
-    named = os.environ.get(ENV_LEDGER_DIR, "").strip()
-    if named and not os.path.isabs(named):
-        raise ValueError(f"{ENV_LEDGER_DIR} must be an absolute path, not {named!r}")
-    return Path(named) if named else None
-
-
-def _recorded_session_id(session_dir: Path) -> str:
-    """The id ``manifest.json`` records for the session, else the one ``state.json`` does; ``""`` when neither is
-    readable (a session not yet started, or one another account's pins keep owner-only)."""
-    for name in SESSION_FILES:
-        try:
-            recorded = json.loads((Path(session_dir) / name).read_text(encoding="utf-8")).get("session_id")
-        except (OSError, ValueError, AttributeError):
-            continue
-        if isinstance(recorded, str) and recorded.strip():
-            return recorded.strip()
-    return ""
-
-
-def session_ledger_key(session_dir: Path) -> str:
-    """The name of the session's directory among an account's ledgers: its recorded session id (the id ``manifest.json``
-    gives it when it starts, so the same for every leg and for every path the session directory is mounted at), else the
-    name of the session directory, which a mount of it at another path keeps too. Neither is the path."""
-    ident = _recorded_session_id(session_dir) or Path(os.path.realpath(session_dir)).name or "session"
-    return f"{re.sub(r'[^A-Za-z0-9_.-]', '_', ident)[:40]}-{hashlib.sha256(ident.encode()).hexdigest()[:16]}"
-
-
-def private_db_path_for(session_dir: Path) -> Path:
-    """Return the path of this account's own coordinator database for a session, outside the session directory (see
-    :data:`PRIVATE_DB_DIR_PREFIX`, :data:`ENV_LEDGER_DIR` and :func:`session_ledger_key`); nothing is made there.
-
-    Raises:
-        ValueError: When ``HYPERLOOM_LEDGER_DIR`` is not an absolute path.
-    """
-    ledgers = named_ledger_dir() or Path(os.environ.get("TMPDIR") or "/tmp") / f"{PRIVATE_DB_DIR_PREFIX}{os.geteuid()}"
-    return ledgers / session_ledger_key(session_dir) / "coordinator.db"
-
-
-def ledger_mark_path(session_dir: Path) -> Path:
-    """Return the file a leg writes into the session directory when it opens a ledger outside it: from then on the
-    session's database is not in the session directory, and one found there is stale or was put there."""
-    return Path(session_dir) / "runtime" / "ledger_private.json"
-
-
-def private_db_exists(session_dir: Path) -> bool:
-    """Whether this account has made its own coordinator database for a session: a regular file of this account's, a
-    link never followed at the end. An entry another account planted there (a link, a file of its own) is not one."""
-    try:
-        info = os.lstat(private_db_path_for(session_dir))
-    except OSError:
-        return False
-    return stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
-
-
 def db_path_for(session_dir: Path) -> Path:
-    """Return the coordinator database this account uses for a session: its own outside the session directory once it
-    has made one, else the one in the session directory."""
-    return private_db_path_for(session_dir) if private_db_exists(session_dir) else shared_db_path_for(session_dir)
+    """Return the session's coordinator database: ``storage/coordinator.db`` in the session directory."""
+    return Path(session_dir) / "storage" / "coordinator.db"
 
 
 def asset_root() -> Path:
@@ -386,11 +307,9 @@ __all__ = [
     "AssetRootNotFound",
     "DEFAULT_SESSION_DIR",
     "ENV_CURRENT_SESSION_DIR",
-    "ENV_LEDGER_DIR",
     "ENV_OVERRIDE_ASSET_ROOT",
     "ENV_USER_DATA_PATH",
     "PACKAGE_ROOT",
-    "PRIVATE_DB_DIR_PREFIX",
     "PRIVATE_SESSION_SUBDIRS",
     "SESSION_FILES",
     "asset_prompt_references_dir",
@@ -404,15 +323,9 @@ __all__ = [
     "mn_profile_trace_root",
     "mn_provisioned_trace_dir",
     "deps_cache_root",
-    "ledger_mark_path",
-    "named_ledger_dir",
-    "private_db_exists",
-    "private_db_path_for",
     "resolve_dep_dir",
     "runtime_dir",
     "session_dir",
-    "session_ledger_key",
-    "shared_db_path_for",
     "tracelens_arch_json",
     "workspace_root",
 ]

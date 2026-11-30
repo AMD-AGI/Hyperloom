@@ -338,8 +338,8 @@ def test_a_resume_by_an_account_that_cannot_read_an_owner_only_file_is_refused_n
     info = target.stat()
     assert str(raised.value) == (
         f"cannot read {target} (owner {info.st_uid}:{info.st_gid} 0600). A session that holds a credential keeps its "
-        "state, manifest and optimization journal where only the account that made it can read them, and a session an "
-        "earlier release made keeps its database so: resume it as that account, or start a new session."
+        "state, manifest, optimization journal and coordinator database where only the account that made it can read "
+        "them: resume it as that account, or start a new session."
     )
 
 
@@ -503,8 +503,7 @@ _BUS_LEG = textwrap.dedent(
         "database": {{p.name: stat.S_IMODE(p.stat().st_mode) for p in where.iterdir() if p.name.startswith("coordinator.db")}},
         "readable": shared,
         "holders": holders,
-        "in_session": session in where.parents,
-        "directory_mode": stat.S_IMODE(where.stat().st_mode) & 0o777,
+        "in_session": where == session / "storage",
     }}))
     """
 )
@@ -535,22 +534,14 @@ def test_the_operators_credential_reaches_no_file_the_group_can_read_and_the_dat
     tmp_path, server_args, env, exported, database_mode
 ):
     workspace = _setgid_workspace(tmp_path / "claw")
-    own_tmp = tmp_path / "tmp"
-    own_tmp.mkdir(mode=0o700)
     code = _BUS_LEG.format(server_args=server_args, env=env, exported=exported)
-    seen = json.loads(_as_this_account(code, umask=0o077, workspace=workspace, TMPDIR=str(own_tmp)).splitlines()[-1])
+    seen = json.loads(_as_this_account(code, umask=0o077, workspace=workspace).splitlines()[-1])
     assert seen["database"] == dict.fromkeys(
         ("coordinator.db", "coordinator.db-wal", "coordinator.db-shm"), database_mode
     )
     assert seen["holders"] == []
     assert ("storage/coordinator.db" in seen["readable"]) == (database_mode == 0o664)
-    if database_mode == 0o600:
-        assert seen["in_session"] is False, (
-            "a credential's database is not in the session directory the group can write"
-        )
-        assert seen["directory_mode"] == 0o700
-    else:
-        assert seen["in_session"] is True
+    assert seen["in_session"] is True
 
 
 def test_the_lock_a_foreign_account_left_unwritable_is_named_with_its_owner_and_mode(tmp_path, monkeypatch):
