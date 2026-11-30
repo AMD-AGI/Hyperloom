@@ -99,20 +99,20 @@ async def _stop_window(coord, window: str) -> None:
     )
 
 
-async def test_a_kept_round_lands_when_its_window_promotes(coord, tmp_path):
+async def test_a_window_whose_baseline_measures_is_promoted(coord, tmp_path):
     window = await _keep(coord, "spec-1")
     await _finish_window(coord, window, tmp_path)
 
     assert _windows() == [(1, "promoted")]
 
 
-async def test_a_kept_round_nobody_revalidated_is_pending(coord):
+async def test_an_open_window_has_no_verdict(coord):
     await _keep(coord, "spec-1")
 
     assert _windows() == [(1, None)]
 
 
-async def test_a_kept_round_below_the_accuracy_floor_is_rejected(coord, tmp_path):
+async def test_a_window_below_the_accuracy_floor_is_rejected(coord, tmp_path):
     coord.shared_state.enablement.accuracy_floor = 0.9
     window = await _keep(coord, "spec-1")
     await _finish_window(coord, window, tmp_path, accuracy=0.2)
@@ -120,14 +120,14 @@ async def test_a_kept_round_below_the_accuracy_floor_is_rejected(coord, tmp_path
     assert _windows() == [(1, "rejected")]
 
 
-async def test_a_window_the_budget_stopped_leaves_its_kept_round_pending(coord):
+async def test_a_window_the_budget_stopped_is_stopped(coord):
     window = await _keep(coord, "spec-1")
     await _stop_window(coord, window)
 
     assert _windows() == [(1, "stopped")]
 
 
-async def test_a_stopped_window_reopened_and_promoted_lands_the_kept_round(coord, tmp_path):
+async def test_a_stopped_window_reopens_under_the_next_generation(coord, tmp_path):
     window = await _keep(coord, "spec-1")
     await _stop_window(coord, window)
     reopened = await coord.enablement_revalidation.maybe_enqueue_enablement_baseline_revalidation()
@@ -137,7 +137,7 @@ async def test_a_stopped_window_reopened_and_promoted_lands_the_kept_round(coord
     assert _windows() == [(1, "stopped"), (2, "promoted")]
 
 
-async def test_a_window_cleared_by_the_resume_recovery_is_neither_landed_nor_pending(coord, tmp_path):
+async def test_a_window_the_resume_recovery_closed_is_cleared(coord, tmp_path):
     window = await _keep(coord, "spec-1")
     await _finish_window(coord, window, tmp_path, booked=False)
     await coord.writeback._resume_recover_pending_revalidation({"fixes": []})
@@ -145,7 +145,7 @@ async def test_a_window_cleared_by_the_resume_recovery_is_neither_landed_nor_pen
     assert _windows() == [(1, "cleared")]
 
 
-async def test_a_window_cleared_by_the_reconcile_pass_is_neither_landed_nor_pending(coord, tmp_path):
+async def test_a_window_the_reconcile_pass_closed_is_cleared(coord, tmp_path):
     window = await _keep(coord, "spec-1")
     await _finish_window(coord, window, tmp_path, booked=False)
     report = await coord.reconciler.run(time.time())
@@ -154,7 +154,7 @@ async def test_a_window_cleared_by_the_reconcile_pass_is_neither_landed_nor_pend
     assert _windows() == [(1, "cleared")]
 
 
-async def test_a_cancelled_window_reopened_by_the_resume_recovery_stays_pending(coord):
+async def test_a_cancelled_window_the_resume_recovery_reopened_keeps_its_generation(coord):
     window = await _keep(coord, "spec-1")
     await coord.tasks.transition(window, "running")
     await coord.tasks.transition(window, "cancelled")
@@ -163,20 +163,7 @@ async def test_a_cancelled_window_reopened_by_the_resume_recovery_stays_pending(
     assert _windows() == [(1, None)]
 
 
-async def test_a_rejected_keep_is_not_pending_once_a_later_keep_lands(coord, tmp_path):
-    coord.shared_state.enablement.accuracy_floor = 0.9
-    first = await _keep(coord, "spec-1")
-    await _finish_window(coord, first, tmp_path, accuracy=0.2)
-    coord.shared_state.enablement.accuracy_floor = 0.0
-    second = await _keep(coord, "spec-2")
-    await _stop_window(coord, second)
-    reopened = await coord.enablement_revalidation.maybe_enqueue_enablement_baseline_revalidation()
-    await _finish_window(coord, reopened, tmp_path)
-
-    assert _windows() == [(1, "rejected"), (2, "stopped"), (3, "promoted")]
-
-
-async def test_a_superseded_keep_that_was_never_judged_is_not_pending(coord, tmp_path):
+async def test_a_later_keep_opens_the_next_generation(coord, tmp_path):
     first = await _keep(coord, "spec-1")
     await _finish_window(coord, first, tmp_path, booked=False)
     await coord.writeback._resume_recover_pending_revalidation({"fixes": []})

@@ -43,12 +43,6 @@ def test_setup_commands_stack_once_each_in_the_order_they_ran():
     assert rnd.setup_commands == ["pip install a", "pip install b"]
 
 
-def test_a_keep_replaces_observations():
-    rnd = EnablementRound(environment_closure={"distributions": {"a": "1"}})
-    rnd.record_keep({})
-    assert rnd.environment_closure == {}
-
-
 def test_the_setup_ledger_only_grows():
     rnd = EnablementRound(setup_executions=[_row(3, "r1")])
     rnd.append_setup_execution(_row(4, "r1"))

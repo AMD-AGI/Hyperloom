@@ -631,11 +631,7 @@ async def test_rearm_kept_stores_accepted_config(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rearm_kept_dedupes_the_accepted_server_args(tmp_path):
-    """A KEEP bench composing two rounds that each named a flag is stored with one occurrence.
-
-    The bench's own effective config carries the repeat, and this config is
-    published verbatim into the setting script an operator copies.
-    """
+    """A KEEP bench composing two rounds that each named a flag is stored with one occurrence."""
     fake = _enqueue_self(tmp_path, enablement_origin="eval")
     await _hold_round(fake, "spec-1")
     await fake.enablement_lane.maybe_rearm_enablement(
@@ -1386,7 +1382,7 @@ async def test_rearm_advanced_merges_args_by_flag_not_substring(tmp_path):
 @pytest.mark.asyncio
 async def test_rearm_advanced_stacks_artifacts(monkeypatch, tmp_path):
     """Artifacts applied in an advanced round must be recorded in kept_artifacts,
-    which feeds the next round's mandate note and the replay script."""
+    which feeds the next round's mandate note."""
     fake = _enqueue_self(tmp_path)
     art = {
         "target": "/sgl-workspace/sglang/srt/server_args.py",

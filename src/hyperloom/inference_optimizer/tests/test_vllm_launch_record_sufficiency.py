@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A vLLM launch with ``--compilation-config`` is judged on what it ran.
+"""A vLLM launch with ``--compilation-config`` is recorded as what it ran.
 
 The record below is a real vLLM 0.30 server log line, with the model path
 shortened. Its ``compilation_config`` carries enum reprs Python cannot parse,

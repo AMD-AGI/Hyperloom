@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Replay sufficiency: the seven carried-over gaps and their fail-closed codes (R1b)."""
+"""The setup ledger, the build-input record and the credential classes an enablement keeps."""
 
 from __future__ import annotations
 
@@ -21,7 +21,6 @@ from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom.orchestrator.enablement.recipe.setup_ledger import SetupExecution, build_execution_row, command_digest
 from hyperloom.orchestrator.enablement.runtime import targeted_build
 from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
-from hyperloom.orchestrator.state.shared_state import EnablementRound
 
 NO_FS = "/nonexistent-probe-root"
 
@@ -34,37 +33,9 @@ def _row(cmd="pip install foo", *, seq=1, outcome="applied", task="r1", env=None
     )
 
 
-def _marked(rows, *, round_task_id, disposition, accepted):
-    rnd = EnablementRound(setup_executions=list(rows))
-    rnd.mark_setup_round(round_task_id, disposition, accepted=accepted)
-    return rnd.setup_executions
-
-
-def _accepted(rows, task="r1"):
-    return _marked(rows, round_task_id=task, disposition="kept", accepted=True)
-
-
 def test_an_outcome_outside_the_recorded_vocabulary_is_refused():
-    """The ledger's rules read the outcome, so an unknown one is a silent gap."""
     with pytest.raises(ValueError):
         _row(outcome="partially_applied")
-
-
-def test_a_later_keep_takes_presence_from_the_earlier_one():
-    """Only one round terminates the lane, so only its rows may claim presence."""
-    cmd = "pip install foo"
-    first = _accepted([_row(cmd, seq=1, task="t1")], task="t1")
-    assert first[0]["present_at_final_launch"] is True
-
-    second = _marked(
-        [*first, _row("pip install bar", seq=2, task="t2")],
-        round_task_id="t2",
-        disposition="kept",
-        accepted=True,
-    )
-    by_seq = {row["seq"]: row for row in second}
-    assert by_seq[1]["present_at_final_launch"] is False
-    assert by_seq[2]["present_at_final_launch"] is True
 
 
 @pytest.mark.parametrize(
@@ -349,27 +320,3 @@ def test_resolved_packages_reports_version_and_record_digest():
     resolved = _resolved_packages("/py", ["sglang"], run=lambda *_a, **_k: _Completed())
     assert resolved == {"sglang": {"version": "0.4", "artifact_digest": "sha256:w"}}
     assert _resolved_packages("/py", [], run=lambda *_a, **_k: _Completed()) == {}
-
-
-def test_a_round_with_no_task_id_claims_no_ledger_rows():
-    """Rows a lane never identified stay unreported, never silently accepted."""
-    rows = [_row("pip install x", seq=1, task="r1")]
-    unchanged = _marked(rows, round_task_id="", disposition="kept", accepted=True)
-    assert unchanged[0]["round_disposition"] == "unreported"
-    assert unchanged[0]["present_at_final_launch"] is False
-
-
-# --------------------------------------------------------------------------
-# The multi-round fail-open: a recipe that replays more rounds than the session
-# captured. The producing side is expected to capture the whole accepted stack;
-# these pin the *deciding* side, so a producer that regresses to the final round
-# alone is refused here rather than certified.
-# --------------------------------------------------------------------------
-
-
-# ---- The delivery contract over referenced payloads (B43) -------------------
-#
-# A recipe names bytes its manifests and digests stand for. Those bytes travel
-# in the bundle's overlay, not in the section, so a recipe can read complete
-# while what it points at was never shipped. These cover the one claim an
-# independent consumer cannot check for itself.

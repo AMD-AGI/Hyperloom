@@ -1,14 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Cross-repo patch grounding, artifact stacking, and accumulated-config replay."""
+"""Cross-repo patch grounding and artifact stacking."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
 
-from hyperloom.inference_optimizer.reference_script import LaunchSettings, render_reference_script
 from hyperloom.orchestrator.specialists import patch_safety as _ps
 from hyperloom.orchestrator.specialists.patch_claims import sibling_checkouts
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
@@ -329,14 +328,6 @@ def test_create_only_reason_does_not_depend_on_the_candidates(tmp_path):
     for candidates in ((real,), (absent,), ()):
         resolution = _ps.resolve_patch_apply_root((_CREATE_ONLY_DIFF,), explicit_root=None, candidate_roots=candidates)
         assert resolution.reason == "pure_create_requires_explicit_root", candidates
-
-
-def test_script_is_a_launch_recipe():
-    text = render_reference_script(framework="sglang", launch=LaunchSettings(server_args=""))
-    assert "current best launch recipe" in text
-
-
-# Accumulated config
 
 
 # State migration

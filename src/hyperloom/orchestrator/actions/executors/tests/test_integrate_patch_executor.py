@@ -2583,7 +2583,7 @@ async def test_a_scriptable_source_patch_over_the_latency_budget_is_reverted(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("prior_ledger", [[], [{"seq": 1, "round_task_id": "t-earlier"}]])
 async def test_the_closure_baseline_is_read_before_the_first_setup_command(tmp_path: Path, monkeypatch, prior_ledger):
-    """The setup script checks what changed against this reading, so it must predate every install."""
+    """The reading must predate every install."""
     from types import SimpleNamespace
 
     from hyperloom.orchestrator.enablement.recipe import keep_probe

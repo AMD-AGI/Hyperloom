@@ -431,7 +431,6 @@ async def test_a_snapshot_that_raised_still_rules_the_round(_bound_session, monk
 
     await lane.maybe_rearm_enablement({"enablement": True, "status": "reverted", "specialist_task_id": "spec-1"})
 
-    # The round is still ruled.
     row = _ext()["attempts"]["rows"][0]
     assert row["status"] == "reverted"
 
@@ -659,20 +658,3 @@ async def test_a_raising_pump_is_named_on_the_event(_bound_session):
     assert event["ext"]["failure"]["error_class"] == "RuntimeError"
     assert "task store went away" in event["ext"]["failure"]["message"]
     assert len(crashes) == 1
-
-
-async def test_a_kept_round_leaves_the_lane_open_for_its_revalidation(tmp_path):
-    """A KEEP is provisional, so it is not the terminal that judges the stack."""
-    lane = _lane(tmp_path)
-
-    await lane.maybe_rearm_enablement(
-        {
-            "enablement": True,
-            "status": "kept",
-            "specialist_task_id": "spec-1",
-            "patches_applied": ["/p/1.patch"],
-        }
-    )
-
-    assert lane.shared_state.enablement.validation_pending is True
-    assert lane.shared_state.enablement.succeeded is False

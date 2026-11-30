@@ -535,14 +535,3 @@ def test_a_fault_before_the_lane_opens_is_dropped(_bound_session):
     enablement_event.record_fault(stage="enablement_pump", exc=RuntimeError("premature"))
 
     assert _events(_bound_session) == []
-
-
-# --------------------------------------------------------------------------
-# The replay contract reaches the event.
-#
-# #1455 retired the export-time reader that used to publish this; the verdict
-# was then computed on every KEEP and discarded, which is indistinguishable
-# from never judging one. These pin the author-time producer instead: the
-# assertion is that the key EXISTS on a closed lane, because its absence is
-# what a consumer reads as "nothing judged this".
-# --------------------------------------------------------------------------

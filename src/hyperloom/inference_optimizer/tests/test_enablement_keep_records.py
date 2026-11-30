@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the enablement KEEP observes: the graded environment and what the framework tree can refute."""
+"""What the enablement KEEP observes: the graded environment."""
 
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,10 +14,6 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import (
-    _git_commit_kept,
-)
-from hyperloom.orchestrator.actions.executors._git import _git_head_sha
 from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
 from hyperloom.orchestrator.enablement.recipe.keep_probe import (
     KeepEvidence,
@@ -32,49 +27,6 @@ from hyperloom.orchestrator.enablement.recipe.keep_probe import (
 
 BUILD_TASK = "tb-1"
 PROBE_TASK = "probe-9"
-BASE_TEXT = "value = 1\n"
-PATCHED_TEXT = "value = 2\n"
-TARGET = "srt/module.py"
-
-
-def _git(repo: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
-    return done.stdout.strip()
-
-
-@pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    root = tmp_path / "framework"
-    (root / "srt").mkdir(parents=True)
-    (root / TARGET).write_text(BASE_TEXT, encoding="utf-8")
-    _git(root.parent, "init", "-q", str(root))
-    _git(root, "config", "user.email", "t@example.com")
-    _git(root, "config", "user.name", "t")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-qm", "base")
-    return root
-
-
-def test_base_sha_is_the_tree_the_patches_apply_to(repo: Path):
-    """The recorded sha must predate the KEEP commit for that root.
-
-    Reading HEAD after the KEEP commit records a tree that already contains the
-    patch, so a replay applying the recorded patch step to the recorded base
-    would apply it a second time.
-    """
-    recorded = _git_head_sha(repo)
-
-    (repo / TARGET).write_text(PATCHED_TEXT, encoding="utf-8")
-    ok, _note = _git_commit_kept(repo, "hyperloom KEEP", [TARGET])
-    assert ok
-
-    post_keep = _git_head_sha(repo)
-    assert recorded != post_keep
-    assert recorded == _git(repo, "rev-parse", "HEAD~1")
-    # The patch applies exactly once against the recorded base: that tree still
-    # holds the pre-patch content.
-    assert _git(repo, "show", f"{recorded}:{TARGET}") == BASE_TEXT.strip()
-    assert _git(repo, "show", f"{post_keep}:{TARGET}") == PATCHED_TEXT.strip()
 
 
 def test_keep_interpreter_prefers_the_override_then_the_server_python():
@@ -240,8 +192,7 @@ def test_an_in_place_enablement_with_no_override_still_observes(tmp_path: Path, 
     """The topology this closes: patch the framework tree, provision nothing.
 
     No provisioning result and no ``runtime_override`` is not an absent
-    environment -- it is the ambient one the server was graded in, and
-    it is the closure a replay of that KEEP has to reproduce.
+    environment -- it is the ambient one the server was graded in.
     """
     from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
 
@@ -479,22 +430,6 @@ def test_an_interpreter_the_probe_cannot_run_observes_nothing(tmp_path: Path):
     assert probe_environment_closure(str(silent), env=graded_launch_env(None, ""), packages=("demo",)) == ({}, {})
 
 
-# --------------------------------------------------------------------------
-# The declared operation of a patch, and where it is read from.
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
-# The base a multi-round stack replays onto.
-# --------------------------------------------------------------------------
-
-
-# --------------------------------------------------------------------------
-# Proving a patch is what the captured tree contains, rather than believing
-# its headers.
-# --------------------------------------------------------------------------
-
-
 def test_an_unreadable_materialized_config_is_not_replaced_by_the_ambient_env(tmp_path: Path):
     with pytest.raises(ConfigUnreadable):
         graded_launch_env({}, str(tmp_path / "gone.yaml"))
@@ -509,11 +444,8 @@ def test_an_unreadable_materialized_config_does_not_guess_the_framework(tmp_path
 def test_a_switch_set_to_off_is_not_a_credential_channel(tmp_path):
     """``GIT_TERMINAL_PROMPT=0`` forbids interactive credentials; it does not supply them.
 
-    Read as "nonempty, therefore a channel", the standard CI spelling for "no
-    interactive credentials" made every setup and build in that environment
-    ``credential_required`` and the recipe permanently insufficient -- for
-    saying the opposite of what it says. ``PIP_KEYRING_PROVIDER=disabled`` is
-    pip's own documented value for the same thing.
+    ``PIP_KEYRING_PROVIDER=disabled`` is pip's own documented value for the
+    same thing.
     """
     from hyperloom.orchestrator.enablement.recipe.credentials import _names_a_live_channel
 
@@ -528,11 +460,7 @@ def test_a_switch_set_to_off_is_not_a_credential_channel(tmp_path):
 def test_an_empty_drop_in_directory_is_not_a_credential_store(tmp_path):
     """``etc/apt/auth.conf.d`` ships empty on a stock image, which is most of them.
 
-    Detected by existence alone, that one directory marked ``apt_auth`` live on
-    every Debian and Ubuntu host -- including the machine this branch was
-    developed on -- so every recipe produced there carried
-    ``credential_required`` and could never be replayed. A drop-in directory is
-    evidence only when something has been dropped in.
+    A drop-in directory is evidence only when something has been dropped in.
     """
     from hyperloom.orchestrator.enablement.recipe.credentials import detect_credential_channels
 
