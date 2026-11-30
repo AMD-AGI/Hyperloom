@@ -62,9 +62,10 @@ ERROR: --resume-from coordinator.db was written by another Hyperloom release (ta
 ```
 
 Each table of the database is compared with the one this release creates; no
-version is recorded, so the refusal follows any change of a table. Opening such
-a database by any other route raises the same error and changes none of its
-rows. A session recorded at a phase this release does not have is refused with
+version is recorded, so the refusal follows any change of a table. The session's
+storage connection raises the same error for such a database and changes none
+of its rows; a tool that reads the file with a plain SQLite connection, such as
+`hyperloom session events`, is not refused. A session recorded at a phase this release does not have is refused with
 the phase machine's message.
 
 Nothing else is compared, so these are not refused:
