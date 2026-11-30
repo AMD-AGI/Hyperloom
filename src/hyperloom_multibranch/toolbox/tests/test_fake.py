@@ -603,8 +603,7 @@ async def test_an_unexpected_error_that_ends_a_tests_task_makes_the_toolbox_refu
         await box.queue_state()
     with pytest.raises(ToolboxError):
         await box.submit_test(_request())
-    with pytest.raises(ToolboxError):
-        await box.close()
+    await box.close()
 
 
 async def test_a_lost_claim_whose_withdrawal_cannot_be_written_leaves_no_request_waiting() -> None:

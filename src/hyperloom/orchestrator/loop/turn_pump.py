@@ -42,11 +42,11 @@ class PumpBesideTurn:
         if self._pumping is not None:
             await asyncio.wait([self._pumping])
 
-    def raise_failure(self) -> None:
-        """Raise the error that stopped the pump beside the turn, if one did; called once the turn's reply is routed, so
-        the error reaches the tick's handler, as a tick pump's does, without dropping that reply."""
-        if self._pumping is not None and not self._pumping.cancelled() and (error := self._pumping.exception()):
-            raise error
+    def failure(self) -> BaseException | None:
+        """The error that stopped the pump beside the turn early, if one did; the tick raises it once the turn is done."""
+        if self._pumping is None or not self._pumping.done() or self._pumping.cancelled():
+            return None
+        return self._pumping.exception()
 
     async def _pump_until_ended(self) -> None:
         while True:

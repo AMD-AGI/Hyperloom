@@ -530,6 +530,23 @@ async def test_a_pump_that_raises_beside_a_turn_pauses_and_raises_to_the_tick_on
     assert settled
 
 
+async def test_a_reactor_pass_returns_its_reply_when_the_pump_beside_it_raises(coord):
+    """CYCLE_END keeps the reply ``reactor_pass`` returns: the pump's error waits for the tick."""
+    stalled = _stall_orchestration(coord)
+    calls: list[str] = []
+
+    async def failing_pump() -> None:
+        calls.append("pump")
+        raise RuntimeError("pump broke beside the turn")
+
+    coord.dispatcher.pump_dispatcher_once = failing_pump
+    turn = asyncio.create_task(coord.reactor_pass())
+    await _until(lambda: calls)
+    stalled.release.set()
+
+    assert await asyncio.wait_for(turn, timeout=5) is not None
+
+
 async def test_the_closing_transition_releases_a_held_barrier(coord):
     async def _close_sequence(*, reason: str) -> bool:
         return True

@@ -236,7 +236,6 @@ class RealToolbox:
         self._ticker = None
         if self._tools is not None:
             await self._tools.close()
-        self._raise_failure()
 
     def _spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(work)
@@ -244,8 +243,9 @@ class RealToolbox:
         return task
 
     def _keep_failure(self, task: asyncio.Task[None]) -> None:
-        """Keep the first error that ended a test's task or the tick loop: the toolbox raises it on its next call, as
-        without them a result may go unwritten, a refused outcome unretried, or a freed card unreturned."""
+        """Keep the first error that ended a test's task or the tick loop: ``submit_test`` and ``queue_state`` raise it
+        from then on, as without them a result may go unwritten, a refused outcome unretried, or a freed card unreturned.
+        ``close`` does not, so a subclass still tears down its leases and sandboxes."""
         if task.cancelled() or (error := task.exception()) is None:
             return
         logger.error("a toolbox task ended on an error; the toolbox now refuses every call", exc_info=error)

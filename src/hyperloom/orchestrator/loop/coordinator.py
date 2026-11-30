@@ -229,6 +229,7 @@ class Coordinator:
         # Monotonic time the streak began, and before which the tick loop does not call the backend again.
         self._backend_error_since: float | None = None
         self._backend_retry_at: float = 0.0
+        self._pump_failure: BaseException | None = None
         # Run of consecutive turns that emitted no intent; a turn with an intent ends it.
         self._no_intent_streak: int = 0
 
@@ -628,6 +629,9 @@ class Coordinator:
         if now - self._last_maintenance_ts >= MAINTENANCE_INTERVAL_SEC:
             await self.maintenance.run(tick=self.shared_state.tick)
             self._last_maintenance_ts = now
+        failure, self._pump_failure = self._pump_failure, None
+        if failure is not None:
+            raise failure  # the dispatcher pump beside a reactor turn failed; the tick fails as for its own pump
         return in_closing
 
     def record_exception(self, *, stage: str, exc: BaseException, agent: str = "") -> None:
@@ -920,7 +924,7 @@ class Coordinator:
         pump = PumpBesideTurn(self.dispatcher, self.stop_requested)
         with trajectory_scope(component=ORCHESTRATION_AGENT, agent=ORCHESTRATION_AGENT):
             result = await self._reactor_turn(request=request, pump=pump)
-        pump.raise_failure()
+        self._pump_failure = self._pump_failure or pump.failure()
         return result
 
     async def _reactor_turn(self, *, request: str, pump: PumpBesideTurn) -> BackendTurnResult | None:

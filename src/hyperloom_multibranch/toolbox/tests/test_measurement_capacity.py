@@ -199,15 +199,21 @@ async def test_a_failure_to_record_leaked_cards_that_is_not_the_blackboards_is_r
 async def test_an_unexpected_error_in_a_tick_ends_the_loop_and_the_toolbox_refuses_every_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A bug in a tick ends the tick loop; the toolbox then raises it rather than run on without ticks."""
+    """A bug in a tick ends the tick loop; the toolbox then raises it rather than run on without ticks, and still tears
+    down its sandboxes when it is closed."""
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     toolbox = _local_toolbox(tmp_path, blackboard)
     monkeypatch.setattr(toolbox, "_tick_seconds", 0.01)
 
-    async def broken(*args: Any, **kwargs: Any) -> Any:
-        raise TypeError("add_cards() takes 3 positional arguments")
+    real_add, calls = toolbox._quarantine.add_cards, []
 
-    monkeypatch.setattr(toolbox._quarantine, "add_cards", broken)
+    async def broken_once(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
+        if len(calls) == 1:
+            raise TypeError("add_cards() takes 3 positional arguments")
+        return await real_add(*args, **kwargs)
+
+    monkeypatch.setattr(toolbox._quarantine, "add_cards", broken_once)
     await toolbox.start()
     toolbox.provider.quarantined.add(4)
     for _ in range(500):
@@ -219,8 +225,11 @@ async def test_an_unexpected_error_in_a_tick_ends_the_loop_and_the_toolbox_refus
         await asyncio.sleep(0.01)
     else:
         pytest.fail("the toolbox went on after its tick loop ended")
-    with pytest.raises(ToolboxError):
-        await toolbox.close()
+    closed: list[str] = []
+    real_close = toolbox.provider.close
+    monkeypatch.setattr(toolbox.provider, "close", lambda: closed.append("provider") or real_close())
+    await toolbox.close()
+    assert closed == ["provider"]
 
     (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is TypeError]
     assert logged.levelname == "ERROR"
