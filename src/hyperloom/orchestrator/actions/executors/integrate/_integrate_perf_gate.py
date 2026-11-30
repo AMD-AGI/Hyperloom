@@ -59,7 +59,7 @@ def _artifacts_outside_root(attempt: IntegrateAttempt) -> int:
     a known gap rather than as a clean capture.
     """
     here = attempt.framework_root.resolve()
-    return sum(Path(str(entry.get("root") or here)).resolve() != here for entry in attempt.applied_artifacts)
+    return sum(Path(entry["root"]).resolve() != here for entry in attempt.applied_artifacts)
 
 
 class PerfGateMixin:
