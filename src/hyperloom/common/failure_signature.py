@@ -69,9 +69,6 @@ ENGINE_CAPACITY_LINE = re.compile(
     r"|No available memory for the cache blocks"
     r"|is larger than the maximum number of tokens that can be stored in KV cache"
 )
-#: vLLM refusing to start on a card with less free memory than the launch's utilization asks for. Another process holding
-#: the card reads the same as the launch's own utilization, so the line names neither as the cause.
-DEVICE_MEMORY_SHORTFALL_LINE = re.compile(r"Free memory on device .* is less than desired GPU memory utilization")
 
 # --- Result model ----------------------------------------------------------
 
@@ -549,7 +546,6 @@ def framework_unimportable_line(detail: str) -> str | None:
 __all__ = [
     "ACCURACY_BELOW_FLOOR",
     "CAPABILITY_DISABLED",
-    "DEVICE_MEMORY_SHORTFALL_LINE",
     "EVAL_GENERATION_PATHOLOGY",
     "ENGINE_CAPACITY_LINE",
     "EVAL_RUNTIME_FAILURE",
