@@ -475,8 +475,7 @@ def _format_grid_injection_hint(name: str) -> str | None:
             "args_mode='replace' to drop inherited server args. "
             "provenance values: 'llm_direct', 'default_grid', "
             "'specialist:<domain-or-tag>' (audit/advisory, not a gate). "
-            "Variants run serially on a single benchmark lane; a grid the round "
-            "cannot finish is truncated from the end, dropping whatever you "
+            "A grid the round cannot finish is truncated from the end, dropping whatever you "
             "ranked last rather than whatever is worth least."
         )
     return None
