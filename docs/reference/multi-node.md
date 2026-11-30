@@ -192,6 +192,7 @@ The following variables are exported on the sandbox side before calling `optimiz
 | `INFERENCE_SUITE_TOOL_CACHE` | InferenceSuite tool cache under `${NFS_SHARED_ROOT}`, staged by `install.sh` |
 | `TRACELENS_ROOT` | TraceLens checkout path under `${NFS_SHARED_ROOT}` |
 | `SGLANG_DISAGGREGATION_*_TIMEOUT` | PD bootstrap and wait timeouts (Workload A only) |
+| `HYPERLOOM_MN_PD_GATE_POLICY` | How a multi-node PD analysis gates kernel candidates on each node's idle and compute shares: `worst` (default) or `per_node`; any other value fails the analysis |
 | `HYPERLOOM_MN_PROFILE_WITH_STACK` | A true value (`1`, `true`, `yes`, `on`) records Python stacks in node-list engine traces (default off) |
 | `HYPERLOOM_MN_PD_PROFILE_MODE` | `time` (default): every engine records `HYPERLOOM_MN_PROFILE_WINDOW_S` seconds; `steps`: each PD role records its own step window, opened once all its engines report running requests on `GET /v1/loads` |
 | `HYPERLOOM_MN_PD_PREFILL_PROFILE_STEPS` / `HYPERLOOM_MN_PD_DECODE_PROFILE_STEPS` | Steps a role records in `steps` mode (default 8 prefill, split by stage; 40 decode) |
@@ -202,7 +203,11 @@ A node-list profiling round turns the client-side profiler off and starts and st
 torch profiling on each engine, launches the engines with graph-capture profiling
 (`--enable-profile-cuda-graph` and the profile config's graph-capture env), and its
 trace analysis truncates same-stream overlapping GPU events before TraceLens reads
-the trace. Other multi-node sessions profile as before.
+the trace. On the agent route, a PD profile with decode nodes and two or more nodes
+in all is analysed in one TraceLens agent run over a `combine_by_node` config with
+one job per server node: decode nodes as their steady-state chunk, prefill nodes as a
+copy of their captured trace, both truncated of same-stream overlaps. Other
+multi-node sessions profile as before.
 
 Forge is not in that list and does not need to be: it ships inside the Hyperloom
 wheel, so there is no checkout to export. `FORGE_PATH` is removed. Set
