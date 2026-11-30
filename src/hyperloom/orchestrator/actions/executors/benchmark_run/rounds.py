@@ -150,12 +150,11 @@ class _BenchmarkRoundsMixin:
 
     @staticmethod
     def _settle_attempt_server_args(params: dict[str, Any]) -> tuple[str, str]:
+        """The attempt's framework and server args; args the task named are written back to it as text."""
         server_args = str(params.get("extra_server_args") or "")
-        fw = _requested_framework(params) or ""
-        if server_args or "extra_server_args" in params:
-            # Keep the task envelope aligned with the materialized runtime.
+        if "extra_server_args" in params:
             params["extra_server_args"] = server_args
-        return fw, server_args
+        return _requested_framework(params) or "", server_args
 
     def _save_warm_replay_pending(self, state: Any, **fields: Any) -> bool:
         state.warm_replay_pending = {**(state.warm_replay_pending or {}), **fields}

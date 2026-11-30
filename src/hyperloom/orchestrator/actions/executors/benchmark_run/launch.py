@@ -238,8 +238,8 @@ class _BenchmarkLaunchMixin:
         activate_runtime(config_path, params.get("runtime_override") or {})
         # Report the invocation now, with the config final and the server not
         # yet booted. This frame is the only one that knows the args as a fact:
-        # after the launch the same answer can only be guessed at by parsing the
-        # server's own log back.
+        # after the launch the same answer can only be guessed at by parsing
+        # the server's own log back.
         if recorder is not None:
             recorder.record_invocation(
                 invocation=BaselineInvocation(
