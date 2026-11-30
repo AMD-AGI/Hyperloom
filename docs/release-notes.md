@@ -20,6 +20,21 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Hosted runners are served the compiled-code cache, and hosted tests add to
+  it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
+  the cache to every test in the grant's measurement sandboxes: before the
+  test's server starts, its runner asks for the keys it needs and the app writes
+  each kind's proved snapshot into the sandbox, where the runner checks every
+  file again; no sandbox reads or mounts the store, and a kind that is not
+  served builds cold. Two things change for such a session. A candidate that
+  patches aiter's `csrc` or `hsa`, which a hosted runner refused as
+  `preflight_mismatch` until now, is measured with a JIT directory of its own
+  whenever the app offered the cache (even when it had nothing to serve). And
+  every hosted test with a store stages what it compiled, which the app
+  publishes after the test's signed result verifies, so the store now grows
+  from hosted tests. Deploy the runner image first; then remove
+  `HYPERLOOM_JIT_CACHE`, and any directory of the store, from the `measurement`
+  template. See [Upgrade](reference/upgrade.md).
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation

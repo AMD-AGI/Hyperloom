@@ -107,9 +107,9 @@ WAIT_PHASE = "jit_wait"
 #: :data:`MAX_WAIT_SEC` in all.
 WAIT_SEC = 300.0
 MAX_WAIT_SEC = 1800.0
-#: The bounds of what crosses: a want is a few hundred bytes; one tar is one ``write_file`` request, which the platform
-#: bounds in time, so a kind whose snapshot is larger is not served (it builds cold); the most files one tar holds. A
-#: DeepSeek aiter JIT cache passes 256 MiB, so a kind may send up to 1 GiB.
+#: The bounds of what crosses: a want is a few hundred bytes; the host holds a kind's whole tar in memory while it
+#: writes it in parts (:data:`PART_BYTES`), so a kind whose tar is larger is not served (it builds cold); the most files
+#: one tar holds. A DeepSeek aiter JIT cache passes 256 MiB, so a kind may send up to 1 GiB.
 MAX_WANT_BYTES = 16 * _KIB
 MAX_TAR_BYTES = _KIB**3
 MAX_TAR_FILES = 20_000
@@ -292,7 +292,7 @@ def unpack(tar: Path, dest: Path, kind: CacheKind, key: str) -> int:
             total += member.size
             if count > MAX_TAR_FILES:
                 raise WantRefused(f"the tar holds more than {MAX_TAR_FILES} files")
-            if member.type not in _REGULAR:
+            if member.type not in _REGULAR or member.issparse():
                 raise WantRefused(f"{member.name!r} is not a regular file")
             if not (_BLOB_NAME.fullmatch(member.name) or snapshot_name.fullmatch(member.name)):
                 raise WantRefused(f"{member.name!r} is not a name of the store's layout")
@@ -427,30 +427,44 @@ _TOO_LARGE: set[tuple[str, str]] = set()
 
 def pack(store: DirJitStore, kind: CacheKind, key: str) -> Packed | None:
     """The tar of the snapshot of ``kind`` under ``key`` a reader would take, every blob proved as it is packed; the next
-    generation when one does not prove; ``None`` when none does or the store has none within the bounds."""
+    generation when one does not prove or is too large (its listed files, or the tar once built); ``None`` when none
+    does or the store has none within the bounds."""
     for snapshot in store.generations(kind, key):
         if len(snapshot.files) >= MAX_TAR_FILES or snapshot.total_bytes > MAX_TAR_BYTES:
-            if (kind.name, key) not in _TOO_LARGE:  # once per key: every test of it builds cold
-                _TOO_LARGE.add((kind.name, key))
-                log.warning(
-                    "jit cache: %s key %s: snapshot %s (%d files, %d bytes) is too large to serve; its tests build cold",
-                    kind.name,
-                    key[:12],
-                    snapshot.sha256()[:12],
-                    len(snapshot.files),
-                    snapshot.total_bytes,
-                )
+            _say_too_large(kind, key, snapshot, snapshot.total_bytes)
             continue
         try:
-            return _pack_snapshot(store, snapshot)
+            packed = _pack_snapshot(store, snapshot)
         except (SnapshotInvalid, OSError, fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-            log.info("jit cache: %s snapshot %s not served: %s", kind.name, snapshot.sha256()[:12], exc)
+            log.warning("jit cache: %s snapshot %s not served: %s", kind.name, snapshot.sha256()[:12], exc)
+            continue
+        if isinstance(packed, int):  # the built tar, with its headers and padding, is over the bound
+            _say_too_large(kind, key, snapshot, packed)
+            continue
+        return packed
     return None
 
 
-def _pack_snapshot(store: DirJitStore, snapshot: Snapshot) -> Packed | None:
+def _say_too_large(kind: CacheKind, key: str, snapshot: Snapshot, size: int) -> None:
+    """Warn once per key that a snapshot of it is too large to serve (``size``: its files' bytes, or its built tar's)."""
+    if (kind.name, key) in _TOO_LARGE:  # once per key: every test of it would say it again
+        return
+    _TOO_LARGE.add((kind.name, key))
+    log.warning(
+        "jit cache: %s key %s: snapshot %s (%d files, %d bytes) is too large to serve; the next generation is tried, "
+        "else its tests build cold",
+        kind.name,
+        key[:12],
+        snapshot.sha256()[:12],
+        len(snapshot.files),
+        size,
+    )
+
+
+def _pack_snapshot(store: DirJitStore, snapshot: Snapshot) -> Packed | int:
     """The tar is built in an unnamed file in the system temp dir (gone once closed, on every path), and read back once:
-    ``write_file`` takes bytes, so the upload holds one copy of it in memory, not a growing buffer and its copy."""
+    ``write_file`` takes bytes, so the upload holds one copy of it in memory, not a growing buffer and its copy. A tar
+    over :data:`MAX_TAR_BYTES` once built (headers and padding count) is not read back: its size is returned instead."""
     name = snapshot.sha256()
     root = fsafe.open_root(store.root)
     try:
@@ -459,8 +473,9 @@ def _pack_snapshot(store: DirJitStore, snapshot: Snapshot) -> Packed | None:
                 _add(archive, f"{SNAPSHOTS_DIR}/{snapshot.kind}/{snapshot.key}/{name}.json", snapshot.to_bytes())
                 for sha256, size in sorted({(f.sha256, f.size) for f in snapshot.files.values()}):
                     _add(archive, f"{BLOBS_DIR}/{sha256[:2]}/{sha256}", _proved_blob(root, sha256, size))
-            if spool.tell() > MAX_TAR_BYTES:
-                return None
+            built = spool.tell()
+            if built > MAX_TAR_BYTES:
+                return built
             spool.seek(0)
             data = spool.read()
     finally:

@@ -490,6 +490,24 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
 
+### Recommended: hosted runners are served the compiled-code cache
+
+A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
+cache to its runners in the grant's measurement sandboxes, and publishes what
+those tests compiled into the store, so the store grows from hosted tests. A
+candidate that patches aiter's `csrc` or `hsa`, refused as `preflight_mismatch`
+on a hosted runner until now, is measured when the app offered the cache. To
+deploy:
+
+1. Roll out the runner image of this release first. An older runner ignores
+   the offer and builds cold; an older app never offers, so a newer runner does
+   not wait.
+2. Then remove `HYPERLOOM_JIT_CACHE` from the `measurement` template, with any
+   directory of the store (or an interim path) it mounted or named. A runner
+   with the variable set reads that directory and does not ask the app, and a
+   store a sandbox can write is one a candidate can poison. See
+   [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
 ### Required: finish sessions started by 1.2.x before upgrading
 
 The session database loses the `lane_capacity` and `round_events` tables, the

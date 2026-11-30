@@ -112,6 +112,27 @@ def test_a_runner_without_a_cache_refuses_a_csrc_patch_instead_of_running_the_im
     assert "HYPERLOOM_JIT_CACHE is not set" in status["message"]
 
 
+def test_a_runner_the_host_offered_the_cache_measures_a_csrc_patch_and_one_not_offered_refuses_it(image) -> None:
+    """With no ``HYPERLOOM_JIT_CACHE``, an offer from the host (even one that serves nothing) gives the test a store and so
+    its own JIT directory; without the offer there is none, and the patch is refused as before."""
+    arm = _arm(image, roots=_meta_patch(image))
+
+    def offered(run: Path) -> dict:
+        inbox = run / "in" / "jit-cache"
+        inbox.mkdir(parents=True)
+        (inbox / "SERVING").write_bytes(b"")
+        (inbox / "DONE").write_bytes(b"")
+        return arm(run)
+
+    manifest, _, _ = image.run("offered", offered, cache=False)
+    assert manifest.outcome.failure_class is None and _states(manifest)["aiter_jit"] == "miss"
+    assert _kind(manifest, "aiter_jit").contribution is not None, "what it built is staged for the host to publish"
+
+    status = image.refused("not-offered", arm, cache=False)
+    assert status["error_class"] == "preflight_mismatch"
+    assert "the host serves no cache" in status["message"]
+
+
 def test_a_sheet_that_sets_the_aiter_jit_directory_itself_is_refused_for_a_csrc_patch(image) -> None:
     status = image.refused("own", _arm(image, roots=_meta_patch(image), envs={"AITER_JIT_DIR": "/somewhere"}))
 

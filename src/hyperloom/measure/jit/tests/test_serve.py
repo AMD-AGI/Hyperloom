@@ -111,13 +111,15 @@ def test_a_packed_snapshot_unpacks_into_a_store_the_session_reads_and_proves(tmp
     assert fetched.snapshot == snapshot and (tmp_path / "private" / "module_a.so").read_bytes() == MODULE
 
 
-def test_the_host_serves_no_stored_blob_that_does_not_prove(tmp_path) -> None:
+def test_the_host_serves_no_stored_blob_that_does_not_prove_and_says_so_at_warning(tmp_path, caplog) -> None:
     store, snapshot = _store(tmp_path, {"module_a.so": MODULE})
     blob = store.root / "blobs" / snapshot.files["module_a.so"].sha256[:2] / snapshot.files["module_a.so"].sha256
     blob.chmod(0o600)
     blob.write_bytes(b"\x7fELF a modulE")
 
     assert serve.pack(store, AITER_JIT, KEY) is None
+    (warning,) = [record for record in caplog.records if "not served" in record.getMessage()]
+    assert warning.levelname == "WARNING"
 
 
 def test_the_host_follows_no_link_in_its_store(tmp_path) -> None:
@@ -144,6 +146,44 @@ def test_a_snapshot_over_the_bound_of_one_upload_is_not_served_and_said_once_at_
     assert serve.pack(store, AITER_JIT, "c" * 64) is None, "nothing stored under that key"
     (warning,) = [record for record in caplog.records if "too large to serve" in record.getMessage()]
     assert warning.levelname == "WARNING" and f"aiter_jit key {KEY[:12]}" in warning.getMessage()
+
+
+def _publish(store: DirJitStore, staging: Path, files: dict[str, bytes]) -> Snapshot:
+    (staging / "blobs").mkdir(parents=True)
+    listed = {}
+    for relative, data in files.items():
+        sha = hashlib.sha256(data).hexdigest()
+        (staging / "blobs" / sha).write_bytes(data)
+        listed[relative] = StoredFile(sha, len(data))
+    snapshot = Snapshot(AITER_JIT.name, KEY, None, listed)
+    (staging / "manifest.json").write_bytes(snapshot.to_bytes())
+    store.publish(staging, snapshot.sha256())
+    return snapshot
+
+
+def test_a_generation_over_the_bound_once_built_is_said_at_warning_and_the_next_one_is_served(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    store = DirJitStore(tmp_path / "store")
+    big = b"m" * 10_000
+    # The first generation (more files: tried first) fits by its files' bytes, but its many members' headers do not.
+    first = _publish(store, tmp_path / "s1", {"a.so": big} | {f"t{n}.so": bytes([n]) for n in range(30)})
+    second = _publish(store, tmp_path / "s2", {"a.so": big})
+    assert [s.sha256() for s in store.generations(AITER_JIT, KEY)] == [first.sha256(), second.sha256()]
+    second_tar = serve._pack_snapshot(store, second)
+    assert isinstance(second_tar, serve.Packed)
+    first_built = serve._pack_snapshot(store, first)
+    assert isinstance(first_built, serve.Packed)
+    bound = len(second_tar.data)
+    assert first.total_bytes <= bound < len(first_built.data), "the first passes the pre-check, its tar does not"
+    monkeypatch.setattr(serve, "MAX_TAR_BYTES", bound)
+    monkeypatch.setattr(serve, "_TOO_LARGE", set())
+
+    assert serve._pack_snapshot(store, first) == len(first_built.data)
+    assert serve.pack(store, AITER_JIT, KEY) == second_tar
+    assert serve.pack(store, AITER_JIT, KEY) == second_tar
+    (warning,) = [record for record in caplog.records if "too large to serve" in record.getMessage()]
+    assert warning.levelname == "WARNING" and first.sha256()[:12] in warning.getMessage()
 
 
 def test_a_tar_at_its_bound_is_served_and_one_byte_over_is_not(tmp_path, monkeypatch) -> None:
@@ -224,6 +264,18 @@ def test_a_served_tar_over_its_bounds_is_refused(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(serve, "MAX_SNAPSHOT_BYTES", 4)
     with pytest.raises(WantRefused, match="more bytes"):
         serve.unpack(tar, tmp_path / "served", AITER_JIT, KEY)
+
+
+def test_a_sparse_member_of_a_served_tar_is_refused(tmp_path) -> None:
+    member = _member(_blob_name())
+    member.pax_headers = {"GNU.sparse.map": "0,1", "GNU.sparse.size": "1"}
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:", format=tarfile.PAX_FORMAT) as archive:
+        archive.addfile(member, io.BytesIO(b"x"))
+    (tmp_path / "sparse.tar").write_bytes(buffer.getvalue())
+
+    with pytest.raises(WantRefused, match="not a regular file"):
+        serve.unpack(tmp_path / "sparse.tar", tmp_path / "served", AITER_JIT, KEY)
 
 
 def test_a_served_tar_with_too_many_files_is_refused(tmp_path, monkeypatch) -> None:
