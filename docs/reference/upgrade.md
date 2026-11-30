@@ -493,11 +493,12 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
-cache to its runners in the grant's measurement sandboxes, and publishes what
-those tests compiled into the store, so the store grows from hosted tests. A
-candidate that patches aiter's `csrc` or `hsa`, refused as `preflight_mismatch`
-on a hosted runner until now, is measured when the app offered the cache. To
-deploy:
+cache to its runners in the grant's measurement sandboxes, and publishes into
+the store what those tests compiled when they succeed, so the store grows from
+hosted tests. A candidate that patches aiter's `csrc` or `hsa`, refused as
+`preflight_mismatch` on a hosted runner until now, is measured when the app
+offered the cache, unless its sheet keeps the aiter cache from being used (it
+sets `AITER_JIT_DIR` itself, say). To deploy:
 
 1. Roll out the runner image of this release first. An older runner ignores
    the offer and builds cold; an older app never offers, so a newer runner does

@@ -29,8 +29,10 @@ it.
   served builds cold. Two things change for such a session. A candidate that
   patches aiter's `csrc` or `hsa`, which a hosted runner refused as
   `preflight_mismatch` until now, is measured with a JIT directory of its own
-  whenever the app offered the cache (even when it had nothing to serve). And
-  every hosted test with a store stages what it compiled, which the app
+  when the app offered the cache (even when it had nothing to serve), unless
+  the sheet keeps the aiter cache from being used (it sets `AITER_JIT_DIR`
+  itself, say), which is still refused. And a hosted test that succeeds stages
+  what it compiled for the kinds its patch lets it add to, which the app
   publishes after the test's signed result verifies, so the store now grows
   from hosted tests. Deploy the runner image first; then remove
   `HYPERLOOM_JIT_CACHE`, and any directory of the store, from the `measurement`
