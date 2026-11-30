@@ -63,12 +63,11 @@ def select_linked_build(enablement: Mapping[str, Any]) -> tuple[dict[str, Any] |
     cannot bind a step to another build's row.
 
     The round is ``last_specialist_task_id`` while that marker is set, and
-    otherwise the kept rounds, latest first. The marker alone is not enough to
-    key a recipe on: it is one-shot, consumed the moment a specialist-requested
-    build is enqueued, so by the time the recipe is emitted the build it points
-    at has usually cleared it. The kept rounds live as long as the recipe does,
-    and a build requested by a round that was kept is part of the accepted stack
-    whether or not it was the last one.
+    otherwise the kept rounds, latest first. The marker alone is not enough: it
+    is one-shot, consumed the moment a specialist-requested build is enqueued, so
+    the build it points at has usually cleared it by the KEEP. A build requested
+    by a round that was kept is part of the accepted stack whether or not it was
+    the last one.
 
     A sentinel is recognized by that equality alone, never by the absence of an
     outcome: routing merges its fields into the attempt row of the same build
@@ -162,8 +161,7 @@ def keep_assertion_packages(
             linked build's routing sentinel names.
 
     Returns:
-        The names to assert, empty when no source names any, which the
-        sufficiency rules read as an assertion set never observed at the KEEP.
+        The names to assert, empty when no source names any.
     """
     if provision_versions is not None:
         return tuple(str(name) for name in provision_versions)
@@ -191,8 +189,7 @@ def probe_environment_closure(
 
     Returns:
         ``(environment_closure, installed_versions_at_keep)``; both empty when
-        the probe cannot run or returns nothing, which the sufficiency rules
-        read as absent rather than as an empty environment.
+        the probe cannot run or returns nothing.
     """
     if not interpreter:
         return {}, {}

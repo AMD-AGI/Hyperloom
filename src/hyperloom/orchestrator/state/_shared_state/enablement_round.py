@@ -206,8 +206,7 @@ class EnablementRound:
         """Record a round's outcome onto its ledger rows, its membership and its presence.
 
         A round with no task id of its own claims no rows: leaving them
-        ``unreported`` states that no lane observed them, which no rule reads
-        as verified.
+        ``unreported`` states that no lane observed them.
 
         Presence is per occurrence and succession is a separate fact: an entry *is*
         an entry of the accepted round, while another occurrence of the same digest
