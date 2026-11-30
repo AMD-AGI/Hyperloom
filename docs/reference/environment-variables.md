@@ -768,7 +768,8 @@ neighbour keeps causing may never stop). That pass is not bounded by the
 headroom: the server allocates most of its memory right after the drop, and
 the kernel reclaims the oldest pages, those the loader has consumed, first. A
 gradual loss, the kernel reclaiming pages when the server's memory and the
-reads meet the cgroup limit, is not read again. Servers on one host share the
+reads meet the cgroup limit, starts no refill; the gap pass below reads those
+pages back once the cgroup has room again. Servers on one host share the
 page cache, so a drop takes only what the other servers have not mapped; after
 its first pass and before it has read again, it therefore also reads the whole
 checkpoint again once when the cached total is below half of the most it held
@@ -779,7 +780,9 @@ below half; between passes, never while one reads, it therefore also reads the
 gap once: when at least 16 GiB of the files a pass has read is no longer cached,
 the cached total has not fallen for 10 s, and the cgroup memory limit leaves at
 least 16 GiB of headroom, it reads what is not cached of those files in the
-loader's order, as far as the headroom goes. That pass is not a refill: the two
+loader's order, as far as the headroom goes, once per server. It reads whatever
+is not cached, whatever took it: a drop during a pass, pages the kernel
+reclaimed at the cgroup limit, or a fall after a pass ended. That pass is not a refill: the two
 refills stay for a collapse. The gap is looked at every second between passes
 until the server is ready, and any 10 s without a fall (by more than 1 GiB between
 two samples) will do, so falls from other servers every 30-90 s only delay it by

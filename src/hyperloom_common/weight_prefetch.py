@@ -17,9 +17,9 @@ samples, every ``_POLL_INTERVAL_SEC``, how much of the checkpoint is cached (``m
 file), and when the cached total collapses, at least ``_COLLAPSE_SHARE`` of the most it held in the last
 ``_COLLAPSE_WINDOW_SEC`` gone, it ends the pass in progress, waits for the drop to end and reads the whole checkpoint
 once more in the loader's order; at most ``_MAX_REFILLS`` times.
-A gradual loss is not a drop: the kernel reclaiming the oldest pages, when the server's own memory and the reads meet
-the cgroup limit, takes a few GB a second, never most of a checkpoint at once, and reading those pages again would only
-evict others.
+A gradual loss is not a drop and starts no refill: the kernel reclaiming the oldest pages, when the server's own memory
+and the reads meet the cgroup limit, takes a few GB a second, never most of a checkpoint at once. Such pages are not
+left alone for good, though: the gap pass below reads them back once the cgroup has room again.
 
 The page cache is the host's, so servers on one host share the checkpoint's: a drop by one server takes only what no
 other server has mapped, while the others' loaders and reads keep the rest, and the cached total of a later server then
@@ -35,7 +35,8 @@ reads on past it, and the cached total neither collapses nor stays below half, y
 it also looks at the gap: the sampled bytes no longer cached of the files a pass has read. When the gap has been at
 least ``_MIN_GAP`` while the cached total did not fall for ``_GAP_STEADY_SEC``, and this cgroup's memory limit leaves at
 least ``_MIN_COLLAPSE`` of headroom, it reads what is not cached of those files (``mincore`` over each file), in the
-loader's order and bounded by the live headroom like the first pass; once. It looks after every sample between passes
+loader's order and bounded by the live headroom like the first pass; once per server. It reads whatever is not cached,
+whatever took it: a drop during a pass, pages the kernel reclaimed at the cgroup limit, or a fall after a pass ended. It looks after every sample between passes
 until the server is ready, so any such stretch will do, and records why a look did not read the gap. This read is not a
 refill: the refills stay for a collapse. Without a cgroup limit the gap is not filled: ``MemAvailable`` counts the cache
 itself, so the headroom there does not tell a drop from reclaim.
@@ -564,7 +565,6 @@ class WeightPrefetch:
                         rule = self._read_pass(
                             covered, watch, bounded=True, reason=_GAP, details={"gap_bytes": missing}
                         )
-                        gap.restart()
                 continue
             if refills >= _MAX_REFILLS:
                 log.info("weight prefetch: the checkpoint's page cache was dropped again; no refill is left")
