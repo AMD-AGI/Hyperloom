@@ -20,6 +20,16 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An enablement no longer writes replay scripts, a replay recipe or a byte
+  snapshot.** `reports/enablement/enablement_setup.sh`,
+  `enablement_setting.sh` and `setup_files/` are no longer written, the
+  accepted stack's files are no longer copied to
+  `optimization_stack/enablement/`, and the `enablement` event in
+  `session_breakdown.json` drops `ext.recipe` with its `replay_sufficiency`
+  verdict. The accepted stack is in `state.json` under `enablement`
+  (`kept_rounds`, `setup_commands`, `accepted_config`), and each round's
+  patches are under `reports/enablement/<task_id>/patches`. See
+  [Upgrade](reference/upgrade.md).
 - **SGLang is given the run's `MAX_MODEL_LEN`, and a multi-branch InferenceX
   session settles one.** A `MAX_MODEL_LEN` the run states, set by the operator
   or settled by `hyperloom optimize`, is now SGLang's `--context-length`,
