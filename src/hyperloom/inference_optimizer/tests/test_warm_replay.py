@@ -1318,46 +1318,90 @@ def test_promote_warm_replay_adopts_on_any_positive_gain(tmp_path):
     assert coord.shared_state.current_best["action"] == "replay_warm_recipe"
 
 
-def _settle_replay_measuring(tmp_path, *, expected_gain_pct: float, tput: float):
+def _settle_replay_measuring(tmp_path, *, tput: float, expected_tput: float | None, expected_gain_pct: float = 25.0):
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    coord.shared_state.warm_replay_outcome = {
-        "status": "in_flight",
-        "expected_gain_pct": expected_gain_pct,
-        "warm_recipe_tier": "exact",
-    }
+    outcome = {"status": "in_flight", "expected_gain_pct": expected_gain_pct, "warm_recipe_tier": "exact"}
+    if expected_tput is not None:
+        outcome["expected_tput"] = expected_tput
+    coord.shared_state.warm_replay_outcome = outcome
     task = _StubTask(params={"extra_server_args": "--attention-backend AITER", "baseline_tput_anchor": 600.0})
     coord.phase_prelude.promote_warm_replay({"status": "succeeded", "output_throughput": tput}, task=task)
     return coord
 
 
-def test_a_replay_far_below_the_expected_gain_is_adopted_and_flagged(tmp_path, caplog):
-    """+10% against an expected +25% still seeds the stack, and the shortfall is on the outcome and in the log."""
+def test_a_replay_far_below_the_recorded_throughput_is_adopted_and_flagged(tmp_path, caplog):
+    """660 tok/s against a recorded 800 still seeds the stack, and the shortfall is on the outcome and in the log."""
     with caplog.at_level("WARNING"):
-        coord = _settle_replay_measuring(tmp_path, expected_gain_pct=25.0, tput=660.0)
+        coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=800.0)
 
     outcome = coord.shared_state.warm_replay_outcome
     assert outcome["status"] == "reproduced"
-    assert outcome["below_expected_gain"] is True
+    assert outcome["below_expected_throughput"] is True
     assert len(coord.shared_state.optimization_stack) == 1
-    assert any("below the expected gain" in record.getMessage() for record in caplog.records)
+    assert any("below the recipe's recorded throughput" in record.getMessage() for record in caplog.records)
 
 
-def test_a_replay_near_the_expected_gain_is_not_flagged(tmp_path, caplog):
+def test_a_replay_near_the_recorded_throughput_is_not_flagged(tmp_path, caplog):
     with caplog.at_level("WARNING"):
-        coord = _settle_replay_measuring(tmp_path, expected_gain_pct=25.0, tput=738.0)
+        coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=700.0)
 
     outcome = coord.shared_state.warm_replay_outcome
     assert outcome["status"] == "reproduced"
-    assert "below_expected_gain" not in outcome
-    assert not any("below the expected gain" in record.getMessage() for record in caplog.records)
+    assert "below_expected_throughput" not in outcome
+    assert not any("below the recipe's recorded throughput" in record.getMessage() for record in caplog.records)
 
 
-def test_a_replay_without_an_expected_gain_is_not_flagged(tmp_path):
-    coord = _settle_replay_measuring(tmp_path, expected_gain_pct=0.0, tput=660.0)
+def test_a_replay_that_reaches_the_recorded_throughput_is_not_flagged_when_its_gain_is_small(tmp_path):
+    """The session's baseline is higher than the donor's, so +10% is all that is left to gain over it."""
+    coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=650.0, expected_gain_pct=42.6)
 
     outcome = coord.shared_state.warm_replay_outcome
     assert outcome["status"] == "reproduced"
-    assert "below_expected_gain" not in outcome
+    assert "below_expected_throughput" not in outcome
+
+
+def test_a_replay_without_a_recorded_throughput_is_not_flagged(tmp_path):
+    coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=None)
+
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "reproduced"
+    assert "below_expected_throughput" not in outcome
+
+
+@pytest.mark.asyncio
+async def test_warm_replay_records_the_recipe_throughput_it_is_judged_against(tmp_path):
+    recipe = _warm_recipe_t1()
+    recipe["recipe"]["attrs"]["best_throughput"] = 5430.9
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 5430.9
+    assert coord.shared_state.warm_replay_outcome["expected_tput"] == 5430.9
+
+
+@pytest.mark.asyncio
+async def test_a_borrowed_champion_has_no_recorded_throughput_to_be_judged_against(tmp_path):
+    recipe = _warm_recipe_t1()
+    context = {
+        "status": "hit",
+        "match": {"tier": "exact", "confidence": 0.85, "source": "gbrain"},
+        "recommended_replay": {
+            "extra_server_args": "--from-donor",
+            "extra_envs": {},
+            "expected_gain_pct": 25.0,
+            "best_throughput": 5430.9,
+            "config_tier": "family",
+            "donor_model": "donor-model",
+        },
+    }
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe, warm_start_context=context)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 0.0
 
 
 def test_promote_warm_replay_no_gain_is_drift(tmp_path):

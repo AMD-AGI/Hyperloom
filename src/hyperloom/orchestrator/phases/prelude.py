@@ -397,6 +397,16 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
                 gain = fallback
         return gain
 
+    @staticmethod
+    def _warm_expected_tput(config: Mapping[str, Any]) -> float:
+        """The throughput the replayed config recorded on this workload; 0 for a config borrowed from another one."""
+        if config["config_tier"] != "self":
+            return 0.0
+        replay = config["replay"]
+        if replay.get("extra_server_args") or replay.get("extra_envs"):
+            return to_float(replay.get("best_throughput"), 0.0)
+        return to_float(config["recipe_attrs"].get("best_throughput"), 0.0)
+
     def _replayable_patch_plan(
         self, config: Mapping[str, Any], sdk_replay: Mapping[str, Any], overlay: Mapping[str, Any], current_remote: bool
     ) -> list[Any] | None:
@@ -502,6 +512,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             "extra_envs": combined_envs,
             # Historical-gain anchor for the promote path's reproduce ratio.
             "warm_expected_gain_pct": self._warm_expected_gain(config["recipe_attrs"], config["donor_expected_gain"]),
+            "warm_expected_tput": self._warm_expected_tput(config),
             "warm_recipe_tier": tier,
             "warm_recipe_conf": conf,
             "workload_compatibility": workload,
@@ -610,6 +621,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             "config_donor_tier": params["config_donor_tier"],
             "config_source": params["config_source"],
             "expected_gain_pct": params["warm_expected_gain_pct"],
+            "expected_tput": params["warm_expected_tput"],
             "replay_task_id": task.task_id,
             "kernel_count": len(overlay["pending"]),
             "recipe_suppressed": recipe_suppressed,
