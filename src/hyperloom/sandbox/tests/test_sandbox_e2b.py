@@ -55,6 +55,8 @@ def _listed(sandbox_id: str, metadata: dict[str, str]) -> dict[str, Any]:
         "diskSizeMB": 1024,
         "state": "running",
         "metadata": metadata,
+        "pausedRetentionSeconds": None,
+        "expiresAt": None,
     }
 
 

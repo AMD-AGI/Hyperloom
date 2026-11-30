@@ -756,20 +756,52 @@ allows (`memory.max - memory.current` less a tenth of the limit, at least
 it samples every second how much of the checkpoint is cached. When that total
 collapses, at least three quarters of the most it held in the last 10 s gone
 (a loader that drops the checkpoint's page cache, such as SGLang's engram host
-table), it ends the pass in progress, waits 5 s and reads the whole checkpoint
-again in the loader's order, at most twice. That pass is not bounded by the
+table), it ends the pass in progress, waits for the drop to end and reads the
+whole checkpoint again in the loader's order, at most twice. A drop is not over
+when it is found: SGLang's engram host table drops its 48 files one after the
+other for tens of seconds, two servers on one host overlap their loops, and the
+drop is found 11-48 s before the loop ends (measured on hosted DeepSeek V4
+servers). A pass started then would skip the files the loop has not reached yet,
+which are still cached, and the loop would drop them after it. So before reading
+again it waits until the cached total has not fallen (by more than 1 GiB between
+two samples) for 10 s, at most 120 s, after which it reads anyway (falls a
+neighbour keeps causing may never stop). That pass is not bounded by the
 headroom: the server allocates most of its memory right after the drop, and
 the kernel reclaims the oldest pages, those the loader has consumed, first. A
 gradual loss, the kernel reclaiming pages when the server's memory and the
-reads meet the cgroup limit, is not read again. Servers on one host share the
+reads meet the cgroup limit, is not a collapse, and while it goes on no
+headroom is left for the level rule or the gap pass below; once the cgroup has room again those
+pages are read back like any other loss, by the level rule when it applies,
+else by the gap pass. Servers on one host share the
 page cache, so a drop takes only what the other servers have not mapped; after
 its first pass and before it has read again, it therefore also reads the whole
 checkpoint again once when the cached total is below half of the most it held
 while the cgroup still has at least 16 GiB of headroom (reclaim happens only at
-the limit). `weight_prefetch.json` records each pass (start, end, reason, bytes
-and files read, out of room), each drop found (time, rule, cache before and
-after), the most the cache held and, while no drop was found, a sample every
-10 s of the last 30 minutes. A
+the limit). A drop that lands while a pass reads again takes what that pass has
+read so far while the pass reads on, so the total neither collapses nor stays
+below half; between passes, never while one reads, it therefore also reads the
+gap once: when at least 16 GiB of the files a pass has read is no longer cached,
+the cached total has not fallen for 10 s, and the cgroup memory limit leaves at
+least 16 GiB of headroom, it reads what is not cached of those files in the
+loader's order, as far as the headroom goes, once per server. It reads whatever
+is not cached, whatever took it: a drop during a pass, pages the kernel
+reclaimed at the cgroup limit, or a fall after a pass ended. That pass is not a refill: the two
+refills stay for a collapse. The gap is looked at every second between passes
+until the server is ready, and any 10 s without a fall (by more than 1 GiB between
+two samples) will do, so falls from other servers every 30-90 s only delay it by
+10 s each. On a host without a cgroup memory limit the gap is
+not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
+drop from reclaim). `weight_prefetch.json` records each pass (start, end, reason
+`first`, `collapse`, `level` or `gap`, bytes and files read, out of room, and for
+a gap pass the gap it was read for, for a pass after a drop the seconds it waited
+for the drop to end, `settle_sec`, and whether that wait reached 120 s,
+`settle_capped`), each drop found (time, rule, cache before and
+after), the most the cache held, while no drop was found, a sample every
+10 s of the last 30 minutes, and the gap rule's last look (`gap`): whether it
+read the gap, when it last looked, why that look did not read it
+(`already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or
+`headroom_low`), the gap and headroom it saw, and how many looks ended for each
+reason, so a gap that was blocked is told from no gap. A
 checkpoint the round's account neither owns nor may write is read once and not
 refilled: Linux does not tell such an account which of its pages are cached, so
 each file is read whole by its size within the same headroom, and what the
