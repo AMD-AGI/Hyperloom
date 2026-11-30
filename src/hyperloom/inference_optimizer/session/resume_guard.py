@@ -22,6 +22,7 @@ from hyperloom_common.timeutil import now_iso
 
 from . import lock as session_lock
 from . import session_paths
+from .coordinator_db import DatabaseFromAnotherRelease, refuse_other_layout
 from .optimization_journal import journal_path
 from .paths import ENV_LEDGER_DIR, SESSION_FILES, db_path_for, ledger_mark_path, private_db_exists, shared_db_path_for
 
@@ -272,9 +273,12 @@ def ensure_resume_safe(session_dir: Path, *, owner_scope: str) -> None:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
+            refuse_other_layout(db)
             diagnostics = _inspect(db, owner_scope)
             if diagnostics:
                 diagnostics += _other_scopes(db, owner_scope)
+    except DatabaseFromAnotherRelease as exc:
+        raise ResumeBlocked(str(exc)) from exc
     except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
         raise ResumeBlocked(
             "cannot inspect persisted execution ownership read-only; resume is blocked. "
@@ -572,12 +576,15 @@ def _in_locked_ledger(session_dir: Path, update: Callable[[sqlite3.Connection, s
                 import pwd
 
                 db.row_factory = sqlite3.Row
+                refuse_other_layout(db)
                 db.execute("BEGIN IMMEDIATE")
                 return update(db, pwd.getpwuid(os.getuid()).pw_name, now_iso())
         finally:
             lock.release()
     except (session_lock.SessionAlreadyRunning, session_lock.SessionLockPathError) as exc:
         raise CleanupConfirmationError("cannot confirm cleanup while the session lock is unavailable") from exc
+    except DatabaseFromAnotherRelease as exc:
+        raise CleanupConfirmationError(str(exc)) from exc
     except (OSError, sqlite3.Error, KeyError) as exc:
         raise CleanupConfirmationError(
             "cannot confirm cleanup in the existing ownership database; no changes committed"

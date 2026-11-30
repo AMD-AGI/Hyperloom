@@ -53,19 +53,24 @@ A session is resumed by the release that wrote it. `hyperloom optimize
 are not supported on a session an earlier release wrote: finish it under that
 release, or start a new one.
 
-Nothing checks which release wrote a session. Most such resumes stop at the
-first field they misread, or at a recorded phase this release does not have.
-Two do not stop cleanly:
+`optimize --resume-from` and `recover` refuse a session whose
+`storage/coordinator.db` another release wrote, 1.2.0's included, before
+anything is read from its state or written to it, exit 2:
 
-* A session measured under other measurement semantics is admitted, and new
-  candidates are graded against the baseline and the KEEPs the earlier release
-  measured.
-* A `storage/coordinator.db` an earlier release wrote, 1.2.0's included, is
-  admitted. The first task that takes a lane then fails its lease insert
-  (`NOT NULL constraint failed`), every tick after it fails the same way, and
-  the session stops `emergency` after 25 failed ticks. On a database from
-  1.1.5 or earlier a tick with a message waiting for the Orchestration agent
-  fails after spending an Orchestration turn.
+```text
+ERROR: --resume-from coordinator.db was written by another Hyperloom release (table leases: columns acquired_at differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
+```
+
+The database's tables are compared with the ones this release creates; no
+version is recorded, so the refusal follows any change of a table. Opening such
+a database by any other route raises the same error and leaves the file as it
+was. A session recorded at a phase this release does not have is refused with
+the phase machine's message.
+
+One resume is not refused: a session measured under other measurement
+semantics whose database this release could have written is admitted, and new
+candidates are graded against the baseline and the KEEPs the earlier release
+measured. 1.2.0 and this release measure alike.
 
 ### Required: removed flags
 

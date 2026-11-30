@@ -24,9 +24,10 @@ it.
   --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
   `final-only`, a restart of a hosted run and `forge-loop --resume` are not
   supported on a session an earlier release wrote: finish it under that
-  release or start a new one. Nothing checks which release wrote a session,
-  and two such resumes do not stop cleanly (other measurement semantics, an
-  earlier release's `coordinator.db`); see [Upgrade](reference/upgrade.md).
+  release or start a new one. `optimize --resume-from` and `recover` refuse a
+  session whose `coordinator.db` another release wrote, naming the table that
+  differs, before anything is read or written; other measurement semantics are
+  not checked. See [Upgrade](reference/upgrade.md).
 - **SGLang is given the run's `MAX_MODEL_LEN`, and a multi-branch InferenceX
   session settles one.** A `MAX_MODEL_LEN` the run states, set by the operator
   or settled by `hyperloom optimize`, is now SGLang's `--context-length`,

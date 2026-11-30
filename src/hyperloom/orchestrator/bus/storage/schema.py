@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from hyperloom.inference_optimizer.session.coordinator_db import DDL
+
 
 # Default lane capacities; ``--research-lane-capacity`` overrides research_lane at boot.
 DEFAULT_LANE_CAPACITIES: dict[str, int] = {
@@ -18,112 +20,6 @@ DEFAULT_LANE_CAPACITIES: dict[str, int] = {
     "gpu_research_lane": 1,
     "build_lane": 1,
 }
-
-
-_DDL = [
-    # leases — lane ownership. Composite PK (lane, holder_id).
-    """
-    CREATE TABLE IF NOT EXISTS leases (
-        lane          TEXT    NOT NULL,
-        holder_id     TEXT    NOT NULL,
-        task_id       TEXT    NOT NULL,
-        action        TEXT    NOT NULL,
-        pid           INTEGER NOT NULL,
-        owner_scope   TEXT    NOT NULL DEFAULT '',
-        expires_at    TEXT    NOT NULL,
-        PRIMARY KEY (lane, holder_id)
-    )
-    """,
-    # lane_capacity — per-lane concurrency cap
-    """
-    CREATE TABLE IF NOT EXISTS lane_capacity (
-        lane     TEXT PRIMARY KEY,
-        capacity INTEGER NOT NULL
-    )
-    """,
-    # events — A2A message bus
-    """
-    CREATE TABLE IF NOT EXISTS events (
-        seq           INTEGER PRIMARY KEY AUTOINCREMENT,
-        msg_id        TEXT    NOT NULL UNIQUE,
-        from_agent    TEXT    NOT NULL,
-        to_agent      TEXT    NOT NULL,
-        topic         TEXT    NOT NULL,
-        in_reply_to   TEXT,
-        payload       TEXT    NOT NULL,
-        ts            TEXT    NOT NULL
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_events_to_agent ON events(to_agent, seq)",
-    "CREATE INDEX IF NOT EXISTS idx_events_topic ON events(topic, seq)",
-    # cursors — idempotent message processing
-    """
-    CREATE TABLE IF NOT EXISTS cursors (
-        agent              TEXT PRIMARY KEY,
-        last_processed_seq INTEGER NOT NULL
-    )
-    """,
-    # tasks — DelegatedTask state machine
-    """
-    CREATE TABLE IF NOT EXISTS tasks (
-        task_id          TEXT PRIMARY KEY,
-        kind             TEXT NOT NULL,
-        state            TEXT NOT NULL CHECK (state IN
-                           ('queued','running','succeeded','failed',
-                            'cancelled')),
-        params           TEXT NOT NULL,
-        idempotency_key  TEXT NOT NULL UNIQUE,
-        requires_lanes   TEXT NOT NULL DEFAULT '[]',
-        lease_ttl_sec    INTEGER NOT NULL DEFAULT 0,
-        history          TEXT NOT NULL DEFAULT '[]',
-        created_at       TEXT NOT NULL,
-        updated_at       TEXT NOT NULL
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_tasks_state ON tasks(state, updated_at)",
-    # gpu_leases — specialist GPU pool (separate from serving lanes)
-    """
-    CREATE TABLE IF NOT EXISTS gpu_leases (
-        gpu_id    INTEGER PRIMARY KEY,
-        holder_id TEXT    NOT NULL,
-        task_id   TEXT    NOT NULL
-    )
-    """,
-    # bringup_rounds — the durable mutex deciding whether another round may
-    # start. Only explicit settlement ends exclusion; timestamps describe budgets.
-    """
-    CREATE TABLE IF NOT EXISTS bringup_rounds (
-        round_id             TEXT    PRIMARY KEY,
-        state                TEXT    NOT NULL CHECK (state IN ('open','settled')),
-        outcome              TEXT    NOT NULL DEFAULT '',
-        holder_task_id       TEXT    NOT NULL,
-        fence                INTEGER NOT NULL DEFAULT 1,
-        opened_unix          REAL    NOT NULL,
-        renewed_unix         REAL    NOT NULL,
-        expires_unix         REAL    NOT NULL,
-        settled_unix         REAL
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_bringup_rounds_state ON bringup_rounds(state, opened_unix)",
-    # round_events — append-only audit trail. Every attempt lands here with
-    # its outcome, evidence and request id, applied or rejected.
-    """
-    CREATE TABLE IF NOT EXISTS round_events (
-        event_id      INTEGER PRIMARY KEY AUTOINCREMENT,
-        round_id      TEXT    NOT NULL,
-        request_id    TEXT    NOT NULL,
-        op            TEXT    NOT NULL,
-        result        TEXT    NOT NULL CHECK (result IN ('applied','rejected','duplicate')),
-        outcome       TEXT    NOT NULL DEFAULT '',
-        fence         INTEGER NOT NULL DEFAULT 0,
-        actor_task_id TEXT    NOT NULL DEFAULT '',
-        reason        TEXT    NOT NULL DEFAULT '',
-        evidence      TEXT    NOT NULL DEFAULT '{}',
-        recorded_unix REAL    NOT NULL
-    )
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_round_events_round ON round_events(round_id, event_id)",
-]
 
 
 def _seed_default_lane_capacity(cur: sqlite3.Cursor) -> None:
@@ -162,7 +58,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     cur = conn.cursor()
     try:
         cur.execute("BEGIN IMMEDIATE")
-        for stmt in _DDL:
+        for stmt in DDL:
             cur.execute(stmt)
         _seed_default_lane_capacity(cur)
         conn.commit()
