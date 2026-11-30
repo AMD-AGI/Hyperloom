@@ -305,7 +305,7 @@ def _check_chunk_quality(
             f"(threshold {threshold * 100:.0f}%) -- "
             f"{'zero GPU events' if sel_events == 0 else 'non-empty but substantively garbage'}. "
             "Most common cause for prefill-heavy workloads: profile window "
-            "misalignment (_workload_envs.delay_iters formula only considers "
+            "misalignment (workload_envs.delay_iters formula only considers "
             "OSL, so high-ISL workloads land in pure-decode windows)."
         ),
         "message": (

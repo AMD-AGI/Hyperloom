@@ -3,7 +3,7 @@
 
 """Shared helper for the ``explore`` executor's grid runs.
 
-Every round runs on inference_suite with the base launch its session froze (:func:`.suite.rounds.suite_route`).
+Every round runs on inference_suite with the base launch its session froze (:func:`..suite.rounds.suite_route`).
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ class GridLaunch:
     """How each round of a grid is launched: the server it runs on, and what the round is for.
 
     Without ``server_lifecycle`` and ``held`` the grid holds each variant's server: a variant whose point warms up
-    (:func:`.suite.held_test.warms_up`) is tested on one server, a discarded bench and then the measured one, and any
+    (:func:`..suite.held_test.warms_up`) is tested on one server, a discarded bench and then the measured one, and any
     other variant in one round on a server of its own. ``port`` is the port a server the grid holds answers on,
     whatever the variant's point names; without it a variant's test takes a free port, and a variant measured in one
     round the port its point names or a free one. With ``server_lifecycle`` the caller holds the server, and each

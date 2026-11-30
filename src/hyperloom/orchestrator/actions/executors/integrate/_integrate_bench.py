@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Benchmarking one applied patch, and the artifacts the benchmark runs against."""
+"""Benchmarking one applied patch."""
 
 from __future__ import annotations
 

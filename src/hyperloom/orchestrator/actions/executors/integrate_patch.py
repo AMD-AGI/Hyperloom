@@ -78,14 +78,10 @@ class IntegratePatchExecutor(
         if early is not None:
             return early
 
-        # Every stage from here on leaves something behind and crosses awaits while
-        # it is there: provisioning builds the attempt's runtime, and the apply and
-        # the gate both write the framework tree with the operator's uncommitted
-        # work set aside -- the apply stage writes a KB record on each of its
-        # failure verdicts. So the guard spans them all: whichever stage was
-        # running, the change window is undone, which takes the candidate back
-        # out and gives the operator's work back, and the stop is re-raised
-        # rather than graded.
+        # Every stage from here on leaves something behind across an await: a
+        # provisioned runtime, then a framework tree written with the operator's
+        # uncommitted work set aside. A stop in any of them undoes the change
+        # window and is re-raised rather than graded.
         try:
             # The runtime is provisioned AFTER the Critic gate (in _stage_resolve)
             # and BEFORE any patch apply / setup replay.

@@ -3,9 +3,9 @@
 
 """Shared value types and helpers for the ``explore`` executor's grid runs.
 
-A grid round of a session that froze a base launch (:func:`.suite.rounds.suite_route`) runs through
-:func:`run_grid_suite_round`: as a round of the held test it names (:class:`.suite.held_test.HeldPass`), or else on a
-server held as the point's ``server_lifecycle`` block says (:func:`.suite.rounds.point_server`). Either way the round
+A grid round of a session that froze a base launch (:func:`..suite.rounds.suite_route`) runs through
+:func:`run_grid_suite_round`: as a round of the held test it names (:class:`..suite.held_test.HeldPass`), or else on a
+server held as the point's ``server_lifecycle`` block says (:func:`..suite.rounds.point_server`). Either way the round
 is handed back the way the grid reads a finished benchmark process: a round the session deadline or a cancel stopped
 exits with the sentinel the grid reads as the run's own stop, any other failed step exits ``1``, and the grid records
 it under that step's error class (:func:`failed_step_class`).

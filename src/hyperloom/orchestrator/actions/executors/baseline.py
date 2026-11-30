@@ -3,9 +3,9 @@
 
 """Real ``baseline`` ActionRunner — runs the benchmark rounds of a baseline measurement.
 
-Every round runs on inference_suite with the base launch its session froze (:func:`.suite.rounds.suite_route`).
-``BenchmarkRunExecutor`` is the benchmark round shared by every action that runs one; ``BaselineExecutor`` adds the
-baseline timeline event and the benchmark watchdog.
+Every round runs on inference_suite with the base launch its session froze
+(:func:`hyperloom.rounds.suite.rounds.suite_route`). ``BenchmarkRunExecutor`` is the benchmark round shared by every
+action that runs one; ``BaselineExecutor`` adds the baseline timeline event and the benchmark watchdog.
 """
 
 from __future__ import annotations
