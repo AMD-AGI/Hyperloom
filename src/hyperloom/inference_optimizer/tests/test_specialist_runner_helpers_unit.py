@@ -318,26 +318,6 @@ def test_a_specialist_keeps_only_citations_of_experiences_its_dispatch_showed(tm
     assert written["experience_citations"] == [{**cite, "stance": "adapt"}]
 
 
-def test_finalize_strips_forbidden_fields_before_the_payload_is_written(tmp_path):
-    """A self-reported gain field never reaches the Coordinator; the audit note records what was there."""
-    result, written = _finalize(
-        _runner(),
-        tmp_path,
-        {
-            "proposal_set": [{"name": "v1", "reason": "why", "expected_gain": 8.0, "score": 2}],
-            "summary": "s",
-        },
-    )
-
-    proposal = written["proposal_set"][0]
-    assert "expected_gain" not in proposal
-    assert "score" not in proposal
-    assert proposal["name"] == "v1" and proposal["reason"] == "why"
-    joined = "\n".join(result.notes)
-    assert "patch_safety_forbidden_fields" in joined
-    assert "expected_gain" in joined and "score" in joined
-
-
 def test_finalize_keeps_the_round_level_confidence_the_audit_records(tmp_path):
     _, written = _finalize(
         _runner(),

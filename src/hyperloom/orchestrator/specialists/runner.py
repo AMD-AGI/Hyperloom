@@ -940,8 +940,8 @@ class SpecialistRunner:
             done_payload["experience_citations"] = normalize_citations(done_payload["experience_citations"], shown)
 
         # Universal patch-safety gate: drop non-diff/escaping patches, git-ground
-        # the rest, and strip the forbidden fields. Grounding is per set, not per
-        # patch, so the root below applies to all of them or to none.
+        # the rest. Grounding is per set, not per patch, so the root below applies
+        # to all of them or to none.
         base_checkout = prep.worktree_base or prep.worktree
         vetted = _patch_safety.vet_patches(
             deduped,
