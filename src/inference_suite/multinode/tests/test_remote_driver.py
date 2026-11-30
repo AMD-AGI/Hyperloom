@@ -52,6 +52,22 @@ def test_driver_spawns_then_kills_a_detached_server(tmp_path):
     assert _drive(tmp_path, "stop")["action"] == "none"
 
 
+def test_a_server_whose_environment_reads_empty_is_replaced_with_the_containers(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote_driver, "_CONTAINER_PID", os.getpid())
+    exited = subprocess.Popen(["true"])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and _alive(exited.pid):
+        time.sleep(0.05)
+    snapshot = tmp_path / "server.pid.environ"
+    snapshot.write_bytes(b"")
+    try:
+        environ = remote_driver.baseline_environ(exited.pid, str(snapshot))
+    finally:
+        exited.wait()
+    assert f"PATH={os.environ['PATH']}" in environ
+    assert f"PATH={os.environ['PATH']}".encode() in snapshot.read_bytes()
+
+
 def test_direct_mode_stops_only_the_server_it_recorded(tmp_path):
     decoy = subprocess.Popen(["sleep", f"37{os.getpid()}"])
     try:
