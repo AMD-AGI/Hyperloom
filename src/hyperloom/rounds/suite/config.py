@@ -65,7 +65,13 @@ from hyperloom.common.outside_facts import (
 from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
 from hyperloom.inference_optimizer.framework_registry import extra_args_env, shipped_config_name
 from hyperloom.inference_optimizer.session.paths import asset_root
-from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv, remove_server_args
+from inference_suite.argv import (
+    argv_flag_occurrences,
+    canonical_flag_name,
+    is_flag,
+    normalize_argv,
+    remove_server_args,
+)
 from inference_suite.contracts import (
     AGENTX_CLIENT_ENV_PREFIX,
     AGENTX_DEFAULT_DURATION_SEC,
@@ -829,7 +835,7 @@ def _flag_groups(argv: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
     groups: dict[str, tuple[str, ...]] = {}
     name = ""
     for token in argv:
-        if argv_flag_occurrences([token]):
+        if is_flag(token):
             name = canonical_flag_name(token)
             groups[name] = (token,)
         elif name:
