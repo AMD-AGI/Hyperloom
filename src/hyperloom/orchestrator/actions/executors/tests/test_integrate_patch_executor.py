@@ -1114,8 +1114,6 @@ async def test_enablement_keeps_when_server_boots(tmp_path: Path, monkeypatch):
 _KEEP_RECORD_KEYS = (
     "enablement_environment_closure",
     "enablement_installed_versions_at_keep",
-    "enablement_levers_without_readers",
-    "enablement_build_extensions_not_carried",
 )
 
 
@@ -1165,12 +1163,16 @@ async def test_a_keep_whose_materialized_config_is_unreadable_records_no_keep_ev
 async def test_a_value_error_inside_the_keep_capture_is_not_read_as_an_unreadable_config(tmp_path: Path, monkeypatch):
     """Only an unreadable config ends as "kept, no records"; a defect elsewhere in the capture raises."""
 
-    def _defect(*_args, **_kwargs):
-        raise ValueError("a defect in the capture, not an unreadable config")
+    from hyperloom.orchestrator.enablement.recipe import keep_probe
 
-    from hyperloom.orchestrator.enablement.recipe import keep_records
+    probe = keep_probe.probe_keep_environment
 
-    monkeypatch.setattr(keep_records, "levers_without_readers", _defect)
+    def _defect(*args, **kwargs):
+        if "materialized_config" in kwargs:
+            raise ValueError("a defect in the capture, not an unreadable config")
+        return probe(*args, **kwargs)
+
+    monkeypatch.setattr(keep_probe, "probe_keep_environment", _defect)
 
     with pytest.raises(ValueError, match="a defect in the capture"):
         await _run_enablement_integrate(tmp_path, monkeypatch, booted=True)

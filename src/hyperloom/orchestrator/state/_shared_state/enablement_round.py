@@ -18,13 +18,6 @@ _KEEP_OBSERVED_FIELDS = (
     "installed_versions_at_keep",
 )
 
-#: Observed fields whose value is meaningful beyond truthiness, so the
-#: truthy-or-empty coercion the others get would destroy them. ``None`` here
-#: says the observation could not be made, which the sufficiency rules read as
-#: a reason to refuse -- collapsing it into an empty mapping would read as a
-#: clean scan and certify exactly what the observation exists to withhold.
-_KEEP_TRISTATE_FIELDS = ("build_extensions_not_carried", "levers_without_readers")
-
 
 @dataclass
 class EnablementRound:
@@ -107,14 +100,6 @@ class EnablementRound:
     # Version assertions observed AT the KEEP, after every mutation that reaches
     # the launched image.
     installed_versions_at_keep: dict = field(default_factory=dict)
-    # Compiled extensions the linked build produced for the framework package
-    # that the framework root does not carry. A build installs nothing itself:
-    # its outputs travel only as artifacts a specialist declares one by one.
-    build_extensions_not_carried: list = field(default_factory=list)
-    # Accepted env levers in the framework's own namespace that nothing in the
-    # framework tree reads. A lever is accepted because a round advanced, not
-    # because a reader was shown to exist.
-    levers_without_readers: list = field(default_factory=list)
     # {interpreter_tag, interpreter, distributions} of the accepted runtime.
     environment_closure: dict = field(default_factory=dict)
     # The same observation, read once before the stack's first setup command:
@@ -207,10 +192,6 @@ class EnablementRound:
         """
         for name in _KEEP_OBSERVED_FIELDS:
             setattr(self, name, result.get(f"enablement_{name}") or {})
-        for name in _KEEP_TRISTATE_FIELDS:
-            key = f"enablement_{name}"
-            if key in result:
-                setattr(self, name, result[key])
 
     def stack_files(self) -> set[str]:
         """Every file the accepted stack still reads: its patches and the sources of its artifacts."""

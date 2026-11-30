@@ -20,7 +20,7 @@ from ....bringup import (
     verdict_of,
 )
 from ....bringup.persist import LoadedObservation
-from ....enablement.recipe import keep_probe, keep_records
+from ....enablement.recipe import keep_probe
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from .._accuracy_gate import enablement_correctness
 from .._integrate_attempt import IntegrateAttempt
@@ -396,8 +396,8 @@ class EnablementGateMixin:
             kept_result.update(self._enablement_keep_records(attempt, params=params, bench_result=bench_result))
         except (OSError, subprocess.SubprocessError, ConfigUnreadable):
             # An observation beside the verdict: a capture that cannot read the
-            # tree or the graded config, or spawn the probe, leaves the record
-            # empty rather than failing the round.
+            # graded config or spawn the probe leaves the record empty rather
+            # than failing the round.
             log.exception("integrate_patch: enablement KEEP record capture failed")
         return kept_result
 
@@ -408,14 +408,13 @@ class EnablementGateMixin:
         params: dict[str, Any],
         bench_result: dict[str, Any],
     ) -> dict[str, Any]:
-        """Capture the environment and tree observations of this KEEP."""
-        enablement = attempt.shared_state.enablement
+        """Capture the environment this KEEP was graded in."""
         materialized_config = str(bench_result.get("materialized_config") or "")
         framework = keep_probe.graded_framework(params, materialized_config)
         closure, assertions = keep_probe.probe_keep_environment(
             params,
             keep_probe.KeepEvidence(
-                build_manifest=enablement.build_manifest,
+                build_manifest=attempt.shared_state.enablement.build_manifest,
                 specialist_task_id=attempt.specialist_task_id,
                 provision_result=attempt.provision_result,
             ),
@@ -425,17 +424,6 @@ class EnablementGateMixin:
         return {
             "enablement_environment_closure": closure,
             "enablement_installed_versions_at_keep": assertions,
-            "enablement_build_extensions_not_carried": keep_records.build_extensions_not_carried(
-                enablement,
-                attempt.framework_root,
-                specialist_task_id=attempt.specialist_task_id,
-            ),
-            "enablement_levers_without_readers": keep_records.levers_without_readers(
-                enablement,
-                attempt.framework_root,
-                framework=framework,
-                effective_config=bench_result.get("effective_config"),
-            ),
         }
 
     @staticmethod

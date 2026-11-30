@@ -43,12 +43,10 @@ def test_setup_commands_stack_once_each_in_the_order_they_ran():
     assert rnd.setup_commands == ["pip install a", "pip install b"]
 
 
-def test_a_keep_replaces_observations_and_keeps_an_unobservable_tristate():
-    rnd = EnablementRound(environment_closure={"distributions": {"a": "1"}}, build_extensions_not_carried=[])
-    rnd.record_keep({"enablement_build_extensions_not_carried": None})
+def test_a_keep_replaces_observations():
+    rnd = EnablementRound(environment_closure={"distributions": {"a": "1"}})
+    rnd.record_keep({})
     assert rnd.environment_closure == {}
-    assert rnd.build_extensions_not_carried is None
-    assert rnd.levers_without_readers == []
 
 
 def test_the_setup_ledger_only_grows():
