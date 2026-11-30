@@ -215,6 +215,39 @@ def test_disabled_patterns_ignore_lowercase_and_plural_mentions(tmp_path):
     assert _statuses(report)["feature_disabled"] == "not_detected"
 
 
+def test_a_bare_disabled_line_counts_only_for_a_fusion_or_an_optimization(tmp_path):
+    log = (
+        "Request logging is disabled\n"
+        "Telemetry is disabled\n"
+        "[2026-11-02 21:05:22] Response store is disabled. Stateful Responses require a store.\n"
+        "[2026-11-02 21:05:22] Cuda graph is disabled because deepep_mode=`normal`\n"
+        "[2026-11-02 21:05:22] Diffusion is disabled for this model\n"
+        "(APIServer pid=11) INFO 10-09 12:00:01 [api_server.py:210] Metrics export has been disabled\n"
+        "(APIServer pid=11) WARNING 10-09 12:00:01 [sleep.py:40] Sleep mode is not supported on this platform.\n"
+        "Colored output is not supported on this terminal\n"
+        "[2026-11-02 21:05:23] Graph optimization has been disabled\n"
+        "(EngineCore_DP0 pid=12) WARNING 10-09 12:00:02 [fusion.py:88] Allreduce fusion is not supported on this GPU\n"
+    )
+    report = scan_server_log(_write(tmp_path, log), "sglang")
+
+    assert _detected(report) == [("feature_disabled", "Allreduce fusion", 1), ("feature_disabled", "Graph", 1)]
+
+
+def test_a_lowercase_mention_earlier_on_the_line_does_not_hide_the_gate(tmp_path):
+    log = "[2026-11-02 21:05:22] fallback is supported only for TP1. HIP fusion is validated only for TP4 and TP8.\n"
+    report = scan_server_log(_write(tmp_path, log), "sglang")
+
+    assert _detected(report) == [("feature_disabled", "HIP fusion", 1)]
+
+
+def test_a_feature_name_longer_than_eighty_characters_is_not_read(tmp_path):
+    name = "A" + "b" * 79
+    log = f"{name} optimization is disabled\n{name}b optimization is disabled\n"
+    report = scan_server_log(_write(tmp_path, log), "sglang")
+
+    assert _detected(report) == [("feature_disabled", name, 1)]
+
+
 SGLANG_COMM_LOG = (
     "[2026-09-10 14:31:35 TP3] [AR] All-reduce call path: NCCL (custom AR disabled)\n"
     "[2026-09-10 14:31:35 TP4] [AR] All-reduce call path: NCCL (custom AR disabled)\n"

@@ -71,20 +71,30 @@ def _named(subject: str) -> Callable[[re.Match[str]], str]:
     return lambda _match: subject
 
 
-#: A capitalised feature name of at most nine words that stays inside one sentence.
-_FEATURE = r"(?<!\w)([A-Z][\w()/+-]*(?: [\w()/+-]+){0,8}?)"
+_GATED = r"(?:validated|supported|enabled|tested)"
 #: Most specific first: a line names its gate before the generic "is disabled" that follows it, and the gate is the
-#: subject a fix clears even when another path still logs the same feature as disabled. A disable the run's own choice
-#: of another feature forces ("... is disabled because of using eagle speculative decoding") is not a lost path.
+#: subject a fix clears even when another path still logs the same feature as disabled. A bare "is disabled" is
+#: ordinary status ("Request logging is disabled"), so it counts only for what the framework calls a fusion or an
+#: optimization; SGLang prints no log level to tell the two apart.
 _FEATURE_DISABLED_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"\bDisabling ([^.:;,(\n]{1,80})"),
+    re.compile(rf" is (?:only {_GATED}|{_GATED} only) (?:for|on|with|when)\b"),
     re.compile(
-        _FEATURE + r" is (?:only (?:validated|supported|enabled|tested)|(?:validated|supported|enabled|tested) only)"
-        r" (?:for|on|with|when)\b"
+        r" (?:(?<=\b[Ff]usion )|[Oo]ptimi[sz]ation )"
+        r"(?:(?:is )?(?:unsupported|not supported) (?:for|on) (?:this|the current)|(?:is|has been) disabled)\b"
     ),
-    re.compile(_FEATURE + r" (?:is )?(?:unsupported|not supported) (?:for|on) (?:this|the current)\b"),
-    re.compile(_FEATURE + r" (?:optimi[sz]ation )?(?:is|has been) disabled\b(?! because of using\b)"),
 )
+_FEATURE_NAME_MAX_CHARS = 80
+#: The capitalised name, inside one sentence, that runs up to a matched phrase.
+_FEATURE_NAME_RE = re.compile(rf"(?<!\w)[A-Z][\w()/+ -]{{0,{_FEATURE_NAME_MAX_CHARS - 1}}}$")
+
+
+def _disabled_feature(match: re.Match[str]) -> str:
+    """The feature a matched phrase is about; empty when no capitalised name runs up to the phrase."""
+    if match.re.groups:
+        return match.group(1).strip()
+    name = _FEATURE_NAME_RE.search(match.string, max(0, match.start() - _FEATURE_NAME_MAX_CHARS), match.start())
+    return name.group(0) if name is not None else ""
 
 
 _LINE_RULES: tuple[_LineRule, ...] = (
@@ -100,7 +110,7 @@ _LINE_RULES: tuple[_LineRule, ...] = (
         rule_id="feature_disabled",
         category=PERF_PATH,
         patterns=_FEATURE_DISABLED_PATTERNS,
-        subject=_first_group_or_match,
+        subject=_disabled_feature,
     ),
     _LineRule(
         rule_id="capability_disabled",
@@ -193,15 +203,20 @@ def _status_finding(rule_id: str, status: str, reason: str) -> dict[str, Any]:
 
 
 def _apply_line_rules(line: str, line_rules: list[_LineRule], declared_env: Collection[str], hits: _Hits) -> None:
-    """Record the first matching pattern of every line rule that fires on ``line``."""
+    """Record the first subject every line rule names on ``line``."""
     for rule in line_rules:
-        for pattern in rule.patterns:
-            match = pattern.search(line)
-            if match is not None:
-                subject = rule.subject(match)
-                if not rule.declared_only or subject in declared_env:
-                    hits.add(rule.rule_id, subject, line)
-                break
+        subject = _first_subject(rule, line)
+        if subject and (not rule.declared_only or subject in declared_env):
+            hits.add(rule.rule_id, subject, line)
+
+
+def _first_subject(rule: _LineRule, line: str) -> str:
+    for pattern in rule.patterns:
+        for match in pattern.finditer(line):
+            subject = rule.subject(match)
+            if subject:
+                return subject
+    return ""
 
 
 def _track_traceback(line: str, traceback_line: str, hits: _Hits) -> str:
