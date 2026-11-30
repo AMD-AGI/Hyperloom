@@ -22,6 +22,12 @@ KEEP_STATUSES: frozenset[str] = frozenset({"kept", "advanced", "kept_inert"})
 #: False on a variant a pre-bench filter dropped, which reached the bench and was never launched.
 RESULT_BENCHED = "benched"
 
+#: True on a result whose verdict the performance gate reached on a round the session could grade against its base:
+#: the candidate was judged, on that comparison or on the accuracy or switch-off parity it then owed. Absent or
+#: false on every other result, which is no verdict on the candidate: among them a parity leg that returned no
+#: throughput or had no base to compare with.
+RESULT_GRADED = "graded"
+
 #: Set on every result of an attempt that reached the apply stage: whether it put changed framework code where its
 #: server imports from (:attr:`IntegrateAttempt.changes_framework`), so a reader of the result can attribute a
 #: framework the server could not import.
@@ -35,8 +41,7 @@ FILTERED_BEFORE_BENCH_CLASS = "filtered_before_bench"
 
 #: Where the patches this action applies came from. Every source lands through
 #: the same apply / vet / bench / KEEP-REVERT pipeline below; they differ only
-#: in how the diff is obtained and, for ``upstream_pr``, in which gate admitted
-#: it (see :meth:`IntegratePatchExecutor._stage_resolve`).
+#: in how the diff is obtained (see :meth:`IntegratePatchExecutor._stage_resolve`).
 PATCH_SOURCE_SPECIALIST = "specialist_authored"
 
 PATCH_SOURCE_UPSTREAM_PR = "upstream_pr"

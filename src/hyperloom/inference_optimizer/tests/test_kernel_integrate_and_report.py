@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-import subprocess
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,12 +17,10 @@ import yaml
 
 from hyperloom.orchestrator.kernel import request_handlers as krh
 from hyperloom.orchestrator.actions.executors.report import ReportExecutor
-from hyperloom.orchestrator.roles import (
-    MockBackend,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 from hyperloom.orchestrator.loop.sub_agent_runner import (
@@ -57,7 +54,7 @@ def _heartbeat() -> Intent:
 
 def _backends_silent() -> dict[str, object]:
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
-    return {n: MockBackend(silent, name=n) for n in ("orchestration", "critic")}
+    return {"orchestration": MockBackend(silent, name="orchestration")}
 
 
 def _write_baseline_yaml(path: Path) -> None:
@@ -80,38 +77,6 @@ def _write_baseline_yaml(path: Path) -> None:
     }
     with path.open("w") as f:
         yaml.safe_dump(cfg, f)
-
-
-def _fake_workspace(slot: Path, *, tput: float = 800.0, accuracy: float | None = None) -> Path:
-    workspace = slot / "benchmark_sglang_smoke"
-    workspace.mkdir(parents=True, exist_ok=True)
-    if accuracy is not None:
-        # Mimic the lm-eval output the serving GSM8K run leaves behind.
-        (workspace / "results_gsm8k.json").write_text(
-            json.dumps({"results": {"gsm8k": {"exact_match,strict-match": accuracy}}}),
-            encoding="utf-8",
-        )
-    (workspace / "benchmark_report.json").write_text(
-        json.dumps(
-            {
-                "success": True,
-                "framework": "sglang",
-                "model": "/path/models/Qwen-Qwen3-8B",
-                "throughput": {
-                    "request_throughput": tput / 256,
-                    "output_throughput": tput,
-                    "total_token_throughput": tput * 2,
-                    "completed_requests": 80,
-                    "duration_seconds": 25.0,
-                },
-                "latency": {
-                    "ttft": {"mean_ms": 140, "p99_ms": 158},
-                    "e2el": {"mean_ms": 2500, "p99_ms": 2580},
-                },
-            }
-        )
-    )
-    return workspace
 
 
 def _write_patch_pair(
@@ -201,7 +166,7 @@ def graded_integrate_case(native_benchmark, session_dir, tmp_path, monkeypatch):
         if "input_throughput" in measurement and "total_token_throughput" in measurement:
             measurement["input_throughput"] = measurement["total_token_throughput"] - measurement["output_throughput"]
         measurement["workspace"] = str(workspace)
-        measurement["report_path"] = str(workspace / "benchmark_report.json")
+        measurement["report_path"] = str(workspace / "report.json")
         Path(measurement["report_path"]).write_text(json.dumps(measurement), encoding="utf-8")
         return measurement
 
@@ -915,15 +880,6 @@ def test_resolve_integrate_payload_fills_source_when_patch_path_present(
 # integrate_handler accuracy gate
 
 
-def _runner(*, tput: float, accuracy: float | None):
-    def _fake_run(cmd, *args, **kwargs):
-        out_idx = cmd.index("--output-dir")
-        _fake_workspace(Path(cmd[out_idx + 1]), tput=tput, accuracy=accuracy)
-        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="ok", stderr="")
-
-    return _fake_run
-
-
 @pytest.mark.asyncio
 async def test_integrate_handler_fails_when_patch_inputs_missing(
     session_dir,
@@ -1048,10 +1004,7 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
     try:
         await c.router.handle_intent(
             "orchestration",
-            Intent(
-                type=IntentType.PROPOSE_ACTION,
-                payload={"action_name": "baseline", "predicted_gain_pct": 0.0},
-            ),
+            Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"}),
         )
         # The real baseline action would have set this on completion, and PRELUDE would have handed over to
         # FRAMEWORK_AGENT, where explore is proposable.
@@ -1060,11 +1013,10 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
         await c.router.handle_intent(
             "orchestration",
             Intent(
-                type=IntentType.PROPOSE_ACTION,
+                type=IntentType.DELEGATE,
                 # Admission refuses an explore with nothing to measure.
                 payload={
                     "action_name": "explore",
-                    "predicted_gain_pct": 5.0,
                     "params": {
                         "grid": [{"name": "chunked_prefill", "extra_server_args": "--chunked-prefill-size 4096"}]
                     },
@@ -1087,7 +1039,7 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
     db = SqliteConnection(tmp_path_helper(session_dir))
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr, session_dir=session_dir)
+    sub = SubAgentRunner(locks, tr, RoundStore(db), session_dir=session_dir)
     sub.register_executor("report", ReportExecutor())
 
     task, _ = await tr.create_or_return_existing(
@@ -1110,7 +1062,7 @@ async def test_report_executor_writes_md_and_json(session_dir, record_alert):
     assert summary["baseline_tput"] == 800.0
     assert summary["cumulative_gain_validated"] == 12.5
     assert summary["stop_reason"] == "target_reached"
-    assert summary["event_counts_by_topic"].get("proposal", 0) == 2
+    assert summary["event_counts_by_topic"].get("event", 0) == 2
     assert summary["event_counts_by_topic"].get("alert", 0) == int(record_alert)
     alerts = [item for item in summary["highlights"] if item["topic"] == "alert"]
     assert len(alerts) == int(record_alert)

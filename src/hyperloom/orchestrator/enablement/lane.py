@@ -30,7 +30,7 @@ from ..loop.offload import offload
 from .params import ENABLEMENT_PARAMS_BUDGET_SEC
 from .artifacts import snapshot_round, write_setting_script
 from ..bringup import recorded_verdict, session_root
-from ..state.round_store import ADVANCED, BOOTED, FAILED, Round, RoundRequest
+from ..state.round_store import ADVANCED, BOOTED, FAILED, Round
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
 from .recipe.section import recipe_for
 
@@ -91,7 +91,6 @@ def _authoring_dispatch(
         attempt=attempt,
         failure_kind=str(params.get("enablement_failure_kind") or ""),
         launch_log=launch_log,
-        candidate_refs=params.get("enablement_candidate_refs"),
         mode=str(state.enablement_mode or ""),
         origin=state.enablement.origin or enablement_event.ORIGIN_BOOT,
     )
@@ -141,8 +140,7 @@ class EnablementLane(CoordinatorCollaborator):
             return ""
         launch_log = state.enablement.launch_log
         deadline = self._coord.run_deadline
-        # Reaches the network and stats a checkout on a network mount, so it
-        # runs off the tick; discovery degrades to repos-only at the deadline.
+        # Stats a checkout on a network mount, so it runs off the tick.
         params = await offload(
             lambda: self._coord.enablement_params.build_enablement_specialist_params(launch_log, attempt=stalled),
             deadline=Deadline.after(ENABLEMENT_PARAMS_BUDGET_SEC).tightened_to(deadline),
@@ -151,8 +149,6 @@ class EnablementLane(CoordinatorCollaborator):
         if params is None:
             await self._maybe_record_enablement_human_review(launch_log)
             return ""
-        # Recorded on the loop rather than by the thread that found them.
-        state.enablement.candidate_refs = [str(r) for r in params["enablement_candidate_refs"]]
         # Any build the previous round's specialist asked for, then an
         # auto-escalation when the residual gap is a compiled miss. Both are
         # no-ops when a matching build is already queued or running, and neither
@@ -296,8 +292,8 @@ class EnablementLane(CoordinatorCollaborator):
 
         acquired = await self.rounds.open(
             _authoring_round_id(holder),
-            RoundRequest(now_unix=time.time(), request_id=holder),
             holder_task_id=holder,
+            now_unix=time.time(),
             lease_sec=float(lease_ttl_sec),
             join=_join,
         )
@@ -324,7 +320,7 @@ class EnablementLane(CoordinatorCollaborator):
             holder: The round's holder task id.
 
         Returns:
-            bool: Whether a task or an undecided proposal still owes a result.
+            bool: Whether a task still owes a result.
         """
         from ..state.task_registry import TaskNotFound
 
@@ -334,13 +330,6 @@ class EnablementLane(CoordinatorCollaborator):
             task = None
         if task is not None and task.state in ("queued", "running"):
             return True
-        # Undecided proposal keeps the round open; once ruled, approve lands the task matched below and reject rearms
-        # directly, so it cannot defer forever.
-        for p in self.state.pending_proposals.values():
-            if p.action_name != "integrate_patch":
-                continue
-            if (p.payload.get("params") or {}).get("specialist_task_id") == holder:
-                return True
         for t in (await self.tasks.queued()) + (await self.tasks.running()):
             if t.kind == "integrate_patch" and t.params.get("specialist_task_id") == holder:
                 return True
@@ -353,12 +342,7 @@ class EnablementLane(CoordinatorCollaborator):
             round_row: The round as the store last reported it.
         """
         lease = max(_MIN_LEASE_SEC, float(round_row.expires_unix) - float(round_row.renewed_unix))
-        now = time.time()
-        await self.rounds.renew(
-            round_row,
-            RoundRequest(now_unix=now, request_id=f"renew:{round_row.round_id}:{round_row.fence}:{now:.0f}"),
-            lease_sec=lease,
-        )
+        await self.rounds.renew(round_row, now_unix=time.time(), lease_sec=lease)
 
     async def handoff_enablement_round(self, task: "Task") -> None:
         """Move the open round onto the integrate that consumes its deliverable.
@@ -382,8 +366,8 @@ class EnablementLane(CoordinatorCollaborator):
             lease = max(_MIN_LEASE_SEC, float(round_row.expires_unix) - float(round_row.renewed_unix))
         moved = await self.rounds.handoff(
             round_row,
-            RoundRequest(now_unix=time.time(), request_id=f"handoff:{task.task_id}"),
             new_holder_task_id=task.task_id,
+            now_unix=time.time(),
             lease_sec=lease,
         )
         if not moved.ok:
@@ -394,7 +378,7 @@ class EnablementLane(CoordinatorCollaborator):
                 moved.reason,
             )
 
-    async def settle_enablement_round(self, outcome: str, *, reason: str = "") -> None:
+    async def settle_enablement_round(self, outcome: str) -> None:
         """End the open round, if one is still open.
 
         A specialist that holds the round and has not started is cancelled: its
@@ -404,20 +388,11 @@ class EnablementLane(CoordinatorCollaborator):
         Args:
             outcome: What the round leaves behind; see the round store's
                 outcomes.
-            reason: Recorded on the settle's outbox row.
         """
         round_row = await self.rounds.held()
         if round_row is None:
             return
-        await self.rounds.settle(
-            round_row,
-            RoundRequest(
-                now_unix=time.time(),
-                request_id=f"settle:{round_row.round_id}:{round_row.fence}",
-                evidence={"reason": reason} if reason else {},
-            ),
-            outcome=outcome,
-        )
+        await self.rounds.settle(round_row, outcome=outcome, now_unix=time.time())
         holder = round_row.holder_task_id
         if await self.tasks.cancel_if_queued(holder, kind="specialist", reason="enablement_round_settled"):
             log.info("ENABLEMENT: cancelled specialist %s; its round was settled before it started", holder)
@@ -448,7 +423,7 @@ class EnablementLane(CoordinatorCollaborator):
         enablement.revalidation_task_id = ""
         enablement.origin = ""
         enablement.pending = False
-        await self.settle_enablement_round(BOOTED, reason=reason)
+        await self.settle_enablement_round(BOOTED)
         await self.close_lane_event(outcome=enablement_event.OUTCOME_SUCCEEDED, reason=reason)
 
     async def close_lane_event(self, *, outcome: str, reason: str) -> None:
@@ -580,7 +555,7 @@ class EnablementLane(CoordinatorCollaborator):
         setting_script = _archive_round(state, res, self.session_dir, attempt)
         outcome = await _answered_round_outcome(self.rounds, spec_tid, status=status)
         if outcome:
-            await self.settle_enablement_round(outcome, reason=status)
+            await self.settle_enablement_round(outcome)
         # Recorded after the accepted path is settled, because the row carries
         # it, and after the round is settled, because the streak the row states
         # is the one this round's own outcome left behind.
@@ -648,7 +623,7 @@ def _reset_baseline_failure_backstop(state: Any) -> None:
 
 
 def _stack_kept_runtime(state: Any, res: dict[str, Any]) -> None:
-    """Persist the accepted runtime, point the session framework tree at it, and keep the localization manifest."""
+    """Persist the accepted runtime, and point the session framework tree at it."""
     action = res.get("enablement_kept_stack_action")
     if isinstance(action, dict) and action:
         state.enablement.kept_stack_action = action
@@ -663,12 +638,6 @@ def _stack_kept_runtime(state: Any, res: dict[str, Any]) -> None:
         if source_root:
             point_session_framework_root(source_root, state.framework)
             state.framework_repo_path = source_root
-    # Record the localized closure manifest so it is not re-fetched on the next round.
-    manifest = res.get("enablement_localization_manifest")
-    if isinstance(manifest, dict) and manifest:
-        existing = list(state.enablement.localization_manifest or [])
-        existing.append(manifest)
-        state.enablement.localization_manifest = existing
 
 
 def _rearm_on_kept(state: Any, res: dict[str, Any]) -> None:

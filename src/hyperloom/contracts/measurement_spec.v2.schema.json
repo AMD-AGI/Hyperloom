@@ -145,6 +145,59 @@
             "null"
           ],
           "minLength": 1
+        },
+        "card": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "device_id",
+            "gfx",
+            "compute_units",
+            "memory_mib",
+            "memory_bandwidth_gbps",
+            "engine_clock_mhz"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "device_id": {
+              "type": "string"
+            },
+            "gfx": {
+              "type": "string",
+              "minLength": 1
+            },
+            "compute_units": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "memory_mib": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "memory_bandwidth_gbps": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "engine_clock_mhz": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
         }
       }
     },
@@ -376,7 +429,8 @@
               "kind": {
                 "enum": [
                   "package",
-                  "runtime"
+                  "runtime",
+                  "executable"
                 ]
               },
               "import_name": {
@@ -488,7 +542,7 @@
         },
         "builds": {
           "type": "array",
-          "description": "The ready native build of each runtime root, one each; absent from a sheet with no runtime root.",
+          "description": "The ready native build of each runtime and executable root, one each; absent from a sheet with neither.",
           "minItems": 1,
           "items": {
             "type": "object",

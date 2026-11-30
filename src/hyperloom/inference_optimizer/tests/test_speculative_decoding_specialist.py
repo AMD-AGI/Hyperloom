@@ -16,7 +16,6 @@ from hyperloom.orchestrator.policy.gate import PolicyGate
 from hyperloom.orchestrator.prompts.speculative_decoding_focus import speculative_decoding_focus
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
 from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.orchestrator.specialists.domains import get_domain, normalize_dispatch_tags
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -52,8 +51,7 @@ def test_orchestration_may_delegate_to_the_domain_under_its_own_kb_anchor():
     assert domain is not None
     assert domain.llm_selectable
     assert normalize_dispatch_tags({"domain": DOMAIN_KEY}) == ["speculative_decoding"]
-    gate = PolicyGate(role_registry=default_role_registry())
-    gate.shared_state = SharedState()
+    gate = PolicyGate()
     gate.validate_intent(
         "orchestration",
         Intent(
@@ -140,7 +138,7 @@ class _StubTask:
 )
 async def test_dispatch_tells_the_specialist_the_session_model(tmp_path, payload: dict[str, Any]):
     from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
-    from hyperloom.orchestrator.roles.mock_backend import MockBackend, MockTurn, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 
     state = SharedState(model_name=_NAME, model_path=_PATH, model_info={**_SUMMARY, "mtp_layers": 2})
     state.upsert_gap({"canonical_id": "gap.scout", "domain_hint": "speculative_decoding"})
@@ -148,8 +146,7 @@ async def test_dispatch_tells_the_specialist_the_session_model(tmp_path, payload
     idle = ScriptedPlan(turns=[MockTurn(intents=[])])
     coord = Coordinator(
         session_dir=tmp_path,
-        backends={name: MockBackend(idle) for name in ("orchestration", "critic")},
-        role_registry=default_role_registry(),
+        backends={"orchestration": MockBackend(idle)},
         advisory=AdvisoryServices(knowledge_plane=None),
     )
     params = {**payload, "mode": "research"}

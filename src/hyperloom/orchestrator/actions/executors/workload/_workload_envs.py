@@ -30,14 +30,14 @@ import yaml
 
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.outside_facts import ENV_EVAL_LIMIT, ENV_EVAL_TASKS, ENV_EVAL_TOKENIZED_REQUESTS
-from hyperloom.common.agentx_workload import is_agentx_client_key
+from hyperloom.common.agentx_workload import is_agentx_client_key, is_agentx_client_script
 from hyperloom.common.visible_devices import mask_tokens
 from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
 from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
-from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
-from hyperloom.common.perf_metric import agentx_enabled
+from hyperloom_common import gpu_card
+from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.common.env_safety import (
     BENCHMARK_SECRET_ENV_NAMES,
     BLOCKED_EXTERNAL_ENV_NAMES,
@@ -62,9 +62,11 @@ from hyperloom.inference_optimizer.grid_server_args import merge_server_args
 from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
 from hyperloom.inference_optimizer.grid_server_args import validate_server_args_shell_safe
 from inference_suite.argv import compact_json_server_args, remove_server_args
+from inference_suite import read_prompts
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
+from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
 from ..gpu._gpu_pin import pin_rocr_visible_devices
 from ..serving._server_argv import add_server_arg_unless_pinned, seal_server_argv
 from .._profile_setup import _AtomTracelensCaps, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile_caps
@@ -87,18 +89,21 @@ log = logging.getLogger(__name__)
 
 _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 
-# The aiter CK gemm_a8w8_bpreshuffle kernel ships for gfx942 / CDNA3 only; gfx950
-# has no such kernel. The gate is the arch, so the board list is read off the
-# board table rather than typed out beside it.
-_GFX942_GPU_TYPES = frozenset(product for product, board in AMD_GPU_BOARDS.items() if board.gfx == "gfx942")
-
-
 # SGLang graph-capture profiling flag shipped by the profile YAML, and the
 # eager flag that makes it a no-op. Literals rather than an import from
 # ``baseline``: that module imports this one, so the dependency only goes one
 # way.
 _SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
 _SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
+
+
+def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
+    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when ``--disable-cuda-graph`` leaves no
+    graph capture to profile."""
+    if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
+        return tokens
+    return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
+
 
 # Quality-reference env names, in resolution order. Every scriptable workload
 # needs this gate, so the contract is the framework-neutral ``HYPERLOOM_`` pair.
@@ -202,6 +207,12 @@ class FrameworkScriptMismatchError(ValueError):
     """
 
 
+class PromptDatasetError(ValueError):
+    """Raised when the prompts of a point's ``DATASET_PATH`` cannot be counted where the point is rendered."""
+
+    error_class = YAML_BUILD_ERROR
+
+
 def _coerce_workload_int_env(env_key: str, raw: str) -> int:
     """Coerce workload env values, accepting ``CONC`` comma ladders."""
     text = str(raw or "").strip()
@@ -233,27 +244,20 @@ def default_baseline_config() -> Path:
     return asset_root() / "assets" / "configs" / framework_registry.shipped_config_name("baseline", fw)
 
 
-def _finalize_framework_server_args(
-    bench: dict[str, Any], window: _RequestWindow, *, drop_moe_runner_backend: bool = False
-) -> None:
+def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindow) -> None:
     """Apply the final framework server-arg guard pipeline in place
-    (context-length/watchdog/attention/MoE/dedup/compact/shell-safe); order is fixed.
+    (context-length/watchdog/attention/dedup/compact/shell-safe); order is fixed.
 
     1. --context-length cap: sglang sizes max_total_tokens off the model's
        max_position_embeddings, so a huge native window balloons the aiter
-       workspace past GPU memory. Cap to ISL+OSL+headroom, clamped to the
-       native window AND to the run's MAX_MODEL_LEN.
+       workspace past GPU memory. Serve the run's MAX_MODEL_LEN, else
+       ISL+OSL+headroom, clamped to the native window.
     2. MI300X cold-compile guard: raise sglang's scheduler watchdog so the
        first-request aiter JIT compile survives (the 300s default fires
        SIGQUIT mid-warmup on a cold aiter cache).
 
-    Steps 1-4b are sglang-scoped; steps 5 and 6 are vLLM/atom-scoped. The
-    inline comments below carry the per-step rationale.
-
-    ``drop_moe_runner_backend`` turns step 4 into a removal: the args are
-    already merged from every source (task params, ``$INFERENCE_OPTIMIZER_
-    SERVER_ARGS``, the reference recipe, the YAML base), so stripping here is
-    what guarantees a retry launches without the backend that killed it."""
+    Steps 1-3 are sglang-scoped; steps 4 and 5 are vLLM/atom-scoped. The
+    inline comments below carry the per-step rationale."""
     envs = bench["envs"]
     framework_env = server_args_env_name(bench.get("framework"))
     resolved_server_args = str(envs.get(framework_env, "")).strip()
@@ -274,20 +278,14 @@ def _finalize_framework_server_args(
         bench.get("framework"),
         bench.get("model"),
     )
-    # 4. MoE runner backend: left to sglang, whose ``--moe-runner-backend auto``
-    #    (the default) follows SGLANG_USE_AITER on current sglang/ROCm images.
-    #    A baseline retry can still ask to strip an inherited/pinned flag that
-    #    crashed the server.
-    if drop_moe_runner_backend and framework_env == "EXTRA_SGLANG_ARGS":
-        resolved_server_args = remove_moe_runner_backend_arg(resolved_server_args)
-    # 5. vLLM/atom argparse dedup: collapse repeated single-value flags to
+    # 4. vLLM/atom argparse dedup: collapse repeated single-value flags to
     #    last-wins (vLLM crashes EngineCoreProc on a duplicate); no-op for
     #    sglang.
     resolved_server_args = dedup_vllm_server_args(
         resolved_server_args,
         bench.get("framework"),
     )
-    # 6. JSON-valued flags (--speculative-config / --compilation-config /
+    # 5. JSON-valued flags (--speculative-config / --compilation-config /
     #    --hf-overrides ...): $EXTRA_VLLM_ARGS travels unquoted, so
     #    compact each JSON blob to be space-free so it survives as one shell
     #    word. No-op for arg strings with no JSON.
@@ -357,6 +355,9 @@ def _pin_workload_shape_envs(envs: dict[str, Any], *, in_session: bool) -> None:
     r_env = os.environ.get("RANDOM_RANGE_RATIO", "").strip()
     if r_env:
         envs["RANDOM_RANGE_RATIO"] = float(r_env)
+    dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
+    if dataset:
+        envs[DATASET_PATH_ENV] = dataset
     tp_from_yaml = envs.get("TP")
     if tp_from_yaml:
         resolved_tp = int(tp_from_yaml)
@@ -396,6 +397,32 @@ def num_prompts_per_conc(isl: int, osl: int) -> int:
     if seq_cost <= 4096:
         return 5
     return 3 if seq_cost <= 16384 else 2
+
+
+def round_num_prompts(conc: int, isl: int, osl: int, dataset: str = "") -> int:
+    """Requests a measured round sends: every prompt of the ``dataset`` file once, whatever its concurrency, else
+    ``conc`` times :func:`num_prompts_per_conc`. The file is read here, on the host that renders the point, as the
+    round's client reads it.
+
+    Raises:
+        PromptDatasetError: If the file cannot be read or a line of it holds no prompt.
+    """
+    if not dataset:
+        return conc * num_prompts_per_conc(isl, osl)
+    try:
+        return len(read_prompts(Path(dataset)))
+    except (OSError, ValueError) as exc:
+        raise PromptDatasetError(
+            f"the prompts of {DATASET_PATH_ENV} {dataset} cannot be counted on this host, which renders the round's "
+            f"request count from the file: {exc}"
+        ) from exc
+
+
+def _sent_dataset(bench: Mapping[str, Any]) -> str:
+    """The prompt dataset the round of ``bench`` sends; empty for AgentX, which replays traces whatever is set."""
+    if is_agentx_client_script(str(bench.get("benchmark_script") or "")):
+        return ""
+    return str(bench["envs"].get(DATASET_PATH_ENV) or "").strip()
 
 
 def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
@@ -450,7 +477,7 @@ def _shape_request_window(bench: dict[str, Any]) -> _RequestWindow:
             # window.
             envs["NUM_PROMPTS"] = profile_num_prompts
         elif "NUM_PROMPTS" not in envs:
-            envs["NUM_PROMPTS"] = conc_val * num_prompts_per_conc(isl_val, osl_val)
+            envs["NUM_PROMPTS"] = round_num_prompts(conc_val, isl_val, osl_val, _sent_dataset(bench))
         if "NUM_WARMUPS" not in envs:
             envs["NUM_WARMUPS"] = min(conc_val, 8)
     return _RequestWindow(
@@ -495,8 +522,6 @@ def _merge_caller_overrides(
     # Only ``benchmark.envs`` reaches the round, so ``--extra-env`` lands there for
     # every framework: vLLM Ray workers see MTP pins only this way.
     combined_extra: dict[str, Any] = dict(_operator_extra_env())
-    from hyperloom.common.agentx_workload import is_agentx_client_script
-
     if is_agentx_client_script(str(bench.get("benchmark_script") or "")):
         # The AgentX switch already settled these from the same pins; the raw
         # pin would undo its CONC scaling of the warmup grace.
@@ -537,13 +562,14 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
     # An eager profile cannot capture a CUDA graph, so the profile YAML's
     # ``--enable-profile-cuda-graph`` is dead weight the server still sets up
     # for. The two flags reach the env from different layers -- the YAML
-    # template vs the eager fallback folded into ``extra_server_args`` -- and
-    # only meet here, after every merge above, so this is the first point that
-    # can see the contradiction.
+    # template vs the disable flag folded into the server args -- and only
+    # meet here, after every merge above, so this is the first point that can
+    # see the contradiction.
     if framework_env == "EXTRA_SGLANG_ARGS":
         _sg_tokens = str(envs.get(framework_env, "")).split()
-        if _SGLANG_DISABLE_CUDA_GRAPH_FLAG in _sg_tokens and _SGLANG_PROFILE_CUDA_GRAPH_FLAG in _sg_tokens:
-            envs[framework_env] = " ".join(t for t in _sg_tokens if t != _SGLANG_PROFILE_CUDA_GRAPH_FLAG)
+        _kept = without_dead_cuda_graph_profile(_sg_tokens)
+        if _kept != _sg_tokens:
+            envs[framework_env] = " ".join(_kept)
             log.info(
                 "Dropping %s: %s is set, so there is no graph capture to profile.",
                 _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
@@ -716,9 +742,7 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env
 
 
-def _pin_runtime_build_envs(
-    bench: dict[str, Any], model_path: str | None, gpu_type: str | None, flydsl_source_dirs: bool
-) -> None:
+def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flydsl_source_dirs: bool) -> None:
     envs = bench["envs"]
     # FlyDSL folds only same-directory helpers into its JIT cache key, so a patched
     # helper one directory over is served from a stale binary. Naming the roots
@@ -732,14 +756,15 @@ def _pin_runtime_build_envs(
     # unless SGLANG_USE_AITER_FP8_PER_TOKEN=1 flips use_per_token_if_dynamic on
     # and routes the GEMM to aiter's CK gemm_a8w8_bpreshuffle. Inject it from
     # Hyperloom, strictly scoped to sglang + fp8 + gfx942 + that exact quant
-    # scheme so per-tensor and block-scale FP8 are never touched. setdefault so
-    # an operator-set value (YAML / extra_envs) always wins.
-    from hyperloom.inference_optimizer.gpu_types import _resolve_amd_gpu_type
-
+    # scheme so per-tensor and block-scale FP8 are never touched: that CK kernel
+    # ships for gfx942 only. setdefault so an operator-set value (YAML /
+    # extra_envs) always wins.
+    card = gpu_card.session_card()
     if (
         "sglang" in str(bench.get("framework") or "").lower()
         and str(bench.get("precision") or "").strip().lower() == "fp8"
-        and _resolve_amd_gpu_type(gpu_type) in _GFX942_GPU_TYPES
+        and card is not None
+        and card.gfx == "gfx942"
         and _fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
@@ -853,7 +878,6 @@ class MaterializeOptions:
 
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
-    drop_moe_runner_backend: bool = False
     flydsl_source_dirs: bool = False
     agentx_mode: bool | None = None
     grading: Mapping[str, Any] | None = None
@@ -993,10 +1017,10 @@ def materialize_config_with_envs(
     _settle_merged_server_args(bench, framework_env)
     _publish_scriptable_wiring(bench, window, options.establish_quality_ref)
     model_basename = _pin_model_launch_workarounds(bench, target.model_path)
-    _finalize_framework_server_args(bench, window, drop_moe_runner_backend=options.drop_moe_runner_backend)
+    _finalize_framework_server_args(bench, window)
     _pin_client_model_access(bench, target.model_path, model_basename)
     _pin_accuracy_eval_envs(envs)
-    _pin_runtime_build_envs(bench, target.model_path, target.gpu_type, options.flydsl_source_dirs)
+    _pin_runtime_build_envs(bench, target.model_path, options.flydsl_source_dirs)
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)
     _restate_profile_capture(envs, framework_env, window, replace_args)
     _apply_vllm_source_runtime(bench, envs)

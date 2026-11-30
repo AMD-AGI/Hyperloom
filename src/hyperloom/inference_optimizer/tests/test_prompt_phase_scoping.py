@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Phase scoping of the orchestration system prompt and the Critic judge bundle."""
+"""Phase scoping of the orchestration system prompt."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import pytest
 
 from hyperloom.inference_optimizer.session.paths import asset_system_prompts_dir
-from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
+from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE, COORDINATOR_INTERNAL_ACTIONS
 from hyperloom.orchestrator.phases import machine_state as _ps
 from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
 from hyperloom.orchestrator.prompts.prompt_builder import (
@@ -44,39 +44,54 @@ def _build(registry: dict, phase: str) -> str:
     )
 
 
-def test_cycle_strategy_is_rendered_in_place_of_the_default_arc(registry):
-    strategy = {
-        "focus": "moe_dispatch",
-        "score": 2.5,
-        "rationale": "not saturated in latest roofline snapshot",
-        "prior_cycles": [{"cycle": 1, "focus": "attention", "gain_delta": 1.2, "saturated_at_start": []}],
-    }
-    prompt = build_orchestration_prompt(
-        action_registry=registry,
-        enabled_actions=default_enabled_actions(no_kernel=False),
-        cycle=PromptCycle(macro_cycle=2, cycle_strategy=strategy, phase="FRAMEWORK_AGENT"),
-        assets=PromptAssets(rules_fragment_path=asset_system_prompts_dir() / "orchestration.md"),
-    )
+def test_the_cycle_directive_replaces_the_default_arc(registry):
+    def prompt(directive: str) -> str:
+        return build_orchestration_prompt(
+            action_registry=registry,
+            enabled_actions=default_enabled_actions(no_kernel=False),
+            cycle=PromptCycle(macro_cycle=2, cycle_directive=directive, phase="FRAMEWORK_AGENT"),
+            assets=PromptAssets(rules_fragment_path=asset_system_prompts_dir() / "orchestration.md"),
+        )
 
-    assert "focus=moe_dispatch" in prompt
-    assert "rationale: not saturated in latest roofline snapshot" in prompt
-    assert "previous cycles:" in prompt
-    assert "cycle=1 focus=attention" in prompt
-    assert "Default arc" not in prompt
+    assert "Default arc" in prompt("")
+    directed = prompt("go deep on MoE dispatch")
+    assert "go deep on MoE dispatch" in directed
+    assert "Default arc" not in directed
 
 
 # Phase-scoped modules render only where the behaviour exists
 def test_the_stop_step_asks_for_report_only_where_the_phase_admits_it(registry):
-    """Outside CLOSE a proposed ``report`` is refused at admission, so the prompt must not ask for one."""
+    """Outside CLOSE a delegated ``report`` is refused at admission, so the prompt must not ask for one."""
     for phase in _ps.PHASE_NAMES:
-        asks = "propose `report` once" in _build(registry, phase)
+        asks = "delegate `report` once" in _build(registry, phase)
         assert asks == ("report" in _ps.allowed_actions_for(phase)), phase
+
+
+def test_every_action_an_agent_queues_is_taught_as_a_delegate(registry):
+    """``delegate`` is the one verb that queues an action, so no phase's prompt may name another."""
+    for phase in ("", *_ps.PHASE_NAMES):
+        prompt = _build(registry, phase)
+        emits = [line.strip() for line in prompt.splitlines() if line.strip().startswith("EMIT:")]
+        assert "EMIT: delegate{action_name='baseline', params?={...}}" in emits, phase
+        assert all(emit.startswith(("EMIT: delegate{", "EMIT: REQUEST{", "EMIT: (no emit")) for emit in emits), phase
 
 
 def test_the_report_catalogue_entry_names_the_only_phase_that_admits_it(registry):
     """The catalogue entry renders in every phase, so it must not invite a ``report`` the phase refuses."""
     assert [phase for phase in _ps.PHASE_NAMES if "report" in _ps.allowed_actions_for(phase)] == [_ps.PHASE_CLOSE]
     assert "only in CLOSE" in registry["report"].description
+
+
+def test_an_action_the_coordinator_dispatches_has_no_proposal_template(registry):
+    """No phase admits a proposal for it, so its catalogue entry must not show how to send one."""
+    prompt = _build(registry, "")
+    assert "- **roofline**" in prompt
+    for name in COORDINATOR_INTERNAL_ACTIONS:
+        assert all(name not in _ps.allowed_actions_for(phase) for phase in _ps.PHASE_NAMES)
+        assert f"action_name='{name}'" not in prompt
+    lines = prompt.splitlines()
+    entry = next(i for i, line in enumerate(lines) if line.startswith("- **roofline**"))
+    assert lines[entry + 2].strip().startswith("EMIT: (no emit")
 
 
 @pytest.mark.parametrize(
@@ -196,7 +211,6 @@ def test_phase_seam_rescopes_the_override_and_keeps_the_cycle_directive(tmp_path
     assert calls[0]["macro_cycle"] == 3
     assert calls[0]["cycle_directive"] == "keep pushing MoE dispatch"
     assert calls[0]["phase"] == "KERNEL_AGENT"
-    assert calls[0].get("cycle_strategy") is not None
 
 
 def test_phase_seam_never_clobbers_a_user_supplied_prompt(tmp_path):
@@ -231,21 +245,7 @@ async def test_the_reseeded_override_is_what_the_orchestration_turn_loads(tmp_pa
 
     assert handler._reseed_orch_prompt_for_phase("EXPLORE") is True
 
-    assert await coord.conversation.load_system_prompt("orchestration") == "PROMPT[phase=EXPLORE]"
-
-
-def test_cycle_strategy_rows_do_not_nest_the_prior_cycles(tmp_path):
-    """The prior rows are rendered into the prompt, never stored inside the next row."""
-    handler, coord, calls = _machine_with_stub_coordinator(tmp_path)
-    state = coord.shared_state
-    for cycle in range(1, 5):
-        state.macro_cycle = cycle
-        coord.phase_macro_cycle.record_cycle_strategy_for_current_cycle()
-        handler._reseed_orch_prompt_for_phase("EXPLORE")
-
-    assert [row["cycle"] for row in state.cycle_strategy_log] == [1, 2, 3, 4]
-    assert all("prior_cycles" not in row for row in state.cycle_strategy_log)
-    assert len(calls[-1]["cycle_strategy"]["prior_cycles"]) == 3
+    assert coord.orch_prompt.get("orchestration") == "PROMPT[phase=EXPLORE]"
 
 
 @pytest.mark.parametrize(
@@ -254,10 +254,10 @@ def test_cycle_strategy_rows_do_not_nest_the_prior_cycles(tmp_path):
     ids=["open", "all_directions_saturated", "target_reached", "blank_target_reached"],
 )
 def test_reloop_line_and_transition_agree_at_the_cycle_limits(saturated, target_reached_at):
-    s = _render_state(_ps.PHASE_SWEEP)
+    s = _render_state(_ps.PHASE_CYCLE_END)
     s.saturated_directions = {"kv_cache": {"saturated": saturated}}
     s.target_reached_at = target_reached_at
-    s.last_conc_sweep = {"status": "succeeded", "summary": {"successful_pairs": 1}}
+    s.cycle_end_settled_cycle = s.macro_cycle
     transition = phase_transitions.compute_next_phase(s)
     loops_back = bool(transition) and transition[0] == _ps.PHASE_FRAMEWORK_AGENT
 
@@ -285,8 +285,8 @@ def test_phase_seam_survives_an_unwritable_session_dir(tmp_path):
     blocker.write_text("not a directory", encoding="utf-8")
     handler, coord, _calls = _machine_with_stub_coordinator(tmp_path)
 
-    assert handler._reseed_orch_prompt_for_phase("SWEEP") is True
-    assert coord.orch_prompt.overrides["orchestration"] == "PROMPT[phase=SWEEP]"
+    assert handler._reseed_orch_prompt_for_phase("CYCLE_END") is True
+    assert coord.orch_prompt.overrides["orchestration"] == "PROMPT[phase=CYCLE_END]"
 
 
 # Snapshot paths: one artefact per scope the model ran under
@@ -309,7 +309,7 @@ def test_boot_snapshot_records_the_phase_it_was_scoped_to(tmp_path):
 
     _snapshot_system_prompts(
         tmp_path,
-        prompts={"orchestration": "BOOT PROMPT", "critic": "CRITIC"},
+        prompts={"orchestration": "BOOT PROMPT"},
         orchestration_phase="PRELUDE",
         macro_cycle=0,
     )
@@ -319,8 +319,6 @@ def test_boot_snapshot_records_the_phase_it_was_scoped_to(tmp_path):
     assert (agents / "orchestration" / "system_prompt.c0.PRELUDE.snapshot.md").read_text(
         encoding="utf-8",
     ) == "BOOT PROMPT"
-    # Critic is not phase-scoped at the system-prompt level.
-    assert not (agents / "critic" / "system_prompt.c0.PRELUDE.snapshot.md").exists()
 
 
 def test_boot_snapshot_without_a_phase_keeps_the_legacy_layout(tmp_path):
@@ -331,40 +329,6 @@ def test_boot_snapshot_without_a_phase_keeps_the_legacy_layout(tmp_path):
     orch = tmp_path / "agents" / "orchestration"
     assert (orch / "system_prompt.c0.snapshot.md").read_text(encoding="utf-8") == "BOOT"
     assert list(orch.glob("system_prompt.c0.*.snapshot.md")) == []
-
-
-# Critic: phase is structurally deliverable and injected one phase at a time
-def test_judge_bundle_to_dict_carries_phase():
-    """The on-disk bundle records the phase, so audits are not misled."""
-    from hyperloom.agents.critic.runtime.decision_reviewer import JudgeBundle
-
-    bundle = JudgeBundle(session_id="s", phase="EXPLORE")
-    assert bundle.to_dict()["phase"] == "EXPLORE"
-
-
-def test_inject_phase_constraints_delivers_only_the_active_phase():
-    from hyperloom.orchestrator.roles._review_constraints import (
-        _PHASE_ORIENTATION,
-        _inject_phase_constraints,
-    )
-
-    bundle: dict = {"proposals": []}
-    _inject_phase_constraints(bundle, "kernel_agent")
-
-    assert bundle["phase"] == "KERNEL_AGENT"
-    rc = bundle["review_constraints"]
-    assert rc["phase"] == "KERNEL_AGENT"
-    assert rc["phase_orientation"] == _PHASE_ORIENTATION["KERNEL_AGENT"]
-
-
-def test_inject_phase_constraints_is_a_noop_without_a_phase():
-    """Never assert a phase that was not delivered."""
-    from hyperloom.orchestrator.roles._review_constraints import _inject_phase_constraints
-
-    bundle: dict = {"proposals": []}
-    _inject_phase_constraints(bundle, "")
-    assert "phase" not in bundle
-    assert "review_constraints" not in bundle
 
 
 # Reloop feasibility must reach the phases where the defer/advance call is made.
@@ -387,7 +351,7 @@ def _reloop_line(phase: str) -> str | None:
 
 
 def test_reloop_line_reaches_every_mid_chain_phase():
-    for phase in (_ps.PHASE_FRAMEWORK_AGENT, _ps.PHASE_FRAMEWORK_AGENT, _ps.PHASE_KERNEL_AGENT, _ps.PHASE_SWEEP):
+    for phase in (_ps.PHASE_FRAMEWORK_AGENT, _ps.PHASE_FRAMEWORK_AGENT, _ps.PHASE_KERNEL_AGENT, _ps.PHASE_CYCLE_END):
         line = _reloop_line(phase)
         assert line is not None, f"reloop line missing for {phase}"
         # The field name is the prompt/doc contract; models grep for it verbatim.
@@ -401,20 +365,20 @@ def test_reloop_line_absent_in_wind_down_phases():
         assert _reloop_line(phase) is None, f"reloop line leaked into {phase}"
 
 
-def test_reloop_is_a_projection_before_sweep():
+def test_reloop_is_a_projection_before_cycle_end():
     assert "(projected)" in (_reloop_line(_ps.PHASE_FRAMEWORK_AGENT) or "")
-    assert "(projected)" not in (_reloop_line(_ps.PHASE_SWEEP) or "")
+    assert "(projected)" not in (_reloop_line(_ps.PHASE_CYCLE_END) or "")
 
 
 def test_reloop_feasibility_matches_the_transition_decision():
-    s = _render_state(_ps.PHASE_SWEEP)
+    s = _render_state(_ps.PHASE_CYCLE_END)
     reloop, _ = phase_transitions._reloop_decision(phase_predicates.workflow_predicate_inputs(s))
     expected = "true" if reloop else "false"
-    assert f"cycle_reloop_feasible={expected}" in (_reloop_line(_ps.PHASE_SWEEP) or "")
+    assert f"cycle_reloop_feasible={expected}" in (_reloop_line(_ps.PHASE_CYCLE_END) or "")
 
 
 def test_reloop_infeasible_when_the_target_phase_is_disabled():
-    s = _render_state(_ps.PHASE_SWEEP)
+    s = _render_state(_ps.PHASE_CYCLE_END)
     s.framework_agent_phase_enabled = False
     line = next(line for line in phase_transitions.phase_status_summary(s).splitlines() if line.startswith("reloop"))
     assert "cycle_reloop_feasible=false" in line
@@ -422,13 +386,12 @@ def test_reloop_infeasible_when_the_target_phase_is_disabled():
 
 def test_the_payload_contract_lists_only_required_keys():
     """Required keys and value constraints are different claims."""
-    from hyperloom.inference_optimizer.protocol.intent import IntentType
     from hyperloom.orchestrator.roles.mcp_emit_intent import (
         PAYLOAD_REQUIRED,
         payload_contract,
     )
 
-    rendered = payload_contract(IntentType)
+    rendered = payload_contract()
 
     assert "alert:{severity,summary}" in rendered
     assert "severity ∈" not in rendered
@@ -439,10 +402,9 @@ def test_the_payload_contract_lists_only_required_keys():
 
 def test_the_payload_constraints_are_rendered_separately():
     """State the closed value sets and the optional dials as what they are."""
-    from hyperloom.inference_optimizer.protocol.intent import IntentType
     from hyperloom.orchestrator.roles.mcp_emit_intent import payload_constraints
 
-    rendered = payload_constraints(IntentType)
+    rendered = payload_constraints()
 
     assert "alert.severity ∈ low|medium|high" in rendered
     assert "prune_branch.scope ∈ family|queued" in rendered
@@ -451,10 +413,10 @@ def test_the_payload_constraints_are_rendered_separately():
 
 def test_the_payload_constraints_state_the_extend_lease_step_cap():
     """An agent asking for more than one step at a time is told the cap before the gate denies it."""
-    from hyperloom.inference_optimizer.protocol.intent import EXTEND_LEASE_MAX_SEC, IntentType
+    from hyperloom.inference_optimizer.protocol.intent import EXTEND_LEASE_MAX_SEC
     from hyperloom.orchestrator.roles.mcp_emit_intent import payload_constraints
 
-    rendered = payload_constraints(IntentType)
+    rendered = payload_constraints()
 
     assert f"extend_lease.extra_sec ≤ {EXTEND_LEASE_MAX_SEC} per call" in rendered
     assert "while the task runs" in rendered
@@ -462,16 +424,15 @@ def test_the_payload_constraints_state_the_extend_lease_step_cap():
 
 def test_both_provider_descriptions_carry_the_constraints():
     """Claude's tool description and Codex's output block say the same thing."""
-    from hyperloom.inference_optimizer.protocol.intent import IntentType
     from hyperloom.orchestrator.roles.codex import build_output_instructions
     from hyperloom.orchestrator.roles.mcp_emit_intent import (
         build_emit_intent_tool_input_schema,
         payload_constraints,
     )
 
-    constraints = payload_constraints(IntentType)
-    claude_description = build_emit_intent_tool_input_schema(IntentType)["properties"]["payload"]["description"]
-    codex_block = build_output_instructions(frozenset(IntentType))
+    constraints = payload_constraints()
+    claude_description = build_emit_intent_tool_input_schema()["properties"]["payload"]["description"]
+    codex_block = build_output_instructions()
 
     assert constraints in claude_description
     assert constraints in codex_block
@@ -517,20 +478,3 @@ def test_every_declared_transport_still_renders(registry, transport):
     )
 
     assert "Output protocol" in prompt
-
-
-def test_a_role_with_no_constraints_gets_no_constraints_line():
-    """Say nothing rather than an empty clause."""
-    from hyperloom.inference_optimizer.protocol.intent import IntentType
-    from hyperloom.orchestrator.roles.codex import build_output_instructions
-    from hyperloom.orchestrator.roles.mcp_emit_intent import build_intent_envelope_schema
-
-    only_send = frozenset({IntentType.SEND_MESSAGE})
-
-    block = build_output_instructions(only_send)
-    schema = build_intent_envelope_schema(only_send)
-    payload_description = schema["properties"]["intents"]["items"]["properties"]["payload"]["description"]
-
-    assert "Constraints" not in block
-    assert "Constraints" not in payload_description
-    assert "send_message:{topic}" in block

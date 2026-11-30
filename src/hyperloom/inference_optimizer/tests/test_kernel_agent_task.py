@@ -24,21 +24,21 @@ from hyperloom.orchestrator.phases.controller_settlement import CONTROLLER_TERMI
 from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec
-from .conftest import make_mock_critic_coordinator
+from .conftest import make_idle_coordinator
 from ._dispatch_helpers import pump_until_settled
+from ._lease_helpers import lane_holders
 
 _KERNEL_AGENT_LANES = ("server_lifecycle", "workspace_mutation", "benchmark_lane")
 
 
 @pytest.fixture
 def coord(session_dir):
-    c = make_mock_critic_coordinator(session_dir)
+    c = make_idle_coordinator(session_dir)
 
     async def _noop(*_args, **_kwargs):
         return None
 
     c.phase_internal.maybe_enqueue_explore_research_scout = _noop  # type: ignore[method-assign]
-    c.specialist_dispatch.maybe_force_stalled_domain_specialist = _noop  # type: ignore[method-assign]
     c.phase_internal.maybe_enqueue_trajectory_reviewer = _noop  # type: ignore[method-assign]
     c.shared_state.kernel_enabled = True
     yield c
@@ -186,7 +186,7 @@ async def test_resumed_entry_reuses_a_live_task_and_replaces_a_settled_one(coord
 async def _next_leg(coord):
     """Stop ``coord`` and reopen its session the way a restarted run does."""
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockBackend, MockCriticBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     coord.shared_state.save(coord.session_dir)
     await coord.stop()
@@ -194,7 +194,6 @@ async def _next_leg(coord):
         coord.session_dir,
         backends={
             "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
-            "critic": MockCriticBackend(),
         },
     )
 
@@ -202,7 +201,6 @@ async def _next_leg(coord):
         return None
 
     leg.phase_internal.maybe_enqueue_explore_research_scout = _noop  # type: ignore[method-assign]
-    leg.specialist_dispatch.maybe_force_stalled_domain_specialist = _noop  # type: ignore[method-assign]
     leg.phase_internal.maybe_enqueue_trajectory_reviewer = _noop  # type: ignore[method-assign]
     return leg
 
@@ -295,7 +293,7 @@ async def test_kernel_agent_dispatch_keeps_authoring_phase_and_validates_contrac
         )
     )
     task = next(task for task in await c.tasks.queued() if task.kind == "kernel_agent")
-    c.shared_state.phase = ps.PHASE_SWEEP
+    c.shared_state.phase = ps.PHASE_CYCLE_END
     c.shared_state.macro_cycle = 4
     c.shared_state.tick = 99
 
@@ -373,7 +371,7 @@ def test_kernel_agent_in_flight_never_blocks_a_budget_exit():
 
 @pytest.mark.asyncio
 async def test_kernel_holds_while_its_task_is_in_flight_and_leaves_once_it_settles(coord, monkeypatch):
-    """The exit rule must not hand the GPUs to SWEEP while the kernel_agent task still holds them."""
+    """The exit rule must not hand the GPUs to CYCLE_END while the kernel_agent task still holds them."""
     c = coord
     _skip_phase_entry_effects(c, monkeypatch)
     st = c.shared_state
@@ -393,7 +391,7 @@ async def test_kernel_holds_while_its_task_is_in_flight_and_leaves_once_it_settl
     await c.tasks.transition(task.task_id, "succeeded", evidence={"result_keys": []})
     await c.phase_machine.advance_phase_if_needed()
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert st.phase_history[-1]["reason"] == "kernel_no_more_leverage"
 
 
@@ -432,9 +430,9 @@ async def test_a_spent_phase_budget_lets_the_running_kernel_agent_finish_before_
     await _settle(c, task.task_id)
     await asyncio.wait_for(c.phase_machine.advance_phase_if_needed(), timeout=30.0)
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert (await c.tasks.get(task.task_id)).state == "succeeded"
-    assert not any((await c.locks.lane_holders()).values())
+    assert not any((await lane_holders(c.locks)).values())
 
 
 @pytest.mark.asyncio
@@ -477,7 +475,7 @@ async def test_a_terminal_stop_cancels_the_running_kernel_agent_on_the_way_to_cl
     assert (await c.tasks.get(task.task_id)).state == "cancelled"
     assert st.phase == ps.PHASE_CLOSE
     assert st.phase_history[-1]["reason"] == BACKEND_UNHEALTHY_STOP_REASON
-    assert not any((await c.locks.lane_holders()).values())
+    assert not any((await lane_holders(c.locks)).values())
 
 
 @pytest.mark.asyncio
@@ -539,7 +537,7 @@ async def test_a_spent_session_cancels_the_running_kernel_agent(coord):
     await _settle(c, task.task_id)
 
     assert (await c.tasks.get(task.task_id)).state == "cancelled"
-    assert not any((await c.locks.lane_holders()).values())
+    assert not any((await lane_holders(c.locks)).values())
 
 
 def test_the_time_budget_gate_admits_kernel_agent_while_one_baseline_round_fits(coord):
@@ -594,7 +592,7 @@ async def test_a_covered_step_runs_inside_the_lanes_its_caller_holds(coord):
     assert seen[0].lease is None
     assert seen[0].extra["shared_state"] is c.shared_state
     assert [t.task_id for t in await c.tasks.queued()] == [agent.task_id]
-    assert (await c.locks.lane_holders()).get("benchmark_lane") == 1
+    assert (await lane_holders(c.locks)).get("benchmark_lane") == 1
 
 
 @pytest.mark.asyncio
@@ -624,7 +622,7 @@ async def test_phase_transition_waits_until_no_task_is_running(coord, monkeypatc
 
     await c.tasks.transition(task.task_id, "succeeded", evidence={"result_keys": []})
     await c.phase_machine.advance_phase_if_needed()
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert await c.tasks.running() == []
 
 
@@ -640,7 +638,7 @@ async def test_phase_transition_drops_queued_work_the_next_phase_does_not_allow(
 
     await c.phase_machine.advance_phase_if_needed()
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert (await c.tasks.get(roofline.task_id)).state == "cancelled"
     assert await c.tasks.queued() == []
 

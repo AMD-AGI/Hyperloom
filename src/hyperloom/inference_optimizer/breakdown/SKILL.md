@@ -24,7 +24,7 @@ A single JSON file: **`<session_dir>/session_breakdown.json`**.
 
 Beyond the envelope (`schema_version` / `exported_at_utc` / `exporter_version`), the JSON
 carries the sections below. This is the subset most consumers use, not the full set —
-`breakdown/exporter.py` (the `breakdown = {...}` literal) and `breakdown/schema.py` (with `schema_framework.py`, `schema_kernel.py`, `schema_conc_sweep.py` and `schema_phase.py`) are
+`breakdown/exporter.py` (the `breakdown = {...}` literal) and `breakdown/schema.py` (with `schema_framework.py`, `schema_kernel.py` and `schema_phase.py`) are
 authoritative.
 
 | Section             | What it carries                                                                                          |
@@ -36,7 +36,6 @@ authoritative.
 | `outcome`           | Terminal status, stage reached, stop reason, the `baseline` and `final` measured results with the graded axes each reported, the `validation` that reconciles the stack's parts against its total on one axis, named by `graded_on`, and `variants`, the framework phase's bench runs counted by how each ended. |
 | `timeline`          | The run itself: one event per stage, oldest first, each carrying its span, status, and an `ext` block of what that kind of stage records. Startup source events live under `reports/sbd_v6/timeline/`. |
 | `close`             | What the session settled at close: the steps the sequencer ran and the artifacts it published. |
-| `critic`            | The critic agent's own run, iteration by iteration: what it was asked about, how its rulings fell (`verdict_counts`), and the four artifacts each pass left behind. Per-proposal verdicts stay with the proposals, on the timeline. |
 
 ## Who reads it
 
@@ -57,8 +56,7 @@ watching this session live:
 1. **Always** at end-of-session (handled by `cli.py finally` — you do not need to dispatch this).
 2. After every KEEP'd explore, specialist, framework, or kernel result
    whose benchmark changed the final stack.
-3. After a successful sweep or conc_sweep when a live dashboard is
-   observing this session.
+3. After a successful sweep when a live dashboard is observing this session.
 4. **Never** mid-action — collectors expect a coherent state snapshot.
 
 Dispatch action `session_breakdown` — a single 1-minute action, no inputs
@@ -123,7 +121,6 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
 | `outcome`   | The recorder's `close` and stack fragments, plus `state.{current_best, cumulative_gain_validated, optimization_stack}` for the sessions that predate them |
 | `timeline`  | The event fragments in the spool, closed and assembled per event; orphans left open by a killed phase are closed on first build |
 | `close`     | The CLOSE sequencer's own `close` / `close_step` fragments                                                        |
-| `critic`    | `critic-workdir/<NNN>/{request,judge_bundle,emit,review}.json`, recorded as each pass returns                     |
 
 ## What is NOT in scope
 
@@ -146,7 +143,6 @@ this reference is partial — `breakdown/exporter.py` is authoritative.
 | `optimizations.available = false`                   | No operations were recorded, or the projection failed                                            | Read `unavailable_reason`. The empty arrays mean unknown, not none; a `warnings` entry says whether `state.json` knew of adopted work the recorder missed. |
 | `optimizations.validation.unclaimed_integration_count > 0` | A change recorded as integrated has no adoption crediting it                              | The adoption write was lost. `unattributed_gain_pct` is overstated by whatever those steps earned. |
 | `optimizations.entries[].gain_method = local_gain_projected` | The step recorded no finishing throughput                                              | Its gain is projected from the executor's own percentage, not measured against the chain. |
-| `kernel_lifecycle.detected = []`                    | `profile` action never ran or its `benchmark_report.json` had no `kernel_summary`                | Re-run profile, or fall back to `recommended` from `state.last_trace_analyze`.            |
 | Large `warnings[]`                                   | Multiple JSON parse failures on `optimization_attempts.jsonl`                                    | Inspect `kernel-agent-workspace/.../logs/` for the corresponding kernel-agent CLI logs.    |
 
 ## Versioning policy

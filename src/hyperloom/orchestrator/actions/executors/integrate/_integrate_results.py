@@ -14,6 +14,7 @@ from typing import Any
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
+from hyperloom_common import gpu_card
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.timeutil import now_iso
 
@@ -23,6 +24,7 @@ from ..framework_change._enablement_config import _parse_framework_switches
 from ..grid._grid_inputs import session_grid_bounds
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_refusals import _FIX_ACCURACY_UNAVAILABLE, _derive_lane, _preflight_missing_targets
+from ._integrate_vocabulary import RESULT_GRADED
 from ..patching._patch_artifacts import _ArtifactSpec, _resolve_artifact_specs, _validate_aiter_gemm_artifacts
 from ..patching._patch_sources import _read_patch_texts, _resolve_patch_paths, resolved_explicit_root
 from ..workload._launch_restatement import handed_server_args
@@ -80,6 +82,8 @@ class _PatchMeasurement:
     keep_threshold_pct: float
     accuracy_pass: bool | None
     measured_against: dict[str, Any]
+    #: What the result states as ``RESULT_GRADED``.
+    graded: bool
     #: The graded verdict as the gate row an attempt records; empty when the bench produced no measurement.
     gates: tuple[dict[str, Any], ...] = ()
 
@@ -93,6 +97,7 @@ class _PatchMeasurement:
             "measured_against": self.measured_against,
             "keep_threshold_pct": self.keep_threshold_pct,
             "gates": list(self.gates),
+            RESULT_GRADED: self.graded,
             "bench_result": self.bench_result,
         }
 
@@ -146,12 +151,6 @@ class _Deliverable:
             done_payload=done_payload,
         )
         raw_args = params.get("extra_server_args")
-        gpu_type = str(
-            getattr(attempt.shared_state, "gpu_type", "")
-            or params.get("gpu_type")
-            or params.get("target_platform")
-            or ""
-        ).strip()
         return cls(
             patch_paths=patch_paths,
             config_changes=config_changes,
@@ -162,7 +161,7 @@ class _Deliverable:
             switch_manifest=switch_manifest,
             artifact_specs=artifact_specs,
             artifact_resolve_errors=artifact_resolve_errors,
-            artifact_runtime_errors=_validate_aiter_gemm_artifacts(artifact_specs, gpu_type=gpu_type),
+            artifact_runtime_errors=_validate_aiter_gemm_artifacts(artifact_specs, card=gpu_card.session_card()),
         )
 
 
@@ -299,6 +298,7 @@ def _pending_sentinel(
     return {
         "specialist_task_id": attempt.specialist_task_id,
         "task_id": attempt.task_id,
+        "covered_step": attempt.covered_step,
         "patches": [str(patch) for patch in deliverable.patch_paths],
         "artifacts": [
             {"target": str(spec.target), "rel_target": spec.rel_target} for spec in deliverable.artifact_specs

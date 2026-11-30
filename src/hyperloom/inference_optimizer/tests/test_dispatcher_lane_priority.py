@@ -16,9 +16,8 @@ _SERVING_LANES = ["server_lifecycle", "benchmark_lane"]
 
 def _build_coord(tmp_path: Path, phase: str):
     from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
-    from hyperloom.orchestrator.roles.mock_backend import MockBackend, MockTurn, ScriptedPlan
     from hyperloom.orchestrator.state.shared_state import SharedState
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 
     state = SharedState(session_id="lane-priority")
     state.phase = phase
@@ -26,8 +25,7 @@ def _build_coord(tmp_path: Path, phase: str):
     idle = ScriptedPlan(turns=[MockTurn(intents=[])])
     return Coordinator(
         session_dir=tmp_path,
-        backends={name: MockBackend(idle) for name in ("orchestration", "critic")},
-        role_registry=default_role_registry(),
+        backends={"orchestration": MockBackend(idle)},
         advisory=AdvisoryServices(knowledge_plane=None),
     )
 
@@ -43,7 +41,6 @@ class _Recorder:
 
 
 async def _queue_approved_patch(coord) -> None:
-    coord.shared_state.record_specialist_patch_verdict("spec-1", "approve")
     await coord.tasks.create_or_return_existing(
         TaskSpec(
             kind="integrate_patch",

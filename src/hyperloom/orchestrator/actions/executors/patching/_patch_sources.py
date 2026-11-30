@@ -8,12 +8,10 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from hyperloom_common.fs_utils import read_text_nofollow
-from hyperloom.common.github_urls import repo_slug
 from hyperloom.inference_optimizer.framework_paths import (
     framework_apply_tree,
     resolve_framework_tree,
@@ -38,29 +36,6 @@ def _acquiring_round(params: dict[str, Any]) -> bool:
     acquire nothing of its own.
     """
     return bool(params.get("enablement")) and not params.get("enablement_launch_only")
-
-
-def _first_ref_in_repo(refs: Iterable[Any], repo_url: str) -> str:
-    """The best-ranked candidate ref that points at ``repo_url``.
-
-    Discovery ranks bridge-repo PRs (aiter, HIP, ROCm) alongside the
-    framework's own, and a diff is only applicable to the tree it was cut from.
-    A bare ``"PR:1234"`` names no repo and is the framework's by construction.
-    """
-    try:
-        want = repo_slug(repo_url)
-    except ValueError:
-        return ""
-    for raw in refs:
-        ref = str(raw).strip()
-        if not ref:
-            continue
-        try:
-            if repo_slug(ref) == want:
-                return ref
-        except ValueError:
-            return ref
-    return ""
 
 
 def _done_field(done_payload: dict[str, Any] | None, key: str) -> Any:
@@ -245,8 +220,8 @@ def _sole_patch_root(
 
     Only metadata covering the selected patch set can replace target
     resolution. Unselected patches cannot supply or contradict its root.
-    Localization patches outside the specialist workspace deliberately use
-    full-set content resolution: the specialist cannot attest their paths.
+    A patch outside the specialist workspace deliberately uses full-set
+    content resolution: the specialist cannot attest its path.
 
     Args:
         done_payload: The originating specialist's done payload, if any.
@@ -368,21 +343,6 @@ def _resolve_framework_root(
     return tree.root if tree is not None else None
 
 
-def _scanned_patch_files(specialist_workspace: Path) -> list[str]:
-    """The ``*.patch`` then ``*.diff`` files of the workspace's worktree and own ``patches/`` dirs."""
-    found: list[str] = []
-    for base in (
-        specialist_workspace / "worktree" / "patches",
-        specialist_workspace / "patches",
-    ):
-        if base.is_dir():
-            for p in sorted(base.glob("*.patch")):
-                found.append(str(p))
-            for p in sorted(base.glob("*.diff")):
-                found.append(str(p))
-    return found
-
-
 def _resolve_patch_paths(
     *,
     specialist_workspace: Path,
@@ -391,8 +351,8 @@ def _resolve_patch_paths(
 ) -> list[Path]:
     """Resolve the list of patch files to apply.
 
-    Order: ``params.patches`` → ``specialist_done.patches_written`` →
-    filesystem scan of ``specialist_workspace/{worktree/,}patches/``.
+    ``params.patches`` when given, else ``specialist_done.patches_written``: a file the specialist left in its
+    workspace without naming it is not part of its deliverable.
     Entries normalised to absolute Paths; missing ones logged + dropped.
 
     Security: a resolved patch path must live inside the specialist workspace
@@ -400,8 +360,7 @@ def _resolve_patch_paths(
     Both sides are ``resolve()``-d first so a symlinked workspace still matches.
 
     Args:
-        specialist_workspace: The specialist task workspace to resolve
-            relative paths / scan for patches.
+        specialist_workspace: The specialist task workspace relative paths resolve against.
         explicit_patches: Explicit patch paths from params, or ``None``.
         done_payload: The parsed ``specialist_done.json`` payload, or ``None``.
 
@@ -413,8 +372,6 @@ def _resolve_patch_paths(
         candidates.extend(str(p) for p in explicit_patches)
     elif done_payload and isinstance(done_payload.get("patches_written"), list):
         candidates.extend(str(p) for p in done_payload["patches_written"] if p)
-    else:
-        candidates.extend(_scanned_patch_files(specialist_workspace))
 
     allowed_roots = [
         (specialist_workspace / "worktree").resolve(),

@@ -10,10 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.roles import (
-    MockBackend,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.actions.executors import report_executor
 from hyperloom.orchestrator.loop import coordinator as coordinator_mod
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
@@ -48,10 +45,7 @@ def _heartbeat() -> Intent:
 
 def _backends_silent() -> dict[str, object]:
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
-    return {
-        "orchestration": MockBackend(silent, name="o"),
-        "critic": MockBackend(silent, name="c"),
-    }
+    return {"orchestration": MockBackend(silent, name="o")}
 
 
 # TargetGainObjective
@@ -237,8 +231,8 @@ async def test_run_stops_on_max_ticks(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_run_routes_a_met_objective_through_sweep(session_dir):
-    """A met target marks the session and leaves through SWEEP, not straight to CLOSE."""
+async def test_run_routes_a_met_objective_through_cycle_end(session_dir):
+    """A met target marks the session and leaves through CYCLE_END, not straight to CLOSE."""
     c = Coordinator(session_dir, backends=_backends_silent())
     try:
         c.shared_state.baseline_tput = 1000.0
@@ -246,10 +240,8 @@ async def test_run_routes_a_met_objective_through_sweep(session_dir):
         c.shared_state.save(session_dir)
         reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=10))
         assert c.shared_state.target_reached_at
-        assert [row.get("to_phase") for row in c.shared_state.phase_history].count("SWEEP") == 1
-        # The ladder never ran in this harness, so SWEEP names its own failure rather than borrowing the target's
-        # success.
-        assert reason == "sweep_failed"
+        assert [row.get("to_phase") for row in c.shared_state.phase_history].count("CYCLE_END") == 1
+        assert reason == "target_reached"
     finally:
         await c.stop()
 
@@ -347,11 +339,7 @@ async def test_run_closing_phase_skips_reactor(session_dir):
             return await super().run(prompt, **kwargs)
 
     spy = _SpyBackend(ScriptedPlan(turns=[], default_intent=_heartbeat()), name="o")
-    backends = {
-        "orchestration": spy,
-        "critic": MockBackend(ScriptedPlan(turns=[], default_intent=_heartbeat()), name="c"),
-    }
-    c = Coordinator(session_dir, backends=backends)
+    c = Coordinator(session_dir, backends={"orchestration": spy})
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 50.0
     c.shared_state.save(session_dir)
@@ -410,6 +398,7 @@ async def test_run_does_not_emergency_below_default_threshold(session_dir):
 @pytest.mark.asyncio
 async def test_run_records_tick_exception_and_continues(session_dir, monkeypatch):
     c = Coordinator(session_dir, backends=_backends_silent())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     calls = {"n": 0}
 
     async def flaky_dispatcher_once() -> None:
@@ -436,6 +425,7 @@ async def test_run_repeated_tick_exceptions_stop_as_emergency(
     monkeypatch,
 ):
     c = Coordinator(session_dir, backends=_backends_silent())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
 
     async def broken_dispatcher_once() -> None:
         raise RuntimeError("persistent dispatcher boom")
@@ -458,6 +448,7 @@ async def test_run_finally_labels_residual_escape_as_coordinator_exception(
     monkeypatch,
 ):
     c = Coordinator(session_dir, backends=_backends_silent())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
 
     async def broken_dispatcher_once() -> None:
         raise RuntimeError("recorded tick failure")

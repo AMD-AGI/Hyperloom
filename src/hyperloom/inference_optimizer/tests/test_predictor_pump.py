@@ -106,7 +106,7 @@ async def _auto_bench_grid(state: SharedState) -> list[dict[str, Any]]:
 async def test_an_active_answer_is_queued_ahead_of_specialists_and_benched_as_primatune(service):
     specialist = {"task_id": "s1", "domain": "serving_specialist", "gap_canonical_id": "g1", "cycle": 0,
                   "proposal_set": [{"name": "spec", "extra_args": "--enable-chunked-prefill"}]}  # fmt: skip
-    state = _state(specialist_rounds=[specialist], gaps=[{"canonical_id": "g1", "severity": "high"}])
+    state = _state(specialist_rounds=[specialist], gaps=[{"canonical_id": "g1"}])
     service.answer = _answer(
         Action(server_args={"--kv-cache-dtype": "fp8", "--max-num-seqs": 256}, envs={"VLLM_A": "1", "SGLANG_B": "1"})
     )
@@ -263,13 +263,13 @@ async def coordinator(service, tmp_path, monkeypatch):
     """A real Coordinator in FRAMEWORK whose predictor has queued one row, ``--kv-cache-dtype fp8``."""
     from hyperloom.inference_optimizer.session.paths import make_session_dir
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     silent = ScriptedPlan(turns=[])
     coord = Coordinator(
         make_session_dir(),
-        backends={"orchestration": MockBackend(silent, name="o"), "critic": MockBackend(silent, name="c")},
+        backends={"orchestration": MockBackend(silent, name="o")},
     )
     try:
         state = coord.shared_state
@@ -287,7 +287,7 @@ async def _delegate_explore(coord: Any, grid: list[dict[str, Any]]) -> None:
 
     intent = Intent(
         type=IntentType.DELEGATE,
-        payload={"action_name": "explore", "idempotency_key": "e1", "params": {"grid": grid}},
+        payload={"action_name": "explore", "params": {"grid": grid}},
     )
     await coord.router.handle_delegate("orchestration", intent)
 
@@ -311,10 +311,10 @@ async def test_an_explore_orchestration_copies_off_the_queue_is_credited_to_the_
 
 
 async def test_orchestrations_prompt_names_a_predictor_row_its_queued_grid_holds(coordinator):
-    assert "• primatune-c0-s0-r0-0 " in (await coordinator.conversation.compose_prompt("orchestration")).text
+    assert "• primatune-c0-s0-r0-0 " in (await coordinator.conversation.compose_prompt()).text
     await _delegate_explore(coordinator, [{"name": "kv-fp8", "extra_args": "--kv-cache-dtype fp8"}])
 
-    prompt = (await coordinator.conversation.compose_prompt("orchestration")).text
+    prompt = (await coordinator.conversation.compose_prompt()).text
     assert "• primatune-c0-s0-r0-0 " not in prompt
     assert "not to be copied again: primatune-c0-s0-r0-0" in prompt
 
@@ -475,9 +475,7 @@ async def test_the_framework_tick_steps_the_predictor(service, monkeypatch):
             maybe_enqueue_explore_research_scout=_noop,
             maybe_enqueue_config_plateau_static_recon=_noop,
         ),
-        specialist_dispatch=SimpleNamespace(
-            maybe_force_stalled_domain_specialist=_noop, ensure_custom_specialist=_noop
-        ),
+        specialist_dispatch=SimpleNamespace(ensure_custom_specialist=_noop),
         record_exception=lambda **kwargs: pytest.fail(f"the tick raised: {kwargs}"),
     )
     phase = FrameworkPhase(coord)
@@ -544,7 +542,7 @@ async def test_entry_asks_at_its_own_decision_point_after_filing_an_earlier_answ
     # Answered while FRAMEWORK was away, so nothing filed it.
     await phase._predictor._inflight
     state.macro_cycle = 1
-    await phase.on_enter_framework(SimpleNamespace(from_phase="SWEEP"))
+    await phase.on_enter_framework(SimpleNamespace(from_phase="CYCLE_END"))
 
     assert len(service.requests) == 2
     assert [(r["round_id"], r["cycle"]) for r in _predictor_rounds(state)] == [("c0-s0-r0", 0), ("c1-s0-r0", 1)]

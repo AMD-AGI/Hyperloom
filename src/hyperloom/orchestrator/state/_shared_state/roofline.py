@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
-from contextlib import suppress
+import os
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.tracelens_report import fusion_findings
+from hyperloom.common.tracelens_report import fusion_findings, system_findings
 from hyperloom_common.coerce import to_int
 from hyperloom_common.timeutil import now_iso
 
@@ -29,8 +28,7 @@ def first_positive_tput(d: Any) -> float:
     return 0.0
 
 
-# How many hot / skipped kernels ``record_trace_analyze`` keeps in the trace summary (matches the ``*_top15`` field
-# names).
+# How many hot kernels ``record_trace_analyze`` keeps in the trace summary (matches the ``*_top15`` field names).
 _TRACE_HOT_KERNEL_TOP_N = 15
 
 # A projected hot-kernel row carries roofline evidence when any of these is populated.
@@ -46,30 +44,18 @@ _ROOFLINE_SIGNAL_KEYS: tuple[str, ...] = (
 )
 
 
+def _tracelens_findings(analysis_md_path: str) -> dict[str, list[dict[str, Any]]]:
+    """TraceLens' fusion and system findings from the ``analysis.json`` beside ``analysis_md_path``; none without one."""
+    if not analysis_md_path:
+        return {"fusion_findings": [], "system_findings": []}
+    return {"fusion_findings": fusion_findings(analysis_md_path), "system_findings": system_findings(analysis_md_path)}
+
+
 def _saturation_delta(sat: dict[str, Any], prev_sat: dict[str, Any], key: str) -> float | None:
     current, previous = sat.get(key), prev_sat.get(key)
     if current is None or previous is None:
         return None
     return round(float(current) - float(previous), 2)
-
-
-def _skipped_kernels_top(result: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The hottest skipped (non-routable) candidates, so the LLM sees the operators it cannot optimize."""
-    skipped = result.get("skipped_kernels")
-    skipped_rows = sorted(
-        (e for e in skipped if isinstance(e, dict)) if isinstance(skipped, list) else (),
-        key=lambda e: float(e.get("gpu_pct") or 0.0),
-        reverse=True,
-    )
-    return [
-        {
-            "kernel_id": e.get("kernel_id"),
-            "name": e.get("name"),
-            "skip_reason": e.get("skip_reason") or "",
-            "gpu_pct": e.get("gpu_pct"),
-        }
-        for e in skipped_rows[:_TRACE_HOT_KERNEL_TOP_N]
-    ]
 
 
 def _hot_kernel_row(entry: dict[str, Any]) -> dict[str, Any]:
@@ -101,17 +87,11 @@ def _hot_kernel_row(entry: dict[str, Any]) -> dict[str, Any]:
         "roofline_name": entry.get("roofline_name"),
         "source_file": entry.get("source_file"),
         "reusable_native_kernel": bool(entry.get("reusable_native_kernel")),
-        "kernel_contract": entry.get("kernel_contract"),
         "is_multigpu": entry.get("is_multigpu") is True,
         # Names the deterministic extractor the row came from.
         "candidate_source": entry.get("candidate_source") or "",
         "recommended_backends": entry.get("recommended_backends") or [],
         "recommended_actions": entry.get("recommended_actions") or [],
-        # Vendor-playbook fields; see _vendor_operator_playbooks.py.
-        "patch_strategy": entry.get("patch_strategy") or "",
-        "vendor_playbook_group_id": entry.get("vendor_playbook_group_id") or "",
-        "vendor_playbook_aggregate_gpu_pct": entry.get("vendor_playbook_aggregate_gpu_pct"),
-        "vendor_playbook_min_gpu_pct_floor": entry.get("vendor_playbook_min_gpu_pct_floor"),
     }
 
 
@@ -165,15 +145,9 @@ class _RooflineStateMixin:
         summary, kernel_roofline, reusable_ids = self._build_hot_kernel_summaries(result)
         warning_rows = result.get("trace_health_warnings")
         warning_rows = warning_rows if isinstance(warning_rows, list) else []
-        task_groups = result.get("task_groups")
         # Monotonic snapshot counter: read previous value + 1.
         recorded = self.last_trace_analyze if isinstance(self.last_trace_analyze, dict) else {}
-        analysis_md_path = result.get("trace_report_path") or ""
-        analysis_md_text = ""
-        if analysis_md_path:
-            # Stored verbatim; the prompt path strips base64 data-URLs.
-            with suppress(OSError, ValueError):
-                analysis_md_text = Path(analysis_md_path).read_text(encoding="utf-8", errors="replace")
+        analysis_md_path = str(result.get("trace_report_path") or "")
         self.last_trace_analyze = {
             "trace_input": str(task.get("trace_input") or task.get("trace_dir") or ""),
             "steady_state_trace": str(steady_state_trace),
@@ -181,13 +155,12 @@ class _RooflineStateMixin:
             "kernel_roofline_path": str(kernel_roofline_path),
             "hot_kernels_top15": summary,
             "kernel_roofline_top15": kernel_roofline,
-            "skipped_kernels_top": _skipped_kernels_top(result),
-            "task_groups": task_groups if isinstance(task_groups, list) else [],
             "reusable_native_kernel_ids": reusable_ids,
             "trace_health_warnings": [dict(e) for e in warning_rows if isinstance(e, dict) and e.get("code")],
-            "analysis_md_path": str(analysis_md_path),
-            "analysis_md_text": analysis_md_text,
-            "fusion_findings": fusion_findings(analysis_md_path) if analysis_md_path else [],
+            "analysis_md_path": analysis_md_path,
+            # The path can outlive its file; this is whether the report held anything when this roofline was recorded.
+            "has_analysis_md": os.path.isfile(analysis_md_path) and os.path.getsize(analysis_md_path) > 0,
+            **_tracelens_findings(analysis_md_path),
             "roofline_snapshot_id": to_int(recorded.get("roofline_snapshot_id"), 0) + 1,
             "roofline_baseline_gain_at_snapshot": float(self.cumulative_gain_validated),
             "ts": now_iso(),
@@ -360,8 +333,6 @@ class _RooflineStateMixin:
         self.bottleneck_shift = {
             "from": prev_sat.get("direction", ""),
             "to": sat.get("direction", ""),
-            "from_domain": (prev_sat.get("domain_hint") or {}).get("domain", ""),
-            "to_domain": domain_key,
             "prev_cycle": prev_cycle_snapshot.get("macro_cycle"),
             "cycle": latest_cycle,
             "within_delta": _saturation_delta(sat, prev_sat, "within_pct"),

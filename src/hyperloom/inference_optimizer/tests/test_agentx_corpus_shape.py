@@ -12,8 +12,8 @@ import pytest
 
 from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.state.task_registry import Task
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
 _ISL = {"unit": "tokens", "avg": 155473.2, "p50": 108378.5, "p75": 184810.0, "p90": 371795.2, "p99": 557163.23}
@@ -41,7 +41,7 @@ def _workspace(tmp_path: Path, export: dict | None) -> Path:
 
 
 def _measure(workspace: Path) -> dict:
-    return extract_benchmark_measurement(None, workspace=workspace)
+    return extract_benchmark_measurement(workspace)
 
 
 def test_the_rounds_aiperf_export_gives_the_measurement_its_corpus_shape(tmp_path):
@@ -60,7 +60,7 @@ async def test_a_promoted_baseline_carries_the_measured_corpus_shape_into_the_se
         turns=[],
         default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
     )
-    coord = Coordinator(session_dir, backends={n: MockBackend(idle, name=n) for n in ("orchestration", "critic")})
+    coord = Coordinator(session_dir, backends={"orchestration": MockBackend(idle, name="orchestration")})
     try:
         measured = _measure(_workspace(tmp_path, {"input_sequence_length": _ISL, "output_sequence_length": _OSL}))
         task = Task(task_id="t-base", kind="baseline", state="running", params={}, idempotency_key="idem-t-base")

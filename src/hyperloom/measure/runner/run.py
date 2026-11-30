@@ -33,6 +33,7 @@ from hyperloom.measure.failures import (
     DISK_FULL,
     FOREIGN_PROCESS_ON_CARD,
     FRAMEWORK_VERSION_MISMATCH,
+    RUNNER_ERROR,
     Disposition,
     FailureClassification,
     FailureEvidence,
@@ -67,18 +68,21 @@ from hyperloom.measure.farm import (
     inherited_environment,
     lay_profile_patch,
     patched_configs,
+    patched_sources,
+    prepend_base_bins,
     record_unpatched,
     server_environment,
     server_python,
     verify_farm,
 )
 from hyperloom.measure.runner.jit import STAGING_DIR, ColdStart, Surroundings, build_session, card_arch, cold_start
+from hyperloom.measure.runner.datasets_cache import DatasetsNeeded, datasets_needed, local_datasets_cache
 from hyperloom.measure.runner.import_outcome import clear_import_notes, install_import_watch, refine_imports
 from hyperloom.measure.runner.jit_outcome import refine_outcome
 from hyperloom.measure.runner.native.prewarm import preflight_build
 from hyperloom.measure.runner.own_jit import OWN_AITER_JIT_DIR, own_aiter_jit
 from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog
-from hyperloom.measure.runner.trace_fit import fit_traces
+from hyperloom.measure.runner.trace_fit import fit_failed_output, fit_traces
 from hyperloom.measure.runner.own_tmp import own_tmpdir
 from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory, write_farm_inventory
 from hyperloom.measure.runner.platform_env import align_platform_env, take_topology
@@ -88,6 +92,8 @@ from hyperloom.measure.runner.service import Progress, RunnerFailure, join_notes
 from hyperloom.measure.runner.snapshot import SnapshotError, check_snapshot
 from hyperloom.measure.runner.cache_layout import CACHE_ENV, DEFAULT_CACHE_DIR
 from hyperloom.measure.runner.tools import (
+    INFERENCEX_STORE,
+    TOOL_CHECKOUTS_DIR,
     StagingMismatch,
     ToolError,
     ensure_inference_suite,
@@ -97,11 +103,12 @@ from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.spec import SPEC_SCHEMA, MeasurementSpec, fingerprint, spec_sha256
 from hyperloom.measure.surface import extract_surface
 from hyperloom.orchestrator.actions.cancel_channel import CancelScope
-from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV, harvest_leaked_artifacts
+from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
 from hyperloom.orchestrator.actions.executors._aiter_serving_once import build_image_own_once
 from hyperloom.sandbox.card_occupancy import card_guard, own_sandbox_processes
 from inference_suite.contracts import NormalisedManifest
 from inference_suite.frameworks import Framework, FrameworkKind, framework_facts
+from inference_suite import inferencex_root
 
 __all__ = ["run"]
 
@@ -271,12 +278,12 @@ def _preflight(ctx: _Context, spec: MeasurementSpec, visible: list[int]):
     facts = hardware.read_gpu_facts(visible)
     problems = _image_problems(ctx, spec.image.digest)
     if facts is None:
-        ctx.notes.append("GPU model, power cap and partition mode could not be read; they were not compared")
+        ctx.notes.append("the GPUs' card, power cap and partition mode could not be read; they were not compared")
     else:
         h = spec.hardware
         problems += hardware.check_hardware(
             facts,
-            gpu_type=h.gpu_type,
+            card=h.card,
             gpu_count=h.gpu_count,
             power_cap_w=h.power_cap_w,
             partition_mode=h.partition_mode,
@@ -297,9 +304,11 @@ def _surface_sha256(points: list[Path]) -> str:
 def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Farm | None]:
     """Tools, attachments, farm and the rewritten YAML; returns the point path and the InferenceX checkout."""
     try:
-        inferencex = ensure_inferencex(spec.tools.inferencex, ctx.cache)
+        runner_cache = Path(ctx.environ.get(CACHE_ENV) or DEFAULT_CACHE_DIR)
+        inferencex = ensure_inferencex(
+            spec.tools.inferencex, ctx.cache, runner_cache / TOOL_CHECKOUTS_DIR / INFERENCEX_STORE
+        )
         if spec.tools.staging is not None:
-            runner_cache = Path(ctx.environ.get(CACHE_ENV) or DEFAULT_CACHE_DIR)
             staged = ensure_inference_suite(runner_cache, spec.tools.staging)
             ctx.environ[TOOL_CACHE_ENV], ctx.staging = str(staged.tool_cache), staged.normalised
     except StagingMismatch as exc:
@@ -309,12 +318,13 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
     try:
         placed = place_attachments(spec.attachments, ctx.work / "attach", ctx.read_blob)
         python = server_python(yaml.safe_load(spec.config[0].yaml) or {}, default="python3")
+        inherited = inherited_environment(ctx.environ, spec.process_env, spec.unset_envs)
         farm = build_farm(
             built_roots(spec.environment.roots, _sheet_builds(spec, ctx.environ)),
             ctx.work / "farm",
             python=python,
             read_blob=ctx.read_blob,
-            inherited=inherited_environment(ctx.environ, spec.process_env, spec.unset_envs),
+            inherited=inherited,
         )
         unpatched = (
             lay_profile_patch(farm, yaml.safe_load(spec.config[0].yaml) or {}) if spec.kind == _PROFILE else None
@@ -330,6 +340,7 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             visible_devices=ctx.environ.get(ROCR_VISIBLE_DEVICES_ENV),
             farm=farm,
             path=ctx.environ.get("PATH"),
+            inherited=inherited,
         )
         points = [
             rewrite_config(point.yaml, ctx.work / f"point_{index}.yaml", placement)
@@ -347,6 +358,13 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
     except (AttachmentError, FarmError, NativeLayError, ValueError) as exc:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from exc
     return points, inferencex, farm
+
+
+def _prepend_base_bins(environ: MutableMapping[str, str]) -> None:
+    try:
+        prepend_base_bins(environ)
+    except FarmError as exc:
+        raise RunnerFailure(_START_FAILED, str(exc)) from exc
 
 
 def _sheet_builds(spec: MeasurementSpec, environ: Mapping[str, str]) -> SheetBuilds | None:
@@ -380,7 +398,6 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         prep=p.prep,  # type: ignore[arg-type]
         rounds=rounds,
         accuracy=p.accuracy,
-        result_dir=str(ctx.files / spec.outputs.result_dir),
         silence_timeout_sec=p.silence_timeout_sec,
         boot_budget_sec=p.boot_budget_sec,
         on_output=progress.touch,
@@ -392,6 +409,24 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         short_prompts=p.short_prompts,
         long_context=p.long_context,
         checkpoint=p.checkpoint,
+    )
+
+
+def _less_spent(call: TestCall, spec: MeasurementSpec, spent: float) -> TestCall:
+    """``call`` with the seconds its datasets' link tree took (``datasets_cache``) taken off its timeout; a sheet's
+    deadline counted them already. Called only when a tree was built, so a test without one keeps its sheet's timeout."""
+    return dataclasses.replace(call, timeout_sec=int(max(1, min(call.timeout_sec, spec.procedure.timeout_sec - spent))))
+
+
+def _datasets_needed(ctx: _Context, spec: MeasurementSpec) -> DatasetsNeeded:
+    """The datasets the test loads through ``datasets`` (``datasets_cache``), named through this runner's staging."""
+    tool_cache = ctx.environ.get(TOOL_CACHE_ENV) if ctx.staging is not None else None
+    base = spec.procedure.base_launch
+    return datasets_needed(
+        (point.yaml for point in spec.config),
+        base_client_env=dict(base.client.env) if base is not None and base.client is not None else {},
+        accuracy=spec.procedure.accuracy,
+        staged_root=inferencex_root(Path(tool_cache)) if tool_cache else None,
     )
 
 
@@ -508,7 +543,7 @@ def _write_bundle(ctx: _Context, signed: _Signed, outcome: dict, found: _Finding
                 "signing_key_fingerprint": signing.public_key_fingerprint(pem),
                 "node_name": ctx.environ.get("NODE_NAME"),
                 "image_digest": spec.image.digest,
-                "gpu_model": first.model if first else None,
+                "gpu_model": (first.card.name or None) if first else None,
                 "power_cap_w": first.power_cap_w if first else None,
                 "partition_mode": first.partition_mode if first else None,
                 "hyperloom_version": _version(),
@@ -555,7 +590,8 @@ def _build_image_own_once() -> None:
     their own, so a module only they built would be built again by every later test. The test's directories, made after
     this, link what was built. The test's own tables and build variables are not what is checked: the test is not given
     a module they make stale (``own_jit``), and a module moved aside for them would stay out of the image for every later
-    test. A check that cannot run is logged and the servers build what they lack, as they would without it."""
+    test. A check that cannot run is logged and the servers build what they lack, as they would without it. One line
+    per test says what the preflight decided, so a log shows it ran even when it moved and built nothing."""
     try:
         preflight = build_image_own_once(preflight_build)
     except OSError as exc:
@@ -563,6 +599,8 @@ def _build_image_own_once() -> None:
         return
     if preflight.outcome.get("action") == "invalidate":
         log.warning("aiter serving preflight before the test: %s", preflight.summary())
+    else:
+        log.info("aiter serving preflight before the test: %s", preflight.summary())
 
 
 def _jit_session(
@@ -583,7 +621,11 @@ def _own_directories(
     that rebuilds stale aiter modules at its first prefill gets a watchdog that waits for the builds
     (``rebuild_watchdog``)."""
     call = dataclasses.replace(
-        call, jit=session, tables_patch=patched_configs(farm), framework_changed=farm is not None
+        call,
+        jit=session,
+        tables_patch=patched_configs(farm),
+        framework_changed=farm is not None,
+        patched_sources=patched_sources(farm),
     )
     own = own_aiter_jit(call, farm, ctx.environ, _compile_dir(ctx, call.task_id) / OWN_AITER_JIT_DIR, gfx_arch)
     built = session.built_by_server if session is not None else frozenset()
@@ -622,13 +664,19 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     _build_image_own_once()
     session = _jit_session(ctx, spec, points, farm, facts)
     arch = card_arch(spec, facts[0] if facts else None)
-    call = _own_directories(ctx, _call(ctx, spec, points, inferencex, progress), session, farm, arch)
-    clear_import_notes(farm)
-    ctx.cards.check(BEFORE_TEST)
-    ctx.cards.enforce_guard()
-    progress.phase("running")
-    started = time.time()
-    outcome, timed_out = _execute_watched(ctx, call)
+    linking = time.monotonic()
+    with local_datasets_cache(
+        ctx.environ, ctx.work, lambda: _datasets_needed(ctx, spec), ctx.notes, sheet_env=spec.process_env
+    ) as tree:
+        call = _call(ctx, spec, points, inferencex, progress)
+        if tree is not None:
+            call = _less_spent(call, spec, time.monotonic() - linking)
+        call = _own_directories(ctx, call, session, farm, arch)
+        clear_import_notes(farm)
+        ctx.cards.check(BEFORE_TEST)
+        ctx.cards.enforce_guard()
+        progress.phase("running")
+        outcome, timed_out = _execute_watched(ctx, call)
     if outcome is not None:
         ctx.notes.extend(outcome.notes)
     ctx.cards.enforce_guard()
@@ -637,12 +685,12 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
         ctx.notes.append(observed)
     ctx.phases.begin(RESULT_SIGNING)
     progress.phase("collecting")
-    harvest_leaked_artifacts(ctx.files, subprocess_started_unix=started, leak_root=ctx.work)
     drop_agentx_runtime(ctx.files)
     _check_node(ctx, before, hardware.ecc_counts(visible), visible, facts)
     write_farm_inventory(ctx.files, farm)
     write_rounds(ctx.files, outcome)
-    files = _inventory(ctx, spec)
+    document = _outcome_document(outcome, timed_out)
+    files = _inventory(ctx, spec, document)
     cold = cold_start(ctx.files)
     report = None if session is None else session.report(cold.builds)
     if report is not None:
@@ -651,18 +699,21 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     _write_bundle(
         ctx,
         _Signed(spec, raw, key),
-        refine_imports(refine_outcome(_outcome_document(outcome, timed_out), session, cold.builds), farm),
+        refine_imports(refine_outcome(document, session, cold.builds), farm),
         _Findings(files, facts, changed, timing, visible, surface, None if report is None else report.document()),
     )
 
 
-def _inventory(ctx: _Context, spec: MeasurementSpec) -> tuple[ManifestFile, ...]:
-    """The output's files, a profile's traces first fitted under the size cap as far as they can be (``trace_fit``)."""
-    fitted = fit_traces(ctx.files, spec.outputs.max_total_bytes)
-    if fitted is not None:
-        ctx.notes.append(fitted)
+def _inventory(ctx: _Context, spec: MeasurementSpec, outcome: dict) -> tuple[ManifestFile, ...]:
+    """The output's files, first fitted under the size cap as far as they can be (``trace_fit``): a profile's traces,
+    then, when ``outcome`` says the test failed, its largest files."""
+    cap = spec.outputs.max_total_bytes
+    fitted = [fit_traces(ctx.files, cap)]
+    if outcome["failure_class"] or outcome["error_class"]:
+        fitted.append(fit_failed_output(ctx.files, cap))
+    ctx.notes.extend(note for note in fitted if note)
     try:
-        return inventory(ctx.files, max_total_bytes=spec.outputs.max_total_bytes)
+        return inventory(ctx.files, max_total_bytes=cap)
     except OutputRejected as exc:
         raise RunnerFailure(exc.error_class, str(exc)) from exc
 
@@ -727,6 +778,7 @@ def run(
         try:
             key = _load_key(environ)
             take_topology(environ)
+            _prepend_base_bins(environ)
             _check_cards_free(ctx, _visible(environ))
             progress.phase("waiting_spec")
             if not wait_for_file(in_dir / "READY", spec_wait_sec):
@@ -738,7 +790,7 @@ def run(
             return failure.exit_code
         except Exception as exc:  # the application reads status.json, not a traceback
             log.exception("the runner failed; status.json says how")
-            error_class = DISK_FULL if is_disk_full(exc) else "runner_error"
+            error_class = DISK_FULL if is_disk_full(exc) else RUNNER_ERROR
             message = f"{type(exc).__name__}: {exc} (at {_raised_at(exc)})"
             write_status(out_dir, state=_FAILED, error_class=error_class, message=message)
             return 1

@@ -88,7 +88,6 @@ def _writer_fixture(tmp_path, *, denied: bool) -> dict:
                 PhaseDenial(
                     at=PhaseCycle("PRELUDE", 0),
                     actor="framework-agent",
-                    proposal_msg_id=None,
                     action="profile",
                     rule="phase_action_not_allowed",
                     hint="use an allowed PRELUDE action",
@@ -121,7 +120,7 @@ def test_real_writer_fixtures_cover_declared_consumer_paths(tmp_path, denied: bo
     assert fixture["schema_version"] == "hyperloom.session_breakdown.v6.1"
     assert workflow_contract()["sbd_schema_version"] == "hyperloom.session_breakdown.v6.1"
     workflow = fixture["metadata"]["workflow"]
-    assert workflow["workflow_contract_version"] == "hyperloom.workflow_evaluation.v3"
+    assert workflow["workflow_contract_version"] == "hyperloom.workflow_evaluation.v4"
     assert workflow["contract_digest"] == workflow_contract_digest()
     assert fixture["outcome"]["stop_reason"] == ("baseline_failed" if denied else "target_reached")
 

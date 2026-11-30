@@ -78,6 +78,7 @@ class TestWithdrawn(ToolboxError):
 REJECTION_CODES = (
     "invalid_request",  # the request breaks the contract of 3.7
     "unknown_parent",  # the parent commit is not in the experiment repository
+    "parent_not_head",  # an explore of a specialist branch names a parent commit that is not the branch's head
     # the delta does not fit the parent recipe, a patch does not apply, or it changes the root's weight precision or
     # makes the launch one the frameworks read in two ways
     "delta_not_applicable",
@@ -104,6 +105,9 @@ REJECTION_CODES = (
     "lease_leaves_no_measurement",  # ``lease_branch_sandbox``, ``start_analysis kernel_tune``: leasing would leave fewer cards than one test needs
     "lease_exists",  # ``lease_branch_sandbox``: the branch already holds a lease
     "build_after_deadline",  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
+    "test_after_deadline",  # a test that needs no new build: one test of its kind would end past the branch's deadline
+    "options_unreviewed",  # a specialist's explore changes server arguments while its branch's option review leaves an unset option without a verdict
+    "option_set_by_env",  # a specialist's explore sets the environment variable the server reads an option from
 )
 
 
@@ -145,6 +149,20 @@ class BuildStatus:
 
 
 @dataclass(frozen=True)
+class BranchSlots:
+    """A branch's K, the slots of it its running tests leave and the test slots free now: a test of the branch
+    submitted now starts at once only while both are free (:attr:`start_now`)."""
+
+    k: int
+    free: int
+    free_tests: int
+
+    @property
+    def start_now(self) -> bool:
+        return self.free > 0 and self.free_tests > 0
+
+
+@dataclass(frozen=True)
 class QueueState:
     """What the scheduler and the dashboard read: queue lengths by priority, running tests by branch, cold start time.
 
@@ -154,6 +172,10 @@ class QueueState:
     ``pending_build_by_branch`` counts each branch's tests that wait for native builds; they hold no card and are in
     neither ``queued`` nor ``running``, but they count against the branch's K for backpressure. ``builds`` is the
     session's ledger of the builds this toolbox ran: queued, building and done, each with its ``build_seconds``.
+    ``k_by_branch`` is the K of every branch the queue's policy names or holds a test of, and ``free_slots_by_branch``
+    the slots of that K its running tests leave (a purpose exempt from K takes none): the queue starts the branch's
+    queued tests in them. ``free_test_slots`` is how many more tests could start now: what the policy and the cards not
+    leased out run at once, less the tests running and the queued tests their branch's K does not hold back.
     """
 
     queued_by_priority: Mapping[int, int] = field(default_factory=lambda: dict.fromkeys(_PRIORITIES, 0))
@@ -162,6 +184,14 @@ class QueueState:
     cold_start_seconds: float | None = None
     pending_build_by_branch: Mapping[str, int] = field(default_factory=dict)
     builds: tuple[BuildStatus, ...] = ()
+    k_by_branch: Mapping[str, int] = field(default_factory=dict)
+    free_slots_by_branch: Mapping[str, int] = field(default_factory=dict)
+    free_test_slots: int = 0
+
+    def slots_of(self, branch: str) -> BranchSlots:
+        return BranchSlots(
+            self.k_by_branch.get(branch, 0), self.free_slots_by_branch.get(branch, 0), self.free_test_slots
+        )
 
     @property
     def queued(self) -> int:
@@ -179,7 +209,7 @@ _PRIORITIES = range(PRIORITY_HIGHEST, PRIORITY_LOWEST + 1)
 class TestProgress:
     """How far a test that has not finished has got, as the toolbox knows it; a field it cannot tell is ``None``.
 
-    A ``queued`` test has ``queued_ahead``, the waiting tests the queue prefers to it by priority and arrival (a test of
+    A ``queued`` test has ``queued_ahead``, the waiting tests whose turn the queue puts before its own (a test of
     a branch at its K is counted, though it may not start first). A ``running`` test has ``running_seconds`` since it
     left the queue and, when its live output can be read, ``last_output_seconds_ago`` (since its newest server or
     benchmark log was written) and ``last_line`` (that log's last non-empty line, cleaned and shortened). A
@@ -354,6 +384,7 @@ __all__ = [
     "BranchLease",
     "LeaseCharge",
     "BuildState",
+    "BranchSlots",
     "BuildStatus",
     "CancelOutcome",
     "MeasurementCapacity",

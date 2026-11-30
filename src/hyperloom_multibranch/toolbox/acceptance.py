@@ -5,8 +5,9 @@
 
 Steps: the request validates (done by its constructor, plus the toolbox's own: no preset ``request_id``, a
 ``retest_of`` that names an accepted request, a PROFILE that no live profile already covers); the parent recipe is read
-from the experiment repository; the delta applies, changes an explore's parent recipe, keeps the weight precision of the
-session's root recipe, and the environment compiles; the measurement surface matches the canonical one, and a test that
+from the experiment repository, and an explore of a specialist branch names that branch's head; the delta applies,
+changes an explore's parent recipe, keeps the weight precision of the session's root recipe, spells every flag as a
+launch can carry it, and the environment compiles; the measurement surface matches the canonical one, and a test that
 carries the accuracy evaluation serves a context that evaluation can run in. Compile, points, surface and the
 evaluation's context come from hosted measurement (``hyperloom.measure``) through the one :class:`MeasurementPlanner`
 seam.
@@ -25,7 +26,6 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, Recipe
 from hyperloom.common.outside_facts import AITER_META_WHEEL_DIR
 from hyperloom.measure.compile import BaseImageMismatchError, BlobStore, CompiledEnvironment
 from hyperloom.measure.eval_context import EvalContextError
-from hyperloom.measure.jit.key import build_surface
 from hyperloom.measure.points import AcceptedMeasurement, ProfileUnsupported
 from hyperloom.measure.fake_gain import (
     CONTEXT_COPY_REFUSAL,
@@ -35,6 +35,7 @@ from hyperloom.measure.fake_gain import (
     pinned_speculative_refusal,
 )
 from hyperloom.measure.surface import SurfaceViolation
+from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.agentx_checkpoint import CheckpointReferences
@@ -47,6 +48,8 @@ from hyperloom_multibranch.toolbox.short_prompts import (
     no_patch_files,
 )
 from hyperloom_multibranch.toolbox.weight_precision import ambiguous_words, weight_precision_changes
+from inference_suite.argv import tokenize_server_args_preserving_json
+from inference_suite.contracts.launch import unlaunchable_flags
 
 
 #: PyTorch tunes a GEMM shape the first time a server runs it when TunableOp is switched on (the value ``1``, nothing else
@@ -56,6 +59,7 @@ ONLINE_TUNING_CODE = "online_tuning_unsupported"
 CONTEXT_BELOW_EVAL_CODE = "context_below_eval"
 NO_EFFECTIVE_CHANGE_CODE = "no_effective_change"
 DELTA_NOT_APPLICABLE_CODE = "delta_not_applicable"
+PARENT_NOT_HEAD_CODE = "parent_not_head"
 #: The refusal of a candidate that patches aiter's ``csrc`` or ``hsa`` on a toolbox whose tests cannot build the modules
 #: the patch touches; the reason the toolbox gives (``AcceptanceSetup.aiter_builds_missing``) follows it.
 AITER_SOURCES_REASON = "aiter csrc/hsa patches need native builds; this toolbox has none configured"
@@ -133,6 +137,22 @@ def _check_online_tuning(candidate: Recipe) -> None:
         raise RequestRejected(ONLINE_TUNING_REASON, ONLINE_TUNING_CODE)
 
 
+def _check_launch_flags(candidate: Recipe) -> None:
+    """Refuse a candidate whose server arguments hold a word the runner's launch cannot carry as a flag, which it would
+    refuse only after the test's cards were taken. Whether the framework's parser takes each flag is checked in the
+    sandbox, where the framework is installed."""
+    # ``LaunchConfig`` takes no server arguments this tokenizer cannot split.
+    _, argv = tokenize_server_args_preserving_json(candidate.launch.server_args)
+    malformed = unlaunchable_flags(argv)
+    if malformed:
+        raise RequestRejected(
+            f"the candidate's server arguments hold {', '.join(map(repr, malformed))}, which no launch can carry as a "
+            "flag: a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'; any other "
+            "character belongs in a value, such as the flag's JSON object",
+            DELTA_NOT_APPLICABLE_CODE,
+        )
+
+
 def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Recipe) -> None:
     """Refuse a candidate whose launch changes the model's weight precision from the session's root recipe, up or down.
 
@@ -178,15 +198,16 @@ def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Rec
 
 def _check_aiter_sources(accepted: object, missing: str | None) -> None:
     """Refuse a candidate that patches aiter's ``csrc`` or ``hsa`` when this toolbox cannot build the modules it touches
-    (``missing`` says why), unless its launch rebuilds every module itself (``AITER_REBUILD``): each attempt of its
-    test would be refused by its runner, and the image's prebuilt modules are not the patch."""
+    (``missing`` says why), also when its launch rebuilds every module (``AITER_REBUILD``): each attempt of its test
+    would be refused by its runner, which needs the test's own JIT directory first, and the image's prebuilt modules are
+    not the patch."""
     environment = getattr(accepted, "environment", None)
     if missing is None or not isinstance(environment, CompiledEnvironment):
         return
     paths = [
         entry.path for root in environment.roots if root.import_name == AITER_META_WHEEL_DIR for entry in root.entries
     ]
-    if paths and not build_surface((), environment.recipe.launch.envs, {}).rebuild:
+    if paths:
         raise RequestRejected(f"{paths[0]}: {AITER_SOURCES_REASON}: {missing}", DELTA_NOT_APPLICABLE_CODE)
 
 
@@ -337,6 +358,7 @@ class Acceptance:
         recipe = await self._read_parent(request)
         self._check_image(recipe)
         if not replay:  # a request an earlier toolbox accepted is not withdrawn by a later rule
+            await self._check_parent_is_head(request)
             _check_upstream_label(recipe, request)
         candidate = self._check_delta(recipe, request)
         digest = candidate.digest()
@@ -347,6 +369,7 @@ class Acceptance:
             _check_explore_changes_the_parent(recipe, candidate, request)
             _check_online_tuning(candidate)
             _check_weight_precision(*await self._root_launch(), candidate)
+            _check_launch_flags(candidate)
         planned = self._plan(recipe, request)
         if not replay:
             _check_aiter_sources(planned, self._aiter_builds_missing)
@@ -435,6 +458,30 @@ class Acceptance:
             raise RequestRejected(
                 f"parent commit {request.parent_commit!r} is not in the experiment repository", "unknown_parent"
             ) from None
+
+    async def _check_parent_is_head(self, request: TestRequest) -> None:
+        """Refuse an explore of a specialist branch whose parent is not that branch's head, and name the head.
+
+        The rule gate lands a gain only while the branch is still at the commit it was measured against, so the test
+        and its confirm could only be recorded. Every other test measures a commit wherever it is and passes: a
+        confirm repeats the parent of its explore, which a sibling's commit may have left behind; a profile, a
+        reproduction, a health or an accuracy test lands nothing; the session's own tests name commits of any branch
+        under the integration branch, which takes commits from the integrator alone. A branch the repository has not
+        cut has no head to be off: whether it may submit is the queue policy's check.
+        """
+        if request.purpose is not Purpose.EXPLORE or request.branch == INTEGRATION_BRANCH:
+            return
+        try:
+            head = await self._repo.head(request.branch)
+        except KeyError:
+            return
+        if request.parent_commit != head:
+            raise RequestRejected(
+                f"parent commit {request.parent_commit} is not the head of branch {request.branch}, which is at "
+                f"{head}: a gain lands only while its branch is at the commit it was measured against, so this test "
+                f"could only be recorded; submit the change on {head}",
+                PARENT_NOT_HEAD_CODE,
+            )
 
     def _check_image(self, recipe: Recipe) -> None:
         """Refuse a recipe on another base image. Only the base image is compared, as the compile does

@@ -82,59 +82,7 @@ class V6FrameworkRun(TypedDict, total=False):
     empty: bool | None
     confidence: float | None
     confidence_avg: float | None
-    ensemble_scores: dict[str, Any]
     produced_ids: list[str]
-
-
-class V6FrameworkCriticVariantRuling(TypedDict, total=False):
-    """The Critic's ruling on one variant of a grid reviewed as a whole.
-
-    A rejected variant reaches no bench, so no attempt row carries its
-    ruling and this is the only place it is readable."""
-
-    variant_name: str
-    verdict: str
-    effective_verdict: str
-    held_to_rule: str
-    reason: str
-    failure_reason_code: str
-
-
-class V6FrameworkCriticReviewOutcome(TypedDict, total=False):
-    """What the loop did with a ruling.
-
-    An ``advise`` that materialised and an ``advise`` held at the patch gate
-    are the same ruling with opposite outcomes. ``patch_verdict_key`` is the
-    subject the patch gate consults the ruling under, which connects a blocked
-    ``integrate_patch`` back to the review that blocked it."""
-
-    materialized: bool
-    denied: bool
-    reauthored: bool
-    patch_verdict_key: str
-
-
-class V6FrameworkCriticReview(TypedDict, total=False):
-    """The Critic's ruling on one proposal, inline on the proposal.
-
-    Both verdicts are kept: a reject the loop held to a rule that only declared
-    ``advise`` is two facts, and either alone misreads the round. ``reviewer``
-    separates a ruling the Critic authored from one it never got to make.
-    The Critic's advisory keys are merged in as authored, so a consumer may
-    meet fields beyond the ones named here."""
-
-    verdict: str
-    effective_verdict: str
-    held_to_rule: str
-    reviewer: str
-    reason: str
-    confidence: float | None
-    failure_reason_code: str
-    concerns: list[str]
-    reviewed_at: str
-    variants: list[V6FrameworkCriticVariantRuling]
-    outcome: V6FrameworkCriticReviewOutcome
-    artifacts: dict[str, Any]
 
 
 class V6FrameworkProposalTerminal(TypedDict, total=False):
@@ -218,7 +166,6 @@ class V6FrameworkProposal(TypedDict, total=False):
     reasoning: str
     kb_read_id: str
     rendered_refs: list[V6FrameworkRenderedRef]
-    critic_review: V6FrameworkCriticReview
     terminal: V6FrameworkProposalTerminal
     lifecycle: list[V6FrameworkLifecycleStep]
     attempt_refs: list[str]
@@ -404,9 +351,6 @@ __all__ = [
     "V6FrameworkAttempt",
     "V6FrameworkAttemptFailure",
     "V6FrameworkConfigDelta",
-    "V6FrameworkCriticReview",
-    "V6FrameworkCriticReviewOutcome",
-    "V6FrameworkCriticVariantRuling",
     "V6FrameworkExit",
     "V6FrameworkExt",
     "V6FrameworkGate",

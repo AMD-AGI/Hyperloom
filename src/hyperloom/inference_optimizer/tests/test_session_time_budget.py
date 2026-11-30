@@ -47,15 +47,17 @@ from hyperloom.orchestrator.loop.time_budget import (
 )
 from hyperloom.orchestrator.phases import machine_state
 from hyperloom.orchestrator.policy.denial import PolicyDenied
-from hyperloom.orchestrator.roles import Backend, MockBackend, ScriptedPlan
+from hyperloom.orchestrator.roles import Backend
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.state.shared_state import SharedState, effective_closing_grace_sec
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec
 from hyperloom.orchestrator.loop.dispatcher import HeldLeases
+from ._lease_helpers import lane_holders
 
 
 # The costliest action the catalogue prices, so a short budget cannot fit it.
-_EXPENSIVE_ACTION = "conc_sweep"
-_EXPENSIVE_COST_MIN = 30.0
+_EXPENSIVE_ACTION = "integrate"
+_EXPENSIVE_COST_MIN = 25.0
 # Cheap enough to fit anything but a nearly-spent budget.
 _CHEAP_ACTION = "profile"
 # What the orchestrator may propose in FRAMEWORK_AGENT, priced above a five-minute budget.
@@ -76,7 +78,7 @@ def _heartbeat() -> Intent:
 
 def _backends() -> dict[str, Backend]:
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
-    return {name: MockBackend(silent, name=name) for name in ("orchestration", "critic")}
+    return {"orchestration": MockBackend(silent, name="orchestration")}
 
 
 @pytest.fixture
@@ -137,11 +139,6 @@ class TestTheCostIsAnchoredOnWhatThisSessionMeasured:
             measured_baseline_sec=10 * 60.0,
         )
         assert cost == pytest.approx(ACTION_CATALOGUE["integrate"].typical_runtime_min)
-
-    def test_a_sweep_is_admitted_on_one_measured_pair(self):
-        """A sweep runs until its grant is spent, so it needs room for two measured rounds, not its catalogue's 30 min."""
-        cost = expected_action_cost_minutes(ACTION_CATALOGUE["conc_sweep"], measured_baseline_sec=10 * 60.0)
-        assert cost == pytest.approx(20.0)
 
     def test_an_action_that_never_benches_keeps_its_own_estimate(self):
         """Writing the report costs what it costs; the model's size is not in it."""
@@ -349,7 +346,7 @@ class TestTheLeaseCoversTheExpectedCost:
 
     def test_the_catalogue_lease_stands_where_it_is_longer(self, coord: Coordinator):
         coord.shared_state.baseline_runtime_sec = 10 * 60.0
-        for kind in ("explore", "conc_sweep", "kernel_agent"):
+        for kind in ("explore", "integrate", "kernel_agent"):
             assert coord.dispatcher.registry_lanes_ttl(kind)[1] == ACTION_CATALOGUE[kind].lease_ttl_sec, kind
 
     @pytest.mark.parametrize("kind", sorted(ACTION_CATALOGUE))
@@ -377,13 +374,13 @@ def proposing_coord(coord: Coordinator) -> Coordinator:
 class TestAdmissionGateOrder:
     """``admission_denial_for_action`` chains the gates; the first one wins."""
 
-    def test_the_baseline_prerequisite_is_reported_before_the_budget(self, proposing_coord: Coordinator):
-        proposing_coord.shared_state.baseline_tput = 0.0
-        _set_budget(proposing_coord, minutes=1)
-        denied = proposing_coord.dispatcher.admission_denial_for_action(_PROPOSABLE_ACTION)
-        assert denied is not None and denied.rule == "execution_order"
+    def test_the_phase_is_reported_before_the_budget(self, coord: Coordinator):
+        coord.shared_state.phase = "PRELUDE"
+        _set_budget(coord, minutes=1)
+        denied = coord.dispatcher.admission_denial_for_action(_PROPOSABLE_ACTION)
+        assert denied is not None and denied.rule == "phase_incompatible"
 
-    def test_the_budget_gate_runs_once_the_sequence_gate_passes(self, proposing_coord: Coordinator):
+    def test_the_budget_gate_runs_once_the_phase_gate_passes(self, proposing_coord: Coordinator):
         _set_budget(proposing_coord, minutes=5)
         denied = proposing_coord.dispatcher.admission_denial_for_action(_PROPOSABLE_ACTION)
         assert denied is not None and denied.rule == "time_budget"
@@ -446,14 +443,10 @@ class TestThePhaseBudgetGate:
         assert dropped.history[-1]["evidence"]["reason"] == "phase_time_budget"
 
 
-def _delegate(action_name: str, key: str) -> Intent:
+def _delegate(action_name: str) -> Intent:
     return Intent(
         type=IntentType.DELEGATE,
-        payload={
-            "action_name": action_name,
-            "params": _admission_params(action_name) or {},
-            "idempotency_key": key,
-        },
+        payload={"action_name": action_name, "params": _admission_params(action_name) or {}},
     )
 
 
@@ -473,7 +466,7 @@ class TestIntentPathsAreGated:
             recorded.append(denied)
 
         monkeypatch.setattr(proposing_coord.router, "record_policy_denied", _rec)
-        await proposing_coord.router.handle_delegate("orchestration", _delegate(_PROPOSABLE_ACTION, "d-budget"))
+        await proposing_coord.router.handle_delegate("orchestration", _delegate(_PROPOSABLE_ACTION))
         assert [d.rule for d in recorded] == ["time_budget"]
         assert [t for t in await proposing_coord.tasks.queued() if t.kind == _PROPOSABLE_ACTION] == []
 
@@ -485,29 +478,8 @@ class TestIntentPathsAreGated:
     ):
         _set_budget(proposing_coord, minutes=600)
         monkeypatch.setattr(proposing_coord.shared_state, "is_pruned", lambda a: False)
-        await proposing_coord.router.handle_delegate("orchestration", _delegate(_PROPOSABLE_ACTION, "d-ok"))
+        await proposing_coord.router.handle_delegate("orchestration", _delegate(_PROPOSABLE_ACTION))
         assert [t for t in await proposing_coord.tasks.queued() if t.kind == _PROPOSABLE_ACTION]
-
-    @pytest.mark.asyncio
-    async def test_proposing_an_over_budget_action_never_reaches_the_critic(
-        self,
-        proposing_coord: Coordinator,
-        monkeypatch,
-    ):
-        _set_budget(proposing_coord, minutes=5)
-        recorded: list[PolicyDenied] = []
-
-        async def _rec(source, intent, denied, action_name=None):
-            recorded.append(denied)
-
-        monkeypatch.setattr(proposing_coord.router, "record_policy_denied", _rec)
-        intent = Intent(
-            type=IntentType.PROPOSE_ACTION,
-            payload={"action_name": _PROPOSABLE_ACTION, "predicted_gain_pct": 5.0},
-        )
-        await proposing_coord.router._handle_propose_action("orchestration", intent)
-        assert [d.rule for d in recorded] == ["time_budget"]
-        assert not proposing_coord.state.pending_proposals
 
 
 class TestPreDispatchBackstop:
@@ -612,65 +584,6 @@ class TestPreDispatchBackstop:
         assert task.task_id in coord.dispatcher._inflight_actions
         await coord.dispatcher.cancel_inflight_actions(reason="test_teardown")
 
-    @pytest.mark.asyncio
-    async def test_a_queued_conc_sweep_the_budget_outlived_is_recorded_as_skipped(
-        self,
-        coord: Coordinator,
-    ):
-        """Cancelling conc_sweep at dispatch must stamp last_conc_sweep so SWEEP can close."""
-        _set_budget(coord, minutes=180)
-        task, _ = await coord.tasks.create_or_return_existing(
-            TaskSpec(
-                kind="conc_sweep",
-                params={},
-                idempotency_key="q-conc-sweep",
-            ),
-        )
-        _set_budget(coord, minutes=180, elapsed_min=166.0)
-
-        await coord.dispatcher._spawn_fitting_queued()
-
-        assert task.task_id not in coord.dispatcher._inflight_actions
-        assert (await coord.tasks.get(task.task_id)).state == "cancelled"
-        assert coord.shared_state.last_conc_sweep["status"] == "skipped"
-        assert coord.shared_state.last_conc_sweep["skip_reason"] == "session_time_budget"
-        assert coord.shared_state.last_conc_sweep["was_skipped"] is True
-        # Verify the sweep exit logic sees the recorded skip as a "done" closeout.
-        from hyperloom.orchestrator.phases.phase_predicates import PhaseFlags, workflow_predicate_inputs
-        from hyperloom.orchestrator.phases.phase_transitions import replay_next_phase
-
-        coord.shared_state.phase = "SWEEP"
-        inputs = workflow_predicate_inputs(coord.shared_state, flags=PhaseFlags(optimize_enabled=False))
-        result = replay_next_phase(inputs)
-        assert result is not None
-        _target, reason, evidence = result
-        assert reason == "sweep_done"
-        assert evidence["sweep_status"] == "skipped"
-
-    @pytest.mark.asyncio
-    async def test_dropping_an_over_budget_conc_sweep_does_not_erase_a_prior_result(
-        self,
-        coord: Coordinator,
-    ):
-        """A later cancel must not overwrite a conc_sweep the session already measured."""
-        _set_budget(coord, minutes=180)
-        coord.shared_state.record_conc_sweep(
-            {"status": "succeeded", "was_skipped": False, "summary": {"successful_pairs": 3}}
-        )
-        task, _ = await coord.tasks.create_or_return_existing(
-            TaskSpec(
-                kind="conc_sweep",
-                params={},
-                idempotency_key="q-conc-sweep-prior",
-            ),
-        )
-        _set_budget(coord, minutes=180, elapsed_min=166.0)
-
-        await coord.dispatcher._spawn_fitting_queued()
-
-        assert (await coord.tasks.get(task.task_id)).state == "cancelled"
-        assert coord.shared_state.last_conc_sweep["status"] == "succeeded"
-
 
 # One of the closing actions, exempt from the budget because the closing reserve is held back so it can run.
 _CLOSING_ACTION = "report"
@@ -751,13 +664,13 @@ async def _cancel_then_let_finish(coord, task, atask: asyncio.Task, finish: asyn
         assert atask.cancelled()
         assert coord.dispatcher._inflight_actions[task.task_id].scope.cancelled
         assert (await coord.tasks.get(task.task_id)).state == "running"
-        assert (await coord.locks.lane_holders())[_CHEAP_ACTION_LANE] == 1
+        assert (await lane_holders(coord.locks))[_CHEAP_ACTION_LANE] == 1
     finally:
         executions = tuple(coord.dispatcher._executions)
         finish.set()
         await asyncio.gather(*executions)
     assert (await coord.tasks.get(task.task_id)).state == "succeeded"
-    assert not await coord.locks.lane_holders()
+    assert not await lane_holders(coord.locks)
 
 
 async def _done(payload: dict) -> dict:
@@ -799,9 +712,9 @@ class TestCancellingInflightActions:
     async def test_unconfirmed_cancellation_keeps_its_lane(self, coord: Coordinator):
         """Cancelling a coroutine cannot attest to worker cleanup."""
         await _start_action(coord, kind=_CHEAP_ACTION, key="c-lane")
-        assert (await coord.locks.lane_holders()).get(_CHEAP_ACTION_LANE, 0) == 1
+        assert (await lane_holders(coord.locks)).get(_CHEAP_ACTION_LANE, 0) == 1
         await coord.dispatcher.cancel_inflight_actions(reason="test")
-        assert (await coord.locks.lane_holders()).get(_CHEAP_ACTION_LANE, 0) == 1
+        assert (await lane_holders(coord.locks)).get(_CHEAP_ACTION_LANE, 0) == 1
 
 
 # Long enough that a round which ran to completion is unmistakable in the elapsed time, short enough that an abandoned
@@ -963,13 +876,13 @@ async def test_cancelled_thread_keeps_capacity_until_execution_cleanup(coord, mo
         await coord.dispatcher.cancel_inflight_actions(reason="test")
         assert action.cancelled()
         assert (await coord.tasks.get(task.task_id)).state == "running"
-        assert (await coord.locks.lane_holders())[_CHEAP_ACTION_LANE] == 1
+        assert (await lane_holders(coord.locks))[_CHEAP_ACTION_LANE] == 1
     finally:
         executions = tuple(coord.dispatcher._executions)
         stopped.set()
         await asyncio.gather(*executions)
     assert (await coord.tasks.get(task.task_id)).state == "succeeded"
-    assert not await coord.locks.lane_holders()
+    assert not await lane_holders(coord.locks)
 
 
 @pytest.mark.asyncio
@@ -1019,7 +932,7 @@ async def test_stop_defers_db_close_until_pending_worker_cleanup(coord, monkeypa
         assert not stopping.done()
         assert not closed.is_set()
         assert (await coord.tasks.get(task.task_id)).state == "running"
-        assert (await coord.locks.lane_holders())[_CHEAP_ACTION_LANE] == 1
+        assert (await lane_holders(coord.locks))[_CHEAP_ACTION_LANE] == 1
     finally:
         finish.set()
         await asyncio.wait_for(stopping, 2)
@@ -1071,7 +984,7 @@ async def test_a_specialist_s_gpu_capacity_returns_when_its_execution_ends(coord
 
     on_complete.assert_awaited_once()
     assert await coord.db.fetchone("SELECT 1 FROM gpu_leases") is None
-    assert not await coord.locks.lane_holders()
+    assert not await lane_holders(coord.locks)
 
 
 class TestTheRunnerRecordsACancellation:
@@ -1174,7 +1087,7 @@ class TestThePumpStopsWorkItCannotWaitFor:
             assert coord.dispatcher._inflight_actions[task.task_id] == handle
             assert executions and all(not execution.done() for execution in executions)
             assert (await coord.tasks.get(task.task_id)).state == "running"
-            assert (await coord.locks.lane_holders())[_CHEAP_ACTION_LANE] == 1
+            assert (await lane_holders(coord.locks))[_CHEAP_ACTION_LANE] == 1
 
             finish.set()
             await _settle(handle.atask)
@@ -1191,7 +1104,7 @@ class TestThePumpStopsWorkItCannotWaitFor:
 
         assert worker_done.is_set()
         assert (await coord.tasks.get(task.task_id)).state == "succeeded"
-        assert not await coord.locks.lane_holders()
+        assert not await lane_holders(coord.locks)
         assert coord.dispatcher._inflight_actions == {}
         assert not coord.dispatcher._executions
         await coord.dispatcher.pump_dispatcher_once()
@@ -1372,8 +1285,7 @@ class TestATickCannotOutliveTheSessionBound:
         assert finished == [True]
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("stage", ["reactor:orchestration", "reactor:critic"])
-    async def test_an_active_reactor_turn_is_cancelled_at_its_total_timeout(self, coord: Coordinator, stage: str):
+    async def test_an_active_reactor_turn_is_cancelled_at_its_total_timeout(self, coord: Coordinator):
         coord.reactor_turn_timeout_sec = 0.03
         coord._run_deadline = Deadline.after(60.0)
         activity: list[float] = []
@@ -1393,7 +1305,7 @@ class TestATickCannotOutliveTheSessionBound:
         await asyncio.wait_for(
             coord.await_within_session_bound(
                 _stay_active,
-                stage=stage,
+                stage="reactor:orchestration",
             ),
             timeout=5.0,
         )

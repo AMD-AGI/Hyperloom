@@ -97,13 +97,9 @@ FRAMEWORK_STACK_ACTION = "framework"
 #: lever buckets contradict ``_geak_contribution`` for the very same row.
 _LEVER_BY_TASK_KIND = {
     "explore": LEVER_CONFIG,
-    "conc_sweep": LEVER_CONFIG,
     "gemm_tuning": LEVER_KERNEL,
     "fusion": LEVER_KERNEL,
     "integrate": LEVER_KERNEL,
-    # Reachable when a session recorded before the action was retired is
-    # resumed and its orphaned KEEPs are reconciled against the stack.
-    "framework_agent": LEVER_UPSTREAM_PR,
     FRAMEWORK_STACK_ACTION: LEVER_UPSTREAM_PR,
 }
 

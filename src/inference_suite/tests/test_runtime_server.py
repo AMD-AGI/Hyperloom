@@ -344,6 +344,58 @@ def test_a_taken_port_is_refused_before_spawning(tmp_path):
     assert not rig.worker_file.exists()
 
 
+def _pinned(config: SuiteConfig, *cpus: int) -> SuiteConfig:
+    return replace(config, server=replace(config.server, cpus=cpus))
+
+
+def test_a_server_runs_on_the_cpus_its_config_names(tmp_path):
+    rig = _Rig(tmp_path)
+    cpu = min(os.sched_getaffinity(0))
+    lifecycle = rig.lifecycle(_pinned(rig.config("r1"), cpu))
+    assert isinstance(lifecycle.acquire(), Server)
+    try:
+        assert os.sched_getaffinity(rig.worker_pid()) == {cpu}
+    finally:
+        lifecycle.release()
+
+
+def test_a_server_and_the_workers_it_starts_cannot_write_core_dumps(tmp_path):
+    # A rank that faults the GPU makes ROCr dump its GPU memory into the cwd: 154 GiB per rank of one large model.
+    rig = _Rig(tmp_path)
+    asks_for_dumps = replace(rig.launch, env={**rig.launch.env, "HSA_DISABLE_COREDUMP_ON_EXCEPTION": "0"})
+    lifecycle = rig.lifecycle(rig.config("r1"), launch=asks_for_dumps)
+    assert isinstance(lifecycle.acquire(), Server)
+    try:
+        limits = Path(f"/proc/{rig.worker_pid()}/limits").read_text(encoding="utf-8")
+        environ = Path(f"/proc/{rig.worker_pid()}/environ").read_bytes().split(b"\0")
+    finally:
+        lifecycle.release()
+    core = next(line for line in limits.splitlines() if line.startswith("Max core file size"))
+    assert core.split()[4:6] == ["0", "0"], core
+    assert b"HSA_DISABLE_COREDUMP_ON_EXCEPTION=1" in environ
+
+
+def test_an_unpinned_child_runs_no_python_between_fork_and_exec(tmp_path, monkeypatch):
+    # Rounds spawn from threaded processes, where a preexec_fn can deadlock the child before it execs.
+    kwargs = {}
+    popen = subprocess.Popen
+
+    def recording_popen(*args, **kw):
+        kwargs.update(kw)
+        return popen(*args, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", recording_popen)
+    process.spawn([sys.executable, "-c", "pass"], dict(os.environ), tmp_path / "out.log").proc.wait()
+    assert kwargs["preexec_fn"] is None
+
+
+def test_cpus_the_server_cannot_run_on_are_refused_before_spawning(tmp_path):
+    rig = _Rig(tmp_path)
+    stopped = rig.lifecycle(_pinned(rig.config("r1"), min(os.sched_getaffinity(0)), 100_000)).acquire()
+    assert isinstance(stopped, Stop) and stopped.step is FailedStep.CONFIG_INVALID
+    assert "CPU 100000" in stopped.detail and not rig.worker_file.exists()
+
+
 @pytest.mark.parametrize("mode", [LifecycleMode.OWN, LifecycleMode.BOOT])
 def test_gpus_that_are_not_free_are_refused_before_spawning(tmp_path, monkeypatch, mode):
     rig = _Rig(tmp_path)

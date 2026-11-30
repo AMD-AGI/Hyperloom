@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Specialist dispatch helpers: warmup, auto-retry, wave fan-out, stalled-domain forcing, and round-entry construction."""
+"""Specialist dispatch helpers: warmup, ownership and lane sizing, auto-retry, and round-entry construction."""
 
 from __future__ import annotations
 
@@ -13,17 +13,13 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 from hyperloom_common.env import env_flag
-from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
+from hyperloom.orchestrator.lever import patch_lever_kind, patch_owner_phase
 
 from ..collaborator import CoordinatorCollaborator
 from ..measurement.runtime_findings import render_runtime_findings
 from ..state.shared_state import KbInjection
 from ..state.task_registry import TaskSpec
 from ..phases import machine_state as _phase_state
-from ..policy.gate import (
-    PolicyDenied,
-    validate_freeform_wave_task,
-)
 from hyperloom.inference_optimizer.trace.trajectory_trace import EVENT_TASK_RETRY, record_event, trajectory_scope
 from .failure_class import SpecialistFailureType, classify_specialist_failure
 from .runner import specialist_patch_preflight_error
@@ -46,6 +42,15 @@ _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
 
 #: Domains whose focus reads the target's ``config.json`` summary from ``model_info``.
 _MODEL_INFO_DOMAINS: frozenset[str] = frozenset({"static_recon_specialist", "speculative_decoding_specialist"})
+
+#: The ``last_trace_analyze`` lists a specialist's roofline evidence carries, and how many rows of each it is shown.
+_ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15", "fusion_findings", "system_findings")
+_ROOFLINE_EVIDENCE_ROWS = 8
+
+
+def _evidence_rows(last_trace_analyze: dict[str, Any], key: str) -> list[Any]:
+    return list(last_trace_analyze.get(key) or [])[:_ROOFLINE_EVIDENCE_ROWS]
+
 
 #: ``(SharedState attribute, param key, conversion)`` for the values a specialist is warmed with. The converted value
 #: decides: an empty string, an empty container and a zero are not exported, because an absent key is how the
@@ -88,11 +93,6 @@ _ROUND_CARRIED_KEYS: tuple[str, ...] = (
 
 # Bounded transient-failure auto-retry for specialist dispatches (infra-only).
 SPECIALIST_AUTO_RETRY_MAX: int = 2
-
-# Hard-trigger thresholds: optimisation rounds a domain may go without a specialist dispatch / a KEEP before the
-# Coordinator force-dispatches one.
-FORCE_STALLED_SPECIALIST_ROUNDS: int = 8
-FORCE_STALLED_KEEP_ROUNDS: int = 12
 
 # Gap id for the custom dispatch when the ledger has no gap yet.
 CUSTOM_SESSION_GAP_ID: str = "gap.custom.session"
@@ -163,17 +163,18 @@ def _round_entry_extras(
 
 
 class SpecialistDispatchCollaborator(CoordinatorCollaborator):
-    """Specialist dispatch: warmup, auto-retry, wave fan-out, stalled-domain forcing, and round-entry construction."""
+    """Specialist dispatch: warmup, ownership and lane sizing, auto-retry, and round-entry construction."""
 
     def __init__(self, coordinator: "Coordinator") -> None:
         super().__init__(coordinator)
         # Key of the custom dispatch admission last refused; it is not requested again until the key changes.
         self.refused_custom_key = ""
 
-    def refuse_patch_without_source(self, params: dict[str, Any], *, task_id: str) -> bool:
+    def refuse_patch_without_source(self, params: dict[str, Any]) -> bool:
         """Whether a warmed patch specialist must be refused because no git source tree backs it.
 
-        A refusal ``last_action_failures`` already lists is not recorded again: the force dispatch retries every tick.
+        A refusal ``last_action_failures`` already lists is not recorded again: Orchestration can re-send the
+        delegate, and no task exists to name in the record.
         """
         state = self.shared_state
         error = specialist_patch_preflight_error(params, framework_repo_path=state.framework_repo_path)
@@ -182,11 +183,51 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         if not any(
             row.get("action") == "specialist" and row.get("error_class") == error for row in state.last_action_failures
         ):
-            state.record_action_failure(
-                action="specialist", task_id=task_id, result={"error_class": error, "error": error}
-            )
+            state.record_action_failure(action="specialist", task_id="", result={"error_class": error, "error": error})
             log.error("specialist: refused a source-patch dispatch: %s", error)
         return True
+
+    def stamp_owner(self, params: dict[str, Any]) -> str:
+        """Freeze patch ownership when a specialist task is created."""
+        lever = patch_lever_kind(params)
+        if lever:
+            params["lever_kind"] = lever
+        owner = patch_owner_phase(params)
+        if not owner:
+            from .profile import MODE_PATCH, resolve_specialist_profile
+
+            gap_layer = str(params.get("gap_layer") or "").strip().lower()
+            active_phase = str(self.shared_state.phase or "").strip().upper()
+            # Layer first, phase last: both lanes share one phase, so the live phase does not say which lever a
+            # specialist moves.
+            if gap_layer == "framework":
+                owner = "FRAMEWORK_AGENT"
+            elif gap_layer in {"explore", "perf_explore"} or params.get("domain"):
+                owner = "EXPLORE"
+            # A patch-mode dispatch with no layer names no phase of its own, and integrate_patch is
+            # booked to the framework agent, so that is the owner its patch would be attributed to.
+            elif resolve_specialist_profile(params).mode == MODE_PATCH or active_phase in {
+                "FRAMEWORK",
+                "FRAMEWORK_AGENT",
+            }:
+                owner = "FRAMEWORK_AGENT"
+        if owner:
+            params["source_phase"] = owner
+        return owner
+
+    def lanes_ttl(self, params: dict[str, Any]) -> tuple[list[str], int]:
+        """The lanes a specialist with ``params`` holds while it runs, and its lease.
+
+        A GPU specialist holds ``gpu_research_lane`` and a bench specialist ``benchmark_lane`` as well, so neither
+        runs beside a serving benchmark; a GPU specialist's lease covers its deadline.
+        """
+        from .profile import requires_gpu, specialist_lanes
+
+        lanes, ttl = self._coord.dispatcher.registry_lanes_ttl("specialist")
+        lanes = list(specialist_lanes(params, list(lanes)))
+        if requires_gpu(params):
+            ttl = self._coord.dispatcher.gpu_lease_ttl_sec(int(ttl or 0), params=params)
+        return lanes, ttl
 
     async def warm_specialist_params(self, params: dict[str, Any]) -> None:
         """Fill specialist task params with KnowledgePlane data before enqueue (mutates in place); missing fields stay empty.
@@ -229,7 +270,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         # analysis.md still names where device time goes.
         last_ta = getattr(state, "last_trace_analyze", None) or {}
         has_evidence = isinstance(last_ta, dict) and bool(
-            last_ta.get("analysis_md_text") or last_ta.get("hot_kernels_top15")
+            last_ta.get("has_analysis_md") or last_ta.get("hot_kernels_top15")
         )
         if has_evidence and "roofline_evidence" not in params:
             from hyperloom.inference_optimizer.roofline_snapshot import extract_workload_summary
@@ -246,13 +287,11 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                         exc,
                     )
                     executive_summary = {}
-            hot_kernels = list(last_ta.get("hot_kernels_top15") or [])[:8]
             params["roofline_evidence"] = {
                 "analysis_md_path": analysis_path,
                 "roofline_snapshot_id": last_ta.get("roofline_snapshot_id"),
                 "executive_summary": executive_summary,
-                "hot_kernels_top15": hot_kernels,
-                "fusion_findings": list(last_ta.get("fusion_findings") or [])[:8],
+                **{key: _evidence_rows(last_ta, key) for key in _ROOFLINE_EVIDENCE_LISTS},
             }
 
         measurement = getattr(state, "current_best_measurement", None)
@@ -342,7 +381,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         """Warm the targeted gap's symptom, layer and recent attempts from the gaps[] ledger."""
         state = self.shared_state
         # Fill gap-specific anchors from the gaps[] ledger.
-        gap_cid = str(params.get("gap_canonical_id") or "").strip() or str(params.get("gap") or "").strip()
+        gap_cid = str(params.get("gap_canonical_id") or "").strip()
         if gap_cid:
             gap = state.find_gap(gap_cid)
             if gap is not None:
@@ -354,10 +393,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                 if not isinstance(evidence, dict) or not evidence:
                     attempts = list(gap.get("attempts") or [])[-5:]
                     if attempts:
-                        params["gap_evidence"] = {
-                            "recent_attempts": attempts,
-                            "severity": str(gap.get("severity") or ""),
-                        }
+                        params["gap_evidence"] = {"recent_attempts": attempts}
 
     def _warm_progress(self, params: dict[str, Any]) -> None:
         """Warm the session's current throughput, keep threshold and applied stack."""
@@ -461,14 +497,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         retry_params["_auto_retry_attempt"] = next_attempt
         retry_params["_auto_retry_reason"] = f"{ftype.value}: {error}"[:300]
 
-        # Mirror handle_delegate lane/ttl resolution so the retry task holds the
-        # same pools as the original and cannot run concurrently with serving.
-        lanes, ttl = self._coord.dispatcher.registry_lanes_ttl("specialist")
-        from .profile import requires_gpu, specialist_lanes
-
-        lanes = list(specialist_lanes(retry_params, list(lanes)))
-        if requires_gpu(retry_params):
-            ttl = self._coord.dispatcher.gpu_lease_ttl_sec(int(ttl or 0), params=retry_params)
+        lanes, ttl = self.lanes_ttl(retry_params)
 
         retry_key = _auto_retry_key(task, next_attempt)
 
@@ -587,164 +616,13 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             detail,
         )
 
-    async def fan_out_specialist_wave(
-        self,
-        source: str,
-        intent: Intent,
-        params: dict[str, Any],
-    ) -> None:
-        """Fan a specialist delegate carrying ``params.tasks=[...]`` into N
-        standard free-form specialist dispatches (scope=freeform, mode=research
-        defaults). Each fanned task is re-dispatched through the
-        normal ``handle_delegate`` path. Per-task idempotency keys derive from
-        the wave key. Each entry must pass the same structural checks as
-        :func:`validate_freeform_wave_task` (the PolicyGate runs these first).
-
-        Args:
-            source: The agent issuing the wave delegate.
-            intent: The originating specialist DELEGATE intent.
-            params: The delegate params carrying the ``tasks`` list to fan out.
-        """
-        tasks = params.get("tasks") or []
-        shared = {k: v for k, v in params.items() if k != "tasks"}
-        base_key = str(intent.payload.get("idempotency_key") or "").strip()
-        pending: list[Intent] = []
-        for idx, task in enumerate(tasks):
-            desc = validate_freeform_wave_task(task, index=idx)
-            sub_params = dict(shared)
-            sub_params["scope"] = "freeform"
-            sub_params["task_description"] = desc
-            summary = str(task.get("task_summary") or "").strip()
-            if summary:
-                sub_params["task_summary"] = summary
-            for carry in (
-                "mode",
-                "bench",
-                "model",
-                "priority",
-                "timeout_minutes",
-                "max_turns",
-            ):
-                if isinstance(task, dict) and carry in task:
-                    sub_params[carry] = task[carry]
-            sub_params.setdefault("mode", "research")
-            sub_payload = dict(intent.payload)
-            sub_payload["params"] = sub_params
-            if base_key:
-                sub_payload["idempotency_key"] = f"{base_key}-w{idx}"
-            else:
-                sub_payload.pop("idempotency_key", None)
-            sub_intent = Intent(type=intent.type, payload=sub_payload)
-            try:
-                self.policy.validate_intent(source, sub_intent)
-            except PolicyDenied as denied:
-                await self._coord.router.record_policy_denied(source, sub_intent, denied)
-                raise
-            pending.append(sub_intent)
-        for sub_intent in pending:
-            await self._coord.router.handle_delegate(source, sub_intent)
-
-    async def maybe_force_stalled_domain_specialist(self) -> None:
-        """Force-dispatch a domain specialist for a domain untouched for too many
-        specialist rounds that still has an open gap in the gaps[] ledger.
-
-        A real scheduling event (a domain delegate routed through PolicyGate +
-        warmup + the GPU specialist pool). Idempotent per
-        ``(anchor, round, macro_cycle)``; a domain with a specialist already
-        queued or running is skipped, and while the dispatcher's admission
-        gates would refuse a specialist the force is held for the tick without
-        reaching the router. The dispatcher zeroes the anchor's dispatch counter
-        when the forced specialist spawns; its keep counter clears only on a
-        KEEP from that domain's specialist. At most one forced dispatch per tick.
-
-        Note:
-            Side-effecting: may dispatch a domain specialist via
-            ``handle_intent``. Returns nothing.
-        """
-        state = self.shared_state
-        if str(getattr(state, "phase", "") or "").upper() != _phase_state.PHASE_FRAMEWORK_AGENT:
-            return
-        stalled = state.stalled_domains(
-            specialist_threshold=FORCE_STALLED_SPECIALIST_ROUNDS,
-            keep_threshold=FORCE_STALLED_KEEP_ROUNDS,
-        )
-        if not stalled:
-            return
-
-        from .domains import domain_for_tag
-        from .in_flight import in_flight_domains
-
-        busy_domains = in_flight_domains([*await self.tasks.queued(), *await self.tasks.running()])
-        round_id = int((state.explore_search or {}).get("cursor") or 0)
-        for anchor in stalled:
-            gap_cid = state.best_gap_for_anchor(anchor)
-            if not gap_cid:
-                continue
-            dom = domain_for_tag(anchor)
-            if dom is None or dom.key in busy_domains:
-                continue
-            params: dict[str, Any] = {
-                "domain": dom.key,
-                "tags": [anchor],
-                "gap_canonical_id": gap_cid,
-                "scope": "domain",
-                "source": "coordinator_internal",
-                "reason": f"stalled_domain_force:{anchor}",
-            }
-            idempotency_key = f"forced-stalled-{anchor}-round{round_id}{self._coord.dispatcher.cycle_idem_suffix()}"
-            if await self.tasks.find_by_idempotency_key(idempotency_key) is not None:
-                continue
-            await self.warm_specialist_params(params)
-            if self.refuse_patch_without_source(params, task_id=idempotency_key):
-                continue
-            # The gates the router applies (the session's time, the untested backlog) refuse every stalled domain
-            # alike, so a refused force waits for a later tick instead of reaching the router as a denial.
-            denied = self._coord.dispatcher.admission_denial_for_action("specialist", params=params)
-            if denied is not None:
-                log.debug("stalled-domain force: held this tick by %s: %s", denied.rule, denied)
-                return
-            await self._send_forced_specialist(params, idempotency_key, round_id)
-            # One forced dispatch per tick.
-            return
-        return
-
-    async def _send_forced_specialist(self, params: dict[str, Any], idempotency_key: str, round_id: int) -> None:
-        """Send the forced delegate through the router, and log it as dispatched only if its task exists."""
-        intent = Intent(
-            type=IntentType.DELEGATE,
-            payload={"action_name": "specialist", "params": params, "idempotency_key": idempotency_key},
-        )
-        await self._coord.router.handle_intent("orchestration", intent)
-        try:
-            self.shared_state.save(self.session_dir)
-        except OSError:
-            log.exception("stalled-domain force: state save failed")
-        if await self.tasks.find_by_idempotency_key(idempotency_key) is not None:
-            log.info(
-                "stalled-domain force: dispatched domain=%s anchor=%s gap=%s round=%d",
-                params["domain"],
-                params["tags"][0],
-                params["gap_canonical_id"],
-                round_id,
-            )
-
-    async def ensure_custom_specialist(self) -> None:
-        """Dispatch the operator-defined specialist once per macro cycle in FRAMEWORK_AGENT.
-
-        Coordinator-owned: it bypasses the policy gate, which denies every custom delegate from Orchestration.
-        """
-        state = self.shared_state
-        prompt = str(state.custom_specialist_prompt or "").strip()
-        if not prompt or str(getattr(state, "phase", "") or "").upper() != _phase_state.PHASE_FRAMEWORK_AGENT:
-            return
-        from .domains import CUSTOM_SPECIALIST_KEY, custom_specialist_key
-        from .profile import MODE_RESEARCH, NO_LEASE_EXTENSION
-
-        key = custom_specialist_key(int(state.macro_cycle or 0), prompt)
-        if key == self.refused_custom_key or await self.tasks.find_by_idempotency_key(key) is not None:
-            return
+    def _custom_specialist_params(self) -> dict[str, Any]:
+        """The operator-defined dispatch before warm-up: its domain, and the most actionable gap or the session's own."""
         from ..state._shared_state.phase_state import gap_actionability_key
+        from .domains import CUSTOM_SPECIALIST_KEY
+        from .profile import NO_LEASE_EXTENSION
 
+        state = self.shared_state
         params: dict[str, Any] = {
             "domain": CUSTOM_SPECIALIST_KEY,
             "scope": "domain",
@@ -760,6 +638,25 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             params["gap_canonical_id"] = CUSTOM_SESSION_GAP_ID
             params["gap_symptom"] = "No profiled gap; follow the operator-defined focus."
             params["gap_layer"] = "operator-defined"
+        return params
+
+    async def ensure_custom_specialist(self) -> None:
+        """Dispatch the operator-defined specialist once per macro cycle in FRAMEWORK_AGENT.
+
+        Coordinator-owned: the policy gate denies every custom delegate from Orchestration. The admission chain
+        still decides whether the session can afford it; a refusal stands for the rest of the cycle.
+        """
+        state = self.shared_state
+        prompt = str(state.custom_specialist_prompt or "").strip()
+        if not prompt or str(getattr(state, "phase", "") or "").upper() != _phase_state.PHASE_FRAMEWORK_AGENT:
+            return
+        from .domains import custom_specialist_key
+        from .profile import MODE_RESEARCH
+
+        key = custom_specialist_key(int(state.macro_cycle or 0), prompt)
+        if key == self.refused_custom_key or await self.tasks.find_by_idempotency_key(key) is not None:
+            return
+        params = self._custom_specialist_params()
         await self.warm_specialist_params(params)
 
         research_reason = specialist_patch_preflight_error(params, framework_repo_path=state.framework_repo_path)
@@ -770,17 +667,30 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                 "observation",
                 {"kind": "custom_specialist_research_only", "reason": research_reason},
             )
-        intent = Intent(
-            type=IntentType.DELEGATE,
-            payload={"action_name": "specialist", "params": params, "idempotency_key": key},
-        )
-        await self._coord.router.handle_delegate("orchestration", intent)
-        if await self.tasks.find_by_idempotency_key(key) is None:
+        denied = self._coord.dispatcher.admission_denial_for_action("specialist", params=params)
+        if denied is not None:
             self.refused_custom_key = key
-            log.warning("custom specialist: dispatch %s refused (see the policy denial); not retried this cycle", key)
+            await self.bus.record_observation(
+                "coordinator",
+                "observation",
+                {"kind": "custom_specialist_refused", "rule": denied.rule, "reason": str(denied)},
+            )
+            log.warning("custom specialist: dispatch %s refused (%s); not retried this cycle", key, denied.rule)
             return
+        self.stamp_owner(params)
+        lanes, ttl = self.lanes_ttl(params)
+        await self.tasks.create_or_return_existing(
+            TaskSpec(
+                kind="specialist",
+                params=params,
+                idempotency_key=key,
+                requires_lanes=lanes,
+                lease_ttl_sec=ttl,
+                dispatch_class="coordinator",
+            )
+        )
         log.info(
-            "custom specialist: requested key=%s gap=%s mode=%s",
+            "custom specialist: queued key=%s gap=%s mode=%s",
             key,
             params["gap_canonical_id"],
             params.get("mode") or "default",
@@ -852,7 +762,6 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             "new_findings": round_entry.get("new_findings") or [],
             "residual_questions": round_entry.get("residual_questions") or [],
             "notes": round_entry.get("notes") or [],
-            "ensemble_scores": round_entry.get("ensemble_scores") or {},
         }
         source_phase = str(round_entry.get("source_phase") or "").strip().upper()
         recorder = self._coord.phase_framework.timeline()
@@ -893,7 +802,6 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             run_error: Dispatch failure text when the specialist produced no
                 usable payload.
         """
-        task_params = task.params or {}
         round_entry = self.build_specialist_round_entry(
             task=task,
             done_payload=done_payload,
@@ -910,37 +818,8 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                     task_id=task.task_id,
                     result={"error_class": error_class, "error": "; ".join(str(d) for d in dropped[:4])},
                 )
-        # Advisory multi-model scoring of the proposal_set; informational only, gates nothing.
-        proposal_scorer = self._coord.proposal_scorer
-        if proposal_scorer is not None and round_entry["proposal_set"]:
-            scores = await proposal_scorer.score(
-                gap={
-                    "domain": round_entry["domain"].strip(),
-                    "gap_canonical_id": done_payload.get("gap_canonical_id", ""),
-                    "gap_symptom": task_params.get("gap_symptom"),
-                    "gap_evidence": task_params.get("gap_evidence"),
-                    "summary": done_payload.get("summary", ""),
-                },
-                proposals=round_entry["proposal_set"],
-                task_id=task.task_id,
-                tick=int(self.shared_state.tick or 0),
-                phase=self.shared_state.phase or None,
-            )
-            if scores.get("models") or scores.get("errors"):
-                round_entry["ensemble_scores"] = scores
-                input_err = (scores.get("errors") or {}).get("input")
-                if input_err and not scores.get("models"):
-                    log.warning(
-                        "specialist bookkeeping: proposal scoring skipped for task=%s: %s",
-                        task.task_id,
-                        input_err,
-                    )
         self.shared_state.record_specialist_round(round_entry)
         self._record_specialist_round_product(task=task, round_entry=round_entry)
-
-        # Per-anchor coverage ledger: every specialist completion is
-        # one "round" — tick all anchors.
-        self.shared_state.bump_domain_round_counters()
 
         # Persist so a resume picks up the bookkeeping without re-running the specialist.
         try:
@@ -957,7 +836,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
     ) -> None:
         """Hand a recorded specialist round to the gap ledger and the phases that consume what it produced."""
         domain = round_entry["domain"].strip()
-        # Harvest specialist findings (hints, gap seeds, PR dedup) from any domain.
+        # Harvest specialist findings (research hints) from any domain.
         if done_payload.get("new_findings"):
             await self._harvest_specialist_findings(done_payload)
 
@@ -966,13 +845,6 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
         if domain == "static_recon_specialist":
             self._coord.phase_internal.consume_static_recon(done_payload)
 
-        # Aggregate research evidence from any research domain that
-        # self-reports a ``research`` block, so FRAMEWORK / explore lanes
-        # reuse the session-wide seen-set. Idempotent for research_scout
-        # (already harvested above).
-        self._aggregate_research_evidence(done_payload)
-
-        # Refresh the gaps ledger after a specialist round closes; record the verdict as a gap attempt.
         gap_cid = str(done_payload.get("gap_canonical_id") or "").strip()
         if gap_cid:
             self.shared_state.append_gap_attempt(
@@ -984,52 +856,15 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                     "proposals_total": round_entry["proposals_total"],
                 },
             )
-        await self._coord.gap_refresh.refresh_gaps(
-            reason="specialist_done", workload_id=self._coord.recipe_journal.workload_canonical_id()
-        )
         if bool((task.params or {}).get("enablement")) and isinstance(done_payload.get("needs_targeted_build"), dict):
             await self._coord.enablement_build.maybe_enqueue_specialist_requested_build(
                 task_id=str(task.task_id or ""),
                 payload=done_payload,
             )
-        # Push specialist-authored patches to the Critic so integrate_patch can pass.
-        await self._coord.phase_framework.maybe_autosubmit_specialist_patches(
-            task=task,
-            done_payload=done_payload,
-        )
-        # An enablement round with no source patch still reaches integrate_patch, which reports what its boot did.
-        await self._coord.phase_framework.maybe_autosubmit_enablement_config(
-            task=task,
-            done_payload=done_payload,
-        )
-
-    def _aggregate_research_evidence(self, done_payload: dict[str, Any]) -> None:
-        """Aggregate research evidence (PR ids / diffs / NVIDIA refs) into the
-        session-wide seen-set, de-duped across the session.
-
-        Applies to every domain that self-reports a ``research`` block
-        (candidate discovery + research_scout), so FRAMEWORK / explore lanes
-        do not re-fetch the same references.
-        """
-        block = done_payload.get("research")
-        if not isinstance(block, dict):
-            return
-        pr_ids: list[Any] = []
-        for key in ("prs_fetched", "pr_diffs_read", "nvidia_refs"):
-            vals = block.get(key)
-            if isinstance(vals, list):
-                pr_ids.extend(vals)
-        if not pr_ids:
-            return
-        added = self.shared_state.register_seen_pr_ids(pr_ids)
-        if added:
-            log.info(
-                "depth: aggregated %d new research reference(s) into seen-set",
-                added,
-            )
+        await self._coord.phase_framework.integrate_specialist_deliverable(task=task, done_payload=done_payload)
 
     async def _harvest_specialist_findings(self, done_payload: dict[str, Any]) -> None:
-        """Persist top-level specialist findings and re-seed Orchestration.
+        """Persist a specialist round's sourced findings as research hints.
 
         Any ``competitor_target`` numbers emitted are intentionally ignored here:
         measured competitor baselines are sourced from InferenceX, not authored
@@ -1053,25 +888,4 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                 "research-scout: dropped %d sourceless hint(s)",
                 dropped,
             )
-        # Share inspected PR ids with the FRAMEWORK dedup set.
-        pr_ids: list[Any] = []
-        for hint in hints:
-            if isinstance(hint, dict) and hint.get("source"):
-                pr_ids.append(hint["source"])
-        proposals = done_payload.get("proposal_set") or []
-        if isinstance(proposals, list):
-            for proposal in proposals:
-                if not isinstance(proposal, dict):
-                    continue
-                for key in ("pr_evidence", "source_evidence"):
-                    refs = proposal.get(key)
-                    if isinstance(refs, list):
-                        pr_ids.extend(refs)
-        self.shared_state.register_seen_pr_ids(pr_ids)
-        # Seed high-priority hints as gaps[] so the config arm tries them early.
-        self._coord.gap_refresh.seed_gaps_from_research_hints()
-        log.info(
-            "specialist findings harvested: hints_added=%d seen_pr_ids=%d",
-            added,
-            len(self.shared_state.research_scout_seen_pr_ids or []),
-        )
+        log.info("specialist findings harvested: hints_added=%d", added)

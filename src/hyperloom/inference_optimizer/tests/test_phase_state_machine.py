@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from pathlib import Path
 from typing import Any
@@ -48,7 +48,7 @@ def test_phase_names_are_monotonic():
         "ENABLEMENT",
         "FRAMEWORK_AGENT",
         "KERNEL_AGENT",
-        "SWEEP",
+        "CYCLE_END",
         "CLOSE",
     )
     for i, name in enumerate(phase_state.PHASE_NAMES):
@@ -74,8 +74,7 @@ def test_allowed_actions_disjoint_phases():
     for phase in phase_state.PHASE_NAMES:
         assert "kernel_opt" not in phase_state.PHASE_ALLOWED_ACTIONS[phase]
         assert "gemm_tuning" not in phase_state.PHASE_ALLOWED_ACTIONS[phase]
-    assert "conc_sweep" in phase_state.PHASE_ALLOWED_ACTIONS["SWEEP"]
-    assert "conc_sweep" not in phase_state.PHASE_ALLOWED_ACTIONS["FRAMEWORK_AGENT"]
+    assert phase_state.PHASE_ALLOWED_ACTIONS["CYCLE_END"] == frozenset()
     assert "report" in phase_state.PHASE_ALLOWED_ACTIONS["CLOSE"]
 
 
@@ -87,7 +86,7 @@ def test_stop_reason_vocab_includes_v06_and_v08():
         "baseline_failed",
         "emergency",
         "coordinator_exception",
-        "sweep_failed",
+        "cycle_end_done",
         "baseline_arg_error",
     ):
         assert is_valid_stop_reason(reason), reason
@@ -630,7 +629,6 @@ def test_optimize_phase_budget_exhaustion_advances():
         phase_started_unix=1.0,
         max_minutes=10,  # 600s total; 60% explore budget = 360s
         phase_budget_pct=normalize_budget_pct(None),
-        params_no_promote_streak=0,
         explore_search={},
         optimization_stack=[{"action": "explore"}],
         resumed_ts="",
@@ -658,7 +656,7 @@ def test_compute_next_phase_no_kernel_skips_kernel_phase():
     out = phase_transitions.compute_next_phase(state, flags=phase_predicates.PhaseFlags(kernel_enabled=False))
     assert out is not None
     next_phase, reason, evidence = out
-    assert next_phase == "SWEEP"
+    assert next_phase == "CYCLE_END"
     assert reason == "optimize_no_more_leverage"
     assert evidence["kernel_skipped"] is True
 
@@ -746,7 +744,6 @@ def test_compute_next_phase_terminal_overrides_phase():
         max_minutes=0,
         phase_budget_pct={},
         stop_reason="target_reached",
-        params_no_promote_streak=0,
         explore_search={},
         optimization_stack=[],
     )
@@ -757,7 +754,7 @@ def test_compute_next_phase_terminal_overrides_phase():
 
 
 class TestAMetTargetDoesNotOutrankTheGuards:
-    """The forward jump to SWEEP runs after the terminal checks, never before."""
+    """The forward jump to CYCLE_END runs after the terminal checks, never before."""
 
     def _state(self, phase: str, **kw) -> SharedState:
         base = dict(
@@ -768,7 +765,6 @@ class TestAMetTargetDoesNotOutrankTheGuards:
             stop_reason="",
             closing_phase=False,
             target_reached_at="2026-09-04T00:00:00+00:00",
-            params_no_promote_streak=0,
             explore_search={},
             optimization_stack=[],
             resumed_ts="",
@@ -797,51 +793,19 @@ class TestAMetTargetDoesNotOutrankTheGuards:
         assert out[0] == phase_state.PHASE_CLOSE and out[1] == "time_exhausted"
 
     def test_prelude_keeps_its_own_guards(self):
-        """A baseline PRELUDE has not accepted is not one SWEEP can measure."""
+        """A baseline PRELUDE has not accepted is not one CYCLE_END can validate."""
         out = phase_transitions.compute_next_phase(
             self._state(phase_state.PHASE_PRELUDE), flags=phase_predicates.PhaseFlags(kernel_enabled=True)
         )
-        assert out is None or out[0] != phase_state.PHASE_SWEEP
+        assert out is None or out[0] != phase_state.PHASE_CYCLE_END
 
     def test_a_later_phase_does_jump(self):
         out = phase_transitions.compute_next_phase(
             self._state(phase_state.PHASE_KERNEL_AGENT), flags=phase_predicates.PhaseFlags(kernel_enabled=True)
         )
         assert out is not None
-        assert out[0] == phase_state.PHASE_SWEEP and out[1] == "target_reached"
+        assert out[0] == phase_state.PHASE_CYCLE_END and out[1] == "target_reached"
         assert out[2].get("terminal") is not True
-
-
-def test_a_met_target_renames_a_budget_limited_sweep_exit():
-    """``sweep_budget_exhausted`` is outside STOP_REASON_VOCAB, so CLOSE would recover it as ``time_exhausted`` -- a met target reported as a timeout."""
-    now = 1_800_000_000.0
-    started = datetime.fromtimestamp(now, tz=timezone.utc) - timedelta(hours=2)
-    state = SharedState(
-        phase=phase_state.PHASE_SWEEP,
-        phase_started_unix=started.timestamp(),
-        start_ts=started.isoformat(),
-        max_minutes=60,
-        phase_budget_pct={phase_state.PHASE_SWEEP: 0.5},
-        stop_reason="",
-        closing_phase=False,
-        target_reached_at="2026-09-04T00:00:00+00:00",
-        last_conc_sweep={},
-        params_no_promote_streak=0,
-        explore_search={},
-        optimization_stack=[],
-        macro_cycle=0,
-        saturated_directions={},
-        cumulative_gain_validated=0.0,
-        gain_at_cycle_start=0.0,
-        no_gain_cycle_streak=0,
-        resumed_ts="",
-    )
-    out = phase_transitions.compute_next_phase(
-        state, flags=phase_predicates.PhaseFlags(kernel_enabled=True), now_unix=now
-    )
-    assert out is not None
-    assert out[0] == phase_state.PHASE_CLOSE and out[1] == "target_reached"
-    assert out[2].get("terminal") is True
 
 
 def test_shared_state_phase_fields_default_to_empty():
@@ -901,7 +865,7 @@ def test_explore_elapsed_accumulates_completed_and_live_segments():
     phase_state.record_phase_transition(
         s,
         to_phase=phase_state.PHASE_FRAMEWORK_AGENT,
-        reason="sweep_reloop",
+        reason="cycle_reloop",
         evidence={},
         at=phase_state.PhaseClock(ts="2026-05-19T00:03:00+00:00", ts_unix=280.0),
     )
@@ -924,39 +888,14 @@ def test_langfuse_status_includes_explore_runtime_and_kb_hit():
     assert "session_elapsed_s" in summary
 
 
-def _make_role_registry():
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
-
-    return default_role_registry()
-
-
-def test_policy_gate_phase_strict_allows_in_phase_action():
-    state = SharedState()
-    phase_state.record_phase_transition(
-        state,
-        to_phase="PRELUDE",
-        reason="phase_entered",
-        evidence={},
-        at=phase_state.PhaseClock(ts="2026-05-19T00:00:00+00:00", ts_unix=1.0),
-    )
-    gate = PolicyGate(
-        role_registry=_make_role_registry(),
-        shared_state=state,
-    )
-    intent = Intent(
-        type=IntentType.PROPOSE_ACTION,
-        payload={"action_name": "baseline", "predicted_gain_pct": 0.0},
-    )
-    gate.validate_intent("orchestration", intent)  # no exception
+def test_policy_gate_admits_a_baseline_delegate():
+    intent = Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
+    PolicyGate().validate_intent("orchestration", intent)  # no exception
 
 
 @pytest.fixture
 def coordinator_with_mocks(session_dir):
-    from hyperloom.orchestrator.roles import (
-        MockBackend,
-        MockCriticBackend,
-        ScriptedPlan,
-    )
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
     from hyperloom.orchestrator.loop.coordinator import Coordinator
 
     silent = ScriptedPlan(
@@ -968,9 +907,10 @@ def coordinator_with_mocks(session_dir):
     )
     backends = {
         "orchestration": MockBackend(silent, name="orch"),
-        "critic": MockCriticBackend(),
     }
-    return Coordinator(session_dir, backends=backends)
+    coordinator = Coordinator(session_dir, backends=backends)
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
 def test_coordinator_init_writes_phase_prelude_for_fresh_session(coordinator_with_mocks):
@@ -1033,7 +973,7 @@ _NO_KERNEL_CLI_BUDGET_PCT = {phase_state.PHASE_FRAMEWORK_AGENT: 0.2}
 @pytest.fixture
 def no_kernel_coordinator(session_dir):
     """A real Coordinator on an unbounded ``--no-kernel`` session, so FRAMEWORK owns a flat share of the cycle."""
-    from hyperloom.orchestrator.roles import MockBackend, MockCriticBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
     from hyperloom.orchestrator.loop.coordinator import Coordinator, CoordinatorSettings
 
     SharedState(
@@ -1046,11 +986,13 @@ def no_kernel_coordinator(session_dir):
         turns=[],
         default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
     )
-    return Coordinator(
+    coordinator = Coordinator(
         session_dir,
-        backends={"orchestration": MockBackend(silent, name="orch"), "critic": MockCriticBackend()},
+        backends={"orchestration": MockBackend(silent, name="orch")},
         settings=CoordinatorSettings(phase_budget_pct=dict(_NO_KERNEL_CLI_BUDGET_PCT)),
     )
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
 def _enter_framework_for(c, elapsed_sec: float) -> None:
@@ -1066,7 +1008,7 @@ def _enter_framework_for(c, elapsed_sec: float) -> None:
 
 
 async def _phase_block(c) -> str:
-    prompt = (await c.conversation.compose_prompt("orchestration")).text
+    prompt = (await c.conversation.compose_prompt()).text
     return prompt.split("=== Phase ===", 1)[1]
 
 

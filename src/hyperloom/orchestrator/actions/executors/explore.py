@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from hyperloom_common import gpu_card
 from hyperloom_common.coerce import to_float, to_int, to_str_list
 from hyperloom.common.gain_math import accuracy_passed, gain_pct, graded_gate_row
 from hyperloom.common.model_paths import resolve_session_model_path
@@ -57,6 +58,7 @@ from ._proposal_identity import (
     effective_fingerprint,
     keeps_effective_args,
 )
+from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
 from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
 from .grid._grid_base import _safe, variant_config_of
@@ -81,7 +83,6 @@ from .explore_prefilter.launch_filters import (
 )
 from .grid._explore_variants import (
     LOSER_FIELDS,
-    REJECTED_FIELDS,
     decision_fields,
     outcome_row,
     staged_variant,
@@ -90,7 +91,7 @@ from .grid._explore_variants import (
     variant_with_eval_off,
 )
 from .grid._grid_inputs import SessionDirField, session_grid_bounds
-from .grid._grid_inputs import sanitize_result_dir, sanitize_script_name
+from .grid._grid_inputs import sanitize_script_name
 from .grid._grid_runner import (
     GridLaunch,
     GridRecipe,
@@ -201,9 +202,10 @@ def _anchor_the_params(params: dict[str, Any], ss: Any) -> None:
         params.update(stack_base_params(cb))
 
 
-def _sanitized_overrides(params: dict[str, Any]) -> tuple[str | None, str | None]:
+def _sanitized_script(params: dict[str, Any]) -> str | None:
+    """The ``benchmark_script`` override; a malformed one refuses the round."""
     try:
-        return sanitize_script_name(params.get("benchmark_script")), sanitize_result_dir(params.get("result_dir"))
+        return sanitize_script_name(params.get("benchmark_script"))
     except ValueError as exc:
         raise _RoundRefused("bad_param", str(exc)) from exc
 
@@ -221,7 +223,7 @@ class _ExploreRound:
         self.output_root = output_root
         self.ss = extra.get("shared_state")
         self.phase_deadline = extra.get("phase_deadline")
-        script, self.result_dir = _sanitized_overrides(params)
+        script = _sanitized_script(params)
         self.target = BenchmarkTarget(
             model_path=resolve_session_model_path(
                 params=params,
@@ -275,7 +277,6 @@ class _ExploreRound:
         self.skipped: list[dict[str, Any]] = []
         self.winners: list[dict[str, Any]] = []
         self.losers: list[dict[str, Any]] = []
-        self.rejected: list[dict[str, Any]] = []
         self.winners_history: list[dict[str, Any]] = []
         self.tested: dict[str, dict[str, Any]] = {}
         # Servers this round launched, and the variants that reached the measured check and were answered by the
@@ -343,9 +344,16 @@ class _ExploreRound:
         }
 
     def _composed_args(self, args: str, remove_args: list[str]) -> str:
-        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped."""
+        """``args`` as the run launches them: the recipe's inherited args folded in, ``remove_args`` stripped.
+
+        A replacing stack's own removals are not applied again, as ``_build_variant_yaml`` does not: its args already
+        carry them, and a flag a KEEP removed and set again stays.
+        """
         return compose_server_args(
-            inherited_args=self.inherited_args, base_extra_args=args, remove_args=remove_args, args_mode=self.args_mode
+            inherited_args=self.inherited_args,
+            base_extra_args=args,
+            remove_args=[] if self.args_mode == "replace" else remove_args,
+            args_mode=self.args_mode,
         )
 
     def launched_stack(self) -> dict[str, Any]:
@@ -426,7 +434,7 @@ class _ExploreRound:
             serving=ServingStack.of_recipe(
                 self.bench,
                 model_path=self.target.model_path,
-                gpu_type=self.target.gpu_type or str(getattr(self.ss, "gpu_type", "") or ""),
+                gfx=gpu_card.session_gfx(),
                 stack_fingerprint=getattr(self.ss, "stack_fingerprint_meta", None),
             ),
             base_server_args=self._composed_args(self.base_args, self.base_remove_args),
@@ -516,7 +524,7 @@ class _ExploreRound:
             self._decided_without_measuring(gv, BASELINE_NOOP, detail=restated)
             self.judged_without_measuring += 1
             return True
-        if self._already_measured(gv):
+        if self._already_measured(gv) or self._carries_dead_change(gv):
             self.judged_without_measuring += 1
             return True
         return self._out_of_budget(idx) or self._refuses_context_copy(gv)
@@ -534,7 +542,7 @@ class _ExploreRound:
         self.skipped.append(
             {"name": gv.name, "fingerprint": fingerprint, "reason": reason, "detail": detail or duplicate_of}
         )
-        known = (getattr(self.ss, "explore_search", None) or {}).get("tested") or {}
+        known = self._session_ledger().get("tested") or {}
         if not fingerprint or fingerprint in self.tested or fingerprint in known:
             return
         self.tested[fingerprint] = {
@@ -571,11 +579,11 @@ class _ExploreRound:
         round. A stack revalidation exists to re-measure, and a kernel overlay changes the launch without changing
         the fingerprint, so neither is ever skipped.
         """
-        if self.ss is None or is_stack_revalidation(self.params) or getattr(gv, "overlay_pythonpath", ""):
+        if is_stack_revalidation(self.params) or getattr(gv, "overlay_pythonpath", ""):
             return False
         fingerprint = variant_fingerprint(gv)
         prior = measured_verdict(
-            getattr(self.ss, "explore_search", None),
+            self._session_ledger(),
             fingerprint,
             variant={"extra_args": gv.extra_server_args, "extra_envs": gv.extra_envs, **controls_of(vars(gv))},
             now=MeasuredOn(stack_of_measured(self.measured_against()), self.ws_sig, self.keep_threshold_pct),
@@ -588,6 +596,28 @@ class _ExploreRound:
         )
         log.info("explore: skipping already-measured variant %s (%s)", gv.name, detail)
         self.skipped.append({"name": gv.name, "fingerprint": fingerprint, "reason": ALREADY_MEASURED, "detail": detail})
+        return True
+
+    def _session_ledger(self) -> dict[str, Any]:
+        """The session's explore ledger; empty for a round run without a session."""
+        return getattr(self.ss, "explore_search", None) or {}
+
+    def _carries_dead_change(self, gv: GridVariant) -> bool:
+        """Whether ``gv`` carries whole a change this session saw kill a server before it was ready, recording it.
+
+        Judged per variant against this round's rows too, so a death earlier in the round stops its siblings.
+        """
+        if is_stack_revalidation(self.params) or getattr(gv, "overlay_pythonpath", ""):
+            return False
+        known = self._session_ledger().get("tested") or {}
+        dead = carried_dead_change(
+            {"extra_server_args": gv.extra_server_args, "extra_envs": gv.extra_envs, **controls_of(vars(gv))},
+            dead_changes({**known, **self.tested}.values(), workload_signature=self.ws_sig),
+            stack=self.measured_against(),
+        )
+        if dead is None:
+            return False
+        self._decided_without_measuring(gv, KNOWN_DEAD_CHANGE, detail=dead.detail())
         return True
 
     def _out_of_budget(self, idx: int) -> bool:
@@ -667,7 +697,6 @@ class _ExploreRound:
             output_root=slot,
             recipe=self._recipe(),
             launch=GridLaunch(
-                result_dir=self.result_dir,
                 server_lifecycle=lifecycle,
                 server_already_ready=self.use_warm_decision,
                 ready_server_log=warmup.server_log_path if warmup is not None else None,
@@ -687,11 +716,7 @@ class _ExploreRound:
             grid=[run_gv],
             output_root=warmup_slot,
             recipe=self._recipe(),
-            launch=GridLaunch(
-                result_dir=self.result_dir,
-                server_lifecycle=lifecycle,
-                warmup_round=True,
-            ),
+            launch=GridLaunch(server_lifecycle=lifecycle, warmup_round=True),
             stop=GridStop(
                 session_deadline_sec=self.session_deadline_sec, variant_expected_sec=self.warmup_expected_sec
             ),
@@ -893,19 +918,12 @@ class _ExploreRound:
     def _record(self, gv: GridVariant, row: dict[str, Any]) -> None:
         self.tested[row["fingerprint"]] = row
         if row["outcome"] != "KEEP":
-            rejected = {**ledger_view(row, REJECTED_FIELDS), **decision_fields(gv)}
-            self.rejected.append(rejected)
             self.losers.append(ledger_view(row, LOSER_FIELDS))
             if self.ss is not None and self.session_dir is not None:
                 # A preempted round keeps the verdicts it judged; a KEEP lands at settlement.
-                outcome = outcome_row(row, row["fingerprint"], str(row.get("reason") or ""), str(self.ctx.task.task_id))
+                outcome = outcome_row(row, row["fingerprint"], str(self.ctx.task.task_id))
                 attributions = framework_lever_attributions([outcome], self.lever_payload)
-                land_verdict(
-                    self.ss,
-                    self.session_dir,
-                    {"tested": {row["fingerprint"]: row}, "rejected": [rejected]},
-                    attributions,
-                )
+                land_verdict(self.ss, self.session_dir, {"tested": {row["fingerprint"]: row}}, attributions)
             return
         self.winners_history.append(
             {
@@ -923,13 +941,18 @@ class _ExploreRound:
         )
 
     def _next_effective_args(self, gv: GridVariant, run_remove_args: list[str]) -> str:
-        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args."""
+        """The full server argv string ``gv`` ran with on top of the inherited and accumulated args.
+
+        Composed as ``_build_variant_yaml`` launches it: a replacing stack drops the inherited args, and the variant
+        keeps its own mode, so an append variant that removes a flag and sets it again keeps the value it set.
+        """
+        replacing = self.args_mode == "replace"
         return compose_server_args(
-            inherited_args=self.inherited_args,
+            inherited_args="" if replacing else self.inherited_args,
             base_extra_args=self.args,
             variant_extra_args=gv.extra_server_args,
             remove_args=run_remove_args,
-            args_mode="replace" if self.args_mode == "replace" else gv.args_mode,
+            args_mode=gv.args_mode,
         )
 
     def _next_stack_args(self, gv: GridVariant) -> str:
@@ -1004,10 +1027,10 @@ class _ExploreRound:
             "ts": _now_iso(),
         }
 
-    def _per_variant_outcomes(self, reasons: dict[str, str]) -> list[dict[str, Any]]:
+    def _per_variant_outcomes(self) -> list[dict[str, Any]]:
         task_id = str(self.ctx.task.task_id)
         outcomes = [
-            outcome_row(te, fingerprint, reasons.get(fingerprint, ""), task_id)
+            outcome_row(te, fingerprint, task_id)
             for fingerprint, te in self.tested.items()
             if te.get("outcome") in ("KEEP", "REVERT", TS_FAILED)
         ]
@@ -1025,8 +1048,7 @@ class _ExploreRound:
         return outcomes
 
     def _result(self) -> dict[str, Any]:
-        rejected = {row["fingerprint"]: row for row in self.rejected if row["fingerprint"]}
-        outcomes = self._per_variant_outcomes({fp: str(row.get("reason") or "") for fp, row in rejected.items()})
+        outcomes = self._per_variant_outcomes()
         levers = framework_lever_attributions(outcomes, self.lever_payload)
         if levers:
             log.info(
@@ -1060,7 +1082,6 @@ class _ExploreRound:
             "framework_lever_attributions": levers,
             "explore_search_update": {
                 "tested": self.tested,
-                "rejected": list(rejected.values()),
                 "winners_history": self.winners_history,
                 "last_round": self._last_round_summary(),
             },

@@ -48,13 +48,7 @@ class EnablementRound:
     origin: str = ""
     accuracy_floor: float = 0.0
     probe_config_path: str = ""
-    # The eval definition digest the failed baseline eval ran under, "" outside an inference_suite round.
-    eval_definition_digest: str = ""
-    baseline_eval_evidence: str = ""
     baseline_eval_kind: str = ""
-    observed_accuracy: float = 0.0
-    observed_task: str = ""
-    observed_metric: str = ""
     pending: bool = False
     # Set on an eval-origin KEEP: the patch passed the gate but a genuine baseline must revalidate accuracy before the
     # run is considered enabled.
@@ -89,11 +83,9 @@ class EnablementRound:
     active_runtime: dict = field(default_factory=dict)
     attempt_runtimes: list = field(default_factory=list)
     kept_stack_action: dict = field(default_factory=dict)
-    localization_manifest: list = field(default_factory=list)
     # Off-loop targeted-build state.
     build_manifest: list = field(default_factory=list)
     last_build_failure: dict = field(default_factory=dict)
-    candidate_refs: list = field(default_factory=list)
     # Why the last round's patches were all dropped for absent targets; injected into the next round's mandate so it
     # stops writing diffs that cannot apply.
     last_grounding_drop_reason: list = field(default_factory=list)

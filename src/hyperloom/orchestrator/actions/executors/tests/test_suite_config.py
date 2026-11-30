@@ -34,6 +34,7 @@ from inference_suite.contracts import (
     GpuTelemetry,
     Lifecycle,
     LifecycleMode,
+    PromptDataset,
     RunPaths,
     SuiteConfig,
     Telemetry,
@@ -77,8 +78,8 @@ _POINT_ENV = {
     "ROCR_VISIBLE_DEVICES": "4,5",
     "HIP_VISIBLE_DEVICES": "0,1",
 }
-#: The guard's hold on each framework's own ready timeout; ATOM has none.
-_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC)}
+#: The guard's hold on each framework's own ready timeout, and on SGLang's wait for core dumps; ATOM has neither.
+_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC), "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0"}
 _VLLM_READY = {"VLLM_ENGINE_READY_TIMEOUT_S": str(READY_TIMEOUT_SEC)}
 #: (server command under the framework python, argv after it, server environment) per framework and board.
 _LAUNCH = {
@@ -129,7 +130,8 @@ def _seeded(point: dict, base: BaseLaunch) -> dict:
 
 def _base(framework: str, board: str = "mi355x", tp: int = 2) -> BaseLaunch:
     snapshot = SourceSnapshot(None, 1_793_000_000, unread=UnreadSource("InferenceX", "offline"))
-    query = LaunchQuery(_MODEL_ID, framework, board, Workload.FIXED, (64,), isl=1024, osl=1024, tp=tp)
+    gfx = {"mi300x": "gfx942", "mi355x": "gfx950"}[board]
+    query = LaunchQuery(_MODEL_ID, framework, board, Workload.FIXED, (64,), isl=1024, osl=1024, tp=tp, gfx=gfx)
     base = resolve_base(query, snapshot, gpus=8)
     assert isinstance(base, BaseLaunch), base
     return base
@@ -226,6 +228,28 @@ def test_the_fixed_workload_of_a_point_is_the_one_its_round_sends() -> None:
     point = _point("vllm", NUM_WARMUPS="16", HYPERLOOM_CLIENT_TOKENIZER_MODE="slow")
 
     assert fixed_workload(point) == suite_config(point, _base("vllm"), _settings()).fixed
+
+
+def test_a_point_naming_a_prompt_dataset_sends_its_prompts_and_keeps_the_names_off_the_server() -> None:
+    point = _point("vllm", DATASET_PATH="/data/prompts.jsonl")
+    config = suite_config(point, _base("vllm"), _settings())
+
+    assert config.fixed.dataset == PromptDataset("/data/prompts.jsonl")
+    assert "DATASET_PATH" not in config.server.user.env_set
+    assert fixed_workload(_point("vllm")).dataset is None
+
+
+def test_a_prompt_dataset_the_operator_exports_reaches_the_materialized_point(tmp_path, monkeypatch) -> None:
+    session = tmp_path / "session"
+    base = freeze_base(session, _base("sglang"))
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
+    source = tmp_path / "recipe.yaml"
+    source.write_text(yaml.safe_dump(_point("sglang")), encoding="utf-8")
+    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+
+    config = suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings())
+    assert config.fixed.dataset == PromptDataset("/data/prompts.jsonl")
 
 
 def test_a_server_phase_point_boots_the_server_and_runs_no_load_or_eval() -> None:
