@@ -222,99 +222,27 @@ it.
   `_TIMEOUT_SEC` settings are no longer read, and no variant is skipped as
   `screen_decisively_slower`. A run that never set the switch is unchanged.
 - **The EXPLORE measurement store and InferaSim projection are removed.** The
-  two opt-in pre-filters that 1.2.0 added behind `HYPERLOOM_MEASUREMENT_STORE`
-  and `HYPERLOOM_EXPLORE_PROJECTION=1` are gone, and with them the recording of
-  measured anchors into `HYPERLOOM_INFERASIM_ANCHOR_STORE`, the anchor harvest
-  that booted a server in benchmark mode, the `inferasim` extra, and the
-  workload template the wheel shipped as
-  `hyperloom/inference_optimizer/assets/inferasim/inferasim_workload.yaml`.
-  Their 21 `HYPERLOOM_MEASUREMENT_*`, `HYPERLOOM_EXPLORE_PROJECTION*` and
-  `HYPERLOOM_INFERASIM_*` settings are no longer read. Every variant of a round
-  is benchmarked: none is skipped as `measured_revert_before`,
-  `projection_decisively_slower` or `projection_outranked`, and a launch that
-  REVERTed in an earlier session is measured again. A round writes no
-  `_projection/` or `_anchor_spec/` directory, and nothing is read from or
-  written to a measurement-store or anchor-store directory; what those
-  directories hold is left as it is. A run that never set a switch measures
-  the same variants and reaches the same verdicts; its explore result no
-  longer carries `projection` (always `null` there), and a decision round that
-  REVERTs on performance no longer hashes the directories on its launch's
-  `PYTHONPATH`, which it did with the store unset whenever the session had
-  recorded an image digest and an engine version. See
+  opt-in pre-filters behind `HYPERLOOM_MEASUREMENT_STORE` and
+  `HYPERLOOM_EXPLORE_PROJECTION=1` are gone, with the anchor store and
+  harvest and the `inferasim` extra. Their 21 `HYPERLOOM_MEASUREMENT_*`,
+  `HYPERLOOM_EXPLORE_PROJECTION*` and `HYPERLOOM_INFERASIM_*` settings are no
+  longer read, and every variant of a round is benchmarked. See
   [Upgrade](reference/upgrade.md).
-- **The accuracy eval runs after the measured bench.** A single-node test of
-  a served fixed workload runs a discarded bench that boots the server and
-  then the measured bench on it; the eval now follows the measured bench, in
-  that round, for the baseline, a PRELUDE warm replay, the KERNEL stack
-  validation and integrate re-baseline, the FRAMEWORK integrate bench and an
-  EXPLORE variant. It used to run in the discarded round, before the measured
-  bench (twice in the integrate bench, and in a third round after a second
-  load in the KERNEL re-baseline), which left the server's KV pool filled for
-  the measured bench and graded a KERNEL candidate measured without an eval
-  against an anchor measured after one. **Breaking:** every throughput such a
-  session measures shifts once; a session started on an earlier build must
-  not be resumed, and sessions, reports and Recipe KB records from before and
-  after are not comparable. Multi-node sessions, AgentX, MLPerf, scriptable
-  and profiled rounds and concurrency sweeps run the rounds they ran, except
-  that a warm replay of an MLPerf point is refused after its discarded bench
-  instead of before it. An eval that fails or is stopped after the measured
-  bench no longer fails a baseline, a stack validation or a KERNEL
-  re-baseline: the result keeps its throughput and carries `accuracy_stage`
-  (`status: failed`) and `post_measure_accuracy_failed`, and the missing score
-  takes the route a baseline without a score takes (an eval failure under
-  `--enablement eval` or `all`, else `baseline_accuracy_failed`), unless the
-  session clock stopped the eval, which is not ruled on accuracy. A warm
-  replay has no result without its score: it fails and is rolled back when
-  its eval fails, and when the budget or the clock keeps its measured round
-  from finishing. A baseline that kept its cold warm-up figure carries no
-  accuracy and is not ruled on it. The KERNEL re-baseline evaluates every
-  candidate, so each costs one more eval; it writes no `accuracy_round/`, no
-  longer reads `defer_accuracy_until_after_measure`,
-  `post_measure_accuracy_min_tput` or `post_measure_accuracy_keep_policy`,
-  and a candidate whose measured round the budget refused or the clock
-  stopped ends `NEEDS_REVIEW` with `session_time_exhausted` instead of being
-  graded on its discarded bench. In `state.json`, `baseline_runtime_sec` and
-  `baseline_post_ready_runtime_sec` no longer include the eval and
-  `baseline_warm_runtime_sec` now does; CLOSE's wait for its stack
-  revalidation and a benching specialist's admission floor are sized on the
-  two together. The baseline timeline has no `accuracy` round row, and
-  `priced_by` reads `warmup_post_ready` where it read
-  `warmup_post_ready_less_eval`. See [Upgrade](reference/upgrade.md).
-- **A baseline takes its accuracy from its own attempt.** A genuine baseline,
-  a PRELUDE warm replay and the KERNEL stack validation run a discarded
-  warm-up round and a measured round on one server, and the measured round
-  runs the accuracy eval. The result the attempt returns carries that round's
-  `accuracy`, `accuracy_task`, `accuracy_metric`, `accuracy_source`,
-  `accuracy_definition_digest` and `accuracy_eval_kind`; the measured round's
-  result used to carry none, and each reader searched the attempt's directory
-  for the warm-up's results file. An attempt whose score is usable is judged
-  as before. The round of a warm replay that evaluates is recorded as one
-  that evaluated even when its recipe sets `RUN_EVAL=false`, and the replay is judged on the
-  score its result carries: `eval_ran` in `warm_replay_outcome` is `true`
-  exactly when there is one, and a replay without one is still admitted and
-  marked, with `eval_error` reading `the replay's result carries no accuracy
-  score`. A genuine baseline whose own attempt left no usable score no longer
-  continues on a score found under another attempt of the session, and a score
-  it measured as zero or below the enablement floor is no longer replaced by
-  one: with `--enablement eval` or `all` on a single node it is recorded as an
-  eval failure and not promoted, otherwise the run stops with
-  `baseline_accuracy_failed`. A native AgentX baseline whose accuracy round
-  was refused or stopped by the session clock is ruled the same way, also
-  when an earlier attempt scored. In a multi-node session the score found
-  could also be that of the attempt's own discarded warm pass: a multi-node
-  baseline is ruled on its measured pass alone and stops the run when that
-  pass has no usable score or its eval aborted it, and a multi-node warm
-  replay whose measured pass left no score is admitted without a verdict
-  where its warm pass's score used to judge it. The warning
-  `baseline_accuracy_salvaged_from_sibling_attempt` is gone. Measuring a
-  baseline no longer writes the session's accuracy reference; promoting it
-  does, so a baseline that is not promoted (`anchor_held`, an eval failure, a
-  failed attempt) leaves the reference with the anchor it was measured with. A
-  promoted baseline that scored nothing leaves no accuracy reference
-  (`baseline_accuracy: 0.0`, empty digest), where the score of the anchor it
-  replaced used to stay under the new throughput; a session resumed after such
-  a re-baseline stopped the run with `baseline_accuracy_failed` grades
-  candidates on throughput alone. See [Upgrade](reference/upgrade.md).
+- **The accuracy eval runs after the measured bench.** On a single node a
+  served fixed workload is tested by a discarded bench that boots the server,
+  then the measured bench and its eval; the eval ran in the discarded round.
+  **Breaking:** every throughput such a session measures shifts once, so a
+  session started on an earlier build must not be resumed, and results from
+  before and after are not comparable. An eval that fails after the measured
+  bench leaves the throughput standing with `accuracy_stage`
+  (`status: failed`). `hyperloom optimize` no longer reads
+  `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP`. See [Upgrade](reference/upgrade.md).
+- **A baseline takes its accuracy from its own attempt.** A genuine baseline
+  without a usable score of its own no longer continues on a score found under
+  another attempt: it is recorded as an eval failure under `--enablement eval`
+  or `all`, else the run stops with `baseline_accuracy_failed`. The warning
+  `baseline_accuracy_salvaged_from_sibling_attempt` is gone. See
+  [Upgrade](reference/upgrade.md).
 - **A session reads its GPU from the machine; no board table is kept.** Every
   start and resume reads the visible cards and prints the one it runs on (`GPU
   card        : AMD Instinct MI325X (gfx942, 304 CUs, 262128 MiB, 2100 MHz)`).
@@ -447,155 +375,21 @@ it.
   `launch.json`, `config.yaml`, `phase_marks.json` and
   `inferencex_result.json` are collected as before. See
   [Upgrade](reference/upgrade.md).
-- **A baseline's warm-up and measured rounds run from one config.** The
-  attempt no longer writes `warmup_round/baseline_lifecycle.yaml` and
-  `measure_round/baseline_lifecycle.yaml`; each round's `config.yaml` in its
-  run directory still records what it ran. The attempt's
-  `baseline_config.with_envs.yaml` now carries the round's cap and
-  `PYTHONUNBUFFERED`, as a single-round attempt's did, so its
-  `launch_evidence.json` lists that variable. The rounds themselves are
-  unchanged. See [Upgrade](reference/upgrade.md).
-- **The integrate bench discards a first bench exactly where a baseline
-  does.** On a single node, for a served fixed workload that is not profiled,
-  the FRAMEWORK integrate bench boots one server, runs a discarded bench, then
-  the measured bench and its eval. `hyperloom optimize` no longer reads
-  `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP`, which set to `0` made the bench one
-  round on a cold server; `hyperloom-multibranch` still reads it as the
-  default of a test that names no warm-up count. Both rounds run from the
-  variant's one `config.yaml`: `warmup_round/config.yaml` is no longer
-  written, the variant's `config.yaml` carries no `server_lifecycle` block or
-  picked `PORT` (each round's `config.yaml` in its run directory records
-  them), its `launch_evidence.json` follows, and the error class
-  `warmup_yaml_build_error` no longer occurs. See
+- **A candidate change is written, kept and reverted without a stash or a
+  reset.** `integrate_patch`, a warm replay's recipe patches and the kernel
+  Controller's integration revert by restoring the files they recorded under
+  `runtime/change_windows/<id>/` in the session. A REVERT now removes the
+  files a candidate created that git ignores, uncommitted work in the checkout
+  is given back on every exit, a kill at any point is rolled back by the
+  resume, and a KEEP commit holds exactly the kept files and runs no hook.
+  `git` is required on every host, a session an earlier build stopped with a
+  pending integration or warm replay does not resume, and `apply_only` is
+  ignored. See [Upgrade](reference/upgrade.md).
+- **The round library is `hyperloom.rounds`.** Its log lines name the logger
+  `hyperloom.rounds.<module>` instead of
+  `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
+  must import its modules from `hyperloom.rounds`. See
   [Upgrade](reference/upgrade.md).
-- **An EXPLORE variant's rounds run on one held test.** The variant's
-  warm-up and decision rounds are the rounds they were, on a port picked for
-  the variant instead of one port for the whole EXPLORE round. The two
-  `config.yaml` files the rounds run from carry no `server_lifecycle` block
-  or picked `PORT`, and the warm-up's carries the variant's own `RUN_EVAL`
-  (each round's `config.yaml` in its run directory records the port and that
-  the warm-up does not evaluate); `launch_evidence.json` and the
-  `launch_evidence` of ledger rows follow. An `explore` task's
-  `baseline_double_run` parameter, which Hyperloom never set, is no longer
-  read. See [Upgrade](reference/upgrade.md).
-- **A specialist's rebench measures the way the integrate bench does.** On a
-  single node, for a served fixed workload that is not profiled,
-  `python -m hyperloom.orchestrator.specialists.rebench` boots one server on
-  `--port`, runs a bench it discards, then the measured bench and its eval; it
-  ran one bench on a cold server, so its figure was not comparable with the
-  gate's. It takes about two benches of wall time, `output_throughput` is the
-  second bench's, and `warnings` gains `run_grid_warmup_discarded_first` and
-  `warmup_round_tput:<value>` (`run_grid_warmup_round_failed` when the
-  discarded bench failed). Flags and result keys are unchanged. The variant's
-  `config.yaml` carries no `server_lifecycle` block or `--port` as `PORT`.
-  An MLPerf point is tested in two harness runs, as at the integrate bench;
-  multi-node, AgentX and profiled points run the rounds they ran. See
-  [Upgrade](reference/upgrade.md).
-- **`integrate_patch` no longer takes `apply_only`.** The parameter applied a
-  candidate, skipped its bench and ended `applied_no_bench` with the candidate
-  left in the framework tree, ungraded. No Hyperloom component sets it; a task
-  that carries it is now benched and graded like any other. The status
-  `applied_no_bench` and the `pending_integrate` recovery phases `applied` and
-  `applied_with_restored_stash` no longer occur. See
-  [Upgrade](reference/upgrade.md).
-- **An `integrate_patch` cancelled while it builds its runtime leaves no
-  runtime behind.** The task stopped at once while the install ran on, and
-  `enablement/stacks/<framework>/<specialist task>/` stayed on disk with no
-  record naming it. The cancellation now takes effect when the install
-  returns, and the attempt's `venv` and `src` are removed then;
-  `provision.log` stays. A process killed during the install still leaves the
-  directory. See [Upgrade](reference/upgrade.md).
-- **A KEEP commit holds exactly the kept files and runs no hook.** The commit
-  that records a KEEP in a framework checkout (an `integrate_patch` KEEP, a
-  promoted warm replay, a Controller rewrite, the source layers a resume
-  reinstalls) is built from `HEAD` plus the kept files instead of `git add`
-  and `git commit`: no hook, signing program or clean filter runs, content
-  staged for other paths stays out of it, and an unmerged index elsewhere does
-  not fail it. A kept file git ignores stays in the tree uncommitted and the
-  KEEP stands, where it ended `keep_commit_failed`. A tree inside a repository
-  that does not track it, a repository without a commit and a tree whose
-  `.git` file names a missing directory get no KEEP commit. `realized.patch`
-  no longer depends on the account's `diff.*` settings. See
-  [Upgrade](reference/upgrade.md).
-- **A stale patch is merged outside the tree, and a refused merge writes
-  nothing.** The merge of a patch whose context an earlier KEEP moved
-  (`integrate_patch` in a checkout, the kernel Controller's integration) is
-  computed on copies, each file from the blob the patch's `index` line names,
-  and only an accepted merge is written. It used to run `git apply -3` in the
-  tree and undo a refused merge by unstaging and restoring files, which also
-  unstaged the operator's content. A merged patch is no longer staged. The
-  strategies and what they accept are unchanged; the merge steps in `error`,
-  `patches_merged[].steps` and a Controller row's `reason` are worded
-  differently. See [Upgrade](reference/upgrade.md).
-- **The kernel Controller's integration writes and undoes a patch through a
-  change window.** Each published patch is written into its repository with a
-  record, made before the first write, of what every file held
-  (`runtime/change_windows/<id>/` in the session), and is taken back by
-  restoring those files instead of `git apply -R`: files the patch created are
-  removed, and a file rewritten during the validation is restored. A pass
-  killed during a validation used to leave its patch in the repository, to be
-  measured by later rounds; the resume now undoes it, or stops with
-  `patch_recovery_incomplete`. A patch the repository already holds ends
-  `skipped_already_present` without an E2E round, where it was validated and
-  then ended `reverted_commit_failed`. The KEEP commit holds the files a patch
-  created, an untracked file at a path the patch edits is uncommitted work,
-  and a cancelled validation takes its patch back. See
-  [Upgrade](reference/upgrade.md).
-- **`integrate_patch` applies, keeps and reverts a candidate through a change
-  window, and a REVERT no longer leaves ignored files behind.** A candidate
-  was reverted with `git reset --hard` and `git clean -fd`, which left every
-  file it had created under an ignore rule in the tree for later rounds to
-  measure; a kill before the uncommitted work was stashed stopped every
-  resume; and a tree inside a repository that does not track it had that
-  repository stashed and reset. The candidate is now applied to copies and
-  written with a record of every file made first, uncommitted work is set
-  aside as files and given back on every exit (index and unresolved merges
-  included), and the only undo is restoring the recorded files: no stash
-  entry, no reset, no clean. A KEEP puts the uncommitted work back on top of
-  its commit. A kill at any point is rolled back by the resume. `git` is
-  required on every host. `pending_integrate.recovery` in `state.json` is now
-  `{"window": id}`, the resume report's `tree_replaced` and
-  `unrestored_operator_files` change shape, and `stash_failed`,
-  `artifact_backup_failed`, the `patch_reverse_dry_run` check and
-  `retry_feedback[].rejected_hunks` no longer occur. See
-  [Upgrade](reference/upgrade.md).
-- **A warm replay whose required overlay fails no longer stops the session.**
-  A replay with a kernel overlay and a required patch timeline had its kernel
-  overlay taken back twice when a patch did not apply, by the round and again
-  by the settle; the second revert counted as a failure and the session
-  stopped with `warm_replay_rollback_failed` on restored trees. The kernel
-  overlay is now taken back once, by the settle, the replay ends
-  `required_patch_failed` and the session goes on; a resume that finds the
-  overlay already taken back does the same. The round's result drops
-  `warm_kernel_rolled_back`. See [Upgrade](reference/upgrade.md).
-- **A warm replay writes, keeps and takes back its recipe patches through a
-  change window.** The replay applied each patch with `git apply` or GNU
-  `patch` in the tree and restored a rejected replay from a snapshot and a
-  `git reset`; on a tree without a checkout the restore record was written
-  after the patches, so a kill in between left the framework patched. Every
-  write now goes through one change window named in `state.json` before the
-  first of them, a kill is rolled back on every tree, a three-way merge that
-  conflicts writes nothing, and the promotion commit holds the files the
-  window recorded. `warm_replay_pending` carries `recipe_window` instead of
-  the `recipe_patch_*` tree fields, the round's result drops
-  `warm_patch_trees`, `warm_patch_pre_sha`, `warm_patch_target` and
-  `warm_patch_snapshot_manifest`, and `patches` without
-  `required_patch_timeline` are no longer applied. See
-  [Upgrade](reference/upgrade.md).
-- **The round library is `hyperloom.rounds`.** The modules that compose one
-  benchmark round, run it, hold or stop its server and read its run directory
-  moved out of the Coordinator's package into a package both `hyperloom
-  optimize` and `hyperloom-multibranch` drive. A log line of one of them now
-  names the logger `hyperloom.rounds.<module>` instead of
-  `hyperloom.orchestrator.actions.executors._<module>`
-  (`..._grid_runner` is `hyperloom.rounds.grid.grid_runner`): change a log
-  filter that matches the old names. Out-of-tree Python that imports
-  `hyperloom.orchestrator.actions.cancel_channel`, `.stop_attribution`,
-  `hyperloom.orchestrator.state.failure_evidence` or a
-  library module or name of `hyperloom.orchestrator.actions.executors` must
-  import it from its module under `hyperloom.rounds`; no old path resolves.
-  No flag, environment variable, artifact, persisted key or log message
-  changes. See [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.0 release
 

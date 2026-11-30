@@ -559,20 +559,15 @@ checkout tracks has no merge step: a patch that does not apply exactly there
 is tried once more with GNU `patch` and its default fuzz, and ends the round
 `apply_failed` when that is refused too.
 
-Every write of a candidate to a live tree goes through one change window, a
-directory `runtime/change_windows/<id>/` in the session. A patch is applied to
-copies of the files it names; what each file holds and will hold is recorded
-there, with a copy of the file, before the first write. In a checkout (the
-repository that tracks the tree and has a commit) the uncommitted work is set
-aside through the same window first, so the candidate is measured on `HEAD`
-plus its own files. A REVERT, a cancelled round and a resume after a kill
-restore every recorded file to what it held: files the candidate created are
-removed whether or not git ignores them, and the uncommitted work is back as
-it was, the index untouched. A KEEP commits exactly the candidate's files and
-puts the uncommitted work back on top, merging a file both changed; work that
-does not merge stops the session with `patch_recovery_incomplete`, and the
-resume takes the KEEP back and returns the file. No stash entry is made, and
-the tree is never reset or cleaned.
+A candidate is measured on the checkout's `HEAD` plus its own files:
+uncommitted work in the checkout is set aside first. A REVERT, a cancelled
+round and a resume after a kill restore every file the candidate wrote: files
+it created are removed whether or not git ignores them, and the uncommitted
+work is back as it was, the index untouched. A KEEP commits exactly the
+candidate's files and puts the uncommitted work back on top; work that does
+not merge stops the session with `patch_recovery_incomplete`, and the resume
+takes the KEEP back and returns the file. No stash entry is made, and the tree
+is never reset or cleaned.
 
 `specialist` serves both levers — investigation, patch authoring, and
 candidate discovery are all dispatches of the one specialist action. An
