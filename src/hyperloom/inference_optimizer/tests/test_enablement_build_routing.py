@@ -15,7 +15,7 @@ from hyperloom_common.gpu_card import GpuCard
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
 from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
 from hyperloom.orchestrator.loop.build_lifecycle import BuildLifecycleCollaborator
-from hyperloom.orchestrator.enablement.recipe.keep_probe import select_linked_build
+from hyperloom.orchestrator.enablement.recipe.keep_probe import _linked_build_row
 from hyperloom.orchestrator.enablement.build import _repo_matches_targeted_build_component
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 from hyperloom.orchestrator.enablement.params import EnablementParams
@@ -389,7 +389,7 @@ async def _recorded_build(coord, *, state="succeeded"):
     so a routing test that never records the attempt exercises an empty
     manifest and cannot see a row that shadows the routing sentinel. The attempt
     directory is the one routing resolves by task id, which is also the join
-    the recipe reads the build back through.
+    the KEEP probe reads the build back through.
     """
     action = TargetedBuildAction(framework="vllm", component="aiter", capability="fp4_moe", ref="v1")
     task_id = await _enqueue_and_transition(coord, action, state)
@@ -679,15 +679,9 @@ async def test_a_recorded_attempt_row_does_not_shadow_the_routing_sentinel(coord
     sentinel_probe = str(coord.enablement_build._build_routing_record(task_id).get("probe_task_id") or "")
     assert sentinel_probe
 
-    # The sentinel routing writes is the one the recipe joins its build step
+    # The sentinel routing writes is the one the KEEP probe joins the build
     # through, so the two contracts have to agree on the same manifest.
-    sentinel, attempt = select_linked_build(
-        {
-            "build_manifest": list(coord.shared_state.enablement.build_manifest),
-            "last_specialist_task_id": sentinel_probe,
-        }
-    )
-    assert sentinel is not None and attempt is not None
+    attempt = _linked_build_row(coord.shared_state.enablement.build_manifest, sentinel_probe)
     assert attempt.get("ok") is True and Path(str(attempt["attempt_root"])).name == task_id
 
 

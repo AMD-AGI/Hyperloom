@@ -46,70 +46,28 @@ _PROBE_SCRIPT = (
 )
 
 
-def _is_attempt_row(entry: Any) -> bool:
-    """True for a build-attempt row; a row with no outcome recorded none."""
-    return isinstance(entry, dict) and entry.get("ok") is not None
+def _linked_build_row(build_manifest: Sequence[Any], round_task_id: str) -> dict[str, Any]:
+    """Return the attempt row of the build whose launch probe is ``round_task_id``, ``{}`` when none is linked.
 
-
-def select_linked_build(enablement: Mapping[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Return the ``(sentinel, attempt_row)`` pair of the final round's build.
-
-    A build is linked to a round when its routing sentinel's ``probe_task_id``
-    equals that round's task id -- an equality between two fields product code
-    already writes, so "this build produced the environment the round validated"
-    is decidable from data rather than inferred from recency. The attempt row is
-    then joined by ``Path(attempt_root).name == task_id``; being an equality it
-    is order-independent, so concurrent completions interleaving in the manifest
-    cannot bind a step to another build's row.
-
-    The round is ``last_specialist_task_id`` while that marker is set, and
-    otherwise the kept rounds, latest first. The marker alone is not enough: it
-    is one-shot, consumed the moment a specialist-requested build is enqueued, so
-    the build it points at has usually cleared it by the KEEP. A build requested
-    by a round that was kept is part of the accepted stack whether or not it was
-    the last one.
-
-    A sentinel is recognized by that equality alone, never by the absence of an
-    outcome: routing merges its fields into the attempt row of the same build
-    whenever one is already in the manifest, which for a build the executor ran
-    is always, so the linked sentinel and the joined row are usually one row.
-
-    Returns:
-        ``(None, None)`` when no sentinel is linked; ``(sentinel, None)`` when
-        the linked build has no matching attempt row.
+    The build is the manifest entry whose ``probe_task_id`` equals the round's
+    task id, and its attempt row the one whose ``attempt_root`` is named by that
+    entry's ``task_id``. Both joins are equalities, so completions interleaving
+    in the manifest cannot bind the round to another build's row.
     """
-    manifest = enablement.get("build_manifest")
-    if not isinstance(manifest, list):
-        return None, None
-    for candidate in _linkable_round_ids(enablement):
-        for entry in manifest:
-            if not isinstance(entry, dict):
+    round_task_id = str(round_task_id or "").strip()
+    if not round_task_id:
+        return {}
+    for entry in build_manifest:
+        if not isinstance(entry, dict) or str(entry.get("probe_task_id") or "").strip() != round_task_id:
+            continue
+        task_id = str(entry.get("task_id") or "").strip()
+        for row in build_manifest:
+            if not isinstance(row, dict) or row.get("ok") is None:
                 continue
-            if str(entry.get("probe_task_id") or "").strip() != candidate:
-                continue
-            task_id = str(entry.get("task_id") or "").strip()
-            for row in manifest:
-                if _is_attempt_row(row) and task_id and Path(str(row.get("attempt_root") or "")).name == task_id:
-                    return entry, row
-            return entry, None
-    return None, None
-
-
-def _linkable_round_ids(enablement: Mapping[str, Any]) -> list[str]:
-    """Return the round ids a build may be linked through, most recent first."""
-    out: list[str] = []
-    marker = str(enablement.get("last_specialist_task_id") or "").strip()
-    if marker:
-        out.append(marker)
-    rounds = enablement.get("kept_rounds")
-    if isinstance(rounds, list):
-        for row in reversed(rounds):
-            if not isinstance(row, dict):
-                continue
-            task_id = str(row.get("task_id") or "").strip()
-            if task_id and task_id not in out:
-                out.append(task_id)
-    return out
+            if task_id and Path(str(row.get("attempt_root") or "")).name == task_id:
+                return row
+        return {}
+    return {}
 
 
 def resolve_keep_interpreter(override: Mapping[str, Any] | None, *, server_python: str = "") -> str:
@@ -165,10 +123,8 @@ def keep_assertion_packages(
     """
     if provision_versions is not None:
         return tuple(str(name) for name in provision_versions)
-    _sentinel, row = select_linked_build(
-        {"build_manifest": list(build_manifest or []), "last_specialist_task_id": specialist_task_id}
-    )
-    return tuple(str(name) for name in (row or {}).get("installed_versions") or {})
+    row = _linked_build_row(build_manifest or (), specialist_task_id)
+    return tuple(str(name) for name in row.get("installed_versions") or {})
 
 
 def probe_environment_closure(

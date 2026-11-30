@@ -9,7 +9,6 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -467,20 +466,19 @@ class EnablementLane(CoordinatorCollaborator):
         # The ordinal the dispatch filed this round under, read before the
         # settle scores it, so every row of this round meets on the same number.
         attempt = await self.rounds.consecutive_stalled() + 1
-        _archive_round(state, res, self.session_dir, attempt)
+        _archive_round(state, res, self.session_dir)
         outcome = await _answered_round_outcome(self.rounds, spec_tid, status=status)
         if outcome:
             await self.settle_enablement_round(outcome, reason=status)
-        # Recorded after the accepted path is settled, because the row carries
-        # it, and after the round is settled, because the streak the row states
-        # is the one this round's own outcome left behind.
-        _record_enablement_round(
-            state,
-            res,
-            RoundSettlement(
+        # Recorded after the round is settled: the streak the row states is the
+        # one this round's own outcome left behind.
+        enablement_event.record_round(
+            enablement_event.AuthoringRound(
+                task_id=_round_task_id(state, res),
                 attempt=attempt,
+                result=res,
                 stall_streak=await self.rounds.consecutive_stalled(),
-            ),
+            )
         )
         state.save(self.session_dir)
         log.info(
@@ -605,19 +603,6 @@ def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
     _reset_baseline_failure_backstop(state)
 
 
-@dataclass(frozen=True)
-class RoundSettlement:
-    """What the rearm knows about the authoring round it records.
-
-    Attributes:
-        attempt: The ordinal the dispatch filed the round under.
-        stall_streak: Consecutive stalled rounds after this one settled.
-    """
-
-    attempt: int
-    stall_streak: int
-
-
 def _authoring_round_id(holder: str) -> str:
     """The id of the round the lane opened for specialist ``holder``."""
     return f"enablement-{holder}"
@@ -661,7 +646,7 @@ def _round_task_id(state: Any, res: dict[str, Any]) -> str:
     return str(res.get("specialist_task_id") or "").strip() or str(state.enablement.last_specialist_task_id or "")
 
 
-def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, attempt: int) -> None:
+def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path) -> None:
     """Archive one round's deliverables."""
     archive = RoundArchive(session_dir)
     try:
@@ -675,20 +660,3 @@ def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, att
     archived_config = archive.path_for(ROLE_LAUNCH_CONFIG)
     if res.get("status") == "kept" and archived_config:
         state.enablement.accepted_config_path = str(Path(session_dir) / archived_config)
-
-
-def _record_enablement_round(state: Any, res: dict[str, Any], settlement: RoundSettlement) -> None:
-    """Record how one authoring round settled.
-
-    A function of the lane state rather than a method, because it needs nothing
-    of the coordinator: the round's own facts are in ``res``. ``attempt`` is the
-    ordinal the dispatch filed it under.
-    """
-    enablement_event.record_round(
-        enablement_event.AuthoringRound(
-            task_id=_round_task_id(state, res),
-            attempt=int(settlement.attempt or 0),
-            result=res,
-            stall_streak=int(settlement.stall_streak or 0),
-        )
-    )
