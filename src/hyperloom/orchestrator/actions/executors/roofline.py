@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
+from hyperloom.common.tracelens_report import analysis_json_path
 from hyperloom_common.timeutil import now_iso
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
@@ -644,8 +645,6 @@ def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis:
     report = str(analysis.result.get("trace_report_path") or "")
     if not report:
         return {}
-    report_path = Path(report)
-    analysis_json = report_path if report_path.suffix == ".json" else report_path.with_name("analysis.json")
     selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
     pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
     if pd_input:
@@ -657,7 +656,7 @@ def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis:
         for w in analysis.result.get("trace_health_warnings") or []
         if isinstance(w, dict) and w.get("code") and w.get("severity") != "info"
     ]
-    return node_trace_summaries(analysis_json, node_traces, warnings)
+    return node_trace_summaries(analysis_json_path(report), node_traces, warnings)
 
 
 def _record_pd_compute_bound_skip(recorder: Any) -> None:

@@ -24,6 +24,7 @@ from ._io_utils import append_log
 from ._stream_overlap_repair import clamp_or_skip_reason
 from ._trace_split import (
     DECODE_ONLY_OR_GENERIC_MODE,
+    UNSPLIT_MODE,
     TraceSplitJob,
     copy_unsplit_trace,
     default_split_num_steps,
@@ -108,7 +109,9 @@ def _decode_chunk(
     mode: str,
     health_warnings: list[dict[str, Any]],
 ) -> Path:
-    """Split one decode node's trace into ``split_dir`` and return its chunk for ``mode``."""
+    """Split one decode node's trace into ``split_dir`` and return its chunk for ``mode``; ``unsplit`` copies it whole."""
+    if mode == UNSPLIT_MODE:
+        return copy_unsplit_trace(trace_path, split_dir)
     options = SimpleNamespace(
         split_num_steps=default_split_num_steps(),
         steady_state_mode=mode,

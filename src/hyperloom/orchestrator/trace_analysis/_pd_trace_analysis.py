@@ -105,6 +105,7 @@ def _analyse_pd_traces(run: AnalysisRun, pd_input: dict[str, Any]) -> tla._Route
         tracelens_internal_root=tl_internal_root,
         capture_folder=Path(focus["capture_folder"]) if focus.get("capture_folder") else None,
         scope=SCOPE_MULTI_TRACE,
+        extra_capture_folders=tuple(Path(job["capture_folder"]) for job in jobs[1:] if job.get("capture_folder")),
     )
     _step(run, "run_trace_analysis")
     with tla._tracelens_knows_arch(gpu_arch_path, args.target_platform, tracelens_dir):

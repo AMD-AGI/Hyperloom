@@ -197,10 +197,11 @@ A node-list profiling round turns the client-side profiler off and starts and st
 torch profiling on each engine, launches the engines with graph-capture profiling
 (`--enable-profile-cuda-graph` and the profile config's graph-capture env), and its
 trace analysis truncates same-stream overlapping GPU events before TraceLens reads
-the trace. A PD profile with two or more nodes is analysed in one TraceLens agent
-run over a `combine_by_node` config with one job per server node: decode nodes as
-their steady-state chunk, prefill nodes as captured. Other multi-node sessions
-profile as before.
+the trace. On the agent route, a PD profile with decode nodes and two or more nodes
+in all is analysed in one TraceLens agent run over a `combine_by_node` config with
+one job per server node: decode nodes as their steady-state chunk, prefill nodes as a
+copy of their captured trace, both truncated of same-stream overlaps. Other
+multi-node sessions profile as before.
 
 Forge is not in that list and does not need to be: it ships inside the Hyperloom
 wheel, so there is no checkout to export. `FORGE_PATH` is removed. Set

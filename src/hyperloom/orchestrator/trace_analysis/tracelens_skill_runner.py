@@ -332,6 +332,7 @@ class TraceLensSkillRequest:
         capture_folder: Graph-capture folder, read only as the Codex runner's
             write scope; the run config already names it.
         scope: The TraceLens scope the skill runs the config under.
+        extra_capture_folders: Further graph-capture folders the run config names, writable like ``capture_folder``.
     """
 
     skill_path: Path
@@ -340,6 +341,7 @@ class TraceLensSkillRequest:
     tracelens_internal_root: Path | None
     capture_folder: Path | None
     scope: str = SCOPE_STANDALONE
+    extra_capture_folders: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -595,7 +597,7 @@ async def _run_tracelens_skill_codex(
     The session works out of ``tracelens_root``, matching the Claude path, so
     the skill's command-prefix cache and the TraceLens CLIs' own relative paths
     resolve identically on both runners. The write scope is that workspace,
-    ``output_dir`` and ``capture_folder``; the rest of the host is readable but
+    ``output_dir`` and the capture folders; the rest of the host is readable but
     immutable. The TraceLens checkout has to stay writable because its CLIs
     write caches and intermediates into their own tree, so narrowing the
     workspace to ``output_dir`` alone would break the analysis rather than
@@ -623,7 +625,7 @@ async def _run_tracelens_skill_codex(
     codex_error = ""
     result = CodexSessionResult()
     try:
-        roots = (output_dir, capture_folder) if capture_folder else (output_dir,)
+        roots = (output_dir, *([capture_folder] if capture_folder else []), *run.request.extra_capture_folders)
         result = await codex_turn_runner(
             config=CodexSessionConfig(cwd=run.request.tracelens_root, model=model, writable_roots=roots),
             request=turn,

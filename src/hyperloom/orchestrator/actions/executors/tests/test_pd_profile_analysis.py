@@ -79,6 +79,12 @@ def test_non_llm_route_analyses_only_the_main_trace() -> None:
     )
 
     assert cmd[2] == trace_analyze._TRACELENS_ANALYSIS_MODULE and "--pd-node-traces" not in cmd
+    assert "--clamp-stream-overlaps" in cmd
+
+    plain, _mode = trace_analyze._build_trace_analyze_cmd(
+        {"steady_state_mode": "generic"}, _run(AnalysisRoute.NON_LLM), session_dir=Path("/s"), workload={}
+    )
+    assert "--clamp-stream-overlaps" not in plain
 
 
 def _analysis_json(path: Path) -> None:

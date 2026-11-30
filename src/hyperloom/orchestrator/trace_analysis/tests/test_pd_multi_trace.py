@@ -43,15 +43,20 @@ Total is the sum of node times, not wall time.
 """
 
 
-def _report(tmp_path: Path, *, prefill_idle: float = 15.0, decode_idle: float = 15.0) -> Path:
-    """Write a 1P1D ``analysis.md`` with the given idle shares and render ``analysis.json`` beside it."""
+def _report(
+    tmp_path: Path, *, prefill_idle: float = 15.0, decode_idle: float = 15.0, prefill_compute: float | None = None
+) -> Path:
+    """Write a 1P1D ``analysis.md`` with the given idle shares and render ``analysis.json`` beside it.
+
+    The prefill compute share is ``100 - prefill_idle`` unless ``prefill_compute`` sets it.
+    """
     md = tmp_path / "analysis.md"
     md.write_text(
         _ANALYSIS_MD.format(
             decode_idle=decode_idle,
             prefill_idle=prefill_idle,
             decode_compute=100.0 - decode_idle,
-            prefill_compute=100.0 - prefill_idle,
+            prefill_compute=100.0 - prefill_idle if prefill_compute is None else prefill_compute,
         ),
         encoding="utf-8",
     )
@@ -130,6 +135,49 @@ def test_per_node_policy_drops_only_the_idle_nodes_candidates(tmp_path: Path, mo
 
     assert [c["name"] for c in kept] == ["gemm_decode"] and not all_dropped
     assert [w["node"] for w in warnings] == ["prefill_0"]
+
+
+def test_worst_policy_drops_every_candidate_when_only_prefill_has_low_compute(tmp_path: Path) -> None:
+    md = _report(tmp_path, prefill_compute=2.0)
+
+    _, (kept, warnings, all_dropped) = _gate(md, gates.PD_GATE_POLICY_WORST)
+
+    assert kept == [] and all_dropped
+    assert [(w["code"], w["node"]) for w in warnings] == [("low_gpu_compute_pct", "prefill_0")]
+
+
+def test_per_node_policy_drops_only_the_low_compute_nodes_candidates(tmp_path: Path) -> None:
+    md = _report(tmp_path, prefill_compute=2.0)
+
+    _, (kept, warnings, all_dropped) = _gate(md, gates.PD_GATE_POLICY_PER_NODE)
+
+    assert [c["name"] for c in kept] == ["gemm_decode"] and not all_dropped
+    assert [w["code"] for w in warnings] == ["low_gpu_compute_pct"]
+
+
+def test_per_node_policy_drops_everything_when_every_node_fails(tmp_path: Path) -> None:
+    md = _report(tmp_path, prefill_idle=85.0, decode_idle=90.0)
+
+    _, (kept, _warnings, all_dropped) = _gate(md, gates.PD_GATE_POLICY_PER_NODE)
+
+    assert kept == [] and all_dropped
+
+
+def test_per_node_policy_keeps_a_candidate_that_names_no_node(tmp_path: Path) -> None:
+    md = _report(tmp_path, prefill_idle=85.0)
+    verdicts = gates.evaluate_node_gates(gates.node_shares(md.with_name("analysis.json")), {}, md)
+    candidates = [{"name": "nodeless"}, *_candidates()]
+
+    kept, _warnings, all_dropped = gates.gate_pd_candidates(candidates, verdicts, gates.PD_GATE_POLICY_PER_NODE)
+
+    assert [c["name"] for c in kept] == ["nodeless", "gemm_decode"] and not all_dropped
+
+
+@pytest.mark.parametrize("value", ["per_node", " PER_NODE "])
+def test_gate_policy_reads_per_node_ignoring_case_and_padding(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv(gates.PD_GATE_POLICY_ENV, value)
+
+    assert gates.pd_gate_policy() == gates.PD_GATE_POLICY_PER_NODE
 
 
 def test_gate_policy_defaults_to_worst(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,6 +284,26 @@ def test_focus_mode_applies_only_to_the_first_decode_node(tmp_path: Path, monkey
 
     assert Path(jobs[0]["trace_path"]).name == "steady_state_0.json.gz"
     assert Path(jobs[1]["trace_path"]).name == "decode_only_steady_state_0.json.gz"
+
+
+def test_an_unsplit_focus_mode_analyses_the_first_decode_trace_whole(tmp_path: Path, monkeypatch) -> None:
+    root, decode_traces, prefill_trace, _capture = _pd_layout(tmp_path)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(_trace_split, "run_command", _fake_splitter(commands))
+    monkeypatch.setattr(jobs_mod, "clamp_or_skip_reason", lambda p: {"clamped_events": 0})
+    out = tmp_path / "tracelens"
+
+    jobs = jobs_mod.pd_report_jobs(
+        {"decode": [str(p) for p in decode_traces], "prefill": [str(prefill_trace)]},
+        jobs_mod.PdSplitContext(output_dir=out, tracelens_root=tmp_path, log_path=tmp_path / "log.txt"),
+        platform="MI300X",
+        focus_mode=_trace_split.UNSPLIT_MODE,
+        health_warnings=[],
+    )
+
+    assert Path(jobs[0]["trace_path"]) == out / "trace_split" / "decode_0" / decode_traces[0].name
+    assert Path(jobs[1]["trace_path"]).name == "decode_only_steady_state_0.json.gz"
+    assert len(commands) == 1
 
 
 def test_a_missing_focus_chunk_records_the_n26_retry_hint(tmp_path: Path, monkeypatch) -> None:
@@ -355,7 +423,7 @@ def test_task_node_is_copied_into_the_candidate() -> None:
 
 
 def test_pd_entry_runs_the_agent_once_on_a_multi_trace_config(tmp_path: Path, monkeypatch) -> None:
-    root, decode_traces, prefill_trace, _capture = _pd_layout(tmp_path)
+    root, decode_traces, prefill_trace, decode_captures = _pd_layout(tmp_path)
     monkeypatch.setattr(_trace_split, "run_command", _fake_splitter([]))
     monkeypatch.setattr(jobs_mod, "clamp_or_skip_reason", lambda p: {"clamped_events": 0})
     monkeypatch.setattr(tla, "_check_tracelens_checkout", lambda args, log: (tmp_path, None, tmp_path / "SKILL.md"))
@@ -389,12 +457,15 @@ def test_pd_entry_runs_the_agent_once_on_a_multi_trace_config(tmp_path: Path, mo
     result = pdta._analyse_pd_traces(
         run,
         json.loads(
-            json.dumps({"role_node_traces": {"decode": [str(decode_traces[0])], "prefill": [str(prefill_trace)]}})
+            json.dumps(
+                {"role_node_traces": {"decode": [str(p) for p in decode_traces], "prefill": [str(prefill_trace)]}}
+            )
         ),
     )
 
     assert len(runs) == 1 and runs[0].scope == "multi_trace"
+    assert runs[0].capture_folder == decode_captures[0] and runs[0].extra_capture_folders == (decode_captures[1],)
     config = yaml.safe_load((runs[0].output_dir / "run.yaml").read_text())
-    assert [(job["phase"], job["node"]) for job in config["jobs"]] == [("decode", 0), ("prefill", 0)]
+    assert [(job["phase"], job["node"]) for job in config["jobs"]] == [("decode", 0), ("decode", 1), ("prefill", 0)]
     assert result.candidates == []
     assert any(w["code"] == "pd_node_shares" for w in run.trace_health_warnings)
