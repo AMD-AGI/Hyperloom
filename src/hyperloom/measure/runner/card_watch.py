@@ -38,17 +38,21 @@ its server), the holders of a card passed by a launcher's place keeping their pr
 evidence, each process pairing only on the card where it is expected to hold memory (where it reports its most), at most
 one of the processes that report memory on several cards pairing on each card, and re-pairing on a card adding no more
 than 512 MiB (the holders paired there together no further from the figures they pair with than 512 MiB beyond how far
-each is from the nearest figure it could pair with, so a card whose holders each sit nearest their own process's figure
-is not crowded whatever each one drifts within 512 MiB): while a process of the test is not listed, or listed more than
-512 MiB from what its files say, one foreign holder passes on its expected card and on no other (a single-card process's
-card, a rank's own card, or the card of the server none of the other ranks pairs on), within 1 GiB of what a process
-left free reports there when the test's own holders are listed at what their files say, however many are left free on
-the card (ranks whose files say as much on every card can pass it on from card to card, up to 512 MiB further for each
-card it passes through; where the test's own holders drift from their files no fixed distance holds, a re-pairing
-through such a holder carrying it up to twice that drift further); and no memory may be held that no process of this
-container accounts for beyond 512 MiB for each holder with more than a few MiB (32 MiB) on the card, and 512 MiB on a
-card with none, as each holder's kernel figure drifts from its files, so a server and a probe served beside it each 300
-MiB above their files are not reported): the result says so in its ``method``.
+each is from the nearest figure it could pair with) unless every holder of the card and every process its holders could
+pair with there pair, so a card whose holders are all the test's own and all listed is not crowded whatever each drifts
+within 512 MiB and however close their figures: on a card with several holders, while a process of the test is not
+listed, or listed more than 512 MiB from what its files say, one foreign holder passes on its expected card and on no
+other (a single-card process's card, a rank's own card, or the card of the server none of the other ranks pairs on),
+within 1 GiB of what a process left free reports there when the test's own holders are listed at what their files say
+and a process the card's holders could pair with is left over, however many are left free on the card, and within 512
+MiB for each holder of the card of the process it stands in for when none is left over (ranks whose files say as much
+on every card can pass it on from card to card, up to 512 MiB further for each card it passes through; where the test's
+own holders drift from their files no fixed distance holds, a re-pairing through such a holder carrying it up to twice
+that drift further); a card's lone holder passes at any size up to what the test's files report on that card plus 512
+MiB; and no memory may be held that no process of this container accounts for beyond 512 MiB for each holder with more
+than a few MiB (32 MiB) on the card, and 512 MiB on a card with none, as each holder's kernel figure drifts from its
+files, so a server and a probe served beside it each 300 MiB above their files are not reported): the result says so in
+its ``method``.
 """
 
 from __future__ import annotations
