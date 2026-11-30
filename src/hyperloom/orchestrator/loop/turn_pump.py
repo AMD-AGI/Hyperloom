@@ -30,9 +30,15 @@ class PumpBesideTurn:
     the turn's intents) never interleaves with booking.
     """
 
-    def __init__(self, dispatcher: DispatcherCollaborator, stop_requested: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        dispatcher: DispatcherCollaborator,
+        stop_requested: Callable[[], bool],
+        record_failure: Callable[[BaseException], None],
+    ) -> None:
         self._dispatcher = dispatcher
         self._stop_requested = stop_requested
+        self._record_failure = record_failure
         self._context = contextvars.copy_context()
         self._ended = asyncio.Event()
         self._pumping: asyncio.Task[None] | None = None
@@ -53,8 +59,9 @@ class PumpBesideTurn:
                 return
             try:
                 await self._dispatcher.pump_dispatcher_once()
-            except Exception:  # outermost handler on this pump's path; the tick pumps again once the turn ends
+            except Exception as exc:  # recorded as a tick exception; raising would drop the turn's finished reply
                 log.exception("turn_pump: the dispatcher pump beside a reactor turn raised; paused until the turn ends")
+                self._record_failure(exc)
                 return
 
 

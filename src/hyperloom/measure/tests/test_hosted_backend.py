@@ -193,22 +193,6 @@ def test_a_runner_that_reports_no_log_leaves_the_live_output_empty(rig, tmp_path
         worker.join(30)
 
 
-def test_events_announce_start_and_finish(rig, tmp_path) -> None:
-    r = rig()
-    seen: list[tuple[str, dict]] = []
-
-    class Sink:
-        def emit(self, type, data):
-            seen.append((type, dict(data)))
-
-    backend = r.another_backend()
-    backend._events = Sink()
-    backend.run_test(make_call(tmp_path))
-    kinds = [kind for kind, _ in seen]
-    assert kinds == ["hyperloom.measurement_started", "hyperloom.measurement_finished"]
-    assert seen[1][1]["accepted"] is True and seen[0][1]["request_id"] == "req-1"
-
-
 # -- failures the runner reports ----------------------------------------------------------------------------------
 
 

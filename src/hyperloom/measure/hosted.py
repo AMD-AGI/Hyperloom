@@ -158,11 +158,6 @@ class Reverified:
     point_yaml: tuple[str, ...]
 
 
-class _Events(Protocol):
-    def emit(self, type: str, data: Mapping[str, Any]) -> None:  # noqa: A002 - the events socket's name
-        """Hand over one event of ``type`` with ``data``."""
-
-
 @dataclass(frozen=True)
 class HostedConfig:
     """Configuration of the hosted backend, with its defaults.
@@ -314,14 +309,12 @@ class HostedMeasurementBackend:
         provider: SandboxProvider,
         config: HostedConfig,
         *,
-        events: _Events | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._config = config
         self._clock = clock
         self._sleep = sleep
-        self._events = events
         self._pool = SandboxPool(
             provider,
             config.runner_templates,
@@ -512,7 +505,6 @@ class HostedMeasurementBackend:
             attempt, STATE_SUBMITTED, {"submitted_unix": attempt.started_unix, "timeout_sec": call.timeout_sec}
         )
         self._send(attempt)
-        self._emit("hyperloom.measurement_started", attempt, {})
 
     def _send(self, attempt: _Attempt) -> None:
         """Blobs, then the sheet, then the marker; every write replaces what is there, so sending again is safe."""
@@ -716,7 +708,6 @@ class HostedMeasurementBackend:
             outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, "result_rejected", str(exc))
             extra = {"verdict": "result_rejected", "reject": exc.reason.value, "detail": bounded(exc.detail)}
             self._finish_record(attempt, outcome, extra)
-            self._emit("hyperloom.measurement_finished", attempt, {"accepted": False})
             return outcome
         except DownloadIncomplete as exc:
             # The platform's file API, not the result: a new attempt downloads it again (logs kept, nothing landed).
@@ -855,7 +846,6 @@ class HostedMeasurementBackend:
                 "archive": location,
             },
         )
-        self._emit("hyperloom.measurement_finished", attempt, {"accepted": True, "returncode": out.returncode})
         if out.timed_out:
             raise MeasurementTimeout(f"hosted test {call.task_id}", call.timeout_sec, phases=outcome.phases)
         return outcome
@@ -908,7 +898,7 @@ class HostedMeasurementBackend:
         sheet = self.journal.load_spec(record.request_id, record.attempt)
         return BundleExpectation(key, record.request_id, fingerprint, spec_sha256(sheet), record.sandbox_id)
 
-    # -- journal and events -------------------------------------------------------------------------------------
+    # -- journal -------------------------------------------------------------------------------------
 
     def _append(self, attempt: _Attempt, state: str, extra: Mapping[str, Any]) -> None:
         self.journal.append(
@@ -968,21 +958,6 @@ class HostedMeasurementBackend:
                 {"finished_unix": self._clock(), **extra},
             )
         )
-
-    def _emit(self, event: str, attempt: _Attempt, data: Mapping[str, Any]) -> None:
-        if self._events is None:
-            return
-        payload = {
-            "request_id": attempt.request_id,
-            "attempt": attempt.number,
-            "sandbox_id": attempt.runner.sandbox_id,
-            "node": attempt.runner.node_name,
-            **data,
-        }
-        try:
-            self._events.emit(event, payload)
-        except Exception:
-            log.exception("the events socket refused %s", event)
 
     def _save_logs(self, handle: Sandbox, call: TestCall) -> None:
         """Best effort: keep the last progress read and the runner's logs, so a failed or timed-out test can be

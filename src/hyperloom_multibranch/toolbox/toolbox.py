@@ -195,6 +195,7 @@ class RealToolbox:
             ),
         )
         self._tick_seconds, self._clock = tuning.tick_seconds, tuning.clock
+        self._housekeeping_failure = ""
         self._tests_end_by = tuning.tests_end_by
         self._tools, self._repo, self._kinds = tools, acceptance.repo, acceptance.supported_kinds
         self._closed = False
@@ -313,7 +314,8 @@ class RealToolbox:
         return CancelOutcome.WITHDRAWN if "withdrawal" in (entry.outcome or {}) else CancelOutcome.FINISHED
 
     async def queue_state(self) -> QueueState:
-        return replace(self._queue.state(self._parallel_limit()), builds=self._builds.ledger())
+        state = self._queue.state(self._parallel_limit())
+        return replace(state, builds=self._builds.ledger(), housekeeping_failure=self._housekeeping_failure)
 
     async def progress(self, request_id: str) -> TestProgress | None:
         item = self._queue.get(request_id)
@@ -721,8 +723,11 @@ class RealToolbox:
                 await self._record_and_write(entry, {"result": result.to_document()})
             try:
                 await self._housekeeping()
-            except Exception:  # the result is logged and written already, so it stands; every tick runs this again
+            except Exception as exc:  # recorded in queue_state(); the result is written already, so it stands
                 logger.exception("housekeeping after test %s ended failed; its result stands", item.request_id)
+                self._housekeeping_failure = f"{type(exc).__name__}: {exc}"
+            else:
+                self._housekeeping_failure = ""
         finally:
             self._queue.remove(item.request_id)
             self._builds.forget(item.request_id)
@@ -858,8 +863,11 @@ class RealToolbox:
             await asyncio.sleep(self._tick_seconds)
             try:
                 await self.tick()
-            except Exception:  # ended, the loop would retry no refused outcome again, and close() says nothing
+            except Exception as exc:  # recorded in queue_state(); ended, the loop would retry no refused outcome again
                 logger.exception("a tick failed; the next one runs in %.0f s", self._tick_seconds)
+                self._housekeeping_failure = f"{type(exc).__name__}: {exc}"
+            else:
+                self._housekeeping_failure = ""
 
 
 __all__ = ["AcceptanceSetup", "RealToolbox", "ToolboxStores", "ToolboxTuning"]

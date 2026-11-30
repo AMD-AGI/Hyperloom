@@ -118,6 +118,7 @@ def test_the_dashboard_holds_branches_in_flight_work_lineage_and_infrastructure(
         "queued_by_branch": {"s1": 3},
         "running_by_branch": {"s1": 1},
         "cold_start_seconds": 812.0,
+        "housekeeping_failure": "",
     }
     assert json.loads(json.dumps(dashboard)) == dashboard
 

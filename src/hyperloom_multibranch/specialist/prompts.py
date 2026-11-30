@@ -72,6 +72,7 @@ SUMMARY_ENTRY_CHARS = 160
 VERSION_HEX = 12
 
 _BRIEF = "Startup brief:\n{brief}"
+_BRIEF_NOT_REBUILT = "{brief}\n\nThis is the brief the branch started with: rebuilding it at {head} failed ({error}), so it does not show what changed since."
 _INTEGRATION = "Where the session's gains stack:\n{integration}"
 _SUMMARY = "Your branch so far, from its whole log of {count} entries:\n{sections}"
 _SUMMARY_KIND = "{title}, the latest {shown} of {total}:\n{entries}"
@@ -168,6 +169,7 @@ _LAUNCH = (
     _REPAIR,
     _DIRECTION,
     _BRIEF,
+    _BRIEF_NOT_REBUILT,
     _INTEGRATION,
     _STANDING,
     _LOG,
@@ -811,6 +813,11 @@ def launch_prompt(
     return "\n\n".join(sections) + "\n"
 
 
+def brief_not_rebuilt(brief: str, head: str, error: BaseException) -> str:
+    """``brief``, the one the branch started with, marked as not rebuilt at ``head`` because of ``error``."""
+    return _BRIEF_NOT_REBUILT.format(brief=brief.strip(), head=head, error=f"{type(error).__name__}: {error}").strip()
+
+
 def _summary(log: Sequence[BranchLogRecord]) -> str:
     """What the branch ``log`` tried, its results and its latest plan, past superseded entries and the runtime's
     restart notices; ``""`` when it holds none of them."""
@@ -978,6 +985,7 @@ __all__ = [
     "IntegrationHeads",
     "Resume",
     "RoleServer",
+    "brief_not_rebuilt",
     "idle_resume_message",
     "integration_section",
     "launch_prompt",

@@ -184,8 +184,8 @@ def _staged_now(model_dir: Path, environ: Mapping[str, str], key: str, length: i
     it was, the reason logged when it was not."""
     try:
         build_entry(model_dir, cache_root(environ), length=length)
-    except Exception as exc:  # noqa: BLE001 - the tokenizer library raises anything; the check is off and says why
-        _LOG.warning(_NOT_STAGED, key, f"staging it failed: {type(exc).__name__}: {exc}")
+    except Exception:  # noqa: BLE001 - the tokenizer library raises anything; the check is off and says why
+        _LOG.warning(_NOT_STAGED, key, "staging it failed", exc_info=True)
         return False
     _LOG.info("long-context check: staged the model's prompt set %s in the runner cache", key)
     return True

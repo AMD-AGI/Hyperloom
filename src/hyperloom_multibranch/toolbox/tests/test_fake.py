@@ -572,7 +572,7 @@ class Housekeeping(FakeToolbox):
             raise self.failure
 
 
-async def test_housekeeping_that_fails_after_a_test_ended_is_logged_and_the_result_stands(
+async def test_housekeeping_that_fails_after_a_test_ended_is_logged_recorded_and_the_result_stands(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The result is logged and written before the backend's housekeeping runs, so it stands; the error, which ended the
@@ -589,6 +589,8 @@ async def test_housekeeping_that_fails_after_a_test_ended_is_logged_and_the_resu
     assert [result.request_id for result in book.of("result")] == [request_id] and book.of("withdrawal") == []
     (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is RuntimeError]
     assert logged.levelname == "ERROR" and request_id in logged.getMessage()
+    failure = (await box.queue_state()).housekeeping_failure
+    assert failure == "RuntimeError: the provider's lost cards could not be read"
 
 
 async def test_a_lost_claim_whose_withdrawal_cannot_be_written_leaves_no_request_waiting() -> None:

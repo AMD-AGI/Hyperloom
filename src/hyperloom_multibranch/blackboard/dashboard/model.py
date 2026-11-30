@@ -197,6 +197,7 @@ def _queue(queue: QueueState) -> dict[str, Any]:
         "queued_by_branch": dict(sorted(queue.queued_by_branch.items())),
         "running_by_branch": dict(sorted(queue.running_by_branch.items())),
         "cold_start_seconds": queue.cold_start_seconds,
+        "housekeeping_failure": queue.housekeeping_failure,
     }
 
 
