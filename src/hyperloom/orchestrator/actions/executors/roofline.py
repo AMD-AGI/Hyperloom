@@ -19,7 +19,7 @@ from hyperloom.common.tracelens_report import analysis_json_path
 from hyperloom_common.timeutil import now_iso
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
-from ...state.analysis_failures import remember_roofline_failure, remember_trace_failure
+from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
 from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
@@ -798,7 +798,6 @@ class RooflineExecutor:
 
         analysis = await self._analyze(ctx, recorder, payload)
         if not isinstance(analysis, _AnalysisOutcome):
-            remember_trace_failure(self.shared_state, payload, analysis)
             return analysis
         if main_role:
             self.shared_state.last_trace_analyze_by_role = _pd_node_summaries(profiled.result, main_role, analysis)
