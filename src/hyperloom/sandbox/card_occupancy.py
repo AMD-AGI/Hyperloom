@@ -27,28 +27,32 @@ memory on it, the test's on that card, and on the card where a launcher of the t
 and started processes that hold their own) holds memory, a second one with no more than a launcher's memory
 (:data:`LAUNCHER_VRAM`); every holder beyond that is foreign, unless every holder of the card pairs one to one, by its
 memory, with a process of the test by what that process's open DRM files on the card's render node say it holds there (a
-server and the processes it spawned, a rank of a server with several on each of its cards). Memory is the only evidence on
-this path, the kernel's process ids being the host's and its records naming no process the container can see: a process
-of the test that no holder pairs with does not count against the card. Every rank of a server with several reports
-its memory on the render node of every card of the server, while the kernel lists it on its own card only, so each process
-of the test pairs with one holder across all the cards, and the lone holders of the other cards pair first; the holders
-of a card passed by a launcher's place keep the processes they pair with as well. A process of the test pairs only on
-the card where it is expected to hold memory of its own: where it reports its most, which is the one card of a process
-with memory on one card and the own card of a rank whose files say more there; of the processes that report memory on
-several cards (the ranks of a server, whichever cards their files are on) at most one pairs on each card, as each card
-is the own card of one; and the holders paired on a card hold together within :data:`UNACCOUNTED_VRAM_TOLERANCE` of what
-their processes report there together. Memory alone leaves a window: while a process of the test is not paired with its
-own holder (the kernel does not list it yet, or lists it more than the tolerance from what its files say), one foreign
-holder passes on that process's expected card, and only there: on its one card, on a rank's own card, or, for a rank
-whose files do not say which card is its own, on the card of the server none of the other ranks pairs on. Re-pairing the
-holders of a card cannot carry it further: with the test's own holders listed at what their files say, the foreign
-holder is within 512 MiB (the tolerance) of what the process left free reports there. Only ranks whose files say as much
-on every card (a loading server) can pass it on from card to card, each card's holders within the tolerance of the ranks
-they pair with there. A foreign holder that no process of the test left free comes near is counted at any size.
-Beyond that pairing, what the test's processes report on a card's render node does not count as holders of that card: a rank of a server with
-several reports its whole memory on every render node of the server, while the kernel lists it on its own card only. A
-holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only initialised the GPU,
-is not counted. Memory on a card that no process the container sees accounts for is foreign as well
+server and the processes it spawned, a rank of a server with several on each of its cards). Memory is the only evidence
+on this path, the kernel's process ids being the host's and its records naming no process the container can see: a
+process of the test that no holder pairs with does not count against the card. Every rank of a server with several
+reports its memory on the render node of every card of the server, while the kernel lists it on its own card only, so
+each process of the test pairs with one holder across all the cards, and the lone holders of the other cards pair first;
+the holders of a card passed by a launcher's place keep the processes they pair with as well. A process of the test
+pairs only on the card where it is expected to hold memory of its own: where it reports its most, which is the one card
+of a process with memory on one card and the own card of a rank whose files say more there; of the processes that report
+memory on several cards (the ranks of a server, whichever cards their files are on) at most one pairs on each card, as
+each card is the own card of one; and the holders paired on a card hold together within
+:data:`UNACCOUNTED_VRAM_TOLERANCE` of what their processes report there together. Memory alone leaves a window: while a
+process of the test is not paired with its own holder (the kernel does not list it yet, or lists it more than the
+tolerance from what its files say), one foreign holder passes on that process's expected card, and only there: on its
+one card, on a rank's own card, or, for a rank whose files do not say which card is its own, on the card of the server
+none of the other ranks pairs on. With the test's own holders listed at what their files say, the foreign holder is
+within 512 MiB (the tolerance) of what the process left free reports there when it is the only one left free on the
+card; the card's sum bounds its paired holders together, not one by one, so with two or more left free on the card each
+re-pairing hop adds up to the tolerance, and the foreign holder can be up to 512 MiB times the number of processes left
+free there from each of them. Ranks whose files say as much on every card (a loading server) can pass it on from card to
+card, up to 512 MiB further for each rank it is passed through. The sum also refuses a card of the test whose paired
+holders together drift more than the tolerance from what their processes report there. A foreign holder that no process
+of the test left free comes near is counted at any size.
+Beyond that pairing, what the test's processes report on a card's render node does not count as holders of that card: a
+rank of a server with several reports its whole memory on every render node of the server, while the kernel lists it on
+its own card only. A holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only
+initialised the GPU, is not counted. Memory on a card that no process the container sees accounts for is foreign as well
 (:mod:`hyperloom.sandbox.drm_fdinfo`). Processes that only opened the interface hold nothing and are not counted.
 """
 
@@ -290,22 +294,26 @@ class CardReading:
         lowest-numbered one that needs it, as its runtime keeps its memory on its first card. Every holder beyond that is
         not the test's, unless each holder of the card is matched to a process of the test by what it holds on the card
         (:meth:`_own_memory`), to within :data:`UNACCOUNTED_VRAM_TOLERANCE` and one to one across all the cards (each
-        process with one holder), with as many lone holders of the other cards and the holders of the cards that passed so
-        before still matched (:func:`_pairs`): a server and the processes it spawned that each hold memory on the card,
-        ranks of a server with several among them, are the test's, whatever their memory. The holders of a card that
-        passes by a launcher's place and pair keep their processes for the cards after it (:func:`_still_paired`), so a
-        rank there vouches for no holder elsewhere.
+        process with one holder), with as many lone holders of the other cards and the holders of the cards that passed
+        so before still matched (:func:`_pairs`): a server and the processes it spawned that each hold memory on the
+        card, ranks of a server with several among them, are the test's, whatever their memory. The holders of a card
+        that passes by a launcher's place and pair keep their processes for the cards after it (:func:`_still_paired`),
+        so a rank there vouches for no holder elsewhere.
 
-        Each process of the test pairs only on a card where it is expected to hold memory of its own (:func:`_own_cards`);
-        of the processes that report memory on several cards (the ranks of a server, whichever cards their files are on)
-        at most one pairs on each card; and the holders paired on a card hold together within the tolerance of what their
-        processes report there together. Memory alone cannot tell a foreign holder from a process of the test that no
-        holder pairs with: while one is not listed by the kernel, or listed more than the tolerance from what its files
-        say, one foreign holder passes on its expected card, and on no other card: a single-card process's card, a rank's
-        own card, or for ranks whose files say as much on every card, the card none of the server's other ranks pairs on.
-        With the test's own holders listed at what their files say, that holder is within 512 MiB (the tolerance) of what
-        the process left free reports there, however the card's holders re-pair; only ranks whose files say as much on
-        every card can pass it on from card to card, each card within the tolerance.
+        Each process of the test pairs only on a card where it is expected to hold memory of its own
+        (:func:`_own_cards`); of the processes that report memory on several cards (the ranks of a server, whichever
+        cards their files are on) at most one pairs on each card; and the holders paired on a card hold together within
+        the tolerance of what their processes report there together. Memory alone cannot tell a foreign holder from a
+        process of the test that no holder pairs with: while one is not listed by the kernel, or listed more than the
+        tolerance from what its files say, one foreign holder passes on its expected card, and on no other card: a
+        single-card process's card, a rank's own card, or for ranks whose files say as much on every card, the card none
+        of the server's other ranks pairs on. With the test's own holders listed at what their files say, that holder is
+        within 512 MiB (the tolerance) of what the process left free reports there when it is the only one left free on
+        the card; with two or more left free there, each re-pairing hop adds up to the tolerance, as the sum bounds the
+        paired holders together, so it can be up to 512 MiB times their number from each. Ranks whose files say as much
+        on every card can pass it on from card to card, up to 512 MiB further for each rank it is passed through.
+        Holders of the test paired on a card that together drift more than the tolerance from what their processes
+        report there are refused.
 
         The test's open DRM files on a card's render node do not raise what is allowed there: each rank of a server with
         several reports its whole memory on every render node of the server, while the kernel lists it on its own card
@@ -351,15 +359,15 @@ class CardReading:
         )
 
     def _own_memory(self, own: OwnProcesses) -> dict[int, dict[int, int]]:
-        """What each of ``own``'s processes holds on each card, by its open DRM files on that card's render node: the sum
-        of what they say, kept where it is more than almost none (:data:`NEGLIGIBLE_VRAM`), keyed by process.
+        """What each of ``own``'s processes holds on each card, by its open DRM files on that card's render node: the
+        sum of what they say, kept where it is more than almost none (:data:`NEGLIGIBLE_VRAM`), keyed by process.
 
         A render node is one card's (the topology names the node of each card), so a process's files on it say what it
         reports on that card: a rank of a server with several has files on every render node of the server and has an
         entry for each card. Processes that share an open file (a child forked after its parent opened the GPU) are one
-        process here, with what their files say once, as the kernel lists only the one that opened it; such a group counts
-        only when every process in it is ``own``'s. Empty when the descriptors were not read (the reading then has no
-        render clients)."""
+        process here, with what their files say once, as the kernel lists only the one that opened it; such a group
+        counts only when every process in it is ``own``'s. Empty when the descriptors were not read (the reading then
+        has no render clients)."""
         group: dict[int, int] = {}
 
         def root(pid: int) -> int:
@@ -465,29 +473,33 @@ def _has_memory(holder: Holder) -> bool:
 
 def _own_cards(on: Mapping[int, int]) -> frozenset[int]:
     """The cards where a process of the test that reports ``on`` (what it holds on each card) is expected to hold memory
-    of its own: the cards where it reports its most, to within :data:`NEGLIGIBLE_VRAM`. A process with memory on one card
-    has that card; a rank of a server with several, whose files say on its own card more than on the others, has its own
-    card; and a rank whose files say as much on every card of the server (while it loads, or as each rank reads at once)
-    has every one of them, of which it is the server's rank on one only (:func:`_pairs`)."""
+    of its own: the cards where it reports its most, to within :data:`NEGLIGIBLE_VRAM`. A process with memory on one
+    card has that card; a rank of a server with several, whose files say on its own card more than on the others, has
+    its own card; and a rank whose files say as much on every card of the server (while it loads, or as each rank reads
+    at once) has every one of them, of which it is the server's rank on one only (:func:`_pairs`)."""
     top = max(on.values(), default=0)
     return frozenset(card for card, vram in on.items() if top - vram <= NEGLIGIBLE_VRAM)
 
 
 def _pairs(holders: Sequence[Holder], memory: Mapping[int, Mapping[int, int]]) -> int:
-    """How many of ``holders`` pair at most with the processes of ``memory`` (what each process of the test holds on each
-    card, see :meth:`CardReading._own_memory`), by three rules checked holder by holder: a holder pairs with a process
-    that holds memory on its card within :data:`UNACCOUNTED_VRAM_TOLERANCE` of the holder's, on a card where that process
-    is expected to hold its own (:func:`_own_cards`); each process pairs with one holder across all cards, as the kernel
-    lists a rank of a server with several on its own card only while it reports its memory on every card of the server;
-    and of the processes that report memory on several cards (the ranks of a server, whichever cards their files are on)
-    at most one pairs on each card, as each card is the own card of one rank only. So a process that no holder pairs with
-    vouches for a holder only on a card where it is expected: a process with memory on one card on that card, a rank on its
-    own card, and a rank whose files do not say which card is its own on a card none of the other ranks pairs on.
+    """How many of ``holders`` pair at most with the processes of ``memory`` (what each process of the test holds on
+    each card, see :meth:`CardReading._own_memory`), by three rules checked holder by holder: a holder pairs with a
+    process that holds memory on its card within :data:`UNACCOUNTED_VRAM_TOLERANCE` of the holder's, on a card where
+    that process is expected to hold its own (:func:`_own_cards`); each process pairs with one holder across all cards,
+    as the kernel lists a rank of a server with several on its own card only while it reports its memory on every card
+    of the server; and of the processes that report memory on several cards (the ranks of a server, whichever cards
+    their files are on) at most one pairs on each card, as each card is the own card of one rank only. So a process that
+    no holder pairs with vouches for a holder only on a card where it is expected: a process with memory on one card on
+    that card, a rank on its own card, and a rank whose files do not say which card is its own on a card none of the
+    other ranks pairs on.
 
     The holders paired on a card also hold together within the tolerance of what their processes report there together
-    (:func:`_card_pairs`), so re-pairing a card's holders cannot carry a foreign holder further than the tolerance from
-    the process it leaves free. The count is exact: each card's pairings are tried in full and the cards are joined over
-    the sets of several-card processes they use (the holders and processes of a round are few)."""
+    (:func:`_card_pairs`). The sum bounds the paired holders together, not one by one: with one process left free on a
+    card a foreign holder stays within the tolerance of it, and with two or more left free each re-pairing hop adds up
+    to the tolerance (up to the tolerance times their number from each); a rank whose files say as much on every card
+    passes it on up to the tolerance further for each such rank. The count is exact: each card's pairings are tried in
+    full and the cards are joined over the sets of several-card processes they use (the holders and processes of a round
+    are few)."""
     expected = {process: _own_cards(on) for process, on in memory.items()}
     states: dict[frozenset[int], int] = {frozenset(): 0}
     for card in sorted({holder.card for holder in holders}):
@@ -508,9 +520,10 @@ def _card_options(
 ) -> dict[int | None, int]:
     """The most holders of ``card``, with ``vrams``, that pair there (see :func:`_pairs`): under ``None`` with the
     single-card processes of the test only, and under each process that reports memory on several cards and is
-    ``expected`` on ``card`` with that process pairing one of them as well. A process under which none pair is left out."""
+    ``expected`` on ``card`` with that process pairing one of them as well. A process under which none pair is left
+    out."""
     alone = [on[card] for on in memory.values() if len(on) == 1 and card in on]
-    options: dict[int | None, int] = {None: max(_card_pairs(vrams, alone, 0), 0)}
+    options: dict[int | None, int] = {None: _card_pairs(vrams, alone, 0)}
     for process, on in memory.items():
         if len(on) == 1 or card not in expected[process]:
             continue
@@ -518,17 +531,16 @@ def _card_options(
             if abs(vram - on[card]) > UNACCOUNTED_VRAM_TOLERANCE:
                 continue
             rest = _card_pairs([*vrams[:index], *vrams[index + 1 :]], alone, vram - on[card])
-            if rest >= 0:
-                options[process] = max(options.get(process, 0), rest + 1)
+            options[process] = max(options.get(process, 0), rest + 1)
     return options
 
 
 def _card_pairs(vrams: Sequence[int], figures: Sequence[int], drift: int) -> int:
-    """How many of the holders of one card with ``vrams`` pair at most, one to one, with the single-card processes of the
-    test that report ``figures`` there, each within :data:`UNACCOUNTED_VRAM_TOLERANCE`, while what the paired holders hold
-    beyond what their processes report, ``drift`` (a pairing made already on the card) included, stays within the
-    tolerance; -1 when no pairing keeps it so."""
-    best = -1
+    """How many of the holders of one card with ``vrams`` pair at most, one to one, with the single-card processes of
+    the test that report ``figures`` there, each within :data:`UNACCOUNTED_VRAM_TOLERANCE`, while what the paired
+    holders hold beyond what their processes report, ``drift`` (a pairing made already on the card, itself within the
+    tolerance) included, stays within the tolerance. Pairing none keeps it so, as ``drift`` is within the tolerance."""
+    best = 0
 
     def search(index: int, free: tuple[int, ...], count: int, beyond: int) -> None:
         nonlocal best

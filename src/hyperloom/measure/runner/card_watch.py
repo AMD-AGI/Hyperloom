@@ -40,8 +40,11 @@ one of the processes that report memory on several cards pairing on each card, a
 together within 512 MiB of what their processes report there: while a process of the test is not listed, or listed more
 than 512 MiB from what its files say, one foreign holder passes on its expected card and on no other (a single-card
 process's card, a rank's own card, or the card of the server none of the other ranks pairs on), within 512 MiB of what
-that process reports there when the test's own holders are listed at what their files say (ranks whose files say as
-much on every card can pass it on from card to card, each card within 512 MiB); and no memory may be held
+that process reports there when the test's own holders are listed at what their files say and it is the only one left
+free on the card (with two or more left free there each re-pairing hop adds up to 512 MiB, up to 512 MiB times their
+number from each; ranks whose files say as much on every card can pass it on from card to card, up to 512 MiB further
+for each rank it is passed through; and the test's holders on a card that together drift more than 512 MiB from what
+their processes report there are refused); and no memory may be held
 that no process of this container accounts for): the result says so in its ``method``.
 """
 
