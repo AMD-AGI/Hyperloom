@@ -68,7 +68,7 @@ def test_legacy_watchdog_options_do_not_change_resumed_measurements():
         pytest.param(
             "orchestration",
             IntentType.REQUEST,
-            {"target_agent": "kernel_agent", "kind": "trace_analyze"},
+            {"target_agent": "kernel_agent", "kind": "integrate"},
             id="orchestration-request-to-kernel_agent",
         ),
         # Orchestration forwards ``suggested_prunes`` advice to the Coordinator.

@@ -2210,7 +2210,7 @@ async def test_handle_intent_broadcasts_an_alert(coord: Coordinator) -> None:
 
 _ROUTABLE_PAYLOADS = {
     IntentType.DELEGATE: {"action_name": "baseline", "params": {}},
-    IntentType.REQUEST: {"target_agent": "kernel_agent", "kind": "trace_analyze"},
+    IntentType.REQUEST: {"target_agent": "kernel_agent", "kind": "integrate"},
     IntentType.EXTEND_LEASE: {"task_id": "no-such-task", "extra_sec": 60},
     IntentType.PRUNE_BRANCH: {"family": "explore", "reason": "plateau"},
     IntentType.ESCALATE_STRATEGY_CHANGE: {"reason": "stalled", "next_action_hint": "baseline"},

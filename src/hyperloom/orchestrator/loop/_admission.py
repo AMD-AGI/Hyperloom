@@ -13,7 +13,6 @@ from hyperloom_common.env import is_truthy
 from hyperloom.inference_optimizer.protocol.action_surfaces import REQUEST_KIND_TO_OWNED_ACTION
 from ..bus.gpu_pool import SpecialistGpuPool
 from ..phases import machine_state as _phase_state
-from ..kernel.request_handlers import KERNEL_REQUEST_HANDLERS
 from ..policy.denial import PolicyDenied
 from ..policy.gate import SPECIALIST_ACTION_NAME
 from ..policy.projection import gpu_specialist_ceiling, serving_tp_for_policy
@@ -298,8 +297,7 @@ class AdmissionMixin:
         Args:
             target_agent: The request's target agent; only ``"kernel_agent"`` is
                 gated.
-            kind: The kernel request kind; ``trace_analyze`` and unknown kinds
-                are exempt.
+            kind: The kernel request kind.
 
         Returns:
             A :class:`PolicyDenied` when the kernel request must wait for
@@ -308,10 +306,6 @@ class AdmissionMixin:
         target = str(target_agent or "").strip()
         req_kind = str(kind or "").strip()
         if target != "kernel_agent" or self.shared_state.stop_reason:
-            return None
-        if req_kind == "trace_analyze":
-            return None
-        if req_kind not in KERNEL_REQUEST_HANDLERS:
             return None
         if self.shared_state.baseline_tput <= 0:
             return PolicyDenied(
