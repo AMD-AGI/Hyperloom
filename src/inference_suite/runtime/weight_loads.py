@@ -28,13 +28,14 @@ from pathlib import Path
 
 from inference_suite.argv import argv_flag_occurrences
 
-#: Each flag the count depends on, with the shortest prefix of it argparse accepts as that flag and no other.
-_ALGORITHM = ("speculative-algorithm", "speculative-al")
-_MULTI_LAYER = ("enable-multi-layer-eagle", "enable-multi-l")
-_NUM_STEPS = ("speculative-num-steps", "speculative-num-s")
-_ADAPTIVE = ("speculative-adaptive", "speculative-ad")
-_DRAFT_MODEL = ("speculative-draft-model-path", "speculative-draft-model")
-_CONFIG_FILE = ("config", "conf")
+#: Each flag the count depends on, with the shortest prefix of it counted as that flag. Any prefix argparse could take
+#: for it is at least that long; a shorter one that argparse refuses as ambiguous only stops the server from starting.
+_ALGORITHM = ("speculative-algorithm", "speculative-a")
+_MULTI_LAYER = ("enable-multi-layer-eagle", "enable-m")
+_NUM_STEPS = ("speculative-num-steps", "speculative-n")
+_ADAPTIVE = ("speculative-adaptive", "speculative-a")
+_DRAFT_MODEL = ("speculative-draft-model-path", "speculative-d")
+_CONFIG_FILE = ("config", "con")
 
 _NO_DRAFT = frozenset({"NONE", "NGRAM", "UNO"})
 _ONE_DRAFT = frozenset({"EAGLE", "NEXTN", "EAGLE3", "STANDALONE"})

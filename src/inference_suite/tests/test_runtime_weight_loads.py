@@ -60,8 +60,12 @@ def test_deepseek_v4_built_in_mtp_waits_for_its_draft_load(deepseek_v4) -> None:
 def test_multi_layer_eagle_runs_one_draft_load_per_step(deepseek_v4) -> None:
     flags = ("--speculative-algorithm", "EAGLE", "--enable-multi-layer-eagle", "--speculative-num-steps", "3")
     assert weight_loads((*_SGLANG, *flags), deepseek_v4) == 4
-    spelled = ("--speculative-algo", "NEXTN", "--enable_multi_layer_eagle", "--speculative-num-steps=1")
-    assert weight_loads((*_SGLANG, *spelled), deepseek_v4) == 2
+    abbreviated = ("--speculative-algo", "NEXTN", "--enable-multi", "--speculative-num-steps=3")
+    assert weight_loads((*_SGLANG, *abbreviated), deepseek_v4) == 4, "argparse takes any unambiguous prefix"
+    assert (
+        weight_loads((*_SGLANG, "--speculative-algo", "EAGLE3", "--enable-m", "--speculative-num-s", "2"), deepseek_v4)
+        == 3
+    )
 
 
 @pytest.mark.parametrize(
