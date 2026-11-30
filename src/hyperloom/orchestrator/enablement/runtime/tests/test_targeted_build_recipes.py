@@ -81,7 +81,6 @@ def _make_git(*, aiter_tags="v0.1.0\nv0.0.9", git_sha="abc1234"):
 
 def _aiter_action(**kw):
     base = dict(
-        gap_id="g",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",
@@ -162,7 +161,6 @@ def _make_aiter_run(
 
 def _sgl_action(**kw):
     base = dict(
-        gap_id="g",
         framework="sglang",
         component="sgl_kernel",
         capability="fp4",
@@ -176,7 +174,6 @@ def _sgl_action(**kw):
 
 def _vllm_action(**kw):
     base = dict(
-        gap_id="g",
         framework="vllm",
         component="vllm_source",
         capability="deepseek_v4",
@@ -1051,7 +1048,6 @@ def test_aiter_build_e2e_real_rocm(tmp_path):
     from hyperloom.orchestrator.enablement.runtime.targeted_build import run_aiter_build
 
     action = TargetedBuildAction(
-        gap_id="e2e",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",

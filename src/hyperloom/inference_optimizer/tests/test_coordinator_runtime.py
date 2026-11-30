@@ -1601,7 +1601,6 @@ async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_
         assert c.shared_state.baseline_failure_streak == 3
         assert c.shared_state.stop_reason in ("", None)
         assert c.shared_state.enablement.origin == "eval"
-        assert c.shared_state.enablement.pending is True
         assert c.shared_state.enablement.accuracy_floor == 0.2
         assert c.shared_state.enablement.probe_config_path == "/runs/baseline/materialized.yaml"
         assert c.shared_state.enablement.eval_definition_digest == "sha256:abc123"
@@ -1761,7 +1760,6 @@ async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_di
         assert st.enablement.eval_definition_digest == "sha256:measured"
         # ...while the round still registers as an eval-rooted failure.
         assert st.enablement.origin == "eval"
-        assert st.enablement.pending is True
     finally:
         await c.stop()
 
@@ -1964,97 +1962,6 @@ async def test_handle_unpromotable_kernel_action_records_global_only(
         assert entry["action"] == "kernel_opt"
         assert entry["error_class"] == "timeout"
         assert entry["stderr_tail"] is not None
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_capture_failure_arms_eager_fallback(
-    session_dir,
-):
-    """cuda_graph_capture_failed (no baseline yet) must arm the one-shot eager fallback flag through the real coordinator failure handler."""
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        assert c.shared_state.baseline_eager_fallback is False
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-1"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is True
-        # One-shot: a second capture failure must not re-arm (already set).
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-2"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is True
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_baseline_eager_fallback_consume_updates_coordinator_live_state(
-    session_dir,
-):
-    """Executor consumption must clear Coordinator's live state too, or a later coordinator save re-persists stale True and makes the one-shot eager fallback sticky for all later baseline retries."""
-    from hyperloom.orchestrator.actions.executors.baseline import (
-        BaselineExecutor,
-    )
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-arm"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is True
-
-        executor = BaselineExecutor(
-            session_dir=session_dir,
-            shared_state=c.shared_state,
-        )
-        assert executor._consume_eager_fallback() is True
-        assert c.shared_state.baseline_eager_fallback is False
-
-        # A later coordinator path flushing the live SharedState.
-        c.shared_state.save(session_dir)
-        assert SharedState.load_or_init(session_dir).baseline_eager_fallback is False
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_handle_unpromotable_capture_failure_no_arm_when_baseline_promoted(
-    session_dir,
-):
-    """Resume case: with an existing baseline (tput > 0) the coordinator must NOT arm the eager fallback on a later cuda-graph capture failure."""
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        c.shared_state.baseline_tput = 1234.0
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-resume"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is False
     finally:
         await c.stop()
 

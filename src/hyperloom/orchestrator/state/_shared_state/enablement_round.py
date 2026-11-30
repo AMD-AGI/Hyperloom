@@ -35,7 +35,6 @@ class EnablementRound:
     observed_accuracy: float = 0.0
     observed_task: str = ""
     observed_metric: str = ""
-    pending: bool = False
     # Set on an eval-origin KEEP: the patch passed the gate but a genuine baseline must revalidate accuracy before the
     # run is considered enabled.
     validation_pending: bool = False

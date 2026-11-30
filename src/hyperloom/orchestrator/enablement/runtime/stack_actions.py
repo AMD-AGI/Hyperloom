@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 
 # Acquisition-method vocabulary accepted by ``from_state``; compiled builds are deferred to the targeted-build path.
-_ACQUISITION_METHODS: frozenset[str] = frozenset({"wheel", "editable_ref", "local_tree", "package_source", "none"})
+_ACQUISITION_METHODS: frozenset[str] = frozenset({"wheel", "editable_ref", "none"})
 
 
 @dataclass(frozen=True)
@@ -135,7 +135,6 @@ class EnablementStackAction:
     """A candidate attempt-runtime acquisition the enablement loop may run."""
 
     framework: str
-    gap_id: str
     capability: str
     reason: str = ""
     acquisition_method: str = "none"
@@ -143,13 +142,11 @@ class EnablementStackAction:
     ref: str = ""
     index_url: str = ""
     packages: tuple[str, ...] = ()
-    attempt_venv_root: str = ""
 
     def to_state(self) -> dict[str, Any]:
         """Serialize to a plain dict for task params / shared state."""
         return {
             "framework": self.framework,
-            "gap_id": self.gap_id,
             "capability": self.capability,
             "reason": self.reason,
             "acquisition_method": self.acquisition_method,
@@ -157,7 +154,6 @@ class EnablementStackAction:
             "ref": self.ref,
             "index_url": self.index_url,
             "packages": list(self.packages),
-            "attempt_venv_root": self.attempt_venv_root,
         }
 
     @classmethod
@@ -171,7 +167,6 @@ class EnablementStackAction:
             method = "none"
         return cls(
             framework=str(d.get("framework") or "").strip().lower(),
-            gap_id=str(d.get("gap_id") or ""),
             capability=str(d.get("capability") or ""),
             reason=str(d.get("reason") or ""),
             acquisition_method=method,
@@ -179,7 +174,6 @@ class EnablementStackAction:
             ref=str(d.get("ref") or ""),
             index_url=str(d.get("index_url") or ""),
             packages=packages,
-            attempt_venv_root=str(d.get("attempt_venv_root") or ""),
         )
 
 

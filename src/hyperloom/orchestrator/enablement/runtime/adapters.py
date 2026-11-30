@@ -210,7 +210,6 @@ class _VenvProvisionMixin(BaseAdapter):
         capability = request.capability or "runtime"
         action = EnablementStackAction(
             framework=self.framework,
-            gap_id=f"gap.enablement.{capability}",
             capability=capability,
             reason=request.reason or f"{self.framework} runtime with {', '.join(request.packages)}",
             acquisition_method="wheel",
@@ -442,12 +441,6 @@ class AtomAdapter(BaseAdapter):
     package_path = "atom"
 
 
-class XditAdapter(BaseAdapter):
-    """xDiT adapter: unsupported for runtime acquisition."""
-
-    framework = "xdit"
-
-
 class LlamacppAdapter(BaseAdapter):
     """llama.cpp adapter: a native server, built rather than pip-installed."""
 
@@ -459,7 +452,6 @@ _ADAPTERS: dict[str, type[BaseAdapter]] = {
     "vllm": VllmRocmAdapter,
     "sglang": SglangAdapter,
     "atom": AtomAdapter,
-    "xdit": XditAdapter,
     "llamacpp": LlamacppAdapter,
 }
 
@@ -480,7 +472,6 @@ __all__ = [
     "NullAdapter",
     "SglangAdapter",
     "VllmRocmAdapter",
-    "XditAdapter",
     "get_adapter",
     "verify_torch_is_rocm",
     "verify_vllm_rocm",

@@ -19,7 +19,7 @@ from hyperloom.orchestrator.state.task_registry import TaskSpec
 
 
 def _action(**kw):
-    base = dict(gap_id="g", framework="vllm", component="aiter", capability="fp4_moe")
+    base = dict(framework="vllm", component="aiter", capability="fp4_moe")
     base.update(kw)
     return TargetedBuildAction(**base)
 
@@ -37,7 +37,6 @@ _WRITES_OK_RESULT = [sys.executable, "-c", "import json; open('result.json', 'w'
 
 def _real_action(**kw):
     base = dict(
-        gap_id="g",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",
@@ -483,7 +482,6 @@ def test_targeted_build_params_pass_policy_gate(tmp_path):
         session_dir=session_dir,
     )
     action = TargetedBuildAction(
-        gap_id="gap.enablement.fp4_moe",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",
@@ -574,7 +572,7 @@ async def test_resume_kills_orphan_and_clears_sentinel(resume_coord):
     stale_lock.write_text("")
     os.utime(stale_lock, (time.time() - 3600,) * 2)
 
-    action = TargetedBuildAction(gap_id="g", framework="vllm", component="aiter", capability="fp4_moe")
+    action = TargetedBuildAction(framework="vllm", component="aiter", capability="fp4_moe")
     task, _ = await resume_coord.tasks.create_or_return_existing(
         TaskSpec(
             kind="targeted_build",

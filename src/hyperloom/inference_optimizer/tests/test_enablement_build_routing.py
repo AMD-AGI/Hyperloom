@@ -366,14 +366,13 @@ async def _enqueue_and_transition(coord, action, state):
     return task_id
 
 
-async def _verified_build(coord, root, *, gap_id, framework="vllm", ref="v1", runtime_env=None):
+async def _verified_build(coord, root, *, framework="vllm", ref="v1", runtime_env=None):
     """A succeeded ``targeted_build`` row whose result.json carries a usable runtime."""
     root.mkdir(parents=True, exist_ok=True)
     rt = FrameworkRuntime(pythonpath_prefixes=(str(root),), runtime_env=runtime_env or {})
     br = BuildResult(ok=True, attempt_root=str(root), runtime=rt)
     (root / "result.json").write_text(json.dumps(br.to_state()), encoding="utf-8")
     action = TargetedBuildAction(
-        gap_id=gap_id,
         framework=framework,
         component="aiter",
         capability="fp4_moe",
@@ -383,7 +382,7 @@ async def _verified_build(coord, root, *, gap_id, framework="vllm", ref="v1", ru
     return await _enqueue_and_transition(coord, action, "succeeded")
 
 
-async def _recorded_build(coord, *, gap_id, state="succeeded"):
+async def _recorded_build(coord, *, state="succeeded"):
     """A terminal build whose attempt row the executor already appended.
 
     ``maybe_route_build_outcomes`` runs against the manifest the executor left,
@@ -392,7 +391,7 @@ async def _recorded_build(coord, *, gap_id, state="succeeded"):
     directory is the one routing resolves by task id, which is also the join
     the recipe reads the build back through.
     """
-    action = TargetedBuildAction(gap_id=gap_id, framework="vllm", component="aiter", capability="fp4_moe", ref="v1")
+    action = TargetedBuildAction(framework="vllm", component="aiter", capability="fp4_moe", ref="v1")
     task_id = await _enqueue_and_transition(coord, action, state)
     root = Path(coord.session_dir) / "enablement" / "builds" / task_id
     root.mkdir(parents=True, exist_ok=True)
@@ -423,7 +422,7 @@ def _restore_the_budget(coord):
 @pytest.mark.asyncio
 async def test_route_succeeded_row_enqueues_launch_probe(coord, tmp_path):
     """A succeeded build must enqueue an integrate_patch launch probe, not call rearm directly."""
-    await _verified_build(coord, tmp_path / "attempt_s", gap_id="g2", runtime_env={"X": "1"})
+    await _verified_build(coord, tmp_path / "attempt_s", runtime_env={"X": "1"})
 
     await coord.enablement_build.maybe_route_build_outcomes()
 
@@ -446,7 +445,6 @@ async def test_route_succeeded_row_probe_carries_config_path(coord, tmp_path):
     await _verified_build(
         coord,
         tmp_path / "attempt_cfg",
-        gap_id="g3",
         framework="sglang",
         ref="v2",
     )
@@ -468,7 +466,7 @@ async def test_a_succeeded_build_with_nothing_to_launch_settles_no_round(coord, 
         br = BuildResult(ok=True, attempt_root=str(root), runtime=runtime)
         (root / "result.json").write_text(json.dumps(br.to_state()), encoding="utf-8")
     action = TargetedBuildAction(
-        gap_id="g4", framework="vllm", component="aiter", capability="fp4_moe", ref="v1", attempt_root=str(root)
+        framework="vllm", component="aiter", capability="fp4_moe", ref="v1", attempt_root=str(root)
     )
     task_id = await _enqueue_and_transition(coord, action, "succeeded")
 
@@ -483,7 +481,7 @@ async def test_a_succeeded_build_with_nothing_to_launch_settles_no_round(coord, 
 @pytest.mark.asyncio
 async def test_route_succeeded_probe_idempotent(coord, tmp_path):
     """Calling maybe_route_build_outcomes twice for the same row only enqueues one probe."""
-    await _verified_build(coord, tmp_path / "attempt_idem", gap_id="g6")
+    await _verified_build(coord, tmp_path / "attempt_idem")
 
     await coord.enablement_build.maybe_route_build_outcomes()
     await coord.enablement_build.maybe_route_build_outcomes()
@@ -495,7 +493,7 @@ async def test_route_succeeded_probe_idempotent(coord, tmp_path):
 @pytest.mark.asyncio
 async def test_a_launch_probe_the_budget_cannot_fit_is_not_enqueued(coord, tmp_path):
     """A probe opened into a spent budget is cancelled at dispatch and lost."""
-    build_tid = await _verified_build(coord, tmp_path / "attempt_broke", gap_id="g_budget")
+    build_tid = await _verified_build(coord, tmp_path / "attempt_broke")
     _spend_the_budget(coord)
 
     await coord.enablement_build.maybe_route_build_outcomes()
@@ -509,7 +507,7 @@ async def test_a_launch_probe_the_budget_cannot_fit_is_not_enqueued(coord, tmp_p
 @pytest.mark.asyncio
 async def test_a_build_whose_probe_the_run_cancelled_is_still_unprobed(coord, tmp_path):
     """A cancelled probe is no evidence about the build, so the build gets another."""
-    build_tid = await _verified_build(coord, tmp_path / "attempt_again", gap_id="g_again")
+    build_tid = await _verified_build(coord, tmp_path / "attempt_again")
     await coord.enablement_build.maybe_route_build_outcomes()
     first = (await _queued_probes(coord))[0]
     await coord.tasks.transition(first.task_id, "cancelled", evidence={"reason": "time_budget"})
@@ -528,7 +526,7 @@ async def test_a_build_whose_probe_the_run_cancelled_is_still_unprobed(coord, tm
 @pytest.mark.asyncio
 async def test_a_build_whose_probe_ran_and_failed_is_not_probed_again(coord, tmp_path):
     """A probe that ran said something about the build; only a cancel says nothing."""
-    await _verified_build(coord, tmp_path / "attempt_failed", gap_id="g_failed")
+    await _verified_build(coord, tmp_path / "attempt_failed")
     await coord.enablement_build.maybe_route_build_outcomes()
     probe = (await _queued_probes(coord))[0]
     await coord.tasks.transition(probe.task_id, "running")
@@ -542,9 +540,9 @@ async def test_a_build_whose_probe_ran_and_failed_is_not_probed_again(coord, tmp
 @pytest.mark.asyncio
 async def test_a_failed_build_answers_no_round(coord, tmp_path):
     """A failed build booted nothing: no rearm, and a verified build after it still probes."""
-    await _recorded_build(coord, gap_id="g_failed_build", state="failed")
+    await _recorded_build(coord, state="failed")
     coord.shared_state.enablement.last_build_failure = {"failure_class": "abi_mismatch", "failure_summary": "x"}
-    verified_tid = await _verified_build(coord, tmp_path / "attempt_after", gap_id="g_after", ref="v2")
+    verified_tid = await _verified_build(coord, tmp_path / "attempt_after", ref="v2")
 
     await coord.enablement_build.maybe_route_build_outcomes()
 
@@ -557,8 +555,8 @@ async def test_a_failed_build_answers_no_round(coord, tmp_path):
 @pytest.mark.asyncio
 async def test_route_oldest_unrouted_build_when_newer_already_routed(coord, tmp_path):
     """Older unseen builds must still route when a newer build is already accounted for."""
-    older_tid = await _verified_build(coord, tmp_path / "attempt_older", gap_id="g_older", ref="v-older")
-    newer_tid = await _verified_build(coord, tmp_path / "attempt_newer", gap_id="g_newer", ref="v-newer")
+    older_tid = await _verified_build(coord, tmp_path / "attempt_older", ref="v-older")
+    newer_tid = await _verified_build(coord, tmp_path / "attempt_newer", ref="v-newer")
     coord.enablement_build._note_build_routed(newer_tid)
 
     await coord.enablement_build.maybe_route_build_outcomes()
@@ -671,7 +669,7 @@ async def test_a_recorded_attempt_row_does_not_shadow_the_routing_sentinel(coord
     executor appends it before the build reaches a terminal state it would
     answer for every build that has not been routed yet.
     """
-    task_id = await _recorded_build(coord, gap_id="gr")
+    task_id = await _recorded_build(coord)
 
     assert coord.enablement_build._build_routing_record(task_id) is None
 
@@ -704,7 +702,7 @@ async def test_an_id_alone_does_not_make_a_row_a_routing_sentinel(coord):
     The row here is exactly that hypothetical -- an attempt row carrying the
     id -- and the build it describes must still get its launch probe.
     """
-    task_id = await _recorded_build(coord, gap_id="gs")
+    task_id = await _recorded_build(coord)
     manifest = list(coord.shared_state.enablement.build_manifest or [])
     manifest.append({"task_id": task_id, "ok": True, "attempt_root": "/tmp/x"})
     coord.shared_state.enablement.build_manifest = manifest

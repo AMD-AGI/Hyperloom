@@ -497,7 +497,6 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
         lambda _framework: SimpleNamespace(
             build_stack_action=lambda _request: EnablementStackAction(
                 framework="vllm",
-                gap_id="gap.enablement.missing_model_arch",
                 capability="missing_model_arch",
             ),
             provision=provision,
@@ -1024,7 +1023,7 @@ def _persist_observation(session_dir: Path, slot: str, log_text: str) -> str:
 
     out = session_dir / slot
     out.mkdir(parents=True, exist_ok=True)
-    verdict = observe_bringup(server_log=log_text, server_elapsed_sec=5.0, session_dir=session_dir)
+    verdict = observe_bringup(server_log=log_text, session_dir=session_dir)
     return write_boot_observation(verdict.observation, session_dir=session_dir, output_dir=out, attempt=0)
 
 

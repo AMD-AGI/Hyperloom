@@ -106,7 +106,6 @@ class BaselineFailureMixin:
         stored_kind = str(state.enablement.baseline_eval_kind or "")
         preserve_measured_trigger = _preserves_measured_eval_trigger(state, result_payload)
         state.enablement.origin = "eval"
-        state.enablement.pending = True
         # A failed revalidation reopens the authoring loop; its cost is charged
         # against the round ledger by the caller that settles the round.
         if was_validation_pending:
@@ -388,7 +387,6 @@ class BaselineFailureMixin:
             and not retries_suppressed
         ):
             self.shared_state.set_stop_reason(_BASELINE_FAILED_STOP_REASON)
-        self._arm_eager_baseline_fallback(task, err_class)
         self._stash_enablement_launch_log(result_payload, err_class)
         return {
             "kind": "baseline_not_promoted",
@@ -437,16 +435,6 @@ class BaselineFailureMixin:
             self.shared_state.set_stop_reason(AGENTX_PREFLIGHT_STOP_REASON)
         elif self._generic_baseline_failure_stops(retries_suppressed=retries_suppressed):
             self.shared_state.set_stop_reason(_BASELINE_FAILED_STOP_REASON)
-
-    def _arm_eager_baseline_fallback(self, task: Task, err_class: str) -> None:
-        if err_class != "cuda_graph_capture_failed" or self.shared_state.baseline_eager_fallback:
-            return
-        self.shared_state.baseline_eager_fallback = True
-        log.warning(
-            "baseline %s hit cuda-graph capture failure; arming "
-            "disable-cuda-graph fallback for the next baseline retry",
-            task.task_id,
-        )
 
     def _stash_enablement_launch_log(self, result_payload: dict[str, Any], err_class: str) -> None:
         launch_log = _authorable_launch_log(result_payload, err_class=err_class)

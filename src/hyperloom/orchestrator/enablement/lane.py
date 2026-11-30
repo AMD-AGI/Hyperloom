@@ -396,7 +396,6 @@ class EnablementLane(CoordinatorCollaborator):
             await self.close_booted(reason="baseline anchored")
             return
         state.enablement.origin = ""
-        state.enablement.pending = False
 
     async def close_booted(self, *, reason: str) -> None:
         """End the lane on a combo that boots: mark it succeeded, settle its open round and close its event."""
@@ -405,7 +404,6 @@ class EnablementLane(CoordinatorCollaborator):
         enablement.validation_pending = False
         enablement.revalidation_task_id = ""
         enablement.origin = ""
-        enablement.pending = False
         await self.settle_enablement_round(BOOTED, reason=reason)
         await self.close_lane_event(outcome=enablement_event.OUTCOME_SUCCEEDED, reason=reason)
 

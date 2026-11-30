@@ -97,7 +97,6 @@ def test_build_inputs_follow_driver_defaults(monkeypatch, component, default_pre
     monkeypatch.setattr(targeted_build, f"{default_prefix}_DEFAULT_REPO", default_repo)
     monkeypatch.setattr(targeted_build, f"{default_prefix}_DEFAULT_MAX_JOBS", default_jobs)
     action = TargetedBuildAction(
-        gap_id="gap",
         framework="vllm",
         component=component,
         capability="build",
