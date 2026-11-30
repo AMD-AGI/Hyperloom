@@ -72,7 +72,12 @@ silently ignored, so drop it.
 database at `storage/coordinator.db` in the session directory, mode 600, with
 its `-wal`, `-shm` and `-journal` files beside it, instead of in
 `${TMPDIR:-/tmp}/hyperloom-ledger-<uid>/<session id>-<hash>/` or below
-`HYPERLOOM_LEDGER_DIR`.
+`HYPERLOOM_LEDGER_DIR`. The session directory is one the group can write and
+SQLite reaches the database by path, so the database is kept from the group's
+reading, not from a member of the group that renames entries in the session
+directory while a leg opens it: run a credential session where the other
+accounts of the group are trusted not to, or on a session directory only its
+account can write.
 
 * A credential session started by an earlier build kept its database outside
   the session directory; this build does not look there. Finish such a

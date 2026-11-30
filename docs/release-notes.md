@@ -35,7 +35,11 @@ it.
   cannot be narrowed to 600, refuses the open with `DatabaseNotPrivate` (one
   line, exit code 2): an account that resumes another account's session with
   a credential is refused instead of starting an empty database of its own.
-  See [Upgrade](reference/upgrade.md).
+  This replaces the 1.2.0 behaviour described under that release. SQLite
+  reaches the database by path, and the session directory is one the group
+  can write, so the database is kept from the group's reading, not from a
+  member of the group that renames entries in the session directory while a
+  leg opens it. See [Upgrade](reference/upgrade.md).
 
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
