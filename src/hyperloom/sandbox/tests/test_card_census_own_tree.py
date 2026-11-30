@@ -458,6 +458,24 @@ def test_the_production_kimi_rounds_rank_and_spawn_child_on_card_0_leave_every_c
     assert _keys(reading, own) == []
 
 
+@pytest.mark.parametrize(
+    ("rank_drift", "child_drift"),
+    [(300 << 20, 300 << 20), (-(300 << 20), -(300 << 20)), (300 << 20, -(300 << 20))],
+    ids=["both-300MiB-above", "both-300MiB-below", "apart"],
+)
+def test_the_production_kimi_rounds_card_0_reads_clean_whatever_its_holders_drift_within_the_tolerance(
+    tmp_path: Path, rank_drift: int, child_drift: int
+) -> None:
+    """The kernel's figure for rank 0 and for the spawn child on card 0 each a few hundred MiB off what their files say:
+    each holder is still nearest its own process's figure, so nothing is re-paired and every card is clean."""
+    tree = _pod(tmp_path)
+    own = _kimi_round(tree)
+    tree.holds(_KIMI_RANK_HOSTS[0], _SPAWN_CARD, vram=_RANK_LOADING_VRAM + rank_drift, queues=0)
+    tree.holds(_KIMI_CHILD_HOST, _SPAWN_CARD, vram=_CHILD_VRAM + child_drift, queues=0)
+
+    assert _keys(_read_kimi(tree), own) == []
+
+
 def test_a_process_of_the_test_pairs_with_one_holder_by_the_sum_of_its_files_on_the_card(tmp_path: Path) -> None:
     """What a process holds on a card is the sum of its files on that card's render node: the spawn child's 1.2 GiB on
     card 0 split over two files of 0.7 and 0.5 GiB pairs as one process with its one holder."""
@@ -551,7 +569,8 @@ _RANK_5 = _KIMI_RANKS[5]
         (False, _KIMI_CHILD, _SPAWN_CARD, _CHILD_VRAM, []),
         (False, _KIMI_CHILD, 4, _CHILD_VRAM, [4]),
         (False, _KIMI_CHILD, 3, _gib(2.15), [3]),
-        (False, _KIMI_CHILD, _SPAWN_CARD, _gib(2.15), [_SPAWN_CARD]),
+        (False, _KIMI_CHILD, _SPAWN_CARD, _gib(2.15), []),
+        (False, _KIMI_CHILD, _SPAWN_CARD, _gib(2.25), [_SPAWN_CARD]),
     ],
     ids=[
         "rank-5-alone",
@@ -565,6 +584,7 @@ _RANK_5 = _KIMI_RANKS[5]
         "child-card-4",
         "child-card-3-2.15GiB",
         "child-card-0-2.15GiB",
+        "child-card-0-2.25GiB",
     ],
 )
 def test_an_unlisted_process_of_the_test_vouches_for_a_holder_only_on_the_card_where_it_is_expected(
@@ -577,9 +597,10 @@ def test_an_unlisted_process_of_the_test_vouches_for_a_holder_only_on_the_card_w
     rank 5's files say more on card 5 than on the others, so a holder of what they say on card 3 beside rank 3 crowds it
     as well. The child reports its memory on card 0 only: a 1.2 GiB holder beside rank 0 there reads as the child (the accepted
     limitation), and one of 1.2 GiB beside rank 4 or of 2.15 GiB beside rank 3 crowds that card. A 2.15 GiB holder beside
-    rank 0 on card 0 would pair with rank 0's file while rank 0's holder took the child's, but the two hold 0.95 GiB more
-    than the files they pair with together, further than the tolerance from the child left free, so card 0 is crowded.
-    Without the outside process every card is clean."""
+    rank 0 on card 0 pairs with rank 0's file, nearest it, while rank 0's holder takes the child's, 0.5 GiB further than
+    its own: re-pairing adds no more than the tolerance, so card 0 reads clean with the holder 0.95 GiB from the child
+    left free (the accepted limitation, within twice the tolerance); a 2.25 GiB holder is within the tolerance of no file
+    there and crowds card 0. Without the outside process every card is clean."""
     tree = _pod(tmp_path)
     own = _kimi_round(tree, loaded=loaded, unlisted=frozenset({unlisted}))
     if card is not None:
@@ -648,8 +669,8 @@ def test_a_rank_without_a_file_on_one_card_is_still_one_of_the_ranks_that_pair_o
 
 
 def _exhaustive_pairs(holders: list[Holder], memory: dict[int, dict[int, int]]) -> int:
-    """The most holders paired by trying every assignment of holders to processes against the three rules and the
-    card's sum, as :func:`card_occupancy._pairs` states them."""
+    """The most holders paired by trying every assignment of holders to processes against the three rules and the bound
+    on what re-pairing adds on each card, as :func:`card_occupancy._pairs` states them."""
     tolerance = card_occupancy.UNACCOUNTED_VRAM_TOLERANCE
     expected = {process: card_occupancy._own_cards(on) for process, on in memory.items()}
     choices = [
@@ -673,11 +694,13 @@ def _exhaustive_pairs(holders: list[Holder], memory: dict[int, dict[int, int]]) 
         ]
         if len(several) != len(set(several)):
             continue
-        beyond: dict[int, int] = {}
-        for holder, process in zip(holders, assignment):
+        added: dict[int, int] = {}
+        for holder, process, choice in zip(holders, assignment, choices):
             if process is not None:
-                beyond[holder.card] = beyond.get(holder.card, 0) + holder.vram - memory[process][holder.card]
-        if any(abs(value) > tolerance for value in beyond.values()):
+                nearest = min(abs(memory[other][holder.card] - holder.vram) for other in choice[1:])
+                further = abs(memory[process][holder.card] - holder.vram) - nearest
+                added[holder.card] = added.get(holder.card, 0) + further
+        if any(value > tolerance for value in added.values()):
             continue
         best = max(best, len(taken))
     return best
@@ -874,31 +897,42 @@ def test_a_file_pairs_only_when_all_its_processes_are_the_tests_it_is_on_this_ca
 @pytest.mark.parametrize(
     ("files", "listed", "clean"),
     [
-        ((_gib(2.7), _gib(2.2)), (_gib(2.2), _gib(1.7)), False),
+        ((_gib(2.7), _gib(2.2)), (_gib(2.2), _gib(1.7)), True),
+        ((_gib(2.6), _gib(2.2), _gib(1.8)), (_gib(2.2), _gib(1.8), _gib(1.4)), False),
         ((_gib(1.7), _gib(1.3)), (_gib(1.3), _gib(2.1)), True),
         ((_gib(1.7), _gib(1.2)), (_gib(1.7), _gib(2.8)), False),
     ],
-    ids=["beyond-bound-of-the-unlisted-file", "within-bound-of-a-listed-file", "beyond-bound-of-every-file"],
+    ids=[
+        "re-pairing-adds-the-tolerance",
+        "re-pairing-adds-more-than-the-tolerance",
+        "within-bound-of-a-listed-file",
+        "beyond-bound-of-every-file",
+    ],
 )
 def test_accepted_limitation_a_foreign_holder_near_a_file_of_the_test_reads_as_the_tests_while_one_is_not_listed(
-    tmp_path: Path, files: tuple[int, int], listed: tuple[int, int], clean: bool
+    tmp_path: Path, files: tuple[int, ...], listed: tuple[int, ...], clean: bool
 ) -> None:
-    """The accepted limitation, at the bound the pairing has: with one of the test's processes not yet listed by the
-    kernel, a foreign holder passes when the card's holders pair one to one with its files, each within
-    :data:`UNACCOUNTED_VRAM_TOLERANCE`, and together hold within the tolerance of what those files say. Files of 2.7 and
-    2.2 GiB, the 2.2 GiB child listed and a foreign 1.7 GiB holder (1.0 GiB from the unlisted file): re-pairing puts each
-    holder within the tolerance of a file, but the two hold 1.0 GiB less than those files, so the card is crowded. Files
-    of 1.7 and 1.3 GiB, a holder listed at 1.3 GiB and a foreign 2.1 GiB holder: 0.4 GiB beyond the files, clean (it
-    reads as the child listed and the foreign holder beside the unlisted server). A foreign 2.8 GiB holder beside files
-    of 1.7 and 1.2 GiB is within the tolerance of none of them and crowds the card."""
+    """The accepted limitation, at the bound the pairing has: with the first of the test's processes (the server) not yet
+    listed by the kernel, a foreign holder (the last listed) passes when the card's holders pair one to one with its
+    files, each within :data:`UNACCOUNTED_VRAM_TOLERANCE`, and re-pairing adds no more than the tolerance: the paired
+    holders are together no more than the tolerance further from the files they pair with than each is from the file
+    nearest it. Files of 2.7 and 2.2 GiB, the 2.2 GiB child listed and a foreign 1.7 GiB holder: the foreign holder takes
+    the child's file, nearest it, and the child's holder the server's, 0.5 GiB further than its own: clean, 1.0 GiB from
+    the unlisted file (twice the tolerance, the bound). Files of 2.6, 2.2 and 1.8 GiB, the two children listed at their
+    files and a foreign 1.4 GiB holder: two holders re-pair, adding 0.8 GiB, so the card is crowded. Files of 1.7 and
+    1.3 GiB, a holder listed at 1.3 GiB and a foreign 2.1 GiB holder: clean (it reads as the child listed and the foreign
+    holder beside the unlisted server). A foreign 2.8 GiB holder beside files of 1.7 and 1.2 GiB is within the tolerance
+    of none of them and crowds the card."""
     tree = _pod(tmp_path)
     tree.process(2100, command=("python3", "-m", "hyperloom.measure.runner"))
     tree.process(2153, parent=2100, command=("python3", "-m", "server"))
-    tree.process(2336, parent=2153, command=_SPAWN_COMMAND)
     tree.renders(2153, _SPAWN_CARD, kib=files[0] >> 10)
-    tree.renders(2336, _SPAWN_CARD, kib=files[1] >> 10)
-    tree.holds(_SOLO_HOST, _SPAWN_CARD, vram=listed[0], queues=4)
-    tree.holds(_OTHER_HOST, _SPAWN_CARD, vram=listed[1], queues=2)
+    for index, file in enumerate(files[1:]):
+        tree.process(2336 + index, parent=2153, command=_SPAWN_COMMAND)
+        tree.renders(2336 + index, _SPAWN_CARD, kib=file >> 10)
+    for index, vram in enumerate(listed[:-1]):
+        tree.holds(_SOLO_HOST + index, _SPAWN_CARD, vram=vram, queues=4)
+    tree.holds(_OTHER_HOST, _SPAWN_CARD, vram=listed[-1], queues=2)
     own = OwnProcesses(frozenset({2100}), procfs=tree.procfs)
 
     reading = read_holders([_SPAWN_CARD], kfd=tree.kfd, procfs=tree.procfs)
@@ -909,6 +943,43 @@ def test_accepted_limitation_a_foreign_holder_near_a_file_of_the_test_reads_as_t
         assert _keys(reading, own) == []
     else:
         assert crowded == [("crowded", _SPAWN_CARD)]
+
+
+_PROBE_SERVER_VRAM = int(272.7 * _GIB) >> 10 << 10
+_PROBE_VRAM = int(2.4 * _GIB) >> 10 << 10
+
+
+@pytest.mark.parametrize(
+    ("server_drift", "probe_drift"),
+    [(0, 0), (300 << 20, 0), (300 << 20, 300 << 20), (-(300 << 20), -(300 << 20))],
+    ids=["at-the-files", "server-300MiB-above", "both-300MiB-above", "both-300MiB-below"],
+)
+def test_a_single_card_server_and_its_served_probe_read_clean_whatever_each_drifts_within_the_tolerance(
+    tmp_path: Path, server_drift: int, probe_drift: int
+) -> None:
+    """A single-card server (272.7 GiB) and a probe of the test served beside it (2.4 GiB), as a specialist's probe
+    round read: each holder is nearest its own process's file, so nothing is re-paired and the card is not crowded
+    whatever each kernel figure drifts from its file within the tolerance. Memory no process of the container accounts
+    for is a separate check, on the card's total: with both 300 MiB above, 600 MiB are unaccounted for, beyond the
+    tolerance, and the first look reports that (a later look does not, once an earlier one found the holders accounted
+    for)."""
+    tree = _pod(tmp_path)
+    tree.process(2100, command=("python3", "-m", "hyperloom.measure.runner"))
+    tree.process(2153, parent=2100, command=("python3", "-m", "sglang.launch_server"))
+    tree.process(2400, parent=2100, command=("python3", "probe.py"))
+    tree.renders(2153, _SPAWN_CARD, kib=_PROBE_SERVER_VRAM >> 10)
+    tree.renders(2400, _SPAWN_CARD, kib=_PROBE_VRAM >> 10)
+    tree.holds(_SOLO_HOST, _SPAWN_CARD, vram=_PROBE_SERVER_VRAM + server_drift, queues=4)
+    tree.holds(_SOLO_CHILD_HOST, _SPAWN_CARD, vram=_PROBE_VRAM + probe_drift, queues=2)
+    own = OwnProcesses(frozenset({2100}), procfs=tree.procfs)
+
+    reading = read_holders([_SPAWN_CARD], kfd=tree.kfd, procfs=tree.procfs)
+    unaccounted = server_drift + probe_drift > card_occupancy.UNACCOUNTED_VRAM_TOLERANCE
+
+    assert reading.method == METHOD_CENSUS_FDINFO
+    assert _keys(reading, own) == ([("unaccounted", _SPAWN_CARD)] if unaccounted else [])
+    seen_accounted = frozenset((holder.card, holder.pid) for holder in reading.holders)
+    assert reading.intrusions(own, before_test=False, accounted=seen_accounted) == ()
 
 
 def test_a_file_of_the_test_with_no_listed_holder_does_not_count_against_the_card(tmp_path: Path) -> None:
