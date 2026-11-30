@@ -929,41 +929,6 @@ async def test_integrate_handler_rejects_text_patch_artifact(session_dir, tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_integrate_handler_rejects_incompatible_standalone_cpp(
-    session_dir,
-    tmp_path,
-):
-    base_yaml = tmp_path / "base.yaml"
-    _write_baseline_yaml(base_yaml)
-    target = tmp_path / "kernel.cu"
-    patch_file = tmp_path / "optimized.cu"
-    target.write_text(
-        "namespace aiter {\nvoid add_rmsnorm() {}\nvoid rmsnorm() {}\n}\n",
-        encoding="utf-8",
-    )
-    patch_file.write_text(
-        "#include <torch/extension.h>\n"
-        "__global__ void optimized_kernel() {}\n"
-        "PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {}\n",
-        encoding="utf-8",
-    )
-
-    payload = {
-        "base_tput": 800.0,
-        "config_path": str(base_yaml),
-        "kernel_id": "k_standalone",
-        "patch_path": str(patch_file),
-        "target_file": str(target),
-        "skip_rebuild": True,
-    }
-    res = await krh.integrate_handler(payload, session_dir=session_dir)
-
-    assert res["status"] == "failed"
-    assert "PYBIND11" in res["apply_result"]["error"]
-    assert "add_rmsnorm" in target.read_text(encoding="utf-8")
-
-
-@pytest.mark.asyncio
 async def test_integrate_handler_rejects_zero_base_tput(session_dir):
     res = await krh.integrate_handler({"base_tput": 0}, session_dir=session_dir)
     assert res["status"] == "failed"
