@@ -51,10 +51,6 @@ _MODEL_INFO_DOMAINS: frozenset[str] = frozenset({"static_recon_specialist", "spe
 _ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15", "fusion_findings", "system_findings")
 
 
-def _evidence_rows(last_trace_analyze: dict[str, Any], key: str) -> list[Any]:
-    return list(last_trace_analyze.get(key) or [])
-
-
 #: ``(SharedState attribute, param key, conversion)`` for the values a specialist is warmed with. The converted value
 #: decides: an empty string, an empty container and a zero are not exported, because an absent key is how the
 #: specialist reads "this session has none".
@@ -254,7 +250,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                 "analysis_md_path": analysis_path,
                 "roofline_snapshot_id": last_ta.get("roofline_snapshot_id"),
                 "executive_summary": executive_summary,
-                **{key: _evidence_rows(last_ta, key) for key in _ROOFLINE_EVIDENCE_LISTS},
+                **{key: list(last_ta.get(key) or []) for key in _ROOFLINE_EVIDENCE_LISTS},
             }
 
         measurement = getattr(state, "current_best_measurement", None)
