@@ -144,6 +144,7 @@ when it closes, so the keys that recorded them are removed from the
   `reports/enablement/<task_id>/patches`.
 - `ext.result.setting_script`: `reports/enablement/enablement_setting.sh` and
   `enablement_setup.sh` are no longer written.
+- `ext.human_review`, with its `count` and `rows[]`. Nothing replaces it.
 
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and

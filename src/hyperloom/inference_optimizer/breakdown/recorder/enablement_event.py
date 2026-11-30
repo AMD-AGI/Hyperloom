@@ -82,16 +82,11 @@ SECTION_BUILD = "enablement_build"
 #: a KEEP there is provisional until a genuine baseline re-measures accuracy.
 SECTION_REVALIDATION = "enablement_revalidation"
 
-#: One row per unclassifiable launch failure, keyed by the log's digest --
-#: such a log dispatches nothing, so it would leave no other trace.
-SECTION_HUMAN_REVIEW = "enablement_human_review"
-
 #: The fields one event's rows are ordered by, per section.
 _ROW_ORDER: dict[str, tuple[str, ...]] = {
     SECTION_ATTEMPT: ("attempt", "dispatched_at"),
     SECTION_BUILD: ("recorded_at", "task_id"),
     SECTION_REVALIDATION: ("generation",),
-    SECTION_HUMAN_REVIEW: ("recorded_at", "digest"),
 }
 
 #: The lane was opened by a baseline that could not launch at all.
@@ -349,29 +344,6 @@ def record_round(round_: AuthoringRound) -> None:
     if row["status"] == ROUND_KEPT:
         # The KEEP the next windows judge, named on the event so each window row can carry it.
         sink.record(SECTION_EVENT, {VALIDATING_KEEP_FIELD: keep_ref(row)})
-
-
-def record_human_review(*, digest: str, failure_kind: str, reason: str = "", signature: Any = None) -> None:
-    """Record a launch failure the lane could not act on, keyed by ``digest``.
-
-    Such a log dispatches nothing, so it leaves no round behind.
-    """
-    sink = bound_sink(enablement_event_id(), producer=PRODUCER)
-    if sink is None or not str(digest or "").strip():
-        return
-    _open()
-    sink.record(
-        SECTION_HUMAN_REVIEW,
-        {
-            "digest": str(digest),
-            "failure_kind": str(failure_kind or ""),
-            "reason": _clip(reason, 400),
-            "signature": _as_dict(signature) or None,
-            "recorded_at": _now(),
-        },
-        row_type="human_review",
-        natural_ids=str(digest),
-    )
 
 
 def record_build(*, task_id: str, entry: Mapping[str, Any] | None = None, novelty_key: str = "") -> None:
@@ -655,7 +627,7 @@ def assemble_enablement_ext(
         for section, keys in _ROW_ORDER.items()
     }
     attempts, builds = rows[SECTION_ATTEMPT], rows[SECTION_BUILD]
-    revalidations, human_review = rows[SECTION_REVALIDATION], rows[SECTION_HUMAN_REVIEW]
+    revalidations = rows[SECTION_REVALIDATION]
     paired = pair_keep_rounds(
         attempts, revalidations, str(header.get(VALIDATING_KEEP_FIELD, "")), kept_status=ROUND_KEPT
     )
@@ -685,7 +657,6 @@ def assemble_enablement_ext(
             "promoted": sum(1 for row in revalidations if row.get("promoted")),
             "rows": revalidations,
         },
-        "human_review": {"count": len(human_review), "rows": human_review},
         "result": result or None,
         "failure": failure,
     }
@@ -861,7 +832,6 @@ __all__ = [
     "SECTION_ATTEMPT",
     "SECTION_BUILD",
     "SECTION_EVENT",
-    "SECTION_HUMAN_REVIEW",
     "SECTION_REVALIDATION",
     "STATUS_DEGRADED",
     "STATUS_FAILED",
@@ -874,7 +844,6 @@ __all__ = [
     "record_build",
     "record_dispatch",
     "record_fault",
-    "record_human_review",
     "record_revalidation",
     "record_revalidation_outcome",
     "record_round",

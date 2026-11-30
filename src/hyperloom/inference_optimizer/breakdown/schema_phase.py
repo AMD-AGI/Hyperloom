@@ -143,7 +143,6 @@ class V6EnablementExt(TypedDict, total=False):
     attempts: dict[str, Any]
     builds: dict[str, Any]
     revalidations: dict[str, Any]
-    human_review: dict[str, Any]
     result: dict[str, Any] | None
     failure: V6Failure | None
 

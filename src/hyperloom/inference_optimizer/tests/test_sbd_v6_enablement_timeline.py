@@ -91,7 +91,6 @@ def test_every_entry_point_writes_into_one_event(_bound_session):
     )
     enablement_event.record_build(task_id="build-1", entry={"ok": True, "action": {"component": "aiter"}})
     enablement_event.record_revalidation(generation=1, task_id="base-9")
-    enablement_event.record_human_review(digest="d0", failure_kind="UNKNOWN")
 
     assert len(_events(_bound_session)) == 1
 
@@ -441,31 +440,6 @@ def test_a_window_the_run_stopped_is_not_a_window_that_failed(_bound_session):
     assert "error_class" not in row
 
 
-def test_a_failure_too_unclassifiable_to_dispatch_is_still_recorded(_bound_session):
-    _boot_trigger()
-    enablement_event.record_human_review(
-        digest="deadbeef",
-        failure_kind="UNKNOWN",
-        reason="did not match any actionable enablement signature",
-        signature={"kind": "UNKNOWN", "raw_excerpt": "Segmentation fault"},
-    )
-
-    review = _ext(_bound_session)["human_review"]
-    assert review["count"] == 1
-    assert review["rows"][0]["failure_kind"] == "UNKNOWN"
-    assert review["rows"][0]["signature"]["raw_excerpt"] == "Segmentation fault"
-    # No round was dispatched, which is the point of the row.
-    assert _ext(_bound_session)["attempts"]["count"] == 0
-
-
-def test_the_same_failure_is_filed_once(_bound_session):
-    _boot_trigger()
-    for _ in range(3):
-        enablement_event.record_human_review(digest="deadbeef", failure_kind="UNKNOWN")
-
-    assert _ext(_bound_session)["human_review"]["count"] == 1
-
-
 def test_a_lane_that_landed_its_repair_succeeds(_bound_session):
     _boot_trigger()
     enablement_event.record_round(
@@ -564,7 +538,6 @@ def test_nothing_recorded_outside_a_session_raises(tmp_path, monkeypatch):
     enablement_event.record_build(task_id="build-1", entry={"ok": True})
     enablement_event.record_revalidation(generation=1)
     enablement_event.record_revalidation_outcome(enablement_event.RevalidationOutcome(generation=1, promoted=False))
-    enablement_event.record_human_review(digest="d", failure_kind="UNKNOWN")
     enablement_event.finish(enablement_event.LaneTerminal(outcome=enablement_event.OUTCOME_SUCCEEDED))
 
 

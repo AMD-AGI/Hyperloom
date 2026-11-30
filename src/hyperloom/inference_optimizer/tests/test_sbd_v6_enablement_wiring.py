@@ -142,7 +142,6 @@ def _lane(session_dir: Path, **overrides: Any):
             accepted_config_path=overrides.get("accepted_config_path", ""),
             accepted_config=overrides.get("accepted_config", {}),
             accuracy_floor=overrides.get("accuracy_floor", 0.0),
-            human_review_logged=[],
         ),
         baseline_tput=0.0,
         baseline_failure_streak=1,
@@ -183,7 +182,6 @@ def _lane(session_dir: Path, **overrides: Any):
     )
     for name in (
         "_maybe_enqueue_enablement_specialist",
-        "_maybe_record_enablement_human_review",
         "maybe_rearm_enablement",
     ):
         setattr(fake, name, types.MethodType(getattr(EnablementLane, name), fake))
@@ -198,7 +196,6 @@ def _lane(session_dir: Path, **overrides: Any):
     # The round ledger's own surface: the cap, the lease and the settle all live on it.
     for name in (
         "enablement_admitted",
-        "_check_argv_terminal",
         "_check_environment_terminal",
         "enablement_in_flight",
         "_round_has_live_work",
@@ -485,32 +482,6 @@ async def test_a_round_still_open_leaves_one_unruled_row(_bound_session):
     assert [row["task_id"] for row in rows] == [first]
     assert rows[0]["failure_kind"] == "missing_model_arch"
     assert rows[0].get("status") in (None, "")
-
-
-@pytest.mark.asyncio
-async def test_an_unclassifiable_failure_is_recorded_without_a_round(_bound_session):
-    lane = _lane(_bound_session)
-    enablement_event.record_trigger(
-        enablement_event.LaneTrigger(origin=enablement_event.ORIGIN_BOOT, mode="all", kind="unknown")
-    )
-
-    await lane._maybe_record_enablement_human_review("Segmentation fault (core dumped)")
-
-    ext = _ext()
-    assert ext["attempts"]["count"] == 0
-    assert ext["human_review"]["count"] == 1
-    row = ext["human_review"]["rows"][0]
-    assert row["failure_kind"]
-    assert "human triage" in row["reason"]
-
-
-@pytest.mark.asyncio
-async def test_the_same_unclassifiable_failure_is_filed_once(_bound_session):
-    lane = _lane(_bound_session)
-    for _ in range(3):
-        await lane._maybe_record_enablement_human_review("Segmentation fault (core dumped)")
-
-    assert _ext()["human_review"]["count"] == 1
 
 
 def test_the_eval_writeback_opens_the_lane_with_what_it_measured(_bound_session):

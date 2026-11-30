@@ -121,11 +121,9 @@ def _lane(session: Path, tasks: TaskRegistry, rounds: RoundStore, launch_log: st
     )
     for owner, name in (
         (EnablementParams, "build_enablement_specialist_params"),
-        (EnablementLane, "_maybe_record_enablement_human_review"),
         (EnablementLane, "maybe_rearm_enablement"),
         (EnablementLane, "_maybe_enqueue_enablement_specialist"),
         (EnablementLane, "enablement_admitted"),
-        (EnablementLane, "_check_argv_terminal"),
         (EnablementLane, "_check_environment_terminal"),
         (EnablementLane, "_environment_verdict"),
         (EnablementLane, "enablement_in_flight"),

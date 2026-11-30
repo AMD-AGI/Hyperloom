@@ -95,7 +95,6 @@ ENABLEMENT_EVENT_SECTIONS: tuple[str, ...] = (
     "enablement_attempt",
     "enablement_build",
     "enablement_revalidation",
-    "enablement_human_review",
 )
 
 #: One event per (phase, macro_cycle), so a re-entry is another segment row

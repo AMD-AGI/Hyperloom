@@ -56,8 +56,6 @@ class EnablementRound:
     # Ordered, deduped allowlisted env-setup shell commands prior rounds ran; re-run idempotently by integrate_patch
     # before applying patches and booting.
     setup_commands: list = field(default_factory=list)
-    # Launch-log hashes already recorded as needs_human_review; one record per log.
-    human_review_logged: list = field(default_factory=list)
     # Path to the materialized config produced by the KEEP'd candidate bench.
     accepted_config_path: str = ""
     # Env/arg layers the KEEP'd bench ran with; replayed by the revalidation baseline.

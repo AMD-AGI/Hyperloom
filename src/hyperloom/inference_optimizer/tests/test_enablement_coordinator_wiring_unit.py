@@ -206,7 +206,6 @@ def _enqueue_self(tmp_path, **state_kw):
         enablement_mode=state_kw.get("enablement_mode", "all"),
         enablement=EnablementRound(
             succeeded=state_kw.get("enablement_succeeded", False),
-            human_review_logged=state_kw.get("enablement_human_review_logged", []),
             kept_patches=state_kw.get("enablement_kept_patches", []),
             launch_log=state_kw.get("enablement_launch_log", _MISSING_ARCH_LOG),
             origin=state_kw.get("enablement_origin", ""),
@@ -1034,7 +1033,7 @@ def test_build_params_notes_prior_patches_for_mandate(tmp_path):
 
 @pytest.mark.asyncio
 async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path):
-    """Q1: a non-blank UNKNOWN failure DISPATCHES (never wedges in human_review)."""
+    """Q1: a non-blank UNKNOWN failure DISPATCHES."""
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
@@ -1044,11 +1043,6 @@ async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path
     rows = await _queued_of_kind(fake, "specialist")
     assert [r.task_id for r in rows] == [tid]
     assert rows[0].params["enablement"] is True
-    # No human-review dead-end for a non-blank log.
-    reviews = [
-        m for m in await fake.bus.tail(topic="observation") if m.payload.get("kind") == "enablement_needs_human_review"
-    ]
-    assert reviews == []
 
 
 @pytest.mark.asyncio
