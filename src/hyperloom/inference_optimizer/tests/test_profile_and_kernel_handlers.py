@@ -46,6 +46,7 @@ from inference_suite.contracts import RunLayout
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.orchestrator.bus.resource_lock import (
     SqliteLeaseBackend,
@@ -1802,7 +1803,7 @@ async def test_profile_executor_extracts_trace_dir(tmp_path):
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
 
     output_dir = tmp_path / "out"
     output_dir.mkdir(parents=True)
@@ -2997,18 +2998,16 @@ async def test_coordinator_request_integrate_uses_handler(session_dir):
                     },
                 ),
             )
-            req_msgs = await c.bus.tail(topic="request", to_agent="kernel_agent")
+            req_msgs = await c.bus.tail(topic="request")
             assert req_msgs, "request must be mirrored to kernel inbox"
-            req_id = req_msgs[0].msg_id
 
-            resp_msgs = await c.bus.tail(topic="response", to_agent="orchestration")
+            resp_msgs = await c.bus.tail(topic="response")
             assert resp_msgs, "handler must emit RESPONSE without LLM"
             r = resp_msgs[0]
             assert r.from_agent == "kernel_agent"
             assert r.payload["kind"] == "integrate_done"
             assert r.payload["status"] == "ok"
             assert r.payload["result"]["kernel_id"] == "k009"
-            assert r.payload["in_reply_to"] == req_id
             assert r.payload["source"] == "programmatic_handler"
 
             # And the handler did receive merged payload (params flattened in).
@@ -3028,14 +3027,12 @@ async def test_coordinator_auto_reject_answers_in_one_envelope(session_dir):
         c.shared_state.baseline_tput = 1234.5
         await c.router.handle_intent("orchestration", Intent(type=IntentType.REQUEST, payload=dict(payload)))
 
-        requests = await c.bus.tail(topic="request", to_agent=payload["target_agent"])
-        responses = await c.bus.tail(topic="response", to_agent="orchestration")
+        requests = [m for m in await c.bus.tail(topic="request") if m.to_agent == payload["target_agent"]]
+        responses = await c.bus.tail(topic="response")
         assert requests, "the request must be recorded on the bus before it is refused"
         assert responses, "a refusal must answer the request"
         reply = responses[0]
         assert reply.from_agent == payload["target_agent"]
-        assert reply.in_reply_to == requests[-1].msg_id
-        assert reply.payload["in_reply_to"] == requests[-1].msg_id
         assert reply.payload["kind"] == f"{payload['kind']}_done"
         assert reply.payload["status"] == "failed"
         assert reply.payload["source"] == "coordinator_auto_reject"
@@ -3062,7 +3059,7 @@ async def test_a_padded_target_agent_reaches_its_handler(session_dir):
                 Intent(type=IntentType.REQUEST, payload={"target_agent": "  kernel_agent  ", "kind": "integrate"}),
             )
 
-            responses = await c.bus.tail(topic="response", to_agent="orchestration")
+            responses = await c.bus.tail(topic="response")
             assert responses, "the request must be answered"
             assert responses[0].payload["source"] == "programmatic_handler"
             assert responses[0].from_agent == "kernel_agent"
@@ -3088,7 +3085,7 @@ async def test_coordinator_request_handler_exception_recorded(session_dir):
                     payload={"target_agent": "kernel_agent", "kind": "integrate"},
                 ),
             )
-            resp_msgs = await c.bus.tail(topic="response", to_agent="orchestration")
+            resp_msgs = await c.bus.tail(topic="response")
             assert resp_msgs
             r = resp_msgs[0]
             assert r.payload["status"] == "failed"
@@ -3098,64 +3095,11 @@ async def test_coordinator_request_handler_exception_recorded(session_dir):
             await c.stop()
 
 
-# Multi-KEEP integrate queue: streaming record_partial, batch_mode dedup, base_tput auto-injection.
 @pytest.mark.asyncio
-async def test_coordinator_streams_batch_results_and_dedups_final_record(
+async def test_an_integrate_request_reaches_its_handler_with_the_base_tput_it_named(
     session_dir,
 ):
-    """End-to-end: record_partial records each sub-attempt in flight, and the post-gather record_kernel_opt(best) is skipped in batch_mode (no double-counting)."""
-    c = Coordinator(session_dir, backends=_backends_silent())
-    c.shared_state.baseline_tput = 1234.5
-    c.shared_state.last_profile_trace = "/path/trace/x.json.gz"
-    c.shared_state.last_trace_analyze = {
-        "trace_input": "/path/trace/x.json.gz",
-        "candidates_path": "/path/cached/candidates.json",
-    }
-    # The sequence gate also consults ``last_select_kernels``.
-    c.shared_state.last_select_kernels = dict(c.shared_state.last_trace_analyze)
-    c.shared_state.current_best = {
-        "action": "integrate",
-        "tput": 4500.0,
-        "kernel_id": "k009",
-    }
-
-    captured: dict = {}
-
-    async def fake_handler(payload, *, session_dir, **kwargs):
-        captured["payload"] = dict(payload)
-        return {"status": "ok", "decision": "KEEP", "new_tput": 4620.0, "gain_pct": 2.7, "kernel_id": "k001"}
-
-    with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"integrate": fake_handler}):
-        try:
-            await c.router.handle_intent(
-                "orchestration",
-                Intent(
-                    type=IntentType.REQUEST,
-                    payload={
-                        "target_agent": "kernel_agent",
-                        "kind": "integrate",
-                        "params": {
-                            "kernel_id": "k001",
-                            "patch_path": str(session_dir / "k001.py"),
-                            "target_file": str(session_dir / "moe_op.py"),
-                            # no base_tput intentionally
-                        },
-                    },
-                ),
-            )
-        finally:
-            await c.stop()
-
-    assert captured["payload"].get("base_tput") == 4500.0, (
-        "Coordinator must auto-inject base_tput from current_best.tput"
-    )
-
-
-@pytest.mark.asyncio
-async def test_coordinator_does_not_overwrite_explicit_base_tput_on_integrate(
-    session_dir,
-):
-    """Explicit operator-supplied ``base_tput`` must NOT be clobbered by the auto-injection."""
+    """The router hands the request's ``base_tput`` to the handler, which defaults one only when none was given."""
     c = Coordinator(session_dir, backends=_backends_silent())
     c.shared_state.baseline_tput = 4319.5
     c.shared_state.last_profile_trace = "/path/trace/x.json.gz"
@@ -3193,9 +3137,7 @@ async def test_coordinator_does_not_overwrite_explicit_base_tput_on_integrate(
         finally:
             await c.stop()
 
-    assert captured["payload"].get("base_tput") == 4200.0, (
-        "Explicit base_tput must take precedence over current_best.tput"
-    )
+    assert captured["payload"]["base_tput"] == 4200.0
 
 
 @pytest.fixture

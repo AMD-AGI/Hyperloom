@@ -275,7 +275,6 @@ from typing import Any
 import pytest
 
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.orchestrator.policy.gate import (
     PolicyGate,
 )
@@ -299,7 +298,7 @@ from .conftest import init_git_repo, make_fake_claude
 # Test fixtures
 @pytest.fixture
 def gate() -> PolicyGate:
-    return PolicyGate(role_registry=default_role_registry())
+    return PolicyGate()
 
 
 @dataclass

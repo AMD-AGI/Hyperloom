@@ -23,17 +23,6 @@ log = logging.getLogger(__name__)
 # The GEMM tuning action, refused as a REQUEST kind.
 GEMM_TUNING_ACTION_NAME: str = "gemm_tuning"
 
-# prune_branch scopes. ``family`` retires the action for the rest of the run;
-# ``queued`` only drains the backlog and leaves the family usable.
-PRUNE_BRANCH_SCOPE_FAMILY: str = "family"
-PRUNE_BRANCH_SCOPE_QUEUED: str = "queued"
-PRUNE_BRANCH_ALLOWED_SCOPES: frozenset[str] = frozenset(
-    {
-        PRUNE_BRANCH_SCOPE_FAMILY,
-        PRUNE_BRANCH_SCOPE_QUEUED,
-    }
-)
-
 
 def validate_gemm_tuning_request(kind: str) -> None:
     """Refuse the GEMM tuning action as a REQUEST kind; the Coordinator owns the lane.
@@ -61,21 +50,10 @@ def validate_gemm_tuning_request(kind: str) -> None:
 
 
 def validate_prune_branch(payload: dict[str, Any]) -> None:
-    """Validate the family and scope of an orchestration prune request."""
+    """Refuse an orchestration prune request that names no family."""
     family = str(payload.get("family", "")).strip()
     if not family:
         raise PolicyDenied("prune_branch missing family", rule="payload")
-    scope = str(payload.get("scope") or PRUNE_BRANCH_SCOPE_FAMILY).strip()
-    if scope not in PRUNE_BRANCH_ALLOWED_SCOPES:
-        raise PolicyDenied(
-            f"prune_branch scope={scope!r} not allowed (allowed: {sorted(PRUNE_BRANCH_ALLOWED_SCOPES)!r})",
-            rule="prune_scope",
-            hint=(
-                f"{PRUNE_BRANCH_SCOPE_FAMILY!r} retires the action for "
-                f"the rest of the run; {PRUNE_BRANCH_SCOPE_QUEUED!r} "
-                f"only cancels the queued backlog."
-            ),
-        )
 
 
 def validate_specialist_framework(params: dict[str, Any]) -> None:
@@ -125,20 +103,18 @@ def log_specialist_dispatch_coherence(scope_raw: str, tags: list[str]) -> None:
         log.info("specialist dispatch scope='domain' with %d tags=%r", len(tags), tags)
 
 
-def check_freeform_task_description(desc: str, *, where: str) -> None:
-    """Per-task structural check for a free-form ``task_description``: non-empty.
+def validate_freeform_task_description(params: dict[str, Any]) -> None:
+    """Refuse a free-form specialist dispatch that carries no ``task_description``: the description is its whole mandate.
 
     Args:
-        desc (str): the freeform task description to validate.
-        where (str): a label identifying the source location, used in error
-            messages.
+        params: The specialist dispatch ``params``.
 
     Raises:
-        PolicyDenied: when ``desc`` is empty.
+        PolicyDenied: When ``params.task_description`` is empty.
     """
-    if not desc:
+    if not str(params.get("task_description") or "").strip():
         raise PolicyDenied(
-            f"delegate{{action='specialist',scope='freeform'}}: {where} task_description must be non-empty",
+            "delegate{action='specialist',scope='freeform'}: params task_description must be non-empty",
             rule="specialist_freeform_empty_description",
-            hint=("Each freeform task needs a natural-language task_description (the whole mandate)."),
+            hint=("A freeform specialist needs a natural-language task_description (the whole mandate)."),
         )

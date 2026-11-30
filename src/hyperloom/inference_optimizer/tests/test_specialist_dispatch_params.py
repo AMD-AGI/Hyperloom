@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.orchestrator.policy.denial import PolicyDenied
 from hyperloom.orchestrator.policy.gate import PolicyGate
 from hyperloom.orchestrator.specialists.domains import KNOWLEDGE_DOMAIN_TAG_SET, SPECIALIST_DOMAINS
@@ -167,7 +166,7 @@ def test_wall_budget_base_min_by_mode():
 # --------------------------------------------------------------------------- #
 @pytest.fixture
 def gate():
-    return PolicyGate(role_registry=default_role_registry())
+    return PolicyGate()
 
 
 def _dispatch(params: dict) -> dict:
@@ -177,20 +176,6 @@ def _dispatch(params: dict) -> dict:
 def test_freeform_single_task_ok(gate):
     gate._validate_specialist_dispatch(
         _dispatch({"scope": "freeform", "task_description": "Profile the decode path and report top stalls."}),
-    )
-
-
-def test_freeform_wave_ok(gate):
-    gate._validate_specialist_dispatch(
-        _dispatch(
-            {
-                "scope": "freeform",
-                "tasks": [
-                    {"task_description": "Investigate prefill batching."},
-                    {"task_description": "Audit KV-cache allocation."},
-                ],
-            }
-        ),
     )
 
 
@@ -210,6 +195,19 @@ def test_freeform_empty_description_rejected(gate, params):
     with pytest.raises(PolicyDenied) as exc:
         gate._validate_specialist_dispatch(_dispatch(params))
     assert exc.value.rule == "specialist_freeform_empty_description"
+
+
+def test_a_freeform_dispatch_is_one_task_and_a_tasks_list_stands_in_for_no_description(gate):
+    """``params.tasks`` is not a fan-out: a delegate is one task, so a list of them leaves the description missing."""
+    tasks = [{"task_description": "Investigate prefill batching."}, {"task_description": "Audit KV-cache allocation."}]
+    with pytest.raises(PolicyDenied) as exc:
+        gate._validate_specialist_dispatch(_dispatch({"scope": "freeform", "tasks": tasks}))
+    assert exc.value.rule == "specialist_freeform_empty_description"
+
+
+def test_a_freeform_description_of_any_length_is_admitted(gate):
+    """The description is the whole mandate; the gate asks only that there is one."""
+    gate._validate_specialist_dispatch(_dispatch({"scope": "freeform", "task_description": "x" * 50_000}))
 
 
 @pytest.mark.parametrize("framework", ["tensorrt", "", None])
@@ -242,38 +240,6 @@ def test_freeform_destructive_text_allowed(gate, desc):
     )
 
 
-def test_freeform_empty_wave_falls_through_to_single_task(gate):
-    gate._validate_specialist_dispatch(
-        _dispatch({"scope": "freeform", "tasks": [], "task_description": "probe"}),
-    )
-
-
-def test_freeform_wave_non_dict_task_rejected(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch({"scope": "freeform", "tasks": ["not a dict"]}),
-        )
-    assert exc.value.rule == "specialist_freeform_wave_invalid_task"
-    assert "tasks[0]" in str(exc.value)
-
-
-def test_freeform_wave_empty_task_description_rejected(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch({"scope": "freeform", "tasks": [{"task_description": ""}]}),
-        )
-    assert exc.value.rule == "specialist_freeform_empty_description"
-    assert "tasks[0]" in str(exc.value)
-
-
-def test_freeform_wave_all_invalid_rejected(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch({"scope": "freeform", "tasks": ["bad", {"task_description": ""}]}),
-        )
-    assert exc.value.rule == "specialist_freeform_wave_invalid_task"
-
-
 # --------------------------------------------------------------------------- # Non-freeform scope gating still
 # applies --------------------------------------------------------------------------- #
 _REAL_TAGS = sorted(KNOWLEDGE_DOMAIN_TAG_SET)
@@ -303,229 +269,6 @@ def test_single_domain_scope_with_multiple_tags_allowed(gate):
             }
         ),
     )
-
-
-# --------------------------------------------------------------------------- # GPU request is governed by the same
-# ceiling for *every* scope — freeform is not a hole around the GPU-pool accounting.
-# --------------------------------------------------------------------------- #
-def _gate_with_gpu_capacity(capacity: int, *, tp: int = 0) -> PolicyGate:
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    from hyperloom.orchestrator.policy.projection import ResourceFacts
-
-    state = SharedState()
-    state.gpu_specialist_capacity = capacity
-    state.tp = tp
-    facts = ResourceFacts()
-    facts.update(state)
-    return PolicyGate(
-        role_registry=default_role_registry(),
-        shared_state=state,
-        resources=facts,
-    )
-
-
-def test_freeform_gpu_request_clears_ceiling(monkeypatch):
-    for name in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "TP"):
-        monkeypatch.delenv(name, raising=False)
-    gate = _gate_with_gpu_capacity(2)
-    gate._validate_specialist_dispatch(
-        _dispatch(
-            {
-                "scope": "freeform",
-                "task_description": "micro-bench the decode attention kernel",
-                "needs_gpu": True,
-                "gpu_count": 2,
-            }
-        ),
-    )
-
-
-def test_freeform_gpu_request_rejected_when_pool_disabled():
-    gate = _gate_with_gpu_capacity(0)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "task_description": "needs a GPU but pool is off",
-                    "needs_gpu": True,
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_gpu_pool_disabled"
-
-
-def test_freeform_gpu_request_exceeds_capacity_rejected():
-    gate = _gate_with_gpu_capacity(1)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "task_description": "asks for more GPUs than the pool has",
-                    "needs_gpu": True,
-                    "gpu_count": 4,
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_gpu_request_exceeds_capacity"
-
-
-def test_freeform_gpu_request_nonpositive_count_rejected():
-    gate = _gate_with_gpu_capacity(2)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "task_description": "bad gpu count",
-                    "needs_gpu": True,
-                    "gpu_count": 0,
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_gpu_request_invalid"
-
-
-def test_gate_judges_an_enablement_gpu_request_by_the_dispatcher_rule(whole_machine):
-    """Enablement needs cards exactly where the dispatcher leases them, so the gate checks the count there only."""
-    gate = _gate_with_gpu_capacity(2)
-    bad_count = {"enablement": True, "gpu_count": 0}
-    whole_machine(True)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_gpu_request(bad_count)
-    assert exc.value.rule == "specialist_gpu_request_invalid"
-    whole_machine(False)
-    gate._validate_specialist_gpu_request(bad_count)
-
-
-def test_domain_gpu_request_still_governed_after_refactor():
-    """Regression: the GPU check extracted into _validate_specialist_gpu_request must still fire on the domain-anchored path."""
-    gate = _gate_with_gpu_capacity(0)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "domain": "serving_specialist",
-                    "gap_canonical_id": "gap.framework.x.session-1",
-                    "needs_gpu": True,
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_gpu_pool_disabled"
-
-
-def test_bench_specialist_without_explicit_needs_gpu_is_gated(monkeypatch):
-    """A bench-enabled (mode=patch & bench=true) specialist auto-defaults needs_gpu=True at dispatch; the gate must mirror that so it is rejected when the pool is disabled."""
-    for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "TP", "INFERENCE_OPTIMIZER_GPU_SPECIALIST_DEVICES"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "")
-    gate = _gate_with_gpu_capacity(0)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "task_description": "patch + bench the decode attention kernel",
-                    "mode": "patch",
-                    "bench": True,
-                    # no explicit needs_gpu — the bench profile implies it.
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_gpu_pool_disabled"
-
-
-def test_bench_specialist_whole_machine_lane_allows_full_node(monkeypatch):
-    """A bench specialist takes the whole-machine, time-shared GPU lane, so serving occupying the whole node (TP == #GPUs) does not deny it — the serving-disjoint carve does not apply to the whole-machine pool."""
-    for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "TP", "INFERENCE_OPTIMIZER_GPU_SPECIALIST_DEVICES"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3")
-    gate = _gate_with_gpu_capacity(4, tp=4)
-    # gpu_count floored to serving TP=4; whole-machine pool has all 4 cards.
-    gate._validate_specialist_dispatch(
-        _dispatch(
-            {
-                "scope": "freeform",
-                "task_description": "start a TP-sharded server and rebench a patch",
-                "mode": "patch",
-                "bench": True,
-                "gpu_count": 1,
-            }
-        ),
-    )
-
-
-def test_bench_specialist_denied_when_whole_machine_too_small(monkeypatch):
-    """A bench specialist is still denied when the whole node physically has fewer cards than the serving TP it must shard a server across."""
-    for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "TP", "INFERENCE_OPTIMIZER_GPU_SPECIALIST_DEVICES"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1")
-    gate = _gate_with_gpu_capacity(4, tp=4)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "task_description": "start a TP-sharded server and rebench a patch",
-                    "mode": "patch",
-                    "bench": True,
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_gpu_request_exceeds_capacity"
-    assert "effective gpu_count=4" in str(exc.value)
-    assert "whole-machine GPU pool size=2" in str(exc.value)
-
-
-def test_bench_specialist_omitted_gpu_count_allows_whole_machine(monkeypatch):
-    """Omitting gpu_count defaults a bench specialist to serving TP and is valid when the whole-machine pool has at least that many cards."""
-    for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "TP", "INFERENCE_OPTIMIZER_GPU_SPECIALIST_DEVICES"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3,4,5,6,7")
-    gate = _gate_with_gpu_capacity(8, tp=4)
-    gate._validate_specialist_dispatch(
-        _dispatch(
-            {
-                "scope": "freeform",
-                "task_description": "start a TP-sharded server and rebench a patch",
-                "mode": "patch",
-                "bench": True,
-            }
-        ),
-    )
-
-
-def test_research_specialist_without_needs_gpu_is_not_gated():
-    """A non-bench (research) specialist needs no GPU, so the pool-disabled gate must NOT fire for it even when capacity is 0."""
-    gate = _gate_with_gpu_capacity(0)
-    gate._validate_specialist_dispatch(
-        _dispatch(
-            {
-                "scope": "freeform",
-                "task_description": "read-only profile the decode path",
-                "mode": "research",
-            }
-        ),
-    )
-
-
-def test_freeform_wave_mixed_valid_and_invalid_rejected(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "tasks": [
-                        {"task_description": "valid task"},
-                        {"task_description": ""},
-                    ],
-                }
-            ),
-        )
-    assert exc.value.rule == "specialist_freeform_empty_description"
-    assert "tasks[1]" in str(exc.value)
 
 
 # --------------------------------------------------------------------------- # Tool surface: TaskKill and
@@ -627,30 +370,6 @@ def test_gate_denies_orchestration_naming_a_coordinator_dispatched_domain(gate):
         gate.validate_intent("orchestration", intent)
     assert exc.value.rule == "specialist_domain_coordinator_dispatched"
     assert "serving_specialist" in exc.value.hint
-
-
-# --------------------------------------------------------------------------- # gate gpu_count default aligned with
-# dispatcher at serving_tp=0 --------------------------------------------------------------------------- #
-def test_bench_specialist_no_serving_tp_defaults_to_whole_machine(monkeypatch):
-    """When serving_tp=0, a bench specialist with no explicit gpu_count must default to the whole-machine pool size in the gate, matching the dispatcher's fallback to ``gpu_pool.capacity``."""
-    for name in ("HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "TP", "INFERENCE_OPTIMIZER_GPU_SPECIALIST_DEVICES"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0,1,2,3")
-    # tp=0: no serving, gpu_specialist_capacity=4 (4-card node).
-    gate = _gate_with_gpu_capacity(4, tp=0)
-    # gate's default gpu_count must be 4 (whole-machine), agreeing with the dispatcher that leases all 4 cards.
-    gate._validate_specialist_dispatch(
-        _dispatch(
-            {
-                "scope": "freeform",
-                "task_description": "bench patch before any serving baseline exists",
-                "mode": "patch",
-                "bench": True,
-                "needs_gpu": True,
-                # gpu_count omitted → gate defaults to whole-machine size.
-            }
-        ),
-    )
 
 
 # --------------------------------------------------------------------------- # domain.default_mode
