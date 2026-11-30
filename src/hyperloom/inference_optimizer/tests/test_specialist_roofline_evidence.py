@@ -92,7 +92,7 @@ async def test_warm_specialist_params_injects_roofline_evidence(tmp_path):
     ev = params["roofline_evidence"]
     assert ev["analysis_md_path"] == str(analysis_path)
     assert ev["roofline_snapshot_id"] == 3
-    assert len(ev["hot_kernels_top15"]) == 8
+    assert len(ev["hot_kernels_top15"]) == 10
     assert ev["hot_kernels_top15"][0]["kernel_id"] == "k1"
     assert ev["fusion_findings"] == [_ADD_NORM_FINDING]
     assert ev["executive_summary"]["compute_pct"] == pytest.approx(32.1, rel=0.01)

@@ -730,14 +730,10 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
                         "domain": str(params.get("domain") or ""),
                         "gap_canonical_id": str(params.get("gap_canonical_id") or ""),
                         "elapsed_sec": int(elapsed),
-                        "summary": str(payload.get("summary") or "")[:400],
+                        "summary": str(payload.get("summary") or ""),
                         "proposals_so_far": len(proposals) if isinstance(proposals, list) else 0,
-                        "new_findings": [str(f)[:200] for f in (findings or [])[:3]]
-                        if isinstance(findings, list)
-                        else [],
-                        "residual_questions": [str(q)[:200] for q in (questions or [])[:3]]
-                        if isinstance(questions, list)
-                        else [],
+                        "new_findings": [str(f) for f in findings] if isinstance(findings, list) else [],
+                        "residual_questions": [str(q) for q in questions] if isinstance(questions, list) else [],
                     },
                 )
             )

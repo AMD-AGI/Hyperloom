@@ -185,7 +185,7 @@ def _format_delegated_result(head: str, payload: dict[str, Any], max_variant_row
             parts.append(f"{label}={value!r}" if quoted else f"{label}={value}")
     summary = str(done.get("summary") or "").strip()
     if summary:
-        parts.append(f"summary={summary[:400]!r}")
+        parts.append(f"summary={summary!r}")
     if done.get("confidence") is not None:
         parts.append(f"confidence={done['confidence']}")
     for label, key in (("findings", "new_findings"), ("questions", "residual_questions")):

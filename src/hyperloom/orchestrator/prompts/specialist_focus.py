@@ -134,7 +134,7 @@ def _focus_research_scout_specialist(
     proven_lines: list[str] = []
     if inp.already_proven:
         proven_lines.append("**Already proven (warm-start recipe):**")
-        for item in inp.already_proven[:12]:
+        for item in inp.already_proven:
             name = str(item.get("name") or "").strip()
             if not name:
                 continue

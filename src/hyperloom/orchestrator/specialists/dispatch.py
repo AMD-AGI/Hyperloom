@@ -47,13 +47,12 @@ _ADMISSION_DROPS: tuple[tuple[str, str], ...] = (
 #: Domains whose focus reads the target's ``config.json`` summary from ``model_info``.
 _MODEL_INFO_DOMAINS: frozenset[str] = frozenset({"static_recon_specialist", "speculative_decoding_specialist"})
 
-#: The ``last_trace_analyze`` lists a specialist's roofline evidence carries, and how many rows of each it is shown.
+#: The ``last_trace_analyze`` lists a specialist's roofline evidence carries.
 _ROOFLINE_EVIDENCE_LISTS: tuple[str, ...] = ("hot_kernels_top15", "fusion_findings", "system_findings")
-_ROOFLINE_EVIDENCE_ROWS = 8
 
 
 def _evidence_rows(last_trace_analyze: dict[str, Any], key: str) -> list[Any]:
-    return list(last_trace_analyze.get(key) or [])[:_ROOFLINE_EVIDENCE_ROWS]
+    return list(last_trace_analyze.get(key) or [])
 
 
 #: ``(SharedState attribute, param key, conversion)`` for the values a specialist is warmed with. The converted value
@@ -355,7 +354,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
                     params["gap_layer"] = str(gap.get("layer") or "")
                 evidence = params.get("gap_evidence")
                 if not isinstance(evidence, dict) or not evidence:
-                    attempts = list(gap.get("attempts") or [])[-5:]
+                    attempts = list(gap.get("attempts") or [])
                     if attempts:
                         params["gap_evidence"] = {
                             "recent_attempts": attempts,

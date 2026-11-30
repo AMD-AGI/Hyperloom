@@ -437,7 +437,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
                 "Already tried this session:",
             ]
         )
-        for att in inp.prior_attempts[:20]:
+        for att in inp.prior_attempts:
             ref = first_text(att.get("ref"))
             if not ref:
                 continue
@@ -470,7 +470,7 @@ def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
         rows.append(f"- KEEP threshold this cycle: {inp.keep_threshold_pct:.2f}%")
     if inp.applied_stack:
         stack_items = ", ".join(
-            f"{e.get('variant_name', '?')} ({e.get('gain_pct', 0):+.2f}%)" for e in inp.applied_stack[:6]
+            f"{e.get('variant_name', '?')} ({e.get('gain_pct', 0):+.2f}%)" for e in inp.applied_stack
         )
         rows.append(f"- applied stack: {stack_items}")
     return rows
