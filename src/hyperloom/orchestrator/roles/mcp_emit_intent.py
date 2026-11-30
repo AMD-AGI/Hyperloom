@@ -11,7 +11,6 @@ import logging
 from typing import Any, Callable, Iterable
 
 from hyperloom.inference_optimizer.protocol.intent import (
-    EXTEND_LEASE_MAX_SEC,
     PAYLOAD_REQUIRED,
     IntentType,
     IntentValidationError,
@@ -32,10 +31,7 @@ log = logging.getLogger(__name__)
 # Vocabulary a required-field name cannot carry on its own: closed value sets, numeric bounds, and the optional dials
 # each type honours.
 _PAYLOAD_FIELD_NOTES: dict[IntentType, tuple[str, ...]] = {
-    IntentType.EXTEND_LEASE: (
-        f"extra_sec ≤ {EXTEND_LEASE_MAX_SEC} per call, repeatable while the task runs",
-        "reason is optional",
-    ),
+    IntentType.EXTEND_LEASE: ("reason is optional",),
     IntentType.PRUNE_BRANCH: ("scope ∈ family|queued",),
     IntentType.ALERT: ("severity ∈ low|medium|high",),
 }

@@ -76,8 +76,6 @@ def test_auto_retry_notice_rendered_with_reason():
     )
     assert "### Auto-retry notice" in system
     assert "subprocess_timeout" in system
-    # Framed as transient infra, not a rejection of the approach.
-    assert "transient" in system.lower()
 
 
 def test_auto_retry_notice_blank_reason_is_noop():

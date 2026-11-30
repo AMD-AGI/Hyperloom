@@ -171,7 +171,7 @@ def test_resolve_workspace_session_dir(tmp_path):
 
 def test_write_helpers_noop_none_workspace():
     workspace_files.append_transcript(None, 0, {"k": "v"})
-    workspace_files.write_heartbeat(None, turn=0, max_turns=1, status="x")
+    workspace_files.write_heartbeat(None, turn=0, status="x")
     workspace_files.write_specialist_done(None, {"a": 1})
 
 
@@ -202,7 +202,7 @@ def test_append_transcript_redacts_nested_metadata(tmp_path):
 
 
 def test_write_heartbeat(tmp_path):
-    workspace_files.write_heartbeat(tmp_path, turn=3, max_turns=10, status="working")
+    workspace_files.write_heartbeat(tmp_path, turn=3, status="working")
     payload = json.loads((tmp_path / "heartbeat.json").read_text(encoding="utf-8"))
     assert payload["turn"] == 3 and payload["status"] == "working"
 
@@ -360,13 +360,12 @@ async def test_patch_vetting_runs_off_the_event_loop_thread(tmp_path, monkeypatc
             poll_interval_seconds=0.2,
         ),
         session_dir=tmp_path / "session",
-        default_max_turns=2,
     )
     task = Task(
         task_id="t1",
         kind="specialist",
         state="queued",
-        params={"domain": "serving_specialist", "framework": "sglang", "gap_canonical_id": "gap-1", "max_turns": 1},
+        params={"domain": "serving_specialist", "framework": "sglang", "gap_canonical_id": "gap-1"},
         idempotency_key="t1",
         requires_lanes=tuple(),
     )
@@ -546,7 +545,6 @@ def test_record_subprocess_run_emits_one_ledger_row_per_turn(tmp_path):
         workspace=tmp_path,
         system_prompt="sys",
         user_prompt="usr",
-        max_turns=2,
     )
     ctx = SimpleNamespace(task=SimpleNamespace(task_id="t1", params={}), extra={})
     traced: list[int] = []

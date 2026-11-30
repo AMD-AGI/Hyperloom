@@ -14,10 +14,6 @@ from hyperloom_common.coerce import to_int
 
 _ALERT_SEVERITIES: frozenset[str] = frozenset({"low", "medium", "high"})
 
-# Ceiling on a single extend_lease step; repeated extensions are allowed. The PolicyGate enforces it; it is declared
-# here so the payload contract each backend renders for the agents states the same number.
-EXTEND_LEASE_MAX_SEC: int = 3600
-
 
 # ---------------------------------------------------------------------------
 class IntentType(str, Enum):
@@ -145,7 +141,6 @@ def _validate_extend_lease_payload(payload: dict[str, Any], *, index: int) -> No
 
 
 __all__ = [
-    "EXTEND_LEASE_MAX_SEC",
     "PAYLOAD_REQUIRED",
     "Intent",
     "IntentType",

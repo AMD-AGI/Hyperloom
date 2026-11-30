@@ -10,10 +10,6 @@ import pytest
 from hyperloom.orchestrator.roles.agent_role import default_role_registry
 from hyperloom.orchestrator.policy.denial import PolicyDenied
 from hyperloom.orchestrator.policy.gate import PolicyGate
-from hyperloom.orchestrator.policy.validators import (
-    SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS,
-    SPECIALIST_FREEFORM_WAVE_MAX,
-)
 from hyperloom.orchestrator.specialists.domains import KNOWLEDGE_DOMAIN_TAG_SET, SPECIALIST_DOMAINS
 from hyperloom.orchestrator.specialists.profile import (
     DEFAULT_BENCH,
@@ -216,15 +212,6 @@ def test_freeform_empty_description_rejected(gate, params):
     assert exc.value.rule == "specialist_freeform_empty_description"
 
 
-def test_freeform_description_too_long_rejected(gate):
-    huge = "x" * (SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS + 1)
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch({"scope": "freeform", "task_description": huge}),
-        )
-    assert exc.value.rule == "specialist_freeform_description_too_long"
-
-
 @pytest.mark.parametrize("framework", ["tensorrt", "", None])
 def test_unregistered_framework_param_rejected(gate, framework):
     """A specialist resolves its source tree from params.framework, so the name must be one the registry knows."""
@@ -259,15 +246,6 @@ def test_freeform_empty_wave_falls_through_to_single_task(gate):
     gate._validate_specialist_dispatch(
         _dispatch({"scope": "freeform", "tasks": [], "task_description": "probe"}),
     )
-
-
-def test_freeform_wave_too_large_rejected(gate):
-    tasks = [{"task_description": f"task {i}"} for i in range(SPECIALIST_FREEFORM_WAVE_MAX + 1)]
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch({"scope": "freeform", "tasks": tasks}),
-        )
-    assert exc.value.rule == "specialist_freeform_wave_too_large"
 
 
 def test_freeform_wave_non_dict_task_rejected(gate):
@@ -548,51 +526,6 @@ def test_freeform_wave_mixed_valid_and_invalid_rejected(gate):
         )
     assert exc.value.rule == "specialist_freeform_empty_description"
     assert "tasks[1]" in str(exc.value)
-
-
-def test_freeform_negative_max_turns_rejected(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch({"scope": "freeform", "task_description": "probe", "max_turns": -1}),
-        )
-    assert "max_turns" in str(exc.value)
-
-
-def test_freeform_wave_task_negative_max_turns_rejected(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "tasks": [{"task_description": "probe", "max_turns": -1}],
-                }
-            ),
-        )
-    assert "tasks[0].max_turns" in str(exc.value)
-
-
-def test_freeform_max_turns_above_cap_rejected(gate):
-    from hyperloom.orchestrator.specialists.domains import SPECIALIST_MAX_TURNS_HARD_CAP
-
-    with pytest.raises(PolicyDenied):
-        gate._validate_specialist_dispatch(
-            _dispatch(
-                {
-                    "scope": "freeform",
-                    "task_description": "probe",
-                    "max_turns": SPECIALIST_MAX_TURNS_HARD_CAP + 1,
-                }
-            ),
-        )
-
-
-def test_resolve_specialist_max_turns_zero_uses_default():
-    from hyperloom.orchestrator.specialists.runner import resolve_specialist_max_turns
-
-    assert resolve_specialist_max_turns(0, default=1000) == 1000
-    assert resolve_specialist_max_turns(None, default=42) == 42
-    assert resolve_specialist_max_turns("", default=42) == 42
-    assert resolve_specialist_max_turns(5, default=1000) == 5
 
 
 # --------------------------------------------------------------------------- # Tool surface: TaskKill and

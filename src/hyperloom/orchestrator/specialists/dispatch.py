@@ -620,14 +620,7 @@ class SpecialistDispatchCollaborator(CoordinatorCollaborator):
             summary = str(task.get("task_summary") or "").strip()
             if summary:
                 sub_params["task_summary"] = summary
-            for carry in (
-                "mode",
-                "bench",
-                "model",
-                "priority",
-                "timeout_minutes",
-                "max_turns",
-            ):
+            for carry in ("mode", "bench"):
                 if isinstance(task, dict) and carry in task:
                     sub_params[carry] = task[carry]
             sub_params.setdefault("mode", "research")

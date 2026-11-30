@@ -597,17 +597,7 @@ admitted against. A `bench` / enablement specialist admits against
 whenever serving owns every card — in that case dispatch CPU specialists, or
 use `bench` when the work genuinely needs to measure.
 
-A domain holds at most one queued or running `scope=domain` specialist,
-whatever gap each names: a second `scope=domain` delegate for it is refused
-(`specialist_domain_in_flight`) until the first finishes. Fold new evidence into
-that domain's next dispatch; the in-flight block lists the domains queued
-specialists hold. `domains` and `freeform` dispatches hold no domain.
-
-While the `untested proposals` count of the queued backlog is at its cap,
-every new `specialist` delegate is refused (`specialist_untested_backlog_full`);
-the denial names the cap. Specialists already queued or running still land
-every proposal they return. Let the queue drain through explore grids first;
-proposals already in a grid do not count.
+The in-flight block lists the domain of each queued `scope=domain` specialist.
 
 **Domain-anchored example:**
 ```

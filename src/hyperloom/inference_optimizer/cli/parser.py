@@ -437,11 +437,7 @@ def _add_capacity_arguments(opt: argparse.ArgumentParser) -> None:
 
 
 def _add_specialist_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the specialist model, turn-cap and MCP-config flags of ``optimize``."""
-    from hyperloom.orchestrator.specialists.domains import (
-        DEFAULT_SPECIALIST_MAX_TURNS as _DEFAULT_SPECIALIST_MAX_TURNS,
-    )
-
+    """Add the specialist model and MCP-config flags of ``optimize``."""
     # Specialist model override; provider shape selects Claude or Codex.
     opt.add_argument(
         "--specialist-model",
@@ -451,15 +447,6 @@ def _add_specialist_arguments(opt: argparse.ArgumentParser) -> None:
         help="Generic model override for the selected specialist backend. "
         "When omitted, Codex specialists use --codex-model and Claude "
         "specialists use --claude-model. KB_design §3.5 §6.",
-    )
-    opt.add_argument(
-        "--specialist-max-turns",
-        dest="specialist_max_turns",
-        type=int,
-        default=_DEFAULT_SPECIALIST_MAX_TURNS,
-        help="Hard cap on LLM turns per specialist task (KB_design "
-        "§3.5 §6). On exhaustion the runner synthesises an empty "
-        "specialist_done (Inv-5.3).",
     )
     opt.add_argument(
         "--specialist-mcp-config",

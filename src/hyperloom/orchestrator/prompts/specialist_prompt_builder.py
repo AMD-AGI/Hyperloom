@@ -173,11 +173,11 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
     if _authors_patches(inp):
         capability_line = (
             "probe the host via Bash, **author source patches into your isolated"
-            " worktree**, and use as many of your ``max_turns`` LLM turns as you need"
+            " worktree**, and use as many LLM turns as you need"
         )
         deliverable_line = "(Section 8) carrying ``proposal_set`` + ``patches_written``. The hard"
     else:
-        capability_line = "probe the host via Bash, and use as many of your ``max_turns`` LLM turns as you need"
+        capability_line = "probe the host via Bash, and use as many LLM turns as you need"
         deliverable_line = "(Section 8) carrying ``proposal_set``. The hard"
     if inp.allocated_gpu_ids:
         leaf_examples = "bench N candidates of one lever at once, or read several subsystems"
@@ -245,11 +245,6 @@ def _auto_retry_note_block(inp: SpecialistPromptInputs) -> list[str]:
         "",
         "Your previous attempt on this task did NOT finish cleanly — the "
         f"Coordinator is re-dispatching you. Reason: ``{reason}``.",
-        "This is a transient infrastructure failure (a timeout, crash, or "
-        + "silent hang), not a rejection of the approach. Scope your "
-        + "investigation so you reach a single ``specialist_done`` within "
-        + "``max_turns`` this time: prefer fewer, higher-confidence probes, "
-        + "and avoid long-running shell that risks the same timeout.",
     ]
 
 
@@ -703,8 +698,6 @@ def _section_output_protocol(inp: SpecialistPromptInputs) -> list[str]:
         "  domain_tags[]}`` records.",
         "- ``residual_questions`` carries to the next specialist round.",
         *review_request(inp),
-        "",
-        (f"Hard cap: at most **{inp.max_turns}** LLM turns. Emit specialist_done before the cap."),
     ]
 
 
@@ -760,9 +753,7 @@ def _section_iron_rules(inp: SpecialistPromptInputs) -> list[str]:
         *integration_rule,
         "3. Only ``specialist_done``, ``send_message``, and ``alert`` are",
         "   accepted intents; all others are dropped.",
-        "4. You **MUST** finish within ``max_turns`` LLM turns and end with",
-        "   exactly one ``specialist_done`` exit signal. Silence past the cap",
-        "   synthesizes an empty done.",
+        "4. End with exactly one ``specialist_done`` exit signal.",
         f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the",
         "   only directories the dispatcher hands you to write; the source trees",
         "   are yours to read.",

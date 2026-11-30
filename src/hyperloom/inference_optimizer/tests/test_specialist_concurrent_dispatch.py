@@ -200,7 +200,6 @@ async def test_dispatcher_runs_four_specialists_concurrently(tmp_path: Path, lat
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.test.{i}",
-                    "max_turns": 2,
                 },
                 idempotency_key=f"concurrent-t-{i}",
                 requires_lanes=["research_lane"],
@@ -234,7 +233,6 @@ async def test_dispatcher_caps_concurrency_at_capacity_when_more_queued(
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.test.{i}",
-                    "max_turns": 2,
                 },
                 idempotency_key=f"capped-t-{i}",
                 requires_lanes=["research_lane"],
@@ -266,7 +264,6 @@ async def test_dispatcher_capacity_one_serialises(tmp_path: Path):
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.test.{i}",
-                    "max_turns": 2,
                 },
                 idempotency_key=f"serial-t-{i}",
                 requires_lanes=["research_lane"],
@@ -302,7 +299,6 @@ async def test_gpu_specialist_pool_limits_concurrency_even_when_research_lane_fr
                 params={
                     "domain": "serving_specialist",
                     "gap_canonical_id": f"gap.gpu.{i}",
-                    "max_turns": 2,
                     "needs_gpu": True,
                     "gpu_count": 1,
                 },

@@ -433,8 +433,7 @@ def _format_emit_hint(meta: ActionMetadata) -> str:
             f"domain=<one of {_llm_selectable_domains()}>, "
             "gap_canonical_id=<stable gap id>, "
             "gap_symptom?=<str>, gap_layer?=<str>, "
-            "gap_evidence?={profile_trace:..., ...}, "
-            "max_turns?=<int<=1000 or 0=unbounded>}}"
+            "gap_evidence?={profile_trace:..., ...}}}"
         )
     if meta.name == "integrate_patch":
         return (

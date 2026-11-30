@@ -9,10 +9,7 @@ import logging
 from typing import Any
 
 from hyperloom.inference_optimizer import framework_registry
-from ..specialists.domains import (
-    KNOWLEDGE_DOMAIN_TAG_SET,
-    SPECIALIST_MAX_TURNS_HARD_CAP,
-)
+from ..specialists.domains import KNOWLEDGE_DOMAIN_TAG_SET
 from .denial import PolicyDenied
 from ..specialists.profile import (
     SCOPE_DOMAIN as SPECIALIST_SCOPE_DOMAIN,
@@ -25,11 +22,6 @@ log = logging.getLogger(__name__)
 
 # The GEMM tuning action, refused as a REQUEST kind.
 GEMM_TUNING_ACTION_NAME: str = "gemm_tuning"
-
-# Free-form (``scope='freeform'``) sanity-gate limits; the real ceiling is the
-# research_lane capacity and the GPU specialist pool.
-SPECIALIST_FREEFORM_WAVE_MAX: int = 16
-SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS: int = 8000
 
 # prune_branch scopes. ``family`` retires the action for the rest of the run;
 # ``queued`` only drains the backlog and leaves the family usable.
@@ -109,53 +101,6 @@ def validate_specialist_framework(params: dict[str, Any]) -> None:
         )
 
 
-def validate_specialist_max_turns_raw(
-    max_turns_raw: Any,
-    *,
-    where: str,
-) -> None:
-    """Validate an optional specialist ``max_turns`` dial.
-
-    Args:
-        max_turns_raw: Raw ``max_turns`` value from dispatch params, or ``None``.
-        where: Label used in error messages (e.g. ``params.max_turns``).
-
-    Raises:
-        PolicyDenied: When the value is not an int, is negative, or exceeds
-            :data:`SPECIALIST_MAX_TURNS_HARD_CAP`.
-    """
-    if max_turns_raw is None:
-        return
-    try:
-        max_turns = int(max_turns_raw)
-    except (TypeError, ValueError) as exc:
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: {where} max_turns must be int, got {max_turns_raw!r}",
-            rule="specialist_dispatch_source",
-        ) from exc
-    if max_turns < 0:
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: {where} max_turns={max_turns} must be >= 0",
-            rule="specialist_dispatch_source",
-            hint=(
-                "Use a non-negative integer. "
-                "0 = unbounded (bounded by the wall-clock budget); "
-                "omit max_turns to use the default turn cap."
-            ),
-        )
-    if max_turns > SPECIALIST_MAX_TURNS_HARD_CAP:
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: {where} max_turns={max_turns} "
-            f"exceeds the hard cap {SPECIALIST_MAX_TURNS_HARD_CAP}",
-            rule="specialist_dispatch_source",
-            hint=(
-                f"max_turns must be <= {SPECIALIST_MAX_TURNS_HARD_CAP} "
-                "(0 = unbounded; depth is bounded by the wall-clock "
-                "budget, so omit max_turns unless capping a probe early)."
-            ),
-        )
-
-
 def log_specialist_dispatch_coherence(scope_raw: str, tags: list[str]) -> None:
     """Log a tag / scope combination the specialist profile will re-infer."""
     if not tags:
@@ -181,7 +126,7 @@ def log_specialist_dispatch_coherence(scope_raw: str, tags: list[str]) -> None:
 
 
 def check_freeform_task_description(desc: str, *, where: str) -> None:
-    """Per-task structural checks for a free-form ``task_description``: non-empty and length-bounded.
+    """Per-task structural check for a free-form ``task_description``: non-empty.
 
     Args:
         desc (str): the freeform task description to validate.
@@ -189,18 +134,11 @@ def check_freeform_task_description(desc: str, *, where: str) -> None:
             messages.
 
     Raises:
-        PolicyDenied: when ``desc`` is empty or exceeds the length cap.
+        PolicyDenied: when ``desc`` is empty.
     """
     if not desc:
         raise PolicyDenied(
             f"delegate{{action='specialist',scope='freeform'}}: {where} task_description must be non-empty",
             rule="specialist_freeform_empty_description",
             hint=("Each freeform task needs a natural-language task_description (the whole mandate)."),
-        )
-    if len(desc) > SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS:
-        raise PolicyDenied(
-            f"delegate{{action='specialist',scope='freeform'}}: "
-            f"{where} task_description is {len(desc)} chars > cap "
-            f"{SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS}",
-            rule="specialist_freeform_description_too_long",
         )
