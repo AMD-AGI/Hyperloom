@@ -46,7 +46,9 @@ left free reports there when the test's own holders are listed at what their fil
 the card (ranks whose files say as much on every card can pass it on from card to card, up to 512 MiB further for each
 card it passes through; where the test's own holders drift from their files no fixed distance holds, a re-pairing
 through such a holder carrying it up to twice that drift further); and no memory may be held that no process of this
-container accounts for): the result says so in its ``method``.
+container accounts for beyond 512 MiB for each holder of the card, as each holder's kernel figure drifts from its files,
+so a server and a probe served beside it each 300 MiB above their files are not reported): the result says so in its
+``method``.
 """
 
 from __future__ import annotations

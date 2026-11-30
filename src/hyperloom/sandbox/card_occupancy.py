@@ -57,7 +57,12 @@ Beyond that pairing, what the test's processes report on a card's render node do
 rank of a server with several reports its whole memory on every render node of the server, while the kernel lists it on
 its own card only. A holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only
 initialised the GPU, is not counted. Memory on a card that no process the container sees accounts for is foreign as well
-(:mod:`hyperloom.sandbox.drm_fdinfo`). Processes that only opened the interface hold nothing and are not counted.
+(:mod:`hyperloom.sandbox.drm_fdinfo`) when it is more than the tolerance for each holder of more than almost no memory
+on the card (once on a card with none): the kernel lists each holder's memory a few hundred MiB off what its files say,
+so a card whose holders are all the test's own is not reported for their summed drift, a server and a probe served
+beside it each 300 MiB above their files among them. The allowance passes no holder the crowded rule refuses: every
+holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above or takes a
+launcher's place. Processes that only opened the interface hold nothing and are not counted.
 """
 
 from __future__ import annotations
@@ -128,8 +133,10 @@ CARD_GUARD_ENV = "HYPERLOOM_CARD_GUARD"
 METHOD_PID_MATCH = "pid-match"
 METHOD_CENSUS = "census"
 METHOD_CENSUS_FDINFO = "census+fdinfo"
-#: Memory on a card the kernel lists and no process this reader sees holds, up to which it is not a foreign holder: what a
-#: process allocates between the two reads, and what the driver keeps for itself.
+#: Memory on a card the kernel lists and no process this reader sees holds, up to which, for each holder of the card, it
+#: is not a foreign holder's: what a process allocates between the two reads, what the driver keeps for itself, and how far
+#: the kernel's figure for a holder drifts from what its files say. It also bounds how far a holder may be from the figure
+#: of the process of the test it pairs with.
 UNACCOUNTED_VRAM_TOLERANCE = 512 << 20
 #: Memory on a card up to which a holder has almost none: what a process keeps that opened the GPU and initialised the
 #: runtime (a server's launcher beside its schedulers lists a few MiB and no queue). While a test runs such a holder does
@@ -267,9 +274,10 @@ class CardReading:
     ) -> tuple[Intrusion, ...]:
         """What on the cards is not the test's: holders that are not ``own``'s when ids could be matched; otherwise any
         holder before the test starts, and while it runs a card with a process holding memory on it (see
-        :func:`_has_memory`) beyond what the test may have there (see :meth:`_crowded`) or with memory no process this
-        reader sees accounts for, unless every holder of memory on that card is among ``accounted`` (``(card, kernel id)`` pairs an earlier look found accounted for, see
-        :meth:`accounted_holders`)."""
+        :func:`_has_memory`) beyond what the test may have there (see :meth:`_crowded`) or with more memory no process
+        this reader sees accounts for than its holders' figures may drift (see :meth:`_excess_on`), unless every holder
+        of memory on that card is among ``accounted`` (``(card, kernel id)`` pairs an earlier look found accounted for,
+        see :meth:`accounted_holders`)."""
         if self.method == METHOD_PID_MATCH:
             return tuple(
                 Intrusion(("pid", h.pid, h.card), f"pid {h.pid} on card {h.card}", h.command) for h in self.foreign(own)
@@ -279,16 +287,24 @@ class CardReading:
         return (*self._crowded(own), *self._unexplained(accounted))
 
     def accounted_holders(self) -> frozenset[tuple[int, int]]:
-        """``(card, kernel id)`` of the holders of memory on each card whose memory the processes this reader sees account
-        for, to within the tolerance: processes of this container. When one of them ends, the kernel lists its memory for
-        a while after its descriptors closed; that memory is then unaccounted for, and it is still not a foreign holder's.
-        Empty when the memory could not be set against the processes'."""
+        """``(card, kernel id)`` of the holders of memory on each card whose memory the processes this reader sees
+        account for, to within the tolerance for each holder (:meth:`_excess_on`): processes of this container. When one
+        of them ends, the kernel lists its memory for a while after its descriptors closed; that memory is then
+        unaccounted for, and it is still not a foreign holder's. Empty when the memory could not be set against the
+        processes'."""
         return frozenset(
             (holder.card, holder.pid)
             for holder in self.holders
-            if holder.vram > 0
-            and self.unaccounted.get(holder.card, UNACCOUNTED_VRAM_TOLERANCE + 1) <= UNACCOUNTED_VRAM_TOLERANCE
+            if holder.vram > 0 and holder.card in self.unaccounted and not self._excess_on(holder.card)
         )
+
+    def _excess_on(self, card: int) -> bool:
+        """Whether more memory on ``card`` is unaccounted for than its holders' figures may drift: the tolerance
+        (:data:`UNACCOUNTED_VRAM_TOLERANCE`) for each holder of more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on
+        the card, and once on a card with none, as the kernel lists each holder's memory a few hundred MiB off what its
+        files say. A holder beyond the test's own still counts as crowded on its own (:meth:`_crowded`)."""
+        holders = sum(1 for holder in self.holders if holder.card == card and holder.vram > NEGLIGIBLE_VRAM)
+        return self.unaccounted.get(card, 0) > UNACCOUNTED_VRAM_TOLERANCE * max(1, holders)
 
     def _crowded(self, own: OwnProcesses) -> tuple[Intrusion, ...]:
         """Cards with a holder of memory that is not the test's own. The kernel's ids cannot be matched, so the holders of
@@ -451,7 +467,7 @@ class CardReading:
         found = []
         for card, extra in sorted(self.unaccounted.items()):
             resident = {(card, holder.pid) for holder in self.holders if holder.card == card and holder.vram > 0}
-            if extra > UNACCOUNTED_VRAM_TOLERANCE and not (resident and resident <= accounted):
+            if self._excess_on(card) and not (resident and resident <= accounted):
                 found.append(
                     Intrusion(
                         ("unaccounted", card),
@@ -930,10 +946,10 @@ def _holders(kfd: Path, procfs: Path, card_of: dict[int, int], *, named: bool) -
 
 def _census(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardReading:
     """The holders of ``selected`` (card to GPU) counted, with the memory the kernel lists on each card set against what the
-    processes this reader sees hold. A card found to hold more than the tolerance that nothing accounts for is read again
-    until the excess is gone or ``EXCESS_SETTLE_SEC`` has passed, and the last reading decides: a process that ended (the
-    test's own server, as it stops) keeps its memory listed for a few seconds after it is gone from ``/proc``, and is not an
-    intruder."""
+    processes this reader sees hold. A card found to hold more that nothing accounts for than its holders' figures may
+    drift (:meth:`CardReading._excess_on`) is read again until the excess is gone or ``EXCESS_SETTLE_SEC`` has passed, and
+    the last reading decides: a process that ended (the test's own server, as it stops) keeps its memory listed for a few
+    seconds after it is gone from ``/proc``, and is not an intruder."""
     reading = _census_once(kfd, procfs, selected)
     deadline = time.monotonic() + EXCESS_SETTLE_SEC
     while _has_excess(reading) and time.monotonic() < deadline:
@@ -943,7 +959,7 @@ def _census(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardRe
 
 
 def _has_excess(reading: CardReading) -> bool:
-    return any(extra > UNACCOUNTED_VRAM_TOLERANCE for extra in reading.unaccounted.values())
+    return any(reading._excess_on(card) for card in reading.unaccounted)
 
 
 def _census_once(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardReading:

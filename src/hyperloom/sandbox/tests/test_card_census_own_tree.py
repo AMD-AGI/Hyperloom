@@ -959,10 +959,9 @@ def test_a_single_card_server_and_its_served_probe_read_clean_whatever_each_drif
 ) -> None:
     """A single-card server (272.7 GiB) and a probe of the test served beside it (2.4 GiB), as a specialist's probe
     round read: each holder is nearest its own process's file, so nothing is re-paired and the card is not crowded
-    whatever each kernel figure drifts from its file within the tolerance. Memory no process of the container accounts
-    for is a separate check, on the card's total: with both 300 MiB above, 600 MiB are unaccounted for, beyond the
-    tolerance, and the first look reports that (a later look does not, once an earlier one found the holders accounted
-    for)."""
+    whatever each kernel figure drifts from its file within the tolerance. Nor is the first look's memory unaccounted
+    for: the card may have the tolerance unaccounted for once per holder, so 600 MiB with both 300 MiB above is not a
+    foreign holder's."""
     tree = _pod(tmp_path)
     tree.process(2100, command=("python3", "-m", "hyperloom.measure.runner"))
     tree.process(2153, parent=2100, command=("python3", "-m", "sglang.launch_server"))
@@ -974,12 +973,30 @@ def test_a_single_card_server_and_its_served_probe_read_clean_whatever_each_drif
     own = OwnProcesses(frozenset({2100}), procfs=tree.procfs)
 
     reading = read_holders([_SPAWN_CARD], kfd=tree.kfd, procfs=tree.procfs)
-    unaccounted = server_drift + probe_drift > card_occupancy.UNACCOUNTED_VRAM_TOLERANCE
 
     assert reading.method == METHOD_CENSUS_FDINFO
-    assert _keys(reading, own) == ([("unaccounted", _SPAWN_CARD)] if unaccounted else [])
-    seen_accounted = frozenset((holder.card, holder.pid) for holder in reading.holders)
-    assert reading.intrusions(own, before_test=False, accounted=seen_accounted) == ()
+    assert _keys(reading, own) == []
+    assert reading.accounted_holders() == frozenset((holder.card, holder.pid) for holder in reading.holders)
+
+
+def test_memory_beyond_the_tolerance_per_holder_is_unaccounted_for_on_a_card_of_two_holders(tmp_path: Path) -> None:
+    """The same server and probe, each at what its files say, and 1.1 GiB more listed on the card than any process of
+    the container reports (a holder's memory the kernel lists twice the tolerance off): more than the tolerance for each
+    of the two holders, so the first look reports it."""
+    tree = _pod(tmp_path)
+    tree.process(2100, command=("python3", "-m", "hyperloom.measure.runner"))
+    tree.process(2153, parent=2100, command=("python3", "-m", "sglang.launch_server"))
+    tree.process(2400, parent=2100, command=("python3", "probe.py"))
+    tree.renders(2153, _SPAWN_CARD, kib=_PROBE_SERVER_VRAM >> 10)
+    tree.renders(2400, _SPAWN_CARD, kib=_PROBE_VRAM >> 10)
+    tree.holds(_SOLO_HOST, _SPAWN_CARD, vram=_PROBE_SERVER_VRAM + (1100 << 20), queues=4)
+    tree.holds(_SOLO_CHILD_HOST, _SPAWN_CARD, vram=_PROBE_VRAM, queues=2)
+    own = OwnProcesses(frozenset({2100}), procfs=tree.procfs)
+
+    reading = read_holders([_SPAWN_CARD], kfd=tree.kfd, procfs=tree.procfs)
+
+    assert ("unaccounted", _SPAWN_CARD) in _keys(reading, own)
+    assert reading.accounted_holders() == frozenset()
 
 
 def test_a_file_of_the_test_with_no_listed_holder_does_not_count_against_the_card(tmp_path: Path) -> None:
