@@ -28,6 +28,7 @@ from hyperloom_multibranch.toolbox.hosted_toolbox import HostedToolbox
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.tests.helpers import Rig as ToolboxRig, build, req
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
+from hyperloom_multibranch.contracts.toolbox import ToolboxError
 from hyperloom_multibranch.toolbox.toolbox import RealToolbox
 
 RUN = "run-1"
@@ -92,7 +93,8 @@ async def _earlier_leg_dies_measuring(tmp_path: Path, rig: Rig) -> list[str]:
     for request_id in sent:
         record = rig.backend.journal.latest(request_id)
         assert record is not None and record.state == STATE_SENT, "the leg died while its runner measured"
-    await RealToolbox.close(first.toolbox)  # its tasks die with it; the dead leg's backend ends no sandbox
+    with pytest.raises(ToolboxError):  # its tasks died with it; the dead leg's backend ends no sandbox
+        await RealToolbox.close(first.toolbox)
     unjournalled = rig.provider.create("runner-1", role=MEASUREMENT_ROLE, timeout_sec=600, metadata={RUN_ID_KEY: RUN})
     left = _measuring(rig)
     assert unjournalled.sandbox_id in left and len(left) == 3

@@ -668,7 +668,6 @@ def test_jsonable_turns_contract_objects_into_json_data() -> None:
         "k_by_branch": {},
         "free_slots_by_branch": {},
         "free_test_slots": 0,
-        "housekeeping_failure": "",
     }
 
 

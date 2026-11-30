@@ -506,9 +506,8 @@ async def test_the_turn_routes_only_after_the_pump_beside_it_finishes(coord):
     assert settled
 
 
-async def test_a_pump_that_raises_beside_a_turn_pauses_and_is_recorded_without_failing_the_turn(coord):
+async def test_a_pump_that_raises_beside_a_turn_pauses_and_raises_to_the_tick_once_the_reply_is_routed(coord):
     stalled = _stall_orchestration(coord)
-    crashes = coord.shared_state.crash_count
     settled = _settled_turns(coord)
     real_pump = coord.dispatcher.pump_dispatcher_once
     calls: list[str] = []
@@ -525,9 +524,9 @@ async def test_a_pump_that_raises_beside_a_turn_pauses_and_is_recorded_without_f
     await asyncio.sleep(0.05)
 
     assert calls == ["pump"]
-    assert coord.shared_state.crash_count == crashes + 1
     stalled.release.set()
-    await asyncio.wait_for(tick, timeout=5)
+    with pytest.raises(RuntimeError, match="pump broke beside the turn"):
+        await asyncio.wait_for(tick, timeout=5)
     assert settled
 
 

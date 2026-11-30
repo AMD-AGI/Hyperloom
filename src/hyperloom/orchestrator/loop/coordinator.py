@@ -917,13 +917,11 @@ class Coordinator:
         ``request`` is appended to the composed prompt; a turn that carries one may legitimately reply without
         intents. The turn is scoped as the agent on the trajectory, and the dispatcher pumps beside its LLM call.
         """
-        pump = PumpBesideTurn(
-            self.dispatcher,
-            self.stop_requested,
-            lambda exc: self.record_exception(stage="turn_pump", agent=ORCHESTRATION_AGENT, exc=exc),
-        )
+        pump = PumpBesideTurn(self.dispatcher, self.stop_requested)
         with trajectory_scope(component=ORCHESTRATION_AGENT, agent=ORCHESTRATION_AGENT):
-            return await self._reactor_turn(request=request, pump=pump)
+            result = await self._reactor_turn(request=request, pump=pump)
+        pump.raise_failure()
+        return result
 
     async def _reactor_turn(self, *, request: str, pump: PumpBesideTurn) -> BackendTurnResult | None:
         """Body of :meth:`reactor_pass`."""

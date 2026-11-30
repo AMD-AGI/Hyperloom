@@ -31,6 +31,7 @@ from hyperloom_multibranch.contracts.toolbox import (
     RequestRejected,
     TestProgress,
     TestWithdrawn,
+    ToolboxError,
     UnknownTestRequest,
 )
 from hyperloom_multibranch.contracts.blackboard import ClaimKey, ClaimLost, Role, Writer
@@ -572,14 +573,13 @@ class Housekeeping(FakeToolbox):
             raise self.failure
 
 
-async def test_housekeeping_that_fails_after_a_test_ended_is_logged_recorded_and_the_result_stands(
+async def test_housekeeping_that_cannot_read_the_host_after_a_test_ended_is_logged_and_the_result_stands(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The result is logged and written before the backend's housekeeping runs, so it stands; the error, which ended the
-    test's task with nothing said, is logged."""
+    """The result is logged and written before the backend's housekeeping runs, so it stands."""
     book = Blackboard()
     box = Housekeeping(blackboard=book)
-    box.failure = RuntimeError("the provider's lost cards could not be read")
+    box.failure = OSError("the provider's lost cards could not be read")
     box.script(lambda request: True, [Fate.OK])
     request_id = await box.submit_test(_request())
 
@@ -587,10 +587,24 @@ async def test_housekeeping_that_fails_after_a_test_ended_is_logged_recorded_and
 
     assert (await box.outcome(request_id)).validity is Validity.SUCCEEDED
     assert [result.request_id for result in book.of("result")] == [request_id] and book.of("withdrawal") == []
-    (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is RuntimeError]
-    assert logged.levelname == "ERROR" and request_id in logged.getMessage()
-    failure = (await box.queue_state()).housekeeping_failure
-    assert failure == "RuntimeError: the provider's lost cards could not be read"
+    (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is OSError]
+    assert logged.levelname == "WARNING" and request_id in logged.getMessage()
+
+
+async def test_an_unexpected_error_that_ends_a_tests_task_makes_the_toolbox_refuse_every_call() -> None:
+    box = Housekeeping(blackboard=Blackboard())
+    box.failure = RuntimeError("a bug in the backend's housekeeping")
+    box.script(lambda request: True, [Fate.OK])
+    await box.submit_test(_request())
+
+    await box.drain()
+
+    with pytest.raises(ToolboxError, match="RuntimeError: a bug in the backend's housekeeping"):
+        await box.queue_state()
+    with pytest.raises(ToolboxError):
+        await box.submit_test(_request())
+    with pytest.raises(ToolboxError):
+        await box.close()
 
 
 async def test_a_lost_claim_whose_withdrawal_cannot_be_written_leaves_no_request_waiting() -> None:

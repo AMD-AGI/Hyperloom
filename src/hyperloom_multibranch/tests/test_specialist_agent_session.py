@@ -702,7 +702,7 @@ async def test_each_launch_shows_the_brief_rebuilt_at_the_head_it_starts_at(rig)
 
 async def test_a_brief_that_cannot_be_rebuilt_leaves_the_first_one_marked_as_such_and_a_warning(rig, caplog):
     async def briefs(branch, head):
-        raise RuntimeError("the Experience KB is unreachable")
+        raise OSError("the Experience KB is unreachable")
 
     session = rig.session(briefs=briefs)
     running = asyncio.create_task(session.run())
@@ -713,7 +713,7 @@ async def test_a_brief_that_cannot_be_rebuilt_leaves_the_first_one_marked_as_suc
     assert rig.runner.prompts[0].startswith("Startup brief:\nleads: fp8 KV cache")
     assert (
         "rebuilding it at" in rig.runner.prompts[0]
-        and "RuntimeError: the Experience KB is unreachable" in rig.runner.prompts[0]
+        and "OSError: the Experience KB is unreachable" in rig.runner.prompts[0]
     )
     assert "could not be rebuilt" in caplog.text and "the Experience KB is unreachable" in caplog.text
 

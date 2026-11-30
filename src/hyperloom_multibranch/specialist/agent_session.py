@@ -62,6 +62,7 @@ from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
+from hyperloom.contracts.recipe import RecipeError
 from hyperloom.orchestrator.specialists.agent_runner import (
     STATE_LOST,
     AgentEnded,
@@ -78,6 +79,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLog
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
     AgentRecords,
+    BlackboardError,
     BranchLogStore,
     Inbox,
     LearningStore,
@@ -787,7 +789,7 @@ class AgentSession:
         branch = self._start.branch
         try:
             brief = await self._setup.briefs(branch, head)
-        except Exception as exc:  # failure handed to the agent: the launch says its brief is the first one
+        except (BlackboardError, RecipeError, OSError) as exc:  # the blackboard, a recipe or the KB could not be read
             logger.warning(
                 "the brief of %s could not be rebuilt at %s; the launch shows the first one",
                 branch,

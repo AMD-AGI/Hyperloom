@@ -27,7 +27,7 @@ from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
 from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig, point_yaml
 from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, CreateOptions, SandboxGone, SandboxQuotaExceeded
 from hyperloom_multibranch.contracts.blackboard.records import TestRecord
-from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.contracts.toolbox import ToolboxError, WorkloadKind
 from hyperloom_multibranch.rulegate.rules import stopped_at_checkpoint
 from hyperloom_multibranch.specialist.judging import _awaits_judgement
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob
@@ -450,7 +450,8 @@ async def test_a_restarted_toolbox_re_attaches_to_the_sandbox_that_is_still_meas
     assert submitted is not None and submitted.state == STATE_SENT
     entry = first.toolbox._log.get(request_id)
     assert entry is not None and entry.outcome is None, "the crash left the test unfinished in the submit log"
-    await first.toolbox.close()
+    with pytest.raises(ToolboxError):  # the dead test's task is reported
+        await first.toolbox.close()
     created: list[str] = []
     real_create = r.provider.create
     r.provider.create = lambda *a, **k: created.append("x") or real_create(*a, **k)  # type: ignore[method-assign]

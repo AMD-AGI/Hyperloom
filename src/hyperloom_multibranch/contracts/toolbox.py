@@ -176,8 +176,6 @@ class QueueState:
     the slots of that K its running tests leave (a purpose exempt from K takes none): the queue starts the branch's
     queued tests in them. ``free_test_slots`` is how many more tests could start now: what the policy and the cards not
     leased out run at once, less the tests running and the queued tests their branch's K does not hold back.
-    ``housekeeping_failure`` is why the latest housekeeping round (after a test settled, or on a tick) failed, empty once
-    one succeeds.
     """
 
     queued_by_priority: Mapping[int, int] = field(default_factory=lambda: dict.fromkeys(_PRIORITIES, 0))
@@ -189,7 +187,6 @@ class QueueState:
     k_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_slots_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_test_slots: int = 0
-    housekeeping_failure: str = ""
 
     def slots_of(self, branch: str) -> BranchSlots:
         return BranchSlots(

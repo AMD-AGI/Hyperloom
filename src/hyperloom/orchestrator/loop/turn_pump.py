@@ -8,14 +8,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .dispatcher import DispatcherCollaborator
-
-log = logging.getLogger(__name__)
 
 
 class PumpBesideTurn:
@@ -30,15 +27,9 @@ class PumpBesideTurn:
     the turn's intents) never interleaves with booking.
     """
 
-    def __init__(
-        self,
-        dispatcher: DispatcherCollaborator,
-        stop_requested: Callable[[], bool],
-        record_failure: Callable[[BaseException], None],
-    ) -> None:
+    def __init__(self, dispatcher: DispatcherCollaborator, stop_requested: Callable[[], bool]) -> None:
         self._dispatcher = dispatcher
         self._stop_requested = stop_requested
-        self._record_failure = record_failure
         self._context = contextvars.copy_context()
         self._ended = asyncio.Event()
         self._pumping: asyncio.Task[None] | None = None
@@ -49,7 +40,13 @@ class PumpBesideTurn:
     async def __aexit__(self, *_exc_info: object) -> None:
         self._ended.set()
         if self._pumping is not None:
-            await self._pumping
+            await asyncio.wait([self._pumping])
+
+    def raise_failure(self) -> None:
+        """Raise the error that stopped the pump beside the turn, if one did; called once the turn's reply is routed, so
+        the error reaches the tick's handler, as a tick pump's does, without dropping that reply."""
+        if self._pumping is not None and not self._pumping.cancelled() and (error := self._pumping.exception()):
+            raise error
 
     async def _pump_until_ended(self) -> None:
         while True:
@@ -57,12 +54,7 @@ class PumpBesideTurn:
                 await asyncio.wait_for(self._ended.wait(), timeout=self._dispatcher.poll_sec)
             if self._ended.is_set() or self._stop_requested():
                 return
-            try:
-                await self._dispatcher.pump_dispatcher_once()
-            except Exception as exc:  # recorded as a tick exception; raising would drop the turn's finished reply
-                log.exception("turn_pump: the dispatcher pump beside a reactor turn raised; paused until the turn ends")
-                self._record_failure(exc)
-                return
+            await self._dispatcher.pump_dispatcher_once()
 
 
 __all__ = ["PumpBesideTurn"]
