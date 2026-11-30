@@ -53,15 +53,14 @@ import argparse
 import contextlib
 import json
 import os
-import queue
 import sys
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
 from hyperloom.orchestrator.specialists.dsh_launch import DshSessionHome, dsh_sdk_version, prepare_session_home
@@ -82,14 +81,33 @@ from hyperloom_common.llm.deepseek_session import (
 )
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forge_llm_model
 from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harness_reasoning_effort
+from hyperloom_multibranch.specialist.cli_bridge import (
+    CONTEXT_EXCEEDED_STOP,
+    IMPORT_PATH_ENV,
+    IN_FLIGHT_MAX_S,
+    IN_FLIGHT_ROW_S,
+    MAX_TOKENS_STOP,
+    MODEL_REQUEST,
+    PACKAGES,
+    TOOL_CALL,
+    Inbox,
+    Rows,
+    bridge_env,
+    messages,
+    prompt_of,
+    runtime_env,
+    text_of,
+    whole,
+)
+from hyperloom_multibranch.specialist.cli_bridge import ENCODING as _ENCODING
+from hyperloom_multibranch.specialist.cli_bridge import SYSTEM as _SYSTEM
+from hyperloom_multibranch.specialist.cli_bridge import TEXT as _TEXT
+from hyperloom_multibranch.specialist.cli_bridge import USAGE_NAMES as _USAGE_NAMES
 
 #: The module a session runs as its CLI: ``python -m`` this.
 MODULE = "hyperloom_multibranch.specialist.dsh_cli"
 #: The variable that names the runtime's home, which the launcher sets: the conversation's log is kept there.
 HOME_ENV = "DSH_HOME"
-#: The directory this app's packages are imported from, and the variable that names such directories to a Python.
-PACKAGES = Path(__file__).resolve().parents[2]
-IMPORT_PATH_ENV = "PYTHONPATH"
 #: The profile a specialist's conversation boots, and the one a reading run boots.
 SESSION_PROFILE, READING_PROFILE = "sdk", "sdk-minimal"
 #: The rows of :data:`SESSION_PROFILE` an unattended conversation runs without: the tool that asks a person, the one
@@ -136,16 +154,9 @@ SYSTEM_PROMPT_ENV = "DSH_SYSTEM_PROMPT"
 FULL_ACCESS, READ_ONLY = "danger-full-access", "read-only"
 #: How long one protocol request may wait for its answer; a turn's own length is not one request's.
 REQUEST_TIMEOUT_S = 300.0
-#: How often a model call or a tool call in flight is said in the log, well inside the silence a session takes its
-#: CLI for lost after, and how long one call is vouched for: the longest the runtime's own waiting tool blocks.
-IN_FLIGHT_ROW_S = 60.0
-IN_FLIGHT_MAX_S = 3600.0
-#: The rows that say them.
-MODEL_REQUEST, TOOL_CALL = "model_request", "tool_call"
-#: The runtime's failure code for a conversation past its model's window, and how a Claude CLI words that stop.
+#: The runtime's failure code for a conversation past its model's window, and its finish of a reply cut at its cap.
 CONTEXT_EXCEEDED_CODE = "CONTEXT_WINDOW_EXCEEDED"
-CONTEXT_EXCEEDED_STOP = "model_context_window_exceeded"
-MAX_TOKENS_FINISH, MAX_TOKENS_STOP = "max-tokens", "max_tokens"
+MAX_TOKENS_FINISH = "max-tokens"
 _ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT = "assistant/message", "assistant/attempt"
 #: The event of the model call the runtime summarizes with what it drops from a long conversation.
 _COMPACTION_SUMMARY = "compaction/summary"
@@ -154,9 +165,6 @@ _CALL_OPENS = frozenset({"step/start", "llm/retry-started", "compaction/start"})
 _CALL_CLOSES = frozenset({_ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT, "step/end", "turn/end", "compaction/end"})
 #: The events a tool call runs between, and the one that ends every tool call of its session.
 _TOOL_STARTS, _TOOL_RESULT, _TURN_END = "tool/call", "tool/result", "turn/end"
-#: The type of the rows that are no message of the conversation, and of a content block that is text.
-_SYSTEM, _TEXT = "system", "text"
-_ENCODING = "utf-8"
 
 
 class Refused(RuntimeError):
@@ -174,21 +182,6 @@ class Options:
     mcp_config: str | None = None
     one_shot: bool = False
     reading: bool = False
-
-
-class Rows:
-    """The launch's stdout: one JSON row a line, each flushed as it is written, from any thread."""
-
-    def __init__(self, out: TextIO, clock: Callable[[], float] = time.monotonic) -> None:
-        self._out, self._clock, self._lock = out, clock, threading.Lock()
-        self.written_at = clock()
-
-    def write(self, row: Mapping[str, object]) -> None:
-        line = json.dumps(row, ensure_ascii=False) + "\n"
-        with self._lock:
-            self._out.write(line)
-            self._out.flush()
-            self.written_at = self._clock()
 
 
 @dataclass
@@ -309,10 +302,6 @@ class Turn:
         return usage
 
 
-#: The token counts of a row, by the names an Anthropic ``usage`` block gives them.
-_USAGE_NAMES = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
-
-
 def _content(blocks: object) -> list[dict[str, object]]:
     """The harness's content blocks as a Claude message's: text, reasoning as thinking, a tool call as a tool use."""
     out: list[dict[str, object]] = []
@@ -345,14 +334,6 @@ def _arguments(raw: object) -> object:
     return {"arguments": raw}
 
 
-def _text(blocks: object) -> str:
-    return "".join(
-        str(block.get("text") or "")
-        for block in (blocks if isinstance(blocks, list) else [])
-        if isinstance(block, dict) and block.get("type") == _TEXT
-    )
-
-
 def _tool_result(data: Mapping[str, object]) -> dict[str, object] | None:
     message = data.get("message")
     if not isinstance(message, dict):
@@ -360,7 +341,7 @@ def _tool_result(data: Mapping[str, object]) -> dict[str, object] | None:
     block = {
         "type": "tool_result",
         "tool_use_id": str(message.get("toolCallId") or ""),
-        "content": _text(message.get("content")),
+        "content": text_of(message.get("content")),
         "is_error": message.get("isError") is True,
     }
     return {"type": "user", "message": {"role": "user", "content": [block]}}
@@ -405,38 +386,6 @@ def result_row(turn: Turn, outcome: Any, seconds: float) -> dict[str, object]:
     return row
 
 
-def prompt_of(line: str) -> str:
-    """The text of one stream-json user message; a line that is none is the prompt as written."""
-    try:
-        row = json.loads(line)
-    except json.JSONDecodeError:
-        return line.strip()
-    message = row.get("message") if isinstance(row, dict) else None
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        return content
-    return _text(content) if isinstance(content, list) else line.strip()
-
-
-def _other_imports(env: Mapping[str, str]) -> list[str]:
-    """The directories ``env`` names for imports besides this app's packages."""
-    return [entry for entry in env.get(IMPORT_PATH_ENV, "").split(os.pathsep) if entry and Path(entry) != PACKAGES]
-
-
-def bridge_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` as the bridge is launched with it: this app's packages first among what its Python imports. A session's
-    allowlisted environment does not say where they are, so a Python given ``env`` alone would run the copy it has
-    installed, or none, where the app itself runs from a source tree."""
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join([str(PACKAGES), *_other_imports(env)])}
-
-
-def _runtime_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` for the runtime and the commands its tools run, which import as they did before :func:`bridge_env`. The
-    SDK lays it over this process's environment, so the variable is set anew, to nothing when nothing else was named,
-    and not left out."""
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join(_other_imports(env))}
-
-
 def _home() -> Path:
     value = os.environ.get(HOME_ENV, "").strip()
     if not os.path.isabs(value):
@@ -474,7 +423,7 @@ def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
             patch, profile = boot.patch, SESSION_PROFILE
     except (DeepSeekSessionError, SpecialistAgentUnavailableError, OSError) as error:
         raise Refused(str(error)) from error
-    env = _runtime_env({**env, "DSH_TELEMETRY_MODE": "DISABLED"})
+    env = runtime_env({**env, "DSH_TELEMETRY_MODE": "DISABLED"})
     return HarnessLaunch(home, cwd, options.model, effort, env, REQUEST_TIMEOUT_S, profile=profile, patches=(patch,))
 
 
@@ -565,38 +514,6 @@ class Bridge:
                 self._rows.write(row)
 
 
-def _whole(stream: TextIO) -> Iterator[str]:
-    """All that ``stream`` holds as one prompt, as a ``--print`` run takes it."""
-    yield stream.read()
-
-
-def _messages(stream: TextIO) -> Iterator[str]:
-    """The prompt of each message ``stream`` brings, a line each."""
-    for line in stream:
-        if line.strip():
-            yield prompt_of(line)
-
-
-class Inbox:
-    """The prompts stdin brings, read by a thread of its own from the start: a session writes its launch prompt
-    before the runtime is up, and must not wait on a full pipe until it is."""
-
-    def __init__(self, stream: TextIO, prompts: Callable[[TextIO], Iterator[str]]) -> None:
-        self._brought: queue.Queue[str | None] = queue.Queue()
-        threading.Thread(target=self._fill, args=(stream, prompts), name="dsh-stdin", daemon=True).start()
-
-    def _fill(self, stream: TextIO, prompts: Callable[[TextIO], Iterator[str]]) -> None:
-        # A stream closed under the reader as the process ends is the end of what it brings.
-        with contextlib.suppress(OSError, ValueError):
-            for prompt in prompts(stream):
-                self._brought.put(prompt)
-        self._brought.put(None)
-
-    def __iter__(self) -> Iterator[str]:
-        while (prompt := self._brought.get()) is not None:
-            yield prompt
-
-
 def parse(argv: Sequence[str] | None) -> Options:
     parser = argparse.ArgumentParser(prog=f"python -m {MODULE}", description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--model", default="", help="the harness model; DSH_MODEL's, or the default, when not given")
@@ -624,7 +541,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the messages stdin brings as turns of one conversation until it ends, or, for ``--print``, the one prompt
     it holds; the exit code."""
     options = parse(argv)
-    inbox = Inbox(sys.stdin, _whole if options.one_shot else _messages)
+    inbox = Inbox(sys.stdin, whole if options.one_shot else messages)
     bridge = Bridge(options, Rows(sys.stdout))
     try:
         bridge.start(Path.cwd())
