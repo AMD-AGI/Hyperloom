@@ -358,7 +358,7 @@ class SpecialistRunner:
     async def _prepare(self, ctx: RunnerContext) -> "_PreparedRun":
         """Run the shared setup phase before dispatch.
 
-        Resolves the domain, gap, turn budget and workspace, optionally
+        Resolves the domain, gap and workspace, optionally
         provisions a git worktree, assembles the system/user prompts and
         writes the initial prompt + heartbeat artifacts.
 

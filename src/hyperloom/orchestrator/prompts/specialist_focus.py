@@ -128,8 +128,7 @@ def _focus_research_scout_specialist(
         inp: Assembled prompt inputs for the current dispatch.
 
     Returns:
-        Prompt lines highlighting already-proven priors and steering the
-        scout toward net-new findings.
+        Prompt lines listing already-proven priors and the research sources.
     """
     proven_lines: list[str] = []
     if inp.already_proven:

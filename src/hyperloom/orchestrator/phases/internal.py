@@ -102,7 +102,6 @@ class InternalTasksPhase(CoordinatorCollaborator):
                 "sources; do not benchmark or patch."
             ),
             "gap_layer": "research",
-            # Depth bounded by wall-clock budget, not turns (max_turns omitted).
             "source": "coordinator_internal",
             "reason": str(reason),
             "seen_pr_ids": seen,

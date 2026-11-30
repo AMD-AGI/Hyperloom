@@ -228,9 +228,7 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
 
 def _auto_retry_note_block(inp: SpecialistPromptInputs) -> list[str]:
     """Heads-up block when this dispatch is a bounded auto-retry of a prior
-    transient (timeout / crash / stale-heartbeat) attempt. Advisory only —
-    the mandate is unchanged; the note nudges the specialist to scope its work
-    so it finishes within budget this time.
+    transient (timeout / crash / stale-heartbeat) attempt.
 
     Args:
         inp: The specialist prompt inputs (reads ``auto_retry_reason``).

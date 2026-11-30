@@ -390,8 +390,7 @@ def _render_measured_impact(raw: Any) -> str:
 
 # Section 5c — Known pitfalls (anti-priors from prior REVERTs)
 def _section_pitfalls(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the recipe row's ``pitfalls`` from prior REVERTs (description +
-    severity); framed as forbidden paths, not suggestions.
+    """Render the recipe row's ``pitfalls`` from prior REVERTs (description + severity).
 
     Rows are the flat ``{description, severity, ...}`` shape ``Recipe.to_dict``
     writes, normalised by ``recipe_kb_t0``.

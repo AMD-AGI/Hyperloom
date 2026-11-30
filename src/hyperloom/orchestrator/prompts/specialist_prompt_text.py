@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 
-#: Section 1 lines between the capability and deliverable lines: thoroughness, proposal cap, division of labour.
+#: Section 1 lines between the capability and deliverable lines: thoroughness, division of labour.
 IDENTITY_MANDATE_LINES: tuple[str, ...] = (
     "to be thorough. Be creative. Investigate deeply. One-turn shortcuts",
     "are discouraged when a real bottleneck is on the table — but stop once",

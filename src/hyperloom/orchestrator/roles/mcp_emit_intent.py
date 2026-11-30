@@ -28,8 +28,7 @@ from .mcp_sdk import build_sdk_mcp_server
 log = logging.getLogger(__name__)
 
 
-# Vocabulary a required-field name cannot carry on its own: closed value sets, numeric bounds, and the optional dials
-# each type honours.
+# Vocabulary a required-field name cannot carry on its own: closed value sets and the optional dials each type honours.
 _PAYLOAD_FIELD_NOTES: dict[IntentType, tuple[str, ...]] = {
     IntentType.EXTEND_LEASE: ("reason is optional",),
     IntentType.PRUNE_BRANCH: ("scope ∈ family|queued",),

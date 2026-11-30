@@ -18,10 +18,9 @@ __all__ = ["held_domain"]
 
 
 def held_domain(params: Mapping[str, Any]) -> str:
-    """The catalogue domain a specialist dispatch holds, or ``""`` when it holds none.
+    """The catalogue domain of a single-domain specialist dispatch, or ``""`` for any other.
 
-    Only a dispatch whose profile scope is ``domain`` holds one. The Coordinator-owned custom specialist holds none
-    either: Orchestration cannot delegate it.
+    The Coordinator-owned custom specialist has none either: Orchestration cannot delegate it.
     """
     p = dict(params)
     domain = dispatch_domain(p)
