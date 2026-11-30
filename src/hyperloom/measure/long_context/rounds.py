@@ -3,7 +3,7 @@
 
 """The pass of the check: one server of the test's own launch answers every prompt, and what it answered is recorded.
 
-The server is the test's own, which the backend gives (``short_prompts.rounds.PassHost``); the check boots none. This module
+The server is the test's own, which the backend gives (:class:`PassHost`); the check boots none. This module
 owns the order, the time budget and what is recorded. A launch that serves less context than the prompts need is refused
 before a prompt is sent; a server that cannot be reached, a request that fails
 and a phase cap that leaves prompts unsent each end the check ``incomplete`` with the reason, never as a pass.
@@ -18,22 +18,64 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, PROMPT_ERROR, PROMPT_NOT_RUN, PROMPT_OK
-from hyperloom.measure.long_context.client import complete_text
+from hyperloom.measure.long_context.client import CompletionError, complete_text, discover_model, request_timeout
 from hyperloom.measure.long_context.outputs import OutputsFile, PromptEntry, RunFacts, read_outputs, write_outputs
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.long_context.prompts import Prompt
-from hyperloom.measure.short_prompts.client import CompletionError, request_timeout
-from hyperloom.measure.short_prompts.rounds import PassFailed, PassHost, Serving, model_of
 
-__all__ = ["CheckServer", "run_long_context"]
+__all__ = ["CheckServer", "PassFailed", "PassHost", "Serving", "model_of", "run_long_context"]
 
 log = logging.getLogger(__name__)
 
 _PHASE_CAP = "the phase cap ended the check before every prompt was sent"
 _REQUEST_CAP = "the phase cap ended this prompt's request"
+
+
+class PassFailed(Exception):
+    """A server that could not be reached; the message is the reason recorded for it."""
+
+
+@dataclass(frozen=True)
+class Serving:
+    """A running server: where it listens, and the model name to fall back on when it does not list its own."""
+
+    base_url: str
+    model: str = ""
+
+
+class PassHost(Protocol):
+    """Gives a check the test's own server; it starts no server of its own."""
+
+    async def start(self, index: int, deadline: float) -> Serving:
+        """The server of process ``index`` (the test's own: 0), to answer before ``deadline`` (a ``time.monotonic()``
+        instant).
+
+        Raises:
+            PassFailed: There is no server to ask.
+        """
+
+    async def stop(self) -> None:
+        """Release what ``start`` gave; called after every start, also one that raised."""
+
+    def should_stop(self) -> bool:
+        """Whether the run is being stopped, so the check is to end."""
+
+
+def model_of(serving: Serving, deadline: float) -> str:
+    """The model the server lists, else the name ``serving`` falls back on.
+
+    Raises:
+        CompletionError: The server lists no model and ``serving`` names none.
+    """
+    try:
+        return discover_model(serving.base_url, request_timeout(deadline))
+    except CompletionError:
+        if serving.model:
+            return serving.model
+        raise
 
 
 def _unanswered(prompt: Prompt, status: str, reason: str, seconds: float = 0.0) -> PromptEntry:

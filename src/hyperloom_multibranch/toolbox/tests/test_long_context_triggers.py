@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Which tests run the long-context check: the short-prompt check's lever list and always purposes,
-read from the same pack entries, and a request that forces it; and that it is on by default, with ``off`` to disable it."""
+"""Which tests run the long-context check: the rule pack's lever list and always purposes, and a request that forces it;
+and that it is on by default, with ``off`` to disable it."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from hyperloom.measure.long_context.build import DEFAULT_SEED, build_entry
 from hyperloom.measure.long_context.plan import LENGTH_BOUND
 from hyperloom.measure.long_context.tests.support import LENGTH, encode
 from hyperloom_multibranch.toolbox import long_context as long_context_module
-from hyperloom_multibranch.toolbox import short_prompts
 from hyperloom_multibranch.toolbox.long_context import (
     LONG_CONTEXT_ENV,
     LongContextSetup,
@@ -28,12 +27,11 @@ from hyperloom_multibranch.toolbox.long_context import (
     default_long_context,
     environment_long_context,
 )
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup, blob_patch_files, no_patch_files
+from hyperloom_multibranch.toolbox.check_triggers import blob_patch_files, no_patch_files
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, req
-from hyperloom_multibranch.toolbox.tests.test_short_prompt_triggers import ATTENTION_FILE, MOE_FILE, _sglang
+from hyperloom_multibranch.toolbox.tests.test_check_triggers import ATTENTION_FILE, MOE_FILE, _sglang
 
 SETUP = LongContextSetup("long-context-test", "a" * 64, LENGTH)
-SHORT = ShortPromptSetup("short-prompts-test", "b" * 64)
 PARENT = Recipe(base_image_digest=IMAGE, launch=LaunchConfig("--max-running-requests 128", {}))
 #: A context limit whose set, less the 128 tokens an answer may have, is the test sets' length.
 MODEL_LIMIT = LENGTH + 128
@@ -54,13 +52,13 @@ def _launch(server_args: str = "--max-running-requests 128", **envs: str) -> Rec
     ],
     ids=["attention-env", "kv-layout-env", "attention-arg", "all-reduce-env", "batch-arg"],
 )
-def test_a_lever_on_the_short_prompt_list_runs_the_check_and_one_off_it_does_not(candidate, trigger) -> None:
+def test_a_lever_on_the_list_runs_the_check_and_one_off_it_does_not(candidate, trigger) -> None:
     plan = decide(req(), PARENT, candidate, SETUP, no_patch_files)
 
     assert (plan and plan.trigger) == trigger
 
 
-def test_a_patch_runs_it_by_the_files_it_changes_as_the_short_prompt_check_reads_them(tmp_path: Path) -> None:
+def test_a_patch_runs_it_by_the_files_it_changes(tmp_path: Path) -> None:
     blobs = LocalBlobStore(tmp_path / "blobs")
     parent, attention, _ = _sglang(blobs, tmp_path / "a", ATTENTION_FILE)
     _, moe, _ = _sglang(blobs, tmp_path / "m", MOE_FILE)
@@ -69,20 +67,6 @@ def test_a_patch_runs_it_by_the_files_it_changes_as_the_short_prompt_check_reads
 
     assert touching is not None and touching.trigger == (f"patch-file sglang {ATTENTION_FILE}",)
     assert decide(req(), parent, moe, SETUP, blob_patch_files(blobs)) is None
-
-
-@pytest.mark.parametrize(
-    "candidate",
-    [_launch(SGLANG_USE_AITER_ATTN="1"), _launch(AITER_CUSTOM_AR_MAX_SIZE="1"), _launch("--attention-backend aiter")],
-    ids=["attention-env", "all-reduce-env", "attention-arg-replacing"],
-)
-@pytest.mark.parametrize("purpose", [Purpose.EXPLORE, Purpose.FINAL, Purpose.BASELINE, Purpose.HEALTH])
-def test_both_checks_read_one_list_so_they_trigger_on_the_same_change_and_purpose(candidate, purpose) -> None:
-    request = req(purpose=purpose)
-    short = short_prompts.decide(request, PARENT, candidate, SHORT, no_patch_files)
-    long = decide(request, PARENT, candidate, SETUP, no_patch_files)
-
-    assert (long and long.trigger) == (short and short.trigger)
 
 
 @pytest.mark.parametrize(
@@ -100,11 +84,9 @@ def test_a_final_candidate_and_the_roots_baseline_run_it_with_no_change_and_noth
     assert (plan and plan.trigger) == trigger
 
 
-def test_a_lead_adoption_forces_the_short_prompt_check_only_and_a_forced_long_context_check_says_so() -> None:
-    adoption = req(consistency_check=True)
+def test_a_forced_long_context_check_says_so() -> None:
     forced = req(long_context_check=True)
 
-    assert decide(adoption, PARENT, PARENT, SETUP, no_patch_files) is None
     plan = decide(forced, PARENT, _launch(SGLANG_USE_AITER_ATTN="1"), SETUP, no_patch_files)
     assert plan is not None and plan.trigger == ("request long_context_check", "env SGLANG_USE_AITER_ATTN=1")
 

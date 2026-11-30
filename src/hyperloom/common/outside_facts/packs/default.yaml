@@ -554,27 +554,25 @@ facts:
     kind: names
     project: aiter (the prefill kernels the framework image serves with) and the framework that calls them
     reason: >-
-      aiter's vectorized_5d mha_batch_prefill gave wrong output for short sequences in about one server process in three,
-      and a long, batched, averaged evaluation (GSM8K) did not see it. The check asks a test's own server, after its rounds,
-      the same short prompts greedily, and compares the answers of every test of one recipe (each test's server is one
-      launch; the check boots none); max_new_tokens is how many tokens each prompt may generate, phase_cap_sec how long the
-      check may take before it ends incomplete, and always_purposes the test purposes that run it
-      whatever their recipe change is (a baseline measures the inconsistency the rule gate holds every candidate to, a
-      final candidate is the one that ships). The values are read as numbers and words by the toolbox.
+      An approximation in attention can leave a long, batched, averaged evaluation (GSM8K) untouched and still lose what
+      sits far back in a long prompt, so the long-context check asks a test's own server, after its rounds, a staged set
+      of long prompts greedily (the check boots none). always_purposes are the test purposes that run it whatever their
+      recipe change is (a baseline's check is the root's reading every candidate is judged after, a final candidate is
+      the one that ships). The value is read as words by the toolbox. The id is the one the entry had while the
+      short-prompt consistency check also read it, so a pack written then still loads; the names that check read
+      (max_new_tokens, phase_cap_sec) are no longer read.
     names:
-      max_new_tokens: "32"
-      phase_cap_sec: "1200"
       always_purposes: "baseline final"
     examples:
-      - "hyperloom_multibranch.toolbox.short_prompts: the plan of a test that runs the check takes its token budget and time cap from these names"
-      - "hyperloom_multibranch.toolbox.short_prompts: a test whose purpose is one of always_purposes runs the check, with the purpose as the reason"
+      - "hyperloom_multibranch.toolbox.check_triggers: a test whose purpose is one of always_purposes runs the long-context check, with the purpose as the reason"
 
   short_prompt_touch:
     kind: log_regex
     project: aiter (the prefill kernels the framework image serves with) and the framework that calls them
     reason: >-
-      A recipe change that can alter what an attention, KV-cache or prefill kernel computes needs the short-prompt check;
-      the toolbox renders the change from the parent recipe to the candidate as lines and the check runs when any line
+      A recipe change that can alter what an attention, KV-cache or prefill kernel computes needs the long-context check
+      (the id is the one the entry had while the short-prompt consistency check also read it); the toolbox renders
+      the change from the parent recipe to the candidate as lines and the check runs when any line
       matches. A line is "arg <flag> <value>" for a server argument that differs ("(unset)" where a side lacks it), "env
       <name>=<value>" for a launch variable, "ref <component> <parent ref>-><candidate ref>" for a component moved to
       another upstream commit, "patch <component> <path>" for a patch added or removed (its path is named by its hash, so
@@ -594,7 +592,7 @@ facts:
       directories, the rest is MoE and all-reduce), decode not as a video decoder nor in a MoE or GEMM file, and a
       vision encoder's file does not count at all (the prompts are text). A patch to a model's file (a "models/"
       directory) counts too: it holds the model's attention forward (DeepSeek's MLA, llama's), and a wrong-output bug
-      the check would have caught costs more than the six boots the check takes. aiter is judged by the files of its
+      the check would have caught costs more than the check's run on the test's own server. aiter is judged by the files of its
       patch like any component, so a GEMM or MoE patch to aiter does not touch. Which flags, variables, components and
       files touch attention is the project's to say, so they are here and not in code.
     pattern: |-

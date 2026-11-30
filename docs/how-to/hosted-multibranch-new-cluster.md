@@ -305,13 +305,13 @@ of different accounts can each rename into it. Run the build with `umask 022` so
 staging. A test whose application staging differs from the runner's published one fails with `preflight_mismatch`,
 naming each package that differs.
 
-A new cluster also needs the prompt set staged into the runner cache, with its own command, run where the cache is
-written, on a host that has the model's tokenizer files. Without it, a test that asks for the short-prompt consistency
-check cannot load it:
+A session whose host sees the runner cache stages the model's long-context prompt set there itself, when a test first
+needs it. To stage it ahead, run its command where the cache is written, on a host that has the model's tokenizer files,
+with the context the session's launch serves:
 
 ```shell
-PYTHONPATH=src python -m hyperloom.measure.short_prompts.build --model /mnt/shared/models/<model> \
-    --cache /mnt/shared/hyperloom/runner-cache
+PYTHONPATH=src python -m hyperloom.measure.long_context.build --model /mnt/shared/models/<model> \
+    --cache /mnt/shared/hyperloom/runner-cache --served-context <tokens>
 ```
 
 Run it with `umask 022` too: it creates the entry's directories and manifest with the process's umask, and the

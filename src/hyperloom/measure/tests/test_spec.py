@@ -27,7 +27,6 @@ from hyperloom_common.gpu_card import GpuCard
 from hyperloom.measure import spec as spec_module
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.spec import (
     MeasurementSpec,
     blob_input_path,
@@ -608,14 +607,15 @@ def _short_prompts(**changes: Any) -> dict[str, Any]:
     return {**plan, **changes}
 
 
-def test_a_sheet_that_asks_for_the_short_prompt_check_carries_the_plan_and_the_schema_allows_it() -> None:
+def test_a_sheet_written_while_the_short_prompt_check_existed_still_reads_and_its_plan_is_left_out() -> None:
     document = _edit(lambda d: d["procedure"].update(short_prompts=_short_prompts()))
 
     spec = MeasurementSpec.from_document(document)
 
-    assert spec.procedure.short_prompts is not None and spec.procedure.short_prompts.max_new_tokens == 32
+    assert spec == MeasurementSpec.from_document(spec_document())
+    assert "short_prompts" not in spec.to_document()["procedure"]
     assert list(VALIDATOR.iter_errors(document)) == []
-    assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
+    assert _fp(document) == _fp(spec_document()), "the plan it carried is no part of the measurement"
 
 
 def test_a_sheet_that_gives_the_boot_a_budget_carries_it_and_the_schema_allows_it() -> None:
@@ -665,38 +665,6 @@ def test_a_card_that_breaks_its_contract_is_refused_by_the_reader_and_the_schema
     assert list(VALIDATOR.iter_errors(document)) != []
 
 
-def test_a_sheet_that_asks_for_none_has_no_such_key_so_its_bytes_and_hash_are_unchanged() -> None:
-    spec = MeasurementSpec.from_document(spec_document())
-
-    assert spec.procedure.short_prompts is None and "short_prompts" not in spec.to_document()["procedure"]
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"max_new_tokens": 0}, "must be at least 1"),
-        ({"processes": 6}, "unknown key 'processes'"),
-        ({"prompts_sha256": "nope"}, "does not match"),
-        ({"prompt_set": "Bad Key"}, "does not match"),
-        ({"phase_cap_sec": "slow"}, "expected a number"),
-        ({"trigger": [""]}, "non-empty string"),
-        ({"extra": 1}, "unknown key 'extra'"),
-    ],
-)
-def test_a_short_prompt_plan_that_breaks_its_contract_is_refused_by_the_reader_and_the_schema(change, message) -> None:
-    document = _edit(lambda d: d["procedure"].update(short_prompts=_short_prompts(**change)))
-
-    with pytest.raises(DocumentError, match=message):
-        MeasurementSpec.from_document(document)
-    assert list(VALIDATOR.iter_errors(document)) != []
-
-
-def test_the_fingerprint_changes_with_the_short_prompt_plan_because_the_measurement_then_is_another() -> None:
-    base = _fp(spec_document())
-
-    assert _fp(_edit(lambda d: d["procedure"].update(short_prompts=_short_prompts()))) != base
-
-
 def _long_context(**changes: Any) -> dict[str, Any]:
     plan = {
         "prompt_set": "long-context-0123456789abcdef",
@@ -716,7 +684,6 @@ def test_a_sheet_that_asks_for_the_long_context_check_carries_the_plan_and_the_s
     spec = MeasurementSpec.from_document(document)
 
     assert spec.procedure.long_context is not None and spec.procedure.long_context.length == 131072
-    assert spec.procedure.short_prompts is None
     assert list(VALIDATOR.iter_errors(document)) == []
     assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
 
@@ -762,15 +729,10 @@ def test_the_fingerprint_changes_with_the_long_context_plan_because_the_measurem
     assert _fp(_edit(lambda d: d["procedure"].update(long_context=_long_context()))) != base
 
 
-@pytest.mark.parametrize(
-    "make",
-    [
-        lambda cap: ShortPromptPlan("short-prompts-test", "a" * 64, phase_cap_sec=cap),
-        lambda cap: LongContextPlan("long-context-test", "a" * 64, 4096, phase_cap_sec=cap),
-    ],
-    ids=["short-prompts", "long-context"],
-)
-def test_a_plan_is_built_only_with_a_phase_cap_its_reader_accepts_so_what_it_writes_reads_back(make) -> None:
+def test_a_plan_is_built_only_with_a_phase_cap_its_reader_accepts_so_what_it_writes_reads_back() -> None:
+    def make(cap: float) -> LongContextPlan:
+        return LongContextPlan("long-context-test", "a" * 64, 4096, phase_cap_sec=cap)
+
     with pytest.raises(DocumentError, match="phase_cap_sec"):
         make(0.5)
     plan = make(1.0)

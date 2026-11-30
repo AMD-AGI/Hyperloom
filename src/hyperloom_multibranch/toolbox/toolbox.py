@@ -82,7 +82,6 @@ from hyperloom_multibranch.toolbox.pending_builds import (
 )
 from hyperloom_multibranch.toolbox.quarantine import Quarantine
 from hyperloom_multibranch.toolbox.long_context import with_root_reading
-from hyperloom_multibranch.toolbox.short_prompt_pool import ShortPromptPool, pooled_result
 from hyperloom_multibranch.toolbox.queue import QueuedTest, QueuePolicy, State, WorkQueue
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.submission_log import LogEntry, SubmissionLog
@@ -112,10 +111,8 @@ class ToolboxStores:
 
     ``sink`` takes the requests, results and withdrawals, ``health`` holds the quarantine list, ``claims`` hands the
     claim of a request over, ``records`` is searched when a restart recovers unfinished tests (both may be ``None``).
-    ``builds`` drives the native build store; without one no test waits for a build. ``short_prompt_pool`` keeps the
-    short-prompt answers of every test per recipe (``short_prompt_pool``); without one no test's check is pooled and each
-    test is judged on its own server's answers alone. ``leases`` keeps the leases of cards outside the tests; without it
-    no lease is recorded.
+    ``builds`` drives the native build store; without one no test waits for a build. ``leases`` keeps the leases of
+    cards outside the tests; without it no lease is recorded.
     """
 
     log: SubmissionLog
@@ -124,7 +121,6 @@ class ToolboxStores:
     claims: ClaimService | None = None
     records: RecordSearch | None = None
     builds: BuildDriver | None = None
-    short_prompt_pool: ShortPromptPool | None = None
     leases: LeaseSink | None = None
 
 
@@ -179,7 +175,6 @@ class RealToolbox:
         self._executor = executor
         self._queue = WorkQueue(tuning.policy or QueuePolicy())
         self._quarantine = Quarantine(stores.health)
-        self._pool = stores.short_prompt_pool
         self._acceptance = Acceptance(
             acceptance,
             is_accepted=self._is_accepted,
@@ -746,17 +741,8 @@ class RealToolbox:
                 builds=self._builds.charges(item.request_id),
             )
         builds = self._builds.charges(item.request_id)
-        result = await asyncio.to_thread(self._pooled, item.request_id, result)
         result = with_root_reading(item.request, result, self._log.entries())
         return replace(result, request_id=item.request_id, queued_at=item.queued_at, builds=builds)
-
-    def _pooled(self, request_id: str, result: TestResult) -> TestResult:
-        """``result`` with its short-prompt check compared over every process pooled for its recipe; as it is when the
-        toolbox keeps no pool or does not know where the test's output landed."""
-        entry = self._log.get(request_id)
-        if self._pool is None or self.trace_root is None or entry is None:
-            return result
-        return pooled_result(self._pool, entry.recipe_digest, result, self.trace_root)
 
     # --- native builds -------------------------------------------------------------------------------------------
 

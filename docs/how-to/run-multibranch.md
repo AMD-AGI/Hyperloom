@@ -42,10 +42,9 @@ fails it the same way when that directory cannot be written.
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
-The short-prompt and long-context consistency checks are on by default and, when a test runs them, run on its own
-server, reading a prompt set staged in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_SHORT_PROMPTS`
-names the short-prompt set's key and `HYPERLOOM_LONG_CONTEXT` the long-context set's; `off` turns that check off.
-Unset, each uses the session model's own set: the local measurement stages it when it is missing, `--measurement
+The long-context check is on by default and, when a test runs it, runs on its own server, reading a prompt set staged
+in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_LONG_CONTEXT` names the set's key; `off` turns the
+check off. Unset, it uses the session model's own set: the local measurement stages it when it is missing, `--measurement
 hosted` runs the check only when it is already staged. A named set that is not staged refuses the measurement before
 any test starts.
 
