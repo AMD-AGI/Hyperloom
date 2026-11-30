@@ -315,16 +315,7 @@ class IntentRouter(CoordinatorCollaborator):
                 IntentType.SEND_MESSAGE: self._handle_send_message,
                 IntentType.ALERT: self._handle_alert,
             }
-            handler = handlers.get(it)
-            if handler is not None:
-                await handler(source, intent)
-            else:
-                # Unknown / unhandled intent — record for replay.
-                await self.bus.record_observation(
-                    source,
-                    "observation",
-                    {"intent": it.value, "payload": intent.payload},
-                )
+            await handlers[it](source, intent)
         except (asyncio.CancelledError, KeyboardInterrupt):
             raise
         except Exception as exc:  # isolation boundary: one routed intent
@@ -673,17 +664,6 @@ class IntentRouter(CoordinatorCollaborator):
         )
         await self.bus.append_and_seq(request_msg)
 
-        if target_agent != "kernel_agent":
-            await self._reply(
-                request_msg,
-                {
-                    "status": "failed",
-                    "error_class": "unknown_target_agent",
-                    "error": f"no handler registered for target_agent={target_agent!r}",
-                },
-                source=_AUTO_REJECT,
-            )
-            return
         if not bool(self.shared_state.kernel_enabled):
             await self._reply(
                 request_msg,
