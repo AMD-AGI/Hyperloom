@@ -45,7 +45,7 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from hyperloom_common import bwrap as bwrap_module
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.shared_storage import current_umask
-from hyperloom.common import agent_isolation, visible_devices
+from hyperloom.common import agent_isolation, codex_session, visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -1178,13 +1178,15 @@ def test_an_unnamed_image_fails_loudly_before_creating_anything(
 
 
 def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
-    """Credential only the OpenAI side, so the specialists run the codex CLI on ``model`` while the judge keeps
-    ``CLAUDE_MODEL``."""
+    """Credential only the OpenAI side, so the specialists run Codex on ``model`` while the judge keeps
+    ``CLAUDE_MODEL``; its SDK counts as installed."""
 
     for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
     monkeypatch.setenv("CODEX_MODEL", model)
+    monkeypatch.setattr(codex_session, "load_codex_sdk", lambda: SimpleNamespace())
 
 
 @pytest.mark.parametrize(

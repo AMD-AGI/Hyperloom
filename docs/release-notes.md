@@ -20,6 +20,18 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session's Codex specialists keep their conversation.**
+  A `codex` specialist ran `codex exec`: one prompt per launch, so it was
+  never woken with what arrived for its branch, never resumed, and its
+  tokens were counted only when a launch ended. It now runs Codex's
+  app-server through the Codex SDK and works as a `claude` one does: one
+  conversation across turns, woken with what arrives, resumed after a crash
+  or an idle end from the thread kept in the branch's `session/.codex`, its
+  spend recorded at each turn's end and a call in flight said in its log
+  every minute. It needs the Codex SDK and the `OPENAI_BASE_URL` /
+  `OPENAI_API_KEY` gateway, and no `codex` on `PATH`; without the SDK or the
+  gateway the session is refused before it is created. See
+  [Run a multi-branch session](how-to/run-multibranch.md).
 - **A multi-branch session's specialists can run on the DeepSeek Harness.**
   `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
   it ignored: `claude` or `codex` pins the specialists' CLI instead of the

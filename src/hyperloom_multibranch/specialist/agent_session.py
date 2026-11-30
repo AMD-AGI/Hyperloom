@@ -38,10 +38,10 @@ refused as too long, and a resumed CLI that crashes again before finishing a tur
 resume the CLI refuses at once is followed by a fresh session in the same run, with a notice and no crash. A
 conversation record that cannot be read means a fresh session and a warning.
 
-The DeepSeek Harness runs behind :mod:`~hyperloom_multibranch.specialist.dsh_cli`, which reads and writes what a
-Claude CLI does, so all that is said here of a Claude CLI holds for it: it lives across turns, logs each model call as
-it ends and a model call in flight every minute, and resumes a conversation from the log its runtime keeps in the
-workspace.
+Codex and the DeepSeek Harness run behind a bridge (:mod:`~hyperloom_multibranch.specialist.codex_cli`,
+:mod:`~hyperloom_multibranch.specialist.dsh_cli`) that reads and writes what a Claude CLI does, so all that is said
+here of a Claude CLI holds for them: each lives across turns, logs each model call as it ends and a call in flight
+every minute, and resumes a conversation from what its runtime keeps in the workspace.
 
 A launch, and the message that wakes a CLI once the integration head moved, say what the integration head holds and
 what of it the branch head lacks (:mod:`~hyperloom_multibranch.specialist.following`). A branch whose specialist asked
@@ -78,6 +78,7 @@ from hyperloom.orchestrator.specialists.agent_runner import (
     InteractiveAgentRunner,
     McpEndpoint,
 )
+from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
 from hyperloom.orchestrator.specialists.reap_watch import PROCESS_LOG_NAME
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
@@ -100,8 +101,9 @@ from hyperloom_multibranch.contracts.blackboard.exhausted import exhausted_refus
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind, UsageSource
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, SpecialistTokens
+from hyperloom_multibranch.specialist.cli_bridge import bridge_env
+from hyperloom_multibranch.specialist.codex_cli import MODULE as CODEX_CLI
 from hyperloom_multibranch.specialist.dsh_cli import MODULE as DSH_CLI
-from hyperloom_multibranch.specialist.dsh_cli import bridge_env
 from hyperloom_multibranch.specialist.following import (
     REROOT,
     Followed,
@@ -168,6 +170,8 @@ PROMPT_FILE, ROLE_FILE, DONE_FILE, HEARTBEAT_FILE, CLI_SESSION_FILE = (
     "cli_session.json",
 )
 _RUNNING = "running"
+#: The backends that run behind a bridge of this app, and the module of each.
+_BRIDGED = {AGENT_BACKEND_CODEX: CODEX_CLI, AGENT_BACKEND_DEEPSEEK: DSH_CLI}
 #: The mode these files had when written with ``write_bytes`` under the default umask.
 _SHARED_MODE = 0o644
 
@@ -204,8 +208,9 @@ class DevLeaseHolder(Protocol):
 
 @dataclass(frozen=True)
 class AgentCommand:
-    """The agent CLI a specialist runs: ``claude``, ``codex``, or the DeepSeek Harness, whose ``executable`` is the
-    Python that runs its bridge (:mod:`~hyperloom_multibranch.specialist.dsh_cli`)."""
+    """The agent CLI a specialist runs: ``claude``, or Codex or the DeepSeek Harness, whose ``executable`` is the
+    Python that runs its bridge (:mod:`~hyperloom_multibranch.specialist.codex_cli`,
+    :mod:`~hyperloom_multibranch.specialist.dsh_cli`)."""
 
     backend: str
     executable: str
@@ -216,40 +221,22 @@ class AgentCommand:
         if self.backend not in AGENT_BACKEND_CHOICES:
             raise ValueError(f"a specialist runs claude, codex or deepseek, not {self.backend!r}")
 
-    @property
-    def interactive(self) -> bool:
-        """Whether one CLI takes message after message on its stdin; codex exec reads one prompt and ends."""
-        return self.backend != AGENT_BACKEND_CODEX
-
     def env(self, env: Mapping[str, str]) -> dict[str, str]:
-        """``env`` as the CLI is launched with it: the DeepSeek Harness's bridge is a module of this app, so its
-        Python is told where this app's packages are (:func:`~hyperloom_multibranch.specialist.dsh_cli.bridge_env`)."""
-        return bridge_env(env) if self.backend == AGENT_BACKEND_DEEPSEEK else dict(env)
+        """``env`` as the CLI is launched with it: a bridge is a module of this app, so its Python is told where this
+        app's packages are (:func:`~hyperloom_multibranch.specialist.cli_bridge.bridge_env`)."""
+        return bridge_env(env) if self.backend in _BRIDGED else dict(env)
 
     def argv(self, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = "") -> tuple[str, ...]:
-        """The command line; the socket adds the MCP configuration. A Claude CLI and the DeepSeek Harness start the
-        conversation ``session_id``, or go on with ``resume_id``; codex takes neither."""
-        if self.backend == AGENT_BACKEND_CODEX:
-            model = ("-m", self.model) if self.model else ()
-            bypass = "--dangerously-bypass-approvals-and-sandbox"
-            return (
-                self.executable,
-                "exec",
-                "--json",
-                "--skip-git-repo-check",
-                bypass,
-                "-C",
-                str(worktree),
-                *model,
-                *self.extra_args,
-                "-",
-            )
+        """The command line; the socket adds the MCP configuration. Every CLI starts the conversation
+        ``session_id``, or goes on with ``resume_id``."""
         model = ("--model", self.model) if self.model else ()
         role = ("--system-prompt-file", str(role_file))
         conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
-        if self.backend == AGENT_BACKEND_DEEPSEEK:
-            # The harness works in the directory it is started in, which the socket makes the worktree.
-            return (self.executable, "-m", DSH_CLI, *role, *model, *conversation, *self.extra_args)
+        if self.backend in _BRIDGED:
+            # A bridge works in the directory it is started in, which the socket makes the worktree.
+            bypass = (CODEX_BYPASS_FLAG,) if self.backend == AGENT_BACKEND_CODEX else ()
+            bridge = _BRIDGED[self.backend]
+            return (self.executable, "-m", bridge, *role, *model, *conversation, *bypass, *self.extra_args)
         return (
             self.executable,
             "--print",
@@ -269,13 +256,9 @@ class AgentCommand:
             *self.extra_args,
         )
 
-    def stdin(self, role: str, prompt: str) -> str:
-        """What the CLI reads first: codex takes no system prompt file, so its role opens the prompt."""
-        return self.message(prompt) if self.interactive else f"{role}\n\n{prompt}"
-
     @staticmethod
     def message(text: str) -> str:
-        """``text`` as one stream-json user message, the line an interactive CLI reads as its next turn."""
+        """``text`` as one stream-json user message, the line a CLI reads as its next turn."""
         content = [{"type": "text", "text": text}]
         return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
 
@@ -415,8 +398,6 @@ class AgentSession:
             integration_section(holdings),
         )
         seen = _Seen((await self._place.blackboard.poll(branch)).cursor, len(recent), integration=integration)
-        if not self._setup.command.interactive:
-            return _Launch(prompt, seen)
         cli = _CliState(
             str(uuid.uuid4()), head=head, integration=integration, seen_cursor=seen.cursor, logged=seen.logged
         )
@@ -428,8 +409,6 @@ class AgentSession:
 
         The worktree is kept as the CLI left it while the branch head did not move, so its uncommitted edits survive;
         the CLI is shown what arrived from where the conversation's last finished turn had seen up to."""
-        if not self._setup.command.interactive:
-            return None
         cli = await asyncio.to_thread(self._read_cli)
         if cli is None or not cli.resumable:
             return None
@@ -484,13 +463,11 @@ class AgentSession:
 
     async def _run_launch(self, grant: SpecialistGrant, launch: _Launch) -> _Ended | None:
         """Run ``launch``'s CLI to its end; ``None`` when the session was stopped meanwhile."""
-        if launch.cli is not None:
-            await asyncio.to_thread(self._write_cli, launch.cli)
+        await asyncio.to_thread(self._write_cli, launch.cli)
         spec = await asyncio.to_thread(self._spec, grant, launch)
         clock, started = self._setup.clock, self._setup.clock()
         self._recorded = {}
-        if self._setup.command.interactive:
-            launch.turns = TurnLog(self._place.workspace / PROCESS_LOG_NAME)
+        launch.turns = TurnLog(self._place.workspace / PROCESS_LOG_NAME)
         handle = self._handle = await self._setup.runner.launch(spec)
         self._adopt(handle, spec.argv)
         status = await self._converse(handle, launch)
@@ -522,7 +499,7 @@ class AgentSession:
         """Mark the crashed or ``idle`` launch's conversation for the next run to resume, when it is worth going on
         with: it finished a turn since its last resume, and its context has room left."""
         cli, turns = launch.cli, launch.turns
-        if cli is None or turns is None:
+        if turns is None:
             return False
         resumable = (
             cli.turns_done >= 1
@@ -544,7 +521,7 @@ class AgentSession:
 
     async def _resume_refused(self, launch: _Launch, ended: _Ended) -> None:
         branch = self._start.branch
-        session_id = launch.cli.session_id if launch.cli is not None else ""
+        session_id = launch.cli.session_id
         why = _describe(ended.status, ended.seconds)
         logger.warning(
             "the CLI of %s could not resume conversation %s (%s); a fresh session starts", branch, session_id, why
@@ -577,7 +554,7 @@ class AgentSession:
     async def _turn_finished(self, launch: _Launch) -> None:
         """Record in the conversation record a turn that finished without an error, and what the CLI had seen."""
         cli, turns = launch.cli, launch.turns
-        if cli is None or turns is None or not turns.succeeded:
+        if turns is None or not turns.succeeded:
             return
         launch.cli = replace(
             cli,
@@ -817,11 +794,8 @@ class AgentSession:
         done.unlink(missing_ok=True)
         _keep_process_log(workspace)
         role_file = write_text_nofollow(workspace, (ROLE_FILE,), setup.role, mode=_SHARED_MODE)
-        write_text_nofollow(
-            workspace, (PROMPT_FILE,), setup.command.stdin(setup.role, launch.prompt), mode=_SHARED_MODE
-        )
-        cli = launch.cli
-        session_id = cli.session_id if cli is not None else ""
+        write_text_nofollow(workspace, (PROMPT_FILE,), AgentCommand.message(launch.prompt), mode=_SHARED_MODE)
+        session_id = launch.cli.session_id
         conversation = {"resume_id": session_id} if launch.resumed else {"session_id": session_id}
         return AgentLaunchSpec(
             task_id=self._start.branch,
@@ -836,7 +810,7 @@ class AgentSession:
             mcp_servers=(McpEndpoint(MCP_SERVER, grant.url, grant.token_env),),
             backend=setup.command.backend,
             heartbeat_sink=self._sink(grant.heartbeat_sink),
-            stdin_open=setup.command.interactive,
+            stdin_open=True,
             readable=(*setup.readable, *self._place.worktree.linked, *self._lease_area()),
             git_admin=self._place.worktree.admin,
         )
@@ -946,12 +920,12 @@ class _CliState:
 
 @dataclass
 class _Launch:
-    """One CLI launch: its first message, what that message showed, the conversation it runs (``None`` for codex),
-    whether it resumes that conversation, and the turns of its log once it runs."""
+    """One CLI launch: its first message, what that message showed, the conversation it runs, whether it resumes that
+    conversation, and the turns of its log once it runs."""
 
     prompt: str
     seen: _Seen
-    cli: _CliState | None = None
+    cli: _CliState
     resumed: bool = False
     turns: TurnLog | None = None
 

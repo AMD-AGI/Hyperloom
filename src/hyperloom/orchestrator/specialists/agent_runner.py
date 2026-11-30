@@ -69,6 +69,7 @@ from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CODEX,
     AGENT_BACKEND_DEEPSEEK,
 )
+from hyperloom.common.codex_session import codex_sdk_version
 
 from .agent_cli_config import _build_specialist_env as build_specialist_env
 from .agent_cli_config import SpecialistAgentUnavailableError
@@ -567,9 +568,11 @@ class LocalAgentRunner:
         spec.workspace.mkdir(parents=True, exist_ok=True)
         tokens = tuple(env[e.token_env] for e in spec.mcp_servers)
         reap_mark = stamp_reap_mark(env)  # after the caller's env, so a mark it carried cannot join two launches
+        # For a bridged backend ``argv[0]`` is the Python that runs the bridge; the runtime it starts is the SDK's.
         if backend == AGENT_BACKEND_DEEPSEEK:
-            # ``argv[0]`` is the Python that runs the harness's bridge; the runtime it boots is the installed SDK's.
             version = dsh_sdk_version() or UNKNOWN
+        elif backend == AGENT_BACKEND_CODEX:
+            version = codex_sdk_version() or UNKNOWN
         else:
             version = await asyncio.to_thread(
                 self._version_probe, spec.argv[0], {k: v for k, v in env.items() if v not in tokens}

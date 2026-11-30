@@ -55,6 +55,7 @@ from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
 from hyperloom_common.llm.deepseek_session import MAX_TOKENS_ENV
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CLAUDE,
+    AGENT_BACKEND_CODEX,
     AGENT_BACKEND_DEEPSEEK,
     provider_model_defaults,
     resolve_agent_backend,
@@ -725,20 +726,42 @@ def _harness_python(env: Mapping[str, str]) -> str:
     return sys.executable
 
 
+def _codex_python(env: Mapping[str, str]) -> str:
+    """The Python the specialists run Codex's bridge on (:mod:`~hyperloom_multibranch.specialist.codex_cli`): this one,
+    whose Codex SDK ships the app-server. Raises :class:`PeersUnavailable` when the SDK is not installed or ``env``
+    configures no gateway Codex can call."""
+
+    from hyperloom.common.codex_session import (
+        CodexSessionUnavailableError,
+        load_codex_sdk,
+        resolve_codex_provider_config,
+    )
+
+    try:
+        load_codex_sdk()
+        resolve_codex_provider_config(env=dict(env))
+    except CodexSessionUnavailableError as exc:
+        raise PeersUnavailable(f"the Codex the specialists run cannot start: {exc}") from exc
+    return sys.executable
+
+
 def specialist_command(env: Mapping[str, str]) -> AgentCommand:
     """The agent CLI every specialist of a session runs, on :func:`specialist_model`: that of the backend
     ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` names in ``env``, as it names the main flow's, else of the one ``env`` is
-    credentialed for, found on ``env``'s ``PATH``, else where install.sh installs it (:func:`_installed_cli_dir`). The
-    DeepSeek Harness runs only when named, as its bridge on this Python (:func:`_harness_python`). Raises
-    :class:`PeersUnavailable` when that CLI is not installed, or the harness has no gateway, and ValueError when the
-    variable names no backend, or the harness without its SDK installed. A model the price sheet does not list records
-    its tokens only, which the command line accepts only without a dollar cap, and says so here."""
+    credentialed for. Claude's is found on ``env``'s ``PATH``, else where install.sh installs it
+    (:func:`_installed_cli_dir`); Codex runs as its bridge on this Python (:func:`_codex_python`), and the DeepSeek
+    Harness, which runs only when named, too (:func:`_harness_python`). Raises :class:`PeersUnavailable` when that CLI
+    or SDK is not installed, or Codex or the harness has no gateway, and ValueError when the variable names no backend,
+    or the harness without its SDK installed. A model the price sheet does not list records its tokens only, which the
+    command line accepts only without a dollar cap, and says so here."""
 
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
     backend = resolve_agent_backend(env)
     if backend == AGENT_BACKEND_DEEPSEEK:
         executable: str | None = _harness_python(env)
+    elif backend == AGENT_BACKEND_CODEX:
+        executable = _codex_python(env)
     else:
         installed = _installed_cli_dir(backend, env)
         executable = shutil.which(backend, path=env.get("PATH"))
