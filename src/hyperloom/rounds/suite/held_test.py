@@ -30,7 +30,7 @@ from hyperloom.common.round_measurement import load_measured
 from inference_suite import RoundResult, stop
 from inference_suite.contracts import Lifecycle, LifecycleMode
 
-from ..serving import server_lifecycle as _server_lifecycle
+from ..serving import server_lifecycle
 from ..workload.agentx_checkpoint import AgentxCheckpoint
 from .rounds import SuiteRound, SuiteRoute, run_suite_round
 
@@ -66,7 +66,7 @@ class HeldTestOrderError(RuntimeError):
 
 def can_hold(config_path: Path) -> bool:
     """Whether this host can hold the server of the point at ``config_path`` from one round of a test to the next."""
-    return bool(_server_lifecycle.resolve_lifecycle_params(config_path)["eligible"])
+    return bool(server_lifecycle.resolve_lifecycle_params(config_path)["eligible"])
 
 
 def warms_up(config_path: Path) -> bool:
@@ -86,7 +86,7 @@ class HeldTest:
     """
 
     def __init__(self, slot: Path, *, port: int | None = None, must_evaluate: bool = False) -> None:
-        self.slot = Path(slot)
+        self.slot = slot
         self.must_evaluate = must_evaluate
         self._port = port
         #: Whether the load of each round that ran measured.

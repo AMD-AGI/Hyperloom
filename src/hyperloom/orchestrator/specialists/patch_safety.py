@@ -75,10 +75,6 @@ _UNIFIED_DIFF_HUNK_RE: re.Pattern[str] = re.compile(
     re.M,
 )
 
-# Specialists author patches with heterogeneous path prefixes, so target
-# existence is probed across the strip levels a patch is applied at rather than assuming ``-p1``.
-_P_STRIP_LEVELS = STRIP_LEVELS
-
 # Sentinel the post-/pre-image path takes for a created/deleted file: the one
 # absolute header a legitimate diff carries, never treated as an escape.
 _DEV_NULL = "/dev/null"
@@ -217,7 +213,7 @@ def patch_targets_missing(
     patch_text: str,
     root: Path,
     *,
-    strip_levels: tuple[int, ...] = _P_STRIP_LEVELS,
+    strip_levels: tuple[int, ...] = STRIP_LEVELS,
 ) -> list[str]:
     """Return modify/delete target paths absent from ``root`` at every ``-p`` level.
 

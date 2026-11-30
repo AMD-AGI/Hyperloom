@@ -50,6 +50,7 @@ from hyperloom_common.patch_apply import (
 
 from .checkout import (
     Checkout,
+    KeptCommit,
     PreparedCommit,
     advance_head,
     checkout_of,
@@ -148,23 +149,13 @@ class Present:
 
 
 @dataclass(frozen=True)
-class Committed:
-    """The commit holding a window's files in one checkout: empty when HEAD already held them all. ``left_out`` are
-    the files that stay in the tree uncommitted because git would not take them."""
-
-    commit: str
-    left_out: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
 class Undone:
-    """A window taken back. ``restored`` are the files that had to be written or removed; ``untouched`` the roots
-    whose files all held what they held before the window; ``replaced`` the roots found to be another tree than the
-    one the window wrote, which were left as they are; ``kept_aside`` the files of uncommitted work that were set
-    aside in such a tree and not written into the one that replaced it: their copies stay in the window's directory."""
+    """A window taken back. ``restored`` are the files that had to be written or removed; ``replaced`` the roots
+    found to be another tree than the one the window wrote, which were left as they are; ``kept_aside`` the files of
+    uncommitted work that were set aside in such a tree and not written into the one that replaced it: their copies
+    stay in the window's directory."""
 
     restored: tuple[str, ...] = ()
-    untouched: tuple[str, ...] = ()
     replaced: tuple[str, ...] = ()
     kept_aside: tuple[str, ...] = ()
 
@@ -475,7 +466,7 @@ class ChangeWindow:
                 by_target[write.target] = replace(write, pre=first.pre, pre_copy=first.pre_copy)
         return tuple(by_target.values())
 
-    def commit(self, checkout: Checkout, message: str) -> Committed:
+    def commit(self, checkout: Checkout, message: str) -> KeptCommit:
         """Commit the window's files that lie in ``checkout``, as the tree holds them, on top of ``checkout.head``:
         exactly those files, whatever else the index or the tree holds.
 
@@ -491,13 +482,13 @@ class ChangeWindow:
         ]
         prepared = prepare_commit(checkout, files, message)
         if not prepared.commit:
-            return Committed("", prepared.left_out)
+            return KeptCommit("", prepared.left_out)
         move = HeadMove(str(checkout.top), checkout.head, prepared.commit, prepared.files, prepared.index_before)
         self._persist(
             replace(self._record, phase=Phase.COMMITTING, commits=(*self._record.commits, move), message=message)
         )
         advance_head(checkout, prepared)
-        return Committed(prepared.commit, prepared.left_out)
+        return KeptCommit(prepared.commit, prepared.left_out)
 
     def accept(self) -> None:
         """Keep the change: uncommitted work that was set aside goes back on top of it, and the window owes its trees
@@ -571,7 +562,6 @@ class ChangeWindow:
             by_root.setdefault(write.root, {}).setdefault(write.target, []).append(write)
             first.setdefault(write.target, write)
         restored: list[str] = []
-        untouched: list[str] = []
         kept_aside: list[str] = []
         failed: dict[str, str] = {}
         try:
@@ -586,8 +576,6 @@ class ChangeWindow:
             outcome = self._put_back([first[target] for target in reversed(targets)], every)
             restored += outcome.restored
             failed.update(outcome.failed)
-            if not outcome.restored:
-                untouched.append(root)
         if failed:
             return Unsettled(tuple(failed), tuple(f"{path}: {why}" for path, why in failed.items()))
         try:
@@ -595,7 +583,7 @@ class ChangeWindow:
         except OSError as error:
             return Unsettled((str(self.directory / _RECORD),), (str(error),))
         shutil.rmtree(self.directory / _SCRATCH, ignore_errors=True)
-        return Undone(tuple(restored), tuple(untouched), tuple(replaced), tuple(dict.fromkeys(kept_aside)))
+        return Undone(tuple(restored), tuple(replaced), tuple(dict.fromkeys(kept_aside)))
 
     @staticmethod
     def _only_set_aside_around(root: str, targets: dict[Path, list[WrittenFile]], replaced: Sequence[str]) -> bool:
@@ -695,7 +683,6 @@ __all__ = [
     "LANDED_STRICT",
     "ChangeRecord",
     "ChangeWindow",
-    "Committed",
     "HeadMove",
     "Phase",
     "Present",

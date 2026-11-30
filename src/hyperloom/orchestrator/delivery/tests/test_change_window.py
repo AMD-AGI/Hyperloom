@@ -17,7 +17,6 @@ from hyperloom.orchestrator.delivery import ledger
 from hyperloom.orchestrator.delivery.change import (
     INSTALLED,
     LANDED_STRICT,
-    Committed,
     Phase,
     Undone,
     Unsettled,
@@ -26,7 +25,7 @@ from hyperloom.orchestrator.delivery.change import (
     open_windows,
     reopen_window,
 )
-from hyperloom.orchestrator.delivery.checkout import checkout_of
+from hyperloom.orchestrator.delivery.checkout import KeptCommit, checkout_of
 from hyperloom.orchestrator.tests._git_trees import fill, tree_state as _state
 from hyperloom.orchestrator.tests._git_trees import git as _git
 
@@ -198,7 +197,7 @@ def test_a_mode_only_change_is_written_and_restored(repo: Path, session: Path) -
     assert os.access(repo / "run.sh", os.X_OK)
     (written,) = landed.files
     assert written.pre.sha256 == written.post.sha256 and written.pre.mode != written.post.mode
-    assert _resume(session) == [Undone((str(repo / "run.sh"),), (), ())]
+    assert _resume(session) == [Undone((str(repo / "run.sh"),))]
     assert _state(repo) == before
 
 
@@ -247,7 +246,7 @@ def test_a_window_whose_files_head_holds_already_makes_no_commit(repo: Path, ses
     window = open_window(session, "test", "ignored")
     window.land(repo, _BUILT_ONLY, "ignored only")
 
-    assert window.commit(checkout_of(repo), "hyperloom: keep") == Committed("", ("pkg/built.so",))
+    assert window.commit(checkout_of(repo), "hyperloom: keep") == KeptCommit("", ("pkg/built.so",))
     assert _git(repo, "rev-parse", "HEAD").strip() == head
     assert window.record.phase is Phase.OPEN
 
@@ -310,7 +309,7 @@ def test_a_replaced_tree_is_left_alone_and_the_artifacts_beside_it_are_restored(
 
     (undone,) = _resume(session)
 
-    assert undone == Undone((str(jit / "module_a.so"),), (), (str(tree),))
+    assert undone == Undone((str(jit / "module_a.so"),), (str(tree),))
     assert _state(tree) == recreated
     assert (jit / "module_a.so").read_text() == "stock\n"
     assert open_windows(session) == ()

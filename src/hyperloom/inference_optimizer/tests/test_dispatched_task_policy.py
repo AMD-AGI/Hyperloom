@@ -187,9 +187,7 @@ async def test_dispatch_denied_baseline_is_not_charged_to_baseline_failures(sess
         pytest.param(
             "framework_agent", {"candidate": {"repo": "x/y", "pr_number": 1}}, {}, id="internal_framework_agent"
         ),
-        pytest.param(
-            "integrate_patch", {"specialist_task_id": "spec-ok", "apply_only": True}, {}, id="integrate_patch"
-        ),
+        pytest.param("integrate_patch", {"specialist_task_id": "spec-ok"}, {}, id="integrate_patch"),
     ],
 )
 async def test_dispatched_admitted_row_passes_delegate_gates(tmp_path, monkeypatch, kind, params, state_fields):
