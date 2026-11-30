@@ -150,11 +150,8 @@ when it closes, so the keys that recorded them are removed from the
   `base_sha`, `runtime_provenance`, `environment_closure`,
   `installed_versions_at_keep`, `build_extensions_not_carried`,
   `levers_without_readers` and `kept_rounds`. Read the accepted stack from
-  `enablement` in `state.json` (`kept_rounds`, `setup_commands`,
-  `accepted_config`) and each round's patches from
-  `reports/enablement/<task_id>/patches`.
-- `ext.result.setting_script`: `reports/enablement/enablement_setting.sh` and
-  `enablement_setup.sh` are no longer written.
+  `enablement` in `state.json`.
+- `ext.result.setting_script`. Nothing replaces it.
 - `ext.human_review`, with its `count` and `rows[]`. Nothing replaces it.
 
 The same event no longer repeats what `state.json` and its own rows already

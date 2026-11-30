@@ -26,10 +26,7 @@ it.
   accepted stack's files are no longer copied to
   `optimization_stack/enablement/`, and the `enablement` event in
   `session_breakdown.json` drops `ext.recipe` with its `replay_sufficiency`
-  verdict. The accepted stack is in `state.json` under `enablement`
-  (`kept_rounds`, `setup_commands`, `accepted_config`), and each round's
-  patches are under `reports/enablement/<task_id>/patches`. See
-  [Upgrade](reference/upgrade.md).
+  verdict. See [Upgrade](reference/upgrade.md).
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation
