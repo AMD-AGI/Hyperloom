@@ -169,52 +169,15 @@ def test_render_no_model_no_export():
     assert "export MODEL=" not in text
 
 
-def test_render_enablement_runs_its_setup_script_under_strict_mode():
-    text = render_reference_script(
-        framework="sglang", launch=LaunchSettings(server_args=""), setup_script="enablement_setup.sh"
-    )
-    assert "set -euo pipefail" in text
-    assert 'bash "$SCRIPT_DIR"/enablement_setup.sh' in text
-
-
-def test_render_enablement_script_is_valid_bash(tmp_path):
-    text = render_reference_script(
-        framework="sglang",
-        launch=LaunchSettings(server_args="--tp 8", envs={"VLLM_ROCM_USE_AITER": "1"}),
-        target=ServingTarget(model="/models/M"),
-        setup_script="enablement_setup.sh",
-    )
-    sh = tmp_path / "enablement_setting.sh"
-    sh.write_text(text, encoding="utf-8")
-    proc = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-
-
-def test_render_base_params_unchanged_without_enablement():
-    """No setup_commands/patches/framework_root → output identical to original."""
+def test_render_base_params():
     text = render_reference_script(
         framework="vllm",
         launch=LaunchSettings(server_args="--block-size 128", envs={"VLLM_ROCM_USE_AITER": "1"}),
         target=ServingTarget(tp=8, gpu_type="mi300x"),
     )
-    assert "set -euo pipefail" not in text
-    assert "enablement_setup.sh" not in text
     assert "export TP=8" in text
     assert "vllm serve $MODEL" in text
     assert "VLLM_ROCM_USE_AITER" in text
-
-
-def test_render_round_trip_with_enablement_params():
-    """The setup call does not confuse the launch file parser, so the script still re-feeds."""
-    text = render_reference_script(
-        framework="sglang",
-        launch=LaunchSettings(server_args="--tp 8", envs={"VLLM_ROCM_USE_AITER": "1"}),
-        target=ServingTarget(model="/models/M"),
-        setup_script="enablement_setup.sh",
-    )
-    launch = _refeed(text, framework="sglang")
-    assert launch.args == ("--tp", "8")
-    assert launch.env.get("VLLM_ROCM_USE_AITER") == "1"
 
 
 @pytest.mark.parametrize("invalid", ["missing", "empty_manifest", "bad_manifest", "path_list"])

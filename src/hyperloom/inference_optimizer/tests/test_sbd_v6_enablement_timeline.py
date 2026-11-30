@@ -478,7 +478,6 @@ def test_a_lane_that_landed_its_repair_succeeds(_bound_session):
             kept_patches=["/s/patches/moe.diff"],
             setup_commands=["pip install -e ."],
             accepted_config={"extra_server_args": "--tp 8", "extra_envs": {}},
-            setting_script="reports/enablement/enablement_setting.sh",
             active_runtime={"venv_root": "/venv/a"},
             attempt_runtimes=[{"venv_root": "/venv/old"}, {"venv_root": "/venv/a"}],
         )
@@ -489,7 +488,6 @@ def test_a_lane_that_landed_its_repair_succeeds(_bound_session):
     result = event["ext"]["result"]
     assert result["outcome"] == enablement_event.OUTCOME_SUCCEEDED
     assert result["kept_patches"] == ["/s/patches/moe.diff"]
-    assert result["setting_script"] == "reports/enablement/enablement_setting.sh"
     assert [runtime["promoted"] for runtime in result["attempt_runtimes"]] == [False, True]
 
 
@@ -695,5 +693,3 @@ def test_a_fault_before_the_lane_opens_is_dropped(_bound_session):
 # assertion is that the key EXISTS on a closed lane, because its absence is
 # what a consumer reads as "nothing judged this".
 # --------------------------------------------------------------------------
-
-

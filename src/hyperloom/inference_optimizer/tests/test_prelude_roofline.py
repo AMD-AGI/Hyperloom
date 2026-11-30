@@ -206,8 +206,7 @@ def test_prelude_initial_roofline_boots_the_configuration_enablement_established
         {
             "extra_envs": {"SGLANG_DSA_KPOOL_HIP_RECENCY_FALLBACK": "1"},
             "extra_server_args": "--dsa-decode-backend triton",
-        },
-        source="kept_bench",
+        }
     )
     coord.shared_state.current_best = {"extra_envs": {"SGLANG_LATER_KEEP": "1"}}
 

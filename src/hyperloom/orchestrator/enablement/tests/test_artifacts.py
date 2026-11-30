@@ -23,17 +23,14 @@ from hyperloom.inference_optimizer.breakdown.round_archive import (
     ROLE_SERVER_LOG,
     ROLE_SPECIALIST_RESULT,
 )
-from hyperloom.inference_optimizer.reference_script import ServingTarget
 from hyperloom.orchestrator.enablement.artifacts import (
     _FILE_SIZE_LIMIT,
     _LOG_TRUNCATION_NOTE,
     _SERVER_LOG_TAIL_LIMIT,
     snapshot_round,
-    write_setting_script,
 )
 from hyperloom.orchestrator.specialists.patch_safety import vet_patches
 from hyperloom.orchestrator.specialists import subprocess_harvest
-from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 
 
 def _res(**kw):
@@ -269,14 +266,6 @@ def _patch(tmp_path, rel, body="diff --git a/f b/f\n"):
     return str(p)
 
 
-def _round(task_id, *patches, artifacts=()):
-    """One accepted enablement round for ``EnablementRound.kept_rounds``.
-
-    Mirrors the structure EnablementRound.push_kept_round writes.
-    """
-    return {"task_id": task_id, "patches": list(patches), "artifacts": list(artifacts)}
-
-
 def _collected_and_vetted_round(tmp_path, target, before, after):
     workspace = tmp_path / "runs" / "specialist" / "abc123"
     worktree = workspace / "worktree"
@@ -346,28 +335,14 @@ def test_snapshot_does_not_readmit_vet_rejected_patch(tmp_path, target, before, 
         ),
     ],
 )
-def test_setup_only_round_does_not_install_rejected_scan_patch(tmp_path, target, before, after, verdict):
+def test_setup_only_round_does_not_archive_rejected_scan_patch(tmp_path, target, before, after, verdict):
     worktree, patch, kept, dropped = _collected_and_vetted_round(tmp_path, target, before, after)
     assert kept == []
     assert dropped[0]["verdict"] == verdict
     setup = ["pip install local-runtime==1.0"]
     result = _res(patches_applied=kept, setup_commands_applied=setup, framework_root=str(worktree))
-    snapshot_round(tmp_path, result)
-    en = EnablementRound()
-    en.framework_root = result["framework_root"]
-    en.setup_commands = result["setup_commands_applied"]
-    en.kept_rounds = [_round(result["specialist_task_id"], *result["patches_applied"])]
-    closure = {"interpreter": "/usr/bin/python3", "distributions": {"local-runtime": "1.0"}}
-    en.environment_closure = closure
-    en.environment_closure_baseline = {"interpreter": "/usr/bin/python3", "distributions": {"local-runtime": "0.9"}}
-
-    write_setting_script(tmp_path, en, "sglang", target=ServingTarget(model="/models/M"))
-
-    text = (tmp_path / "reports" / "enablement" / "enablement_setup.sh").read_text(encoding="utf-8")
-    assert setup[0] in text
-    assert "place_file" not in text
-    assert en.kept_rounds == [{"task_id": result["specialist_task_id"], "patches": [], "artifacts": []}]
-    assert not (tmp_path / "reports" / "enablement" / "setup_files").exists()
+    archive = snapshot_round(tmp_path, result)
+    assert [f for f in archive.to_list() if f["role"] == ROLE_PATCH] == []
     assert patch.is_file()
 
 

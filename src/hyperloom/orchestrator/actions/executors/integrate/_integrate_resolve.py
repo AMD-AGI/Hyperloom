@@ -329,8 +329,7 @@ class ResolveStageMixin:
     async def _record_closure_baseline(self, attempt: IntegrateAttempt, params: dict[str, Any]) -> None:
         """Observe the environment before the enablement's first setup command, through the KEEP's interpreter.
 
-        The KEEP closure alone cannot say which versions the enablement changed;
-        the setup script checks the difference between the two.
+        The KEEP closure alone cannot say which versions the enablement changed.
         """
         if attempt.shared_state.enablement.environment_closure_baseline:
             return

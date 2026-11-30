@@ -89,15 +89,6 @@ PACKAGE_GLOBS: tuple[str, ...] = (
     f"reports/{BRINGUP_SEGMENT}/**",
     # ── reports/ ──────────────────────────────────────────────────────
     f"reports/{ENABLEMENT_SEGMENT}/**",
-    # ── the enablement KEEP's source overlay ──────────────────────────
-    # Every ``snapshot_ref`` in ``session_breakdown.json`` points in here. The
-    # replay-sufficiency verdict certifies that the accepted stack's files were
-    # captured; without the capture in the bundle the reference resolves to
-    # nothing on the consumer's side, so a "sufficient" recipe would ship with
-    # its own evidence missing. Scoped to ``enablement/`` rather than the whole
-    # directory: this is the only writer under it, and a broader glob would
-    # silently adopt whatever lands there next.
-    f"optimization_stack/{ENABLEMENT_SEGMENT}/**",
     "reports/final.md",
     f"reports/{JOURNAL_FILENAME}",
     "reports/kernel_optimization_summary.json",

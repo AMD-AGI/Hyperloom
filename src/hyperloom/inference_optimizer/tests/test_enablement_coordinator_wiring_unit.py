@@ -710,21 +710,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_rearm_kept_leaves_the_accepted_stack_records_a_round_did_not_touch(tmp_path):
-    """Stack identity accumulates: a round contributing none clears none."""
-    fake = _enqueue_self(tmp_path)
-    fake.shared_state.enablement.roots = [{"id": "r1", "path": "/fr"}]
-    fake.shared_state.enablement.base_sha = "a" * 40
-
-    await fake.enablement_lane.maybe_rearm_enablement(
-        {"status": "kept", "enablement": True, "specialist_task_id": "spec-1"}
-    )
-
-    assert fake.shared_state.enablement.roots == [{"id": "r1", "path": "/fr"}]
-    assert fake.shared_state.enablement.base_sha == "a" * 40
-
-
-@pytest.mark.asyncio
 async def test_rearm_kept_points_accepted_config_at_the_archived_copy(tmp_path):
     """The path the round reports is under runs/, which never reaches the archive."""
     cfg = tmp_path / "runs" / "integrate_patch" / "t1" / "integrate_patch.with_envs.yaml"

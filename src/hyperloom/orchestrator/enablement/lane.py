@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import sqlite3
 import time
 import uuid
@@ -21,14 +20,13 @@ from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 
 from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.inference_optimizer.reference_script import ServingTarget
 from ..bringup import ARGV_INVALID, ENV_FAULT, is_argv_invalid, load_boot_observation, observation_summary
 from ..collaborator import CoordinatorCollaborator
 from hyperloom.inference_optimizer.breakdown.round_archive import ROLE_LAUNCH_CONFIG, RoundArchive
 from ..phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS, PHASE_ENABLEMENT
 from ..loop.offload import offload
 from .params import ENABLEMENT_PARAMS_BUDGET_SEC
-from .artifacts import snapshot_round, write_setting_script
+from .artifacts import snapshot_round
 from ..bringup import recorded_verdict, session_root
 from ..state.round_store import ADVANCED, BOOTED, FAILED, Round, RoundRequest
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
@@ -565,7 +563,7 @@ class EnablementLane(CoordinatorCollaborator):
         # The ordinal the dispatch filed this round under, read before the
         # settle scores it, so every row of this round meets on the same number.
         attempt = await self.rounds.consecutive_stalled() + 1
-        setting_script = _archive_round(state, res, self.session_dir, attempt)
+        _archive_round(state, res, self.session_dir, attempt)
         outcome = await _answered_round_outcome(self.rounds, spec_tid, status=status)
         if outcome:
             await self.settle_enablement_round(outcome, reason=status)
@@ -576,7 +574,6 @@ class EnablementLane(CoordinatorCollaborator):
             state,
             res,
             RoundSettlement(
-                setting_script=setting_script,
                 attempt=attempt,
                 stall_streak=await self.rounds.consecutive_stalled(),
             ),
@@ -666,7 +663,7 @@ def _rearm_on_kept(state: Any, res: dict[str, Any]) -> None:
     if isinstance(effective, dict) and effective:
         # Replaced, not merged: what the KEEP bench launched already supersedes
         # every advanced round that fed into it.
-        state.enablement.record_accepted_config(effective, source="kept_bench")
+        state.enablement.record_accepted_config(effective)
     state.enablement.record_keep(res)
     # Hold succeeded until the revalidation baseline promotes so every KEEP is
     # validated against a real measurement, not the bench the patch round itself
@@ -682,7 +679,6 @@ def _rearm_on_kept(state: Any, res: dict[str, Any]) -> None:
 def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
     """Stack the progressing round and pivot the mandate to the new gap."""
     _push_kept_round(state, res)
-    state.enablement.record_patch_roots(res.get("enablement_patch_roots", {}))
     state.enablement.stack_setup_commands(res.get("setup_commands_applied", []))
     _stack_kept_runtime(state, res)
     # Accumulated so a later kept round replays every advance, not just patches.
@@ -696,10 +692,7 @@ def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
         # Folded by flag keeping the last value, so this round overrides an earlier one.
         cfg["extra_server_args"] = merge_server_args(str(cfg.get("extra_server_args") or ""), adv_args)
         cfg.setdefault("args_mode", "append")
-        # An advanced round is by construction not booted, so nothing observed
-        # this configuration; the tag is what keeps "verified" and "unverified"
-        # distinguishable at all.
-        state.enablement.record_accepted_config(cfg, source="advanced_merge")
+        state.enablement.record_accepted_config(cfg)
     new_log = str(res.get("enablement_launch_log") or "").strip()
     if new_log:
         # The wall this round advanced to: the next round's before half.
@@ -717,13 +710,11 @@ class LaneEnd:
         outcome: One of the ``enablement_event.OUTCOME_*`` constants.
         reason: Why the lane ended, recorded on the event.
         stall_streak: Consecutive stalled rounds when it ended.
-        setting_script: Session-relative path of the exported setting script.
     """
 
     outcome: str
     reason: str
     stall_streak: int
-    setting_script: str = ""
 
 
 @dataclass(frozen=True)
@@ -731,12 +722,10 @@ class RoundSettlement:
     """What the rearm knows about the authoring round it records.
 
     Attributes:
-        setting_script: Session-relative path of the exported setting script.
         attempt: The ordinal the dispatch filed the round under.
         stall_streak: Consecutive stalled rounds after this one settled.
     """
 
-    setting_script: str
     attempt: int
     stall_streak: int
 
@@ -753,7 +742,6 @@ def _finish_lane_event(state: Any, end: LaneEnd, session_dir: str) -> None:
             setup_commands=lane.setup_commands,
             accepted_config=lane.accepted_config,
             accepted_config_path=str(lane.accepted_config_path or ""),
-            setting_script=end.setting_script,
             active_runtime=lane.active_runtime,
             attempt_runtimes=lane.attempt_runtimes,
             framework_root=str(lane.framework_root or ""),
@@ -805,13 +793,8 @@ def _round_task_id(state: Any, res: dict[str, Any]) -> str:
     return str(res.get("specialist_task_id") or "").strip() or str(state.enablement.last_specialist_task_id or "")
 
 
-def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, attempt: int) -> str:
-    """Archive one round's deliverables, and export the setting script of a round that moved the lane.
-
-    Returns:
-        str: The setting script's session-relative path, ``""`` when none was written.
-    """
-    setting_script = ""
+def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, attempt: int) -> None:
+    """Archive one round's deliverables."""
     archive = RoundArchive(session_dir)
     try:
         archive = snapshot_round(session_dir, res)
@@ -823,18 +806,6 @@ def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, att
             attempt=attempt,
             files=archive.to_list(),
         )
-        if res.get("status") in _MOVED_ROUND_OUTCOMES:
-            setting_script = write_setting_script(
-                session_dir,
-                state.enablement,
-                framework=state.framework or os.environ.get("FRAMEWORK") or "sglang",
-                target=ServingTarget(
-                    model=os.environ.get("MODEL_PATH") or state.model_path,
-                    tp=state.tp or None,
-                    max_model_len=state.max_model_len or None,
-                    gpu_type=state.gpu_type or os.environ.get("GPU_TYPE") or None,
-                ),
-            )
     except (OSError, ValueError):
         log.warning("enablement: artifact write failed", exc_info=True)
     # Absolute and not the session-relative path the archive records: the
@@ -844,7 +815,6 @@ def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, att
     archived_config = archive.path_for(ROLE_LAUNCH_CONFIG)
     if res.get("status") == "kept" and archived_config:
         state.enablement.accepted_config_path = str(Path(session_dir) / archived_config)
-    return setting_script
 
 
 def _record_enablement_round(
@@ -883,7 +853,6 @@ def _record_enablement_round(
             outcome=enablement_event.OUTCOME_SUCCEEDED,
             reason=str(res.get("status") or ""),
             stall_streak=int(stall_streak or 0),
-            setting_script=settlement.setting_script,
         ),
         str(session_dir or ""),
     )

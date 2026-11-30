@@ -567,7 +567,6 @@ class LaneTerminal:
     setup_commands: Any = None
     accepted_config: Any = None
     accepted_config_path: str = ""
-    setting_script: str = ""
     active_runtime: Any = None
     attempt_runtimes: Any = None
     framework_root: str = ""
@@ -590,7 +589,6 @@ class LaneTerminal:
             "setup_commands": [str(c) for c in _as_list(self.setup_commands) if str(c)],
             "accepted_config": _config_row(self.accepted_config),
             "accepted_config_path": _text_or_none(self.accepted_config_path),
-            "setting_script": _text_or_none(self.setting_script),
             "framework_root": _text_or_none(self.framework_root),
             "active_runtime": active or None,
             "attempt_runtimes": [

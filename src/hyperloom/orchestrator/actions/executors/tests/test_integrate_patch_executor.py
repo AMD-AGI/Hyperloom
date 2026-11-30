@@ -14,7 +14,6 @@ from typing import Any
 import pytest
 
 from hyperloom.orchestrator.tests._helpers import (
-    git_commit_all,
     init_git_repo,
     integrate_extra,
     patch_integrate_patch_roots,
@@ -505,7 +504,6 @@ async def test_same_executor_second_early_return_does_not_reuse_runtime(tmp_path
             probe=lambda *_args: True,
         ),
     )
-    monkeypatch.setattr(integrate_apply, "_candidate_mutation_roots", lambda **_kwargs: [])
     monkeypatch.setattr(patch_sources, "_resolve_framework_root", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(sr_mod, "run_setup_commands", forbidden)
     executor = IntegratePatchExecutor(session_dir=session)
@@ -1114,8 +1112,6 @@ async def test_enablement_keeps_when_server_boots(tmp_path: Path, monkeypatch):
 
 
 _KEEP_RECORD_KEYS = (
-    "enablement_roots",
-    "enablement_source_snapshots",
     "enablement_environment_closure",
     "enablement_installed_versions_at_keep",
     "enablement_levers_without_readers",
@@ -1128,7 +1124,7 @@ async def test_a_keep_whose_materialized_config_is_gone_records_no_keep_evidence
     """The KEEP records are read against the config the graded launch read.
 
     Filling them in from the coordinator's own environment instead describes a
-    launch that may never have happened; left absent, the decision refuses them.
+    launch that may never have happened.
     """
     result, _repo = await _run_enablement_integrate(
         tmp_path, monkeypatch, booted=True, bench_materialized_config=str(tmp_path / "gone.yaml")
@@ -1798,142 +1794,6 @@ async def test_a_round_continues_the_durable_ledger_seq(tmp_path: Path, monkeypa
     assert [(row["seq"], row["round_task_id"], row["source"]) for row in ledger[2:]] == [
         (8, "t-spec-ledger", "inherited")
     ]
-
-
-@pytest.mark.asyncio
-async def test_base_sha_is_captured_before_the_setup_commands_run(tmp_path: Path, monkeypatch):
-    """The capture point, not the stored value, is what the recipe rests on.
-
-    A setup command installs into the same tree the patches land in, so a HEAD
-    read after it -- or at the KEEP -- can name a commit the round itself
-    produced, and every recorded patch would then replay onto its own result.
-    """
-    from types import SimpleNamespace
-
-    from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
-
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    repo = tmp_path / "framework"
-    init_git_repo(repo)
-    _write_specialist_workspace(session_dir, "t-spec-order", patch_contents=[_BAD_PATCH])
-    pre_setup = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-
-    def _installing_commits(commands, *, cwd, log_dir, ledger):
-        # What an install into the framework checkout does to its HEAD.
-        (repo / "installed.py").write_text("x = 1\n", encoding="utf-8")
-        git_commit_all(repo, "install")
-        return [cmd for cmd, _source in commands]
-
-    monkeypatch.setattr(sr_mod, "run_setup_commands", _installing_commits)
-    monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(repo))
-
-    shared_state = SimpleNamespace(
-        phase="ENABLEMENT",
-        enablement=EnablementRound(),
-        save=lambda _dir: None,
-    )
-    task = Task(
-        task_id="t-int-order",
-        kind="integrate_patch",
-        state="queued",
-        params={
-            "specialist_task_id": "t-spec-order",
-            "framework_source_root": str(repo),
-            "enablement": True,
-            "enablement_setup_commands": ["pip install -U transformers"],
-        },
-        idempotency_key="t-int-order",
-        requires_lanes=tuple(),
-    )
-    ctx = RunnerContext(task=task, lease=None, extra={"shared_state": shared_state})
-    await IntegratePatchExecutor(session_dir=session_dir)(ctx)
-
-    after_setup = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    assert after_setup != pre_setup
-    assert shared_state.enablement.base_sha_by_root[str(repo)] == pre_setup
-
-
-@pytest.mark.asyncio
-async def test_base_sha_of_an_explicit_root_predates_the_setup_commands(tmp_path: Path, monkeypatch):
-    """The declared root is a different tree from the session's, and setup hits it.
-
-    Nothing names that tree until the stash, which is after the setup commands,
-    so its recorded base commit was whatever those commands had already left.
-    """
-    from types import SimpleNamespace
-
-    from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
-
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    session_root = tmp_path / "repo"
-    explicit_root = tmp_path / "framework"
-    init_git_repo(session_root)
-    init_git_repo(explicit_root)
-    assert session_root.resolve() != explicit_root.resolve()
-    _write_specialist_workspace(session_dir, "t-spec-explicit", patch_contents=[_BAD_PATCH])
-    pre_setup = subprocess.run(
-        ["git", "-C", str(explicit_root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-
-    def _installing_commits(commands, *, cwd, log_dir, ledger):
-        (explicit_root / "installed.py").write_text("x = 1\n", encoding="utf-8")
-        git_commit_all(explicit_root, "install")
-        return [cmd for cmd, _source in commands]
-
-    monkeypatch.setattr(sr_mod, "run_setup_commands", _installing_commits)
-    monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(session_root))
-
-    shared_state = SimpleNamespace(
-        phase="ENABLEMENT",
-        enablement=EnablementRound(),
-        save=lambda _dir: None,
-    )
-    task = Task(
-        task_id="t-int-explicit",
-        kind="integrate_patch",
-        state="queued",
-        params={
-            "specialist_task_id": "t-spec-explicit",
-            "framework_source_root": str(explicit_root),
-            "enablement": True,
-            "enablement_setup_commands": ["pip install -U transformers"],
-        },
-        idempotency_key="t-int-explicit",
-        requires_lanes=tuple(),
-    )
-    ctx = RunnerContext(task=task, lease=None, extra={"shared_state": shared_state})
-    await IntegratePatchExecutor(session_dir=session_dir)(ctx)
-
-    after_setup = subprocess.run(
-        ["git", "-C", str(explicit_root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    assert after_setup != pre_setup
-    assert shared_state.enablement.base_sha_by_root[str(explicit_root)] == pre_setup
-    assert set(shared_state.enablement.base_sha_by_root) == {str(session_root), str(explicit_root)}
-
-
-def test_candidate_roots_cover_the_patch_and_artifact_bindings(tmp_path: Path, monkeypatch):
-    """Every tree the round could touch is named before any of them is touched."""
-    from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
-
-    primary = tmp_path / "primary"
-    other = tmp_path / "second"
-    primary.mkdir()
-    other.mkdir()
-    monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(primary))
-    monkeypatch.setattr(patch_sources, "_resolve_artifact_target", lambda _t: (other / "a.csv", "a.csv", other))
-
-    roots = patch_sources._candidate_mutation_roots(
-        params={"artifacts": [{"source": "s", "target": "a.csv"}]},
-        done_payload={"patch_roots": {"/p/1.patch": str(tmp_path / "third")}},
-    )
-    assert roots == [str(primary), str(tmp_path / "third"), str(other)]
 
 
 @pytest.mark.asyncio
