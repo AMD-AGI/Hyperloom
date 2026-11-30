@@ -42,7 +42,7 @@ def locks(conn):
 
 
 def test_schema_version_records_owner_provenance():
-    assert SCHEMA_VERSION == 8
+    assert SCHEMA_VERSION == 9
 
 
 def test_fresh_db_has_composite_pk(conn):
