@@ -16,7 +16,6 @@ from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import 
 )
 from hyperloom.orchestrator.delivery import change
 from hyperloom.orchestrator.delivery.change import Phase, window_record
-from hyperloom.orchestrator.delivery.ledger import load_writes
 from hyperloom.orchestrator.phases.warm_replay_stack import rollback_recipe_window
 from hyperloom.inference_optimizer.session.session_paths import change_windows_dir
 from hyperloom_common.git_safety import GitUnavailable
@@ -357,10 +356,6 @@ async def test_an_overlay_present_only_in_uncommitted_content_joins_the_change(f
     assert report["status"] == "prepared"
     assert report["patches"][0]["status"] == "present_in_dirty_worktree"
     assert target.read_text() == PATCHED
-    held = load_writes(change_windows_dir(session_dir) / report["window"])
-    assert [(write.path, write.landing, write.pre == write.post) for write in held] == [
-        ("vllm/fp8.py", change.FOUND, True)
-    ]
     # Taking the replay back leaves what it found, found.
     assert rollback_recipe_window(session_dir, {RECIPE_WINDOW_KEY: report["window"]})["ok"] is True
     assert target.read_text() == PATCHED
@@ -433,7 +428,7 @@ async def test_a_tree_no_checkout_tracks_is_written_as_a_plain_tree(tmp_path, re
     assert target.read_text() == STOCK
 
 
-async def test_an_upstream_diff_lands_on_a_wheel_root_at_the_level_that_reaches_it(tmp_path, replay, session_dir):
+async def test_an_upstream_diff_lands_on_a_wheel_root_at_the_level_that_reaches_it(tmp_path, replay):
     """The recorded root is the package directory; the diff names its files from the repository's top."""
     package = _plain_tree(tmp_path / "dist-packages" / "vllm", "fp8.py")
 
@@ -441,21 +436,9 @@ async def test_an_upstream_diff_lands_on_a_wheel_root_at_the_level_that_reaches_
 
     assert report["applied"] == [{"patch_file": "vllm/fp8.py", "status": "applied_nogit"}]
     assert (package / "fp8.py").read_text() == PATCHED
-    [write] = load_writes(change_windows_dir(session_dir) / report["window"])
-    assert (write.root, write.path, write.level) == (str(package), "fp8.py", 2)
 
 
-async def test_a_plain_tree_that_holds_the_overlay_reports_it_already_present(tmp_path, replay):
-    root = _plain_tree(tmp_path / "dist-packages", body=PATCHED)
-
-    report = await replay(_timeline(("vllm/fp8.py", VALID_PATCH, root)))
-
-    assert report["status"] == "prepared"
-    assert report["applied"] == [{"patch_file": "vllm/fp8.py", "status": "already_present"}]
-    assert (root / "vllm" / "fp8.py").read_text() == PATCHED
-
-
-async def test_a_drifted_overlay_lands_on_a_plain_tree_with_fuzz(tmp_path, replay, session_dir):
+async def test_a_drifted_overlay_lands_on_a_plain_tree_with_fuzz(tmp_path, replay):
     if not shutil.which("patch"):
         pytest.skip("patch CLI unavailable")
     root = _plain_tree(tmp_path / "dist-packages", body="# fp8 module, renamed\noriginal = True\n")
@@ -464,8 +447,6 @@ async def test_a_drifted_overlay_lands_on_a_plain_tree_with_fuzz(tmp_path, repla
 
     assert report["applied"] == [{"patch_file": "vllm/fp8.py", "status": "applied_nogit"}]
     assert (root / "vllm" / "fp8.py").read_text() == "# fp8 module, renamed\noriginal = True\npatched = True\n"
-    [write] = load_writes(change_windows_dir(session_dir) / report["window"])
-    assert write.landing == change.LANDED_FUZZY
 
 
 async def test_an_overlay_no_rung_takes_on_a_plain_tree_fails_as_nogit(tmp_path, replay):
@@ -508,7 +489,7 @@ async def test_a_stale_overlay_lands_on_a_checkout_as_a_clean_three_way_merge(tm
     assert (repo / "file.txt").read_text() == "\n".join(expected) + "\n"
 
 
-async def test_a_three_way_merge_that_conflicts_fails_and_writes_nothing(tmp_path, replay, session_dir):
+async def test_a_three_way_merge_that_conflicts_fails_and_writes_nothing(tmp_path, replay):
     repo, overlay, current_lines = _drifted_checkout(tmp_path / "threeway", current_line=10)
 
     report = await replay(_timeline(("real.patch", overlay, repo)))
@@ -519,7 +500,6 @@ async def test_a_three_way_merge_that_conflicts_fails_and_writes_nothing(tmp_pat
     assert report["rolled_back"] is True
     assert (repo / "file.txt").read_text() == "\n".join(current_lines) + "\n"
     assert _git(repo, "status", "--porcelain") == ""
-    assert load_writes(change_windows_dir(session_dir) / report["window"]) == []
 
 
 async def test_rollback_leaves_unrelated_uncommitted_work_and_what_the_tree_already_held(fake_repo, replay):

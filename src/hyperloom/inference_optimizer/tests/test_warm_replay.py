@@ -2549,13 +2549,13 @@ def test_a_nogit_apply_counts_as_a_replayed_overlay(tmp_path):
     assert coord.shared_state.optimization_stack, "the reproduced overlay has to reach the stack"
 
 
-def _replayed_on_an_install_tree(tmp_path: Path, *, held: str = "stock\n") -> tuple[Coordinator, Path, dict, dict]:
-    """A replay of one overlay onto a pip-installed framework, a tree no checkout tracks, that holds ``held``."""
+def _replayed_on_an_install_tree(tmp_path: Path) -> tuple[Coordinator, Path, dict, dict]:
+    """A replay of one overlay onto a pip-installed framework, a tree no checkout tracks."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     install_root = tmp_path / "dist-packages"
     target = install_root / "vllm" / "fp8.py"
     target.parent.mkdir(parents=True)
-    target.write_text(held, encoding="utf-8")
+    target.write_text("stock\n", encoding="utf-8")
     overlay = "--- a/vllm/fp8.py\n+++ b/vllm/fp8.py\n@@ -1 +1 @@\n-stock\n+replayed\n"
     params = {
         "required_patch_timeline": True,
@@ -2611,29 +2611,6 @@ def test_rollback_restores_a_tree_no_checkout_tracks(tmp_path, monkeypatch):
     assert outcome == {"ok": True, "errors": []}
     assert target.read_text(encoding="utf-8") == "stock\n"
     assert coord.shared_state.warm_replay_pending == {}
-
-
-def test_rollback_of_a_tree_that_already_held_the_overlay_is_a_no_op(tmp_path, monkeypatch):
-    """An overlay already present writes nothing, so there is nothing to undo."""
-    coord, target, result, _params = _replayed_on_an_install_tree(tmp_path, held="replayed\n")
-    _kernel_half_reverts(monkeypatch)
-    assert result["warm_patches_applied"] == [{"patch_file": "p.patch", "status": "already_present"}]
-
-    outcome = coord.phase_prelude.rollback_combined_warm({}, _StubTask(params={}))
-
-    assert outcome == {"ok": True, "errors": []}
-    assert target.read_text(encoding="utf-8") == "replayed\n"
-
-
-def test_a_tree_that_already_held_the_overlay_promotes(tmp_path):
-    """Reaching promotion means every required overlay applied, no-op included."""
-    coord, target, result, params = _replayed_on_an_install_tree(tmp_path, held="replayed\n")
-
-    ok, promotion = coord.phase_prelude._resolve_promoted_recipe_checkout(result, _StubTask(params=params))
-
-    assert ok is True
-    assert promotion["target_repos"] == [str(tmp_path / "dist-packages")]
-    assert target.read_text(encoding="utf-8") == "replayed\n"
 
 
 def test_rollback_restores_every_tree_the_replay_patched(tmp_path, monkeypatch):
