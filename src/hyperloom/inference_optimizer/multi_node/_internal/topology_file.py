@@ -47,6 +47,7 @@ COVERED_NAMES = (
     "HYPERLOOM_MN_EXT_PREFILL_IPS",
     "HYPERLOOM_MN_EXT_DECODE_IPS",
     "HYPERLOOM_MN_EXT_WORKER_IPS",
+    "HYPERLOOM_MN_EXT_ROUTER_IPS",
 )
 
 # ``optimize`` exports these two from ``--nodes`` and ``--gpus-per-node`` before it builds any state. A value in
@@ -68,6 +69,7 @@ _FIELD_OF = {
     "HYPERLOOM_MN_EXT_PREFILL_IPS": "infera.prefill_ips",
     "HYPERLOOM_MN_EXT_DECODE_IPS": "infera.decode_ips",
     "HYPERLOOM_MN_EXT_WORKER_IPS": "infera.worker_ips",
+    "HYPERLOOM_MN_EXT_ROUTER_IPS": "infera.router_ips",
 }
 
 # Names whose value is compared as an IP list, not as text.
@@ -151,6 +153,7 @@ def _infera_overlay(path: str, doc: dict[str, Any]) -> dict[str, str]:
         "HYPERLOOM_MN_EXT_PREFILL_IPS": _ip_list(path, infera, "prefill_ips"),
         "HYPERLOOM_MN_EXT_DECODE_IPS": _ip_list(path, infera, "decode_ips"),
         "HYPERLOOM_MN_EXT_WORKER_IPS": _ip_list(path, infera, "worker_ips"),
+        "HYPERLOOM_MN_EXT_ROUTER_IPS": _ip_list(path, infera, "router_ips"),
     }
 
 

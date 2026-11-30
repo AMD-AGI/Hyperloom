@@ -196,7 +196,6 @@ def _site(tmp_path: Path, kind: str, monkeypatch, patch: str = _CANDIDATE) -> _S
     monkeypatch.setattr(integrate_results, "_resolve_artifact_specs", lambda **_kwargs: ([spec], []))
     monkeypatch.setattr(integrate_apply, "_candidate_mutation_roots", lambda **_kwargs: [str(tree)])
     state = SharedState()
-    state.record_specialist_patch_verdict(_SPEC, "approve")
     return _Site(tree, session, artifact, kind, state)
 
 

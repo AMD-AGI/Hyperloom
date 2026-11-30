@@ -59,6 +59,7 @@ from .pod_entrypoints import (
 )
 from .restart_pd_args import add_restart_pd_role_arguments, add_restart_pd_shape_arguments
 from ._internal.env_safety import filter_forward_env
+from ._internal.graph_captures import drop_graph_captures
 from ._internal.serving_probe import cluster_is_serving
 
 
@@ -624,6 +625,7 @@ def _restart_multinode(args: argparse.Namespace, state: dict, nnodes: int) -> in
 
     if not launch_sub:
         _exec_kill_submission(state, kill_ep, label="restart kill", args=args)
+        drop_graph_captures()
 
     with _ray_dashboard_client(state) as ray:
         if not launch_sub:
@@ -740,6 +742,7 @@ def restart_pd_round(shared_args: str, ready_timeout_s: int) -> Any:
     from .pd_session import launch_options, restart_round
 
     state = _load_state()
+    drop_graph_captures()
     ran = restart_round(state, shared_args, launch_options(_collect_forward_env(), ready_timeout_s))
     _save_state(state)
     return ran
