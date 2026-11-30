@@ -748,11 +748,26 @@ A server that maps its safetensors files reads them by page faults, which on a
 network file system run at tens of MB/s per rank. With this switch on, the
 process that boots a measured server also reads the checkpoint into the page
 cache with 8 sequential streams from the spawn until the server's log says
-every rank loaded its model's weights (an SGLang `Load weight end` for each
-rank that logged `Load weight begin`; with `--speculative-algorithm`, at the
-end of the second such load, the draft's), or until the server is ready when
-it never says so, as vLLM does not (it logs its load time from one rank only)
-(`hyperloom_common.weight_prefetch`): only a checkpoint on a network or FUSE
+every rank has ended all the weight loads the launch runs (SGLang logs
+`Load weight begin` and `Load weight end` on each rank once per model runner:
+the target's, then each draft runner's), or until the server is ready when it
+never says so, as vLLM does not (it logs its load time from one rank only)
+(`hyperloom_common.weight_prefetch`). The number of loads comes from the
+launch's flags (every spelling argparse accepts, prefixes such as
+`--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
+`config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
+`NEXTN`, `EAGLE3` or `STANDALONE`, so the reads go on until the draft is
+loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, is one of these);
+`1 + --speculative-num-steps` with `--enable-multi-layer-eagle`, one draft
+runner per step. The reads go on until ready, never stopping at a load end,
+when the count is not known from the launch: `DFLASH`, `DSPARK` or another
+algorithm; multi-layer EAGLE without `--speculative-num-steps` or with
+`--speculative-adaptive`; `EAGLE` or `NEXTN` on a checkpoint whose
+`config.json` names an architecture SGLang switches to multi-layer EAGLE
+(MiMo-V2, Step3p5, Step3p7, GigaChat 3.5) or cannot be read, or with a
+`--speculative-draft-model-path` that is a Gemma 4 assistant draft or has no
+readable `config.json`; and a launch that takes its flags from `--config`.
+The prefetch reads only a checkpoint on a network or FUSE
 file system, in the loader's order, only as much as the memory headroom
 allows (`memory.max - memory.current` less a tenth of the limit, at least
 16 GiB, looked at again before each 1 GiB it reads). Until the server is ready

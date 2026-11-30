@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A started server's checkpoint is read alongside its boot, the reads end when the log says the main weights are
-loaded or else when the boot ends, ready or not, and what they did, with why they stopped, is left in the round's
-run_dir."""
+"""A started server's checkpoint is read alongside its boot, the reads end when the log says every rank has ended its
+weight loads (a draft's included, where the launch says how many it runs) or else when the boot ends, ready or not, and
+what they did, with why they stopped, is left in the round's run_dir."""
 
 from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -122,8 +123,70 @@ def test_the_record_names_the_load_end_as_what_stopped_the_reads(tmp_path, monke
     assert record["stopped_by"] == "weights_loaded", "the first stop's reason, not the later one at ready"
 
 
-def test_a_draft_model_adds_a_weight_load() -> None:
-    assert server._weight_loads(["python", "-m", "sglang.launch_server", "--tp", "8"]) == 1
-    assert server._weight_loads(["sglang", "--speculative-algorithm", "EAGLE", "--tp", "8"]) == 2
-    assert server._weight_loads(["sglang", "--speculative_algorithm=NEXTN"]) == 2
-    assert server._weight_loads(["sglang", "--speculative-algorithm", "NONE"]) == 1
+_WEIGHTS_LOADED = "weights_loaded"
+_DRAFT_END_LINE = "[2026-11-28 10:10:00 TP0] Load weight end. elapsed=70.00 s, type=DeepseekV4ForCausalLMNextN"
+
+
+def _loads_target_then_draft(rig: _Rig) -> None:
+    """The fake server logs the target's load, pauses, logs the draft's load, then warms a while before it is ready."""
+    loading = 'print("loading weights", flush=True)'
+    steps = [
+        "[2026-11-28 10:00:00 TP0] Load weight begin. avail mem=180.00 GB",
+        _LOAD_END_LINE,
+        None,
+        "[2026-11-28 10:09:00 TP0] Load weight begin. avail mem=40.00 GB",
+        None,
+        _DRAFT_END_LINE,
+        None,
+    ]
+    body = "\n".join("time.sleep(0.6)" if line is None else f"print({line!r}, flush=True)" for line in steps)
+    script = _FAKE_SERVER.replace(loading, f"{loading}\n{body}")
+    assert script != _FAKE_SERVER
+    (rig.tmp / "fake_server.py").write_text(script, encoding="utf-8")
+
+
+def _speculative(rig: _Rig, run: str, tmp_path: Path, architecture: str):
+    model = tmp_path / "model"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}), encoding="utf-8")
+    config = rig.config(run)
+    config = replace(config, server=replace(config.server, model_path=str(model)))
+    launch = replace(rig.launch, argv=(*rig.launch.argv, "--speculative-algo", "EAGLE", "--speculative-num-steps", "3"))
+    return rig.lifecycle(config, launch=launch)
+
+
+@pytest.fixture
+def stops(monkeypatch, tmp_path) -> list[str]:
+    """Each stop's reason, and at a ``weights_loaded`` stop whether the server log held the draft's load end."""
+    seen: list[str] = []
+
+    class _Watching(_Prefetch):
+        def stop(self, reason: str) -> None:
+            if reason == _WEIGHTS_LOADED:
+                log = (tmp_path / "r1" / "server.log").read_text(encoding="utf-8")
+                reason = f"{reason} draft_logged={_DRAFT_END_LINE in log}"
+            super().stop(reason)
+
+    monkeypatch.setattr(server, "start_weight_prefetch", lambda model_path, environ: _Watching(seen))
+    return seen
+
+
+def test_a_speculative_server_reads_until_its_draft_is_loaded(tmp_path, stops) -> None:
+    rig = _Rig(tmp_path)
+    _loads_target_then_draft(rig)
+    lifecycle = _speculative(rig, "r1", tmp_path, "DeepseekV4ForCausalLM")
+
+    assert isinstance(lifecycle.acquire(), Server)
+    expected = [f"stop {_WEIGHTS_LOADED} draft_logged=True", "stop ready", f"outcome {WEIGHT_PREFETCH}"]
+    assert stops == expected, "not at the target's end: once the draft's load ended, before ready"
+    lifecycle.release()
+
+
+def test_a_speculative_server_whose_draft_runners_are_not_known_reads_until_ready(tmp_path, calls) -> None:
+    rig = _Rig(tmp_path)
+    _loads_target_then_draft(rig)
+    lifecycle = _speculative(rig, "r1", tmp_path, "MiMoV2ForCausalLM")
+
+    assert isinstance(lifecycle.acquire(), Server)
+    assert calls[1:] == ["stop ready", f"outcome {WEIGHT_PREFETCH}"], "no load end stops it: SGLang may add runners"
+    lifecycle.release()

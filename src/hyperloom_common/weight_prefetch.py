@@ -6,8 +6,9 @@
 A server that maps its safetensors files and reads them by page faults reads a network file system one fault at a time,
 tens of MB/s per rank, where a few sequential streams read the same files at gigabytes per second.
 :class:`WeightPrefetch` reads the files the loader reads with a few streams in background threads, from the moment the
-server is spawned until its caller stops it (when the server's log says the main weights are loaded, else when it is
-ready), so that its faults find the pages cached. It reads them in the loader's order
+server is spawned until its caller stops it (when the server's log says every rank has ended its weight loads, a
+draft's included where the caller knows how many the launch runs, else when it is ready), so that its faults find the
+pages cached. It reads them in the loader's order
 (:func:`checkpoint_files`), the order the loader consumes them in.
 
 It runs alongside the server rather than before it. The server's own start (process start, distributed and device
