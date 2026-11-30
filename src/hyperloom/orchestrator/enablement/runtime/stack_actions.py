@@ -185,8 +185,8 @@ class ProvisionResult:
     action's own ``ref`` is a branch or tag, which names different bytes
     tomorrow); ``resolved_packages`` is ``{name: {version, artifact_digest}}``
     for a wheel acquisition, because a version string is not the identity of
-    the installed bytes — an unpinned requirement re-resolved at replay time
-    installs whatever the index holds then.
+    the installed bytes — an unpinned requirement re-resolved later installs
+    whatever the index holds then.
     """
 
     ok: bool

@@ -261,9 +261,9 @@ def probe_keep_environment(
     An enablement that patches the framework tree in place has neither, and
     is graded under the *serving framework's* interpreter with no override
     applied; the probe runs there too, because a closure observed only when
-    some runtime was provisioned is absent for exactly the topology whose
-    replay most needs it. The composed launch environment is what both the
-    interpreter resolution and the probe itself run under. That fallback is
+    some runtime was provisioned is absent for that topology. The composed
+    launch environment is what both the interpreter resolution and the probe
+    itself run under. That fallback is
     ``_resolve_probe_python``, the single source of the server's
     ``framework_python``, on every backend -- on a split-venv host the
     benchmark client runs from one venv while the server runs from another,

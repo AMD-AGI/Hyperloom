@@ -99,9 +99,8 @@ class EnablementRound:
     installed_versions_at_keep: dict = field(default_factory=dict)
     # {interpreter_tag, interpreter, distributions} of the accepted runtime.
     environment_closure: dict = field(default_factory=dict)
-    # The same observation, read once before the stack's first setup command:
-    # what the accepted closure is compared against to name the versions the
-    # enablement changed. Never replaced.
+    # The same observation, read once before the stack's first setup command.
+    # Never replaced.
     environment_closure_baseline: dict = field(default_factory=dict)
 
     def record_closure_baseline(self, closure: Mapping[str, Any]) -> bool:

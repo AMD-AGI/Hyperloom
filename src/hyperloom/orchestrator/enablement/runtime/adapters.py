@@ -103,7 +103,7 @@ def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = _defa
     The digest is a sha256 over the distribution's own ``RECORD`` manifest, read
     in the same interpreter: a version names the release the metadata claims,
     not the bytes installed. A distribution publishing no ``RECORD`` carries an
-    empty digest, which is a judged condition rather than a default.
+    empty digest.
     """
     if not names:
         return {}

@@ -476,8 +476,6 @@ def finish(terminal: LaneTerminal) -> None:
     end_time = _now()
     settled = terminal.settled_outcome()
     result = terminal.result()
-    # Recorded on the close, on every path that reaches a terminal: the close is
-    # the only writer of the verdict, so a path that skipped it would drop it.
     sink.record(SECTION_EVENT, {"result": result, "end_time": end_time})
 
     try:

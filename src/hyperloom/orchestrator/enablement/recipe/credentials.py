@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Credential *classes* and *channels* for replayed enablement commands.
+"""Credential *classes* and *channels* of enablement setup commands and builds.
 
-Names which class of credential a replay operator must supply. No value, host,
+Names which class of credential a command or a build drew on. No value, host,
 path or userinfo is ever recorded, and nothing here opens a file or
 authenticates: an ambient channel is observed by the presence of a variable name
 or of a fixed location the admitted installers read.
@@ -75,8 +75,7 @@ _ROOT_RELATIVE_CHANNEL_FILES: tuple[tuple[str, tuple[str, ...]], ...] = (
 #: Env vars whose value is a switch, not a location: a set-but-disabling value
 #: says the channel is OFF. ``GIT_TERMINAL_PROMPT=0`` is the standard way to
 #: forbid interactive credentials, and ``PIP_KEYRING_PROVIDER=disabled`` is one
-#: of pip's own documented values -- read as "nonempty, therefore a credential
-#: channel", each of them marked the channel live for saying the opposite.
+#: of pip's own documented values.
 _TOGGLE_CHANNEL_ENVS: dict[str, frozenset[str]] = {
     "GIT_TERMINAL_PROMPT": frozenset({"0", "false", "no", "off"}),
     "PIP_KEYRING_PROVIDER": frozenset({"disabled", "0", "false", "no", "off"}),
@@ -300,8 +299,7 @@ def sanitize_command_text(cmd: str, *, clip: int = 0) -> str:
     # always that token's suffix.
     for token, (option, operand) in zip(tokens, option_operands(tokens)):
         # The whole operand goes, not just its userinfo: the host it names is
-        # the private index the credential unlocks, and the class alone is what
-        # a replay operator needs to know.
+        # the private index the credential unlocks.
         found = _class_for_pair(option, operand, family=family)
         rebuilt.append(f"{token[: len(token) - len(operand)]}<{found}>" if found else token)
     return _clip(redact_secret_values(" ".join(rebuilt)), clip)
@@ -315,9 +313,8 @@ def _holds_a_credential(path: Path) -> bool:
     """Whether ``path`` is a credential store with something in it.
 
     Some of these locations are directories -- ``etc/apt/auth.conf.d`` is one --
-    and a distribution ships them empty. Existence alone therefore marked the
-    channel live on a stock Debian or Ubuntu image, which is most of them. A
-    drop-in directory is evidence only when something has been dropped in.
+    and a distribution ships them empty, so a drop-in directory is evidence only
+    when something has been dropped in.
     """
     try:
         if path.is_dir():
@@ -325,7 +322,7 @@ def _holds_a_credential(path: Path) -> bool:
         return path.exists()
     except OSError:
         # Unreadable is not absent: a store this process cannot stat is one it
-        # cannot rule out, and the refusal it causes is the safe direction.
+        # cannot rule out.
         return True
 
 
