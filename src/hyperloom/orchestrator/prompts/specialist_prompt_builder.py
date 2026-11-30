@@ -140,8 +140,8 @@ def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
         "  fires when it should not. Fixing it is a KEEP like any other.",
         "- **Component usage this architecture argues against** — the order,",
         "  granularity or fusion of the pieces, not their settings.",
-        "Deliver a unified diff in your worktree `patches/` dir, small (target ≤5",
-        "files) and grounded: a patch you cannot point at a profile line or a",
+        "Deliver a unified diff in your worktree `patches/` dir, small",
+        "and grounded: a patch you cannot point at a profile line or a",
         "source predicate is budget spent for nothing.",
     ]
 
@@ -350,8 +350,7 @@ def _freeform_block(inp: SpecialistPromptInputs) -> list[str]:
         f"> {desc}",
         "",
         "Set ``scope='freeform'`` on each proposal. Your single deliverable is "
-        + f"still ONE ``specialist_done`` carrying {deliverable}. Never "
-        + "self-report numeric speedups — the Coordinator measures gain.",
+        + f"still ONE ``specialist_done`` carrying {deliverable}.",
     ]
 
 
@@ -378,15 +377,6 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
         + "together when (and only when) the change must happen jointly — a "
         + "combination no single-domain specialist could surface from within "
         + "its own boundary.",
-        "",
-        "In your ``specialist_done`` you MUST justify the combination:",
-        "- give an independent rationale for the change **within each domain** " + "in scope;",
-        "- name the **coupling points** (why these changes must land together) "
-        + "and at least one **side effect** of the combination;",
-        "- show this is genuine cross-domain synthesis, not a concatenation of "
-        + "two independent single-domain edits (that is an explore grid combo, "
-        + "not a cross-domain patch).",
-        "Never self-report numeric speedups — the Coordinator measures gain.",
     ]
 
 
@@ -444,7 +434,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
         rows.extend(
             [
                 "",
-                "Already tried this session — avoid the same or equivalent change:",
+                "Already tried this session:",
             ]
         )
         for att in inp.prior_attempts[:20]:
@@ -467,7 +457,7 @@ def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
 
     if not (inp.baseline_tput > 0 or inp.keep_threshold_pct > 0):
         return []
-    rows = ["", "Run status (read-only context; do NOT re-state these as your own measurements):"]
+    rows = ["", "Run status (read-only context):"]
     if inp.baseline_tput > 0:
         rows.append(f"- baseline: {format_primary_metric(inp.framework, inp.baseline_tput)}")
     if inp.current_tput > 0:

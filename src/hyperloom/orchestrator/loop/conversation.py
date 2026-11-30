@@ -807,7 +807,7 @@ class ConversationCollaborator(CoordinatorCollaborator):
                 for domain, row in sorted(saturated.items())
             )
         if state.last_cycle_bottleneck:
-            lines.append(f"  plateaued_bottleneck={state.last_cycle_bottleneck} (avoid re-targeting)")
+            lines.append(f"  plateaued_bottleneck={state.last_cycle_bottleneck}")
         cur_top = state.current_top_bottleneck()
         if cur_top:
             lines.append(f"  current_top_bottleneck={cur_top}")

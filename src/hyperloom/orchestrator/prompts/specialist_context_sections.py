@@ -217,9 +217,6 @@ def _section_runtime_findings(inp: SpecialistPromptInputs) -> list[str]:
     return [
         "## 4c. RUNTIME FINDINGS (current best server.log, already scanned)",
         "",
-        "Do not re-read the server log for these. A disabled or falling-back hot "
-        "path is restored first; do not optimize the fallback implementation.",
-        "",
         "```text",
         inp.runtime_findings,
         "```",
@@ -405,7 +402,7 @@ def _section_pitfalls(inp: SpecialistPromptInputs) -> list[str]:
     Returns:
         The rendered known-pitfalls section lines.
     """
-    rows = ["## 5c. KNOWN PITFALLS (do NOT repeat — prior REVERTs)", ""]
+    rows = ["## 5c. KNOWN PITFALLS (prior REVERTs)", ""]
     for point in inp.warm_start_pitfalls:
         line = _kb_point_line(inp, point, text_key="description", count_label="observed", lead_meta_key="severity")
         if line:

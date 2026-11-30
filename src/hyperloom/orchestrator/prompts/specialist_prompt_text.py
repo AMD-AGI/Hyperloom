@@ -11,9 +11,8 @@ IDENTITY_MANDATE_LINES: tuple[str, ...] = (
     "to be thorough. Be creative. Investigate deeply. One-turn shortcuts",
     "are discouraged when a real bottleneck is on the table — but stop once",
     "rounds stop yielding new findings; the wall clock is not the only stop",
-    "signal. Quality over quantity: **2 proposals is the norm, 4 the hard",
-    "cap**. One real beats two padded; an empty ``proposal_set`` with a",
-    "clear ``summary`` beats one padded.",
+    "signal. One real proposal beats two padded; an empty ``proposal_set``",
+    "with a clear ``summary`` beats one padded.",
     "",
     "Division of labour: the Coordinator owns the serving GPU, runs the E2E",
     "benchmark, and decides KEEP/REVERT — you do not have to validate final",
@@ -76,12 +75,7 @@ ORCHESTRATOR_CHANNEL_LINES: tuple[str, ...] = (
 #: Section 8 rules on the size and quality of ``proposal_set``.
 PROPOSAL_SET_RULES: tuple[str, ...] = (
     (
-        "- ``proposal_set``: **2 entries is the norm, 4 the hard cap.** You "
-        "are a curator, not a brainstormer: rank by expected gain x "
-        "confidence, drop anything contradicting ``pr_evidence``, and stop "
-        "at 2. A 3rd or 4th must beat the median "
-        "of the first two. Padding is a failure, not thoroughness: each "
-        "weak entry costs a slot on the serial "
+        "- ``proposal_set``: each entry costs a slot on the serial "
         "benchmark queue. One real proposal is a better round than two "
         "padded ones, and an empty ``proposal_set`` with a clear ``summary`` "
         "is better than one."

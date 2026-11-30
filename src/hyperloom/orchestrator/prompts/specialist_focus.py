@@ -133,7 +133,7 @@ def _focus_research_scout_specialist(
     """
     proven_lines: list[str] = []
     if inp.already_proven:
-        proven_lines.append("**Already proven (warm-start recipe) — do NOT re-mine these; focus on net-new priors:**")
+        proven_lines.append("**Already proven (warm-start recipe):**")
         for item in inp.already_proven[:12]:
             name = str(item.get("name") or "").strip()
             if not name:
@@ -148,7 +148,7 @@ def _focus_research_scout_specialist(
         "of source-backed findings and executable variants.",
         "",
         *proven_lines,
-        "**Three research sources (cover all that are reachable)**",
+        "**Three research sources**",
         "1. **Reference launch scripts** — look under",
         "   ``$INFERENCEX_PATH/benchmarks/single_node/`` for scripts",
         "   matching this (model, GPU). Extract every validated env/flag",
@@ -181,8 +181,7 @@ def _focus_research_scout_specialist(
         "- ``residual_questions``: unanswered questions for the next scout round.",
         "",
         "**Iron rule** — read-only. Never write a patch, never launch a",
-        "benchmark, never recommend a phase transition. Turn proven priors",
-        "into structured hints and stop.",
+        "benchmark. Turn proven priors into structured hints and stop.",
     ]
 
 
@@ -214,8 +213,8 @@ _STATIC_RECON_FOCUS_METHOD: tuple[str, ...] = (
     "is dropped.",
     "",
     "**Iron rule** — read-only. Never write a patch, never launch a",
-    "benchmark, never recommend a phase transition. Turn verified source",
-    "findings into structured bridge candidates and stop.",
+    "benchmark. Turn verified source findings into structured bridge",
+    "candidates and stop.",
 )
 
 
