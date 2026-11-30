@@ -9,8 +9,7 @@ myst:
 A consolidated symptom → cause → fix index for the most common Hyperloom failures. If a symptom isn't listed here, check the
 upstream SKILL file for the component you're touching:
 [`inference_optimizer/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/inference_optimizer/SKILL.md),
-[`kernel-execution-path.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/kernel-execution-path.md),
-[`critic/SKILL.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/src/hyperloom/agents/critic/SKILL.md).
+[`kernel-execution-path.md`](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/reference/kernel-execution-path.md).
 
 ```{note}
 Shell paths on this page follow the recommended `pip install --target .` layout.
@@ -392,29 +391,6 @@ python3 -m hyperloom optimize ... --compare-against-gpu B200
 
 The marker is informational, not a failure — the optimisation still
 runs against your local baseline.
-
----
-
-## `result.json` written outside the session dir
-
-**Symptom**: A benchmark "succeeds" but the breakdown shows
-`baseline.output_throughput = null`; logs reference a
-`result.json` written to `--result-dir /tmp/...` outside
-`$USER_DATA_PATH`.
-
-**Cause**: A model-specific InferenceX-native benchmark script
-hardcodes `--result-dir`, bypassing Hyperloom's session-dir pinning.
-
-**Fix**: Set `$INFERENCE_OPTIMIZER_RESCUE_PATHS` to the directories
-the script writes to:
-
-```bash
-export INFERENCE_OPTIMIZER_RESCUE_PATHS="/tmp/inferencex_results:/var/tmp/bench"
-```
-
-The harvest step scans these on each tick and copies any orphaned
-`result.json` into the session dir. See
-[Environment variables](environment-variables.md) — "Framework / source-tree discovery".
 
 ---
 

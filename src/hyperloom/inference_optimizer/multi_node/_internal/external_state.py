@@ -213,6 +213,10 @@ def build_external_state_from_env() -> dict[str, Any]:
         "worker_pod_ips": worker,
         "worker_pods": _external_pods(worker, "worker", ssh_port),
     }
+    router = _ips("HYPERLOOM_MN_EXT_ROUTER_IPS")
+    if router:
+        state["router_pod_ips"] = router
+        state["router_pods"] = _external_pods(router, "router", ssh_port)
     if ssh_key:
         state["ssh_key_path"] = ssh_key
     if known_hosts:

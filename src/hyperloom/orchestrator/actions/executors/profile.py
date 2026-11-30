@@ -715,16 +715,8 @@ async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = No
     await (trigger_pd_engine_profile if is_pd_session() else trigger_infera_engine_profile)(action, body)
 
 
-@contextlib.asynccontextmanager
-async def _engine_profile_window(round_trace_root: str):
-    """Run the body with a warmup-then-bounded profiling window on the multi-node engines (the PD engines of a
-    node-list session, else the Infera workers).
-
-    Raises:
-        Exception: what a profiling call of the window raised, once the body has run.
-    """
-    import asyncio as _asyncio
-
+def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
+    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's."""
     prof_body: dict[str, Any] = {}
     try:
         parsed = json.loads(os.environ.get("PROFILE_EXTRA_BODY") or "{}")
@@ -734,6 +726,28 @@ async def _engine_profile_window(round_trace_root: str):
         prof_body = {k: v for (k, v) in parsed.items() if k in ("output_dir",)}
     if round_trace_root:
         prof_body.setdefault("output_dir", round_trace_root)
+    return prof_body
+
+
+@contextlib.asynccontextmanager
+async def _engine_profile_window(round_trace_root: str, since_unix: float):
+    """Run the body with a profiling window on the multi-node engines: per-role step windows on the PD engines of a
+    node-list session in ``steps`` mode, else a warmup-then-bounded window (the PD engines, else the Infera workers).
+
+    Raises:
+        Exception: what a profiling call of the window raised, once the body has run.
+    """
+    import asyncio as _asyncio
+
+    from ._multi_node_env import is_pd_session
+    from ._pd_profile_window import pd_step_profile_window
+    from .serving._pd_round_server import PD_PROFILE_MODE_STEPS, pd_profile_mode
+
+    prof_body = _profile_start_body(round_trace_root)
+    if is_pd_session() and pd_profile_mode() == PD_PROFILE_MODE_STEPS:
+        async with pd_step_profile_window(prof_body, since_unix):
+            yield
+        return
     warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)
     window_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WINDOW_S", "8") or 8)
     started = {"v": False}
@@ -1142,7 +1156,7 @@ class ProfileExecutor(BenchmarkRunExecutor):
             if refusal is not None:
                 return refusal
             extra["mn_round_restarted"] = True
-        async with _engine_profile_window(round_trace_root):
+        async with _engine_profile_window(round_trace_root, task_started_unix):
             result = await super().__call__(ctx)
         self._collect_rewrite_evidence(result)
         workspace_str = result.get("workspace")
