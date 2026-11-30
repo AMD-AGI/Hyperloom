@@ -225,6 +225,11 @@ it.
   `untried_hot_reusable_kernels`) now name what a turn does show, and the
   statement that dispatches wait for a roofline refresh is gone, since they
   do not. See [Upgrade](reference/upgrade.md).
+- **A session started by 1.2.x is not resumed.** The session database loses
+  two tables, a column and a kind of lease row, and nothing migrates a
+  database: `--resume-from` and `hyperloom recover` refuse such a session at
+  once, naming schema version 8 against this build's 9. Finish in-flight
+  sessions before upgrading; see the upgrade guide.
 - **The session database keeps every event and task.** The Coordinator no
   longer deletes rows from `storage/coordinator.db`. Every maintenance pass
   and every macro-cycle start used to delete all `events` but the newest 5,000

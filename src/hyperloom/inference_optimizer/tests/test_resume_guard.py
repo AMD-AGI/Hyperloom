@@ -456,7 +456,7 @@ def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkey
         err = capsys.readouterr().err
         if residual == "older_schema":
             assert (
-                "ERROR: --resume-from coordinator.db is at schema version 6, older than this build's 8: sessions "
+                "ERROR: --resume-from coordinator.db is at schema version 6, older than this build's 9: sessions "
                 "created before this release cannot be resumed. Finish the session under the build that started "
                 "it, or start a new session."
             ) in err.splitlines()

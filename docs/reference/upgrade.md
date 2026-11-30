@@ -419,6 +419,21 @@ files out. They stay in the session directory. A round's `report.json`,
 `launch.json`, `config.yaml`, `phase_marks.json` and
 `inferencex_result.json` are collected as before.
 
+### Required: finish sessions started by 1.2.x before upgrading
+
+The session database loses the `lane_capacity` and `round_events` tables, the
+`in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
+entries below say what replaces each), and there are no in-place migrations.
+`storage/coordinator.db` now records schema version 9, and `--resume-from`
+refuses a session an earlier release wrote before anything is read from its
+state or written to it, exit 2:
+
+```text
+ERROR: --resume-from coordinator.db is at schema version 8, older than this build's 9: sessions created before this release cannot be resumed. Finish the session under the build that started it, or start a new session.
+```
+
+`hyperloom recover` refuses such a session with the same reason.
+
 ### Recommended: stop matching the `role` and `custom_specialist_only` denial rules
 
 A `policy_denied` observation, and the `denials` row it becomes on a phase
@@ -476,9 +491,6 @@ In `storage/coordinator.db`:
   observation every 150 seconds, so `hyperloom session events` and the
   `event_counts_by_topic` of the final report count fewer `observation` rows
   for a session with long kernel steps. The step's liveness stamp is unchanged.
-
-A database written by 1.2.x keeps its `round_events` table and `in_reply_to`
-column; this release leaves both alone and writes neither.
 
 In `agents/orchestration/mcp_setup.json`, `emit_intent.registered` is gone.
 It was `false` only for a backend that had started without the tool's server,
@@ -548,8 +560,7 @@ report and in the crash-safe one. `optimization_stack_len` stays.
 `research_lane` is the session's `--research-lane-capacity`, held in
 `state.json` as `research_lane_capacity`; every other lane admits one holder.
 Editing the table during a session, which 1.2.x read on every lease, no longer
-changes a capacity. A database written by 1.2.x keeps the table; this release
-neither reads nor writes it.
+changes a capacity.
 
 The Orchestration prompt changes with them:
 
@@ -900,23 +911,7 @@ In `storage/coordinator.db`:
   result copies were 3.5 MB of a 19.2 MB database.
 * An open bring-up round no longer holds a row of `leases` under the lane
   `bringup_round`. The round, its holder and its expiry are in
-  `bringup_rounds`, as before. A database written by 1.2.x for a session that
-  stopped while a round was open still holds such a row, and `--resume-from`
-  refuses that session, naming the holder task with `lane='bringup_round'` and
-  `execution owner scope or PID is unobservable`. Once you have checked that
-  the task's processes are gone, delete the row:
-
-  ```bash
-  sqlite3 "$SESSION_DIR/storage/coordinator.db" "DELETE FROM leases WHERE lane = 'bringup_round'"
-  ```
-
-  The task's other leases are then checked as on any resume. `hyperloom
-  recover --session-dir <session> --confirm-stopped <task-id>
-  --confirmation-reason <reason>` removes the row only when it is the only
-  lease the task holds. A session that stopped in the middle of a round
-  usually still records the task's execution lease too; `--confirm-stopped`
-  then fails with `confirmation is limited to strictly empty owner scope on
-  every target lease`, and `--confirm-scope-gone` is refused on the round row.
+  `bringup_rounds`, as before.
 
 In `state.json`:
 
