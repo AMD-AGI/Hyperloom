@@ -582,6 +582,52 @@ async def test_a_revert_leaves_the_operators_untracked_files_alone(tmp_path: Pat
 
 
 @pytest.mark.asyncio
+async def test_a_commit_that_never_lands_leaves_the_index_clean_for_the_next_patch(tmp_path: Path, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="first",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n"),
+    )
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="second",
+        kernel_path="second.py",
+        patch=_patch(repo, "second.py", "VALUE = 3\n"),
+    )
+
+    monkeypatch.setattr(change, "prepare_commit", lambda _checkout, _files, _message: PreparedCommit("", ()))
+    calls: list[str] = []
+
+    async def _validate(publication):
+        calls.append(publication.identity["kernel_name"])
+        return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
+
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches,
+        session_dir=session_dir,
+        shared_state=_state(session_dir, repo),
+        validator=_validate,
+    )
+
+    assert [result.status for result in summary.results] == [
+        "reverted_commit_failed",
+        "reverted_commit_failed",
+    ]
+    # The second patch was reached, so the first one's revert left no dirty index.
+    assert calls == ["first", "second"]
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
 async def test_controller_base_mismatch_is_rejected_before_apply(tmp_path: Path) -> None:
     repo, _base = _repo(tmp_path)
     patches = tmp_path / "cycle" / "result" / "patches"

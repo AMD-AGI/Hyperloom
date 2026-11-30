@@ -331,6 +331,22 @@ def test_a_tree_that_still_holds_the_patch_is_restored_though_a_file_of_it_was_r
     assert _state(tree) == before
 
 
+def test_a_replaced_tree_that_cannot_be_judged_leaves_the_window_owed(session: Path, tmp_path: Path) -> None:
+    tree = _fill(tmp_path / "tree")
+    window = open_window(session, "test", "unjudged")
+    window.land(tree, _CANDIDATE, "candidate")
+    shutil.rmtree(tree)
+    _fill(tree, {**_FILES, "mod.py": "another version\n"})
+    replacement = _state(tree)
+    (window.directory / "patches" / "0000.patch").unlink()
+
+    (owed,) = _resume(session)
+
+    assert isinstance(owed, Unsettled) and owed.paths == (str(tree),)
+    assert _state(tree) == replacement
+    assert [record.id for record in open_windows(session)] == [window.id]
+
+
 # what cannot be settled
 
 

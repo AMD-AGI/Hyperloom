@@ -259,6 +259,25 @@ def test_a_rebench_whose_discarded_bench_failed_reports_the_failure_and_measures
     assert suite.stopped == [slot]
 
 
+def test_a_rebench_of_a_point_that_does_not_warm_up_is_one_round_that_owns_its_server_on_its_port(
+    monkeypatch,
+    suite,
+    unheld,
+    point,
+    tmp_path,
+):
+    result, (bench,), slot = _rebench(
+        monkeypatch, point, tmp_path, LaunchAttempt(outcome=READY, metrics=_HOT), RUN_EVAL="false"
+    )
+
+    assert _round_shape(bench) == (LifecycleMode.OWN, None, MEASURED_SEED, False)
+    assert bench.server.port == result["port"] == _PORT
+    assert result["ok"] is True, result
+    assert result["output_throughput"] == pytest.approx(_HOT["output_throughput"])
+    assert result["warnings"] == []
+    assert suite.stopped == [slot]
+
+
 def test_a_multi_node_rebench_restarts_the_cluster_and_measures_it_at_its_own_address_after_one_discarded_pass(
     monkeypatch,
     suite,

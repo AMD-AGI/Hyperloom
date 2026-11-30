@@ -117,6 +117,20 @@ def test_one_changed_context_line_is_refused_strictly_and_lands_by_gnu_patch(tre
     assert _state(tree) == before
 
 
+def test_the_first_level_of_the_sweep_that_applies_is_the_patch_s(tree, scratch):
+    """``a/pkg/mod.py`` is a file of this tree too; level 1 comes before level 0."""
+    (tree / "a" / "pkg").mkdir(parents=True)
+    (tree / "a" / "pkg" / "mod.py").write_text(_BODY, encoding="utf-8")
+    assert STRIP_LEVELS == (1, 0, 2, 3, 4, 5, 6, 7, 8)
+
+    first = compute_change(tree, _EDIT, scratch / "both")
+    (tree / "pkg" / "mod.py").unlink()
+    second = compute_change(tree, _EDIT.replace("b/pkg", "a/pkg"), scratch / "prefixed-only")
+
+    assert isinstance(first, Change) and (first.level, [item.path for item in first.files]) == (1, ["pkg/mod.py"])
+    assert isinstance(second, Change) and (second.level, [item.path for item in second.files]) == (0, ["a/pkg/mod.py"])
+
+
 def test_a_rename_removes_the_old_path_and_creates_the_new_one(tree, scratch):
     rename = """\
 diff --git a/pkg/mod.py b/pkg/moved.py
