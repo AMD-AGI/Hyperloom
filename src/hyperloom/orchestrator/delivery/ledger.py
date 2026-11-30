@@ -25,7 +25,6 @@ from hyperloom_common.io import fsync_directory
 
 log = logging.getLogger(__name__)
 
-#: Filename of the ledger within a change window's directory.
 WINDOW_LEDGER = "ledger.jsonl"
 
 _CHECKPOINT = "prepare_complete"
