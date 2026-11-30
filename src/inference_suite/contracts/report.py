@@ -28,7 +28,7 @@ _REPORT_SCHEMA_V1 = "inference-suite-report/1"
 #: The schema before the AgentX section carried ``dataset_cache_hit``; such a report reads with it ``null``.
 _REPORT_SCHEMA_V2 = "inference-suite-report/2"
 #: Every schema :meth:`Report.from_document` reads.
-READABLE_REPORT_SCHEMAS = (_REPORT_SCHEMA_V1, _REPORT_SCHEMA_V2, REPORT_SCHEMA)
+_READABLE_REPORT_SCHEMAS = (_REPORT_SCHEMA_V1, _REPORT_SCHEMA_V2, REPORT_SCHEMA)
 AGENTX_ERROR_RATE_DEFINITION = "inferencex-agentx/1"
 
 _DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[0-9a-f]{64}")
@@ -991,7 +991,7 @@ class Report:
     @classmethod
     def from_document(cls, document: object) -> Report:
         fields = _complete(document, REPORT_KEYS, "a round report")
-        if fields["schema"] not in READABLE_REPORT_SCHEMAS:
+        if fields["schema"] not in _READABLE_REPORT_SCHEMAS:
             raise ReportError(f"round report schema {fields['schema']!r} is not {REPORT_SCHEMA}")
         if fields["schema"] == _REPORT_SCHEMA_V1:
             fields = {**fields, "agentx": _agentx_v1(fields["agentx"])}
@@ -1031,7 +1031,6 @@ __all__ = [
     "FIXED_METRIC_KEYS",
     "GPU_METRIC_KEYS",
     "REPORT_KEYS",
-    "READABLE_REPORT_SCHEMAS",
     "REPORT_SCHEMA",
     "STEPS_BEFORE_SPAWN",
     "AgentxResult",

@@ -17,7 +17,6 @@ from inference_suite.contracts import (
     AGENTX_CONTEXT_OVERFLOW,
     FIXED_METRIC_KEYS,
     GPU_METRIC_KEYS,
-    READABLE_REPORT_SCHEMAS,
     REPORT_KEYS,
     REPORT_SCHEMA,
     AgentxResult,
@@ -285,7 +284,6 @@ def test_a_report_of_the_first_schema_reads_with_its_overflow_count_unknown() ->
 
     assert Report.from_document(document).agentx.counts[AGENTX_CONTEXT_OVERFLOW] is None
     assert Report.from_document({**_document(_report()), "schema": "inference-suite-report/1"}) == _report()
-    assert "inference-suite-report/1" in READABLE_REPORT_SCHEMAS
 
 
 def test_a_report_of_the_second_schema_reads_with_its_dataset_cache_hit_unknown() -> None:
@@ -295,7 +293,6 @@ def test_a_report_of_the_second_schema_reads_with_its_dataset_cache_hit_unknown(
 
     assert Report.from_document(document).agentx.dataset_cache_hit is None
     assert Report.from_document({**_document(_report()), "schema": "inference-suite-report/2"}) == _report()
-    assert "inference-suite-report/2" in READABLE_REPORT_SCHEMAS
 
 
 def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_dataset_from_the_cache() -> None:
