@@ -119,12 +119,8 @@ subtrees:
         title: Collective candidate extraction
       - file: reference/environment-variables/env-vars-kernel-source-resolution.md
         title: Kernel source resolution
-      - file: reference/environment-variables/env-vars-ray-execution.md
-        title: Single-node Ray execution
       - file: reference/environment-variables/env-vars-codex-sandbox.md
         title: Codex (OpenAI) agent sandbox
-      - file: reference/environment-variables/env-vars-ray-gpu-scheduling.md
-        title: Single-node Ray GPU scheduling
       - file: reference/environment-variables/env-vars-compute-partitioning.md
         title: Compute partitioning
       - file: reference/environment-variables/env-vars-multinode-pd.md
@@ -135,6 +131,12 @@ subtrees:
         title: Enablement admission
       - file: reference/environment-variables/env-vars-benchmark-deadlines.md
         title: Benchmark deadlines
+      - file: reference/environment-variables/env-vars-gpu-card.md
+        title: GPU card
+      - file: reference/environment-variables/env-vars-cpu-placement.md
+        title: CPU placement on a shared host
+      - file: reference/environment-variables/env-vars-checkpoint-prefetch.md
+        title: Checkpoint prefetch
       - file: reference/environment-variables/env-vars-explore-prefilters.md
         title: EXPLORE pre-filters
       - file: reference/environment-variables/env-vars-reactor-budgets.md
@@ -157,8 +159,6 @@ subtrees:
         title: AgentX performance metric
       - file: reference/environment-variables/env-vars-phase-tuning.md
         title: Phase tuning
-      - file: reference/environment-variables/env-vars-plug-selection.md
-        title: Plug selection
       - file: reference/environment-variables/env-vars-hosted-inputs.md
         title: Hosted run inputs
       - file: reference/environment-variables/env-vars-measurement-guard.md

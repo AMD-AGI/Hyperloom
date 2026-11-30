@@ -7,12 +7,12 @@ myst:
 
 # Hyperloom release notes
 
-The current packaged version is 1.2.0 (`pyproject.toml`). For the
-per-change history since the initial snapshot, and for a detailed breakdown of
-all previous Hyperloom pre-release versions, see
-[Releases](https://github.com/AMD-AGI/Hyperloom/releases); this page
+The current packaged version is 1.2.0 (`pyproject.toml`). This page
 summarizes the headline capabilities and carries the changes on `main` that no
-release has shipped yet.
+release has shipped yet. For the per-change history of earlier releases, see
+that release's `docs/release-notes.md` at its tag — for example
+[v1.1.5](https://github.com/AMD-AGI/Hyperloom/blob/v1.1.5/docs/release-notes.md)
+carries all entries back to 1.0.0a1.
 
 ## Unreleased
 

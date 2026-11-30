@@ -215,9 +215,12 @@ from scripts, and read `reports/final.md` for the session's own summary and
 `HYPERLOOM_REPORT_MAX_TOKENS` are no longer read and are silently ignored, so
 drop them.
 ```{note}
-Steps for upgrading from 1.1.4, 1.1.3, 1.1.1, and 1.1.0 are in each version's
-[GitHub release](https://github.com/AMD-AGI/Hyperloom/releases) under the
-"Upgrade steps" heading, alongside the changelog for that release.
+Steps for upgrading from earlier 1.1.x versions are in that release's
+`docs/release-notes.md` under the **Breaking changes** section:
+[v1.1.5](https://github.com/AMD-AGI/Hyperloom/blob/v1.1.5/docs/release-notes.md) (from 1.1.4),
+[v1.1.4](https://github.com/AMD-AGI/Hyperloom/blob/v1.1.4/docs/release-notes.md) (from 1.1.3),
+[v1.1.2](https://github.com/AMD-AGI/Hyperloom/blob/v1.1.2/docs/release-notes.md) (from 1.1.1),
+[v1.1.1](https://github.com/AMD-AGI/Hyperloom/blob/v1.1.1/docs/release-notes.md) (from 1.1.0).
 ```
 
 ## Upgrading from 1.1.5

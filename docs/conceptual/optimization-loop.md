@@ -572,7 +572,7 @@ passed as `--add-dir` entries. It loads no user, project or local settings
 these flags is filesystem containment. What the process can read and write is
 decided by the isolation its launch runs under: another account, a bubblewrap
 sandbox, or unconfined where neither works (see
-[Agent isolation](../reference/environment-variables.md#agent-isolation)).
+[Agent isolation](../reference/environment-variables/env-vars-security.md#agent-isolation)).
 Whichever applies, the prompt rules send every patch through `integrate_patch`,
 never straight into a source tree, and PolicyGate admits an `integrate_patch`
 of a specialist's patch only on a Critic verdict of `approve` or `advise`.

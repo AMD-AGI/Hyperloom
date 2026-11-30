@@ -72,7 +72,7 @@ framework layer from the established baseline, rather than starting over.
 | **Prelude** | Measures a stock baseline (the anchor for every later comparison), optionally replays the closest recipe from the knowledge base, then profiles and builds a roofline so later phases know where the headroom is. |
 | **Enablement** | Makes the model run at all (serving flags through targeted rebuilds), graded on runnability and accuracy. Only entered when a baseline fails; skipped on healthy runs. |
 | **Framework optimization** | Searches serving flags, precision, attention, batching, and ranked upstream diffs. |
-| **Kernel optimization** | Delegates hot kernels to one AMD backend — [GEAK](https://github.com/AMD-AGI/GEAK) or [KernelForge](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/kernelforge/what-is-kernelforge.md) — then re-measures every accepted change end to end. Only one backend runs per phase. |
+| **Kernel optimization** | Delegates hot kernels to one AMD backend — [GEAK](https://github.com/AMD-AGI/GEAK) or [KernelForge](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/components/kernelforge/what-is-kernelforge.md) — then re-measures every accepted change end to end. Only one backend runs per phase. |
 | **Cycle end** | Integrates pending kernel KEEPs and validates the accumulated stack, then decides whether another cycle opens. |
 | **Close** | Records why the run stopped, writes the recipe knowledge base, final report, and machine-readable session artifacts. |
 

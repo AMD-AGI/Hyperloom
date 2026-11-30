@@ -57,7 +57,7 @@ when `--gpu-type` is omitted.
   out is refused; `--allow-shared-npm-node` (on every launch and resume)
   measures anyway and records the cards left out.
 - **Cluster topology & multi-node backend:** `--nodes`, `--gpus-per-node`,
-  `--gpu-type`, `--mn-backend` (`rayjob` / `infera`), `--server-args` (rayjob).
+  `--gpu-type`, `--mn-backend` (`rayjob` / `infera` / `atomesh` / `sglangrouter`), `--server-args` (rayjob).
   Per-pod sizing, the pod image and pod-side env are the provisioning
   platform's inputs, not `optimize` flags — the cluster already exists by the
   time the optimizer runs.
@@ -68,7 +68,7 @@ when `--gpu-type` is omitted.
   `--pd-ib-device`.
 - **Phase toggles:** `--enable-roofline` / `--no-enable-roofline`,
   `--enable-conc-sweep` / `--no-enable-conc-sweep`, `--conc-sweep-concs`,
-  `--conc-sweep-total-budget-sec` (whole-sweep budget), `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`.
+  `--no-framework-agent`, `--no-framework-local-explore`, `--no-kernel`.
 - **Agent models:** `--claude-model`, `--codex-model`.
 - **Session / resume:** `--resume-from`, `--force-resume`, `--reset-state`,
   `--extend-hours`.
@@ -80,9 +80,18 @@ when `--gpu-type` is omitted.
   `HYPERLOOM_CUSTOM_SPECIALIST_ONLY=1` (settable by `export` or `--extra-env`;
   needs the pair; any other value than a boolean exits 2) makes FRAMEWORK_AGENT run only that specialist and the
   bench of its proposals and patches, then move on to KERNEL_AGENT when
-  enabled, else SWEEP. All three are persisted in `state.json`; the env on a
+  enabled, else CYCLE_END. All three are persisted in `state.json`; the env on a
   `--resume-from` turns only mode on, never off. Re-pass both flags on
   `--resume-from` only to replace the definition, or pass `--reset-state`
   alone to clear it.
 
 Run `hyperloom optimize --help` for the exhaustive flag list.
+
+The prompts of a fixed workload have no flag; they are read from the environment of `hyperloom optimize` or
+`hyperloom-multibranch run` into every rendered point. `hyperloom optimize` also takes one its shell
+does not set from the checkout's `.env`, unless another account can write that file; `hyperloom-multibranch run` reads
+its shell alone:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATASET_PATH` | Unset (InferenceX's random prompts of `ISL` tokens) | Absolute path of a JSONL file of real prompts every fixed round sends instead, each line a `prompt` string or a `turns` list whose first turn is sent. Every measured round sends the whole file once, at every concurrency level: its request count is the number of prompts in the file, counted when the point is rendered, and a file that cannot be read there, or a line that holds no prompt, fails the render naming the file, before any round. `NUM_PROMPTS` is not read from the environment; `hyperloom optimize --extra-env NUM_PROMPTS=<n>` overrides the count of the baseline round and the candidate rounds, not of a concurrency sweep's rungs, which send the file's prompt count whatever is pinned. The round reads the file again before it starts its server, and refuses as `config_invalid` a path that is not absolute or a file it cannot read where it runs. A prompt the server answers with a 4xx status fails the round, naming the prompt's line. A session records the path: a `hyperloom optimize --resume-from` with another value, or none, is refused, and a session with a dataset is kept out of the Recipe KB and the Experience KB's random-prompt identity. A `hyperloom-multibranch run` session records the value exported when it starts, and every leg, a `--resume` too, sends that file or none. The process that runs `hyperloom-multibranch run` renders every point, on the hosted backend too, so the file must be readable there as well as where the test runs; a session that cannot count it does not start. A `hyperloom-multibranch run` test whose runner bubblewrap confines reads it only in a tree its sandbox shows, such as the model directory or the Hugging Face hub cache. See [InferenceSuite benchmark rounds](../inference-suite.md#launch-layers). |

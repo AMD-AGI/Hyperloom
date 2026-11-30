@@ -35,15 +35,16 @@ Each group of variables has its own reference page:
 | [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
 | [Collective candidate extraction](environment-variables/env-vars-collective-extraction.md) | Collective-op kernel extraction settings |
 | [Kernel source resolution](environment-variables/env-vars-kernel-source-resolution.md) | Source-tree discovery and patch application |
-| [Single-node Ray execution](environment-variables/env-vars-ray-execution.md) | Ray cluster address, resources, and runtime settings |
 | [Codex (OpenAI) agent sandbox](environment-variables/env-vars-codex-sandbox.md) | OpenAI Codex agent execution environment |
-| [Single-node Ray GPU scheduling](environment-variables/env-vars-ray-gpu-scheduling.md) | Per-task GPU allocation for Ray workers |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Multi-node / prefill-decode](environment-variables/env-vars-multinode-pd.md) | Multi-node topology and cluster hand-off variables |
 | [Quantization prelude](environment-variables/env-vars-quantization.md) | Quantization format and calibration settings |
 | [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |
-| [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, screen, projection, and InferaSim anchors |
+| [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, runner card recording, and ROCm compile target |
+| [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
+| [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
+| [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, projection, and InferaSim anchors |
 | [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
 | [TraceLens analysis route](environment-variables/env-vars-tracelens-route.md) | TraceLens profile routing and backend selection |
 | [TraceLens analysis budgets](environment-variables/env-vars-tracelens-budgets.md) | Token and time budgets for TraceLens analysis |
@@ -54,7 +55,6 @@ Each group of variables has its own reference page:
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Langfuse tracing, gateway attribution, and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
 | [Phase tuning](environment-variables/env-vars-phase-tuning.md) | Macro-cycle duration, idle thresholds, and variant timeouts |
-| [Plug selection](environment-variables/env-vars-plug-selection.md) | Manifest path and overrides for plug socket implementations |
 | [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |
