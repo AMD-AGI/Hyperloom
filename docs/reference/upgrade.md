@@ -57,6 +57,8 @@ These flags are rejected with `unrecognized arguments`:
   [the Critic agent is removed](#required-the-critic-agent-is-removed).
 * `hyperloom-multibranch run --make-before-break` and `--no-make-before-break`
   (a hosted test now closes its sandbox when it ends): drop them.
+* `--specialist-max-turns` (nothing counted a specialist's turns; the value
+  only reached its prompt and `heartbeat.json`): drop it.
 
 A campaign spec may keep `multibranch.make_before_break`, which is ignored with a
 warning. Where the grant fits three or more tests, a hosted session now runs one more
@@ -421,6 +423,15 @@ own harness has a `benchmark_report.json` per replayed point under
 files out. They stay in the session directory. A round's `report.json`,
 `launch.json`, `config.yaml`, `phase_marks.json` and
 `inferencex_result.json` are collected as before.
+
+### Recommended: denial rules, skip reasons and a note that no longer occur
+
+A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`,
+`specialist_untested_backlog_full`, `specialist_freeform_wave_too_large`,
+`specialist_freeform_description_too_long` or `extend_lease_bounds`; an explore
+result no longer skips a variant as `known_dead_change`, nor as
+`compatibility_filter` for a model-class flag; and a specialist result no longer
+carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 
 ---
 
