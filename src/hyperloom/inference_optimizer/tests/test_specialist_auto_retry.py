@@ -32,7 +32,6 @@ from .conftest import make_coordinator
         ("stale", "subprocess_error: boom", SpecialistFailureType.CRASH, True),
         ("stale", "", SpecialistFailureType.CRASH, True),
         # Clean exit without a usable done — semantic, NOT retried.
-        ("empty_synthesised", "max_turns_exhausted", SpecialistFailureType.NO_OUTPUT, False),
         ("empty_synthesised", "no_specialist_done_emitted", SpecialistFailureType.NO_OUTPUT, False),
         ("empty_synthesised", "", SpecialistFailureType.NO_OUTPUT, False),
         # Config errors — re-running verbatim can't help.

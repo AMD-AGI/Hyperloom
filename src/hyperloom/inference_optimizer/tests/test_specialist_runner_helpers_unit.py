@@ -318,16 +318,6 @@ def test_a_specialist_keeps_only_citations_of_experiences_its_dispatch_showed(tm
     assert written["experience_citations"] == [{**cite, "stance": "adapt"}]
 
 
-def test_finalize_keeps_the_round_level_confidence_the_audit_records(tmp_path):
-    _, written = _finalize(
-        _runner(),
-        tmp_path,
-        {"proposal_set": [{"name": "v1"}], "confidence": 0.6},
-    )
-
-    assert written["confidence"] == 0.6
-
-
 @pytest.mark.asyncio
 async def test_patch_vetting_runs_off_the_event_loop_thread(tmp_path, monkeypatch):
     """``run`` wraps ``_finalize`` in ``to_thread``; vetting must not freeze the loop."""

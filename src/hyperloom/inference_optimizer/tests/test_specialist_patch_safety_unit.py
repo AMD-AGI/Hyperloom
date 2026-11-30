@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for the universal patch-safety contract (diff structural checks, git grounding, missing-target detection,
-and the forbidden-field strip).
-"""
+"""Unit tests for the universal patch-safety contract (diff structural checks, git grounding, missing-target detection)."""
 
 from __future__ import annotations
 

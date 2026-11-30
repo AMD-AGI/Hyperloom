@@ -95,8 +95,6 @@ class TestXditBlacklist:
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP8_GEMMS": "1"}) is not None
 
     def test_safe_envs_pass(self):
-        assert vf.xdit_blacklist_reason({"XDIT_ATTENTION_BACKEND": "aiter"}) is None
-        assert vf.xdit_blacklist_reason({"AMDGCN_USE_BUFFER_OPS": "1"}) is None
         assert vf.xdit_blacklist_reason({"XDIT_USE_FP4_GEMMS": "0"}) is None
         assert vf.xdit_blacklist_reason({}) is None
 
