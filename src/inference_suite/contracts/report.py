@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``report.json`` (``inference-suite-report/2``): what one round measured, or the one step it failed at.
+"""``report.json`` (``inference-suite-report/3``): what one round measured, or the one step it failed at.
 
 Every key table here is fixed: a metric nobody measured is written ``null``, never 0, and a reader never meets a
 key it was not told about. ``gpu_monitor`` blocks use the names Hyperloom's ``gpu_metrics_from_report`` reads, so
@@ -20,7 +20,7 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 from inference_suite.contracts.base_launch import DIGEST_PREFIX
 from inference_suite.contracts.config import ConfigError, EvalProbe, WorkloadKind
 
-REPORT_SCHEMA = "inference-suite-report/2"
+REPORT_SCHEMA = "inference-suite-report/3"
 AGENTX_ERROR_RATE_DEFINITION = "inferencex-agentx/1"
 
 _DIGEST = re.compile(re.escape(DIGEST_PREFIX) + r"[0-9a-f]{64}")
@@ -462,7 +462,10 @@ AGENTX_INTVTY_KEYS = ("p50", "p90")
 
 @dataclass(frozen=True)
 class AgentxResult:
-    """The AgentX client's raw counts and timings; validity and the error rate are the mapper's (D2)."""
+    """The AgentX client's raw counts and timings; validity and the error rate are the mapper's (D2).
+
+    ``dataset_cache_hit`` is whether the replay read its dataset from aiperf's cache rather than building it.
+    """
 
     counts: Mapping[str, int | None]
     throughput: Mapping[str, float | None]
@@ -470,6 +473,7 @@ class AgentxResult:
     e2e_norm_intvty: Mapping[str, float | None]
     stopped_by_threshold: bool
     fast_mode: bool
+    dataset_cache_hit: bool | None
     request_export: str | None = None
     pairing_key: str | None = None
 
@@ -484,6 +488,7 @@ class AgentxResult:
         _FIELDS.boolean(self.fast_mode, "the AgentX fast_mode")
         _FIELDS.optional_text(self.request_export, "the AgentX request export")
         _FIELDS.optional_text(self.pairing_key, "the AgentX pairing key")
+        _FIELDS.optional_boolean(self.dataset_cache_hit, "the AgentX dataset_cache_hit")
 
     def to_document(self) -> dict[str, object]:
         return {
@@ -496,6 +501,7 @@ class AgentxResult:
             "e2e_norm_intvty": _ordered(self.e2e_norm_intvty, AGENTX_INTVTY_KEYS),
             "request_export": self.request_export,
             "pairing_key": self.pairing_key,
+            "dataset_cache_hit": self.dataset_cache_hit,
         }
 
     @classmethod
@@ -510,6 +516,7 @@ class AgentxResult:
             "e2e_norm_intvty",
             "request_export",
             "pairing_key",
+            "dataset_cache_hit",
         )
         fields = _complete(document, keys, "the AgentX result")
         if fields["error_rate_definition"] != AGENTX_ERROR_RATE_DEFINITION:
@@ -526,6 +533,7 @@ class AgentxResult:
             fast_mode=fields["fast_mode"],
             request_export=fields["request_export"],
             pairing_key=fields["pairing_key"],
+            dataset_cache_hit=fields["dataset_cache_hit"],
         )
 
 

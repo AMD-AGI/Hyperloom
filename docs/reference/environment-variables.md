@@ -360,9 +360,9 @@ Globally, on every backend including the default `geak`:
 - **`kernel_opt` and `gemm_tuning` are no longer model-issued.** Orchestration
   can neither propose either action nor request `run_optimization` /
   `run_gemm_tuning` of the kernel agent: a proposal of either action is refused
-  as `phase_incompatible`, a request for `run_gemm_tuning` as `request_kind`,
-  and `run_optimization` has no handler, so a request for it is answered with a
-  failed `unknown_kernel_kind` response. The Coordinator dispatches each lane
+  as `phase_incompatible`, and a request for `run_gemm_tuning` or
+  `run_optimization` as `request_kind`: the first is a Coordinator-owned lane
+  and the second has no handler. The Coordinator dispatches each lane
   once at KERNEL entry from a lane budget, the way the fusion lane already
   worked. `integrate` stays proposable, so draining the KEEP queue is still the
   model's job.
@@ -640,7 +640,8 @@ over through the variables below; without a hand-off `--nodes >= 2` exits 2.
 `TOPOLOGY_HANDOFF_FILE` is read first. The file carries `backend` (`rayjob` or
 `infera`), `nodes`, `gpus_per_node`, `service_url`, and the block of that
 backend: `ray` (`head_ip`, `dashboard_token_file`) or `infera` (`ssh_key_file`,
-`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`).
+`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`,
+`router_ips`).
 Credentials are file paths; the Ray Dashboard token is read from its file. A set
 variable naming a file that is unreadable, not valid JSON, of an unsupported
 schema major, or missing a required field is an error that names the file and
@@ -661,6 +662,7 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 | `HYPERLOOM_MN_EXT_SSH_KEY` | infera | **yes** | Private SSH key already authorized on the pods (the platform installs the public half at create time). |
 | `HYPERLOOM_MN_EXT_PREFILL_IPS` / `_DECODE_IPS` | infera | PD | Prefill / decode pod IPs (comma-separated) for PD-disaggregated runs. |
 | `HYPERLOOM_MN_EXT_WORKER_IPS` | infera | aggregated | Worker pod IPs (comma-separated) for aggregated (non-PD) runs. At least one of `_PREFILL_IPS` / `_DECODE_IPS` / `_WORKER_IPS` is required. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | No | Frontend pod IPs (comma-separated). Each restart starts `python3 -m infera.server` on them unless it already runs, and fails when it does not listen within 120 s; SSH port offset `+20`. |
 | `HYPERLOOM_MN_EXT_SSH_PORT` | infera | No (default `2233`) | SSH base port; decode role is offset `+10`. |
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | No | `known_hosts` path; else a relaxed host-key check is used. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | No (recommended) | Ray head IP (Dashboard `:8265`, GCS `:6379`). Enables per-round restarts; omit for benchmark-only. |
@@ -875,7 +877,7 @@ recorded do not contradict the candidate's.
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_TRACE_ANALYSIS_ROUTE` | `agent` | `agent` runs the TraceLens skill under a model. `non-llm` runs TraceLens without a model and writes `analysis.json` from the TraceLens report; it shares the gates, candidates and reports with `agent` but adds no collective candidates and writes no prose, and the report's trace-quality warnings appear in `trace_health_warnings`. A `trace_analyze` request's `analysis_route` key overrides it. Any other value fails the request. |
+| `HYPERLOOM_TRACE_ANALYSIS_ROUTE` | `agent` | `agent` runs the TraceLens skill under a model. `non-llm` runs TraceLens without a model and writes `analysis.json` from the TraceLens report; it shares the gates, candidates and reports with `agent` but adds no collective candidates and writes no prose, and the report's trace-quality warnings appear in `trace_health_warnings`. A caller of the analysis that names `analysis_route` in its payload overrides it: the multi-branch `roofline` tool and the per-role analysis of a node-list PD trace both pass `non-llm`. Any other value fails the analysis with `invalid_analysis_route`. |
 
 ## TraceLens analysis budgets
 
