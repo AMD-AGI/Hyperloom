@@ -679,8 +679,7 @@ async def test_a_recorded_attempt_row_does_not_shadow_the_routing_sentinel(coord
     sentinel_probe = str(coord.enablement_build._build_routing_record(task_id).get("probe_task_id") or "")
     assert sentinel_probe
 
-    # The sentinel routing writes is the one the KEEP probe joins the build
-    # through, so the two contracts have to agree on the same manifest.
+    # The sentinel routing writes is the one the KEEP probe joins the build through.
     attempt = _linked_build_row(coord.shared_state.enablement.build_manifest, sentinel_probe)
     assert attempt.get("ok") is True and Path(str(attempt["attempt_root"])).name == task_id
 

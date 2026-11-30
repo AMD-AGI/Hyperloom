@@ -458,10 +458,7 @@ def test_a_switch_set_to_off_is_not_a_credential_channel(tmp_path):
 
 
 def test_an_empty_drop_in_directory_is_not_a_credential_store(tmp_path):
-    """``etc/apt/auth.conf.d`` ships empty on a stock image, which is most of them.
-
-    A drop-in directory is evidence only when something has been dropped in.
-    """
+    """``etc/apt/auth.conf.d`` ships empty on a stock image, which is most of them."""
     from hyperloom.orchestrator.enablement.recipe.credentials import detect_credential_channels
 
     drop_in = tmp_path / "etc" / "apt" / "auth.conf.d"

@@ -1,11 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""How each revalidation window of a KEEP ended, from the real coordinator.
-
-Each window row states how it ended. These tests drive the lane, the writeback, the resume recovery
-and the reconcile pass that end a window, rather than writing window rows by hand.
-"""
+"""How each revalidation window of a KEEP ended, driven through the real coordinator."""
 
 from __future__ import annotations
 
