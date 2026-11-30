@@ -76,9 +76,7 @@ _ROOT_RELATIVE_CHANNEL_FILES: tuple[tuple[str, tuple[str, ...]], ...] = (
 #: says the channel is OFF. ``GIT_TERMINAL_PROMPT=0`` is the standard way to
 #: forbid interactive credentials, and ``PIP_KEYRING_PROVIDER=disabled`` is one
 #: of pip's own documented values -- read as "nonempty, therefore a credential
-#: channel", each of them made every setup and build in that environment
-#: ``credential_required``, and the recipe permanently insufficient, for saying
-#: the opposite of what it says.
+#: channel", each of them marked the channel live for saying the opposite.
 _TOGGLE_CHANNEL_ENVS: dict[str, frozenset[str]] = {
     "GIT_TERMINAL_PROMPT": frozenset({"0", "false", "no", "off"}),
     "PIP_KEYRING_PROVIDER": frozenset({"disabled", "0", "false", "no", "off"}),
@@ -97,9 +95,8 @@ def _names_a_live_channel(name: str, raw: Any) -> bool:
 def installer_class(cmd: str) -> str:
     """Return the installer family that introduces ``cmd`` (``""`` when none).
 
-    ``dependency_closure_status`` may only claim a closed environment for the
-    Python family; every other family mutates state the distribution map cannot
-    observe.
+    Only the Python family is covered by the KEEP-time distribution closure;
+    every other family mutates state that map cannot observe.
     """
     _, tokens = split_env_assignments(cmd)
     if not tokens:
@@ -319,10 +316,8 @@ def _holds_a_credential(path: Path) -> bool:
 
     Some of these locations are directories -- ``etc/apt/auth.conf.d`` is one --
     and a distribution ships them empty. Existence alone therefore marked the
-    channel live on a stock Debian or Ubuntu image, which is most of them, and
-    every recipe produced there carried ``credential_required`` and could never
-    be replayed. A drop-in directory is evidence only when something has been
-    dropped in.
+    channel live on a stock Debian or Ubuntu image, which is most of them. A
+    drop-in directory is evidence only when something has been dropped in.
     """
     try:
         if path.is_dir():

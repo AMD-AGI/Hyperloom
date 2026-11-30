@@ -88,7 +88,7 @@ class EnablementRound:
     # injected into the next mandate so the specialist splits them per round.
     patches_span_multiple_roots: bool = False
     # Flat ordered deduped artifact dicts derived from kept_rounds (last-wins per
-    # target); used for the specialist mandate note and session-breakdown reporting.
+    # target); used for the specialist mandate note.
     kept_artifacts: list = field(default_factory=list)
     # Append-only, one row per ATTEMPTED setup execution. Parallel to
     # setup_commands, which stays a deduped command list: a command that ran
