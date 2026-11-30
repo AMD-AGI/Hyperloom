@@ -17,9 +17,10 @@ samples, every ``_POLL_INTERVAL_SEC``, how much of the checkpoint is cached (``m
 file), and when the cached total collapses, at least ``_COLLAPSE_SHARE`` of the most it held in the last
 ``_COLLAPSE_WINDOW_SEC`` gone, it ends the pass in progress, waits for the drop to end and reads the whole checkpoint
 once more in the loader's order; at most ``_MAX_REFILLS`` times.
-A gradual loss is not a drop and starts no refill: the kernel reclaiming the oldest pages, when the server's own memory
-and the reads meet the cgroup limit, takes a few GB a second, never most of a checkpoint at once. Such pages are not
-left alone for good, though: the gap pass below reads them back once the cgroup has room again.
+A gradual loss is not a collapse: the kernel reclaiming the oldest pages, when the server's own memory and the reads
+meet the cgroup limit, takes a few GB a second, never most of a checkpoint at once. While it goes on no headroom is
+left, so neither the level rule nor the gap pass below reads those pages; once the cgroup has room again they are read back like any other loss, by the
+level rule when it applies, else by the gap pass.
 
 The page cache is the host's, so servers on one host share the checkpoint's: a drop by one server takes only what no
 other server has mapped, while the others' loaders and reads keep the rest, and the cached total of a later server then
