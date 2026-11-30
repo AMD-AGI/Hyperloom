@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import socket
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -575,6 +578,79 @@ def test_infera_restart_and_kill_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state | {"last_restart_framework": "vllm"}))
     assert inf._infera_kill_inference(argparse.Namespace(poll_timeout=10, print_logs=False)) == 0
     assert fanout_calls[-1] == ("kill", ["10.0.1.0", "10.0.1.1"])
+
+
+@pytest.mark.skipif(shutil.which("pgrep") is None, reason="needs pgrep")
+def test_the_frontend_payload_succeeds_only_once_the_port_listens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from hyperloom.inference_optimizer.multi_node._internal import infera_support
+
+    monkeypatch.setattr(infera_support, "INFERA_FRONTEND_LOG", str(tmp_path / "frontend.log"))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    payload = infera_support.frontend_ensure_payload(port, "/models/m")
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path)}
+
+    missing = subprocess.run(["bash", "-s"], input=payload, env=env, capture_output=True, text=True, timeout=60)
+    assert missing.returncode != 0
+    assert f"not listening on :{port}" in missing.stderr
+
+    (tmp_path / "infera").mkdir()
+    (tmp_path / "infera" / "__init__.py").write_text("")
+    (tmp_path / "infera" / "server.py").write_text(
+        "import socket, sys, time\n"
+        "s = socket.socket()\n"
+        "s.bind(('127.0.0.1', int(sys.argv[sys.argv.index('--port') + 1])))\n"
+        "s.listen()\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        started = subprocess.run(["bash", "-s"], input=payload, env=env, capture_output=True, text=True, timeout=60)
+    finally:
+        subprocess.run(["pkill", "-f", f"infera.server --host 0.0.0.0 --port {port} "], check=False)
+    assert started.returncode == 0, started.stderr
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_infera_restart_ensures_the_frontend_and_drops_captures_only_when_it_launches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, resumed: bool
+) -> None:
+    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
+
+    capture = tmp_path / "trace" / "decode" / "graph_capture_profile"
+    capture.mkdir(parents=True)
+    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "trace"))
+
+    state = {
+        "backend": "infera",
+        "framework": "sglang",
+        "nodes": 1,
+        "service_url": "http://wl.ns.svc.cluster.local:21234",
+        "worker_pod_ips": ["10.0.1.0"],
+        "router_pod_ips": ["10.0.0.9"],
+        "router_pods": [{"podIP": "10.0.0.9", "role": "router", "sshPort": 2242}],
+        "ssh_key_path": "/tmp/k",
+        "ssh_port": 2222,
+    }
+    monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state))
+    monkeypatch.setattr(inf._mn_cli, "_save_state", lambda payload: None)
+    monkeypatch.setattr(inf, "_infera_fanout_launch", lambda *a, **kw: (0, [{"ok": True}]))
+    monkeypatch.setattr(inf, "_infera_restart_config_matches", lambda *a, **kw: resumed)
+    monkeypatch.setattr(inf, "_infera_servers_alive", lambda *a, **kw: resumed)
+    sent: list = []
+    monkeypatch.setattr(
+        inf._mn_cli,
+        "_infera_ssh_bash_with_env",
+        lambda st, ip, script, timeout, port: (
+            sent.append((ip, port, script))
+            or subprocess.CompletedProcess([], 0, stdout='{"status": "ok", "action": "running"}', stderr="")
+        ),
+    )
+
+    assert inf._infera_restart_server(_restart_args()) == 0
+    assert [(ip, port) for ip, port, _ in sent] == [("10.0.0.9", 2242)]
+    assert "python3 -m infera.server --host 0.0.0.0 --port 8000 --router-tokenizer-path /models/m" in sent[0][2]
+    assert capture.is_dir() is resumed
 
 
 def test_infera_node_ops_apply_and_revert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
