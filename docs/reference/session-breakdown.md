@@ -128,6 +128,19 @@ one are removed with the disposition `removed in 6.1, producer removed`:
 because the packaged schema requires it; no intent type names a proposal any
 more, so it is `null`.
 
+The enablement lane no longer derives a replay recipe when it closes, so
+`timeline[type=enablement].ext.recipe` is removed with the disposition
+`removed in 6.1, producer removed`, with every key under it: `recipe_steps`,
+`replay_sufficiency`, `dependency_closure_status`, `setup_script`,
+`accepted_config_source`, `launch_evidence`, `roots`, `source_snapshots`,
+`accepted_stack_targets`, `base_sha`, `runtime_provenance`,
+`environment_closure`, `installed_versions_at_keep`,
+`build_extensions_not_carried`, `levers_without_readers` and `kept_rounds`.
+Read the accepted
+stack from `enablement` in `state.json` (`kept_rounds`, `setup_commands`,
+`accepted_config`) and each round's patches from
+`reports/enablement/<task_id>/patches`.
+
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
 `unattributed_gain_pct` are null when no adoption could be measured, rather than

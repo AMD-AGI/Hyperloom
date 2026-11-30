@@ -760,17 +760,7 @@ async def test_a_raising_pump_is_named_on_the_event(_bound_session):
 
 
 async def test_a_kept_round_leaves_the_lane_open_for_its_revalidation(tmp_path):
-    """A KEEP is provisional, so it is not the terminal that judges the stack.
-
-    This used to be the lane's terminal: a KEEP set ``succeeded`` and closed the
-    lane, and the close carried the replay verdict. Upstream made every KEEP open
-    a revalidation window instead -- ``succeeded`` is now set only where the
-    promote happens -- so the round that lands a KEEP closes nothing, and a
-    verdict recorded here would describe a stack no measurement had confirmed.
-
-    The guard that the close still computes a verdict lives on the terminal that
-    remains: :func:`test_the_lane_close_carries_a_replay_verdict`.
-    """
+    """A KEEP is provisional, so it is not the terminal that judges the stack."""
     lane = _lane(tmp_path)
 
     await lane.maybe_rearm_enablement(
@@ -784,17 +774,3 @@ async def test_a_kept_round_leaves_the_lane_open_for_its_revalidation(tmp_path):
 
     assert lane.shared_state.enablement.validation_pending is True
     assert lane.shared_state.enablement.succeeded is False
-    assert _ext()["recipe"] is None, "a provisional KEEP must not publish a terminal verdict"
-
-
-@pytest.mark.asyncio
-async def test_the_lane_close_carries_a_replay_verdict(tmp_path):
-    """Every terminal that closes the lane publishes the replay verdict."""
-    lane = _lane(tmp_path)
-
-    await lane.close_lane_event(
-        outcome=enablement_event.OUTCOME_STALLED,
-        reason="cap reached",
-    )
-
-    assert _ext()["recipe"] is not None

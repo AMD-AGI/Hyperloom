@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Sequence
 
 from ...source_snapshot import SourceLayer, snapshot_source_layer
-from .projections import root_id_for, select_linked_build
+from .keep_probe import select_linked_build
+from .projections import root_id_for
 
 if TYPE_CHECKING:
     from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound

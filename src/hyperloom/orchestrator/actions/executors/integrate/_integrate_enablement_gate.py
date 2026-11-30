@@ -23,7 +23,6 @@ from ....bringup import (
 )
 from ....bringup.persist import LoadedObservation
 from ....enablement.recipe import keep_probe, keep_records
-from ....enablement.recipe.projections import project_launch_evidence
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from .._accuracy_gate import enablement_correctness
 from .._integrate_attempt import IntegrateAttempt
@@ -457,7 +456,6 @@ class EnablementGateMixin:
             framework=framework,
             materialized_config=materialized_config,
         )
-        launch_evidence, argv_refused = project_launch_evidence(bench_result.get("launch_evidence"))
         return {
             "enablement_roots": records,
             "enablement_patch_roots": patch_roots,
@@ -472,8 +470,6 @@ class EnablementGateMixin:
             "enablement_accepted_stack_targets": {
                 str(record["id"]): dict(targets.get(str(record["path"])) or {}) for record in records
             },
-            "enablement_launch_evidence": launch_evidence or {},
-            "enablement_launch_argv_refused": argv_refused,
             "enablement_environment_closure": closure,
             "enablement_installed_versions_at_keep": assertions,
             "enablement_build_extensions_not_carried": keep_records.build_extensions_not_carried(

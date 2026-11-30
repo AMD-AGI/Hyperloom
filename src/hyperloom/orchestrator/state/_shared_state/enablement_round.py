@@ -21,7 +21,6 @@ _KEEP_STACK_FIELDS = ("roots", "patch_roots", "base_sha", "source_snapshots")
 _KEEP_OBSERVED_FIELDS = (
     "accepted_stack_targets",
     "patch_targets",
-    "launch_evidence",
     "environment_closure",
     "installed_versions_at_keep",
 )
@@ -149,10 +148,6 @@ class EnablementRound:
     # Which branch produced accepted_config: a booted kept bench, or an advanced
     # round's proposal merge, which is by construction never booted.
     accepted_config_source: str = ""
-    # Persisted projection of the graded launch evidence; raw env values and
-    # host-internal paths are removed before the result reaches durable state.
-    launch_evidence: dict = field(default_factory=dict)
-    launch_argv_refused: bool = False
     # Version assertions observed AT the KEEP, after every mutation that reaches
     # the launched image.
     installed_versions_at_keep: dict = field(default_factory=dict)
@@ -284,7 +279,6 @@ class EnablementRound:
             key = f"enablement_{name}"
             if key in result:
                 setattr(self, name, result[key])
-        self.launch_argv_refused = bool(result.get("enablement_launch_argv_refused"))
 
     def inherited_base_shas(self) -> dict[str, str]:
         """Return the base sha an earlier accepted round already named, per root.

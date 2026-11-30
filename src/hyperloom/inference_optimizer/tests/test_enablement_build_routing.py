@@ -15,7 +15,7 @@ from hyperloom_common.gpu_card import GpuCard
 from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
 from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction, BuildResult, FrameworkRuntime
 from hyperloom.orchestrator.loop.build_lifecycle import BuildLifecycleCollaborator
-from hyperloom.orchestrator.enablement.recipe.steps import select_linked_build
+from hyperloom.orchestrator.enablement.recipe.keep_probe import select_linked_build
 from hyperloom.orchestrator.enablement.build import _repo_matches_targeted_build_component
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 from hyperloom.orchestrator.enablement.params import EnablementParams

@@ -700,7 +700,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.environment_closure = {"distributions": {"torch": "2.6"}}
     fake.shared_state.enablement.installed_versions_at_keep = {"torch": "2.6"}
-    fake.shared_state.enablement.launch_evidence = {"recipe_digest": "sha256:old"}
 
     await fake.enablement_lane.maybe_rearm_enablement(
         {"status": "kept", "enablement": True, "specialist_task_id": "spec-1"}
@@ -708,7 +707,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
 
     assert fake.shared_state.enablement.environment_closure == {}
     assert fake.shared_state.enablement.installed_versions_at_keep == {}
-    assert fake.shared_state.enablement.launch_evidence == {}
 
 
 @pytest.mark.asyncio

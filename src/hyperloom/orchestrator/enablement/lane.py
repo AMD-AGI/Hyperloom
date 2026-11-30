@@ -32,7 +32,6 @@ from .artifacts import snapshot_round, write_setting_script
 from ..bringup import recorded_verdict, session_root
 from ..state.round_store import ADVANCED, BOOTED, FAILED, Round, RoundRequest
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
-from .recipe.section import recipe_for
 
 if TYPE_CHECKING:
     from ..bringup import EnvVerdict
@@ -749,11 +748,6 @@ def _finish_lane_event(state: Any, end: LaneEnd, session_dir: str) -> None:
         enablement_event.LaneTerminal(
             outcome=end.outcome,
             reason=end.reason,
-            recipe=recipe_for(
-                lane,
-                session_dir=str(session_dir or ""),
-                mode=str(state.enablement_mode or ""),
-            ),
             kept_patches=lane.kept_patches,
             kept_artifacts=lane.kept_artifacts,
             setup_commands=lane.setup_commands,

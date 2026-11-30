@@ -572,7 +572,6 @@ class LaneTerminal:
     attempt_runtimes: Any = None
     framework_root: str = ""
     stall_streak: int = 0
-    recipe: dict[str, Any] | None = None
 
     def settled_outcome(self) -> str:
         """The outcome as the event reports it; an empty one is still pending."""
@@ -624,10 +623,7 @@ def finish(terminal: LaneTerminal) -> None:
     result = terminal.result()
     # Recorded on the close, on every path that reaches a terminal: the close is
     # the only writer of the verdict, so a path that skipped it would drop it.
-    fragment: dict[str, Any] = {"result": result, "end_time": end_time}
-    if terminal.recipe:
-        fragment["recipe"] = terminal.recipe
-    sink.record(SECTION_EVENT, fragment)
+    sink.record(SECTION_EVENT, {"result": result, "end_time": end_time})
 
     try:
         ext, derived = assemble_enablement_ext(
@@ -694,9 +690,6 @@ def assemble_enablement_ext(
         "human_review": {"count": len(human_review), "rows": human_review},
         "result": result or None,
         "failure": failure,
-        # ``None`` only for a lane that never reached a terminal; a closed one
-        # always carries a verdict, including an explicitly insufficient one.
-        "recipe": _as_dict(header.get("recipe")) or None,
     }
     status = _status_for(result.get("outcome"), attempts=len(attempts)) if result else ""
     # A fault the lane survived outranks a clean terminal: the exception is

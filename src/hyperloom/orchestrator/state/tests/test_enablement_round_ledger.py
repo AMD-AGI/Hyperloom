@@ -86,12 +86,11 @@ def test_setup_commands_stack_once_each_in_the_order_they_ran():
 
 def test_a_keep_replaces_observations_and_keeps_an_unobservable_tristate():
     rnd = EnablementRound(patch_targets={"old": {}}, base_sha="kept", build_extensions_not_carried=[])
-    rnd.record_keep({"enablement_build_extensions_not_carried": None, "enablement_launch_argv_refused": True})
+    rnd.record_keep({"enablement_build_extensions_not_carried": None})
     assert rnd.patch_targets == {}
     assert rnd.base_sha == "kept"
     assert rnd.build_extensions_not_carried is None
     assert rnd.levers_without_readers == []
-    assert rnd.launch_argv_refused is True
 
 
 def test_the_setup_ledger_only_grows():

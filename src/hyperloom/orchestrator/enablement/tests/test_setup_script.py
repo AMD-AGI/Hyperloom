@@ -20,11 +20,9 @@ from hyperloom.inference_optimizer.reference_script import ServingTarget
 from hyperloom.orchestrator.enablement.artifacts import write_setting_script
 from hyperloom.orchestrator.enablement.recipe.keep_probe import probe_environment_closure
 from hyperloom.orchestrator.enablement.recipe.keep_records import build_root_records, capture_root_snapshots
-from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
 from hyperloom.orchestrator.enablement.setup_script import (
     REFUSAL_MARKER,
     changed_versions,
-    setup_script_record,
 )
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 
@@ -347,38 +345,6 @@ def test_a_missing_capture_payload_is_refused(tmp_path):
     assert "is not in the session" in proc.stderr
 
 
-def test_standalone_is_claimed_only_for_a_sufficient_recipe_whose_script_does_not_refuse(tmp_path):
-    stack = _Stack(tmp_path)
-    out = stack.write()
-    record = setup_script_record(stack.session, sufficient=True)
-    assert record == {
-        "path": "reports/enablement/enablement_setup.sh",
-        "sha256": _sha(out / "enablement_setup.sh"),
-        "standalone": True,
-    }
-    assert setup_script_record(stack.session, sufficient=False)["standalone"] is False
-
-    stack.en.kept_patches.append("/ws/advanced.patch")
-    stack.write()
-    assert setup_script_record(stack.session, sufficient=True)["standalone"] is False
-
-
-def test_the_section_records_the_setup_script_beside_its_verdict(tmp_path):
-    stack = _Stack(tmp_path)
-    out = stack.write()
-    state = {"enablement": {"last_specialist_task_id": "spec-1", "environment_closure": stack.en.environment_closure}}
-
-    section = collect_enablement(stack.session, state)
-
-    assert section["replay_sufficiency"]["status"] == "insufficient"
-    assert section["setup_script"] == {
-        "path": "reports/enablement/enablement_setup.sh",
-        "sha256": _sha(out / "enablement_setup.sh"),
-        "standalone": False,
-    }
-    assert "interpreter" not in section["environment_closure"]
-
-
 def test_both_scripts_are_owner_only(tmp_path):
     out = _Stack(tmp_path).write()
     for name in ("enablement_setting.sh", "enablement_setup.sh"):
@@ -415,66 +381,3 @@ def test_the_setting_script_serve_line_carries_no_repeated_flag(tmp_path):
     text = (tmp_path / rel).read_text(encoding="utf-8")
 
     assert text.rstrip().endswith("vllm serve $MODEL --reasoning-parser glm47")
-
-
-def _attempt_runtime(tmp_path: Path, task_id: str) -> dict[str, str]:
-    """An attempt runtime as a round provisions it, under its own attempt directory."""
-    venv = tmp_path / "stacks" / "sglang" / task_id / "venv"
-    return {"venv_root": str(venv), "python_path": str(venv / "bin" / "python"), "bin_path": str(venv / "bin")}
-
-
-def _assert_runtime_refused(stack: _Stack, out: Path) -> None:
-    proc = _run(out / "enablement_setting.sh", env={**os.environ, "PATH": f"{out}:{os.environ['PATH']}"})
-    assert proc.returncode != 0
-    assert "isolated attempt runtime" in proc.stderr
-    assert "first-setup" not in proc.stdout
-    assert (stack.site / "ops" / "moe.py").read_text(encoding="utf-8") == "ORIGINAL = 2\n"
-    assert "LAUNCHED" not in proc.stdout
-    assert REFUSAL_MARKER in (out / "enablement_setup.sh").read_text(encoding="utf-8")
-    # A sufficient verdict assumes a consumer rebuilds the runtime; this script does not.
-    assert setup_script_record(stack.session, sufficient=True)["standalone"] is False
-
-
-def _fake_launcher(out: Path) -> None:
-    """A ``python3`` on PATH that reports a launch, so a launch on the base interpreter is seen."""
-    fake = out / "python3"
-    fake.write_text("#!/bin/sh\necho LAUNCHED\n", encoding="utf-8")
-    fake.chmod(0o755)
-
-
-def test_a_later_round_keep_on_its_own_runtime_is_refused_without_setup_commands(tmp_path):
-    # The baseline was read through the first round's runtime, the KEEP through a
-    # later round's: no diff, so no version check would be emitted at all.
-    stack = _Stack(tmp_path)
-    stack.en.setup_commands = []
-    first, later = _attempt_runtime(tmp_path, "spec-1"), _attempt_runtime(tmp_path, "spec-2")
-    stack.en.environment_closure_baseline = {"interpreter": first["python_path"], "distributions": {"pytest": "0"}}
-    stack.en.environment_closure = {"interpreter": later["python_path"], "distributions": {"pytest": "1"}}
-    stack.en.active_runtime = later
-    assert changed_versions(stack.en) is None
-    out = stack.write()
-    stack.restore()
-    _fake_launcher(out)
-
-    _assert_runtime_refused(stack, out)
-
-
-def test_a_baseline_round_keep_on_its_runtime_is_refused(tmp_path):
-    stack = _Stack(tmp_path)
-    runtime = _attempt_runtime(tmp_path, "spec-1")
-    stack.en.environment_closure_baseline = {"interpreter": runtime["python_path"], "distributions": {"pytest": "0"}}
-    stack.en.environment_closure = {"interpreter": runtime["python_path"], "distributions": {"pytest": "1"}}
-    stack.en.active_runtime = runtime
-    assert changed_versions(stack.en) is not None
-    out = stack.write()
-    stack.restore()
-    _fake_launcher(out)
-
-    _assert_runtime_refused(stack, out)
-
-
-def test_the_base_environment_is_not_refused_as_a_runtime(tmp_path):
-    stack = _Stack(tmp_path)
-    stack.en.active_runtime = {"venv_root": "", "python_path": "", "envs": {}}
-    stack.write()
-    assert setup_script_record(stack.session, sufficient=True)["standalone"] is True

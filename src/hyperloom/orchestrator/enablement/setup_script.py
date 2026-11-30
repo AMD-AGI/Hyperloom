@@ -12,8 +12,7 @@ version the enablement changed came out the same. It never starts a server;
 A stack the session did not capture in full cannot be reproduced from final
 state, and an accepted server that ran from an isolated attempt runtime cannot
 be reproduced by a script that does not build that runtime, so the script then
-refuses before it changes anything, naming what is missing. That refusal is part of the contract: :func:`setup_script_record`
-reads it back so a recipe never declares a refusing script standalone.
+refuses before it changes anything, naming what is missing.
 """
 
 from __future__ import annotations
@@ -304,29 +303,10 @@ def write_setup_script(session_dir: str | Path, enablement: "EnablementRound") -
     atomic_write_text(out, render_setup_script(root, enablement), options=WriteOptions(make_parents=True, mode=0o700))
 
 
-def setup_script_record(session_dir: Path, *, sufficient: bool) -> dict[str, Any] | None:
-    """Name the setup script by path and sha256, and whether it reproduces the enablement on its own.
-
-    ``standalone`` is claimed only for a sufficient recipe whose script does
-    not refuse: the verdict judges the recorded stack, the refusal judges what
-    this script was able to carry.
-    """
-    path = enablement_dir(session_dir) / SETUP_SCRIPT_NAME
-    if not path.is_file():
-        return None
-    body = path.read_bytes()
-    return {
-        "path": str(path.relative_to(session_dir)),
-        "sha256": hashlib.sha256(body).hexdigest(),
-        "standalone": sufficient and REFUSAL_MARKER.encode() not in body,
-    }
-
-
 __all__ = [
     "REFUSAL_MARKER",
     "SETUP_SCRIPT_NAME",
     "changed_versions",
     "render_setup_script",
-    "setup_script_record",
     "write_setup_script",
 ]

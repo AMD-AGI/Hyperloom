@@ -10,7 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +18,6 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
 from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import (
     _git_commit_kept,
     replayed_stack_ops,
@@ -27,7 +26,6 @@ from hyperloom.orchestrator.actions.executors._git import _git_head_sha
 from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
 from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.enablement.lane import _rearm_on_kept
 from hyperloom.orchestrator.enablement.recipe import keep_probe
 from hyperloom.orchestrator.enablement.recipe.keep_records import (
     accepted_stack_artifacts,
@@ -190,75 +188,6 @@ def test_artifact_only_contributions_do_not_fabricate_a_patch_binding():
         artifacts=[{"target": "/pkg/a.py", "rel_target": "a.py", "root": "/pkg"}],
     )
     assert contributions == {"/pkg": {"artifact_install"}}
-
-
-def test_keep_records_project_launch_evidence_before_returning_it(repo: Path, tmp_path: Path, monkeypatch):
-    executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
-    monkeypatch.setattr(keep_probe, "probe_keep_environment", lambda *_args, **_kwargs: ({}, {}))
-    evidence = {
-        "framework": "sglang",
-        "requested_server_args": "--tp 2",
-        "requested_server_env": {"HF_TOKEN": "secret", "SAFE_SWITCH": "1"},
-        "materialized_config_path": "/host/session/config.yaml",
-        "actual_server_log_path": "/host/session/server.log",
-    }
-    out = executor._enablement_keep_records(
-        IntegrateAttempt(
-            task_id=PROBE_TASK,
-            base_sha_by_root={},
-            shared_state=SimpleNamespace(enablement=EnablementRound()),
-            specialist_task_id=PROBE_TASK,
-            framework_root=repo,
-        ),
-        params={},
-        bench_result={"launch_evidence": evidence},
-    )
-    durable = out["enablement_launch_evidence"]
-    assert durable["requested_server_env_keys"] == ["SAFE_SWITCH"]
-    assert "requested_server_env" not in durable
-    assert "materialized_config_path" not in durable
-    assert "actual_server_log_path" not in durable
-    assert "secret" not in str(durable)
-
-
-@pytest.mark.parametrize("argv_key", ["requested_server_args", "observed_server_launch_flags"])
-def test_keep_sanitizer_refusal_reaches_activation_verdict_and_resets(
-    repo: Path, tmp_path: Path, monkeypatch, argv_key
-):
-    executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
-    monkeypatch.setattr(keep_probe, "probe_keep_environment", lambda *_args, **_kwargs: ({}, {}))
-    state = SimpleNamespace(enablement=EnablementRound(origin="eval"))
-    for argv, refused in (("--flag 'unterminated", True), ("", False)):
-        evidence = {
-            "framework": "sglang",
-            "requested_model_digest": "sha256:model",
-            "observed_model_binding": {"model_digest": "sha256:model"},
-            "requested_server_args": "",
-            "observed_server_launch_flags": "",
-            argv_key: argv,
-        }
-        result = executor._enablement_keep_records(
-            IntegrateAttempt(
-                task_id=PROBE_TASK,
-                base_sha_by_root={},
-                shared_state=state,
-                specialist_task_id=PROBE_TASK,
-                framework_root=repo,
-            ),
-            params={},
-            bench_result={"launch_evidence": evidence},
-        )
-        if refused:
-            assert argv_key not in result["enablement_launch_evidence"]
-        _rearm_on_kept(state, result)
-        state.enablement = EnablementRound.from_dict(asdict(state.enablement))
-        collected = collect_enablement(executor.session_dir, {"enablement": asdict(state.enablement)})
-        decision = collected["replay_sufficiency"]
-        activation_reasons = [reason for reason in decision["reasons"] if reason["code"] == "activation_incomplete"]
-        expected = {"code": "activation_incomplete", "scope": "observed_server_launch_flags", "blocks": "both"}
-        assert activation_reasons == ([expected] if refused else [])
-        if refused:
-            assert decision["status"] == "insufficient"
 
 
 def test_declared_targets_place_each_artifact_under_its_root():
@@ -1290,38 +1219,6 @@ def test_a_p0_deletion_is_not_recorded_against_a_path_that_never_existed(repo: P
     _commit_all(repo, "deleted")
 
     assert replayed_stack_ops(repo, [patch], base_sha=base_sha) == {str(patch): {"srt/gone.py": "delete"}}
-
-
-def test_a_patch_that_cannot_be_verified_leaves_the_recipe_refused(repo: Path, tmp_path: Path):
-    """End to end: an unapplied patch reaches the decision as an undeclared
-    step, not as a satisfied one."""
-    from hyperloom.orchestrator.enablement.recipe.section import collect_enablement
-
-    base_sha = _git_head_sha(repo)
-    patch = _patch(tmp_path, "never.patch", f"--- a/{TARGET}\n+++ b/{TARGET}\n@@ -1 +1 @@\n-{BASE_TEXT}+{PATCHED_TEXT}")
-    executor = IntegratePatchExecutor(session_dir=tmp_path / "session")
-    state = SimpleNamespace(enablement=EnablementRound(framework_root=str(repo)))
-    attempt = IntegrateAttempt(task_id=PROBE_TASK, base_sha_by_root={str(repo): base_sha}, shared_state=state)
-    out = executor._enablement_keep_records(
-        replace(
-            attempt,
-            specialist_task_id=PROBE_TASK,
-            framework_root=repo,
-            applied=[patch],
-            done_payload={"patch_roots": {str(patch): str(repo)}},
-        ),
-        params={},
-        bench_result={},
-    )
-    assert out["enablement_patch_targets"] == {}
-    state.enablement.kept_patches = [str(patch)]
-    state.enablement.patch_roots = {str(patch): str(repo)}
-    for key, value in out.items():
-        setattr(state.enablement, key.removeprefix("enablement_"), value)
-    section = collect_enablement(executor.session_dir, {"enablement": asdict(state.enablement)})
-    codes = [r["code"] for r in section["replay_sufficiency"]["reasons"]]
-    assert section["replay_sufficiency"]["status"] == "insufficient"
-    assert "patch_targets_unknown" in codes
 
 
 def test_an_advanced_round_binds_its_patch_to_the_tree_it_applied_to(repo: Path, tmp_path: Path):
