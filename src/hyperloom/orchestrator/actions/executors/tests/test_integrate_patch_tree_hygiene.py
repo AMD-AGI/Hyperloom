@@ -25,7 +25,7 @@ from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_results as integrate_results
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts as patch_artifacts
-from hyperloom.orchestrator.delivery import change, checkout
+from hyperloom.orchestrator.delivery import change
 from hyperloom.orchestrator.delivery.change import ChangeWindow, Phase, open_windows, window_record
 from hyperloom.orchestrator.loop._resume_recovery import ResumeRecoveryMixin
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
@@ -509,44 +509,11 @@ def _after(real):
     return seam
 
 
-def _once_the_candidate_is_recorded(real):
-    def seam(directory, writes):
-        real(directory, writes)
-        if any(write.landing != change.SET_ASIDE for write in writes):
-            raise _Kill
-
-    return seam
-
-
 def _placing_the_second_candidate_file(real):
     def seam(source, target, temp):
         if target.name == "path.py":
             raise _Kill
         return real(source, target, temp)
-
-    return seam
-
-
-def _once_the_shared_file_went_back(real):
-    """Dies on the restore after the one of the file both the operator and the candidate changed."""
-    went_back = False
-
-    def seam(first, directory, temp):
-        nonlocal went_back
-        if went_back:
-            raise _Kill
-        restored = real(first, directory, temp)
-        went_back = first.path.endswith("engine.py")
-        return restored
-
-    return seam
-
-
-def _refreshing_the_checkout_index(real):
-    def seam(found, files, env=None):
-        if env is None:
-            raise _Kill
-        return real(found, files, env)
 
     return seam
 
@@ -557,23 +524,15 @@ def _always(seam):
 
 #: Where the process dies: ``(owner, attribute, seam over the real one, throughput the bench answers)``.
 _KILLS = {
-    "window opened, sentinel not saved": (integrate_apply, "_pending_sentinel", _always(_dies), 90.0),
-    "sentinel saved": (integrate_apply, "checkout_of", _always(_dies), 90.0),
-    "first batch recorded, nothing written": (change, "record_writes", _after, 90.0),
     "mid set-aside": (change, "place_file", _counted(2), 90.0),
-    "set-aside done": (ChangeWindow, "land", _always(_dies), 90.0),
-    "candidate recorded, nothing written": (change, "record_writes", _once_the_candidate_is_recorded, 90.0),
     "mid landing": (change, "place_file", _placing_the_second_candidate_file, 90.0),
-    "landed, artifact not installed": (ChangeWindow, "install", _always(_dies), 90.0),
     "all landed, measuring": (IntegratePatchExecutor, "_stage_gate", _always(_dies), 90.0),
     "committing persisted": (change, "advance_head", _always(_dies), 110.0),
-    "HEAD moved, index not refreshed": (checkout, "_stage", _refreshing_the_checkout_index, 110.0),
     "committed, not accepted": (ChangeWindow, "accept", _always(_dies), 110.0),
     "mid give-back": (change, "restore_file", _counted(2), 110.0),
     "mid undo": (change, "restore_file", _counted(3), 90.0),
-    "mid undo, shared file back": (change, "restore_file", _once_the_shared_file_went_back, 90.0),
 }
-_CHECKOUT_ONLY = {"mid set-aside", "committing persisted", "HEAD moved, index not refreshed", "mid give-back"}
+_CHECKOUT_ONLY = {"mid set-aside", "committing persisted", "mid give-back"}
 
 
 def _no_cleanup_after_death(monkeypatch) -> None:

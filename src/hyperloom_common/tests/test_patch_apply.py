@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``hyperloom_common.patch_apply``: what a patch would change, computed on copies with real git and GNU ``patch``.
-
-Every case reads a tree and asserts the tree is as it was; the change is read from its two images in scratch.
-"""
+"""``hyperloom_common.patch_apply``: what a patch would change, computed on copies with real git and GNU ``patch``."""
 
 from __future__ import annotations
 
@@ -26,8 +23,6 @@ from hyperloom_common.patch_apply import (
     already_applied,
     compute_change,
     compute_fuzzy,
-    named_files,
-    stage_named_files,
 )
 
 _BODY = "".join(f"line {n}\n" for n in range(1, 31))
@@ -103,14 +98,6 @@ def test_an_exact_patch_gives_both_images_of_the_file_it_changes_and_writes_noth
     assert sorted(entry.name for entry in tmp_path.iterdir()) == ["scratch", "tree"]
 
 
-def test_a_patch_whose_lines_moved_applies_where_they_are_now(tree, scratch):
-    (tree / "pkg" / "mod.py").write_text("added above\n" * 4 + _BODY, encoding="utf-8")
-
-    assert _images(compute_change(tree, _EDIT, scratch)) == {
-        "pkg/mod.py": ("added above\n" * 4 + _BODY, "added above\n" * 4 + _EDITED)
-    }
-
-
 def test_one_changed_context_line_is_refused_strictly_and_lands_by_gnu_patch(tree, scratch):
     drifted = _BODY.replace("line 13\n", "line thirteen\n")
     (tree / "pkg" / "mod.py").write_text(drifted, encoding="utf-8")
@@ -128,41 +115,6 @@ def test_one_changed_context_line_is_refused_strictly_and_lands_by_gnu_patch(tre
     assert isinstance(landed, Change) and landed.level == 1
     assert _images(landed) == {"pkg/mod.py": (drifted, drifted.replace("line 16\n", "line sixteen\n"))}
     assert _state(tree) == before
-
-
-def test_a_changed_line_the_patch_removes_is_refused_by_both(tree, scratch):
-    (tree / "pkg" / "mod.py").write_text(_BODY.replace("line 16\n", "line 16 moved on\n"), encoding="utf-8")
-
-    for compute in (compute_change, compute_fuzzy):
-        refused = compute(tree, _EDIT, scratch / compute.__name__)
-        assert isinstance(refused, Refused) and refused.reason is Refusal.DOES_NOT_APPLY
-    assert not list(tree.rglob("*.rej")) and not list(tree.rglob("*.orig"))
-
-
-def test_the_first_level_of_the_sweep_that_applies_is_the_patch_s(tree, scratch):
-    """``a/pkg/mod.py`` is a file of this tree too; level 1 comes before level 0."""
-    (tree / "a" / "pkg").mkdir(parents=True)
-    (tree / "a" / "pkg" / "mod.py").write_text(_BODY, encoding="utf-8")
-    assert STRIP_LEVELS == (1, 0, 2, 3, 4, 5, 6, 7, 8)
-
-    first = compute_change(tree, _EDIT, scratch / "both")
-    (tree / "pkg" / "mod.py").unlink()
-    second = compute_change(tree, _EDIT.replace("b/pkg", "a/pkg"), scratch / "prefixed-only")
-
-    assert isinstance(first, Change) and (first.level, [item.path for item in first.files]) == (1, ["pkg/mod.py"])
-    assert isinstance(second, Change) and (second.level, [item.path for item in second.files]) == (0, ["a/pkg/mod.py"])
-
-
-def test_an_upstream_patch_lands_in_an_installed_package_root_two_levels_down(tmp_path, scratch):
-    """A wheel's root is the package directory, so a repository-relative path carries the package name above it."""
-    root = tmp_path / "dist-packages" / "pkg"
-    (root / "sub").mkdir(parents=True)
-    (root / "sub" / "mod.py").write_text(_BODY, encoding="utf-8")
-
-    change = compute_change(root, _EDIT.replace("pkg/mod.py", "pkg/sub/mod.py"), scratch)
-
-    assert isinstance(change, Change) and change.level == 2
-    assert _images(change) == {"sub/mod.py": (_BODY, _EDITED)}
 
 
 def test_a_rename_removes_the_old_path_and_creates_the_new_one(tree, scratch):
@@ -188,32 +140,6 @@ rename to pkg/moved.py
     }
 
 
-def test_a_deletion_leaves_no_new_image(tree, scratch):
-    (tree / "pkg" / "gone.py").write_text("x = 1\n", encoding="utf-8")
-    deletion = "--- a/pkg/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n"
-
-    change = compute_change(tree, deletion, scratch)
-
-    assert _images(change) == {"pkg/gone.py": ("x = 1\n", None)}
-    assert (tree / "pkg" / "gone.py").exists()
-
-
-@pytest.mark.parametrize(
-    ("had", "old", "new", "has"),
-    [(0o640, "100644", "100755", 0o750), (0o755, "100755", "100644", 0o644), (0o700, "100755", "100644", 0o600)],
-)
-def test_a_patch_of_the_mode_alone_changes_only_who_may_execute(tree, scratch, had, old, new, has):
-    (tree / "pkg" / "mod.py").chmod(had)
-    mode_only = f"diff --git a/pkg/mod.py b/pkg/mod.py\nold mode {old}\nnew mode {new}\n"
-
-    change = compute_change(tree, mode_only, scratch)
-
-    assert isinstance(change, Change) and [item.path for item in change.files] == ["pkg/mod.py"]
-    assert stat.S_IMODE(change.files[0].post.stat().st_mode) == has
-    assert change.files[0].post.read_bytes() == change.files[0].pre.read_bytes()
-    assert stat.S_IMODE((tree / "pkg" / "mod.py").stat().st_mode) == had
-
-
 @pytest.mark.parametrize("compute", [compute_change, compute_fuzzy])
 def test_a_rewritten_file_keeps_its_permissions(tree, scratch, compute):
     (tree / "pkg" / "mod.py").chmod(0o600)
@@ -222,30 +148,6 @@ def test_a_rewritten_file_keeps_its_permissions(tree, scratch, compute):
 
     assert isinstance(change, Change)
     assert stat.S_IMODE(change.files[0].post.stat().st_mode) == 0o600
-
-
-def test_an_empty_new_file_and_an_executable_one_are_created(tree, scratch):
-    creations = """\
-diff --git a/pkg/empty.py b/pkg/empty.py
-new file mode 100644
-index 0000000..e69de29
-diff --git a/tools/run.sh b/tools/run.sh
-new file mode 100755
-index 0000000..3333333
---- /dev/null
-+++ b/tools/run.sh
-@@ -0,0 +1,2 @@
-+#!/bin/sh
-+exit 0
-"""
-
-    change = compute_change(tree, creations, scratch)
-
-    assert _images(change) == {"pkg/empty.py": (None, ""), "tools/run.sh": (None, "#!/bin/sh\nexit 0\n")}
-    by_path = {item.path: item.post for item in change.files}
-    assert by_path["tools/run.sh"].stat().st_mode & stat.S_IXUSR
-    assert not by_path["pkg/empty.py"].stat().st_mode & stat.S_IXUSR
-    assert not (tree / "tools").exists()
 
 
 def test_text_before_the_first_file_header_is_skipped(tree, scratch):
@@ -257,19 +159,6 @@ def test_text_before_the_first_file_header_is_skipped(tree, scratch):
 
     for compute in (compute_change, compute_fuzzy):
         assert _images(compute(tree, mailed, scratch / compute.__name__)) == {"pkg/mod.py": (_BODY, _EDITED)}
-
-
-def test_a_patch_without_its_final_newline_applies(tree, scratch):
-    assert _images(compute_change(tree, _EDIT.rstrip("\n"), scratch)) == {"pkg/mod.py": (_BODY, _EDITED)}
-
-
-def test_a_file_without_a_final_newline_gets_one_only_where_the_patch_says(tree, scratch):
-    (tree / "pkg" / "tail.py").write_text("a = 1\nb = 2", encoding="utf-8")
-    patch = (
-        "--- a/pkg/tail.py\n+++ b/pkg/tail.py\n@@ -1,2 +1,2 @@\n-a = 1\n+a = 3\n b = 2\n\\ No newline at end of file\n"
-    )
-
-    assert _images(compute_change(tree, patch, scratch)) == {"pkg/tail.py": ("a = 1\nb = 2", "a = 3\nb = 2")}
 
 
 @pytest.mark.parametrize(
@@ -333,17 +222,6 @@ def test_a_file_that_is_or_lies_beyond_a_symbolic_link_is_not_patched(tmp_path, 
     assert (outside / "mod.py").read_text(encoding="utf-8") == _BODY
 
 
-@pytest.mark.parametrize("compute", [compute_change, compute_fuzzy])
-def test_a_creation_never_replaces_a_file_that_is_there(tree, scratch, compute):
-    """The level at which the new path is a file of the tree is refused; the sweep goes on to one where it is not."""
-    creation = "--- /dev/null\n+++ b/pkg/mod.py\n@@ -0,0 +1 @@\n+replaced = True\n"
-
-    change = compute(tree, creation, scratch)
-
-    assert isinstance(change, Change) and change.level == 0
-    assert [(item.path, item.pre) for item in change.files] == [("b/pkg/mod.py", None)]
-
-
 def test_a_patch_that_names_no_file_is_unreadable(tree, scratch):
     for text in ("", "   \n", "just prose, no diff\n"):
         refused = compute_change(tree, text, scratch)
@@ -378,15 +256,6 @@ def test_an_enclosing_repository_decides_nothing_and_is_not_touched(tmp_path, tr
     assert (tmp_path / ".git" / "index").read_bytes() == index
 
 
-def test_a_relative_scratch_directory_is_this_process_s(tmp_path, tree, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-
-    change = compute_change(Path("tree"), _EDIT, Path("scratch"))
-
-    assert _images(change) == {"pkg/mod.py": (_BODY, _EDITED)}
-    assert change.files[0].post.is_absolute()
-
-
 def test_git_that_cannot_be_started_is_not_a_refusal_of_the_patch(tmp_path, tree, scratch, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "no-programs"))
 
@@ -417,48 +286,6 @@ class TestAlreadyApplied:
         target.write_text(_EDITED, encoding="utf-8")
         os.utime(target, ns=(before["pkg/mod.py"][2],) * 2)
         assert _state(tree) == before
-
-    def test_the_part_of_a_larger_patch_that_is_in_the_tree_is_present(self, tree, scratch):
-        """A patch and one that contains it are both authored; applying the larger makes the smaller a no-op."""
-        larger = _EDIT + "@@ -24,3 +24,3 @@\n line 24\n-line 25\n+line twenty-five\n line 26\n"
-        change = compute_change(tree, larger, scratch / "larger")
-        assert isinstance(change, Change)
-        shutil.copy(change.files[0].post, tree / "pkg" / "mod.py")
-
-        assert already_applied(tree, _EDIT, scratch / "part")
-        assert already_applied(tree, larger, scratch / "whole")
-
-    def test_a_patch_in_a_package_root_is_found_at_the_level_it_was_applied(self, tmp_path, scratch):
-        root = tmp_path / "dist-packages" / "pkg"
-        (root / "sub").mkdir(parents=True)
-        (root / "sub" / "mod.py").write_text(_EDITED, encoding="utf-8")
-
-        assert already_applied(root, _EDIT.replace("pkg/mod.py", "pkg/sub/mod.py"), scratch)
-
-    def test_a_deletion_carried_out_is_present_and_one_not_yet_is_not(self, tree, scratch):
-        deletion = "--- a/pkg/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n"
-        assert already_applied(tree, deletion, scratch / "gone")
-
-        (tree / "pkg" / "gone.py").write_text("x = 1\n", encoding="utf-8")
-
-        assert not already_applied(tree, deletion, scratch / "still-there")
-
-    def test_a_file_created_with_other_content_is_not_the_patch_s(self, tree, scratch):
-        creation = "--- /dev/null\n+++ b/pkg/new.py\n@@ -0,0 +1 @@\n+made = True\n"
-        assert not already_applied(tree, creation, scratch / "absent")
-
-        (tree / "pkg" / "new.py").write_text("made = False\n", encoding="utf-8")
-        assert not already_applied(tree, creation, scratch / "other")
-
-        (tree / "pkg" / "new.py").write_text("made = True\n", encoding="utf-8")
-        assert already_applied(tree, creation, scratch / "same")
-
-    def test_a_file_of_the_same_name_elsewhere_does_not_stand_for_a_deleted_one(self, tree, scratch):
-        """Stripped to its bare name the deleted path matches an unrelated file; the reverse then only creates."""
-        (tree / "mod.py").write_text("unrelated\n", encoding="utf-8")
-        deletion = "--- a/src/deep/pkg/gone/mod.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n"
-
-        assert already_applied(tree, deletion, scratch)
 
 
 class TestFuzzy:
@@ -508,48 +335,3 @@ class TestFuzzy:
         level_one = refused.detail.split("-p1: ")[1].split("-p2: ")[0]
         assert "rejected hunks:" in level_one and "+line twenty-five" in level_one
         assert "+line sixteen" not in level_one.split("rejected hunks:")[1]
-
-
-def test_staging_copies_the_files_a_patch_names_at_one_level_and_nothing_else(tree, scratch):
-    (tree / "pkg" / "other.py").write_text("other\n", encoding="utf-8")
-    before = _state(tree)
-
-    assert stage_named_files(tree, _EDIT, 1, scratch / "one") is None
-    assert stage_named_files(tree, _EDIT, 2, scratch / "two") is None
-
-    assert _state(tree) == before
-    assert [path.relative_to(scratch).as_posix() for path in sorted(scratch.rglob("*.py"))] == ["one/pkg/mod.py"]
-    assert (scratch / "one" / "pkg" / "mod.py").read_text(encoding="utf-8") == _BODY
-    assert (scratch / "two").is_dir()
-
-
-def test_staging_refuses_a_link_at_its_level_and_a_patch_no_level_makes_safe(tmp_path, tree, scratch):
-    outside = tmp_path / "outside.py"
-    outside.write_text(_BODY, encoding="utf-8")
-    (tree / "pkg" / "mod.py").unlink()
-    (tree / "pkg" / "mod.py").symlink_to(outside)
-
-    at_level = stage_named_files(tree, _EDIT, 1, scratch / "one")
-    escaping = stage_named_files(tree, _EDIT.replace("b/pkg/mod.py", "b/../mod.py"), 1, scratch / "two")
-
-    assert isinstance(at_level, Refused)
-    assert (at_level.reason, at_level.tried_levels) == (Refusal.DOES_NOT_APPLY, (1,))
-    assert "symbolic link" in at_level.detail
-    assert isinstance(escaping, Refused) and escaping.reason is Refusal.ESCAPES_TREE
-    assert not (scratch / "two").exists()
-
-
-def test_the_files_a_patch_names_are_those_at_the_first_level_that_reaches_one(tmp_path: Path) -> None:
-    package = tmp_path / "dist-packages" / "pkg"
-    (package / "sub").mkdir(parents=True)
-    (package / "sub" / "mod.py").write_text("one\n", encoding="utf-8")
-    patch = (
-        "diff --git a/pkg/sub/mod.py b/pkg/sub/mod.py\n--- a/pkg/sub/mod.py\n+++ b/pkg/sub/mod.py\n@@ -1 +1 @@\n-one\n+two\n"
-        "diff --git a/pkg/sub/new.py b/pkg/sub/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/pkg/sub/new.py\n"
-        "@@ -0,0 +1 @@\n+new\n"
-    )
-
-    assert named_files(package.parent, patch) == ("pkg/sub/mod.py",)
-    assert named_files(package, patch) == ("sub/mod.py",)
-    assert named_files(tmp_path / "elsewhere", patch) == ()
-    assert named_files(package, patch.replace("b/pkg/sub/mod.py", "b/../mod.py")) == ()

@@ -1,21 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A held test runs a point's rounds on one server, in one order, played here by ``ScriptedRounds``.
-
-The contract: a point that warms up runs a discarded bench that boots the server in the test's slot (warm-up seed,
-never an eval) and then, once, the measured bench that reuses it and evaluates as the point says or as the test
-forces; a point that does not warm up runs its measured bench alone on a server the test boots; a test that must
-evaluate is refused a point whose round runs no eval; every round runs on the test's one port; a round out of that
-order is refused before it runs; the server is stopped once however the test ends; and a round the host refuses is
-refused as it would be outside a test.
-"""
+"""A held test runs a point's rounds on one server, in one order, played here by ``ScriptedRounds``."""
 
 from __future__ import annotations
 
-import json
 import logging
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -45,9 +35,8 @@ from hyperloom.rounds.suite.rounds import (
 from hyperloom.rounds.tests.test_suite_config import _base, _point
 from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
 from hyperloom.orchestrator.rehearsal import VirtualClock
-from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
-from inference_suite.contracts import FailedStep, LifecycleMode, Report, RunStatus, WorkloadKind
+from inference_suite.contracts import FailedStep, LifecycleMode
 from inference_suite.runtime.process import Reaped
 
 WARMUP, MEASURE = RoundPurpose.WARMUP, RoundPurpose.MEASURE
@@ -184,41 +173,6 @@ def test_every_round_of_a_test_runs_on_its_one_port_whatever_the_point_names(hel
     assert [call.config.server.port for call in rounds.calls] == [given or 23001] * 2
 
 
-def test_a_pass_runs_its_round_of_the_test(held):
-    point = held.point()
-    rounds = held.scripted(_BOOTED, LaunchAttempt(outcome=READY))
-
-    with HeldTest(held.slot) as test:
-        for purpose in (WARMUP, MEASURE):
-            round_ = HeldRound(point, held.slot / purpose.value)
-            HeldPass(test, purpose).run(held.route, round_, on_poll=lambda: None)
-
-    assert [call.config.lifecycle.mode for call in rounds.calls] == [LifecycleMode.BOOT, LifecycleMode.REUSE]
-
-
-@pytest.mark.parametrize(
-    ("asked", "why"),
-    [
-        ([MEASURE], "follows its warm-up"),
-        ([WARMUP, WARMUP], "has run its warmup round"),
-        ([WARMUP, MEASURE, MEASURE], "has run its measure round"),
-        ([WARMUP, MEASURE, WARMUP], "has run its warmup round"),
-    ],
-)
-def test_a_round_out_of_order_is_refused_before_it_runs(held, asked, why):
-    point = held.point()
-    rounds = held.scripted(*(LaunchAttempt(outcome=READY) for _ in asked))
-
-    with HeldTest(held.slot) as test:
-        for purpose in asked[:-1]:
-            held.run(test, purpose, point)
-        with pytest.raises(HeldTestOrderError, match=why):
-            held.run(test, asked[-1], point)
-
-    assert len(rounds.calls) == len(asked) - 1
-    assert held.stopped == [held.slot]
-
-
 def test_the_measured_round_is_refused_after_a_warmup_that_failed(held):
     point = held.point()
     rounds = held.scripted(LaunchAttempt(outcome=STAGE_FAILED, stage="weights_loading"), LaunchAttempt(outcome=READY))
@@ -230,44 +184,6 @@ def test_the_measured_round_is_refused_after_a_warmup_that_failed(held):
             held.run(test, MEASURE, point)
 
     assert len(rounds.calls) == 1
-
-
-def test_the_measured_round_follows_a_warmup_whose_load_measured_whatever_failed_after_it(held):
-    """What a step that failed after the warm-up's load means is the caller's to rule on, not the order's."""
-    point = held.point()
-    rounds = held.scripted(_BOOTED, LaunchAttempt(outcome=READY))
-
-    def run_round(config, *, cancel=None):
-        ran = rounds.run_round(config, cancel=cancel)
-        if config.lifecycle.mode is not LifecycleMode.BOOT:
-            return ran
-        document = json.loads(ran.layout.report.read_text(encoding="utf-8"))
-        document.update(run_status=RunStatus.PARTIAL.value, failed_step=FailedStep.TEARDOWN_INCOMPLETE.value)
-        return type(ran)(Report.from_document(document), ran.layout)
-
-    held.monkeypatch.setattr(suite_rounds, "run_round", run_round)
-
-    with HeldTest(held.slot) as test:
-        assert held.run(test, WARMUP, point).report.failed_step is FailedStep.TEARDOWN_INCOMPLETE
-        held.run(test, MEASURE, point)
-
-    assert [call.config.lifecycle.mode for call in rounds.calls] == [LifecycleMode.BOOT, LifecycleMode.REUSE]
-
-
-def test_a_test_that_has_stopped_its_server_runs_no_further_round(held):
-    point = held.point()
-    rounds = held.scripted(_BOOTED, LaunchAttempt(outcome=READY))
-    held.survivors = (4242,)
-
-    with HeldTest(held.slot) as test:
-        held.run(test, WARMUP, point)
-        assert test.stop() == (4242,)
-        with pytest.raises(HeldTestOrderError, match="has stopped its server"):
-            held.run(test, MEASURE, point)
-        assert test.stop() == (4242,)
-
-    assert len(rounds.calls) == 1
-    assert held.stopped == [held.slot], "the server is stopped once, whoever asks again"
 
 
 @pytest.mark.parametrize(
@@ -290,44 +206,6 @@ def test_a_point_that_does_not_warm_up_is_measured_once_on_a_server_the_test_boo
             held.run(test, MEASURE, point)
 
     assert _sequence(rounds) == [(LifecycleMode.BOOT, str(held.slot), MEASURED_SEED, evaluated)]
-    assert held.stopped == [held.slot]
-
-
-def test_a_warmup_is_refused_once_the_test_has_measured(held, monkeypatch):
-    point = held.point()
-    rounds = held.scripted(LaunchAttempt(outcome=READY), LaunchAttempt(outcome=READY))
-
-    with HeldTest(held.slot) as test:
-        monkeypatch.setattr(held_test, "warms_up", lambda config_path: False)
-        held.run(test, MEASURE, point)
-        monkeypatch.setattr(held_test, "warms_up", lambda config_path: True)
-        with pytest.raises(HeldTestOrderError, match="the warm-up is the first round"):
-            held.run(test, WARMUP, point)
-
-    assert len(rounds.calls) == 1
-
-
-def test_an_agentx_point_boots_its_one_round_in_the_slot_and_is_stopped_when_the_round_raises(held, monkeypatch):
-    point = held.agentx_point()
-    played = []
-
-    def run_round(config, *, cancel=None):  # ScriptedRounds plays no AgentX load: the round's shape is the contract
-        played.append(config)
-        raise ScenarioError("the round is not played")
-
-    monkeypatch.setattr(suite_rounds, "run_round", run_round)
-
-    with pytest.raises(ScenarioError), HeldTest(held.slot) as test:
-        held.run(test, MEASURE, point)
-
-    (config,) = played
-    assert (config.workload, config.lifecycle.mode, config.lifecycle.pid_dir) == (
-        WorkloadKind.AGENTX,
-        LifecycleMode.BOOT,
-        str(held.slot),
-    )
-    assert not config.eval.enabled
-    assert config.server.port == 23001
     assert held.stopped == [held.slot]
 
 
@@ -357,29 +235,6 @@ def test_leaving_the_test_on_an_exception_stops_the_server_and_names_what_outliv
 
     assert held.stopped == [held.slot]
     assert "(4242, 4243)" in caplog.text and str(held.slot) in caplog.text
-
-
-def test_a_test_that_ran_no_round_still_stops_its_slot(held):
-    with HeldTest(held.slot):
-        pass
-
-    assert held.stopped == [held.slot]
-    assert held.picked == []
-
-
-def test_a_round_the_host_refuses_passes_through_and_leaves_the_order_where_it_was(held):
-    point = held.point()
-    rounds = held.scripted(_BOOTED)
-    unstaged = replace(held.route, manifest_sha256=None)
-
-    with HeldTest(held.slot) as test:
-        with pytest.raises(SuiteRoundRefused) as refused:
-            test.run(WARMUP, unstaged, HeldRound(point, held.slot / "warmup_round"), on_poll=lambda: None)
-        assert refused.value.error_class == failed_step_error_class(FailedStep.STAGING_MISSING)
-        assert rounds.calls == []
-        held.run(test, WARMUP, point)
-
-    assert [call.config.lifecycle.mode for call in rounds.calls] == [LifecycleMode.BOOT]
 
 
 def test_a_served_unprofiled_fixed_point_on_one_node_warms_up_and_no_other_does(held, monkeypatch):

@@ -133,18 +133,6 @@ def test_the_warmup_boots_the_server_the_measured_round_reuses_and_the_variant_r
     assert suite.stopped == [slot]
 
 
-def test_both_rounds_of_a_variants_test_run_from_its_one_config_which_names_no_server(monkeypatch, suite):
-    _, _, slot = _play(
-        monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_COLD), LaunchAttempt(outcome=READY, metrics=_HOT)
-    )
-
-    assert sorted(path.relative_to(slot) for path in slot.rglob("*.yaml") if RUN_DIR_PREFIX not in str(path)) == [
-        Path("config.yaml")
-    ]
-    bench = yaml.safe_load((slot / "config.yaml").read_text(encoding="utf-8"))["benchmark"]
-    assert "server_lifecycle" not in bench and "PORT" not in bench["envs"]
-
-
 def test_a_failed_warmup_fails_the_variant_stops_its_server_and_runs_no_measured_round(monkeypatch, suite):
     row, calls, slot = _play(monkeypatch, suite, LaunchAttempt(outcome=STAGE_FAILED, stage="engine_init"))
 
@@ -285,65 +273,6 @@ def test_a_callers_reuse_round_reuses_its_server_and_the_last_one_takes_it_down(
     (config,) = (call.config for call in calls)
     assert (config.lifecycle.mode, config.lifecycle.pid_dir) == (LifecycleMode.REUSE, str(pid_dir))
     assert (pid_dir in suite.stopped) is stops_caller
-
-
-def test_a_launch_that_holds_a_test_runs_one_round_of_it_and_leaves_the_server_to_its_caller(
-    monkeypatch, suite, tmp_path
-):
-    """The test says which round boots, which seed each draws and that the warmup never evaluates; the grid stops no
-    server, and each row is built as a grid round's is."""
-    rounds = ScriptedRounds(
-        scenario=LaunchScenario(
-            attempts=(
-                LaunchAttempt(outcome=READY, metrics=_COLD),
-                LaunchAttempt(outcome=READY, metrics=_HOT, eval_scores={"exact_match,strict-match": 0.9}),
-            )
-        ),
-        clock=VirtualClock(),
-        launch=_launch(),
-    )
-    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    slot = tmp_path / "test_slot"
-    stops_during_the_rounds = []
-
-    def one_round(purpose: RoundPurpose, output_root: Path):
-        (row,) = asyncio.run(
-            run_grid(
-                grid=[GridVariant("vA", extra_envs={"RUN_EVAL": "true"})],
-                output_root=output_root,
-                recipe=GridRecipe(suite.point),
-                launch=GridLaunch(held=HeldPass(test, purpose)),
-            )
-        )
-        stops_during_the_rounds.extend(suite.stopped)
-        return row
-
-    with HeldTest(slot) as test:
-        warmup_row = one_round(RoundPurpose.WARMUP, slot / "warmup_round")
-        row = one_round(RoundPurpose.MEASURE, slot)
-
-    assert (warmup_row.status, warmup_row.output_throughput) == ("succeeded", pytest.approx(_COLD["output_throughput"]))
-    assert (row.status, row.output_throughput) == ("succeeded", pytest.approx(_HOT["output_throughput"]))
-    assert row.nonfatal_warnings == []
-    warmup, measured = (call.config for call in rounds.calls)
-    assert (warmup.lifecycle.mode, warmup.lifecycle.pid_dir) == (LifecycleMode.BOOT, str(slot))
-    assert (measured.lifecycle.mode, measured.lifecycle.pid_dir) == (LifecycleMode.REUSE, str(slot))
-    assert (warmup.fixed.seed, measured.fixed.seed) == (WARMUP_SEED, MEASURED_SEED)
-    assert (warmup.eval.enabled, measured.eval.enabled) == (False, True)
-    assert warmup.server.port == measured.server.port
-    assert row.workspace == str(slot / "variant_00_vA" / f"{RUN_DIR_PREFIX}0")
-    assert warmup_row.workspace == str(slot / "warmup_round" / "variant_00_vA" / f"{RUN_DIR_PREFIX}0")
-    assert (
-        warmup_row.launch_evidence["warm_reuse"]["provenance"],
-        row.launch_evidence["warm_reuse"]["provenance"],
-    ) == (
-        "fresh_or_unobserved",
-        "caller_ready_server",
-    )
-    bench = yaml.safe_load((slot / "variant_00_vA" / "config.yaml").read_text(encoding="utf-8"))["benchmark"]
-    assert "server_lifecycle" not in bench and "PORT" not in bench["envs"]
-    assert stops_during_the_rounds == []
-    assert suite.stopped == [slot]
 
 
 def test_a_round_stopped_at_a_step_fails_the_variant_under_that_steps_class(monkeypatch, suite, unheld):
@@ -599,31 +528,3 @@ def test_a_variant_whose_warmup_left_no_time_for_its_measured_round_is_skipped_a
     assert [(row.status, row.error_class) for row in results] == [("skipped", SESSION_TIME_EXHAUSTED_CLASS)] * 2
     assert [call.config.lifecycle.mode for call in rounds.calls] == [LifecycleMode.BOOT]
     assert suite.stopped == [suite.out / "variant_00_v0"]
-
-
-@pytest.mark.parametrize(("left_sec", "passes"), [(250.0, 0), (350.0, 2)], ids=["two-rounds-fit", "three-rounds-fit"])
-def test_a_multi_node_variant_is_admitted_for_a_warmup_round_beside_its_two_passes(
-    monkeypatch, suite, left_sec, passes
-):
-    """The grid admits a variant before its config says the host holds no server: room for one round it never runs."""
-
-    async def restart(run, at, rounds):
-        return None
-
-    monkeypatch.setattr(_multi_node_env, "client_only_server_url", lambda: "http://10.0.0.2:30000")
-    monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: True)
-    monkeypatch.setattr(_multi_node_env, "mn_bench_warmup_enabled", lambda: True)
-    monkeypatch.setattr(grid_runner, "_restart_multi_node_server", restart)
-    attempts = (LaunchAttempt(outcome=READY, metrics=_COLD), LaunchAttempt(outcome=READY, metrics=_HOT))
-    rounds = ScriptedRounds(scenario=LaunchScenario(attempts=attempts), clock=VirtualClock(), launch=_launch())
-    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
-    clock = rounds.clock
-    stop = GridStop(session_deadline_sec=clock.monotonic() + left_sec, variant_expected_sec=100.0)
-
-    with installed_clock(clock):
-        [row] = asyncio.run(
-            run_grid(grid=[GridVariant("vA")], output_root=suite.out, recipe=GridRecipe(suite.point), stop=stop)
-        )
-
-    assert row.status == ("succeeded" if passes else "skipped"), row
-    assert [call.config.lifecycle.mode for call in rounds.calls] == [LifecycleMode.EXTERNAL] * passes

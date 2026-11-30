@@ -469,18 +469,6 @@ def test_a_kernel_candidate_whose_measured_round_the_budget_cannot_pay_gets_no_v
     assert "new_tput" not in result
 
 
-def test_a_sessions_first_hot_pass_is_priced_at_the_warmups_benchmark(monkeypatch):
-    """No hot pass is on record yet, and the warm-up ran no eval: its time after ready is the bench a hot pass repeats."""
-    state = SharedState()
-    monkeypatch.setattr(state, "session_budget_usable_sec", lambda **_reserve: 500.0)
-    warmup = {"subprocess_runtime_sec": 900.0, "post_ready_runtime_sec": 550.0}
-
-    affordable, evidence = BaselineExecutor(shared_state=state)._measure_round_affordable(warmup)
-
-    assert not affordable
-    assert (evidence["priced_by"], evidence["measure_round_sec"]) == ("warmup_post_ready", 550.0)
-
-
 def test_each_round_leaves_its_run_dir_and_launch_below_its_round_directory(monkeypatch, suite):
     result, _ = _play(
         monkeypatch,

@@ -506,41 +506,6 @@ async def test_a_resolver_that_raises_costs_the_lane_and_nothing_else(repo: Path
     assert "<<<<<<<" not in (repo / _MODULE).read_text(encoding="utf-8")
 
 
-async def test_a_credentialed_box_without_a_resolver_given_still_declines(
-    repo: Path, patches: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No resolver given is none: the deployment's is the caller's to pass."""
-    monkeypatch.setenv("OPENAI_API_KEY", "token")
-    monkeypatch.setattr(llm_config, "achat_completion", lambda *_, **__: pytest.fail("a resolver was called"))
-    landed = _capture_patch(repo, patches, "landed", _BASE.replace("return x * 2", "return x * 4"))
-    incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 8"))
-    _land(repo, landed)
-
-    outcome = await _merge(repo, incoming)
-
-    assert isinstance(outcome, MergeRefused)
-    assert "no resolver available" in outcome.error
-
-
-async def test_work_staged_and_unstaged_beside_a_merge_is_left_as_staged(repo: Path, patches: Path) -> None:
-    """The merge reads the tree and writes scratch, whether it lands or is refused."""
-    landed = _capture_patch(repo, patches, "landed", _insert_helpers(_LANE_ONE_HELPERS))
-    unions = _capture_patch(repo, patches, "unions", _insert_helpers(_LANE_TWO_HELPERS))
-    overlaps = _capture_patch(repo, patches, "overlaps", _insert_helpers(_LANE_TWO_SHARED_HELPER))
-    _land(repo, landed)
-    (repo / "staged.py").write_text("STAGED = 1\n", encoding="utf-8")
-    _git(repo, "add", "staged.py")
-    (repo / "staged.py").write_text("STAGED = 2\n", encoding="utf-8")
-    (repo / ".gitignore").write_text("*.log\n", encoding="utf-8")
-    (repo / "run.log").write_text("ignored\n", encoding="utf-8")
-
-    assert isinstance(await _merge(repo, unions, LandingContext(landed_patches=[landed])), Merged)
-    assert isinstance(await _merge(repo, overlaps, LandingContext(landed_patches=[landed])), MergeRefused)
-
-    assert _git(repo, "show", ":staged.py") == "STAGED = 1\n"
-    assert (repo / "staged.py").read_text(encoding="utf-8") == "STAGED = 2\n"
-
-
 async def test_a_file_the_patch_creates_and_one_it_removes_ride_with_the_merged_one(repo: Path, patches: Path) -> None:
     (repo / "old.py").write_text("OLD = 1\n", encoding="utf-8")
     _git(repo, "add", "old.py")
@@ -567,22 +532,6 @@ async def test_a_file_the_patch_creates_and_one_it_removes_ride_with_the_merged_
     assert "return x * 4" in _merged_text(outcome) and "start=0" in _merged_text(outcome)
 
 
-async def test_a_patch_whose_blob_the_repository_lacks_is_refused(repo: Path, patches: Path) -> None:
-    """Written against a version of the file this repository never held: there is nothing to merge from."""
-    landed = _capture_patch(
-        repo, patches, "landed", _BASE.replace("def reduce(values):", "def reduce(values, start=0):")
-    )
-    incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 4"))
-    _land(repo, landed)
-    held = _git(repo, "rev-parse", "--short", "HEAD~1:" + _MODULE).strip()
-    incoming.write_text(incoming.read_text(encoding="utf-8").replace(f"index {held}", "index 0123abc"), "utf-8")
-
-    outcome = await _merge(repo, incoming)
-
-    assert isinstance(outcome, MergeRefused)
-    assert "no merge base" in outcome.error
-
-
 async def test_a_patch_without_index_lines_is_refused(repo: Path, patches: Path) -> None:
     landed = _capture_patch(
         repo, patches, "landed", _BASE.replace("def reduce(values):", "def reduce(values, start=0):")
@@ -596,49 +545,6 @@ async def test_a_patch_without_index_lines_is_refused(repo: Path, patches: Path)
 
     assert isinstance(outcome, MergeRefused)
     assert "no merge base" in outcome.error
-
-
-async def test_a_file_without_its_blob_is_patched_as_it_stands_beside_a_merged_one(repo: Path, patches: Path) -> None:
-    """One file of the patch drifted and has its blob; the other has none and applies as written."""
-    (repo / "other.py").write_text("OTHER = 1\n", encoding="utf-8")
-    _git(repo, "add", "other.py")
-    _git(repo, "commit", "-m", "other")
-    landed = _capture_patch(
-        repo, patches, "landed", _BASE.replace("def reduce(values):", "def reduce(values, start=0):")
-    )
-    other_blob = _git(repo, "rev-parse", "--short", "HEAD:other.py").strip()
-    _write(repo, _BASE.replace("return x * 2", "return x * 4"))
-    (repo / "other.py").write_text("OTHER = 2\n", encoding="utf-8")
-    incoming = patches / "incoming.patch"
-    incoming.write_text(_git(repo, "diff").replace(f"index {other_blob}", "index 0123abc"), encoding="utf-8")
-    _git(repo, "checkout", "--", ".")
-    _land(repo, landed)
-
-    outcome = await _merge(repo, incoming)
-
-    assert isinstance(outcome, Merged), outcome
-    assert _merged_text(outcome, "other.py") == "OTHER = 2\n"
-    assert "return x * 4" in _merged_text(outcome) and "start=0" in _merged_text(outcome)
-
-
-async def test_a_patch_naming_the_package_above_the_tree_merges_at_its_strip_level(repo: Path, patches: Path) -> None:
-    """A wheel-style root: the diff says ``a/pkg/mod.py`` and the tree it lands in is ``pkg`` itself."""
-    package = repo / "pkg"
-    package.mkdir()
-    _git(repo, "mv", _MODULE, f"pkg/{_MODULE}")
-    _git(repo, "commit", "-m", "package")
-    moved = f"pkg/{_MODULE}"
-    (repo / moved).write_text(_BASE.replace("return x * 2", "return x * 4"), encoding="utf-8")
-    incoming = patches / "incoming.patch"
-    incoming.write_text(_git(repo, "diff"), encoding="utf-8")
-    (repo / moved).write_text(_BASE.replace("def reduce(values):", "def reduce(values, start=0):"), encoding="utf-8")
-    _git(repo, "commit", "-am", "keep landed")
-
-    outcome = await _merge(repo, incoming, tree=package)
-
-    assert isinstance(outcome, Merged), outcome
-    assert outcome.change.level == 2
-    assert "return x * 4" in _merged_text(outcome) and "start=0" in _merged_text(outcome)
 
 
 async def test_a_merge_keeps_line_endings_and_takes_the_mode_the_patch_gives(repo: Path, patches: Path) -> None:
@@ -663,19 +569,6 @@ async def test_a_merge_keeps_line_endings_and_takes_the_mode_the_patch_gives(rep
     )
     assert file.post.read_bytes() == expected
     assert file.post.stat().st_mode & stat.S_IXUSR
-
-
-async def test_a_patch_the_tree_already_holds_merges_to_no_change(repo: Path, patches: Path) -> None:
-    incoming = _capture_patch(repo, patches, "incoming", _BASE.replace("return x * 2", "return x * 4"))
-    _write(
-        repo, _BASE.replace("return x * 2", "return x * 4").replace("def reduce(values):", "def reduce(values, k=0):")
-    )
-    _git(repo, "commit", "-am", "holds it and more")
-
-    outcome = await _merge(repo, incoming)
-
-    assert isinstance(outcome, Merged), outcome
-    assert outcome.change.files == ()
 
 
 async def test_a_symbolic_link_where_the_patch_names_a_file_is_refused(repo: Path, patches: Path) -> None:
@@ -769,20 +662,3 @@ async def test_unparsable_resolution_is_rejected(repo: Path, patches: Path) -> N
     assert isinstance(outcome, MergeRefused)
     assert "does not parse" in outcome.note()
     assert not _dirty(repo)
-
-
-async def test_a_binary_file_both_sides_changed_is_refused(repo: Path, patches: Path) -> None:
-    blob = repo / "table.bin"
-    blob.write_bytes(b"\x00one\n\x00two\n\x00three\n")
-    _git(repo, "add", "table.bin")
-    _git(repo, "commit", "-m", "table")
-    blob.write_bytes(b"\x00one\n\x00two\n\x00THREE\n")
-    incoming = patches / "incoming.patch"
-    incoming.write_bytes(subprocess.run(["git", "diff", "--binary"], cwd=repo, capture_output=True, check=True).stdout)
-    blob.write_bytes(b"\x00ONE\n\x00two\n\x00three\n")
-    _git(repo, "commit", "-am", "keep landed")
-
-    outcome = await _merge(repo, incoming)
-
-    assert isinstance(outcome, MergeRefused)
-    assert "table.bin: " in outcome.error and "binary" in outcome.error

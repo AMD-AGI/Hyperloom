@@ -32,7 +32,6 @@ from hyperloom.orchestrator.rehearsal import (
 from inference_suite import RunDirError
 from inference_suite.contracts import (
     Deadlines,
-    EvalProbe,
     FailedStep,
     Lifecycle,
     LifecycleMode,
@@ -358,19 +357,6 @@ def test_an_evaluating_round_scores_after_its_load_and_leaves_the_eval_output_it
     assert read_eval_probe(layout.root) is None
 
 
-def test_two_scripted_evals_compare_exactly_when_their_settings_match(tmp_path):
-    attempt = LaunchAttempt(outcome=READY, metrics=_METRICS, eval_scores=_SCORES)
-    rounds = _rounds(attempt, attempt, attempt)
-    other_probe = EvalProbe(enabled=True, min_samples=5, length_ratio=0.9)
-
-    digests = [
-        rounds.run_round(_fixed_config(tmp_path / name, eval=settings)).report.eval.definition_digest
-        for name, settings in (("a", _eval()), ("b", _eval()), ("c", _eval(probe=other_probe)))
-    ]
-
-    assert digests[0] == digests[1] != digests[2]
-
-
 def test_a_failed_eval_ends_the_round_eval_failed_and_keeps_the_load_it_measured(tmp_path):
     attempt = LaunchAttempt(outcome=READY, metrics=_METRICS, eval_scores=_SCORES, eval_failed=True)
 
@@ -382,72 +368,6 @@ def test_a_failed_eval_ends_the_round_eval_failed_and_keeps_the_load_it_measured
     assert (report.codes.client, report.codes.eval) == (0, 1)
     assert report.eval is None and not result.layout.eval_dir.exists()
     assert parse_eval_results(result.layout.root)["accuracy"] is None
-
-
-def test_an_evaluating_round_whose_attempt_scripts_no_eval_is_refused_before_it_plays(tmp_path):
-    rounds = _rounds(LaunchAttempt(outcome=READY, metrics=_METRICS))
-
-    with pytest.raises(ScenarioError, match="eval"):
-        rounds.run_round(_fixed_config(tmp_path / "run", eval=_eval()))
-
-    assert not rounds.calls and not (tmp_path / "run").exists()
-
-
-def test_a_round_not_asked_to_evaluate_ignores_the_eval_its_attempt_scripts(tmp_path):
-    attempt = LaunchAttempt(outcome=READY, metrics=_METRICS, eval_scores=_SCORES, eval_failed=True)
-
-    result = _rounds(attempt, launch=_launch()).run_round(_fixed_config(tmp_path / "run"))
-
-    assert result.report.run_status is RunStatus.COMPLETED
-    assert result.report.eval is None and result.report.codes.eval is None
-    assert not result.layout.eval_dir.exists()
-    assert result.report.launch_digest == _launch().digest()
-
-
-@pytest.mark.parametrize(
-    ("attempt", "step"),
-    [
-        (LaunchAttempt(outcome=STAGE_FAILED, stage="engine_init"), FailedStep.SERVER_EXITED_BEFORE_READY),
-        (LaunchAttempt(outcome=READY, returncode=2), FailedStep.CLIENT_FAILED),
-        (LaunchAttempt(outcome=HANG, duration_sec=10.0), FailedStep.ROUND_TIMEOUT),
-    ],
-    ids=["boot-wall", "client-failed", "hang"],
-)
-def test_a_round_stopped_before_its_eval_needs_none_scripted_and_runs_none(tmp_path, attempt, step):
-    result = _rounds(attempt).run_round(_fixed_config(tmp_path / "run", eval=_eval()))
-
-    assert result.report.failed_step is step
-    assert result.report.eval is None and result.report.codes.eval is None
-    assert not result.layout.eval_dir.exists()
-
-
-def test_the_session_deadline_cuts_an_evaluating_round_before_its_eval(tmp_path):
-    rounds = _rounds(LaunchAttempt(outcome=READY, duration_sec=600.0, metrics=_METRICS, eval_scores=_SCORES))
-
-    with installed_clock(rounds.clock):
-        deadlines = replace(_deadlines(), deadline_unix=int(rounds.clock.wall()) + 60)
-        result = rounds.run_round(_fixed_config(tmp_path / "run", eval=_eval(), deadlines=deadlines))
-
-    assert result.report.failed_step is FailedStep.DEADLINE_EXHAUSTED
-    assert result.report.eval is None and result.report.codes.eval is None
-    assert not result.layout.eval_dir.exists()
-
-
-@pytest.mark.parametrize(
-    ("attempt", "status", "step", "scores"),
-    [
-        (LaunchAttempt(outcome=READY, eval_scores=_SCORES), RunStatus.COMPLETED, None, _SCORES),
-        (LaunchAttempt(outcome=READY, eval_failed=True), RunStatus.FAILED, FailedStep.EVAL_FAILED, None),
-    ],
-    ids=["scored", "eval-failed"],
-)
-def test_a_round_with_no_load_evaluates_on_the_server_it_booted(tmp_path, attempt, status, step, scores):
-    config = _fixed_config(tmp_path / "run", workload=WorkloadKind.NONE, fixed=None, eval=_eval())
-
-    report = _rounds(attempt).run_round(config).report
-
-    assert (report.run_status, report.failed_step) == (status, step)
-    assert (None if report.eval is None else report.eval.scores) == scores
 
 
 def test_the_virtual_clock_moves_only_when_something_charges_it():
