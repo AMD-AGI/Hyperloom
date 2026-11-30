@@ -38,10 +38,11 @@ _DRAFT_MODEL = ("speculative-draft-model-path", "speculative-d")
 _CONFIG_FILE = ("config", "con")
 
 _NO_DRAFT = frozenset({"NONE", "NGRAM", "UNO"})
-_ONE_DRAFT = frozenset({"EAGLE", "NEXTN", "EAGLE3", "STANDALONE"})
-_MULTI_LAYER_CAPABLE = frozenset({"EAGLE", "NEXTN", "EAGLE3"})
-#: ``EAGLE`` and ``NEXTN``: the spellings SGLang resolves per model, to multi-layer EAGLE or to ``FROZEN_KV_MTP``.
+#: ``EAGLE`` and its alias ``NEXTN``: the spellings SGLang resolves per model, to multi-layer EAGLE or to
+#: ``FROZEN_KV_MTP``.
 _RESOLVED_PER_MODEL = frozenset({"EAGLE", "NEXTN"})
+_MULTI_LAYER_CAPABLE = _RESOLVED_PER_MODEL | {"EAGLE3"}
+_ONE_DRAFT = _MULTI_LAYER_CAPABLE | {"STANDALONE"}
 #: Target architectures SGLang turns multi-layer EAGLE on for when the algorithm is EAGLE (it matches by substring).
 _MULTI_LAYER_ARCHITECTURES = (
     "MiMoV2ForCausalLM",
