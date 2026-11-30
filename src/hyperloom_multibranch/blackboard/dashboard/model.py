@@ -17,7 +17,8 @@
 * ``directions``: every direction an intent named, the states it was tried on, its best gain, the running branches
   whose head carries one of its commits and the branches holding a claim on it;
 * ``hypotheses``: every hypothesis a specialist logged, at its latest version;
-* ``queue``: the toolbox's queue lengths and latest cold start, when the caller passes ``Toolbox.queue_state()``;
+* ``queue``: the toolbox's queue lengths, latest cold start and latest housekeeping failure, when the caller passes
+  ``Toolbox.queue_state()``;
 * ``lineage`` and ``splits``: every commit, every branch, and the branches split off for a correctness fix;
 * ``sandboxes``: per measurement environment, the tests run there and their GPU time;
 * ``environment_changes``: where a node's image, GPU model, power cap or partition mode moved between its results;

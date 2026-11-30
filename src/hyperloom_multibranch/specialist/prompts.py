@@ -815,7 +815,10 @@ def launch_prompt(
 
 def brief_not_rebuilt(brief: str, head: str, error: BaseException) -> str:
     """``brief``, the one the branch started with, marked as not rebuilt at ``head`` because of ``error``."""
-    return _BRIEF_NOT_REBUILT.format(brief=brief.strip(), head=head, error=f"{type(error).__name__}: {error}").strip()
+    reason = " ".join(f"{type(error).__name__}: {error}".split())
+    if len(reason) > SUMMARY_ENTRY_CHARS:
+        reason = reason[: SUMMARY_ENTRY_CHARS - 3] + "..."
+    return _BRIEF_NOT_REBUILT.format(brief=brief.strip(), head=head, error=reason).strip()
 
 
 def _summary(log: Sequence[BranchLogRecord]) -> str:

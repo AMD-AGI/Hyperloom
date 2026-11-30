@@ -273,6 +273,19 @@ def test_the_builder_says_so_when_the_tokenizer_library_is_missing(tmp_path, mon
     assert "transformers" in capsys.readouterr().err
 
 
+def test_a_tokenizer_the_library_cannot_load_is_a_prompt_set_error(tmp_path, monkeypatch):
+    class AutoTokenizer:
+        @staticmethod
+        def from_pretrained(path, local_files_only):
+            raise ValueError("Unrecognized tokenizer class")
+
+    monkeypatch.setitem(sys.modules, "transformers", type(sys)("transformers"))
+    monkeypatch.setattr(sys.modules["transformers"], "AutoTokenizer", AutoTokenizer, raising=False)
+
+    with pytest.raises(PromptSetError, match="ValueError: Unrecognized tokenizer class"):
+        build.huggingface_encoder(tmp_path)
+
+
 def test_a_model_directory_with_no_tokenizer_files_is_refused(tmp_path):
     with pytest.raises(PromptSetError, match="none of the tokenizer files"):
         build.tokenizer_hashes(tmp_path)
