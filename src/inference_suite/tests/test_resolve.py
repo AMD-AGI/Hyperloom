@@ -645,6 +645,9 @@ _ROWS = [
     ("sglang", {"gfx1151"},
      "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-cuda-graph",
      {"SGLANG_USE_AITER": "0"}),
+    ("sglang", {"gfx1201"},
+     "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton --disable-radix-cache",
+     {"SGLANG_USE_AITER": "0"}),
     ("sglang", set(), "--trust-remote-code", {}),
     ("vllm", {"gfx942", "gfx950"}, "--trust-remote-code --gpu-memory-utilization 0.95",
      {"VLLM_ROCM_USE_AITER": "1"}),
@@ -707,12 +710,12 @@ def test_a_fixed_query_no_recipe_at_a_pinned_inferencex_serves_is_a_miss_naming_
 @pytest.mark.parametrize(
     ("gfx", "why"),
     [
-        ("gfx1201", "the default table has no sglang launch tuned for gfx1201, so its fallback launch runs it"),
+        ("gfx1100", "the default table has no sglang launch tuned for gfx1100, so its fallback launch runs it"),
         (None, "the GPU's architecture is unknown, so the sglang fallback launch, tuned for none, runs it"),
     ],
 )
 def test_an_architecture_the_table_names_no_row_for_runs_the_fallback_row_and_says_so(gfx, why):
-    base = _base(_fixed("Qwen/Qwen3-8B", board="r9700", isl=1024, osl=1024, gfx=gfx))
+    base = _base(_fixed("Qwen/Qwen3-8B", board="w7900", isl=1024, osl=1024, gfx=gfx))
 
     assert base.source.kind is SourceKind.DEFAULT_TABLE
     assert base.args == ("--trust-remote-code", "--tensor-parallel-size", "1")

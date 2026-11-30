@@ -370,11 +370,11 @@ def test_a_fixed_session_on_an_arch_without_a_tuned_row_runs_the_fallback_and_sa
     tmp_path, fetched, monkeypatch, capsys
 ):
     """An arch nobody tuned a default for still launches; ENABLEMENT takes it from there."""
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, name="AMD Radeon AI PRO R9700", gfx="gfx1201"))
-    base = _resolve(tmp_path, _args(model="Kimi-K2.6", gpu_type="r9700", operator_tp=1))
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, name="AMD Radeon PRO W7900", gfx="gfx1100"))
+    base = _resolve(tmp_path, _args(model="Kimi-K2.6", gpu_type="w7900", operator_tp=1))
 
     assert base is not None and base.source.kind is SourceKind.DEFAULT_TABLE
-    assert "no sglang launch tuned for gfx1201, so its fallback launch runs it" in _banner_err(
+    assert "no sglang launch tuned for gfx1100, so its fallback launch runs it" in _banner_err(
         tmp_path, monkeypatch, capsys
     )
 
