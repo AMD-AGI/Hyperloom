@@ -460,6 +460,21 @@ round, and that search is removed:
   multi-node it also no longer writes a merged `gpu_metrics.csv` at the top of
   those files; each round's run directory still gets its own.
 
+### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
+
+A session that enabled a combo no longer writes
+`reports/enablement/enablement_setup.sh`,
+`reports/enablement/enablement_setting.sh` or `reports/enablement/setup_files/`,
+and no longer copies the accepted stack's files to
+`optimization_stack/enablement/`. The schema of `session_breakdown.json` stays
+`v6.1`, but its `enablement` event no longer carries `ext.recipe`, with the
+`replay_sufficiency` verdict under it. Read the enablement from `enablement`
+in `state.json` instead: `kept_rounds` lists the accepted rounds in order, each
+round's patches are under `reports/enablement/<task_id>/patches`,
+`setup_commands` are the installs that ran, and `accepted_config` is the launch
+configuration. The other keys the event drops are listed under Versioning in
+[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
+
 ### Recommended: drop `INFERENCE_OPTIMIZER_RESCUE_PATHS` and `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC`
 
 Both are no longer read and are silently ignored. Since 1.2.0 the first has
