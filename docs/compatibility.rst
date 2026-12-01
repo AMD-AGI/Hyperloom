@@ -166,7 +166,7 @@ mirror, set the registry prefix accordingly.
    * - ``lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111``
      - MI355X
    * - ``vllm/vllm-openai-rocm:v0.34.0-rocm100``
-     - MI300X / MI325X / MI355X
+     - MI300X / MI325X / MI355X; Radeon (gfx1201, gfx1100, gfx1151)
    * - ``rocm/atom-dev:v0.1.7-rc0``
      - MI355X (verified); MI300X / MI325X untested
 

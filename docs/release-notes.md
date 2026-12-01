@@ -20,6 +20,12 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Radeon vLLM launches from the default table turn AITER on.** The gfx1201,
+  gfx1100 and gfx1151 vLLM rows now set `VLLM_ROCM_USE_AITER=1` with
+  `VLLM_ROCM_USE_AITER_RMSNORM=0`, `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE` and
+  `--attention-backend ROCM_AITER_UNIFIED_ATTN`, in place of AITER off. The rows
+  target vLLM 0.34 (`vllm/vllm-openai-rocm:v0.34.0-rocm100`); with an older vLLM
+  image, pass the launch you want with `--reference-script`.
 - **An enablement no longer writes replay scripts, a replay recipe or a byte
   snapshot.** `reports/enablement/enablement_setup.sh`,
   `enablement_setting.sh` and `setup_files/` are no longer written, the
