@@ -19,7 +19,7 @@ Globally, on every backend including the default `geak`:
   model's job.
 
 On the `forge` KERNEL path only (`KERNEL_OPT_BACKEND_ORDER=forge`; the default
-`geak` backend hands to CYCLE_END before reaching any of these):
+`geak` backend hands to SWEEP before reaching any of these):
 
 - **Fusion authors one independent sibling patch per confirmed recipe** rather
   than a single combined patch.

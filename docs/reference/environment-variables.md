@@ -35,7 +35,9 @@ Each group of variables has its own reference page:
 | [KERNEL lane behaviour](environment-variables/env-vars-kernel-lane.md) | Tick cadence, idle policy, and lane scheduling |
 | [Collective candidate extraction](environment-variables/env-vars-collective-extraction.md) | Collective-op kernel extraction settings |
 | [Kernel source resolution](environment-variables/env-vars-kernel-source-resolution.md) | Source-tree discovery and patch application |
+| [Single-node Ray execution](environment-variables/env-vars-ray-execution.md) | Ray cluster address, resources, and runtime settings |
 | [Codex (OpenAI) agent sandbox](environment-variables/env-vars-codex-sandbox.md) | OpenAI Codex agent execution environment |
+| [Single-node Ray GPU scheduling](environment-variables/env-vars-ray-gpu-scheduling.md) | Per-task GPU allocation for Ray workers |
 | [Compute partitioning](environment-variables/env-vars-compute-partitioning.md) | Partition mode, hand-off variables, and sweep script |
 | [Multi-node / prefill-decode](environment-variables/env-vars-multinode-pd.md) | Multi-node topology and cluster hand-off variables |
 | [Quantization prelude](environment-variables/env-vars-quantization.md) | Quantization format and calibration settings |
@@ -55,6 +57,7 @@ Each group of variables has its own reference page:
 | [Session / observability hand-off](environment-variables/env-vars-session-handoff.md) | Langfuse tracing, gateway attribution, and session IDs |
 | [AgentX performance metric](environment-variables/env-vars-agentx-performance.md) | 2-D interactivity grading and MLPerf agentic backend |
 | [Phase tuning](environment-variables/env-vars-phase-tuning.md) | Macro-cycle duration, idle thresholds, and variant timeouts |
+| [Plug selection](environment-variables/env-vars-plug-selection.md) | Manifest path and overrides for plug socket implementations |
 | [Hosted run inputs](environment-variables/env-vars-hosted-inputs.md) | Campaign request file, run ID, state directory, and sandbox variables |
 | [Measurement card guard](environment-variables/env-vars-measurement-guard.md) | GPU card hold policy during measurement |
 | [Merge smoke](environment-variables/env-vars-merge-smoke.md) | Pre-sandbox Python import smoke test for patched files |
