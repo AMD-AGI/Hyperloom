@@ -540,9 +540,12 @@ def _add_split_args(parser: argparse.ArgumentParser) -> None:
         "--split-r",
         default=(os.environ.get("TRACELENS_SPLIT_R", "") or os.environ.get("RANDOM_RANGE_RATIO", "")),
         help=(
-            "OSL window ratio R for the splitter. Maps to --R on TraceLens.TraceUtils.split_trace.main. "
-            "Pairs with --CONC / --OSL so mixed-window selection uses the benchmark-contract PD ratio. "
-            "Defaults to $RANDOM_RANGE_RATIO when set; leave empty for the splitter's built-in heuristic."
+            "OSL window ratio R for the splitter. Maps to "
+            "--R on TraceLens.TraceUtils.split_trace.main. "
+            "Pairs with --CONC / --OSL so mixed-window selection uses the "
+            "benchmark-contract PD ratio instead of an empirical default. "
+            "Defaults to $RANDOM_RANGE_RATIO when set; leave empty to let "
+            "the splitter fall back to its built-in heuristic."
         ),
     )
 
@@ -565,17 +568,28 @@ def _add_chunk_selection_args(parser: argparse.ArgumentParser) -> None:
             "Which steady-state chunk to consume for the perf report. "
             "For LLM inference (vLLM/SGLang), the splitter produces three "
             "phase-specific chunks (mixed / decode_only / prefilldecode); "
-            "for scriptable frameworks (xDiT/custom), 'generic' selects a single steady_state chunk. "
-            "Defaults to 'mixed' (representative DO:PD mix at ~max concurrency). "
-            "Switch to 'prefilldecode' when the workload is short / batched (NUM_PROMPTS << CONC*OSL): prefill is "
-            "burst-shaped, the mixed window degenerates to PD=0 and looks 99%% idle, "
-            "as in TP=1 + CUDA-graph traces whose decode work sits inside the graph replay. "
-            "Switch to 'decode_only' for the longest pure-decode region. "
+            "for scriptable frameworks (xDiT/custom), 'generic' selects "
+            "a single steady_state chunk. "
+            "Defaults to 'mixed' (representative DO:PD mix at ~max "
+            "concurrency) which matches roofline-v2's default profiling "
+            "intent. Switch to 'prefilldecode' when the workload is "
+            "short / batched (NUM_PROMPTS << CONC*OSL) so prefill is "
+            "burst-shaped and the mixed window degenerates to PD=0 -- "
+            "TP=1 + CUDA-graph traces frequently hit this corner case "
+            "because the decode region's GPU work is fully inside the "
+            "graph replay and rocprofiler-sdk doesn't emit aggregate "
+            "Dispatch Task events outside TP-multi-stream contexts, so "
+            "the mixed chunk looks 99%% idle while the prefilldecode "
+            "chunk carries the real GEMM / attention kernels. "
+            "Switch to 'decode_only' when you specifically want the "
+            "longest pure-decode region (decode-perf comparison runs). "
             "'decode_only_or_generic' takes the decode-only chunk, else the "
             "generic one (PD decode servers); 'unsplit' analyses the whole "
             "trace without splitting it (PD prefill servers). "
-            "May also be set via env INFERENCE_OPTIMIZER_STEADY_STATE_MODE so the coordinator "
-            "can re-issue roofline with a different mode after a steady_state_chunk_low_quality warning lands."
+            "May also be set via env "
+            "INFERENCE_OPTIMIZER_STEADY_STATE_MODE so the coordinator "
+            "can re-issue roofline with a different mode after a "
+            "steady_state_chunk_low_quality warning lands."
         ),
     )
 
