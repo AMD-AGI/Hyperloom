@@ -29,7 +29,7 @@ it.
   differs, before anything is read or written; other measurement semantics are
   not checked. `hyperloom-multibranch final-only`, `run --resume` and a restart
   of a hosted run refuse a multi-branch session whose manifest records another
-  release, exit 2; another build of the same release resumes it. See [Upgrade](reference/upgrade.md).
+  package version or commit, exit 2. See [Upgrade](reference/upgrade.md).
 - **Hosted runners are served the compiled-code cache, and hosted tests add to
   it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
   the cache to every test in the grant's measurement sandboxes: before the

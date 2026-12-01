@@ -69,17 +69,18 @@ of its rows; a tool that reads the file with a plain SQLite connection, such as
 the phase machine's message.
 
 `hyperloom-multibranch final-only` and `run --resume` refuse a multi-branch
-session whose `MB-manifest.json` records another release (`code_version.package`),
-1.2.0's included, before anything is written to it, exit 2:
+session whose `MB-manifest.json` records another tree (`code_version`: the
+package version and the commit), 1.2.0's included, before anything is written
+to it, exit 2:
 
 ```text
-hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom release 1.2.0 and this is release VERSION. A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
+hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
 ```
 
-`VERSION` is the installed package version. A restart of a hosted run that
-takes such a session over ends the run with the same reason in a final
-`exit.json`, exit 2. The commit the manifest records is not compared: another
-build that carries the same package version resumes the session.
+A restart of a hosted run that takes such a session over ends the run with the
+same reason in a final `exit.json`, exit 2. The commit is compared because the
+package version alone does not tell two trees apart: it is 1.2.0 at the release
+tag and after it.
 
 Nothing else is compared, so these are not refused:
 
@@ -89,7 +90,6 @@ Nothing else is compared, so these are not refused:
   measure alike.
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
-* A multi-branch session another commit of the same release wrote is read back.
 
 ### Required: removed flags
 

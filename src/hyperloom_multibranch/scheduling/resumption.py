@@ -61,7 +61,7 @@ async def recorded_baseline(blackboard: LocalBlackboard) -> BaselineRecord | Non
 def persisted_run(root: Path) -> PersistedRun:
     """The session in ``root``, read back from what the session manifest and CLOSE left there, or from what
     a session that was killed left without a CLOSE; raises ValueError naming what keeps FINAL from running over it,
-    another release having written it included (:func:`refuse_other_release`). Creates nothing. Blocks."""
+    another tree having written it included (:func:`refuse_other_tree`). Creates nothing. Blocks."""
 
     if not root.is_dir():
         raise ValueError(f"{root} is not a directory")
@@ -70,22 +70,22 @@ def persisted_run(root: Path) -> PersistedRun:
         manifest = read_manifest(layout.manifest)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{root} is no multi-branch session that ran: {exc}") from exc
-    refuse_other_release(root, manifest)
+    refuse_other_tree(root, manifest)
     if not layout.root_recipe.is_file():
         raise ValueError(f"the session in {root} committed no root, so FINAL has nothing to validate")
     return PersistedRun(layout, manifest.settings, ended_before_final(layout))
 
 
-def refuse_other_release(root: Path, manifest: SessionManifest) -> None:
-    """Raise ValueError when the session in ``root`` was written by another release than this one: the package version
-    ``manifest`` records is not this process's. The commit is not compared, so a later build of the same release takes
-    the session up. Blocks on git."""
+def refuse_other_tree(root: Path, manifest: SessionManifest) -> None:
+    """Raise ValueError when the session in ``root`` was written by another tree than this one: the package version or
+    the commit ``manifest`` records is not this process's. Blocks on git."""
 
-    wrote, here = manifest.code_version.package, code_version().package
+    wrote, here = manifest.code_version, code_version()
     if wrote != here:
         raise ValueError(
-            f"the session in {root} was written by Hyperloom release {wrote} and this is release {here}. A session is"
-            " resumed only by the release that wrote it: finish it under that release, or start a new session."
+            f"the session in {root} was written by Hyperloom {wrote.package} at commit {wrote.git_sha!r} and this is"
+            f" {here.package} at commit {here.git_sha!r}. A session is resumed only by the tree that wrote it: finish"
+            " it under that tree, or start a new session."
         )
 
 
@@ -143,7 +143,7 @@ __all__ = [
     "deadline_after_downtime",
     "persisted_run",
     "recorded_baseline",
-    "refuse_other_release",
+    "refuse_other_tree",
     "require_resumable",
     "resumable_run",
 ]

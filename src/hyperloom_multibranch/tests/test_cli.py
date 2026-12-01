@@ -1416,18 +1416,14 @@ def _manifest(layout: SessionLayout, **fields: object) -> None:
     _write(layout.manifest, {**document, **fields})
 
 
-#: What the refusal of a session another release wrote says, whichever command admits it.
-ANOTHER_RELEASE = (
-    "was written by Hyperloom release 0.0 and this is release "
-    f"{code_version().package}. A session is resumed only by the release that wrote it: finish it under that release,"
-    " or start a new session."
-)
+#: What the refusal of a session another tree wrote says, whichever command admits it.
+ANOTHER_TREE = "A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session."
 
 
-def _written_by(layout: SessionLayout, package: str) -> None:
-    """The manifest of ``layout`` as release ``package`` wrote it, at a commit that is not this tree's."""
+def _written_at_another_commit(layout: SessionLayout) -> None:
+    """The manifest of ``layout`` as this release wrote it at a commit that is not this tree's."""
 
-    _manifest(layout, code_version={"package": package, "git_sha": "beef"})
+    _manifest(layout, code_version={"package": code_version().package, "git_sha": "beef"})
 
 
 def _write(path: Path, document: dict[str, object]) -> None:
@@ -1454,13 +1450,13 @@ def _killed(layout: SessionLayout, scope: str) -> None:
     ("damage", "error"),
     [
         (lambda layout: layout.manifest.unlink(), "is no multi-branch session that ran"),
-        (lambda layout: _written_by(layout, "0.0"), ANOTHER_RELEASE),
+        (_written_at_another_commit, ANOTHER_TREE),
         (lambda layout: layout.root_recipe.unlink(), "committed no root"),
         (lambda layout: _killed(layout, local_owner_scope()), "is still running"),
         (lambda layout: _report(layout, final={"chosen": {"commit": "c9"}}), "already chose c9"),
         (lambda layout: _report(layout, stop_reason="prelude_baseline_failed"), "PRELUDE failed"),
     ],
-    ids=["no manifest", "another release", "no root", "still running", "final ran", "prelude failed"],
+    ids=["no manifest", "another commit", "no root", "still running", "final ran", "prelude failed"],
 )
 @pytest.mark.usefixtures("ready_environment")
 def test_a_session_final_cannot_run_over_exits_two_and_changes_nothing(
@@ -1558,7 +1554,7 @@ def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     ("damage", "error"),
     [
         (lambda layout: layout.manifest.unlink(), "is no multi-branch session that ran"),
-        (lambda layout: _written_by(layout, "0.0"), ANOTHER_RELEASE),
+        (_written_at_another_commit, ANOTHER_TREE),
         (lambda layout: _killed(layout, local_owner_scope()), "is still running"),
         (lambda layout: _report(layout, final={"chosen": {"commit": "c9"}}), "already chose c9"),
         (lambda layout: _report(layout, stop_reason="prelude_baseline_failed"), "PRELUDE failed"),
@@ -1568,7 +1564,7 @@ def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     ],
     ids=[
         "no manifest",
-        "another release",
+        "another commit",
         "still running",
         "final ran",
         "prelude failed",
@@ -2611,18 +2607,18 @@ def test_a_restart_takes_over_the_final_only_lock_a_start_killed_while_closing_l
 
 
 @pytest.mark.usefixtures("ready_environment")
-def test_a_restart_over_a_session_another_release_wrote_ends_the_run_with_the_reason(
+def test_a_restart_over_a_session_another_commit_wrote_ends_the_run_with_the_reason(
     host: Host, restart: Restart, tmp_path: Path
 ) -> None:
     layout = _ended_before_final(tmp_path / "MB-earlier-session")
-    _written_by(layout, "0.0")
+    _written_at_another_commit(layout)
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
 
     assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
 
     assert restart.calls == []
     document = host.exit_document()
-    assert document["final"] is True and ANOTHER_RELEASE in str(document["error"])
+    assert document["final"] is True and ANOTHER_TREE in str(document["error"])
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_binaries")
@@ -2631,11 +2627,10 @@ def test_a_restart_over_a_session_another_release_wrote_ends_the_run_with_the_re
     [(["final-only"], ["final-only"]), (["run", "--resume"], ["resume"]), (["hosted", "run"], ["final-only"])],
     ids=["final-only", "run --resume", "hosted restart"],
 )
-def test_a_session_another_commit_of_this_release_wrote_is_admitted(
+def test_a_session_this_tree_wrote_is_admitted(
     command: list[str], ran: list[str], host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layout = _ended_before_final(tmp_path / "MB-earlier-session")
-    _written_by(layout, code_version().package)
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
     legs: list[str] = []
     monkeypatch.setattr(cli, "final_only", lambda *_, **__: legs.append("final-only") or 0)
