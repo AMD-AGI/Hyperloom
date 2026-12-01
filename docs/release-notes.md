@@ -24,7 +24,6 @@ it.
   `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with no
   default, and a sandbox service that does not send them fails every lookup
   with a `KeyError`, which stopped hosted runs whose app installed it.
-
 - **The multi-branch toolbox no longer serves the `kernel_tune` analysis
   tool.** `start_analysis` no longer offers `kernel_tune`, a call naming it is
   refused, and the specialist prompts no longer point at it. Tune GEMM shapes outside the session and put the rows with
