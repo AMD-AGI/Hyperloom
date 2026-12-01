@@ -748,11 +748,30 @@ from these benchmark limits and retain their existing contracts.
 A server that maps its safetensors files reads them by page faults, which on a
 network file system run at tens of MB/s per rank. With this switch on, the
 process that boots a measured server also reads the checkpoint into the page
-cache with 8 sequential streams from the spawn until the server is ready
-(`hyperloom_common.weight_prefetch`): only a checkpoint on a network or FUSE
+cache with 8 sequential streams from the spawn until the server's log says
+every rank has ended all the weight loads the launch runs (SGLang logs
+`Load weight begin` and `Load weight end` on each rank once per model runner:
+the target's, then each draft runner's), or until the server is ready when it
+never says so, as vLLM does not (it logs its load time from one rank only)
+(`hyperloom_common.weight_prefetch`). The number of loads comes from the
+launch's flags (every spelling argparse accepts, prefixes such as
+`--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
+`config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
+`NEXTN`, `EAGLE3` or `STANDALONE`, so the reads go on until the draft is
+loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, is one of these);
+`1 + --speculative-num-steps` with `--enable-multi-layer-eagle`, one draft
+runner per step. The reads go on until ready, never stopping at a load end,
+when the count is not known from the launch: `DFLASH`, `DSPARK` or another
+algorithm; multi-layer EAGLE without `--speculative-num-steps` or with
+`--speculative-adaptive`; `EAGLE` or `NEXTN` on a checkpoint whose
+`config.json` names an architecture SGLang switches to multi-layer EAGLE
+(MiMo-V2, Step3p5, Step3p7, GigaChat 3.5) or cannot be read, or with a
+`--speculative-draft-model-path` that is a Gemma 4 assistant draft or has no
+readable `config.json`; and a launch that takes its flags from `--config`.
+The prefetch reads only a checkpoint on a network or FUSE
 file system, in the loader's order, only as much as the memory headroom
 allows (`memory.max - memory.current` less a tenth of the limit, at least
-16 GiB, looked at again before each 1 GiB it reads). Until the server is ready
+16 GiB, looked at again before each 1 GiB it reads). Until the reads stop
 it samples every second how much of the checkpoint is cached. When that total
 collapses, at least three quarters of the most it held in the last 10 s gone
 (a loader that drops the checkpoint's page cache, such as SGLang's engram host
@@ -787,7 +806,7 @@ loader's order, as far as the headroom goes, once per server. It reads whatever
 is not cached, whatever took it: a drop during a pass, pages the kernel
 reclaimed at the cgroup limit, or a fall after a pass ended. That pass is not a refill: the two
 refills stay for a collapse. The gap is looked at every second between passes
-until the server is ready, and any 10 s without a fall (by more than 1 GiB between
+until the reads stop, and any 10 s without a fall (by more than 1 GiB between
 two samples) will do, so falls from other servers every 30-90 s only delay it by
 10 s each. On a host without a cgroup memory limit the gap is
 not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
@@ -801,7 +820,9 @@ after), the most the cache held, while no drop was found, a sample every
 read the gap, when it last looked, why that look did not read it
 (`already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or
 `headroom_low`), the gap and headroom it saw, and how many looks ended for each
-reason, so a gap that was blocked is told from no gap. A
+reason (so a gap that was blocked is told from no gap), and why and when it
+stopped (`stopped_by`: `weights_loaded`, `ready` or `boot_stopped`;
+`stopped_at`). A
 checkpoint the round's account neither owns nor may write is read once and not
 refilled: Linux does not tell such an account which of its pages are cached, so
 each file is read whole by its size within the same headroom, and what the
