@@ -45,6 +45,10 @@ def replayed_trees(result: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(str(row["target_repo"]) for row in rows if isinstance(row, Mapping)))
 
 
+#: The statuses a replay records from its recipe overlays on; the window's id is written before the first of them.
+_RECIPE_STATUSES = frozenset({"preparing_required_recipe", "benchmarking"})
+
+
 def _window_id(pending: Mapping[str, Any]) -> str:
     return str(pending.get(RECIPE_WINDOW_KEY) or "")
 
@@ -72,10 +76,13 @@ def promote_recipe_window(session_dir: str | Path, pending: Mapping[str, Any]) -
 def rollback_recipe_window(session_dir: str | Path, pending: Mapping[str, Any]) -> dict[str, Any]:
     """Take back the overlays of the pending replay, a promotion commit included; the restore report.
 
-    A replay that landed no overlay names no window and owes nothing.
+    A replay that never reached its overlays names no window and owes nothing. One recorded at or past them without
+    a window was not written by this build, and what it left in the trees cannot be taken back from here.
     """
     window_id = _window_id(pending)
     if not window_id:
+        if pending.get("status") in _RECIPE_STATUSES:
+            return {"ok": False, "errors": ["recipe: the replay reached its overlays and records no change window"]}
         return {"ok": True, "errors": []}
     try:
         window = reopen_window(Path(session_dir), window_id)
