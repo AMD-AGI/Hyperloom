@@ -63,10 +63,11 @@ def test_a_staging_that_fails_leaves_the_check_off_with_one_warning_that_says_wh
     with caplog.at_level("INFO", logger=_LOGGER):
         assert staged_short_prompts(None, {CACHE_ENV: str(tmp_path / "cache")}, _model(tmp_path), stage=True) is None
 
-    assert [r.levelname for r in caplog.records] == ["WARNING"]
-    assert (
-        "is not staged in the runner cache: staging it failed: PromptSetError: the transformers library" in caplog.text
+    [record] = caplog.records
+    assert record.levelname == "WARNING" and record.getMessage().endswith(
+        "is not staged in the runner cache: staging it failed"
     )
+    assert record.exc_info is not None and isinstance(record.exc_info[1], PromptSetError)
 
 
 def test_a_builder_that_does_not_stage_leaves_the_cache_alone(

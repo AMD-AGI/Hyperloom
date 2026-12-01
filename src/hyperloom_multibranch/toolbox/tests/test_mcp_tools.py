@@ -22,7 +22,6 @@ import pytest
 from hyperloom.contracts.measurement import Purpose, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.hosted.mcp_server import (
-    HOST_KIND,
     SPECIALIST_KIND,
     CallContext,
     InvalidParamsError,
@@ -65,7 +64,6 @@ from hyperloom_multibranch.toolbox.mcp_tools import (
     wait_budget,
 )
 
-HOST_TOKEN = "host-token-0123456789abcdef"
 CLAIM = {"parent_commit": "c1", "target": "attention", "mechanism": "flash decode", "layer": "source"}
 
 
@@ -141,7 +139,7 @@ async def seeded(tmp_path: Path) -> tuple[Path, FakeClock]:
 def _running(seeded: tuple[Path, FakeClock], options: SpecialistToolOptions) -> Iterator[Rig]:
     root, clock = seeded
     toolbox = FakeToolbox()
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
 
     def blackboards(branch: str) -> LocalBlackboard:
         return LocalBlackboard(root, Writer(Role.SPECIALIST_RUNTIME, branch, branch), clock=clock)
@@ -207,12 +205,6 @@ def test_a_specialist_sees_exactly_the_specialist_tools(rig: Rig) -> None:
             "blackboard_replay",
         ]
     )
-
-
-def test_the_host_token_cannot_call_any_specialist_tool(rig: Rig) -> None:
-    for tool in ("queue_state", "blackboard_search", "test_result"):
-        status, reply = rig.call(HOST_TOKEN, tool)
-        assert (status, reply["error"]["code"]) == (200, -32001)
 
 
 def test_submit_test_takes_the_branch_from_the_token(rig: Rig) -> None:
@@ -487,7 +479,7 @@ def test_a_later_wait_on_the_same_test_blocks_though_a_slot_is_free(agentx_wait_
 
 
 @pytest.mark.parametrize(("free", "free_test_slots"), [(0, 1), (1, 0)])
-def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_to_prepare_the_next_candidate(
+def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_it_would_wait_in_the_queue(
     agentx_wait_rig: Rig, free: int, free_test_slots: int
 ) -> None:
     _slots(agentx_wait_rig, free, free_test_slots)
@@ -495,7 +487,7 @@ def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_to_p
     body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=1)
     assert time.monotonic() - started >= 1
     assert (body["branch_free_slots"], body["free_test_slots"]) == (free, free_test_slots)
-    assert body["hint"] == "prepare your next candidate, a test submitted now only queues"
+    assert body["hint"] == "no slot free: a test submitted now waits in the queue"
 
 
 def test_an_inferencex_wait_blocks_and_tells_nothing_of_the_slots(wait_rig: Rig) -> None:
@@ -668,11 +660,12 @@ def test_jsonable_turns_contract_objects_into_json_data() -> None:
         "k_by_branch": {},
         "free_slots_by_branch": {},
         "free_test_slots": 0,
+        "idle_test_slots": 0,
     }
 
 
 def test_the_grants_heartbeat_sink_beats_during_a_blocking_call_over_http(rig: Rig) -> None:
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp", heartbeat_seconds=0.1)
+    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.1)
     server.register(
         "block",
         schema={"type": "object"},
@@ -724,7 +717,7 @@ async def test_toolbox_calls_run_on_the_loop_the_toolbox_was_registered_from() -
             seen.append(asyncio.get_running_loop())
             return await super().queue_state()
 
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
     toolbox = LoopRecordingToolbox()
 
     class Blackboards:
@@ -900,18 +893,6 @@ async def test_a_poll_inbox_reply_carries_no_block_and_its_items_count_as_seen(w
     assert _news(wait_rig, token) == []
 
 
-async def test_the_host_token_gets_no_block_and_leaves_the_specialists_unread(wait_rig: Rig, waiting: Writers) -> None:
-    wait_rig.server.register(
-        "host_ping", schema={"type": "object"}, handler=lambda arguments, ctx: {"ok": True}, scopes={HOST_KIND}
-    )
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 1)
-    _, reply = wait_rig.call(HOST_TOKEN, "host_ping")
-    assert len(_texts(reply)) == 1
-    assert _news(wait_rig, token)[1].startswith("result x1: ")
-
-
 def _pages(rig: Rig, token: str, cursor: str = "") -> list[dict[str, Any]]:
     """Every page ``poll_inbox`` gives from ``cursor`` until it says nothing remains, each page as the reply read."""
     pages: list[dict[str, Any]] = []
@@ -1040,7 +1021,7 @@ class ScriptedInbox:
 
 
 def _scripted_rig(inbox: ScriptedInbox) -> Rig:
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
     register_specialist_tools(server, toolbox=FakeToolbox(), blackboards=lambda branch: inbox)  # type: ignore[arg-type,return-value]
     server.start()
     return Rig(server, FakeToolbox(), Path(), FakeClock())

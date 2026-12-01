@@ -1,26 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""A server argv the installed parser refuses costs a probe, not a launch, and it terminates by name."""
+"""A server argv the installed parser refuses costs a probe, not a launch, and is recorded at the parse rung."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 from hyperloom.common.bringup import LadderStage
 from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _play, suite  # noqa: F401
-from hyperloom.orchestrator.bringup import ARGV_INVALID, is_argv_invalid, load_boot_observation
+from hyperloom.orchestrator.bringup import ARGV_INVALID, load_boot_observation
 from hyperloom.orchestrator.rehearsal import STAGE_FAILED, LaunchAttempt
-
-from .test_bringup_round_scenario import _lane, registry  # noqa: F401
 
 _REFUSAL = "argument --attention-backend: invalid choice: 'fa4'"
 
 
-def test_a_refused_argv_is_recorded_at_the_parse_rung_and_ends_the_run_without_a_repair_round(
-    monkeypatch, suite, registry
-):
+def test_a_refused_argv_is_recorded_at_the_parse_rung(monkeypatch, suite):
     result, rounds = _play(
         monkeypatch,
         suite,
@@ -37,20 +32,7 @@ def test_a_refused_argv_is_recorded_at_the_parse_rung_and_ends_the_run_without_a
     loaded = load_boot_observation(result["boot_observation_path"])
     assert loaded.observation is not None, loaded.degraded
     assert loaded.observation.stage_failed == LadderStage.ARGV_PARSE
-    assert is_argv_invalid(loaded.observation)
     assert _REFUSAL in loaded.observation.failure_text
-
-    tasks, round_store, _locks = registry
-    lane = _lane(suite.session, tasks, round_store, result["error"])
-    lane.shared_state.enablement.launch_observation_path = result["boot_observation_path"]
-
-    async def _ticks() -> None:
-        for _tick in range(3):
-            assert await lane._maybe_enqueue_enablement_specialist() == ""
-            assert lane.shared_state.stop_reason == ARGV_INVALID
-        assert await round_store.held() is None
-
-    asyncio.run(_ticks())
 
 
 def test_a_state_recorded_with_argv_repairs_still_loads():
