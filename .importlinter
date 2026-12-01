@@ -488,7 +488,6 @@ ignore_imports =
     hyperloom.orchestrator.enablement.recipe.keep_probe -> hyperloom.orchestrator.actions.executors._benchmark_interpreter
     hyperloom.orchestrator.enablement.recipe.keep_probe -> hyperloom.orchestrator.actions.executors.serving._server_argv
     hyperloom.orchestrator.enablement.revalidation -> hyperloom.orchestrator.actions.executors._accuracy_gate
-    hyperloom.orchestrator.enablement.setup_script -> hyperloom.orchestrator.enablement.recipe.projections
     hyperloom.orchestrator.gpu_lanes -> hyperloom.orchestrator.specialists.profile
     hyperloom.orchestrator.kernel._forge_lane_budget -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.kernel._integrate_rebaseline -> hyperloom.orchestrator.loop.sub_agent_runner

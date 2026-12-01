@@ -33,7 +33,6 @@ class BringupVerdict:
 def observe_bringup(
     *,
     server_log: str = "",
-    server_elapsed_sec: float = 0.0,
     wrapper_stderr: str = "",
     wrapper_stdout: str = "",
     session_dir: Path | None = None,
@@ -42,7 +41,6 @@ def observe_bringup(
 
     Args:
         server_log: The server child's own log text, consulted first.
-        server_elapsed_sec: Seconds the server child ran, on its own clock.
         wrapper_stderr: Launcher stderr, read only when the server log is empty.
         wrapper_stdout: Launcher stdout, the last stream tried.
         session_dir: Session root, redacted out of the excerpt and used to
@@ -65,7 +63,6 @@ def observe_bringup(
 
     observation = classify(
         BootStreams(server_log, wrapper_stderr, wrapper_stdout),
-        server_elapsed_sec=server_elapsed_sec,
         trees=read_trees(session_dir) if session_dir is not None else (),
         session_root=str(session_dir) if session_dir is not None else "",
     )

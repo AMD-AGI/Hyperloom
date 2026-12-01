@@ -106,7 +106,6 @@ class BaselineFailureMixin:
         stored_kind = str(state.enablement.baseline_eval_kind or "")
         preserve_measured_trigger = _preserves_measured_eval_trigger(state, result_payload)
         state.enablement.origin = "eval"
-        state.enablement.pending = True
         # A failed revalidation reopens the authoring loop; its cost is charged
         # against the round ledger by the caller that settles the round.
         if was_validation_pending:

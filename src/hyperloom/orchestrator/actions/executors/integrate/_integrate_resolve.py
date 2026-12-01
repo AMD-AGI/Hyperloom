@@ -255,7 +255,6 @@ class ResolveStageMixin:
             return None
 
         from ....enablement.runtime.adapters import get_adapter
-        from ....enablement.runtime.stack_actions import EnablementStackAction
 
         action = _attempt_stack_action(attempt)
         if action is None:
@@ -302,9 +301,6 @@ class ResolveStageMixin:
                 "provision_result": result.to_state(),
             }
 
-        # Record the attempt venv root on the action so KEEP can persist it and
-        # resume/GC can find it.
-        action = EnablementStackAction.from_state({**action.to_state(), "attempt_venv_root": result.runtime.venv_root})
         attempt.provision_result = result
         attempt.stack_action = action
         log.info(
@@ -329,8 +325,7 @@ class ResolveStageMixin:
     async def _record_closure_baseline(self, attempt: IntegrateAttempt, params: dict[str, Any]) -> None:
         """Observe the environment before the enablement's first setup command, through the KEEP's interpreter.
 
-        The KEEP closure alone cannot say which versions the enablement changed;
-        the setup script checks the difference between the two.
+        The KEEP closure alone cannot say which versions the enablement changed.
         """
         if attempt.shared_state.enablement.environment_closure_baseline:
             return
