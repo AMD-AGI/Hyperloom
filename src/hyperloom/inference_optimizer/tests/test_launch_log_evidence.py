@@ -230,9 +230,9 @@ def test_vllm_identity_is_read_from_the_record_vllm_actually_writes(tmp_path: Pa
     line -- it is what the parser produced rather than what was typed.
 
     Without this reader ``observed_server_launch_flags`` and
-    ``observed_model_binding`` are empty for every vLLM session, every requested
-    setting is judged unconfirmed, and the replay verdict is insufficient by
-    construction rather than by evidence.
+    ``observed_model_binding`` are empty for every vLLM session, and every
+    requested setting is judged unconfirmed by construction rather than by
+    evidence.
     """
     from hyperloom.common.launch_log_evidence import observed_server_identity_from_log
 

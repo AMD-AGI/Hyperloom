@@ -5,12 +5,9 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-
-from ...enablement.recipe.credentials import detect_credential_channels
 
 if TYPE_CHECKING:
     from hyperloom.common.deadline import Deadline
@@ -36,7 +33,6 @@ class IntegrateAttempt:
     done_payload: dict[str, Any] | None = field(default_factory=dict)
     provision_result: ProvisionResult | None = None
     stack_action: EnablementStackAction | None = None
-    base_sha_by_root: dict[str, str] = field(default_factory=dict)
     output_root: Path | None = None
     framework_root: Path | None = None
     applied: list[Path] = field(default_factory=list)
@@ -109,7 +105,6 @@ class IntegrateAttempt:
                 **self.stack_action.to_state(),
                 "resolved_ref": result.resolved_ref,
                 "resolved_packages": {str(k): dict(v) for k, v in result.resolved_packages.items()},
-                "credential_channels": detect_credential_channels(os.environ),
             },
             "enablement_active_runtime": result.runtime.to_state(),
             "installed_versions": dict(result.installed_versions),

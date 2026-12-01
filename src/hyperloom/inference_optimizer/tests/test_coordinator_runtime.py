@@ -1532,7 +1532,6 @@ async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_
         assert c.shared_state.baseline_failure_streak == 3
         assert c.shared_state.stop_reason in ("", None)
         assert c.shared_state.enablement.origin == "eval"
-        assert c.shared_state.enablement.pending is True
         assert c.shared_state.enablement.accuracy_floor == 0.2
         assert c.shared_state.enablement.probe_config_path == "/runs/baseline/materialized.yaml"
         assert c.shared_state.enablement.baseline_eval_kind == "eval_runtime_failure"
@@ -1687,7 +1686,6 @@ async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_di
         assert st.enablement.launch_observation_path == "/obs/measured.json"
         # ...while the round still registers as an eval-rooted failure.
         assert st.enablement.origin == "eval"
-        assert st.enablement.pending is True
     finally:
         await c.stop()
 

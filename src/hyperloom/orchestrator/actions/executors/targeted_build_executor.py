@@ -12,8 +12,6 @@ from concurrent.futures import CancelledError
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
-
 from ...enablement.recipe.build_inputs import BUILTIN_PLAN_DRIVER, build_input_record
 from ...enablement.runtime.build_actions import BuildResult, TargetedBuildAction
 from ...enablement.runtime.stack_actions import FrameworkRuntime
@@ -91,7 +89,6 @@ class TargetedBuildExecutor:
             result,
             shared_state,
             action=action,
-            task_id=str(task.task_id or ""),
         )
         if result.failure_class == "cancelled":
             raise CancelledError(result.failure_summary)
@@ -159,7 +156,6 @@ class TargetedBuildExecutor:
         shared_state: Any,
         *,
         action: Any,
-        task_id: str = "",
     ) -> None:
         """Append the build result to the manifest; record failure carrier.
 
@@ -175,10 +171,6 @@ class TargetedBuildExecutor:
             installed_versions=getattr(result, "installed_versions", {}) or {},
             ambient_env=os.environ,
         )
-        # Recorded on the timeline whether or not there is a SharedState to
-        # append to: a build dispatched without one still ran, and the manifest
-        # is only where the *lane* reads its own history from.
-        enablement_event.record_build(task_id=task_id, entry=entry)
         if shared_state is None:
             return
         manifest = list(getattr(shared_state.enablement, "build_manifest", []) or [])

@@ -21,7 +21,6 @@ from typing import Any
 import pytest
 
 from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
-from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply as integrate_apply
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_results as integrate_results
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts as patch_artifacts
@@ -194,7 +193,6 @@ def _site(tmp_path: Path, kind: str, monkeypatch, patch: str = _CANDIDATE) -> _S
         source=tuned, target=artifact, rel_target="configs/tuned.json", root=tmp_path / "jit", kind="config_json"
     )
     monkeypatch.setattr(integrate_results, "_resolve_artifact_specs", lambda **_kwargs: ([spec], []))
-    monkeypatch.setattr(integrate_apply, "_candidate_mutation_roots", lambda **_kwargs: [str(tree)])
     state = SharedState()
     return _Site(tree, session, artifact, kind, state)
 

@@ -20,6 +20,13 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An enablement no longer writes replay scripts, a replay recipe or a byte
+  snapshot.** `reports/enablement/enablement_setup.sh`,
+  `enablement_setting.sh` and `setup_files/` are no longer written, the
+  accepted stack's files are no longer copied to
+  `optimization_stack/enablement/`, and the `enablement` event in
+  `session_breakdown.json` drops `ext.recipe` with its `replay_sufficiency`
+  verdict. See [Upgrade](reference/upgrade.md).
 - **Limits on the agents that had no outside reason are removed.** PolicyGate
   no longer refuses a second specialist of a domain, a dispatch without
   `gap_canonical_id`, or an `extend_lease` over 3,600 s;

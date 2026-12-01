@@ -518,7 +518,6 @@ ignore_imports =
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.loop.offload
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.enablement.params -> hyperloom.orchestrator.actions.executors.patching._apply_feedback
-    hyperloom.orchestrator.enablement.setup_script -> hyperloom.orchestrator.enablement.recipe.projections
     hyperloom.orchestrator.gpu_lanes -> hyperloom.orchestrator.specialists.profile
     hyperloom.orchestrator.kernel._forge_lane_budget -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.kernel._integrate_rebaseline -> hyperloom.orchestrator.loop.sub_agent_runner

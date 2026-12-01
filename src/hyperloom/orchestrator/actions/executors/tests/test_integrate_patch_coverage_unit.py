@@ -829,7 +829,6 @@ async def test_a_runtime_only_round_is_benched_and_its_verdict_decides_the_runti
         lambda _fw: SimpleNamespace(
             build_stack_action=lambda _request: EnablementStackAction(
                 framework="vllm",
-                gap_id="gap.enablement.missing_model_arch",
                 capability="missing_model_arch",
             ),
             provision=lambda *_args: ProvisionResult(ok=True, runtime=FrameworkRuntime(venv_root=str(runtime))),

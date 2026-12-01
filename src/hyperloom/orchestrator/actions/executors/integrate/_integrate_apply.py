@@ -33,8 +33,6 @@ from ._integrate_results import (
 )
 from ..patching._patch_artifacts import _ArtifactSpec
 from ..patching._patch_sources import (
-    _candidate_mutation_roots,
-    _note_pre_mutation_head,
     _resolve_framework_root,
     _sole_patch_root,
     resolved_explicit_root,
@@ -209,12 +207,7 @@ class ApplyStageMixin:
         # Read back what earlier rounds established before either publish point
         # below decides what this round launches with.
         inherited_args, inherited_envs = _established_enablement_config(params, shared_state)
-        # The HEADs are recorded first because the setup commands are the round's
-        # first mutation: an install writes into the same trees the patches land in.
-        is_enablement = bool(params.get("enablement"))
-        for candidate in _candidate_mutation_roots(params=params, done_payload=attempt.done_payload):
-            _note_pre_mutation_head(attempt, candidate, enablement=is_enablement, session_dir=self.session_dir)
-        if is_enablement:
+        if params.get("enablement"):
             await self._record_closure_baseline(attempt, params)
             setup_refusal = await replay_setup_commands(attempt, params=params, session_dir=self.session_dir)
             if setup_refusal is not None:
@@ -389,11 +382,6 @@ class ApplyStageMixin:
         attempt.window = window
         attempt.framework_root = framework_root
 
-        # Normally already recorded before the setup commands; a root that
-        # resolved only here is still recorded before anything is set aside or applied.
-        _note_pre_mutation_head(
-            attempt, framework_root, enablement=bool(params.get("enablement")), session_dir=self.session_dir
-        )
         checkout = checkout_of(framework_root) if framework_root is not None else None
         if checkout is not None:
             window.set_aside_uncommitted(checkout, exclude=(self.session_dir, output_root))

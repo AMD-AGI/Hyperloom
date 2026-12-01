@@ -140,7 +140,6 @@ def _lane(session_dir: Path, **overrides: Any):
             accepted_config_path=overrides.get("accepted_config_path", ""),
             accepted_config=overrides.get("accepted_config", {}),
             accuracy_floor=overrides.get("accuracy_floor", 0.0),
-            human_review_logged=[],
         ),
         baseline_tput=0.0,
         baseline_failure_streak=1,
@@ -181,7 +180,6 @@ def _lane(session_dir: Path, **overrides: Any):
     )
     for name in (
         "_maybe_enqueue_enablement_specialist",
-        "_maybe_record_enablement_human_review",
         "maybe_rearm_enablement",
     ):
         setattr(fake, name, types.MethodType(getattr(EnablementLane, name), fake))
@@ -196,7 +194,6 @@ def _lane(session_dir: Path, **overrides: Any):
     # The round ledger's own surface: the cap, the lease and the settle all live on it.
     for name in (
         "enablement_admitted",
-        "_check_argv_terminal",
         "_check_environment_terminal",
         "enablement_in_flight",
         "_round_has_live_work",
@@ -321,14 +318,9 @@ async def test_a_kept_round_records_the_patch_it_landed(_bound_session):
     events = _events(_bound_session)
     assert len(events) == 1
     assert events[0]["status"] == "running"
-    ext = _ext()
-    assert ext["attempts"]["landed"] == 0
-    assert ext["attempts"]["validation_pending"] == 1
-    row = ext["attempts"]["rows"][0]
+    row = _ext()["attempts"]["rows"][0]
     assert row["failure_kind"] == "missing_model_arch"
     assert row["status"] == "kept"
-    assert row["validation_pending"] is True
-    assert row["landed"] is False
 
 
 @pytest.mark.asyncio
@@ -367,8 +359,7 @@ async def test_the_stall_cap_closes_the_lane_as_failed(_bound_session):
     events = _events(_bound_session)
     assert events[0]["status"] == "failed"
     assert events[0]["ext"]["result"]["reason"] == "enablement_attempts_exhausted"
-    assert events[0]["ext"]["attempts"]["count"] == ENABLEMENT_MAX_ATTEMPTS
-    assert events[0]["ext"]["attempts"]["landed"] == 0
+    assert len(events[0]["ext"]["attempts"]["rows"]) == ENABLEMENT_MAX_ATTEMPTS
 
 
 @pytest.mark.asyncio
@@ -416,37 +407,10 @@ async def test_a_kept_round_does_not_close_the_lane(_bound_session):
     assert events[0]["status"] == "running"
     row = _ext()["attempts"]["rows"][0]
     assert row["status"] == "kept"
-    assert row["validation_pending"] is True
-    assert row["landed"] is False
-    assert row["files"] == []
 
 
 @pytest.mark.asyncio
-async def test_the_rearm_hands_the_round_its_archive(_bound_session):
-    lane = _lane(_bound_session)
-    lane.shared_state.enablement.last_specialist_task_id = "spec-1"
-    config = _bound_session / "runs" / "integrate_patch" / "spec-1" / "integrate_patch.with_envs.yaml"
-    config.parent.mkdir(parents=True)
-    config.write_text("tp: 8\n", encoding="utf-8")
-
-    await lane.maybe_rearm_enablement(
-        {
-            "enablement": True,
-            "status": "kept",
-            "specialist_task_id": "spec-1",
-            "enablement_accepted_config_path": str(config),
-        }
-    )
-
-    rows = _ext()["attempts"]["rows"]
-    # The archive and the verdict are two calls on one tick, onto one row.
-    assert len(rows) == 1
-    assert {"path": "reports/enablement/spec-1/launch_config.yaml", "role": "launch_config"} in rows[0]["files"]
-    assert rows[0]["status"] == "kept"
-
-
-@pytest.mark.asyncio
-async def test_a_snapshot_that_raised_leaves_the_row_silent(_bound_session, monkeypatch):
+async def test_a_snapshot_that_raised_still_rules_the_round(_bound_session, monkeypatch):
     monkeypatch.setattr(
         "hyperloom.orchestrator.enablement.lane.snapshot_round",
         lambda *a, **k: (_ for _ in ()).throw(OSError("no space left on device")),
@@ -462,10 +426,7 @@ async def test_a_snapshot_that_raised_leaves_the_row_silent(_bound_session, monk
 
     await lane.maybe_rearm_enablement({"enablement": True, "status": "reverted", "specialist_task_id": "spec-1"})
 
-    # Absent, not empty: an archive that blew up did not establish that
-    # nothing landed. The round is still ruled.
     row = _ext()["attempts"]["rows"][0]
-    assert "files" not in row
     assert row["status"] == "reverted"
 
 
@@ -480,32 +441,6 @@ async def test_a_round_still_open_leaves_one_unruled_row(_bound_session):
     assert [row["task_id"] for row in rows] == [first]
     assert rows[0]["failure_kind"] == "missing_model_arch"
     assert rows[0].get("status") in (None, "")
-
-
-@pytest.mark.asyncio
-async def test_an_unclassifiable_failure_is_recorded_without_a_round(_bound_session):
-    lane = _lane(_bound_session)
-    enablement_event.record_trigger(
-        enablement_event.LaneTrigger(origin=enablement_event.ORIGIN_BOOT, mode="all", kind="unknown")
-    )
-
-    await lane._maybe_record_enablement_human_review("Segmentation fault (core dumped)")
-
-    ext = _ext()
-    assert ext["attempts"]["count"] == 0
-    assert ext["human_review"]["count"] == 1
-    row = ext["human_review"]["rows"][0]
-    assert row["failure_kind"]
-    assert "human triage" in row["reason"]
-
-
-@pytest.mark.asyncio
-async def test_the_same_unclassifiable_failure_is_filed_once(_bound_session):
-    lane = _lane(_bound_session)
-    for _ in range(3):
-        await lane._maybe_record_enablement_human_review("Segmentation fault (core dumped)")
-
-    assert _ext()["human_review"]["count"] == 1
 
 
 def test_the_eval_writeback_opens_the_lane_with_what_it_measured(_bound_session):
@@ -639,40 +574,6 @@ async def test_the_revalidation_enqueue_records_the_window_it_opened(_bound_sess
     assert "closed_at" not in rows[0]
 
 
-def test_the_build_executor_records_the_build_it_ran(_bound_session):
-    from hyperloom.orchestrator.actions.executors.targeted_build_executor import TargetedBuildExecutor
-    from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
-
-    action = TargetedBuildAction(gap_id="g7", framework="vllm", component="aiter", capability="fp4_moe", ref="abc123")
-    result = types.SimpleNamespace(
-        ok=False,
-        failure_class="compile_error",
-        failure_summary="hipcc: unsupported arch",
-        error="",
-        attempt_root="/s/enablement/builds/build-7",
-        to_state=lambda: {
-            "ok": False,
-            "failure_class": "compile_error",
-            "failure_summary": "hipcc: unsupported arch",
-            "action": {"component": "aiter", "gpu_arch": "gfx942", "max_jobs": 32},
-            "installed_versions": {"aiter_ref": "abc123"},
-            "attempt_root": "/s/enablement/builds/build-7",
-        },
-    )
-    enablement_event.record_trigger(
-        enablement_event.LaneTrigger(origin=enablement_event.ORIGIN_BOOT, mode="all", kind="compiled_miss")
-    )
-
-    TargetedBuildExecutor._record_result(result, None, action=action, task_id="build-7")
-
-    builds = _ext()["builds"]
-    assert builds["count"] == 1
-    assert builds["failed"] == 1
-    assert builds["rows"][0]["task_id"] == "build-7"
-    assert builds["rows"][0]["component"] == "aiter"
-    assert builds["rows"][0]["ref"] == "abc123"
-
-
 @pytest.mark.asyncio
 async def test_a_lane_with_no_session_bound_still_dispatches(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -770,44 +671,3 @@ async def test_a_raising_pump_is_named_on_the_event(_bound_session):
     assert event["ext"]["failure"]["stage"] == "enablement_pump:_boom"
     assert event["ext"]["failure"]["error_class"] == "RuntimeError"
     assert "task store went away" in event["ext"]["failure"]["message"]
-
-
-async def test_a_kept_round_leaves_the_lane_open_for_its_revalidation(tmp_path):
-    """A KEEP is provisional, so it is not the terminal that judges the stack.
-
-    This used to be the lane's terminal: a KEEP set ``succeeded`` and closed the
-    lane, and the close carried the replay verdict. Upstream made every KEEP open
-    a revalidation window instead -- ``succeeded`` is now set only where the
-    promote happens -- so the round that lands a KEEP closes nothing, and a
-    verdict recorded here would describe a stack no measurement had confirmed.
-
-    The guard that the close still computes a verdict lives on the terminal that
-    remains: :func:`test_the_lane_close_carries_a_replay_verdict`.
-    """
-    lane = _lane(tmp_path)
-
-    await lane.maybe_rearm_enablement(
-        {
-            "enablement": True,
-            "status": "kept",
-            "specialist_task_id": "spec-1",
-            "patches_applied": ["/p/1.patch"],
-        }
-    )
-
-    assert lane.shared_state.enablement.validation_pending is True
-    assert lane.shared_state.enablement.succeeded is False
-    assert _ext()["recipe"] is None, "a provisional KEEP must not publish a terminal verdict"
-
-
-@pytest.mark.asyncio
-async def test_the_lane_close_carries_a_replay_verdict(tmp_path):
-    """Every terminal that closes the lane publishes the replay verdict."""
-    lane = _lane(tmp_path)
-
-    await lane.close_lane_event(
-        outcome=enablement_event.OUTCOME_STALLED,
-        reason="cap reached",
-    )
-
-    assert _ext()["recipe"] is not None

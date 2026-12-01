@@ -103,7 +103,7 @@ def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = _defa
     The digest is a sha256 over the distribution's own ``RECORD`` manifest, read
     in the same interpreter: a version names the release the metadata claims,
     not the bytes installed. A distribution publishing no ``RECORD`` carries an
-    empty digest, which is a judged condition rather than a default.
+    empty digest.
     """
     if not names:
         return {}
@@ -210,7 +210,6 @@ class _VenvProvisionMixin(BaseAdapter):
         capability = request.capability or "runtime"
         action = EnablementStackAction(
             framework=self.framework,
-            gap_id=f"gap.enablement.{capability}",
             capability=capability,
             reason=request.reason or f"{self.framework} runtime with {', '.join(request.packages)}",
             acquisition_method="wheel",
@@ -442,12 +441,6 @@ class AtomAdapter(BaseAdapter):
     package_path = "atom"
 
 
-class XditAdapter(BaseAdapter):
-    """xDiT adapter: unsupported for runtime acquisition."""
-
-    framework = "xdit"
-
-
 class LlamacppAdapter(BaseAdapter):
     """llama.cpp adapter: a native server, built rather than pip-installed."""
 
@@ -459,7 +452,6 @@ _ADAPTERS: dict[str, type[BaseAdapter]] = {
     "vllm": VllmRocmAdapter,
     "sglang": SglangAdapter,
     "atom": AtomAdapter,
-    "xdit": XditAdapter,
     "llamacpp": LlamacppAdapter,
 }
 
@@ -480,7 +472,6 @@ __all__ = [
     "NullAdapter",
     "SglangAdapter",
     "VllmRocmAdapter",
-    "XditAdapter",
     "get_adapter",
     "verify_torch_is_rocm",
     "verify_vllm_rocm",

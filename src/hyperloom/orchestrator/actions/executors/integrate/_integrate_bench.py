@@ -171,7 +171,7 @@ class BenchStageMixin:
             str: The observation artifact's path, empty when there was no server log to classify.
         """
         from ....bringup import observe_bringup
-        from ..benchmark_run.bringup import open_bringup_attempt, read_bringup_log, server_child_elapsed_sec
+        from ..benchmark_run.bringup import open_bringup_attempt, read_bringup_log
 
         server_log = str(bench.get("server_log_path") or "").strip()
         if not server_log:
@@ -180,7 +180,6 @@ class BenchStageMixin:
         read = read_bringup_log(Path(server_log))
         verdict = observe_bringup(
             server_log=read.text,
-            server_elapsed_sec=server_child_elapsed_sec(read.text),
             wrapper_stderr=str(bench.get("error") or ""),
             session_dir=self.session_dir,
         )
