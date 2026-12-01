@@ -164,7 +164,8 @@ label of the card the session reads when the card names its model; otherwise
   enabled, else CYCLE_END. All three are persisted in `state.json`; the env on a
   `--resume-from` turns only mode on, never off. Re-pass both flags on
   `--resume-from` only to replace the definition, or pass `--reset-state`
-  alone to clear it.
+  alone to clear it. `--reset-state` discards the whole state: patches it had
+  kept stay on the framework tree unrecorded, so put the tree back first.
 
 Run `hyperloom optimize --help` for the exhaustive flag list.
 
@@ -358,11 +359,11 @@ which of them apply.
 Globally, on every backend including the default `geak`:
 
 - **`kernel_opt` and `gemm_tuning` are no longer model-issued.** Orchestration
-  can neither propose either action nor request `run_optimization` /
-  `run_gemm_tuning` of the kernel agent: a proposal of either action is refused
-  as `phase_incompatible`, a request for `run_gemm_tuning` as `request_kind`,
-  and `run_optimization` has no handler, so a request for it is answered with a
-  failed `unknown_kernel_kind` response. The Coordinator dispatches each lane
+  can neither delegate either action nor request `run_optimization` /
+  `run_gemm_tuning` of the kernel agent: a delegate of either action is refused
+  as `phase_incompatible`, and a request for `run_gemm_tuning` or
+  `run_optimization` as `request_kind`: the first is a Coordinator-owned lane
+  and the second has no handler. The Coordinator dispatches each lane
   once at KERNEL entry from a lane budget, the way the fusion lane already
   worked. `integrate` stays proposable, so draining the KEEP queue is still the
   model's job.
@@ -640,7 +641,8 @@ over through the variables below; without a hand-off `--nodes >= 2` exits 2.
 `TOPOLOGY_HANDOFF_FILE` is read first. The file carries `backend` (`rayjob` or
 `infera`), `nodes`, `gpus_per_node`, `service_url`, and the block of that
 backend: `ray` (`head_ip`, `dashboard_token_file`) or `infera` (`ssh_key_file`,
-`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`).
+`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`,
+`router_ips`).
 Credentials are file paths; the Ray Dashboard token is read from its file. A set
 variable naming a file that is unreadable, not valid JSON, of an unsupported
 schema major, or missing a required field is an error that names the file and
@@ -661,6 +663,7 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 | `HYPERLOOM_MN_EXT_SSH_KEY` | infera | **yes** | Private SSH key already authorized on the pods (the platform installs the public half at create time). |
 | `HYPERLOOM_MN_EXT_PREFILL_IPS` / `_DECODE_IPS` | infera | PD | Prefill / decode pod IPs (comma-separated) for PD-disaggregated runs. |
 | `HYPERLOOM_MN_EXT_WORKER_IPS` | infera | aggregated | Worker pod IPs (comma-separated) for aggregated (non-PD) runs. At least one of `_PREFILL_IPS` / `_DECODE_IPS` / `_WORKER_IPS` is required. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | No | Frontend pod IPs (comma-separated). Each restart starts `python3 -m infera.server` on them unless it already runs, and fails when it does not listen within 120 s; SSH port offset `+20`. |
 | `HYPERLOOM_MN_EXT_SSH_PORT` | infera | No (default `2233`) | SSH base port; decode role is offset `+10`. |
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | No | `known_hosts` path; else a relaxed host-key check is used. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | No (recommended) | Ray head IP (Dashboard `:8265`, GCS `:6379`). Enables per-round restarts; omit for benchmark-only. |
@@ -745,28 +748,81 @@ from these benchmark limits and retain their existing contracts.
 A server that maps its safetensors files reads them by page faults, which on a
 network file system run at tens of MB/s per rank. With this switch on, the
 process that boots a measured server also reads the checkpoint into the page
-cache with 8 sequential streams from the spawn until the server is ready
-(`hyperloom_common.weight_prefetch`): only a checkpoint on a network or FUSE
+cache with 8 sequential streams from the spawn until the server's log says
+every rank has ended all the weight loads the launch runs (SGLang logs
+`Load weight begin` and `Load weight end` on each rank once per model runner:
+the target's, then each draft runner's), or until the server is ready when it
+never says so, as vLLM does not (it logs its load time from one rank only)
+(`hyperloom_common.weight_prefetch`). The number of loads comes from the
+launch's flags (every spelling argparse accepts, prefixes such as
+`--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
+`config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
+`NEXTN`, `EAGLE3` or `STANDALONE`, so the reads go on until the draft is
+loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, is one of these);
+`1 + --speculative-num-steps` with `--enable-multi-layer-eagle`, one draft
+runner per step. The reads go on until ready, never stopping at a load end,
+when the count is not known from the launch: `DFLASH`, `DSPARK` or another
+algorithm; multi-layer EAGLE without `--speculative-num-steps` or with
+`--speculative-adaptive`; `EAGLE` or `NEXTN` on a checkpoint whose
+`config.json` names an architecture SGLang switches to multi-layer EAGLE
+(MiMo-V2, Step3p5, Step3p7, GigaChat 3.5) or cannot be read, or with a
+`--speculative-draft-model-path` that is a Gemma 4 assistant draft or has no
+readable `config.json`; and a launch that takes its flags from `--config`.
+The prefetch reads only a checkpoint on a network or FUSE
 file system, in the loader's order, only as much as the memory headroom
 allows (`memory.max - memory.current` less a tenth of the limit, at least
-16 GiB, looked at again before each 1 GiB it reads). Until the server is ready
+16 GiB, looked at again before each 1 GiB it reads). Until the reads stop
 it samples every second how much of the checkpoint is cached. When that total
 collapses, at least three quarters of the most it held in the last 10 s gone
 (a loader that drops the checkpoint's page cache, such as SGLang's engram host
-table), it ends the pass in progress, waits 5 s and reads the whole checkpoint
-again in the loader's order, at most twice. That pass is not bounded by the
+table), it ends the pass in progress, waits for the drop to end and reads the
+whole checkpoint again in the loader's order, at most twice. A drop is not over
+when it is found: SGLang's engram host table drops its 48 files one after the
+other for tens of seconds, two servers on one host overlap their loops, and the
+drop is found 11-48 s before the loop ends (measured on hosted DeepSeek V4
+servers). A pass started then would skip the files the loop has not reached yet,
+which are still cached, and the loop would drop them after it. So before reading
+again it waits until the cached total has not fallen (by more than 1 GiB between
+two samples) for 10 s, at most 120 s, after which it reads anyway (falls a
+neighbour keeps causing may never stop). That pass is not bounded by the
 headroom: the server allocates most of its memory right after the drop, and
 the kernel reclaims the oldest pages, those the loader has consumed, first. A
 gradual loss, the kernel reclaiming pages when the server's memory and the
-reads meet the cgroup limit, is not read again. Servers on one host share the
+reads meet the cgroup limit, is not a collapse, and while it goes on no
+headroom is left for the level rule or the gap pass below; once the cgroup has room again those
+pages are read back like any other loss, by the level rule when it applies,
+else by the gap pass. Servers on one host share the
 page cache, so a drop takes only what the other servers have not mapped; after
 its first pass and before it has read again, it therefore also reads the whole
 checkpoint again once when the cached total is below half of the most it held
 while the cgroup still has at least 16 GiB of headroom (reclaim happens only at
-the limit). `weight_prefetch.json` records each pass (start, end, reason, bytes
-and files read, out of room), each drop found (time, rule, cache before and
-after), the most the cache held and, while no drop was found, a sample every
-10 s of the last 30 minutes. A
+the limit). A drop that lands while a pass reads again takes what that pass has
+read so far while the pass reads on, so the total neither collapses nor stays
+below half; between passes, never while one reads, it therefore also reads the
+gap once: when at least 16 GiB of the files a pass has read is no longer cached,
+the cached total has not fallen for 10 s, and the cgroup memory limit leaves at
+least 16 GiB of headroom, it reads what is not cached of those files in the
+loader's order, as far as the headroom goes, once per server. It reads whatever
+is not cached, whatever took it: a drop during a pass, pages the kernel
+reclaimed at the cgroup limit, or a fall after a pass ended. That pass is not a refill: the two
+refills stay for a collapse. The gap is looked at every second between passes
+until the reads stop, and any 10 s without a fall (by more than 1 GiB between
+two samples) will do, so falls from other servers every 30-90 s only delay it by
+10 s each. On a host without a cgroup memory limit the gap is
+not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
+drop from reclaim). `weight_prefetch.json` records each pass (start, end, reason
+`first`, `collapse`, `level` or `gap`, bytes and files read, out of room, and for
+a gap pass the gap it was read for, for a pass after a drop the seconds it waited
+for the drop to end, `settle_sec`, and whether that wait reached 120 s,
+`settle_capped`), each drop found (time, rule, cache before and
+after), the most the cache held, while no drop was found, a sample every
+10 s of the last 30 minutes, and the gap rule's last look (`gap`): whether it
+read the gap, when it last looked, why that look did not read it
+(`already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or
+`headroom_low`), the gap and headroom it saw, and how many looks ended for each
+reason (so a gap that was blocked is told from no gap), and why and when it
+stopped (`stopped_by`: `weights_loaded`, `ready` or `boot_stopped`;
+`stopped_at`). A
 checkpoint the round's account neither owns nor may write is read once and not
 refilled: Linux does not tell such an account which of its pages are cached, so
 each file is read whole by its size within the same headroom, and what the
@@ -868,14 +924,21 @@ recorded do not contradict the candidate's.
 | Variable | Default | Description |
 |---|---|---|
 | `INFERENCE_OPTIMIZER_REACTOR_TURN_TIMEOUT_SEC` | `1800` | Total wall-clock limit for each reactor stage, including backend startup, streamed output, retries, backoff, and cleanup. This is independent of backend `*_CALL_TIMEOUT_SEC` settings: for streamed Claude turns those settings bound idle time between SDK messages, and activity resets that idle timer. Reaching this total limit cancels the stage and records a crash; a shorter remaining session bound still ends the stage without recording a crash. A malformed value raises `EnvValueError`; a non-positive or non-finite value falls back to the default. |
-| `INFERENCE_OPTIMIZER_CLAUDE_TURN_TIMEOUT_SEC` | `1500` | Total wall-clock limit for one Claude Agent SDK call made by the orchestration backend (reactor turns, including the CYCLE_END cycle-directive handoff), covering every retry and the backoff between them; tearing the CLI down afterwards adds at most 30 s. Unlike the idle bound of `INFERENCE_OPTIMIZER_CLAUDE_CALL_TIMEOUT_SEC`, the CLI's own API-retry messages do not extend it. Past it the call is cancelled, the CLI and every process it started are killed, and the turn fails as a backend error the loop retries on its next tick. |
-| `INFERENCE_OPTIMIZER_DEEPSEEK_CALL_TIMEOUT_SEC` | `300` | Wall-clock limit for one DeepSeek Harness turn made by the orchestration backend. Past it the harness runtime is closed and the next turn starts a new runtime and a new conversation. |
+| `INFERENCE_OPTIMIZER_CLAUDE_TURN_TIMEOUT_SEC` | `1500` | Total wall-clock limit for one Claude Agent SDK call made by the orchestration backend (reactor turns, including the CYCLE_END cycle-directive handoff), covering every retry and the backoff between them; tearing the CLI down afterwards adds at most 30 s. Unlike the idle bound of `INFERENCE_OPTIMIZER_CLAUDE_CALL_TIMEOUT_SEC`, the CLI's own API-retry messages do not extend it. Past it the call is cancelled, the CLI and every process it started are killed, and the turn fails as a backend error the loop retries on its next tick. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_DEEPSEEK_CALL_TIMEOUT_SEC` | `300` | Wall-clock limit for one DeepSeek Harness turn made by the orchestration backend. Past it the harness runtime is closed and the next turn starts a new runtime and a new conversation. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_CLAUDE_CALL_TIMEOUT_SEC` | `120` | Idle limit for one Claude Agent SDK call made by the orchestration backend: the longest gap allowed between two streamed SDK messages. Past it the attempt is aborted and retried under the `INFERENCE_OPTIMIZER_LLM_RETRY_*` policy, each retry with twice the idle limit of the attempt before it. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_CODEX_CALL_TIMEOUT_SEC` | `300` | Wall-clock limit for one Codex turn made by the orchestration backend. Past it the turn fails as a backend error and is not retried within the call. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_ATTEMPTS` | `3` | Attempts the orchestration backend (Claude, Codex or DeepSeek) makes for one call that fails transiently, the first included. The value is truncated to a whole number, and `0` means one attempt. A value that is not a non-negative finite number raises `EnvValueError` at start-up; the same holds for the four `INFERENCE_OPTIMIZER_LLM_RETRY_*` variables below. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_BASE_S` | `1.0` | Delay in seconds before the first retry. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_MULT` | `2.0` | Factor the delay grows by with each further retry. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_MAX_S` | `30.0` | Ceiling in seconds of the delay between two attempts, before jitter. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_JITTER_S` | `0.5` | Upper bound in seconds of the random extra delay added before each retry; `0` adds none. |
 
 ## TraceLens analysis route
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_TRACE_ANALYSIS_ROUTE` | `agent` | `agent` runs the TraceLens skill under a model. `non-llm` runs TraceLens without a model and writes `analysis.json` from the TraceLens report; it shares the gates, candidates and reports with `agent` but adds no collective candidates and writes no prose, and the report's trace-quality warnings appear in `trace_health_warnings`. A `trace_analyze` request's `analysis_route` key overrides it. Any other value fails the request. |
+| `HYPERLOOM_TRACE_ANALYSIS_ROUTE` | `agent` | `agent` runs the TraceLens skill under a model. `non-llm` runs TraceLens without a model and writes `analysis.json` from the TraceLens report; it shares the gates, candidates and reports with `agent` but adds no collective candidates and writes no prose, and the report's trace-quality warnings appear in `trace_health_warnings`. A caller of the analysis that names `analysis_route` in its payload overrides it: the multi-branch `roofline` tool and the per-role analysis of a node-list PD trace both pass `non-llm`. Any other value fails the analysis with `invalid_analysis_route`. |
 
 ## TraceLens analysis budgets
 
@@ -1272,7 +1335,11 @@ Primary switch (default **off**) for live Langfuse trace push.
   `complete` before treating a package as the whole selection; it is `false`
   whenever anything selected is absent, and the reason is itemized in
   `dropped_files` (the bundle caps at 5000 files / 256 MB and a very long
-  session can stop it short, alongside `truncated: true`), `failed_files`
+  session can stop it short, alongside `truncated: true`; the files in
+  `reserved_paths` are outside those caps and share a ceiling of 64 MB, and
+  one that does not fit is dropped with `reserved_overflow: true`, as
+  `storage/coordinator.db` is once a session of about three days has grown it
+  past that), `failed_files`
   (the write failed) or `refused_files` (the entry was not a regular file
   inside the session — see below). The zip and the loose tree are written
   independently and each carries a manifest describing its own contents.
@@ -1471,7 +1538,6 @@ See [Optimize an AgentX workload](../how-to/optimize.md#optimize-an-agentx-workl
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `INFERENCE_OPTIMIZER_CYCLE_HOURS` | Optional | `24.0` | Duration of one macro-cycle in hours. Multiplied by 60 to obtain `cycle_minutes` on the first session start. A malformed value raises `EnvValueError`. |
-| `INFERENCE_OPTIMIZER_BACKEND_ERROR_STREAK_THRESHOLD` | Optional | `5` | Consecutive backend errors per agent role before a `backend_unhealthy` event is recorded. A malformed value raises `EnvValueError`. |
 | `INFERENCE_OPTIMIZER_CYCLE_RELOOP_MIN_REMAINING_SEC` | Optional | `10800` | Absolute minimum remaining session seconds to justify opening a new macro-cycle. For bounded sessions the effective floor is `min(this, max_minutes * 60 * 0.15)` so shorter sessions are not unconditionally blocked. |
 | `INFERENCE_OPTIMIZER_KERNEL_IDLE_MAX_TICKS` | Optional | `3` | Consecutive no-work KERNEL_AGENT ticks before the phase winds down to CYCLE_END. Values below `1` are treated as `3`. A malformed value raises `EnvValueError`. |
 | `INFERENCE_OPTIMIZER_KERNEL_IDLE_MIN_SECONDS` | Optional | `600` | Wall-clock seconds a KERNEL idle streak must last before winding down to CYCLE_END. Values at or below `0` are treated as `600`. A malformed value raises `EnvValueError`. |

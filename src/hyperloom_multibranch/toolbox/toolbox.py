@@ -257,8 +257,7 @@ class RealToolbox:
             self._queue.check_branch_listed(request)
             self._queue.check_backpressure(request)
             needs = self._builds.plan(request, prepared.environment)
-            if needs:
-                self._check_build_deadline(request, needs)
+            self._check_deadline(request, needs)
             if request.purpose is Purpose.BASELINE:
                 await self._record_measured_on()
             priority = self._queue.policy.priority_of(request)
@@ -300,7 +299,7 @@ class RealToolbox:
             return None
         return min(ends) - median_test_seconds(self._log.entries(), request.kind)
 
-    def _check_build_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
+    def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
         deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
         if deadline:
             test_seconds = median_test_seconds(self._log.entries(), request.kind)
@@ -314,7 +313,7 @@ class RealToolbox:
         return CancelOutcome.WITHDRAWN if "withdrawal" in (entry.outcome or {}) else CancelOutcome.FINISHED
 
     async def queue_state(self) -> QueueState:
-        return replace(self._queue.state(), builds=self._builds.ledger())
+        return replace(self._queue.state(self._parallel_limit()), builds=self._builds.ledger())
 
     async def progress(self, request_id: str) -> TestProgress | None:
         item = self._queue.get(request_id)
@@ -471,7 +470,7 @@ class RealToolbox:
         return tuple([entry.request_id for entry in pending if await self._withdraw(entry, reason)])
 
     def cancel_tool_jobs(self, branch_id: str) -> int:
-        """Cancel the tool jobs (profile, roofline, build, kernel_tune, ...) ``branch_id`` started or joined and that have
+        """Cancel the tool jobs (profile, roofline, build, knob_tune, ...) ``branch_id`` started or joined and that have
         not ended; its queued and running tests are left as they are. A shared analysis other branches still wait on runs
         on for them, without ``branch_id``. Returns how many were cancelled."""
 
@@ -517,13 +516,12 @@ class RealToolbox:
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
-        """Start ``tracelens``, ``roofline`` or ``kernel_tune`` (those of :attr:`analysis_tools`) for ``branch``; returns the job id at once.
+        """Start ``tracelens``, ``roofline`` or another tool of :attr:`analysis_tools` for ``branch``; returns the job id at once.
 
         The commit of ``tracelens`` and ``roofline`` is the head of the branch in the experiment repository, read here at
         submission; it is never taken from ``params``. ``profile_request_id`` is kept only for a PROFILE test of that
-        commit's recipe, whichever branch ran it. ``kernel_tune`` reads the landed output of the test ``params`` names (the blackboard's record
-        of it) and leases a card of the toolbox for the job, which ``lease_leaves_no_measurement`` refuses when the card
-        cannot be spared.
+        commit's recipe, whichever branch ran it. ``knob_tune`` leases a card of the toolbox for each timed round, which
+        ``lease_leaves_no_measurement`` refuses when the card cannot be spared.
 
         An analysis of a profile test is one job per profile test and tool, whichever branch asks: a
         job of that pair that is running is joined (its result goes to every branch that asked) and one that succeeded is
@@ -695,8 +693,23 @@ class RealToolbox:
         if self._closed:
             return
         while (item := self._queue.take(self._parallel_limit())) is not None:
+            try:  # it waited for cards, or its deadline came forward, since it was admitted; its builds are ready
+                self._check_deadline(item.request, ())
+            except RequestRejected as late:
+                self._queue.remove(item.request_id)
+                self._builds.forget(item.request_id)
+                self._tasks[item.request_id] = asyncio.create_task(self._withdraw_unstarted(item.request_id, str(late)))
+                continue
             item.started_at = self._clock()
             self._tasks[item.request_id] = asyncio.create_task(self._run(item))
+
+    async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
+        try:
+            entry = self._log.get(request_id)
+            if entry is not None:
+                await self._record_and_write(entry, {"withdrawal": reason})
+        finally:
+            self._tasks.pop(request_id, None)
 
     async def _run(self, item: QueuedTest) -> None:
         try:
