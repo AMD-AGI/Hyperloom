@@ -20,6 +20,11 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The `hosted` extra keeps `e2b` below 2.67.** e2b 2.67.0 reads
+  `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with no
+  default, and a sandbox service that does not send them fails every lookup
+  with a `KeyError`, which stopped hosted runs whose app installed it.
+
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation
