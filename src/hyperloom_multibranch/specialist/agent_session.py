@@ -200,8 +200,8 @@ class DevLeaseHolder(Protocol):
 @dataclass(frozen=True)
 class AgentCommand:
     """The agent CLI a specialist runs: the ``executable`` and ``model`` of one of
-    :data:`~hyperloom_multibranch.specialist.backends.BACKENDS`, which says everything that differs from one CLI to
-    another (:attr:`cli`)."""
+    :data:`~hyperloom_multibranch.specialist.backends.BACKENDS`, which says how that CLI is found and started
+    (:attr:`cli`)."""
 
     backend: str
     executable: str
