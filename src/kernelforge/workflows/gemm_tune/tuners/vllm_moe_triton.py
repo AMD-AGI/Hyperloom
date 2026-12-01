@@ -217,7 +217,7 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", _config["gpu_id"])
 os.environ.setdefault("HIP_VISIBLE_DEVICES", _config["gpu_id"])
 
 import torch
-from triton.runtime.errors import OutOfResources
+from triton.errors import TritonError
 
 VLLM_AVAILABLE = False
 USE_CONTEXT_MANAGER = False
@@ -358,7 +358,7 @@ def main():
         for config in CONFIGS:
             try:
                 elapsed = benchmark_config(M, config)
-            except (OutOfResources, RuntimeError) as e:  # the device cannot run this config; anything else ends the sweep
+            except (TritonError, RuntimeError) as e:  # the config does not compile or run here; anything else ends the sweep
                 print(f"  [benchmark error M={{M}}] {{type(e).__name__}}: {{e}}", file=sys.stderr)
                 if not errors:
                     errors.append(f"M={{M}}: {{type(e).__name__}}: {{e}}")

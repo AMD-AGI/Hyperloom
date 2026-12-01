@@ -120,12 +120,9 @@ def _stub_runtime(root: Path, fused_moe_package: str) -> Path:
     package = root / "vllm" / "model_executor" / "layers" / "fused_moe"
     package.mkdir(parents=True)
     (root / "torch.py").write_text(_FAKE_TORCH, encoding="utf-8")
-    (root / "triton" / "runtime").mkdir(parents=True)
+    (root / "triton").mkdir()
     (root / "triton" / "__init__.py").write_text("", encoding="utf-8")
-    (root / "triton" / "runtime" / "__init__.py").write_text("", encoding="utf-8")
-    (root / "triton" / "runtime" / "errors.py").write_text(
-        "class OutOfResources(Exception):\n    pass\n", encoding="utf-8"
-    )
+    (root / "triton" / "errors.py").write_text("class TritonError(Exception):\n    pass\n", encoding="utf-8")
     for part in ("vllm", "vllm/model_executor", "vllm/model_executor/layers"):
         (root / part / "__init__.py").write_text("", encoding="utf-8")
     (package / "__init__.py").write_text(fused_moe_package, encoding="utf-8")
