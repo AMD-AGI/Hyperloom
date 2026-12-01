@@ -17,7 +17,7 @@ from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import ACCU
 from hyperloom.orchestrator.actions.executors.benchmark_run.records import record_eval_score
 from hyperloom.orchestrator.actions.executors.benchmark_run.rounds import _record_accuracy_round
 from hyperloom.orchestrator.kernel.integrate_accuracy import _integrate_eval_score
-from hyperloom.orchestrator.loop._baseline_promotion import BaselinePromotionMixin, _adopt_eval_trigger
+from hyperloom.orchestrator.loop._baseline_promotion import BaselinePromotionMixin
 from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite.contracts import RunLayout
 from inference_suite.contracts.base_launch import DIGEST_PREFIX
@@ -145,34 +145,23 @@ def test_an_explore_slot_under_another_definition_is_reverted(tmp_path, digest, 
 
 
 @pytest.mark.parametrize(
-    ("digest", "expected"), [(BASELINE_DIGEST, False), (OTHER_DIGEST, None)], ids=["same_definition", "other"]
+    ("digest", "accuracy_pass"),
+    [(BASELINE_DIGEST, False), (OTHER_DIGEST, None)],
+    ids=["same_definition", "other_definition"],
 )
-def test_an_integrate_bench_is_graded_only_under_the_baselines_definition(tmp_path, digest, expected):
-    from hyperloom.orchestrator.actions.executors._integrate_bench import _grade_bench_accuracy
-    from hyperloom.orchestrator.actions.executors._integrate_results import _PatchBench
-
-    slot = tmp_path / "variant_00"
-    suite_eval(slot / ag.ACCURACY_DIR, 0.0, digest)
-    bench_leg = _PatchBench(
-        params={"accuracy_baseline": 0.945, "framework": "vllm"},
-        output_root=tmp_path,
-        specialist_task_id="t",
-        benchmark_mode="agentx",
-        accuracy_definition_digest=BASELINE_DIGEST,
-    )
-    gate_evidence: dict = {}
-    _grade_bench_accuracy({"status": "succeeded"}, bench_leg, str(slot), gate_evidence)
-    assert gate_evidence["accuracy_pass"] is expected
-
-
-@pytest.mark.parametrize("digest", [BASELINE_DIGEST, OTHER_DIGEST], ids=["same_definition", "other_definition"])
-def test_an_integrate_patch_that_wins_on_throughput_is_not_kept_on_a_score_the_baseline_cannot_judge(tmp_path, digest):
+def test_an_integrate_patch_that_wins_on_throughput_is_not_kept_on_a_score_the_baseline_cannot_judge(
+    tmp_path, digest, accuracy_pass
+):
     """A collapsed score blocks the KEEP whether it is a measured drop or was taken under another eval definition."""
     from hyperloom.common.perf_metric import VERDICT_KEEP, GradedComparison
     from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
-    from hyperloom.orchestrator.actions.executors._integrate_bench import _grade_bench_accuracy
-    from hyperloom.orchestrator.actions.executors._integrate_perf_gate import _GateBasis, _ThroughputGrade, _weigh_gate
-    from hyperloom.orchestrator.actions.executors._integrate_results import _PatchBench
+    from hyperloom.orchestrator.actions.executors.integrate._integrate_bench import _grade_bench_accuracy
+    from hyperloom.orchestrator.actions.executors.integrate._integrate_perf_gate import (
+        _GateBasis,
+        _ThroughputGrade,
+        _weigh_gate,
+    )
+    from hyperloom.orchestrator.actions.executors.integrate._integrate_results import _PatchBench
 
     slot = tmp_path / "variant_00"
     suite_eval(slot / ag.ACCURACY_DIR, 0.0, digest)
@@ -185,7 +174,8 @@ def test_an_integrate_patch_that_wins_on_throughput_is_not_kept_on_a_score_the_b
         accuracy_definition_digest=BASELINE_DIGEST,
     )
     gate_evidence: dict = {}
-    _grade_bench_accuracy({"status": "succeeded"}, bench_leg, str(slot), gate_evidence)
+    _grade_bench_accuracy({"status": "succeeded", "workspace": str(slot / "suite_run_0")}, bench_leg, gate_evidence)
+    assert gate_evidence["accuracy_pass"] is accuracy_pass
     won = GradedComparison(objective="output_throughput", candidate=120.0, reference=100.0, verdict=VERDICT_KEEP)
     throughput = _ThroughputGrade(_GateBasis(100.0, 1.0), won, 20.0)
     attempt = IntegrateAttempt(task_id="t-int", specialist_task_id="t", shared_state=SharedState())
@@ -235,37 +225,6 @@ def test_a_scored_eval_failure_keeps_the_digest_of_its_score(tmp_path):
         }
     )
     assert result[ag.ACCURACY_DEFINITION_DIGEST_KEY] == BASELINE_DIGEST
-
-
-def test_an_eval_failure_outside_an_accuracy_round_records_no_digest():
-    assert ag.ACCURACY_DEFINITION_DIGEST_KEY not in _stamp_failure({})
-
-
-def test_the_enablement_trigger_keeps_the_digest_its_eval_failure_ran_under():
-    state = SharedState()
-    _adopt_eval_trigger(state, {ag.ACCURACY_DEFINITION_DIGEST_KEY: BASELINE_DIGEST})
-    assert state.enablement.eval_definition_digest == BASELINE_DIGEST
-    assert SharedState.from_dict(state.to_dict()).enablement.eval_definition_digest == BASELINE_DIGEST
-
-
-@pytest.mark.parametrize(
-    ("accuracy_pass", "expected"),
-    [(True, pytest.approx(-100 * (0.945 - 0.94) / 0.945)), (None, None)],
-    ids=["same_definition", "other_definition"],
-)
-def test_a_patch_records_an_accuracy_delta_only_for_a_score_its_gate_compared(accuracy_pass, expected):
-    from hyperloom.common.perf_metric import GradedComparison
-    from hyperloom.orchestrator.actions.executors import _integrate_perf_gate as gate
-
-    attempt = SimpleNamespace(shared_state=SharedState(), specialist_task_id="t", done_payload={})
-    throughput = gate._ThroughputGrade(
-        gate._GateBasis(100.0, 2.0), GradedComparison("output", 110.0, 100.0, "KEEP"), 10.0
-    )
-    evidence = {"accuracy_pass": accuracy_pass, "accuracy": 0.94}
-    verdict = gate._weigh_gate(
-        attempt, {"accuracy_baseline": 0.945}, {"output_throughput": 110.0}, evidence, throughput
-    )
-    assert verdict.measured.acc_delta_pct == expected
 
 
 def test_a_session_without_a_measured_baseline_grades_against_the_proposed_score_with_no_digest():

@@ -5,17 +5,20 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.measurement import FailureClass
-from hyperloom.measure.failures import Disposition, classify_test_failure
-from inference_suite.contracts import DEFAULT_PRE_READY_SILENCE_SEC
+from inference_suite.contracts import RunLayout
 
-from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, PRE_READY_SILENCE_SEC, SERVER_READY_KEY, PreReadySilence
+from hyperloom.contracts.measurement import FailureClass
+from hyperloom.measure import local
+from hyperloom.measure.failures import Disposition, classify_test_failure
+
+from hyperloom.measure.boot_watch import HUNG_BEFORE_READY, SERVER_READY_KEY, PreReadySilence
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.service import Progress
 from hyperloom.measure.tests.hosted_fixtures import make_call, make_rig, point_yaml
@@ -56,6 +59,39 @@ def test_each_new_sign_of_output_restarts_the_bound(change: dict) -> None:
     silence = _silence()
     silence.observe({**_RUNNING, **change}, 8.0)
     assert silence.silent_for(1.0 + _LIMIT) is None and silence.silent_for(8.0 + _LIMIT) is not None
+
+
+_WATCHED_LIMIT = 1.5
+
+
+@pytest.mark.parametrize("stamping", [True, False])
+def test_a_round_stamping_its_busy_boot_keeps_the_hosted_test_alive_through_the_runners_output_watch(
+    tmp_path, monkeypatch, stamping
+) -> None:
+    monkeypatch.setattr(local, "_OUTPUT_POLL_SEC", 0.05)
+    out, files = tmp_path / "out", tmp_path / "files"
+    out.mkdir()
+    layout = RunLayout(files / "round")
+    layout.root.mkdir(parents=True)
+    fired: float | None = None
+    with Progress(out, refresh_sec=0.05, files_dir=files) as progress:
+        progress.phase("running")
+        # As the runner wires a test: the output watch over its files directory touches its progress.
+        call = make_call(tmp_path, output_dir=files, on_output=progress.touch)
+        with local._watch_output(call):
+            started = time.monotonic()
+            silence = PreReadySilence(started, _WATCHED_LIMIT)
+            while (now := time.monotonic()) - started < 3 * _WATCHED_LIMIT:
+                if stamping:
+                    layout.write_boot_active_stamp(time.time())  # what the round writes while its server uses CPU
+                silence.observe(json.loads((out / "progress.json").read_text()), now)
+                if fired is None and silence.silent_for(now) is not None:
+                    fired = now - started
+                time.sleep(0.1)
+    if stamping:
+        assert fired is None, f"hung after {fired}s while the round kept stamping"
+    else:
+        assert fired is not None and _WATCHED_LIMIT <= fired < _WATCHED_LIMIT + 1.0, fired
 
 
 _TAG = "[aiter] [pid=7 pname=Process-1]"
@@ -104,16 +140,6 @@ def test_once_the_server_is_ready_or_the_test_is_past_running_nothing_bounds_it(
     silence.observe({**_RUNNING, **reading}, 2.0)
     silence.observe(dict(_RUNNING), 3.0)  # a later reading without the flag does not arm it again
     assert silence.silent_for(1.0 + 100 * _LIMIT) is None
-
-
-def test_the_limit_is_well_above_a_silent_aiter_build_before_ready() -> None:
-    """An aiter JIT build can stay silent for minutes before the server is ready (262 s here); the bound is a multiple of
-    it."""
-    assert PRE_READY_SILENCE_SEC >= 3 * 262
-
-
-def test_the_application_waits_as_long_before_ready_as_the_round_it_watches() -> None:
-    assert PRE_READY_SILENCE_SEC == DEFAULT_PRE_READY_SILENCE_SEC
 
 
 def test_hung_before_ready_is_an_infrastructure_failure_a_new_sandbox_retries() -> None:

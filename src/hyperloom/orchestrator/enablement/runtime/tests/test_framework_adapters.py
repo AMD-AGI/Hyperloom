@@ -16,7 +16,6 @@ from hyperloom.orchestrator.enablement.runtime.adapters import (
     NullAdapter,
     SglangAdapter,
     VllmRocmAdapter,
-    XditAdapter,
     get_adapter,
 )
 from hyperloom.orchestrator.enablement.runtime.stack_actions import EnablementStackAction, RuntimeRequest
@@ -30,9 +29,8 @@ class _FakeRun:
     The ROCm-pin probe answers with a pinned torch unless a rule says otherwise.
     """
 
-    def __init__(self, rules: list[tuple[str, int, str, str]] | None = None, default_rc: int = 0):
+    def __init__(self, rules: list[tuple[str, int, str, str]] | None = None):
         self.rules = [*(rules or []), ("named={'torch'", 0, _PINS, "")]
-        self.default_rc = default_rc
         self.calls: list[list[str]] = []
 
     def __call__(self, argv, env, cwd):
@@ -41,7 +39,7 @@ class _FakeRun:
         for needle, rc, out, err in self.rules:
             if needle in joined:
                 return subprocess.CompletedProcess(argv, rc, out, err)
-        return subprocess.CompletedProcess(argv, self.default_rc, "", "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
 
     def pip_calls(self) -> list[list[str]]:
         return [c for c in self.calls if c[1:4] == ["-m", "pip", "install"]]
@@ -75,7 +73,7 @@ def test_a_request_parses_its_fields():
 
 def test_frameworks_without_a_venv_runtime_acquire_nothing():
     request = RuntimeRequest(ref="v0.5.0", packages=("x==1",))
-    for adapter in (AtomAdapter(), XditAdapter(), get_adapter("totally_unknown_fw")):
+    for adapter in (AtomAdapter(), get_adapter("totally_unknown_fw")):
         assert adapter.build_stack_action(request) is None
     assert isinstance(get_adapter("totally_unknown_fw"), NullAdapter)
 
@@ -98,7 +96,6 @@ def test_sglang_pr_url_becomes_an_editable_checkout_of_that_repo():
         "https://github.com/fork/sglang",
         "PR:77",
     )
-    assert action.gap_id == "gap.enablement.glm5_arch"
 
 
 def test_sglang_tag_defaults_to_the_upstream_repo_and_keeps_its_packages():
@@ -155,9 +152,7 @@ def test_an_interpreter_without_torch_fails_before_pip(tmp_path):
 
 def _wheel_action() -> EnablementStackAction:
     return EnablementStackAction(
-        kind="runtime_candidate",
         framework="vllm",
-        gap_id="gap.enablement.missing_model_arch",
         capability="deepseek_v4",
         acquisition_method="wheel",
         index_url="https://rocm.repo/whl",
@@ -294,16 +289,6 @@ def test_sglang_editable_provision_reports_a_ref_it_cannot_fetch(tmp_path):
 # verify helpers
 
 
-def test_verify_torch_is_rocm_true_false():
-    assert ad.verify_torch_is_rocm("/py", run=_FakeRun(default_rc=0)) is True
-    assert ad.verify_torch_is_rocm("/py", run=_FakeRun(default_rc=1)) is False
-
-
-def test_verify_vllm_rocm_true_false():
-    assert ad.verify_vllm_rocm("/py", run=_FakeRun(default_rc=0)) is True
-    assert ad.verify_vllm_rocm("/py", run=_FakeRun(default_rc=1)) is False
-
-
 def _raiser(exc: BaseException):
     def raise_it(*_args, **_kwargs):
         raise exc
@@ -344,3 +329,18 @@ def test_an_expected_probe_or_venv_failure_is_absorbed(tmp_path, monkeypatch, si
 def test_an_unexpected_probe_or_venv_failure_propagates(tmp_path, monkeypatch, site):
     with pytest.raises(TypeError, match="unexpected failure"):
         _outcome(site, TypeError("unexpected failure"), tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("framework", "layout", "import_root"),
+    [
+        ("sglang", "python/sglang", "python"),
+        ("vllm", "vllm", ""),
+        ("atom", "atom", ""),
+    ],
+)
+def test_the_import_root_is_the_directory_above_the_package(tmp_path, framework, layout, import_root):
+    adapter = get_adapter(framework)
+    assert adapter.source_import_root(str(tmp_path)) == ""
+    (tmp_path / layout).mkdir(parents=True)
+    assert adapter.source_import_root(str(tmp_path)) == import_root

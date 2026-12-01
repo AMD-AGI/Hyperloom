@@ -7,12 +7,12 @@ Front: the stack is applied with :func:`~hyperloom.measure.compile.apply_patch_s
 pinned upstream checkout (never in place, never into the image), which yields the changed files and so the key
 (:func:`plan`, which compiles nothing and runs no candidate code). Middle: a copy of that directory with the changed
 files laid over it is compiled by the recipe, in an environment of its own, within the recipe's budget. Back: the
-declared outputs are harvested into a staging directory (:func:`compile_tree`).
+declared outputs are harvested into a staging directory (:func:`lay_tree`, then :func:`compile_laid`).
 
-:func:`compile_tree` runs code the candidate controls, so it must run in the CPU build runner: a sandbox in the image's
+:func:`compile_laid` runs code the candidate controls, so it must run in the CPU build runner: a sandbox in the image's
 digest that holds no signing key and no credential and cannot read the build service's files. It never signs. The
 service (:func:`hyperloom.measure.runner.native.service.ensure_build`) holds the key, starts the runner for a key that is
-not stored, and signs what the runner staged. Nothing in this module starts that runner; calling :func:`compile_tree`
+not stored, and signs what the runner staged. Nothing in this module starts that runner; calling :func:`compile_laid`
 in the process that holds the key would let a candidate read the key and forge records.
 
 A compiler that exits non-zero, and outputs that are not what the recipe declares, are the candidate's ``compile_error``,
@@ -36,7 +36,7 @@ from typing import Any
 
 from hyperloom.contracts.recipe import ComponentPatches
 from hyperloom.measure.compile import BlobStore, EnvRoot, PackageBase, apply_patch_stack
-from hyperloom.measure.runner.native.harvest import HarvestError, harvest
+from hyperloom.measure.runner.native.harvest import HarvestError, harvest, require_executables
 from hyperloom.measure.runner.native.process_group import run_in_group
 from hyperloom.measure.jit.native.key import BuildInputs, native_digest
 from hyperloom.measure.jit.native.record import EXECUTABLE, FAILED, READY
@@ -46,18 +46,21 @@ from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.orchestrator.enablement.runtime.build_utils import run_argv
 
 __all__ = [
+    "BUILD_PYTHON_ENV",
     "COMPILE_ERROR",
     "BuildMachine",
     "BuildRequest",
     "LaidTree",
+    "children_cpu_seconds",
     "compile_laid",
-    "compile_tree",
     "lay_tree",
     "plan",
     "tree_dir",
 ]
 
 COMPILE_ERROR = "compile_error"
+#: The interpreter a build's child runs under (:attr:`BuildMachine.python`), when not this process's.
+BUILD_PYTHON_ENV = "HYPERLOOM_BUILD_PYTHON"
 _TREE = "tree"
 _SOURCE_MODES = {EXECUTABLE: 0o700}
 _SOURCE_MODE = 0o600
@@ -112,13 +115,13 @@ def plan(request: BuildRequest, blobs: BlobStore) -> tuple[BuildInputs, EnvRoot]
         recipe.component,
         machine.gfx_arch,
         native_digest(root.entries, base_dir),
-        recipe.version,
+        recipe.build_version(request.stack.upstream_ref),
     )
     return inputs, root
 
 
 def tree_dir(scratch: Path) -> Path:
-    """Where :func:`compile_tree` builds below its scratch directory."""
+    """Where :func:`lay_tree` lays the tree that :func:`compile_laid` builds below its scratch directory."""
     return Path(scratch) / _TREE
 
 
@@ -129,7 +132,8 @@ class LaidTree:
     ``tracked`` is the upstream build directory (a ``.hip`` it holds is a source, not hipify's output), ``laid`` the
     paths the stack wrote over it; ``environment`` holds variables the planner chose for this compile, under the recipe's
     own (which win); ``linked`` the image's directories the tree's links point into (a farm's mirrors), which the
-    compile reads through them."""
+    compile reads through them; ``upstream_ref`` the commit ``tracked`` is a checkout of (``""`` for a tree that is none),
+    which the recipe's steps may name."""
 
     recipe: NativeRecipe
     machine: BuildMachine
@@ -138,6 +142,7 @@ class LaidTree:
     laid: frozenset[str]
     environment: Mapping[str, str] = field(default_factory=dict)
     linked: tuple[Path, ...] = ()
+    upstream_ref: str = ""
 
 
 def lay_tree(request: BuildRequest, root: EnvRoot, blobs: BlobStore, scratch: Path) -> LaidTree:
@@ -147,21 +152,13 @@ def lay_tree(request: BuildRequest, root: EnvRoot, blobs: BlobStore, scratch: Pa
     shutil.copytree(tracked, tree_dir(scratch), symlinks=True)
     _lay(tree_dir(scratch), root, blobs)
     laid = frozenset(entry.path for entry in root.entries if entry.op == "upsert")
-    return LaidTree(recipe, request.machine, tracked, Path(request.image_root), laid)
+    return LaidTree(
+        recipe, request.machine, tracked, Path(request.image_root), laid, upstream_ref=request.stack.upstream_ref
+    )
 
 
-def compile_tree(
-    request: BuildRequest, root: EnvRoot, blobs: BlobStore, scratch: Path, *, against_image: bool = True
-) -> Staged:
-    """Compile the upstream build directory with ``root`` laid over it, and harvest its outputs (:func:`lay_tree`, then
-    :func:`compile_laid`)."""
-    return compile_laid(lay_tree(request, root, blobs, scratch), scratch, against_image=against_image)
-
-
-def compile_laid(laid: LaidTree, scratch: Path, *, against_image: bool = True) -> Staged:
+def compile_laid(laid: LaidTree, scratch: Path) -> Staged:
     """Compile the tree :func:`lay_tree` laid below ``scratch``, and harvest its outputs. This runs the candidate's code.
-
-    With ``against_image`` false every output is kept, not only those that differ from the image's.
 
     Raises:
         BuildInfraError: When the preflight fails, the compile times out or is killed by a signal.
@@ -171,29 +168,53 @@ def compile_laid(laid: LaidTree, scratch: Path, *, against_image: bool = True) -
     if checked.problem is not None:
         raise BuildInfraError(f"the builder failed its preflight: {checked.problem}")
     toolchain = {**checked.toolchain, "gfx": machine.gfx_arch, "max_jobs": str(recipe.max_jobs)}
-    started, cpu_before = time.monotonic(), _children_cpu_seconds()
+    started, cpu_before = time.monotonic(), children_cpu_seconds()
     errors: list[str] = []
-    result = run_argv(
-        recipe.argv(machine.python),
-        cwd=tree,
-        env={**laid.environment, **recipe.environment(machine.gfx_arch, Path(scratch))},
-        timeout_sec=recipe.budget_sec,
-        run=_keeping_errors(errors, f"{tree}{os.sep}"),
-    )
-    timing = (_children_cpu_seconds() - cpu_before, time.monotonic() - started)
+    result = _run_steps(laid, Path(scratch), started, _keeping_errors(errors, f"{tree}{os.sep}"))
+    timing = (children_cpu_seconds() - cpu_before, time.monotonic() - started)
     errors = [_named_for_the_source(error, tree, laid.tracked, set(laid.laid)) for error in errors]
-    log = "\n".join([*errors, result.stdout_tail, result.stderr_tail])
+    log = "\n".join([*errors, *result.tails])
     if result.returncode < 0:
         raise BuildInfraError(f"the compile of {recipe.component} timed out or was killed (rc={result.returncode})")
     if result.returncode != 0:
         exited = f"{COMPILE_ERROR}: the compile exited {result.returncode}"
         return _failed(f"{exited}: {errors[0]}" if errors else exited, toolchain, timing, log, scratch)
-    image = laid.image_root if against_image and recipe.against_image else None
+    image = laid.image_root if recipe.against_image else None
+    declared = (*recipe.outputs, *recipe.executables)
     try:
-        outputs = harvest(tree / recipe.package_dir, recipe.outputs, image, recipe.max_output_bytes, Path(scratch))
+        outputs = harvest(tree / recipe.package_dir, declared, image, recipe.max_output_bytes, Path(scratch))
+        require_executables(outputs, recipe.executables)
     except HarvestError as exc:
         return _failed(f"{COMPILE_ERROR}: {exc}", toolchain, timing, log, scratch)
     return Staged(READY, outputs, toolchain, timing[0], timing[1], log, Path(scratch))
+
+
+@dataclass(frozen=True)
+class _Steps:
+    """How the recipe's steps ended: the exit status of the last one run, and each one's output tails in order."""
+
+    returncode: int
+    tails: tuple[str, ...]
+
+
+def _run_steps(
+    laid: LaidTree, scratch: Path, started: float, run: Callable[..., subprocess.CompletedProcess[str]]
+) -> _Steps:
+    """Run the recipe's steps in the tree until one exits non-zero. They share the recipe's budget: the first has all
+    of it (a one-step recipe's timeout is the budget itself), a later one what is left in whole seconds, and one with
+    none left is not started: the compile ends as timed out (``-1``)."""
+    recipe, machine = laid.recipe, laid.machine
+    env = {**laid.environment, **recipe.environment(machine.gfx_arch, scratch)}
+    tails: list[str] = []
+    for step, argv in enumerate(recipe.commands(machine.python, machine.gfx_arch, laid.upstream_ref)):
+        left = int(recipe.budget_sec - (time.monotonic() - started)) if step else recipe.budget_sec
+        if left <= 0:
+            return _Steps(-1, tuple(tails))
+        result = run_argv(argv, cwd=tree_dir(scratch), env=env, timeout_sec=left, run=run)
+        tails += [result.stdout_tail, result.stderr_tail]
+        if result.returncode != 0:
+            return _Steps(result.returncode, tuple(tails))
+    return _Steps(0, tuple(tails))
 
 
 def _keeping_errors(errors: list[str], tree_prefix: str) -> Callable[..., subprocess.CompletedProcess[str]]:
@@ -250,7 +271,8 @@ def _failed(failure: str, toolchain: dict[str, str], timing: tuple[float, float]
     return Staged(FAILED, (), toolchain, timing[0], timing[1], log, Path(scratch), failure=failure)
 
 
-def _children_cpu_seconds() -> float:
+def children_cpu_seconds() -> float:
+    """The CPU seconds, user and system, of every child process this one has waited for."""
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     return usage.ru_utime + usage.ru_stime
 

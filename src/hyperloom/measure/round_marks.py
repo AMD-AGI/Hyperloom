@@ -3,8 +3,8 @@
 
 """What a round of a test left on disk about when its parts began, and the phases that follow from it.
 
-A round is one or two inference_suite runs (a warmup run whose result is discarded, then the measured one), and each
-run's run_dir holds ``server_ready_at`` (the instant the server reported ready and how long its boot took from the
+A round is one or two inference_suite runs (a warmup run whose result is discarded, then the measured one), each in a
+run_dir of its own (the caller finds them where the round's runner put them), and each run's run_dir holds ``server_ready_at`` (the instant the server reported ready and how long its boot took from the
 spawn) and ``kv_metrics.json`` (the instants the round's client began its evaluation, or, for an AgentX client, its
 warmup and measured phases began and ended; the file's own time is when the run ended), both written by the
 inference_suite round. This module reads those marks after the round and turns them into phase boundaries. A mark that
@@ -15,10 +15,9 @@ stay in the phase before them and none are dropped.
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,7 +27,9 @@ import yaml
 
 from hyperloom.common.outside_facts import SGLANG_CUDA_GRAPH_CAPTURE_END
 from hyperloom.measure import log_causes
+from hyperloom.measure.failures import StepFailure
 from hyperloom.measure.boot_watch import read_ready_stamp
+from hyperloom.measure.hosted_live import finite_number
 from hyperloom.measure.phases import (
     ACCURACY_EVAL,
     BOOT_COMPILE,
@@ -44,7 +45,7 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     WARMUP,
 )
-from inference_suite.contracts import FailedStep, RunLayout, SuiteConfig
+from inference_suite.contracts import FailedStep, RunLayout, SuiteConfig, answered_with_status
 
 __all__ = [
     "ROLE_BOOT",
@@ -58,8 +59,11 @@ __all__ = [
     "boot_parts",
     "read_runs",
     "round_boundaries",
+    "died_in_profile_window",
+    "profile_death",
     "profile_stall",
     "stalled_in_profile_window",
+    "step_failure",
 ]
 
 #: The roles of a round's call: one that only boots the server, the warmup round of a test on a held server, one that
@@ -68,9 +72,6 @@ ROLE_BOOT = "boot"
 ROLE_WARMUP = "warmup"
 ROLE_MEASURE = "measure"
 ROLE_EVAL = "eval"
-#: Where ``run_grid`` keeps the discarded warmup run of a round, below the round's own directory.
-_WARMUP_DIR = "warmup_round"
-_ROUND_GLOB = "variant_*"
 _UTF8 = "utf-8"
 #: The phases ``kv_metrics.json`` records the instants of: the client's evaluation, and an AgentX client's own phases.
 _EVAL, _CLIENT_WARMUP, _CLIENT_MEASURED, _CLIENT_FINISHED = "eval", "warmup", "measured", "finished"
@@ -78,8 +79,6 @@ _EVAL, _CLIENT_WARMUP, _CLIENT_MEASURED, _CLIENT_FINISHED = "eval", "warmup", "m
 _PROFILE_OPEN, _PROFILE_CLOSE = "profile_open", "profile_close"
 #: The control request that ends a profile window, as inference_suite's ``profile.inject`` names it.
 _STOP_PROFILE = "/stop_profile"
-#: How urllib words the error of a request the server answered with an error status.
-_ANSWERED_WITH_STATUS = "HTTP Error "
 _MIB = 1 << 20
 #: A boot is in the first bytes of a server's log, and a log of a long test is large.
 _LOG_HEAD_BYTES = 8 * _MIB
@@ -165,29 +164,19 @@ class RoundShape:
 # -- reading the marks --------------------------------------------------------------------------------------------------
 
 
-def read_runs(output_root: Path, window: tuple[float, float]) -> list[RunMarks]:
-    """The runs that began inside ``window`` below ``output_root``, in the order they were ready.
+def read_runs(run_dirs: Iterable[Path], window: tuple[float, float]) -> list[RunMarks]:
+    """The runs among the inference_suite ``run_dirs`` that began inside ``window``, in the order they were ready.
 
-    A run is found by its ready stamp, which holds the wall-clock instant the run's server was ready, so a stamp an
-    earlier round left in a directory the same name serves again is not taken for this round's.
+    A run is taken by its ready stamp, which holds the wall-clock instant the run's server was ready, so a run an
+    earlier round left beside this round's is not taken for this round's.
     """
     started, ended = window
     runs = []
-    for directory in _run_directories(output_root):
+    for directory in run_dirs:
         stamp = read_ready_stamp(directory)
         if stamp is not None and started <= stamp[0] <= ended + 1.0:
             runs.append(_marks_of(directory, stamp, started))
     return sorted(runs, key=lambda run: run.ready)
-
-
-def _run_directories(output_root: Path) -> Iterator[Path]:
-    try:
-        rounds = sorted(Path(output_root).glob(_ROUND_GLOB))
-    except OSError:
-        return
-    for directory in rounds:
-        yield directory / _WARMUP_DIR
-        yield directory
 
 
 def _marks_of(directory: Path, stamp: tuple[float, float], since: float) -> RunMarks:
@@ -217,21 +206,10 @@ def _kv_instants(path: Path, since: float) -> tuple[dict[str, float], float | No
     marks = document.get("phase_marks") if isinstance(document, dict) else None
     instants: dict[str, float] = {}
     for mark in marks if isinstance(marks, list) else []:
-        phase, at = (mark.get("phase"), _instant(mark.get("ts"))) if isinstance(mark, dict) else (None, None)
+        phase, at = (mark.get("phase"), finite_number(mark.get("ts"))) if isinstance(mark, dict) else (None, None)
         if isinstance(phase, str) and at is not None and at >= since:
             instants.setdefault(phase, at)
     return instants, written if written >= since else None
-
-
-def _instant(value: object) -> float | None:
-    """``value`` as a unix time, or ``None`` when it is not a finite number a float can hold."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        instant = float(value)
-    except OverflowError:
-        return None
-    return instant if math.isfinite(instant) else None
 
 
 def boot_parts(server_log: Path) -> BootParts:
@@ -358,15 +336,9 @@ def stalled_in_profile_window(run_dir: Path) -> bool:
         return True
     try:
         config = SuiteConfig.from_document(yaml.safe_load(layout.config.read_text(encoding=_UTF8)))
-        document = json.loads(layout.phase_marks.read_text(encoding=_UTF8))
     except (OSError, ValueError, yaml.YAMLError):
         return False
-    marks = document.get("phase_marks") if isinstance(document, dict) else None
-    instants: dict[str, float] = {}
-    for mark in marks if isinstance(marks, list) else []:
-        phase, at = (mark.get("phase"), _instant(mark.get("mono"))) if isinstance(mark, dict) else (None, None)
-        if isinstance(phase, str) and at is not None:
-            instants.setdefault(phase, at)
+    instants = _mono_marks(layout)
     opened, finished = instants.get(_PROFILE_OPEN), instants.get(_CLIENT_FINISHED)
     if opened is None or finished is None:
         return False
@@ -375,17 +347,76 @@ def stalled_in_profile_window(run_dir: Path) -> bool:
     return opened <= began and (closed is None or closed > began)
 
 
-def _stop_unanswered(layout: RunLayout) -> bool:
-    """Whether the round's ``profile/capture.json`` records a ``/stop_profile`` its server never answered."""
+def died_in_profile_window(run_dir: Path) -> bool:
+    """Whether the server of the round in ``run_dir``, which the round ended for its death, died while the round's
+    profile window was open.
+
+    The window marks ``profile_open`` only once the server answered its ``/start_profile``, so the server was alive
+    then. The round marks ``finished`` as it sees the death (the watch polls the server process), unless an AgentX
+    replay ended first: its ``finished`` is the replay's end, and the round watches the server on through the client's
+    exit and the aggregation. The marks bound the death when ``profile_open`` is at or before ``finished`` and
+    ``profile_close`` is absent or not before it. An AgentX window closes at ``finished`` when it is still open then,
+    and only then sends ``/stop_profile``; a server that answered it (:func:`_stop_answered`) was alive after the
+    window closed, so its death came later and stays with the logs, while a dead server never answers it. An AgentX
+    window that ran its whole duration closed before ``finished``. A fixed load's window closes after ``finished`` and
+    records no answer, so for it the marks decide. A death before the window opened leaves no ``profile_open``. A round
+    whose marks cannot be read is not known to have died there.
+    """
+    layout = RunLayout(run_dir)
+    instants = _mono_marks(layout)
+    opened, finished = instants.get(_PROFILE_OPEN), instants.get(_CLIENT_FINISHED)
+    if opened is None or finished is None:
+        return False
+    closed = instants.get(_PROFILE_CLOSE)
+    return opened <= finished and (closed is None or closed >= finished) and not _stop_answered(layout)
+
+
+def _mono_marks(layout: RunLayout) -> dict[str, float]:
+    """The monotonic instant of the first mark of each phase in the round's ``phase_marks.json``; none when unreadable."""
+    try:
+        document = json.loads(layout.phase_marks.read_text(encoding=_UTF8))
+    except (OSError, ValueError):
+        return {}
+    marks = document.get("phase_marks") if isinstance(document, dict) else None
+    instants: dict[str, float] = {}
+    for mark in marks if isinstance(marks, list) else []:
+        phase, at = (mark.get("phase"), finite_number(mark.get("mono"))) if isinstance(mark, dict) else (None, None)
+        if isinstance(phase, str) and at is not None:
+            instants.setdefault(phase, at)
+    return instants
+
+
+def _capture(layout: RunLayout) -> dict[str, object] | None:
+    """The round's ``profile/capture.json``; ``None`` when it cannot be read or is not an object."""
     try:
         document = json.loads(layout.profile_capture.read_text(encoding=_UTF8))
     except (OSError, ValueError):
-        return False
-    error = document.get("error") if isinstance(document, dict) else None
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _stop_unanswered(layout: RunLayout) -> bool:
+    """Whether the round's ``profile/capture.json`` records a ``/stop_profile`` its server never answered."""
+    error = (_capture(layout) or {}).get("error")
     if not isinstance(error, str):
         return False
-    path, _, cause = error.partition(": ")
-    return path == _STOP_PROFILE and not cause.startswith(_ANSWERED_WITH_STATUS)
+    return error.partition(": ")[0] == _STOP_PROFILE and not answered_with_status(error)
+
+
+def _stop_answered(layout: RunLayout) -> bool:
+    """Whether the round's ``profile/capture.json`` records an AgentX window that closed and whose ``/stop_profile`` its
+    server answered: no error, or an error status as the error (as :func:`_stop_unanswered` reads it).
+
+    Only an AgentX window reads that answer, and only its capture names the replay's first profiling request
+    (``profiling_start_unix``); a fixed load's window ignores the answer, so its capture says nothing of it.
+    """
+    capture = _capture(layout) or {}
+    if any(finite_number(capture.get(key)) is None for key in ("profiling_start_unix", "window_close_unix")):
+        return False
+    error = capture.get("error")
+    if error is None:
+        return True
+    return isinstance(error, str) and error.partition(": ")[0] == _STOP_PROFILE and answered_with_status(error)
 
 
 def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
@@ -399,3 +430,15 @@ def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
             return log_causes.last_line(handle.read().decode(_UTF8, errors="replace"))
     except OSError:
         return ""
+
+
+def profile_death(run_dir: Path, step: FailedStep) -> bool:
+    """Whether the round in ``run_dir`` failed at ``step`` ``server_died`` while its profile window was open
+    (:func:`died_in_profile_window`)."""
+    return step is FailedStep.SERVER_DIED and died_in_profile_window(run_dir)
+
+
+def step_failure(run_dir: Path, step: FailedStep, detail: str) -> StepFailure:
+    """The step the round in ``run_dir`` failed at and its ``detail``, with what its profile window says of it: a stall
+    (:func:`profile_stall`) or a death (:func:`profile_death`) while the window was open."""
+    return StepFailure(step, detail, profile_stall(run_dir, step), profile_death(run_dir, step))

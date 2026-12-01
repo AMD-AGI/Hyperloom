@@ -17,40 +17,23 @@ from hyperloom.orchestrator.phases.machine_state import (
     DEFAULT_PLATEAU_EXPLORE_EMPTY_STREAK,
     DEFAULT_PLATEAU_EXPLORE_KEEP_GAIN_PCT,
     PHASE_KERNEL_AGENT,
-    PHASE_SWEEP,
+    PHASE_CYCLE_END,
     _config_lever_evidence,
-    compute_next_phase,
     kernel_work_pending,
-    PhaseFlags,
 )
-from hyperloom.orchestrator.state import shared_state
+from hyperloom.orchestrator.phases.phase_transitions import compute_next_phase
+from hyperloom.orchestrator.phases.phase_predicates import PhaseFlags
+from hyperloom.orchestrator.state._shared_state import run_signals
 from hyperloom.orchestrator.state.shared_state import (
     ESCALATE_HINT_SKIP_TO_KERNEL,
     ESCALATE_HINT_SKIP_TO_SWEEP,
-    ESCALATE_HINT_VOCAB,
     SharedState,
-    is_valid_escalate_hint,
 )
 
 
 def _config_dry(state, overrides):
     evidence = _config_lever_evidence(state, overrides)
     return framework_plateau(evidence).config_dry, evidence
-
-
-def test_escalate_hint_vocab_closed():
-    assert ESCALATE_HINT_VOCAB == frozenset(
-        {
-            "skip_to_kernel",
-            "skip_to_sweep",
-        }
-    )
-
-
-def test_is_valid_escalate_hint_accepts_vocab():
-    assert is_valid_escalate_hint("skip_to_kernel")
-    assert not is_valid_escalate_hint("garbage")
-    assert not is_valid_escalate_hint("")
 
 
 def test_config_lever_dry_empty_attempts_returns_false():
@@ -191,27 +174,17 @@ def test_config_lever_dry_supports_threshold_overrides():
 
 def test_reset_per_cycle_plateau_state_preserves_durable_ledgers():
     state = SharedState(session_id="t")
-    state.params_no_promote_streak = 4
     state.framework_agent_phase_done = True
     state.framework_agent_discover_failures = 2
     state.framework_agent_empty_discoveries = 2
-    state.rounds_since_last_specialist = {"serving_specialist": 4}
-    state.rounds_since_last_keep = {"serving_specialist": 5}
-    state.last_conc_sweep = {"status": "succeeded"}
-    state.last_conc_sweep = {"status": "succeeded"}
     state.explore_search = {"tested": {"stable": {"cycle": 0}}}
     state.kernel_integrate_attempts = {"stable": {"attempts": [{"cycle": 0}]}}
 
     state.reset_per_cycle_plateau_state()
 
-    assert state.params_no_promote_streak == 0
     assert state.framework_agent_phase_done is False
     assert state.framework_agent_discover_failures == 0
     assert state.framework_agent_empty_discoveries == 0
-    assert state.rounds_since_last_specialist == {}
-    assert state.rounds_since_last_keep == {}
-    assert state.last_conc_sweep == {}
-    assert state.last_conc_sweep == {}
     assert state.explore_search["tested"]["stable"]["cycle"] == 0
     assert state.kernel_integrate_attempts["stable"]["attempts"][0]["cycle"] == 0
 
@@ -300,7 +273,6 @@ def _skip_to_sweep_state(phase: str) -> SharedState:
         macro_cycle=0,
         attempts=[],
         specialist_rounds=[],
-        params_no_promote_streak=0,
         rejected_kernel_ids=[],
         optimization_stack=[],
         pending_escalate_hint=ESCALATE_HINT_SKIP_TO_SWEEP,
@@ -330,11 +302,11 @@ def test_compute_next_phase_skip_to_sweep_from_explore_routes_to_kernel():
     assert evidence.get("terminal") is not True
 
 
-def test_kernel_with_no_pending_work_routes_to_sweep():
+def test_kernel_with_no_pending_work_routes_to_cycle_end():
     out = compute_next_phase(_skip_to_sweep_state("KERNEL_AGENT"), flags=PhaseFlags(kernel_enabled=True))
     assert out is not None
     target, reason, _ = out
-    assert target == PHASE_SWEEP
+    assert target == PHASE_CYCLE_END
     assert reason == "kernel_no_more_leverage"
 
 
@@ -369,7 +341,6 @@ def test_a_hot_kernel_a_backend_patched_stops_holding_kernel():
                 "reusable_native_kernel": True,
             }
         ],
-        "task_groups": [],
     }
     assert kernel_work_pending(state) is True
 
@@ -391,7 +362,7 @@ def test_geak_terminal_exits_kernel_ignoring_per_kernel_pending_work(status, mon
     out = compute_next_phase(state, flags=PhaseFlags(kernel_enabled=True))
     assert out is not None
     target, reason, _ = out
-    assert target == PHASE_SWEEP
+    assert target == PHASE_CYCLE_END
     assert reason == "kernel_no_more_leverage"
 
 
@@ -408,7 +379,7 @@ def test_a_failed_geak_run_exits_kernel_with_its_error():
     evidence.pop("predicate_inputs")
 
     assert (target, reason, evidence) == (
-        PHASE_SWEEP,
+        PHASE_CYCLE_END,
         "kernel_geak_failed",
         {"geak_status": "error", "error_class": "workflow_parse_error", "error": "connect ECONNREFUSED 127.0.0.1:4000"},
     )
@@ -426,7 +397,7 @@ def test_kernel_exits_when_every_hot_kernel_is_rejected_or_integrated():
     out = compute_next_phase(state, flags=PhaseFlags(kernel_enabled=True))
     assert out is not None
     target, reason, _ = out
-    assert target == PHASE_SWEEP
+    assert target == PHASE_CYCLE_END
     assert reason == "kernel_no_more_leverage"
 
 
@@ -444,31 +415,6 @@ def test_a_whitespace_padded_target_file_still_matches():
     state.optimization_stack = [{"action": "integrate", "kernel_id": "k900", "target_file": "  /repo/op.py "}]
 
     assert kernel_work_pending(state) is False
-
-
-def test_set_pending_escalate_hint_accepts_vocab():
-    s = SharedState()
-    assert s.set_pending_escalate_hint(ESCALATE_HINT_SKIP_TO_KERNEL) == "skip_to_kernel"
-    assert s.pending_escalate_hint == "skip_to_kernel"
-
-
-def test_set_pending_escalate_hint_drops_unknown():
-    s = SharedState()
-    assert s.set_pending_escalate_hint("garbage") == ""
-    assert s.pending_escalate_hint == ""
-
-
-def test_consume_pending_escalate_hint_clears_and_returns_hint():
-    s = SharedState()
-    s.set_pending_escalate_hint(ESCALATE_HINT_SKIP_TO_KERNEL)
-    consumed = s.consume_pending_escalate_hint()
-    assert consumed == "skip_to_kernel"
-    assert s.pending_escalate_hint == ""
-
-
-def test_consume_pending_escalate_hint_noop_when_empty():
-    s = SharedState()
-    assert s.consume_pending_escalate_hint() == ""
 
 
 def test_set_stop_reason_accepts_vocab():
@@ -504,9 +450,9 @@ def test_set_stop_reason_empty_string_clears():
 def test_a_later_stop_reason_does_not_move_the_stop_time(monkeypatch):
     """CLOSE stops the session on entry and ships the breakdown; a later write must not re-date it."""
     s = SharedState()
-    monkeypatch.setattr(shared_state, "now_iso", lambda: "2026-08-08T00:00:00.000000+00:00")
+    monkeypatch.setattr(run_signals, "now_iso", lambda: "2026-08-08T00:00:00.000000+00:00")
     s.set_stop_reason("time_exhausted")
-    monkeypatch.setattr(shared_state, "now_iso", lambda: "2026-08-08T02:00:00.000000+00:00")
+    monkeypatch.setattr(run_signals, "now_iso", lambda: "2026-08-08T02:00:00.000000+00:00")
     s.set_stop_reason("target_reached")
     assert s.stop_reason == "target_reached"
     assert s.stop_ts == "2026-08-08T00:00:00.000000+00:00"
@@ -515,9 +461,9 @@ def test_a_later_stop_reason_does_not_move_the_stop_time(monkeypatch):
 def test_rewriting_the_same_stop_reason_does_not_move_the_stop_time(monkeypatch):
     """The Coordinator's ``finally`` re-asserts the reason CLOSE already wrote."""
     s = SharedState()
-    monkeypatch.setattr(shared_state, "now_iso", lambda: "2026-08-08T00:00:00.000000+00:00")
+    monkeypatch.setattr(run_signals, "now_iso", lambda: "2026-08-08T00:00:00.000000+00:00")
     s.set_stop_reason("time_exhausted")
-    monkeypatch.setattr(shared_state, "now_iso", lambda: "2026-08-08T00:04:00.000000+00:00")
+    monkeypatch.setattr(run_signals, "now_iso", lambda: "2026-08-08T00:04:00.000000+00:00")
     s.set_stop_reason(s.stop_reason)
     assert s.stop_ts == "2026-08-08T00:00:00.000000+00:00"
 
@@ -534,7 +480,7 @@ def test_saving_a_stopped_session_again_does_not_move_its_stop_time(tmp_path):
 
 def test_stop_reason_vocab_has_v08_additions():
     for new in (
-        "sweep_done",
+        "cycle_end_done",
         "prelude_baseline_failed",
         "time_exhausted_during_prelude",
     ):
@@ -556,7 +502,6 @@ def test_compute_next_phase_advances_on_plateau():
             for _ in range(DEFAULT_PLATEAU_EXPLORE_EMPTY_STREAK)
         ],
         specialist_rounds=[],
-        params_no_promote_streak=0,
         optimization_stack=[],
         pending_escalate_hint="",
         stop_reason="",
@@ -585,7 +530,6 @@ def test_compute_next_phase_honors_explore_plateau_overrides():
             {"lever_kind": LEVER_CONFIG, "outcome": "REVERT", "adopted": False, "cycle": 0},
         ],
         specialist_rounds=[],
-        params_no_promote_streak=0,
         optimization_stack=[],
         pending_escalate_hint="",
         stop_reason="",

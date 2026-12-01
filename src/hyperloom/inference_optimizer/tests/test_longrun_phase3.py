@@ -43,32 +43,32 @@ async def test_old_running_rows_without_death_evidence_are_retained(conn, ttl):
 @pytest.fixture
 def cyclic_coordinator(session_dir):
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockBackend, MockCriticBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     backends = {
         "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
-        "critic": MockCriticBackend(),
     }
-    return Coordinator(session_dir, backends=backends)
+    coordinator = Coordinator(session_dir, backends=backends)
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
-def _arm_sweep_loopback(st):
+def _arm_cycle_end_loopback(st):
     now = datetime.now(timezone.utc)
-    st.phase = ps.PHASE_SWEEP
+    st.phase = ps.PHASE_CYCLE_END
     st.start_ts = (now - timedelta(hours=1)).isoformat()
     st.max_minutes = 96 * 60
     st.macro_cycle = 0
     st.cumulative_gain_validated = 7.0
     st.gain_at_cycle_start = 0.0
-    st.last_conc_sweep = {"status": "succeeded"}
-    st.last_conc_sweep = {"status": "succeeded"}
+    st.cycle_end_settled_cycle = 0
 
 
 @pytest.mark.asyncio
 async def test_soft_restart_runs_at_loopback(cyclic_coordinator):
     c = cyclic_coordinator
     st = c.shared_state
-    _arm_sweep_loopback(st)
+    _arm_cycle_end_loopback(st)
 
     await c.phase_machine.advance_phase_if_needed()
 
@@ -80,14 +80,13 @@ async def test_soft_restart_runs_at_loopback(cyclic_coordinator):
 async def test_soft_restart_preserves_best_and_ledger(cyclic_coordinator):
     c = cyclic_coordinator
     st = c.shared_state
-    _arm_sweep_loopback(st)
+    _arm_cycle_end_loopback(st)
     st.current_best = {"tput": 123.0, "extra_server_args": "--foo"}
     st.optimization_stack = [{"name": "v1", "gain_pct": 5.0}]
     st.apply_explore_search_update(
         {
             "schema_version": 1,
             "tested": {"fp_a": {"name": "a", "fingerprint": "fp_a"}},
-            "rejected": [{"name": "a", "fingerprint": "fp_a"}],
         }
     )
 
@@ -121,25 +120,24 @@ async def _noop_phase_side_effects(c):
         return None
 
     c.phase_internal.maybe_enqueue_explore_research_scout = _noop  # type: ignore[method-assign]
-    c.specialist_dispatch.maybe_force_stalled_domain_specialist = _noop  # type: ignore[method-assign]
     c.phase_internal.maybe_enqueue_trajectory_reviewer = _noop  # type: ignore[method-assign]
 
 
-def _arm_explore_to_sweep(st):
+def _arm_explore_to_cycle_end(st):
     now = datetime.now(timezone.utc)
     st.phase = ps.PHASE_FRAMEWORK_AGENT
     st.phase_started_unix = (now - timedelta(minutes=5)).timestamp()
     st.start_ts = (now - timedelta(minutes=10)).isoformat()
     st.max_minutes = 96 * 60
     st.kernel_enabled = False
-    st.set_pending_escalate_hint(ESCALATE_HINT_SKIP_TO_SWEEP)
+    st.pending_escalate_hint = ESCALATE_HINT_SKIP_TO_SWEEP
 
 
 @pytest.mark.asyncio
 async def test_phase_transition_cancels_queued_specialist(cyclic_coordinator):
     c = cyclic_coordinator
     await _noop_phase_side_effects(c)
-    _arm_explore_to_sweep(c.shared_state)
+    _arm_explore_to_cycle_end(c.shared_state)
 
     queued, _ = await c.tasks.create_or_return_existing(
         TaskSpec(
@@ -152,16 +150,49 @@ async def test_phase_transition_cancels_queued_specialist(cyclic_coordinator):
     await c.phase_machine.advance_phase_if_needed()
 
     updated = await c.tasks.get(queued.task_id)
-    assert c.shared_state.phase == ps.PHASE_SWEEP
+    assert c.shared_state.phase == ps.PHASE_CYCLE_END
     assert updated.state == "cancelled"
-    assert updated.history[-1]["evidence"]["reason"] == "phase_transition:FRAMEWORK_AGENT->SWEEP"
+    assert updated.history[-1]["evidence"]["reason"] == "phase_transition:FRAMEWORK_AGENT->CYCLE_END"
+
+
+@pytest.mark.asyncio
+async def test_a_phase_transition_reaches_the_agent_through_the_phase_block_not_the_bus(cyclic_coordinator):
+    """The boundary is state the next prompt renders: the bus keeps only the tasks the transition dropped."""
+    from hyperloom.orchestrator.phases import phase_transitions
+
+    c = cyclic_coordinator
+    await _noop_phase_side_effects(c)
+    _arm_explore_to_cycle_end(c.shared_state)
+    queued, _ = await c.tasks.create_or_return_existing(
+        TaskSpec(kind="specialist", params={"needs_gpu": True}, idempotency_key="queued-specialist"),
+    )
+
+    await c.phase_machine.advance_phase_if_needed()
+
+    reason = c.shared_state.phase_history[-1]["reason"]
+    assert reason
+    rows = [(m.topic, m.payload.get("kind")) for m in await c.bus.tail(n=50)]
+    assert ("event", "phase_transition") not in rows
+    dropped = [m.payload for m in await c.bus.tail(topic="observation") if m.payload.get("kind")]
+    assert [(p["kind"], p["cancelled_task_ids"]) for p in dropped if "cancelled_task_ids" in p] == [
+        ("tasks_cancelled_on_phase_transition", [queued.task_id])
+    ]
+    entered = next(
+        line
+        for line in phase_transitions.phase_status_summary(c.shared_state).splitlines()
+        if line.startswith("entered")
+    )
+    assert entered.endswith(f" reason={reason}")
+    # A marker row written inside the phase does not replace the reason the phase was entered for.
+    ps.append_phase_history_event(c.shared_state, reason="in_phase_marker")
+    assert f" reason={reason}" in phase_transitions.phase_status_summary(c.shared_state)
 
 
 @pytest.mark.asyncio
 async def test_phase_transition_waits_for_a_running_specialist(cyclic_coordinator):
     c = cyclic_coordinator
     await _noop_phase_side_effects(c)
-    _arm_explore_to_sweep(c.shared_state)
+    _arm_explore_to_cycle_end(c.shared_state)
 
     running, _ = await c.tasks.create_or_return_existing(
         TaskSpec(
@@ -177,27 +208,7 @@ async def test_phase_transition_waits_for_a_running_specialist(cyclic_coordinato
 
     await c.tasks.transition(running.task_id, "cancelled", evidence={"reason": "stopped"})
     await c.phase_machine.advance_phase_if_needed()
-    assert c.shared_state.phase == ps.PHASE_SWEEP
-
-
-@pytest.mark.asyncio
-async def test_phase_transition_preserves_target_phase_queued_task(cyclic_coordinator):
-    c = cyclic_coordinator
-    await _noop_phase_side_effects(c)
-    _arm_explore_to_sweep(c.shared_state)
-
-    queued, _ = await c.tasks.create_or_return_existing(
-        TaskSpec(
-            kind="conc_sweep",
-            params={},
-            idempotency_key="queued-conc-sweep",
-        ),
-    )
-
-    await c.phase_machine.advance_phase_if_needed()
-
-    assert c.shared_state.phase == ps.PHASE_SWEEP
-    assert (await c.tasks.get(queued.task_id)).state == "queued"
+    assert c.shared_state.phase == ps.PHASE_CYCLE_END
 
 
 @pytest.mark.asyncio
@@ -227,8 +238,8 @@ async def test_phase_transition_preserves_close_report_task(cyclic_coordinator):
 async def _build_minimal_coord(tmp_path: Path, monkeypatch):
     """Build a minimal Coordinator with no real GPU pool (capacity=0)."""
     from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
-    from hyperloom.orchestrator.roles.mock_backend import MockBackend, ScriptedPlan
     from hyperloom.orchestrator.state.shared_state import SharedState
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     for _var in (
         "TP",
@@ -248,18 +259,13 @@ async def _build_minimal_coord(tmp_path: Path, monkeypatch):
     state.save(sd)
 
     idle_plan = ScriptedPlan(turns=[])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
+    backends = {"orchestration": MockBackend(idle_plan)}
     from .conftest import seed_target_analysis_marker
 
     seed_target_analysis_marker(sd)
     return Coordinator(
         session_dir=sd,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
 

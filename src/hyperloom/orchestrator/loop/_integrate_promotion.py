@@ -12,12 +12,12 @@ from hyperloom_common.coerce import to_str_list
 from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 
-from ..actions.executors._integrate_vocabulary import KEEP_STATUSES
+from ..actions.executors.integrate._integrate_vocabulary import KEEP_STATUSES
+from ..launch_controls import LAUNCH_CONTROL_KEYS
 from ..measurement.integrate_performance import integrate_measurement_fields
 from ..measurement.runtime_findings import KEEP_REASON_CORRECTNESS_FIX
-from ..state.task_registry import Task
+from ..state.task_registry import Task, confirmed_result
 from ._keep_patch_column import _is_patch_column_keep, _lever_for_keep, _source_layer_handles
-from .launch_controls import LAUNCH_CONTROL_KEYS
 from ._promote_outcome import IntegrateRecoveryIncomplete, _PromoteOutcome
 
 log = logging.getLogger(__name__)
@@ -50,31 +50,6 @@ def _integrate_marker_verdict(status: str, phase: str) -> str:
     return "incomplete"
 
 
-def _confirmed_task_outcome(task: Task) -> dict[str, Any] | None:
-    """Read a task's own record of the result its executor produced.
-
-    ``SubAgentRunner`` writes the full outcome onto the task row before the
-    ``delegated_result`` reaches the bus, so a crash inside that window leaves
-    the verdict durable here and nowhere else. An unconfirmed physical cleanup
-    makes that outcome diagnostic only — the work it describes may still hold
-    resources — so it is not returned.
-
-    TODO: ``bringup.reconcile._terminal_by_observation`` reads the same evidence
-    shape under slightly different rules; the two want one reader.
-    """
-    for entry in reversed(getattr(task, "history", None) or []):
-        if not isinstance(entry, dict):
-            continue
-        evidence = entry.get("evidence")
-        if not isinstance(evidence, dict) or not isinstance(evidence.get("outcome"), dict):
-            continue
-        if evidence.get("cleanup_confirmed") is not True:
-            return None
-        result = evidence["outcome"].get("result")
-        return result if isinstance(result, dict) else None
-    return None
-
-
 class _IntegrateMarker(NamedTuple):
     phase: str
     outcome: dict[str, Any] | None
@@ -84,14 +59,9 @@ class _IntegrateMarker(NamedTuple):
 def _integrate_marker_of(pending: Mapping[str, Any], task: Task | None) -> _IntegrateMarker:
     recovery = pending.get("recovery")
     phase = str(recovery.get("phase") or "") if isinstance(recovery, dict) else ""
-    outcome = _confirmed_task_outcome(task) if task is not None else None
+    outcome = confirmed_result(task) if task is not None else None
     verdict = _integrate_marker_verdict(str((outcome or {}).get("status") or ""), phase) if outcome else ""
     return _IntegrateMarker(phase=phase, outcome=outcome, verdict=verdict)
-
-
-class _KeptResultScan(NamedTuple):
-    scanned: bool
-    kept: dict[str, Any] | None
 
 
 def _task_recorded_a_result(task: Task) -> bool:
@@ -294,11 +264,7 @@ class IntegratePromotionMixin:
         pending = self.shared_state.pending_integrate
         task_id = str(getattr(task, "task_id", "") or "")
         matches = isinstance(pending, dict) and bool(task_id) and pending.get("task_id") == task_id
-        failed = (
-            result.get("error_class") == "integrate_restore_incomplete"
-            or bool(result.get("recovery_errors"))
-            or bool(result.get("stash_restore_error"))
-        )
+        failed = result.get("error_class") == "integrate_restore_incomplete" or bool(result.get("recovery_errors"))
         if not matches and not failed:
             return None
         recovery = pending.get("recovery") if matches else None
@@ -316,8 +282,7 @@ class IntegratePromotionMixin:
         self.shared_state.save(self.session_dir)
         raise IntegrateRecoveryIncomplete(
             f"integrate recovery is incomplete or inconsistent for task={task_id!r}: "
-            f"phase={phase!r}, status={status!r}, errors={result.get('recovery_errors')!r}, "
-            f"stash_restore_error={result.get('stash_restore_error')!r}"
+            f"phase={phase!r}, status={status!r}, errors={result.get('recovery_errors')!r}"
         )
 
     async def _promote_integrate_patch(
@@ -344,9 +309,6 @@ class IntegratePromotionMixin:
             self.shared_state.pending_integrate = {}
             changed = True
         outcome.verdict = _integrate_verdict(status, lifted=lifted, kept=kept_flag)
-        # A measured integrate counts either way; KEEP/REVERT is a later judgement.
-        if new_tput is not None:
-            self.shared_state.gain_gated_action_count += 1
         if (
             lifted
             and not enablement_landing
@@ -356,8 +318,6 @@ class IntegratePromotionMixin:
             self._enqueue_agent_keep_outbox(
                 stack_index=len(self.shared_state.optimization_stack) - 1,
                 result=result,
-                task=task,
-                include_patches=True,
             )
         outcome.changed = changed
 
@@ -424,21 +384,3 @@ class IntegratePromotionMixin:
                 watermark_reason="integrate_patch_keep_watermark",
             )
         return lifted
-
-    async def _promote_conc_sweep(
-        self,
-        result: dict,
-        task: "Task | None",
-        outcome: _PromoteOutcome,
-    ) -> None:
-        """Promote a conc_sweep result: record_conc_sweep + save; discovery-only.
-
-        No audit attempt is written: ``record_action_attempt`` returns early for
-        any kind outside ``_AUDIT_ACTIONS``, which conc_sweep is not in. The
-        conc_sweep event carries the skip reason, the budget verdict and the
-        summary instead.
-        """
-        outcome.early_return = True
-        # Write last_conc_sweep so the SWEEP exit logic can distinguish an honest sweep_done from a no-pair sweep_failed.
-        self.shared_state.record_conc_sweep(result)
-        self.shared_state.save(self.session_dir)

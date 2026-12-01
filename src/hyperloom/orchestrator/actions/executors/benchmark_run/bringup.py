@@ -7,37 +7,13 @@ from __future__ import annotations
 
 import gzip
 import logging
-import re
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from hyperloom.inference_optimizer.grid_server_args import with_capture_disabled
-from ....state.failure_evidence import KV_CACHE_OOM_MARKERS, SUBPROCESS_NONZERO
 
 log = logging.getLogger(__name__)
-
-# Time limit for heuristic CLI-error matching; explicit configuration validation is independent of runtime.
-FAST_EXIT_THRESHOLD_SEC = 30.0
-_ARG_ERROR_CLASS = "fast_exit_arg_error"
-_ARG_ERROR_PATTERNS = (
-    "unrecognized arguments",
-    "invalid choice",
-    "Unknown attention backend",
-    "not a valid",
-)
-_ARG_ERROR_CONTEXT_PATTERNS = (
-    "argument",
-    "argparse",
-    "backend",
-    "choice",
-    "cli",
-    "invalid",
-    "option",
-    "flag",
-    "unknown",
-)
 
 
 # Strong cuda-graph capture markers: stream-capture incompatibility, reliably recoverable by disabling cuda-graph.
@@ -78,14 +54,6 @@ _ATTEMPTS_DIRNAME = "attempts"
 #: that produced no log retains nothing, so the index cannot be counted off the
 #: retained directories.
 _ATTEMPT_COUNTER_NAME = "next_index"
-
-# Both timestamp shapes a served model writes: SGLang stamps a full date,
-# vLLM's default formatter omits the year.
-_SERVER_LOG_CLOCK = re.compile(r"(?:(\d{4})-)?(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
-
-#: Substituted for a year the log did not print. A leap year, so a Feb-29 line
-#: still parses; only the difference between two stamps is used.
-_CLOCK_ASSUMED_YEAR = 2000
 
 
 @dataclass(frozen=True)
@@ -134,40 +102,6 @@ def read_bringup_log(path: Path) -> BringupLog:
         log.warning("bringup: server log %s could not be read (%s)", path, exc)
         return BringupLog("", DEGRADED_UNREADABLE)
     return BringupLog(data.decode("utf-8", "replace"))
-
-
-def server_child_elapsed_sec(server_log_text: str) -> float:
-    """Return how long the server child ran, on the server child's own clock.
-
-    Taken from the log's timestamps rather than the wrapper's spawn-to-return
-    wall-clock, which also covers materialisation, the client and teardown.
-
-    Args:
-        server_log_text: Text read from the server child's log.
-
-    Returns:
-        float: Seconds between the first and last timestamped line, or ``0.0``
-        when fewer than two lines carry a parseable timestamp.
-    """
-    stamps: list[datetime] = []
-    for match in _SERVER_LOG_CLOCK.finditer(server_log_text):
-        year, month, day, hour, minute, second = match.groups()
-        try:
-            stamps.append(
-                datetime(
-                    int(year or _CLOCK_ASSUMED_YEAR),
-                    int(month),
-                    int(day),
-                    int(hour),
-                    int(minute),
-                    int(second),
-                )
-            )
-        except ValueError:
-            continue
-    if len(stamps) < 2:
-        return 0.0
-    return max(0.0, (stamps[-1] - stamps[0]).total_seconds())
 
 
 def open_bringup_attempt(output_dir: Path) -> int:
@@ -268,6 +202,7 @@ _DISABLE_CUDA_GRAPH_FLAGS = {
     "sglang": "--disable-cuda-graph",
     "vllm": "--compilation-config.cudagraph_mode NONE",
     "atom": "--enforce-eager",
+    "llamacpp": "",  # llama-server takes no option for it
 }
 
 
@@ -281,22 +216,5 @@ def _disable_cuda_graph_flag(framework: str) -> str:
 
 def _with_cuda_graph_disabled(extra_server_args: str, framework: str) -> str:
     """Apply the framework-correct disable-cuda-graph flag once (idempotent)."""
-    return with_capture_disabled(extra_server_args or "", _disable_cuda_graph_flag(framework))
-
-
-def _classify_subprocess_error(elapsed_sec: float, stderr_tail: str) -> str:
-    """Recognize KV-cache OOM, configuration validation, and fast argument failures."""
-    tail = (stderr_tail or "").lower()
-    # KV-cache OOM can surface long after weight load; match before the fast-exit elapsed gate below.
-    if any(m in tail for m in KV_CACHE_OOM_MARKERS):
-        return "kv_cache_oom"
-    # Config validation can follow slow framework imports; elapsed time does not change its cause.
-    if re.search(r"\bvalidation errors? for cacheconfig\b", tail):
-        return _ARG_ERROR_CLASS
-    if elapsed_sec >= FAST_EXIT_THRESHOLD_SEC:
-        return SUBPROCESS_NONZERO
-    if any(p.lower() in tail for p in _ARG_ERROR_PATTERNS):
-        return _ARG_ERROR_CLASS
-    if "valueerror:" in tail and any(p in tail for p in _ARG_ERROR_CONTEXT_PATTERNS):
-        return _ARG_ERROR_CLASS
-    return SUBPROCESS_NONZERO
+    flag = _disable_cuda_graph_flag(framework)
+    return with_capture_disabled(extra_server_args or "", flag) if flag else extra_server_args or ""

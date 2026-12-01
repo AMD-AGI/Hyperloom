@@ -20,12 +20,14 @@ __all__ = [
     "AVOID_NODES_KEY",
     "IDEMPOTENCY_KEY",
     "NODE_NAME_KEY",
+    "PENDING_TIMEOUT_KEY",
     "PLATFORM_METADATA_KEYS",
     "PRIORITY_KEY",
     "SAME_NODE_KEY",
     "SIGNING_PUBLIC_KEY",
-    "WORKSPACE_KEY",
     "CommandResult",
+    "DirEntry",
+    "EntryKind",
     "Role",
     "Sandbox",
     "SandboxCreateFailed",
@@ -38,16 +40,16 @@ __all__ = [
     "SandboxUnavailable",
 ]
 
-#: Which key a caller uses: a measurement runner, a sub-run, or a dev sandbox.
-Role = Literal["measurement", "subrun", "dev"]
+#: Which key a caller uses: a measurement runner or a dev sandbox.
+Role = Literal["measurement", "dev"]
 
 #: Metadata the caller writes.
 IDEMPOTENCY_KEY = "agent-sandbox.io/idempotency-key"
 AVOID_NODES_KEY = "agent-sandbox.io/avoid-nodes"  # comma-separated node names
 PRIORITY_KEY = "agent-sandbox.io/priority"
-#: The workspace a sandbox is created in, which a key whose user may create in several must name (a SaFE key used
-#: directly); a Claw grant's key names its own.
-WORKSPACE_KEY = "agent-sandbox.io/workspace"
+#: How long, in whole seconds (1 to 86400), the service may keep the sandbox queued before it runs; a sandbox still not
+#: running then is deleted and its create answered ``pending_timeout``. Unset, the template's own limit applies.
+PENDING_TIMEOUT_KEY = "agent-sandbox.io/pending-timeout"
 
 #: Metadata only the platform writes; a caller that passes one is refused.
 NODE_NAME_KEY = "agent-sandbox.io/node-name"
@@ -143,6 +145,25 @@ class CreateOptions:
     wait_sec: float = 60
 
 
+#: What a directory entry is, read without following it: a link is a link, whatever it points at.
+EntryKind = Literal["file", "dir", "link", "other"]
+
+
+@dataclass(frozen=True)
+class DirEntry:
+    """One entry of a directory as :meth:`Sandbox.list_entries` reads it: never through a link.
+
+    Attributes:
+        name: The entry's name in its directory.
+        kind: ``file`` (a regular file), ``dir``, ``link`` (a symbolic link, never followed) or ``other``.
+        size: The size in bytes the listing reports; 0 where it reports none.
+    """
+
+    name: str
+    kind: EntryKind
+    size: int = 0
+
+
 class Sandbox(Protocol):
     """One isolated execution environment, bound to the role that created it."""
 
@@ -160,8 +181,8 @@ class Sandbox(Protocol):
     def copy_out(self, path: str, dest: Path) -> int:
         """Stream a (possibly large) file to ``dest``; return the byte count."""
 
-    def list_dir(self, path: str) -> list[str]:
-        """Return the entry names of the directory ``path``, sorted."""
+    def list_entries(self, path: str) -> list[DirEntry]:
+        """The entries of the directory ``path``, sorted by name, each read without following a link."""
 
     def run(
         self,

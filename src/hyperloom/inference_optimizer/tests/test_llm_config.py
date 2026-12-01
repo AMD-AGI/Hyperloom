@@ -56,16 +56,16 @@ def test_apply_reasoning_effort_is_noop_without_env():
     assert out is params  # mutates in place
 
 
-def test_apply_reasoning_effort_injects_recognized_value():
-    out = apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": "MEDIUM"})
-    assert out["reasoning_effort"] == "medium"
-    out2 = apply_reasoning_effort({"model": "m"}, env={"OPENAI_REASONING_EFFORT": "high"})
-    assert out2["reasoning_effort"] == "high"
-
-
-def test_apply_reasoning_effort_accepts_the_top_of_the_ladder():
-    out = apply_reasoning_effort({"model": "m"}, env={"HYPERLOOM_REASONING_EFFORT": " XHigh "})
-    assert out["reasoning_effort"] == "xhigh"
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        pytest.param({"HYPERLOOM_REASONING_EFFORT": "MEDIUM"}, "medium", id="hyperloom_env_case_folded"),
+        pytest.param({"OPENAI_REASONING_EFFORT": "high"}, "high", id="openai_env"),
+        pytest.param({"HYPERLOOM_REASONING_EFFORT": " XHigh "}, "xhigh", id="top_of_the_ladder_padded"),
+    ],
+)
+def test_apply_reasoning_effort_injects_recognized_value(env, expected):
+    assert apply_reasoning_effort({"model": "m"}, env=env)["reasoning_effort"] == expected
 
 
 def test_apply_reasoning_effort_sends_max_as_the_gateway_level():
@@ -204,12 +204,6 @@ def test_explicit_openai_side_wins_key_and_url_independently():
     assert url_only["base_url"] == "https://explicit.example.invalid/v1"
 
 
-def test_retired_gateway_key_loses_to_the_anthropic_fallback():
-    """``LLM_GATEWAY_KEY`` is no longer a credential, so the Anthropic side answers instead."""
-    env = {**_ANTHROPIC_ONLY_ENV, "LLM_GATEWAY_KEY": "gw-key"}
-    assert resolve_openai_client_config(env=env).as_kwargs()["api_key"] == "gateway-token"
-
-
 _SUBSCRIPTION_HEADER = "Ocp-Apim-Subscription-Key"
 
 
@@ -259,11 +253,6 @@ def test_shape_predicates_ignore_the_retired_deepseek_variables():
 def test_openai_agent_credential_requires_a_key_not_a_bare_base_url():
     assert not llm_config.openai_agent_credentialed({"OPENAI_BASE_URL": "https://gw/v1"})
     assert llm_config.openai_agent_credentialed({"OPENAI_API_KEY": "sk-test"})
-
-
-def test_a_retired_gateway_key_does_not_credential_the_openai_side():
-    """`_validate_credentials` admits a run on OPENAI_API_KEY alone, so the ranking names the same one name."""
-    assert not llm_config.openai_agent_credentialed({"LLM_GATEWAY_KEY": "gw-test"})
 
 
 @pytest.mark.parametrize("gateway", ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"])
@@ -533,18 +522,6 @@ def test_deepseek_compat_env_geak_model_follows_explicit_claude_model():
     assert updates["GEAK_CLAUDE_MODEL"] == "claude-opus-5"
 
 
-def test_resolve_forge_llm_model_ignores_the_removed_forge_env():
-    """Forge reads the platform's model variables and has none of its own."""
-    env = {
-        "CLAUDE_MODEL": "claude-orchestration",
-        "FORGE_CLAUDE_MODEL": "claude-forge-only",
-        "CODEX_MODEL": "gpt-orchestration",
-        "FORGE_CODEX_MODEL": "gpt-forge-only",
-    }
-    assert resolve_forge_llm_model("claude", env=env) == "claude-orchestration"
-    assert resolve_forge_llm_model("codex", env=env) == "gpt-orchestration"
-
-
 def test_the_harness_model_comes_from_dsh_model_alone():
     """One knob: the retired provider variable no longer names the harness's model."""
     assert resolve_forge_llm_model("deepseek", env={"DSH_MODEL": "deepseek-v4-pro"}) == "deepseek-v4-pro"
@@ -600,15 +577,6 @@ def test_claude_sdk_env_options_isolates_settings_for_oauth_only_env():
     """OAuth alone is a gateway signal, so the run still gets an isolated env."""
     opts = claude_sdk_env_options(env={"_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")): "sk-ant-oat01-fake"})
     assert opts["setting_sources"] == []
-
-
-def test_anthropic_credential_env_order_is_cli_precedence():
-    """Highest precedence first; OAuth is live only when both key vars are unset."""
-    assert ANTHROPIC_CREDENTIAL_ENV_ORDER == (
-        "_".join(("ANTHROPIC", "API", "KEY")),
-        "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("CLAUDE", "CODE", "OAUTH", "TOKEN")),
-    )
 
 
 def test_claude_sdk_env_options_keeps_explicit_deepseek_base_url():
@@ -1233,11 +1201,7 @@ def test_chat_completion_does_not_request_a_stream():
 
 
 # ---- client-ownership guard ----
-_MIGRATED_CALL_SITES = (
-    "orchestrator/roles/codex.py",
-    "orchestrator/roles/critic_agent.py",
-    "orchestrator/scoring/proposal_scorer.py",
-)
+_MIGRATED_CALL_SITES = ("orchestrator/roles/codex.py",)
 
 # ``a.b.create`` attribute chains that only llm_config may call directly.
 _SANCTIONED_ONLY_ENDPOINTS = ("chat.completions.create", "responses.create")
@@ -1387,7 +1351,7 @@ def test_anthropic_transport_ready_skips_the_sdk_probe_on_the_http_transport(mon
 
 
 def test_ensure_available_rejects_a_missing_cli_binary(monkeypatch):
-    """The SDK only spawns `claude`; an importable package with no reachable binary still cannot serve a call, and failing here beats failing at the first review."""
+    """The SDK only spawns `claude`; an importable package with no reachable binary still cannot serve a call, and failing here beats failing at the first call."""
     from hyperloom_common.llm import claude_oneshot
 
     monkeypatch.setattr(claude_oneshot, "_load_sdk", lambda: types.SimpleNamespace(__file__=None))

@@ -9,9 +9,31 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import dataclasses
+
 import pytest
 
+from hyperloom_common.gpu_card import GpuCard
 from hyperloom.inference_optimizer import roofline_ceiling as rc
+from hyperloom.inference_optimizer import roofline_model_meta as rmm
+from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
+
+R9700_CARD = GpuCard("AMD Radeon AI PRO R9700", "7551", "gfx1201", 64, 32624, 640.0, 2920)
+
+
+@pytest.fixture(autouse=True)
+def _empty_tracelens_checkout(monkeypatch, tmp_path_factory):
+    """A TraceLens checkout with no arch JSON, so a peak is measured only where a test plants one."""
+    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path_factory.mktemp("tracelens")))
+
+
+def _plant_arch_json(monkeypatch, root: Path, name: str, max_achievable_tflops: dict) -> None:
+    """Make ``root`` the TraceLens checkout, its arch dir holding ``<name>.json`` with these measured peaks."""
+    arch_dir = root / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch"
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    spec = {"name": name, "mem_bw_gbps": 6000, "max_achievable_tflops": max_achievable_tflops}
+    (arch_dir / f"{name}.json").write_text(json.dumps(spec), encoding="utf-8")
+    monkeypatch.setenv("TRACELENS_ROOT", str(root))
 
 
 # ---- op formulas ----
@@ -19,18 +41,6 @@ from hyperloom.inference_optimizer import roofline_ceiling as rc
 
 def test_gemm_flops_is_two_mnk():
     assert rc._gemm_flops(M=4, N=8, K=16) == 2.0 * 4 * 8 * 16
-
-
-def test_gemm_bytes_separates_activation_from_weight_precision():
-    """A quantized weight is read at its own width; activations stay bf16."""
-    m, n, k = 4, 8, 16
-    both_fp8 = rc._gemm_bytes(M=m, N=n, K=k, weight_bpe=1.0)
-    assert both_fp8 == m * k * 1.0 + k * n * 1.0 + m * n * 1.0
-
-    split = rc._gemm_bytes(M=m, N=n, K=k, weight_bpe=1.0, act_bpe=2.0)
-    assert split == m * k * 2.0 + k * n * 1.0 + m * n * 2.0
-    # Only the weight read stays narrow, so the split total is the larger one.
-    assert split > both_fp8
 
 
 def test_sdpa_flops_counts_both_matmuls():
@@ -86,7 +96,7 @@ def test_fused_moe_bytes_defaults_activations_to_the_weight_width():
 # ---- compute_roofline_from_perfmodel ----
 
 
-def _dense_meta(**over) -> rc.ModelMeta:
+def _dense_meta(**over) -> rmm.ModelMeta:
     """A small dense model whose every PerfModel input is populated."""
     base = dict(
         weight_bytes=16 * 1024**3,
@@ -101,15 +111,17 @@ def _dense_meta(**over) -> rc.ModelMeta:
     )
     base.update(over)
     base.setdefault("expert_weight_dtype_bytes", base["weight_dtype_bytes"])
-    return rc.ModelMeta(**base)
+    return rmm.ModelMeta(**base)
 
 
 def _perfmodel(meta=None, **over):
-    kw = dict(gpu_type="mi300x", num_gpus=1, precision_tag="bf16", concurrency=8, isl=128, osl=64)
+    kw = dict(card=MI325X_CARD, platform="mi325x", num_gpus=1, precision_tag="bf16", concurrency=8, isl=128, osl=64)
     kw.update(over)
     return rc.compute_roofline_from_perfmodel(
         meta=meta or _dense_meta(),
-        target=rc.ComputeTarget(gpu_type=kw["gpu_type"], num_gpus=kw["num_gpus"], precision_tag=kw["precision_tag"]),
+        target=rc.ComputeTarget(
+            card=kw["card"], platform=kw["platform"], num_gpus=kw["num_gpus"], precision_tag=kw["precision_tag"]
+        ),
         shape=rc.DecodeShape(isl=kw["isl"], osl=kw["osl"], concurrency=kw["concurrency"]),
     )
 
@@ -139,25 +151,12 @@ def test_perfmodel_decode_sits_between_its_own_memory_and_compute_ceilings():
     assert out.bound_kind == slower
 
 
-def test_perfmodel_uses_vendor_peak_when_achievable_spec_is_absent():
-    out = _perfmodel(gpu_type="mi355x")
+def test_perfmodel_reads_the_card_bandwidth_and_vendor_peak_when_tracelens_measured_none():
+    out = _perfmodel(card=MI355X_CARD, platform="mi355x")
 
     assert out is not None
     assert out.hbm_bw_gbps == pytest.approx(8000.0)
     assert out.peak_achievable_tflops == pytest.approx(2516.6)
-
-
-def test_perfmodel_uses_the_r9700_vendor_peak():
-    out = _perfmodel(gpu_type="r9700")
-
-    assert out is not None
-    assert out.hbm_bw_gbps == pytest.approx(640.0)
-    assert out.peak_achievable_tflops == pytest.approx(191.0)
-
-
-def test_r9700_claims_no_fp4_compute_peak():
-    assert rc.resolve_compute_peak_provenance("r9700", "bf16")["compute_peak_convention"] == "vendor"
-    assert rc.resolve_compute_peak_provenance("r9700", "mxfp4")["compute_peak_convention"] == "unknown"
 
 
 def test_perfmodel_routes_a_moe_model_through_the_fused_expert_op():
@@ -179,8 +178,9 @@ def test_perfmodel_declines_what_it_cannot_model():
     assert _perfmodel(_dense_meta(hidden_size=0)) is None
     assert _perfmodel(_dense_meta(num_attention_heads=0)) is None
     assert _perfmodel(_dense_meta(num_layers=0)) is None
-    # Unknown GPU, and a GPU with no achievable TFLOPS at this precision.
-    assert _perfmodel(gpu_type="h100") is None
+    # No card, a card that reports no bandwidth, and a precision the card has no peak at.
+    assert _perfmodel(card=None) is None
+    assert _perfmodel(card=dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None)) is None
     assert _perfmodel(precision_tag="int3") is None
 
 
@@ -214,7 +214,7 @@ _DENSE_CFG = {
 
 
 def test_load_model_meta_reads_the_dense_shape(tmp_path):
-    meta = rc.load_model_meta(_write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8192))
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8192))
 
     assert meta.weight_bytes == 8192
     assert (meta.num_layers, meta.num_kv_heads, meta.hidden_size) == (4, 2, 512)
@@ -229,30 +229,30 @@ def test_load_model_meta_prefers_the_safetensors_index_over_the_shard_sizes(tmp_
     """The index records the byte-exact total; the shards on disk may be sparse."""
     d = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=10)
     (d / "model.safetensors.index.json").write_text(json.dumps({"metadata": {"total_size": 123456}}), encoding="utf-8")
-    assert rc.load_model_meta(d).weight_bytes == 123456
+    assert rmm.load_model_meta(d).weight_bytes == 123456
 
 
 def test_load_model_meta_falls_back_when_the_index_is_unusable(tmp_path):
     d = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=777)
     (d / "model.safetensors.index.json").write_text("{not json", encoding="utf-8")
-    assert rc.load_model_meta(d).weight_bytes == 777
+    assert rmm.load_model_meta(d).weight_bytes == 777
 
 
 def test_load_model_meta_takes_the_head_dim_the_config_states(tmp_path):
     """An explicit head_dim wins over hidden_size / heads, which need not divide."""
     cfg = {**_DENSE_CFG, "head_dim": 128}
-    assert rc.load_model_meta(_write_model(tmp_path / "m", cfg)).head_dim == 128
+    assert rmm.load_model_meta(_write_model(tmp_path / "m", cfg)).head_dim == 128
 
 
 def test_load_model_meta_treats_a_missing_kv_head_count_as_multi_head(tmp_path):
     cfg = {k: v for k, v in _DENSE_CFG.items() if k != "num_key_value_heads"}
-    assert rc.load_model_meta(_write_model(tmp_path / "m", cfg)).num_kv_heads == 8
+    assert rmm.load_model_meta(_write_model(tmp_path / "m", cfg)).num_kv_heads == 8
 
 
 def test_load_model_meta_sizes_weights_by_the_quantization_method(tmp_path):
     """quant_method outranks torch_dtype: the checkpoint is stored quantized."""
     cfg = {**_DENSE_CFG, "quantization_config": {"quant_method": "fp8"}}
-    assert rc.load_model_meta(_write_model(tmp_path / "m", cfg)).weight_dtype_bytes == 1.0
+    assert rmm.load_model_meta(_write_model(tmp_path / "m", cfg)).weight_dtype_bytes == 1.0
 
 
 def test_load_model_meta_decomposes_a_moe_checkpoint(tmp_path):
@@ -263,7 +263,7 @@ def test_load_model_meta_decomposes_a_moe_checkpoint(tmp_path):
         "num_experts_per_tok": 2,
         "moe_intermediate_size": 256,
     }
-    meta = rc.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
 
     assert (meta.num_experts, meta.experts_per_tok) == (8, 2)
     assert 0 < meta.expert_weight_bytes < meta.weight_bytes
@@ -284,7 +284,7 @@ def test_load_model_meta_sizes_routed_experts_at_their_own_precision(tmp_path):
         "quantization_config": {"quant_method": "fp8"},
         "expert_dtype": "fp4",
     }
-    meta = rc.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=64 * 1024**2))
 
     assert meta.weight_dtype_bytes == 1.0
     assert meta.expert_weight_dtype_bytes == 0.5
@@ -308,19 +308,19 @@ _QUARK_MXFP4_QUANT_CFG = {
 
 def test_quant_config_weight_bytes_reads_the_nested_quark_weight_spec():
     """quant_method says "quark"; only the nested weight spec names the precision."""
-    assert rc._resolve_quant_config_weight_bytes(_QUARK_MXFP4_QUANT_CFG) == 0.5
+    assert rmm._resolve_quant_config_weight_bytes(_QUARK_MXFP4_QUANT_CFG) == 0.5
 
 
 def test_quant_config_weight_bytes_still_takes_a_precision_named_method():
     """The flat HF form keeps working: the method itself is the precision."""
-    assert rc._resolve_quant_config_weight_bytes({"quant_method": "fp8"}) == 1.0
+    assert rmm._resolve_quant_config_weight_bytes({"quant_method": "fp8"}) == 1.0
     # ``awq``/``gptq`` name a 4-bit method the dtype table does not carry.
-    assert rc._resolve_quant_config_weight_bytes({"quant_method": "awq"}) == 0.5
+    assert rmm._resolve_quant_config_weight_bytes({"quant_method": "awq"}) == 0.5
 
 
 def test_quant_config_weight_bytes_reads_compressed_tensors_bit_widths():
     cfg = {"quant_method": "compressed-tensors", "config_groups": {"group_0": {"weights": {"num_bits": 4}}}}
-    assert rc._resolve_quant_config_weight_bytes(cfg) == 0.5
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 0.5
 
 
 def test_quant_config_weight_bytes_takes_the_precision_most_groups_agree_on():
@@ -333,11 +333,11 @@ def test_quant_config_weight_bytes_takes_the_precision_most_groups_agree_on():
             "*.mlp.experts.down_proj": {"weight": {"dtype": "fp4"}},
         },
     }
-    assert rc._resolve_quant_config_weight_bytes(cfg) == 0.5
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 0.5
     # Same groups, opposite majority -> opposite answer, from the counts alone.
     cfg["layer_quant_config"]["*.mlp.experts.*"] = {"weight": {"dtype": "fp8"}}
     cfg["layer_quant_config"]["*.mlp.experts.down_proj"] = {"weight": {"dtype": "fp8"}}
-    assert rc._resolve_quant_config_weight_bytes(cfg) == 1.0
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 1.0
 
 
 def test_quant_config_weight_bytes_breaks_a_tie_toward_the_wider_type():
@@ -350,7 +350,7 @@ def test_quant_config_weight_bytes_breaks_a_tie_toward_the_wider_type():
             "b": {"weight": {"dtype": "fp8"}},
         },
     }
-    assert rc._resolve_quant_config_weight_bytes(cfg) == 1.0
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 1.0
 
 
 def test_a_whole_checkpoint_scope_still_outranks_the_per_group_ones():
@@ -359,18 +359,18 @@ def test_a_whole_checkpoint_scope_still_outranks_the_per_group_ones():
         "global_quant_config": {"weight": {"dtype": "fp4"}},
         "layer_quant_config": {"a": {"weight": {"dtype": "fp8"}}, "b": {"weight": {"dtype": "fp8"}}},
     }
-    assert rc._resolve_quant_config_weight_bytes(cfg) == 0.5
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 0.5
 
 
 @pytest.mark.parametrize("quant_cfg", [None, {}, "fp8", {"quant_method": "unknown-toolkit"}])
 def test_quant_config_weight_bytes_is_silent_without_a_decisive_signal(quant_cfg):
     """No signal returns 0.0 so the caller falls back to the checkpoint dtype."""
-    assert rc._resolve_quant_config_weight_bytes(quant_cfg) == 0.0
+    assert rmm._resolve_quant_config_weight_bytes(quant_cfg) == 0.0
 
 
 def test_quant_config_weight_bytes_knows_mxfp8():
     """MiniMax-M3-MXFP8 names the method ``mxfp8`` with no nested weight spec."""
-    assert rc._resolve_quant_config_weight_bytes({"quant_method": "mxfp8"}) == 1.0
+    assert rmm._resolve_quant_config_weight_bytes({"quant_method": "mxfp8"}) == 1.0
 
 
 @pytest.mark.parametrize(
@@ -382,24 +382,24 @@ def test_quant_config_weight_bytes_knows_mxfp8():
     ],
 )
 def test_experts_per_tok_reads_every_alias_in_use(key, expected):
-    assert rc._derive_experts_per_tok({key: expected}) == expected
+    assert rmm._derive_experts_per_tok({key: expected}) == expected
 
 
 def test_experts_per_tok_prefers_the_canonical_spelling():
-    assert rc._derive_experts_per_tok({"num_experts_per_tok": 2, "top_k_experts": 9}) == 2
+    assert rmm._derive_experts_per_tok({"num_experts_per_tok": 2, "top_k_experts": 9}) == 2
 
 
 def test_experts_per_tok_is_zero_when_no_alias_is_present():
-    assert rc._derive_experts_per_tok({"num_experts": 8}) == 0
+    assert rmm._derive_experts_per_tok({"num_experts": 8}) == 0
 
 
 def test_moe_hidden_size_prefers_the_latent_expert_width():
     """Kimi-K3 runs its experts at ``routed_expert_hidden_size``, not ``hidden_size``."""
-    assert rc._derive_moe_hidden_size({"hidden_size": 7168, "routed_expert_hidden_size": 3584}) == 3584
+    assert rmm._derive_moe_hidden_size({"hidden_size": 7168, "routed_expert_hidden_size": 3584}) == 3584
 
 
 def test_moe_hidden_size_falls_back_to_the_residual_width():
-    assert rc._derive_moe_hidden_size({"hidden_size": 7168}) == 7168
+    assert rmm._derive_moe_hidden_size({"hidden_size": 7168}) == 7168
 
 
 def test_moe_decomposition_reads_a_gemma_style_topk_alias():
@@ -411,7 +411,7 @@ def test_moe_decomposition_reads_a_gemma_style_topk_alias():
         "num_hidden_layers": 30,
         "moe_intermediate_size": 704,
     }
-    _, total, experts, per_tok = rc._compute_expert_decomposition(cfg, weight_bytes=51_611_872_412, expert_bpe=2.0)
+    _, total, experts, per_tok = rmm._compute_expert_decomposition(cfg, weight_bytes=51_611_872_412, expert_bpe=2.0)
     assert (experts, per_tok) == (128, 8)
     assert total == 30 * 128 * 3 * 2816 * 704 * 2
 
@@ -427,19 +427,19 @@ def test_moe_decomposition_sizes_latent_experts_at_their_own_width():
         "moe_intermediate_size": 3072,
     }
     weight_bytes = 1_560_860_324_864
-    _, total, experts, _ = rc._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=0.5)
+    _, total, experts, _ = rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=0.5)
     assert experts == 896
     assert total == int(93 * 896 * 3 * 3584 * 3072 * 0.5)
     # The residual width would overshoot the checkpoint and safe-degrade.
     wide = {k: v for k, v in cfg.items() if k != "routed_expert_hidden_size"}
-    assert rc._compute_expert_decomposition(wide, weight_bytes=weight_bytes, expert_bpe=0.5)[2] == 0
+    assert rmm._compute_expert_decomposition(wide, weight_bytes=weight_bytes, expert_bpe=0.5)[2] == 0
 
 
 def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
     """A narrower expert width must shrink the MoE op, not just the guard math."""
 
     def _breakdown(moe_hidden):
-        meta = rc.ModelMeta(
+        meta = rmm.ModelMeta(
             weight_bytes=1_000_000,
             num_layers=4,
             num_kv_heads=2,
@@ -456,7 +456,7 @@ def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
         )
         b = rc.compute_roofline_from_perfmodel(
             meta=meta,
-            target=rc.ComputeTarget(gpu_type="mi355x", num_gpus=1, precision_tag="mxfp4"),
+            target=rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=1, precision_tag="mxfp4"),
             shape=rc.DecodeShape(isl=1024, osl=128, concurrency=8),
         )
         return next(o for o in b.ops if o.name == "moe_fused")
@@ -464,16 +464,6 @@ def test_perfmodel_sizes_the_moe_op_at_the_latent_expert_width(tmp_path):
     assert _breakdown(2048).bytes_moved < _breakdown(0).bytes_moved
     # 0 means "unset", which must behave exactly like the residual width.
     assert _breakdown(0).bytes_moved == _breakdown(4096).bytes_moved
-
-
-def test_a_checkpoint_sized_weight_shard_is_not_written_out(tmp_path):
-    """The reader only stats the shard, so a real checkpoint's size must cost neither memory nor disk."""
-    weight_bytes = int(4 * 512 * 3 * 512 * 2048 * 0.5 * 1.15)
-    shard = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=weight_bytes) / "model.safetensors"
-
-    stat = shard.stat()
-    assert stat.st_size == weight_bytes
-    assert stat.st_blocks * 512 < 1024**2
 
 
 def test_load_model_meta_keeps_a_quark_moe_checkpoint_decomposed(tmp_path):
@@ -488,14 +478,14 @@ def test_load_model_meta_keeps_a_quark_moe_checkpoint_decomposed(tmp_path):
     # Sized as the real checkpoint is: fp4 experts fit, bf16 experts would not.
     expert_elems = 4 * 512 * 3 * 512 * 2048  # layers * experts * 3 * hidden * moe_inter
     weight_bytes = int(expert_elems * 0.5 * 1.15)
-    meta = rc.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=weight_bytes))
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=weight_bytes))
 
     assert meta.weight_dtype_bytes == 0.5
     assert (meta.num_experts, meta.experts_per_tok) == (512, 10)
     assert meta.moe_intermediate_size == 2048
     assert meta.expert_weight_bytes == int(expert_elems * 0.5)
     # At bf16 the same config degrades to dense, which is the bug being pinned.
-    assert rc._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=2.0) == (
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=weight_bytes, expert_bpe=2.0) == (
         weight_bytes,
         0,
         0,
@@ -513,10 +503,10 @@ def test_perfmodel_attributes_the_moe_ffn_for_a_quark_checkpoint(tmp_path):
         "quantization_config": _QUARK_MXFP4_QUANT_CFG,
     }
     expert_elems = 4 * 512 * 3 * 512 * 2048
-    meta = rc.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=int(expert_elems * 0.5 * 1.15)))
+    meta = rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=int(expert_elems * 0.5 * 1.15)))
     breakdown = rc.compute_roofline_from_perfmodel(
         meta=meta,
-        target=rc.ComputeTarget(gpu_type="mi355x", num_gpus=8, precision_tag="mxfp4"),
+        target=rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=8, precision_tag="mxfp4"),
         shape=rc.DecodeShape(isl=8192, osl=1024, concurrency=64),
     )
 
@@ -536,7 +526,7 @@ def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
         "num_hidden_layers": 4,
         "moe_intermediate_size": 256,
     }
-    active, total, experts, per_tok = rc._compute_expert_decomposition(cfg, weight_bytes=1024, expert_bpe=2.0)
+    active, total, experts, per_tok = rmm._compute_expert_decomposition(cfg, weight_bytes=1024, expert_bpe=2.0)
     assert (active, total, experts, per_tok) == (1024, 0, 0, 0)
 
 
@@ -549,21 +539,21 @@ def test_moe_decomposition_degrades_when_the_experts_exceed_the_checkpoint():
     ],
 )
 def test_moe_decomposition_needs_a_complete_config(cfg):
-    assert rc._compute_expert_decomposition(cfg, weight_bytes=999, expert_bpe=2.0) == (999, 0, 0, 0)
+    assert rmm._compute_expert_decomposition(cfg, weight_bytes=999, expert_bpe=2.0) == (999, 0, 0, 0)
 
 
 def test_load_model_meta_declines_an_unreadable_model(tmp_path):
-    assert rc.load_model_meta("") is None
+    assert rmm.load_model_meta("") is None
     # A dir with a config but no weights, and one with weights but no config.
     no_weights = tmp_path / "a"
     no_weights.mkdir()
     (no_weights / "config.json").write_text(json.dumps(_DENSE_CFG), encoding="utf-8")
-    assert rc.load_model_meta(no_weights) is None
+    assert rmm.load_model_meta(no_weights) is None
 
     no_config = tmp_path / "b"
     no_config.mkdir()
     (no_config / "model.safetensors").write_bytes(b"\0" * 16)
-    assert rc.load_model_meta(no_config) is None
+    assert rmm.load_model_meta(no_config) is None
 
 
 def test_load_model_meta_declines_a_config_that_is_not_a_mapping(tmp_path):
@@ -571,13 +561,13 @@ def test_load_model_meta_declines_a_config_that_is_not_a_mapping(tmp_path):
     d.mkdir()
     (d / "config.json").write_text(json.dumps([1, 2, 3]), encoding="utf-8")
     (d / "model.safetensors").write_bytes(b"\0" * 16)
-    assert rc.load_model_meta(d) is None
+    assert rmm.load_model_meta(d) is None
 
 
 # ---- runtime weight precision ----
 
 
-def _load_small_moe_meta(tmp_path: Path, **over) -> rc.ModelMeta:
+def _load_small_moe_meta(tmp_path: Path, **over) -> rmm.ModelMeta:
     cfg = {
         **_DENSE_CFG,
         "num_hidden_layers": 2,
@@ -590,7 +580,7 @@ def _load_small_moe_meta(tmp_path: Path, **over) -> rc.ModelMeta:
         "moe_intermediate_size": 8,
         **over,
     }
-    return rc.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=16384))
+    return rmm.load_model_meta(_write_model(tmp_path / "m", cfg, weight_bytes=16384))
 
 
 def _launched_with(tmp_path: Path, server_args: str):
@@ -728,7 +718,7 @@ def _state(tmp_path: Path, benchmark: dict, **attrs):
 
     base = dict(
         baseline_config_path=str(cfg),
-        gpu_type="mi300x",
+        gpu_type="mi325x",
         model_path="",
         precision="",
         framework="",
@@ -758,7 +748,7 @@ def test_runtime_workload_prefers_the_benchmark_envs_over_state(tmp_path):
     st = _state(tmp_path, _serving_benchmark(tmp_path / "m"), tp=8, conc=99, isl=1, osl=2)
     rt = rc.resolve_runtime_workload(st)
     assert (rt.tp, rt.concurrency, rt.isl, rt.osl) == (1, 8, 128, 64)
-    assert rt.gpu_type == "mi300x"
+    assert rt.gpu_type == "mi325x"
     assert rt.framework == "sglang"
 
 
@@ -782,7 +772,8 @@ def test_runtime_workload_survives_an_unreadable_baseline_yaml(tmp_path):
     assert rc.resolve_runtime_workload(st).concurrency == 1
 
 
-def test_breakdown_from_state_reports_the_decode_ceiling(tmp_path):
+def test_breakdown_from_state_reports_the_decode_ceiling(tmp_path, monkeypatch):
+    publish_card(monkeypatch, MI325X_CARD)
     model = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8 * 1024**2)
     bd = rc.compute_roofline_breakdown_from_state(_state(tmp_path, _serving_benchmark(model)))
 
@@ -790,6 +781,14 @@ def test_breakdown_from_state_reports_the_decode_ceiling(tmp_path):
     assert bd.bound_kind in {"compute", "memory"}
     # The roofline takes the slower side, so the peak is the lower projection.
     assert bd.peak_tok_per_sec == pytest.approx(min(bd.mem_tok_per_sec, bd.cmp_tok_per_sec))
+
+
+def test_a_card_that_reports_no_bandwidth_has_no_ceiling(tmp_path, monkeypatch):
+    """The compute side alone would pass a memory-bound run off as compute-bound."""
+    publish_card(monkeypatch, dataclasses.replace(MI325X_CARD, memory_bandwidth_gbps=None))
+    model = _write_model(tmp_path / "m", _DENSE_CFG, weight_bytes=8 * 1024**2)
+
+    assert rc.compute_roofline_breakdown_from_state(_state(tmp_path, _serving_benchmark(model))) == rc._EMPTY_BREAKDOWN
 
 
 def test_breakdown_from_state_is_empty_when_the_model_is_unreadable(tmp_path):
@@ -927,74 +926,104 @@ def test_resolve_runtime_dtype_priority_and_ignores_workload_precision(tmp_path)
     assert act_floor.activation_dtype_bytes == 2.0
 
 
-def _peak_tables(monkeypatch, *, achievable: float, vendor: float) -> None:
-    monkeypatch.setitem(rc.HW_SPECS_ACHIEVABLE, "mi300x", {"peak_tflops": {"bf16": achievable}})
-    monkeypatch.setitem(rc.HW_SPECS, "mi300x", {"peak_tflops": {"bf16": vendor}})
+def test_compute_peak_reads_the_tracelens_arch_json_the_label_names(monkeypatch, tmp_path):
+    """A measured max-achievable peak in ``<LABEL>.json`` wins over the card's vendor peak, precision by precision."""
+    _plant_arch_json(monkeypatch, tmp_path, "MI325X", {"matrix_bf16": 843, "matrix_fp8": 0})
+    target = rc.ComputeTarget(card=MI325X_CARD, platform="mi325x", num_gpus=1, precision_tag="bfloat16")
+
+    assert rc.resolve_compute_peak_provenance(target) == {
+        "compute_peak_convention": "achievable",
+        "compute_peak_tflops": 843.0,
+        "compute_peak_source": "TraceLens arch JSON (max-achievable sustained)",
+    }
+    # A precision the JSON does not measure, or measures as zero, takes the card's vendor peak.
+    for tag, vendor in (("fp32", 163.4), ("fp8", 2614.9)):
+        provenance = rc.resolve_compute_peak_provenance(dataclasses.replace(target, precision_tag=tag))
+        assert (provenance["compute_peak_convention"], provenance["compute_peak_tflops"]) == ("vendor", vendor)
 
 
-def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero(monkeypatch):
-    # Vendor is a *different* positive value (500.0) so swapping the achievable-then-vendor order would change the
-    # result.
-    _peak_tables(monkeypatch, achievable=100.0, vendor=500.0)
+def test_compute_peak_takes_the_card_vendor_peak_without_a_readable_arch_json(monkeypatch, tmp_path):
+    target = rc.ComputeTarget(card=MI325X_CARD, platform="mi325x", num_gpus=1, precision_tag="bf16")
+    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == 1307.4
+    assert rc.resolve_compute_peak_provenance(target)["compute_peak_convention"] == "vendor"
+
+    _plant_arch_json(monkeypatch, tmp_path, "MI325X", {})
+    (tmp_path / "TraceLens" / "Agent" / "Analysis" / "utils" / "arch" / "MI325X.json").write_text("{", encoding="utf-8")
+    assert rc.resolve_compute_peak_provenance(target)["compute_peak_convention"] == "vendor"
+
+    assert rc.resolve_compute_peak_provenance(dataclasses.replace(target, card=None)) == {
+        "compute_peak_convention": "unknown",
+        "compute_peak_tflops": 0.0,
+        "compute_peak_source": "unavailable",
+    }
+
+
+@pytest.mark.parametrize(
+    ("tag", "precision"),
+    [
+        ("bfloat16", "bf16"),
+        ("float16", "fp16"),
+        ("float8_e4m3fn", "fp8"),
+        ("float8_e5m2", "fp8"),
+        ("FP8", "fp8"),
+        ("float32", "fp32"),
+        ("mxfp4", "fp4"),
+        ("float4", "fp4"),
+    ],
+)
+def test_each_spelling_of_a_precision_reads_the_peak_at_that_precision(monkeypatch, tmp_path, tag, precision):
+    target = rc.ComputeTarget(card=MI355X_CARD, platform="mi355x", num_gpus=1, precision_tag=tag)
+    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == MI355X_CARD.peak_tflops(precision)
+
+    _plant_arch_json(monkeypatch, tmp_path, "MI355X", {f"matrix_{precision}": 123.0})
+    assert rc.resolve_compute_peak_provenance(target)["compute_peak_tflops"] == 123.0
+
+
+def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero(monkeypatch, tmp_path):
+    # The measured peak (100.0) is far from the card's vendor peak (1307.4), so swapping the achievable-then-vendor
+    # order would change the result.
+    _plant_arch_json(monkeypatch, tmp_path / "measured", "MI325X", {"matrix_bf16": 100.0})
+    target = rc.ComputeTarget(card=MI325X_CARD, platform="mi325x", num_gpus=2, precision_tag="bf16")
 
     active = 1_000_000_000
     weight = 9_000_000_000
-    # achievable (100.0) must win over vendor (500.0).
     expected = (100.0 * 1e12 * 2) / (2.0 * active / 2.0)
     got = rc.compute_compute_bound_ceiling_tok_per_sec(
-        rc.ComputeTarget(gpu_type="mi300x", num_gpus=2, precision_tag="bf16"),
-        active_weight_bytes=active,
-        weight_bytes=weight,
-        weight_dtype_bytes=2.0,
+        target, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
     )
     assert got == pytest.approx(expected)
 
     # active→total-weight fallback (active_weight_bytes=0 falls back to weight_bytes).
     fallback = rc.compute_compute_bound_ceiling_tok_per_sec(
-        rc.ComputeTarget(gpu_type="mi300x", num_gpus=2, precision_tag="bf16"),
-        active_weight_bytes=0,
-        weight_bytes=weight,
-        weight_dtype_bytes=2.0,
+        target, active_weight_bytes=0, weight_bytes=weight, weight_dtype_bytes=2.0
     )
     assert fallback == pytest.approx((100.0 * 1e12 * 2) / (2.0 * weight / 2.0))
     assert fallback > 0.0
 
-    # Vendor-peak fallback: achievable absent (0.0), vendor-peak covers it.
-    _peak_tables(monkeypatch, achievable=0.0, vendor=200.0)
+    # Vendor-peak fallback: a checkout with no arch JSON for the label leaves the card's peak.
+    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "empty"))
+    one_gpu = dataclasses.replace(target, num_gpus=1)
     vendor_fallback = rc.compute_compute_bound_ceiling_tok_per_sec(
-        rc.ComputeTarget(gpu_type="mi300x", num_gpus=1, precision_tag="bf16"),
-        active_weight_bytes=active,
-        weight_bytes=weight,
-        weight_dtype_bytes=2.0,
+        one_gpu, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
     )
-    assert vendor_fallback == pytest.approx((200.0 * 1e12) / (2.0 * active / 2.0))
-    assert vendor_fallback > 0.0
+    assert vendor_fallback == pytest.approx((1307.4 * 1e12) / (2.0 * active / 2.0))
 
+    without_card = dataclasses.replace(one_gpu, card=None)
     assert (
         rc.compute_compute_bound_ceiling_tok_per_sec(
-            rc.ComputeTarget(gpu_type="unknown-gpu", num_gpus=1, precision_tag="bf16"),
-            active_weight_bytes=active,
-            weight_bytes=weight,
-            weight_dtype_bytes=2.0,
-        )
-        == 0.0
-    )
-    _peak_tables(monkeypatch, achievable=100.0, vendor=500.0)
-    assert (
-        rc.compute_compute_bound_ceiling_tok_per_sec(
-            rc.ComputeTarget(gpu_type="mi300x", num_gpus=1, precision_tag="bf16"),
-            active_weight_bytes=0,
-            weight_bytes=0,
-            weight_dtype_bytes=2.0,
+            without_card, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=2.0
         )
         == 0.0
     )
     assert (
         rc.compute_compute_bound_ceiling_tok_per_sec(
-            rc.ComputeTarget(gpu_type="mi300x", num_gpus=1, precision_tag="bf16"),
-            active_weight_bytes=active,
-            weight_bytes=weight,
-            weight_dtype_bytes=0.0,
+            one_gpu, active_weight_bytes=0, weight_bytes=0, weight_dtype_bytes=2.0
+        )
+        == 0.0
+    )
+    assert (
+        rc.compute_compute_bound_ceiling_tok_per_sec(
+            one_gpu, active_weight_bytes=active, weight_bytes=weight, weight_dtype_bytes=0.0
         )
         == 0.0
     )
@@ -1016,9 +1045,9 @@ def test_compute_compute_bound_ceiling_fallback_and_degrade_to_zero(monkeypatch)
 def test_a_nested_spec_reads_the_quant_only_tags_too(tag, expected):
     """The nested path must consult both tables, exactly as the flat one does."""
     cfg = {"quant_method": "quark", "global_quant_config": {"weight": {"dtype": tag}}}
-    assert rc._resolve_quant_config_weight_bytes(cfg) == expected
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == expected
 
 
 def test_num_bits_still_wins_when_the_tag_is_unknown():
     cfg = {"quant_method": "quark", "global_quant_config": {"weight": {"dtype": "some_new_format", "num_bits": 6}}}
-    assert rc._resolve_quant_config_weight_bytes(cfg) == 0.75
+    assert rmm._resolve_quant_config_weight_bytes(cfg) == 0.75

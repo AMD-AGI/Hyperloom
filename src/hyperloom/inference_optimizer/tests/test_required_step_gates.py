@@ -11,14 +11,9 @@ from pathlib import Path
 import pytest
 
 from hyperloom.orchestrator.kernel import kernel_decisions as kd
-from hyperloom.orchestrator.roles import (
-    MockBackend,
-    MockCriticBackend,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.orchestrator.policy.denial import PolicyDenied
 
 from .conftest import seed_kernel_keep
 from hyperloom.inference_optimizer.session.paths import make_session_dir
@@ -42,7 +37,6 @@ def _backends_full() -> dict[str, object]:
     silent = ScriptedPlan(turns=[], default_intent=_silent_intent())
     return {
         "orchestration": MockBackend(silent, name="orch"),
-        "critic": MockCriticBackend(),
     }
 
 
@@ -63,27 +57,6 @@ def _seed_post_baseline(coord: Coordinator) -> None:
         "trace_input": "/tmp/profile.tar.gz",
         "candidates_path": "/tmp/x.json",
     }
-
-
-def test_baseline_allowed_without_target_analysis(session_dir):
-    """``baseline`` is no longer blocked on a missing target_baseline.json."""
-    coord = Coordinator(
-        session_dir,
-        backends=_backends_full(),
-    )
-    assert coord.dispatcher._sequence_denial_for_action("baseline") is None
-    assert coord.dispatcher._sequence_denial_for_action("target_analysis") is None
-
-
-def test_baseline_first_still_blocks_other_actions(session_dir):
-    """With baseline_tput == 0, ``explore`` is denied for baseline (not target_analysis)."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    denied = coord.dispatcher._sequence_denial_for_action("explore")
-    assert isinstance(denied, PolicyDenied)
-    assert denied.rule == "execution_order"
-    assert "baseline must run first" in str(denied)
-    assert coord.dispatcher._sequence_denial_for_action("baseline") is None
-    assert coord.dispatcher._sequence_denial_for_action("target_analysis") is None
 
 
 def test_integrate_gate_inactive_without_keep(session_dir):
@@ -155,28 +128,10 @@ def test_integrate_gate_clears_when_kernel_already_rejected(session_dir):
     assert kd.pending_keep_kernel_ids(coord.shared_state) == []
 
 
-def test_pending_keep_no_longer_blocks_other_actions(session_dir):
-    """A pending kernel_opt KEEP no longer blocks explore / sweep; integrate is the LLM's call."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    _seed_post_baseline(coord)
-    _seed_kernel_opt_state(
-        coord,
-        kernel_id="k-rmsnorm",
-        decision="KEEP",
-        source_file="/p/rmsnorm.py",
-    )
-    assert kd.pending_keep_kernel_ids(coord.shared_state)[0] == "k-rmsnorm"
-    for action in ("explore", "integrate", "report"):
-        assert coord.dispatcher._sequence_denial_for_action(action) is None, (
-            f"{action!r} must not be sequence-denied by a pending KEEP"
-        )
-
-
-def _seed_trace_analyze(coord, *, hot_kernels, task_groups=None):
+def _seed_trace_analyze(coord, *, hot_kernels):
     coord.shared_state.last_trace_analyze = {
         "trace_input": "/tmp/profile.tar.gz",
         "hot_kernels": hot_kernels,
-        "task_groups": task_groups or [],
     }
 
 
@@ -202,8 +157,8 @@ def test_report_allowed_when_hot_reusable_kernels_untried(session_dir):
         ],
     )
     coord.shared_state.last_trace_analyze["roofline_snapshot_id"] = 1
-    coord.shared_state.explore_attempts = [{"variant_name": "x"}]
-    assert coord.dispatcher._sequence_denial_for_action("report") is None
+    coord.shared_state.phase = "CLOSE"
+    assert coord.dispatcher.admission_denial_for_action("report") is None
     assert kd.untried_hot_reusable_kernels(coord.shared_state)
 
 
@@ -222,84 +177,3 @@ def test_mission_summary_surfaces_untried_hot_kernels(session_dir):
     assert "untried_hot_kernels" in summary
     assert "k001" in summary
     assert "k002" in summary
-
-
-def test_report_always_allowed_regardless_of_hot_kernels(session_dir):
-    """``report`` is never sequence-denied for hot-kernel reasons."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    _seed_post_baseline(coord)
-    _seed_trace_analyze(
-        coord,
-        hot_kernels=[
-            {"kernel_id": "k001", "gpu_pct": 31.9, "reusable_native_kernel": True, "source_file": "/p/moe_op.py"},
-        ],
-    )
-    coord.shared_state.last_trace_analyze["roofline_snapshot_id"] = 1
-    assert coord.dispatcher._sequence_denial_for_action("report") is None
-
-
-def test_trace_analyze_gate_does_not_block_explore_actions(session_dir):
-    """An empty ``last_trace_analyze`` cache must not action-layer-deny explore actions."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    _write_baseline_json(session_dir)
-    s = coord.shared_state
-    s.baseline_tput = 100.0
-    s.last_profile_trace = "/tmp/profile.tar.gz"
-    s.last_trace_analyze = {}
-    for action in ("explore", "report"):
-        denied = coord.dispatcher._sequence_denial_for_action(action)
-        if denied is None:
-            continue
-        assert "trace_analyze must run first" not in str(denied), (
-            f"{action!r} hit the removed trace_analyze action-layer gate: {denied!s}"
-        )
-
-
-def test_run_optimization_request_no_longer_blocked_by_stale_trace_analyze(
-    session_dir,
-):
-    """A stale ``last_trace_analyze`` cache no longer pre-denies ``run_optimization``."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    _write_baseline_json(session_dir)
-    s = coord.shared_state
-    s.baseline_tput = 100.0
-    s.last_profile_trace = "/tmp/profile.tar.gz"
-    s.last_trace_analyze = {}
-    assert coord.dispatcher.admission_denial_for_request("kernel_agent", "run_optimization") is None
-
-
-def test_trace_analyze_request_itself_passes(session_dir):
-    """A ``trace_analyze`` REQUEST bypasses its own prerequisite check; baseline still applies."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    _write_baseline_json(session_dir)
-    s = coord.shared_state
-    s.baseline_tput = 100.0
-    s.last_profile_trace = "/tmp/profile.tar.gz"
-    s.last_trace_analyze = {}
-    assert coord.dispatcher.admission_denial_for_request("kernel_agent", "trace_analyze") is None
-
-
-def test_legacy_select_kernels_request_kind_no_longer_recognised(session_dir):
-    """The pre-M4 ``select_kernels`` request kind was removed; no handler is registered for it."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    s = coord.shared_state
-    s.baseline_tput = 100.0
-    s.last_profile_trace = "/tmp/profile.tar.gz"
-    from hyperloom.orchestrator.kernel.request_handlers import KERNEL_REQUEST_HANDLERS
-
-    assert "select_kernels" not in KERNEL_REQUEST_HANDLERS
-    assert "trace_analyze" in KERNEL_REQUEST_HANDLERS
-
-
-def test_trace_analyze_gate_clears_run_opt_request_when_cache_fresh(session_dir):
-    """A fresh ``last_trace_analyze`` cache clears the request-layer gate."""
-    coord = Coordinator(session_dir, backends=_backends_full())
-    _write_baseline_json(session_dir)
-    s = coord.shared_state
-    s.baseline_tput = 100.0
-    s.last_profile_trace = "/tmp/profile.tar.gz"
-    s.last_trace_analyze = {
-        "trace_input": "/tmp/profile.tar.gz",
-        "candidates_path": "/tmp/cands.json",
-    }
-    assert coord.dispatcher.admission_denial_for_request("kernel_agent", "run_optimization") is None

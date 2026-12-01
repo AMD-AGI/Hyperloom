@@ -16,10 +16,9 @@ specialist-intel, forge-step, GEMM-tuning and trajectory
 Mapping (trace -> phase span -> agent span -> generation)::
 
     Trace                 = one session
-      phase span          = PRELUDE / ENABLEMENT / FRAMEWORK_AGENT / KERNEL_AGENT / SWEEP / ...
+      phase span          = PRELUDE / ENABLEMENT / FRAMEWORK_AGENT / KERNEL_AGENT / CYCLE_END / ...
         agent span        = component (orchestration / kernel_agent /
-                            specialist / critic / geak / forge /
-                            proposal_scorer / ...)
+                            specialist / geak / forge / ...)
           Generation      = one LLM call (llm_calls.jsonl; prompt/response
                             paired from conversations.jsonl when available)
       Score               = one decision (decision_trace.jsonl), attached to
@@ -28,8 +27,8 @@ Mapping (trace -> phase span -> agent span -> generation)::
                             ``langfuse_mapping.decision_to_scores``:
                               - decision_outcome (CATEGORICAL:
                                 KEEP/REVERT/no_promote/skipped)
-                              - gain_pct / predicted_gain_pct /
-                                proposal_score (NUMERIC) when present
+                              - gain_pct / predicted_gain_pct (NUMERIC)
+                                when present
 
 Source files (under the session dir)
 -------------------------------------
@@ -310,7 +309,7 @@ def _upload_decision_scores(
 def ingest(plan: dict[str, Any]) -> int:
     """Emit a backfill plan to Langfuse as a full trace tree."""
     try:
-        from langfuse import get_client  # type: ignore[import-not-found]
+        from langfuse import get_client
     except ImportError as exc:
         print(
             "ERROR: langfuse SDK not importable. Install it first:\n"

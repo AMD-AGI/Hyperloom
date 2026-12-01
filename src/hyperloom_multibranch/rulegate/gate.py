@@ -25,7 +25,7 @@ from hyperloom_multibranch.contracts.intent import Intent
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.contracts.blackboard.interfaces import JudgementSink, LineageSink
 from hyperloom_multibranch.contracts.blackboard.peers import TestRequest
-from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, RetractionRef, TestRecord
+from hyperloom_multibranch.contracts.blackboard.records import JudgementWrite, LineageEvent, RetractionRef, TestRecord
 from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, LineageKind
 from hyperloom_multibranch.contracts.repo import BranchMoved, ExperimentRepo
 from hyperloom_multibranch.rulegate.decision import Action, decide
@@ -50,8 +50,10 @@ class _Reserved:
 
 
 def _recorded_as(judgement: Judgement) -> Conclusion:
-    """An inconclusive retest is not an accuracy failure, even when one of its measurements failed the gate."""
-    if judgement.accuracy is AccuracyVerdict.FAILED and judgement.verdict is not Verdict.INCONCLUSIVE:
+    """Neither an inconclusive retest nor a gain left without its retest is an accuracy failure, even when one of its
+    measurements failed the gate."""
+    unsettled = judgement.verdict in (Verdict.INCONCLUSIVE, Verdict.NEEDS_CONFIRM)
+    if judgement.accuracy is AccuracyVerdict.FAILED and not unsettled:
         return Conclusion.ACCURACY_FAILED
     return Conclusion.RECORDED_ONLY
 
@@ -93,8 +95,9 @@ class RuleGate:
         """The judgement is written against ``request``, the first measurement of the candidate.
 
         A commit whose branch has moved past ``request.parent_commit`` is recorded only, and ``RECORD_ONLY`` returned:
-        a gain measured against one parent must not land on another. A commit carrying ``fix`` registers its case as a
-        regression case of the new commit; a correctness fix cannot commit without one (``ValueError``).
+        a gain measured against one parent must not land on another. So is a provisional gain whose branch is not at
+        that parent, as no retest could land it. A commit carrying ``fix`` registers its case as a regression case of
+        the new commit; a correctness fix cannot commit without one (``ValueError``).
         """
         action = decide(judgement)
         if action is Action.COMMIT:
@@ -104,10 +107,16 @@ class RuleGate:
             message = f"{request.request_id}: {judgement.verdict.value} {judgement.gain_pct:+.2f}%"
             if not await asyncio.shield(self._commit(request, judgement, fix, message)):
                 return Action.RECORD_ONLY
+        elif action is Action.RETEST:
+            if await self._repo.head(request.branch) != request.parent_commit:
+                await self._record(request, judgement)
+                return Action.RECORD_ONLY
         elif action is Action.RECORD_ONLY:
             await self._record(request, judgement)
         elif action is Action.DIAGNOSE:
-            await self._blackboard.write_judgement(request.request_id, judgement, Conclusion.DIAGNOSIS_PENDING)
+            await self._blackboard.write_judgement(
+                JudgementWrite(request.request_id, judgement, Conclusion.DIAGNOSIS_PENDING)
+            )
         return action
 
     async def retract(self, request: TestRequest, judgement: Judgement, retracts: RetractionRef) -> bool:
@@ -141,7 +150,7 @@ class RuleGate:
             else:
                 conclusion = Conclusion.SPLIT_REQUESTED
             self._reserve(admission, _Reserved(request, judgement, reason, fix))
-            await self._blackboard.write_judgement(request.request_id, judgement, conclusion)
+            await self._blackboard.write_judgement(JudgementWrite(request.request_id, judgement, conclusion))
         return admission
 
     async def repair(self, request: TestRequest, judgement: Judgement, intent: Intent, diagnosis: str) -> ForkAdmission:
@@ -151,7 +160,7 @@ class RuleGate:
             rejected = admission.status is AdmissionStatus.REJECTED
             conclusion = _recorded_as(judgement) if rejected else Conclusion.REPAIR_REQUESTED
             self._reserve(admission, _Reserved(request, judgement, ""))
-            await self._blackboard.write_judgement(request.request_id, judgement, conclusion)
+            await self._blackboard.write_judgement(JudgementWrite(request.request_id, judgement, conclusion))
         return admission
 
     async def land_split(self, branch: str) -> bool:
@@ -181,7 +190,9 @@ class RuleGate:
             try:
                 await register_case(self._blackboard, commit, split.fix.candidate.request_id)
                 await self._blackboard.write_judgement(
-                    request.request_id, split.judgement, Conclusion.SPLIT_COMMITTED, commit, recipe.digest()
+                    JudgementWrite(
+                        request.request_id, split.judgement, Conclusion.SPLIT_COMMITTED, commit, recipe.digest()
+                    )
                 )
                 await self._blackboard.record_lineage(
                     LineageEvent(
@@ -228,7 +239,7 @@ class RuleGate:
             if fix is not None:
                 await register_case(self._blackboard, commit, fix.candidate.request_id)
             await self._blackboard.write_judgement(
-                request.request_id, judgement, conclusion, commit, recipe.digest(), retracts
+                JudgementWrite(request.request_id, judgement, conclusion, commit, recipe.digest(), retracts)
             )
         except Exception:
             # Whatever kept the judgement out, a commit no judgement names would block the branch for good.
@@ -241,11 +252,13 @@ class RuleGate:
             for request_id in judgement.request_ids:
                 await self._verifier.reverify(request_id)
         except ResultUnverified:
-            await self._blackboard.write_judgement(request.request_id, judgement, Conclusion.UNVERIFIED)
+            await self._blackboard.write_judgement(JudgementWrite(request.request_id, judgement, Conclusion.UNVERIFIED))
             raise
 
     async def _record(self, request: TestRequest, judgement: Judgement) -> TestRecord:
-        return await self._blackboard.write_judgement(request.request_id, judgement, _recorded_as(judgement))
+        return await self._blackboard.write_judgement(
+            JudgementWrite(request.request_id, judgement, _recorded_as(judgement))
+        )
 
 
 __all__ = ["GateWriter", "RuleGate"]

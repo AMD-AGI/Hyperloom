@@ -15,10 +15,12 @@ fork is cut by the rule gate at that same commit, which lands the fix on it firs
 ``SPLIT`` lineage, so it gets no ``OPEN``: it is opened at its head once the gate has landed it, and a fork the gate
 does not land is stopped as not started. A repair's specialist starts on the request it was admitted for,
 and a repair branch is stopped :data:`REPAIR_BRANCH_SECONDS` after its entry into the roster. Stopping a branch
-withdraws its specialist, its tool jobs, the processes the scheduler registered for it, its claims, and the forks and
-repairs of it that are queued, or admitted but not started yet, as the fork desk admits nothing for a stopped branch.
-Its queued and running tests run to their end under the K it had, and their results are recorded, unless the session's
-end stopped it, which withdraws them too; the end of EXPLORE withdraws every test a stopped branch still has. Every
+withdraws its specialist, its tool jobs, the processes the scheduler registered for it, its claims no test carries yet
+(a claim a test carries ends with that test), and the forks and repairs of it that are queued, or admitted but not
+started yet, as the fork desk admits nothing for a stopped branch.
+Its queued and running tests run to their end under the K it had, and their results are recorded and judged, unless the
+session's end stopped it, which withdraws them too; the end of EXPLORE withdraws every test a stopped branch still has
+and ends its judging. Every
 fork and repair voided that way, stopped before it started, or whose start failed is handed to the rule gate, which
 records its candidate as only recorded unless it already landed the fork; the blackboard gets the ``STOP`` lineage of a
 branch that started, the integration branch included, which only the end of the session stops. A specialist counts
@@ -72,8 +74,6 @@ logger = logging.getLogger(__name__)
 SPECIALIST_CALL_SECONDS = 60.0
 #: Clock seconds a branch gets to open, its specialist's start included, before the branch counts as not started.
 SPECIALIST_START_SECONDS = 300.0
-#: The K the lifecycle contract gives a specialist that has just started.
-STARTED_K = 1
 #: Clock seconds a repair branch may hold its slot, from its entry into the roster, before it is stopped: two hours.
 #: A repair that waited in the fork desk's queue counts from leaving it.
 REPAIR_BRANCH_SECONDS = 2 * 3600.0
@@ -110,7 +110,7 @@ class Launch:
     """What a branch's specialist starts on: the repair the branch was opened for, the focus the session's briefs keep
     for it unless ``None``, the direction the user wrote for a user branch, and the agent the user named for an agent's
     branch with the file of its share of the session's directions, if it has one; ``map_for`` makes an agent branch a
-    mapping branch, which maps the directions those Arbor agents split (:attr:`BranchTask.map_for`)."""
+    mapping branch, which maps the directions those component agents split (:attr:`BranchTask.map_for`)."""
 
     repair: RepairRequest | None = None
     focus: BranchFocus | None = None
@@ -143,6 +143,7 @@ class BranchControl:
         self._desk = context.desk
         self._reserved = context.reserved
         self._specialists: set[str] = set()
+        self._finishing: set[str] = set()
         self._deadlines: dict[str, float] = {}
         self._map: SharedMap | None = None
 
@@ -157,9 +158,9 @@ class BranchControl:
         return await self._repo.head(INTEGRATION_BRANCH)
 
     async def open_branches(
-        self, count: int, k: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()
+        self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()
     ) -> tuple[BranchEntry, ...]:
-        """Open up to ``count`` specialist branches at K ``k`` as ``start`` says, record ``OPEN``, start them; the
+        """Open up to ``count`` specialist branches as ``start`` says, record ``OPEN``, start them; the
         branches opened before the roster first refuses one. The n-th branch is briefed on ``focus[n]``, on none past
         its end or where its text is ``""``.
 
@@ -168,7 +169,7 @@ class BranchControl:
 
         opened = []
         for index in range(count):
-            entry = self._issue(start, k)
+            entry = self._issue(start)
             if entry is None:
                 break
             aim = focus[index] if index < len(focus) else UNFOCUSED
@@ -179,7 +180,7 @@ class BranchControl:
         self, directions: tuple[str, ...], start_commit: str, deadline: float
     ) -> tuple[BranchEntry, ...]:
         """Open one :attr:`BranchOrigin.USER` branch at ``start_commit`` for each of the user's ``directions`` as
-        :meth:`open_branches` opens a batch, unfocused at K :data:`STARTED_K`; the roster entries issued before the
+        :meth:`open_branches` opens a batch, unfocused; the roster entries issued before the
         roster first refuses one, a branch whose specialist did not start among them, already stopped."""
 
         launches = tuple(Launch(focus=UNFOCUSED, direction=direction) for direction in directions)
@@ -189,7 +190,7 @@ class BranchControl:
         self, agents: tuple[str, ...], start_commit: str, deadline: float, plans: tuple[str, ...] = ()
     ) -> tuple[BranchEntry, ...]:
         """Open one :attr:`BranchOrigin.AGENT` branch at ``start_commit`` for each agent source the user named, as
-        :meth:`open_user_branches` opens the user's directions; no judge changes its K of :data:`STARTED_K`. ``plans``
+        :meth:`open_user_branches` opens the user's directions; no judge changes its K. ``plans``
         gives each agent, in order, its share of the session's directions (``""``, or none given, for no share)."""
 
         shares = plans + ("",) * (len(agents) - len(plans))
@@ -199,7 +200,7 @@ class BranchControl:
     async def open_map_branch(
         self, map_for: tuple[str, ...], start_commit: str, deadline: float
     ) -> tuple[BranchEntry, ...]:
-        """Open one :attr:`BranchOrigin.AGENT` branch at ``start_commit`` that maps the directions the Arbor agents
+        """Open one :attr:`BranchOrigin.AGENT` branch at ``start_commit`` that maps the directions the component agents
         ``map_for`` split, with the first one's dossier pass; each share then opens as a branch the fork desk admits, into
         the slots the mapping branch holds for them meanwhile."""
 
@@ -216,19 +217,21 @@ class BranchControl:
         start = BatchStart(origin, start_commit, deadline)
         opened = []
         for launch in launches:
-            entry = self._issue(start, STARTED_K)
+            entry = self._issue(start)
             if entry is None:
                 break
             opened.append(await self._open(entry, start_commit, deadline, launch))
         return tuple(opened)
 
-    def _issue(self, start: BatchStart, k: int) -> BranchEntry | None:
+    def _issue(self, start: BatchStart) -> BranchEntry | None:
         """A new branch on the roster as ``start`` says, or ``None`` when the roster refuses one; a refused branch
-        takes no id."""
+        takes no id. Every branch opens at the highest K the caps allow, and the judge lowers a specialist's from there.
+        An agent tests one keep at a time whatever its K; its K gives that test the queue turns a specialist's get."""
 
         if self._roster.open_refusal():
             return None
         branch = self._roster.next_branch_id()
+        k = self._roster.caps.max_k_per_branch
         return self._roster.open(branch, origin=start.origin, start_commit=start.start_commit, k=k)
 
     async def start_admitted(self, admitted: AdmittedBranch, deadline: float) -> None:
@@ -321,8 +324,8 @@ class BranchControl:
     async def stop_branch(self, branch: str, stop: BranchStop) -> tuple[BaseException, ...]:
         """Withdraw what of ``branch`` its stop ends and return the steps that failed; stopping it again does nothing.
 
-        Every step runs even when an earlier one fails, so the tool jobs, processes and claims of the branch, and its
-        tests when the stop does not let them finish, are always withdrawn and, once the branch is in the lineage, its
+        Every step runs even when an earlier one fails, so the tool jobs, processes and claims no test carries of the
+        branch, and its tests when the stop does not let them finish, are always withdrawn and, once the branch is in the lineage, its
         ``STOP`` recorded; the ``STOP`` decision names each failure, and the caller decides what one means to it.
         """
 
@@ -339,7 +342,7 @@ class BranchControl:
             steps += await self._settle_voided((branch,), stop.reason)
         steps.append(await settled(self.push_quota()))
         if branch in self._specialists:
-            steps.append(await self._stop_specialist(branch))
+            steps.append(await self._stop_specialist(branch, finish_tests=stop.cause.lets_tests_finish))
         withdrawn = await settled(self._withdraw(branch, stop))
         steps.append(await settled(self._processes.kill_branch(branch)))
         released = await settled(self._blackboard.release_branch(branch))
@@ -364,8 +367,13 @@ class BranchControl:
 
     async def withdraw_finishing_tests(self, reason: str) -> None:
         """Withdraw every test a stopped branch was left to finish, as EXPLORE ends for ``reason``, so that none
-        competes with FINAL's measurements, and take those branches out of the quota."""
+        competes with FINAL's measurements, end the judging of those branches first, so that none asks for a retest,
+        and take them out of the quota."""
 
+        finishing = sorted(self._finishing)
+        for branch, failure in zip(finishing, await asyncio.gather(*map(self._stop_specialist, finishing))):
+            if failure is not None:
+                logger.error("the judging of %s did not end with EXPLORE", branch, exc_info=failure)
         for entry in self._roster.entries():
             if entry.finishes_tests:
                 await self._toolbox.cancel_branch(entry.branch, reason)
@@ -382,16 +390,21 @@ class BranchControl:
         return [await settled(self._reserved.settle_voided(branch, reason)) for branch in branches]
 
     async def stop_unconfirmed_specialists(self) -> tuple[str, ...]:
-        """Ask again, concurrently, for every specialist stop the runtime has not confirmed; returns the branches whose
-        specialist still did not confirm it."""
+        """Ask again, concurrently, for every specialist stop the runtime has not confirmed, and for the end of the
+        judging a stop left on a branch's tests; returns the branches the runtime still did not confirm it for."""
 
-        await asyncio.gather(*map(self._stop_specialist, sorted(self._specialists)))
-        return tuple(sorted(self._specialists))
+        await asyncio.gather(*map(self._stop_specialist, sorted(self._specialists | self._finishing)))
+        return tuple(sorted(self._specialists | self._finishing))
 
-    async def _stop_specialist(self, branch: str) -> None | BaseException:
-        stopped = await settled(self._clock.wait_for(self._lifecycle.stop(branch), SPECIALIST_CALL_SECONDS))
+    async def _stop_specialist(self, branch: str, *, finish_tests: bool = False) -> None | BaseException:
+        stopping = self._lifecycle.stop(branch, finish_tests=finish_tests)
+        stopped = await settled(self._clock.wait_for(stopping, SPECIALIST_CALL_SECONDS))
         if not isinstance(stopped, BaseException):
             self._specialists.discard(branch)
+            if finish_tests:
+                self._finishing.add(branch)
+            else:
+                self._finishing.discard(branch)
         return stopped
 
     async def _stop_admitted_forks(self, parent: str, stop: BranchStop) -> list[BaseException]:
@@ -402,6 +415,11 @@ class BranchControl:
             if orphaned and entry.status is BranchStatus.ADMITTED:
                 failures.extend(await self.stop_branch(entry.branch, BranchStop(stop.cause, reason, stop.at)))
         return failures
+
+    def bring_deadlines_forward(self, end: float) -> None:
+        """EXPLORE now ends at ``end``: no branch's deadline lies past it. The toolbox gets them with the next quota."""
+
+        self._deadlines = {branch: min(deadline, end) for branch, deadline in self._deadlines.items()}
 
     async def push_quota(self) -> None:
         await self._toolbox.set_policy(self._roster.quota_policy(await self._busy_branches(), self._deadlines))
@@ -446,13 +464,12 @@ class BranchControl:
             focus=launch.focus.text if launch.focus is not None else "",
             plan=launch.plan,
             map_for=launch.map_for,
+            k=entry.k,
         )
         started = await settled(self._lifecycle.start(entry.branch, start_commit, task))
         if isinstance(started, BaseException):
             self._specialists.discard(entry.branch)
             raise started
-        if entry.k != STARTED_K:
-            await self._lifecycle.set_k(entry.branch, entry.k)
 
     async def _send_k(self, entry: BranchEntry) -> str:
         """Hand the specialist its K; the failure's text, or ``""``."""

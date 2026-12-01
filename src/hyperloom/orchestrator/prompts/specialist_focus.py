@@ -29,19 +29,6 @@ RECIPE_SITES_DISABLED_VALUES: frozenset[str] = frozenset({"none", "off", "disabl
 # Section 1; a missing key falls back to the generic body.
 
 
-def _is_atom(inp: SpecialistPromptInputs) -> bool:
-    """True when ``_focus_*`` blocks should use atom-flavoured hints
-    (empty framework falls back to the canonical sglang/vllm block).
-
-    Args:
-        inp: The specialist prompt inputs.
-
-    Returns:
-        True when the framework is ``atom``.
-    """
-    return (inp.framework or "").strip().lower() == "atom"
-
-
 def _is_agentx(inp: SpecialistPromptInputs) -> bool:
     """True when the session replays the AgentX agentic trace corpus.
 
@@ -52,320 +39,6 @@ def _is_agentx(inp: SpecialistPromptInputs) -> bool:
         True when ``benchmark_mode`` names the agentic workload.
     """
     return is_agentx_mode(inp.benchmark_mode)
-
-
-_SERVING_FOCUS_ATOM: tuple[str, ...] = (
-    "You target **atom scheduler / cuda_graph / kv_cache** code.",
-    "",
-    "**What to read first**",
-    "- `atom/entrypoints/openai_server.py` (HTTP request routing, " + "`/start_profile`, `/stop_profile`).",
-    "- `atom/model_engine/engine_core.py` (engine main loop, " + "`start_profiler` call sites).",
-    "- `atom/model_engine/llm_engine.py` (engine API surface).",
-    "- `atom/model_engine/model_runner.py` (per-rank forward, " + "profiler hooks, cudagraph capture).",
-    "- `atom/model_engine/arg_utils.py` (CLI flag inventory; "
-    + "ground-truth for `--level`, `--enable_prefix_caching`, "
-    + "`--cudagraph-capture-sizes`, `--kv_cache_dtype`, etc.).",
-    "- `atom/config.py` (engine config shape).",
-    "- KB anchor `framework.*` (cuda_graph / batching / kv_cache).",
-    "",
-    "**Winning techniques to consider**",
-    "- `--level {2,3}` (atom's torch.compile / cudagraph bracket).",
-    "- `--enable_prefix_caching` for shared-prefix workloads.",
-    "- `--cudagraph-capture-sizes` bracketed around the live CONC.",
-    "- `--kv_cache_dtype fp8` on FP8-shipped models (gate accuracy).",
-    "- `--max-num-seqs` / `--max-num-batched-tokens` at concurrency "
-    + "boundaries (same scheduler-side tuning as sglang/vllm).",
-    "",
-    "**Pitfalls (historical REVERTs / atom-specific)**",
-    "- Atom is single-node only. Multi-node distributed proposals "
-    + "are non-actionable — pivot to rank-local optimisations.",
-    "- `--enforce-eager` is a debug fallback; almost never a perf win.",
-    "- Cudagraph capture size lists that don't bracket the live "
-    + "CONC trigger silent recapture on every batch boundary.",
-)
-
-
-_SERVING_FOCUS: tuple[str, ...] = (
-    "You target **vLLM / SGLang scheduler / cuda_graph / kv_cache** code.",
-    "",
-    "**What to read first**",
-    "- `vllm/v1/engine/` and `vllm/v1/worker/` (scheduler, model_runner).",
-    "- `sglang/python/sglang/srt/scheduler/` and `sglang/python/sglang/srt/managers/`.",
-    "- KB anchor `framework.*` (cuda_graph / batching / chunked_prefill / kv_cache).",
-    "",
-    "**Config levers (cheap to validate — these are env/flag changes)**",
-    "- `--enable-chunked-prefill` + matched `--max-num-batched-tokens`.",
-    "- `--enforce-eager=false` + cuda graph capture for stable batch sizes.",
-    "- `--kv-cache-dtype fp8_e4m3` when the gap is HBM-bound (gate accuracy!).",
-    "- `--max-num-seqs` tuning at concurrency boundaries.",
-    "- AITER umbrella (`VLLM_ROCM_USE_AITER=1`) is **ALWAYS_ON** on MI300X;",
-    "  `VLLM_ROCM_USE_AITER_RMSNORM=0` / `...PAGED_ATTN=1` are **NEVER_TOUCH**",
-    "  (crash / dead var). Do NOT propose flags in the NEVER_TOUCH set.",
-    "",
-    "**Source-patch targets — map the profile gap to the module**",
-    "- **Scheduler / batch composition gap** (low batch occupancy, decode",
-    "  starvation) → `scheduler.py` batch policy: prefill/decode interleave,",
-    "  `max_num_batched_tokens` chunk split, waiting-queue admission order.",
-    "- **KV-cache / block-manager gap** (HBM-bound, fragmentation) →",
-    "  block_manager / paged-cache: block-size policy, eviction, prefix-cache",
-    "  reuse. Keep `block_size >= 16`.",
-    "- **CUDA-graph / capture gap** (host-bound, dispatch overhead) →",
-    "  capture-size set, inductor graph partition, eager-fallback conditions.",
-    "- **Chunked-prefill granularity** → split-size heuristic in the",
-    "  scheduler, not just the flag.",
-    "Preserve upstream call-order contracts (e.g. vLLM",
-    "`scheduler.add_seq_group` ordering) or you will break",
-    "chunked-prefill / spec-decode interactions.",
-    "",
-    "**Pitfalls (historical REVERTs)**",
-    "- Raising `--max-num-seqs` past 512 on MI300X → OOM on 671B MoE models.",
-    "- `cuda_graph` + dynamic batch sizes → silent recapture cost > savings.",
-    "- Chunked prefill without `--max-num-batched-tokens` → tail latency",
-    "  regressions invisible to throughput-only benches.",
-    "- `torch.compile` on MLA + FP8 (DeepSeek-R1 NSA path) → incompatible;",
-    "  disable compile on that path.",
-)
-
-
-def _focus_serving_specialist(inp: SpecialistPromptInputs) -> list[str]:
-    """Build the domain-focus block for the serving specialist.
-
-    Selects atom-flavoured or canonical sglang/vllm "what to read / winning
-    techniques / pitfalls" hints based on the active framework.
-
-    Args:
-        inp (SpecialistPromptInputs): The prompt inputs (used to pick the
-            framework flavour).
-
-    Returns:
-        list[str]: Markdown lines for the serving specialist's focus block.
-    """
-    if _is_atom(inp):
-        return list(_SERVING_FOCUS_ATOM)
-    return list(_SERVING_FOCUS)
-
-
-_KERNEL_SWITCH_FOCUS_ATOM: tuple[str, ...] = (
-    "You target **aiter / atom kernels / triton** code (attention,",
-    "MoE, GEMM, fused-attention paths).",
-    "",
-    "**What to read first**",
-    "- `aiter/csrc/` and `aiter/aiter/ops/` (CK / hipBLASLt "
-    + "wrappers — **shared with sglang and vllm**, so aiter "
-    + "patches apply transparently across all three).",
-    "- `atom/model_ops/` (atom-specific kernel call sites).",
-    "- `atom/quantization/` (atom's FP8 / weight-quant paths).",
-    "- `atom/models/` (built-in model implementations; cross-",
-    "reference for which kernels each model touches).",
-    "- KB anchor `kernel.*` (CDNA3 tiling / MoE / attention / GEMM).",
-    "",
-    "**Winning techniques to consider**",
-    "- aiter env switches (`VLLM_ROCM_USE_AITER=1` umbrella + "
-    + "per-op overrides) — the shared aiter surface means the "
-    + "same env knobs that work on sglang/vllm carry over to atom.",
-    "- Tile-size / occupancy tuning for short-OSL decode.",
-    "- Fused-attention enable flags for prefill chunks.",
-    "",
-    "**Pitfalls**",
-    "- Searching `sglang/python/sglang/srt/layers/attention/` on "
-    + "an atom box: those paths are empty / absent. Use "
-    + "`atom/model_ops/` + shared `aiter/` instead.",
-    "- Mixing aiter overrides with `--enforce-eager` invalidates " + "atom's cudagraph captures silently.",
-)
-
-
-_KERNEL_SWITCH_FOCUS: tuple[str, ...] = (
-    "You target **aiter / SGLang kernels / triton** code (attention,",
-    "MoE, GEMM, fused-attention paths).",
-    "",
-    "**What to read first**",
-    "- `aiter/csrc/` and `aiter/aiter/ops/` (CK / hipBLASLt wrappers).",
-    "- `sglang/python/sglang/srt/layers/attention/` (backend selection).",
-    "- KB anchor `kernel.*` (CDNA3 tiling / MoE / attention / GEMM).",
-    "",
-    "**Winning techniques to consider**",
-    "- Switch `--attention-backend` at the workload's prefill/decode mix.",
-    "  IMPORTANT: valid CLI values differ by framework and image version —",
-    "  do NOT invent names. Use values from `<framework> serve --help`.",
-    "  Example sglang values: `ROCM_AITER_MLA`, `TRITON_MLA`,",
-    "  `ROCM_AITER_TRITON_MLA`. Example vLLM values: `ROCM_ATTN`,",
-    "  `ROCM_AITER_FA`, `ROCM_AITER_UNIFIED_ATTN`, `FLASH_ATTN`.",
-    "- `VLLM_ROCM_USE_AITER=1` umbrella + per-op overrides for MoE / RMSNorm.",
-    "- Tile-size tuning for `M < 256` GEMMs (hipBLASLt vs Triton).",
-    "- Fused-attention enable flags for prefill chunks.",
-    "",
-    "**Pitfalls**",
-    "- Using a backend name that does not exist in the current image",
-    "  (e.g. `ROCM_FLASH`) → immediate ValueError, wasted budget.",
-    "- Forcing AITER MLA on workloads with short OSL — kernel selection",
-    "  cost dominates the saving.",
-    "- Mixing `--attention-backend` with `--enforce-eager=true` invalidates",
-    "  cuda graphs silently.",
-    "- Trying triton fp4 paths on CDNA3 without `AMDGCN_USE_BUFFER_OPS=1`.",
-)
-
-
-_KERNEL_SWITCH_FOCUS_AGENTX: tuple[str, ...] = (
-    "",
-    "**The short-OSL advice above does not apply to this workload.** See the",
-    "corpus shape in Section 2: outputs run long and the prefill is mostly a",
-    "cache hit, so tile-size shrink and MLA-overhead avoidance target the",
-    "wrong regime. Aim at long-KV decode GEMMs, MoE expert dispatch, and",
-    "attention backends that amortise TTFT over a long output.",
-)
-
-
-def _focus_kernel_switch_specialist(inp: SpecialistPromptInputs) -> list[str]:
-    """Build the domain-focus block for the kernel-switch specialist.
-
-    Selects atom-flavoured or canonical sglang/vllm kernel (attention / MoE /
-    GEMM) hints based on the active framework.
-
-    Args:
-        inp (SpecialistPromptInputs): The prompt inputs (used to pick the
-            framework flavour).
-
-    Returns:
-        list[str]: Markdown lines for the kernel-switch specialist's focus
-        block.
-    """
-    if _is_atom(inp):
-        return list(_KERNEL_SWITCH_FOCUS_ATOM)
-    base = list(_KERNEL_SWITCH_FOCUS)
-    if _is_agentx(inp):
-        base += _KERNEL_SWITCH_FOCUS_AGENTX
-    return base
-
-
-def _focus_comm_specialist(inp: SpecialistPromptInputs) -> list[str]:
-    """Build the domain-focus block for the communication specialist.
-
-    Selects atom-flavoured (single-node, intra-node collectives) or canonical
-    multi-node RCCL/NCCL/QuickReduce hints based on the active framework.
-
-    Args:
-        inp (SpecialistPromptInputs): The prompt inputs (used to pick the
-            framework flavour).
-
-    Returns:
-        list[str]: Markdown lines for the communication specialist's focus
-        block.
-    """
-    if _is_atom(inp):
-        return [
-            "You target **intra-node RCCL / NCCL / QuickReduce / " + "AllReduce** tuning on atom.",
-            "",
-            "**Atom is single-node only.** Multi-node tensor / data / "
-            + "pipeline parallelism is NOT available on atom. Cross-node "
-            + "collectives proposals are non-actionable — focus on "
-            + "intra-node concerns (rank-local optimisations, "
-            + "intra-node NCCL/RCCL config, allreduce algorithm choice "
-            + "for the on-box TP group).",
-            "",
-            "**What to read first**",
-            "- `atom/utils/distributed/utils.py` (single-node "
-            + "`torch.distributed` helper — NOT a multi-node TP "
-            + "orchestration layer).",
-            "- `aiter/csrc/quick_reduce/` and RCCL plugin paths "
-            + "(shared with sglang/vllm; intra-node only on atom).",
-            "- KB anchor `communication.*` (allreduce / QuickReduce / " + "topology).",
-            "",
-            "**Winning techniques to consider (single-node)**",
-            "- `VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT4` when " + "intra-node TP allreduce message size > 1MiB.",
-            "- `NCCL_MIN_NCHANNELS` / `NCCL_MAX_NCHANNELS` tuning for " + "the on-box XGMI topology.",
-            "- `--enable-dp-attention` (MLA models) — DP-attention "
-            + "shifts work onto a TP-free per-rank path, reducing the "
-            + "allreduce footprint.",
-            "",
-            "**Pitfalls**",
-            "- Proposing multi-node TP / PP topologies — atom rejects "
-            + "them at startup. The Coordinator collapses `--nodes>1` to "
-            + "single-node mode on atom (IR-8).",
-            "- INT4 QuickReduce at TP=2 — overhead dominates the " + "bandwidth savings on small message sizes.",
-        ]
-    return [
-        "You target **RCCL / NCCL / QuickReduce / AllReduce** code and tuning.",
-        "",
-        "**What to read first**",
-        "- `vllm/distributed/`, `vllm/distributed/parallel_state.py`.",
-        "- `aiter/csrc/quick_reduce/` and RCCL plugin paths.",
-        "- KB anchor `communication.*` (allreduce / QuickReduce / topology).",
-        "",
-        "**Winning techniques to consider**",
-        "- `VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=INT4` when message size > 1MiB.",
-        "- `NCCL_MIN_NCHANNELS` / `NCCL_MAX_NCHANNELS` tuning per topology.",
-        "- TP allreduce vs PP collective trade-offs at high concurrency.",
-        "",
-        "**Pitfalls**",
-        "- INT4 QuickReduce at TP=2 — overhead dominates the bandwidth savings.",
-        "- Tuning NCCL env vars without confirming `rocm-smi --showtopo` shows",
-        "  the expected XGMI / PCIe topology.",
-    ]
-
-
-def _focus_compiler_specialist(inp: SpecialistPromptInputs) -> list[str]:
-    """Build the domain-focus block for the compiler specialist.
-
-    Args:
-        inp (SpecialistPromptInputs): The prompt inputs (unused beyond protocol
-            parity; this block is framework-agnostic).
-
-    Returns:
-        list[str]: Markdown lines covering torch.compile / inductor / triton /
-        AMDGCN codegen hints.
-    """
-    return [
-        "You target **torch.compile / inductor / triton / AMDGCN** codegen",
-        "and register-pressure tuning.",
-        "",
-        "**What to read first**",
-        "- `triton/python/triton/runtime/` and `triton/lib/Conversion/`.",
-        "- `torch/_inductor/codegen/triton.py` and `torch/_inductor/scheduler.py`.",
-        "- KB anchor `compiler.*` (inductor / triton / AMDGCN).",
-        "",
-        "**Winning techniques to consider**",
-        "- `--compilation-config '{\"level\": 3, ...}'` with surgical level=2",
-        "  fallback for kernels that don't quantise cleanly.",
-        "- `torch._inductor.config.triton.unique_kernel_names` + per-kernel",
-        "  autotune cache pinning.",
-        "- VGPR-budget tuning via `num_warps` / `num_stages` in @triton.autotune.",
-        "",
-        "**Pitfalls**",
-        "- Raising level=3 globally — some kernels recompile on every batch",
-        "  size, wiping the gain.",
-        "- VGPR > 256 spills to scratch on CDNA3; profile occupancy first.",
-    ]
-
-
-def _focus_system_specialist(inp: SpecialistPromptInputs) -> list[str]:
-    """Build the domain-focus block for the system specialist.
-
-    Covers KFD driver / ROCm runtime / memory / dispatch-overhead hints.
-
-    Args:
-        inp (SpecialistPromptInputs): The prompt inputs for this dispatch.
-
-    Returns:
-        list[str]: Markdown lines for the system specialist's focus block.
-    """
-    return [
-        "You target **KFD driver / ROCm runtime / memory / dispatch overhead**.",
-        "",
-        "**What to read first**",
-        "- `/sys/class/kfd/kfd/` (read-only probes via Bash).",
-        "- `rocm-smi --showmeminfo VRAM` / `rocm-smi --showtopo`.",
-        "- KB anchor `systems.*` (KFD / dispatch / memory).",
-        "",
-        "**Winning techniques to consider**",
-        "- `HSA_ENABLE_SDMA=0` when host↔device dispatch dominates.",
-        "- `HIP_HIDDEN_FREE_MEM` to expose hidden VRAM headroom for large MoE.",
-        "- `numactl --cpunodebind` pinning at high concurrency.",
-        "",
-        "**Pitfalls**",
-        "- `HSA_ENABLE_SDMA=0` on small-message decode workloads → latency up.",
-        "- Disabling `--gpu-memory-utilization` headroom past 0.95 → OOM on",
-        "  prefill chunks for long-context workloads.",
-    ]
 
 
 def _focus_candidate_discovery_specialist(inp: SpecialistPromptInputs) -> list[str]:
@@ -455,13 +128,12 @@ def _focus_research_scout_specialist(
         inp: Assembled prompt inputs for the current dispatch.
 
     Returns:
-        Prompt lines highlighting already-proven priors and steering the
-        scout toward net-new findings.
+        Prompt lines listing already-proven priors and the research sources.
     """
     proven_lines: list[str] = []
     if inp.already_proven:
-        proven_lines.append("**Already proven (warm-start recipe) — do NOT re-mine these; focus on net-new priors:**")
-        for item in inp.already_proven[:12]:
+        proven_lines.append("**Already proven (warm-start recipe):**")
+        for item in inp.already_proven:
             name = str(item.get("name") or "").strip()
             if not name:
                 continue
@@ -475,7 +147,7 @@ def _focus_research_scout_specialist(
         "of source-backed findings and executable variants.",
         "",
         *proven_lines,
-        "**Three research sources (cover all that are reachable)**",
+        "**Three research sources**",
         "1. **Reference launch scripts** — look under",
         "   ``$INFERENCEX_PATH/benchmarks/single_node/`` for scripts",
         "   matching this (model, GPU). Extract every validated env/flag",
@@ -488,8 +160,7 @@ def _focus_research_scout_specialist(
         "3. **Cross-framework / NVIDIA research** — survey PRs, blogs, and",
         "   MLPerf results across frameworks and NVIDIA/TRT-LLM via",
         "   ``WebSearch`` / ``mcp__pr_monitor__*`` for proven wins. Avoid",
-        "   re-listing PRs the FRAMEWORK_AGENT phase already covered (the",
-        "   Coordinator dedups by PR id, but skip obvious repeats).",
+        "   re-listing PRs the FRAMEWORK_AGENT phase already covered.",
         "",
         *_recipe_sites_source_lines(inp),
         "**Gap computation** — where you find a reference throughput, use",
@@ -508,8 +179,7 @@ def _focus_research_scout_specialist(
         "- ``residual_questions``: unanswered questions for the next scout round.",
         "",
         "**Iron rule** — read-only. Never write a patch, never launch a",
-        "benchmark, never recommend a phase transition. Turn proven priors",
-        "into structured hints and stop.",
+        "benchmark. Turn proven priors into structured hints and stop.",
     ]
 
 
@@ -540,8 +210,8 @@ _STATIC_RECON_FOCUS_METHOD: tuple[str, ...] = (
     "``predicate_file`` + ``why_disabled_here`` is dropped.",
     "",
     "**Iron rule** — read-only. Never write a patch, never launch a",
-    "benchmark, never recommend a phase transition. Turn verified source",
-    "findings into structured bridge candidates and stop.",
+    "benchmark. Turn verified source findings into structured bridge",
+    "candidates and stop.",
 )
 
 
@@ -788,12 +458,7 @@ def _focus_speculative_decoding_specialist(inp: SpecialistPromptInputs) -> list[
 
 
 _DOMAIN_FOCUS_TEMPLATES: dict[str, "Callable[[SpecialistPromptInputs], list[str]]"] = {
-    "serving_specialist": _focus_serving_specialist,
     "framework_rewrite_specialist": _focus_framework_rewrite_specialist,
-    "kernel_switch_specialist": _focus_kernel_switch_specialist,
-    "comm_specialist": _focus_comm_specialist,
-    "compiler_specialist": _focus_compiler_specialist,
-    "system_specialist": _focus_system_specialist,
     "speculative_decoding_specialist": _focus_speculative_decoding_specialist,
     "candidate_discovery_specialist": _focus_candidate_discovery_specialist,
     "research_scout_specialist": _focus_research_scout_specialist,

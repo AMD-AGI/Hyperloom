@@ -13,11 +13,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
 from hyperloom_common.contract_fields import ContractFields, field_names
+from inference_suite.argv import is_flag, normalize_argv
 from inference_suite.contracts.base_launch import (
     _ENV_NAME,
     DIGEST_PREFIX,
@@ -87,6 +88,13 @@ def _env_value(value: object, what: str) -> EnvValue:
     if isinstance(value, str):
         return value
     return Redacted(_FIELDS.known(value, ("sha256",), what).get("sha256"))
+
+
+def unlaunchable_flags(argv: Sequence[str]) -> tuple[str, ...]:
+    """The words of ``argv`` that read as flags but are not spelled as a :class:`LaunchArg`'s flag can be, so a launch
+    that adds them cannot be composed: a flag is ``-`` or ``--``, a letter or digit, then letters, digits, ``_``, ``.``
+    and ``-``; any other character belongs in its value (``--flag=value``)."""
+    return tuple(word for word in normalize_argv(argv) if is_flag(word) and not _FLAG.fullmatch(word))
 
 
 @dataclass(frozen=True)
@@ -185,13 +193,15 @@ class Removal:
 @dataclass(frozen=True)
 class FrameworkCheck:
     """The framework the round ran: the interpreter, its installed version, the recipe's version and how the install
-    was held to it (D6); the recipe's version is a floor only when the check passed."""
+    was held to it (D6); the recipe's version is a floor only when the check passed. ``import_roots`` is where the
+    interpreter imports each probed package from, empty for a round that probed nothing (``external``)."""
 
     name: Framework
     installed_version: str
     python: str
     recipe_min_version: str | None
     version_check: VersionCheck
+    import_roots: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "name", _FIELDS.enum(Framework, self.name, "the framework"))
@@ -202,6 +212,7 @@ class FrameworkCheck:
         object.__setattr__(self, "version_check", check)
         if (check is VersionCheck.NOT_APPLICABLE) != (self.recipe_min_version is None):
             raise LaunchError("the version check is not_applicable exactly when there is no recipe version")
+        _FIELDS.string_map(self.import_roots, "the import roots")
 
     def to_document(self) -> dict[str, object]:
         return {
@@ -210,13 +221,20 @@ class FrameworkCheck:
             "python": self.python,
             "recipe_min_version": self.recipe_min_version,
             "version_check": self.version_check.value,
+            "import_roots": dict(self.import_roots),
         }
 
     @classmethod
     def from_document(cls, document: object) -> FrameworkCheck:
-        keys = field_names(cls)
-        fields = _FIELDS.known(document, keys, "the framework check")
-        return cls(*(fields.get(key) for key in keys))
+        fields = _FIELDS.known(document, field_names(cls), "the framework check")
+        return cls(
+            fields.get("name"),
+            fields.get("installed_version"),
+            fields.get("python"),
+            fields.get("recipe_min_version"),
+            fields.get("version_check"),
+            fields.get("import_roots", {}),
+        )
 
 
 @dataclass(frozen=True)
@@ -309,7 +327,8 @@ class Launch:
 
     ``entrypoint`` is the server command before its flags: the framework's server module under the framework python
     the round probed, not the base's ``PATH`` spelling. ``golden`` is the golden layer when the round applied it; such
-    a launch forces acceptance, so its output is not the target model's own text.
+    a launch forces acceptance, so its output is not the target model's own text. A ``real_acceptance`` launch applied
+    the golden layer less its simulation: its draft is the golden one, its output the target model's own.
     """
 
     base: BaseLaunch
@@ -330,8 +349,8 @@ class Launch:
         if not _FIELDS.string_tuple(self.entrypoint, "the launch entrypoint") or not all(self.entrypoint):
             raise LaunchError(f"the launch entrypoint must be non-empty words, got {self.entrypoint!r}")
         object.__setattr__(self, "golden_use", _FIELDS.enum(GoldenUse, self.golden_use, "the golden use"))
-        if self.golden_use is GoldenUse.EXCLUDE and self.base.golden_al is None:
-            raise LaunchError("golden exclude needs a base with a golden layer")
+        if self.golden_use is not GoldenUse.APPLY and self.base.golden_al is None:
+            raise LaunchError(f"golden {self.golden_use.value} needs a base with a golden layer")
         _FIELDS.unique([entry.name for entry in self.env_sources], "launch env names")
         if self.framework.name.value != self.base.framework:
             raise LaunchError(f"the launch runs {self.framework.name.value}, its base {self.base.framework}")
@@ -447,4 +466,5 @@ __all__ = [
     "Removal",
     "ToolPins",
     "VersionCheck",
+    "unlaunchable_flags",
 ]

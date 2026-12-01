@@ -198,6 +198,19 @@ def _fill_integrate_recipe_from_current_best(
     for key in ("remove_args", "unset_envs"):
         resolved[key] = to_str_list(resolved.get(key, current_best.get(key)))
     resolved.setdefault("args_mode", current_best.get("args_mode") or "append")
+    _inherit_overlay(resolved, current_best)
+
+
+def _inherit_overlay(resolved: dict, current_best: Mapping[str, Any]) -> None:
+    """Put the directory ``current_best`` was measured with on the candidate's import path, unless it names its own.
+
+    ``PYTHONPATH`` in ``extra_envs`` never reaches a launch, so the overlay travels as a runtime override.
+    """
+    overlay = str(current_best.get("final_overlay") or "").strip()
+    override = resolved.get("runtime_override")
+    override = dict(override) if isinstance(override, Mapping) else {}
+    if overlay and not override.get("pythonpath_prefix"):
+        resolved["runtime_override"] = {**override, "pythonpath_prefix": overlay}
 
 
 def _merge_integrate_extra_envs(
@@ -244,10 +257,6 @@ def _fill_integrate_snapshot_from_bundle(resolved: dict, bundle: Any) -> None:
         resolved["kernel_repo"] = str(bundle["repo_root"])
     if not resolved.get("producer_manifest") and bundle.get("producer_manifest"):
         resolved["producer_manifest"] = str(bundle["producer_manifest"])
-    if not resolved.get("patch_write_paths"):
-        write_paths = [str(path) for path in (bundle.get("write_paths") or []) if str(path or "").strip()]
-        if write_paths:
-            resolved["patch_write_paths"] = write_paths
 
 
 def _pending_integration_record(records: list[dict], integration_id: str) -> dict | None:

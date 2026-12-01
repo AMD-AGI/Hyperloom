@@ -15,7 +15,7 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: ray + ray-head bring-up, TraceLens, GEAK, the
+#   4. Kernel-agent tools: TraceLens, GEAK, the
 #      Claude CLI and the LLM gateway env, from the steps in the sibling
 #      install_kernel_tools.sh (sourced, not run on its own).
 
@@ -181,8 +181,8 @@ Installs:
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
-  - Ray + ray-head start, TraceLens, GEAK, and LLM gateway env for the kernel agent.
-  - src/hyperloom/agents/framework/ is part of this editable install (PR discovery, isolation helpers).
+  - TraceLens, GEAK, and LLM gateway env for the kernel agent.
+  - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
   --check-only           Verify only, do not install
@@ -754,10 +754,8 @@ ensure_torch_compatible_with_gpu() {
   # A timeout is fatal rather than a skip. It is the strongest "this node's GPU
   # is wedged" signal install.sh gets, and the default path below this gate keeps
   # touching the driver with no time-box of its own -- `import lpips` in
-  # ensure_scriptable_quality_deps, _torch_hip_version, and kernel-agent's
-  # ensure_ray_started, which calls torch.cuda.device_count() and so initialises
-  # the HIP runtime. Falling through would only move the same hang a minute or
-  # two later and point the next reader at Ray. Dying here releases the
+  # ensure_scriptable_quality_deps and _torch_hip_version. Falling through would
+  # only move the same hang a minute or two later. Dying here releases the
   # allocation and names the cause; SKIP_TORCH_GATE covers a node that is merely
   # slow, the same way it already covers this gate's other verdicts.
   local smi_rc=0
@@ -917,10 +915,6 @@ PY
       env PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
         "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" \
         "hyperloom-inference_optimizer[llm,forge]"
-      # web extra only when critic web tools are enabled (off by default).
-      if [ "${CRITIC_WEB_TOOLS_ENABLED:-}" = "true" ] || [ "${CRITIC_WEB_TOOLS_ENABLED:-}" = "1" ]; then
-        "$PYTHON" -m pip install --quiet "${PIP_EXTRA[@]}" "markdownify>=0.11" "cachetools>=5.3"
-      fi
     fi
     if "$PYTHON" -c "import claude_agent_sdk" >/dev/null 2>&1; then
       log "claude_agent_sdk OK"
@@ -1479,6 +1473,38 @@ ensure_rocprof_compute() {
   return 0
 }
 
+# --- 1d. bubblewrap for Codex's workspace-write sandbox ---
+# Codex orchestration refuses to run without a working bwrap and never falls
+# back to bypass; the stock vllm/sglang ROCm images ship none. Fail-soft: Claude
+# and bypass deployments do not need it, and preflight gates the Codex case.
+ensure_bubblewrap() {
+  if command -v bwrap >/dev/null 2>&1; then
+    log "bubblewrap already present at $(command -v bwrap)"
+  elif [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "bubblewrap not found (check-only; would install it). Codex workspace-write orchestration cannot start without it."
+  elif [ "$DRY_RUN" -eq 1 ]; then
+    log "would run: apt-get install -y --no-install-recommends bubblewrap"
+  elif ! command -v apt-get >/dev/null 2>&1; then
+    warn "bubblewrap: apt-get unavailable and bwrap not found; Codex workspace-write orchestration cannot start. Install bubblewrap in the image."
+  else
+    log "installing bubblewrap via apt"
+    export DEBIAN_FRONTEND=noninteractive
+    local apt_log="${TMPDIR:-/tmp}/bwrap_apt_$$.log"
+    if ! apt-get install -y --no-install-recommends bubblewrap >"$apt_log" 2>&1; then
+      apt-get update -qq >>"$apt_log" 2>&1 || true
+      if ! apt-get install -y --no-install-recommends bubblewrap >>"$apt_log" 2>&1; then
+        warn "bubblewrap: apt install failed (needs root and a reachable mirror); Codex workspace-write orchestration cannot start."
+        # An unwritable TMPDIR leaves no log; under set -euo pipefail the tail must not abort this fail-soft step.
+        if [ -f "$apt_log" ]; then
+          tail -n 6 "$apt_log" 2>/dev/null | while IFS= read -r _ln; do warn "  apt| ${_ln}"; done || true
+        fi
+      fi
+    fi
+    rm -f "$apt_log" 2>/dev/null || true
+  fi
+  return 0
+}
+
 # --- 2. InferenceSuite offline staging (D11) ---
 #
 # A round fetches nothing: it runs the InferenceX client, GSM8K task, AgentX
@@ -1737,10 +1763,10 @@ ensure_langfuse_when_enabled() {
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install ray + TraceLens + GEAK + LLM gateway env"
+    log "would install TraceLens + GEAK + LLM gateway env"
     return 0
   fi
-  log "installing ray + TraceLens + GEAK + LLM gateway env"
+  log "installing TraceLens + GEAK + LLM gateway env"
   local stale_keys_file key
   stale_keys_file="$(mktemp)"
   # A subshell keeps the steps' variables and PATH out of the steps that follow;
@@ -1777,6 +1803,7 @@ ensure_scriptable_quality_deps
 activate_vllm_image_source
 install_kernel_agent_tools
 persist_vllm_image_source_env
+ensure_bubblewrap
 # rocprof-compute + pandas<3 pin runs LAST — strictly AFTER every pip-installing
 # step (install_kernel_agent_tools included; nothing below installs packages). This makes
 # the pandas<3 pin the final word (no later `pip install` can re-pull pandas>=3)

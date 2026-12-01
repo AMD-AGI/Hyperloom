@@ -14,7 +14,7 @@ import pytest
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.session_paths import trajectory_dir
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
-from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.inference_optimizer.trace import langfuse_emitter as lfe
 from hyperloom.inference_optimizer.trace import trajectory_projection as trajmap
 from hyperloom.inference_optimizer.trace import trajectory_trace as tt
@@ -264,10 +264,7 @@ def _heartbeat() -> Intent:
 @pytest.mark.asyncio
 async def test_coordinator_run_is_one_session_span(session_dir):
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
-    c = Coordinator(
-        session_dir,
-        backends={"orchestration": MockBackend(silent, name="o"), "critic": MockBackend(silent, name="c")},
-    )
+    c = Coordinator(session_dir, backends={"orchestration": MockBackend(silent, name="o")})
     try:
         assert await c.run(options=RunOptions(max_ticks=2)) == "max_ticks"
     finally:

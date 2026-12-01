@@ -9,18 +9,23 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``workload.conc`` and ``workload.precision``; ``multibranch.inferencex_commit`` is ``--inferencex-commit``,
 ``multibranch.reference_script`` ``--reference-script``, ``multibranch.max_branches`` ``--max-branches``,
 ``multibranch.dev_leases`` ``--dev-leases``, each source of ``multibranch.autonomous_agents`` one
-``--autonomous-agent``, ``multibranch.make_before_break`` (``true`` by default) ``--make-before-break`` or
-``--no-make-before-break``, ``placement.measurement`` is ``--measurement``, and ``placement.max_parallel_tests`` is
-``--max-parallel-tests``, at most what runs at once where the session measures. The fields ``run`` has no option for --
+``--autonomous-agent``, ``multibranch.conc_sweep`` (``true`` by default) ``--no-enable-conc-sweep`` when ``false``,
+``multibranch.conc_sweep_concs`` ``--conc-sweep-concs``, ``multibranch.conc_sweep_parallel``
+``--conc-sweep-parallel``, ``multibranch.agentx_duration_sec`` ``--agentx-duration-sec`` and
+``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.boot_budget_sec``
+``--boot-budget-sec``, and ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once
+where the session measures. ``multibranch.make_before_break`` is accepted and ignored with a warning, so a spec
+written for a build that read it still starts. The fields ``run`` has no option for --
 ``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A spec that
 sets ``launch.server_args`` or ``launch.extra_env`` is refused rather than run without them: a multi-branch session's
 base launch, its flags and its environment, is the shell script ``multibranch.reference_script`` names.
 
 With ``placement.measurement`` ``hosted`` (the default), every test, PRELUDE's included, runs in a measurement sandbox
 of the grant, so the application's container needs no card: ``hosted-cpu`` serves as ``hosted-gpu`` does. Dev
-sandboxes and agents run in ``dev`` sandboxes of the grant, so they need its ``dev`` key and the session directory on
-the storage ``USER_DATA_PATH`` names, which the ``dev`` template mounts at the same path
-(:func:`refuse_unhosted_branches`). With ``local``, which the spec allows only for ``hosted-gpu``, the tests, the dev
+sandboxes and agents run in ``dev`` sandboxes of the grant, so they need its ``dev`` key, a ``dev`` template of the
+session's TP, a grant that fits one lease beside a test, and the session directory on the storage ``USER_DATA_PATH``
+names, which the ``dev`` template mounts at the same path (:func:`refuse_unhosted_branches`); a session with neither
+reads no ``dev`` template, whatever ``dev`` key the host gave. With ``local``, which the spec allows only for ``hosted-gpu``, the tests, the dev
 sandboxes and the agents run in the application's container on its own cards, as ``run`` does on a machine's, and the
 run needs no sandbox of the grant, nor a grant: its framework is the image this container runs, so ``framework.image``
 must name the image the measurement pins name, by its digest (:func:`require_local_image`).
@@ -49,9 +54,8 @@ The host decides from ``$HYPERLOOM_STATE_DIR/exit.json`` whether to start the ru
 directory as soon as it exists (:func:`record_session`), so a start that finds it takes that session over instead of
 starting another, once that session got through PRELUDE: resumed to its first deadline while its baseline holds, else
 finished as ``final-only`` does (:func:`hosted_restart_leg`); one that ended before its baseline was recorded is closed,
-which ends the measurement sandboxes it left, and the spec's session starts again. The two file names and their fields
-are the legacy entry's, ``hyperloom.hosted.entry``, which this package does not import: importing it loads the legacy
-flow's state.
+which ends the measurement sandboxes it left, and the spec's session starts again. ``exit.json`` is also
+the file ``hyperloom.hosted.entry`` writes when it refuses a run before the hand-over.
 """
 
 from __future__ import annotations
@@ -79,27 +83,38 @@ from hyperloom.hosted.host_info import GrantLimits as HostGrantLimits
 from hyperloom.hosted.host_info import HostInfo, Var
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom.measure.short_prompts.staging import CACHE_ENV as RUNNER_CACHE_ENV
-from hyperloom.inference_optimizer.session.paths import ENV_USER_DATA_PATH
+from hyperloom.inference_optimizer.session.paths import ENV_USER_DATA_PATH, workspace_root
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
+from hyperloom_multibranch.contracts.toolbox import WorkloadKind
+from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.scheduling.budget import (
     MB_CLOSE_GRACE_CAP_SECONDS,
     MB_SECONDS_PER_HOUR,
-    ExploreCap,
     FinalWork,
 )
+from hyperloom_multibranch.scheduling.final import sweep_unfinished
+from hyperloom.orchestrator.conc_sweep.report import read_summary
 from hyperloom_multibranch.scheduling.launch_isolation import launch_isolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.lifecycle import PersistedRun, persisted_run, persisted_session, recorded_baseline
 from hyperloom_multibranch.scheduling.manifest import read_manifest
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
-from hyperloom_multibranch.scheduling.resumption import ResumeRefused, require_resumable
-from hyperloom_multibranch.scheduling.settings import RunSettings
+from hyperloom_multibranch.scheduling.resumption import (
+    PersistedRun,
+    ResumeRefused,
+    persisted_run,
+    persisted_session,
+    recorded_baseline,
+    require_resumable,
+)
+from hyperloom_multibranch.scheduling.session_environment import EnvironmentIncomplete
+from hyperloom_multibranch.scheduling.settings import RunSettings, Workload
+from hyperloom_multibranch.scheduling.specialist_reach import require_specialist_reach
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
-from hyperloom_multibranch.toolbox.hosted_leases import GrantLimits
+from hyperloom_multibranch.toolbox.hosted_leases import GrantLimits, lease_shortfall
 from hyperloom_multibranch.toolbox.resume_guard import BaselineNotReusable, check_hosted_baseline_reusable
 
-# hyperloom/hosted/entry.py EXIT_FILE and SESSION_FILE
+# EXIT_FILE: hyperloom/hosted/entry.py EXIT_FILE
 EXIT_FILE = "exit.json"
 SESSION_FILE = "session.json"
 #: Seconds between the session's hard stop and the grant's end, for the process to write ``exit.json`` and exit.
@@ -120,6 +135,8 @@ RESTART_READER = "restart"
 #: ``exit.json`` and ``session.json`` reach the disk before their names, and are ``664``: the run's next leg, maybe
 #: another account of the group, reads ``session.json`` to take over the session it names.
 _DURABLE = WriteOptions(fsync=True, shared=True)
+#: The values ``multibranch.agentx_objective`` takes, as ``run --agentx-objective`` does.
+_AGENTX_OBJECTIVES = tuple(objective.value for objective in AgentXObjective)
 _ENCODING = "utf-8"
 
 log = logging.getLogger(__name__)
@@ -161,6 +178,8 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
 
     section = _multibranch_section(spec.multibranch)
     _refuse_launch_fields(spec)
+    if "make_before_break" in section:
+        log.warning("multibranch.make_before_break is ignored: a test's sandbox is closed when the test ends")
     values: dict[str, Any] = {
         "model": spec.model_path,
         "framework": spec.framework_name,
@@ -186,7 +205,10 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "max-branches": section.get("max_branches"),
         "dev-leases": section.get("dev_leases"),
         "max-parallel-tests": min(spec.max_parallel_tests, parallel_tests),
-        "measurement": spec.measurement,
+        **_agentx_values(section),
+        "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
+        "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
+        "conc-sweep-parallel": section.get("conc_sweep_parallel"),
     }
     agents = [f"--autonomous-agent={source}" for source in _agent_sources(section.get("autonomous_agents"))]
     switches = _switches(section)
@@ -198,27 +220,53 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
     ]
 
 
+def _agentx_values(section: Mapping[str, Any]) -> dict[str, Any]:
+    """``multibranch.agentx_duration_sec`` and ``multibranch.agentx_objective`` as ``run``'s options; refused when
+    either is not of its type, or is given for a workload other than ``agentx``, as ``run`` refuses its options."""
+
+    duration = _whole_seconds(section, "agentx_duration_sec")
+    objective = section.get("agentx_objective")
+    if objective is not None and objective not in _AGENTX_OBJECTIVES:
+        raise HostedRefused(f"multibranch.agentx_objective must be one of {', '.join(_AGENTX_OBJECTIVES)}")
+    given = [
+        field
+        for field, value in (("agentx_duration_sec", duration), ("agentx_objective", objective))
+        if value is not None
+    ]
+    if given and section.get("workload") != WorkloadKind.AGENTX.value:
+        raise HostedRefused(
+            f"multibranch.{' and multibranch.'.join(given)} are taken by multibranch.workload 'agentx' only"
+        )
+    return {"agentx-duration-sec": duration, "agentx-objective": objective}
+
+
+def _whole_seconds(section: Mapping[str, Any], field: str) -> int | None:
+    """``multibranch.<field>``, a positive whole number of seconds when given; ``run`` checks its range."""
+
+    seconds = section.get(field)
+    if seconds is not None and (isinstance(seconds, bool) or not isinstance(seconds, int) or seconds <= 0):
+        raise HostedRefused(f"multibranch.{field} must be a positive whole number of seconds")
+    return seconds
+
+
+def _conc_sweep_concs(concs: object) -> str | None:
+    """``multibranch.conc_sweep_concs``, a list of positive whole concurrencies, as ``run``'s ``C1,C2,...``."""
+
+    if concs is None:
+        return None
+    if not isinstance(concs, list) or not all(isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in concs):
+        raise HostedRefused("multibranch.conc_sweep_concs must be a list of positive whole concurrencies")
+    return ",".join(map(str, concs))
+
+
 def _switches(section: Mapping[str, Any]) -> list[str]:
-    """The on/off options of ``section``: ``multibranch.make_before_break`` as ``--[no-]make-before-break``, nothing
-    when the spec leaves it to ``run``'s default (on)."""
+    """The on/off options of ``section``: ``multibranch.conc_sweep`` as ``--[no-]enable-conc-sweep``, nothing when the
+    spec leaves it to ``run``'s default (on)."""
 
-    keep = _make_before_break(section)
-    return [] if keep is None else ["--make-before-break" if keep else "--no-make-before-break"]
-
-
-def spec_make_before_break(spec: CampaignSpec) -> bool:
-    """The operator's ``multibranch.make_before_break`` of ``spec``, on when it is not given; raises
-    :class:`HostedRefused` when it is neither true nor false."""
-
-    keep = _make_before_break(_multibranch_section(spec.multibranch))
-    return True if keep is None else keep
-
-
-def _make_before_break(section: Mapping[str, Any]) -> bool | None:
-    keep = section.get("make_before_break")
-    if keep is not None and not isinstance(keep, bool):
-        raise HostedRefused("multibranch.make_before_break must be true or false")
-    return keep
+    sweep = section.get("conc_sweep")
+    if sweep is not None and not isinstance(sweep, bool):
+        raise HostedRefused("multibranch.conc_sweep must be true or false")
+    return [] if sweep is None else ["--enable-conc-sweep" if sweep else "--no-enable-conc-sweep"]
 
 
 def _inferencex_commit(commit: object) -> str | None:
@@ -258,10 +306,13 @@ def _agent_sources(sources: object) -> list[str]:
 def refuse_unhosted_branches(settings: RunSettings, host: HostInfo, env: Mapping[str, str]) -> None:
     """Refuse a session whose dev sandboxes or autonomous agents could not run in ``dev`` sandboxes of ``host``'s
     grant: one the grant gives no ``dev`` key or no limits for, or whose session directory is not where ``env``'s
-    ``USER_DATA_PATH`` names, the storage the ``dev`` template mounts at the same path.
+    ``USER_DATA_PATH`` names, the storage the ``dev`` template mounts at the same path; one whose template list has no
+    ``dev`` template of the session's TP; or one whose grant cannot admit a single lease beside a test. Refused here,
+    before the session starts, the run ends for good instead of failing every start of the toolbox. A session that lends
+    no dev sandbox and runs no agent is not looked at.
 
     Raises:
-        HostedRefused: Naming every variable that is missing.
+        HostedRefused: Naming every variable that is missing, the missing template or the grant's shortfall.
     """
 
     if not settings.dev_leases and not settings.agents:
@@ -276,6 +327,26 @@ def refuse_unhosted_branches(settings: RunSettings, host: HostInfo, env: Mapping
         raise HostedRefused(
             f"dev sandboxes and autonomous agents run in the grant's dev sandboxes and need {', '.join(missing)}"
         )
+    _refuse_unlendable(host, settings.workload.tp)
+
+
+def _refuse_unlendable(host: HostInfo, tp: int) -> None:
+    # hosted_toolbox loads the sandbox SDK, which only the hosted extra installs.
+    from hyperloom_multibranch.toolbox.hosted_toolbox import dev_templates
+
+    try:
+        templates = dev_templates(host.sandbox_templates or {})
+    except ValueError as exc:
+        raise HostedRefused(f"{Var.SANDBOX_TEMPLATES}: {exc}") from exc
+    if tp not in templates:
+        raise HostedRefused(
+            f"dev sandboxes and autonomous agents need a dev template of the session's {tp} cards in"
+            f" {Var.SANDBOX_TEMPLATES}; its dev templates serve {sorted(templates)}"
+        )
+    grant = toolbox_grant(host.grant_limits)
+    shortfall = None if grant is None else lease_shortfall(grant, tp)
+    if shortfall is not None:
+        raise HostedRefused(f"dev sandboxes and autonomous agents cannot run in this grant: {shortfall}")
 
 
 def require_local_image(spec: CampaignSpec, env: Mapping[str, str]) -> None:
@@ -308,7 +379,9 @@ def require_hosted_isolation(spec: CampaignSpec, env: Mapping[str, str]) -> None
     unconfined on this host, as the path that launches it would
     (:func:`~hyperloom_multibranch.scheduling.launch_isolation.launch_isolation`): its specialists always, and the
     agent and dev sandboxes and the tests of a spec measured on this container's cards, which then run here (in the
-    grant's sandboxes otherwise).
+    grant's sandboxes otherwise). An app that is not root, where the root mount cannot be bound, confines its
+    specialists under the layer's ``bin/unshare --user`` when the probe's canary holds there; that tier cannot run a
+    sandbox whose commands join a holder's namespaces, so a spec measured on this container's cards is refused there.
 
     Raises:
         PeersUnavailable: A launch on this host would run unconfined or be refused, naming which and why; the run ends
@@ -335,17 +408,17 @@ def _multibranch_section(section: object) -> dict[str, Any]:
     return section
 
 
-def grant_tests_that_fit(host: HostInfo, make_before_break: bool = True) -> Callable[[int], int]:
-    """How many tests of a TP the grant ``host`` holds runs at once, as the hosted toolbox runs them (``handover_for``
-    with ``make_before_break``); raises ValueError when one does not fit, ImportError without the ``hosted`` extra."""
+def grant_tests_that_fit(host: HostInfo) -> Callable[[int], int]:
+    """How many tests of a TP the grant ``host`` holds runs at once, as the hosted toolbox runs them; raises ValueError
+    when one does not fit, ImportError without the ``hosted`` extra."""
 
     # hosted_toolbox loads the sandbox SDK, which only the hosted extra installs.
-    from hyperloom_multibranch.toolbox.hosted_toolbox import handover_for, parallel_tests_for
+    from hyperloom_multibranch.toolbox.hosted_toolbox import parallel_tests_for
 
     grant = toolbox_grant(host.grant_limits)
 
     def tests_that_fit(tp: int) -> int:
-        return parallel_tests_for(grant, tp, handover_for(grant, tp) if make_before_break else None)
+        return parallel_tests_for(grant, tp)
 
     return tests_that_fit
 
@@ -469,13 +542,6 @@ def grant_tests_end_by(host: HostInfo) -> float | None:
     return None if end is None else end.tests_end_by
 
 
-def grant_explore_cap(host: HostInfo) -> ExploreCap | None:
-    """:meth:`GrantEnd.explore_cap` of ``host``'s grant, ``None`` without a grant runtime."""
-
-    end = grant_end(host)
-    return None if end is None else end.explore_cap
-
-
 def arm_grant_stop(seconds: float) -> threading.Timer:
     """Send this process SIGTERM in ``seconds``, the stop signal a session ends on; returns the started timer."""
 
@@ -518,7 +584,7 @@ def record_session(state_dir: Path, root: Path) -> None:
 def share_with_the_group(root: Path) -> None:
     """Below shared storage, run the rest of this process under the umask of a child that writes below the session
     directory ``root`` (:func:`~hyperloom_common.shared_storage.child_umask`), so every process it starts here, the
-    commands of its local agent sandboxes among them, inherits it: what Arbor, an agent or a tool writes there with the
+    commands of its local agent sandboxes among them, inherits it: what an agent or a tool writes there with the
     default modes stays writable by the group, whose other accounts may run the run's next leg. A remote sandbox's
     commands run in another container and take the umask from its launcher instead. Elsewhere the umask is left as
     it is."""
@@ -561,16 +627,29 @@ class EarlierSession:
     (:func:`hosted_restart_leg`), when it got through PRELUDE; ``left``, which a restart closes before it starts the
     spec's session again, when it committed its root and ended before its baseline was recorded without closing, or was
     closed by such a restart; ``closed``, the directory of one that closed on its own before its baseline was
-    recorded, which ended the run; none of them when there was none or it committed no root, and so started no test."""
+    recorded, which ended the run; ``sweep``, one that got through PRELUDE and CLOSE and whose conc sweep did not run
+    its course, which a restart sweeps again; none of them when there was none or it committed no root, and so started
+    no test."""
 
     finish: PersistedRun | None = None
     left: PersistedRun | None = None
     closed: Path | None = None
+    sweep: SessionLayout | None = None
+
+
+def release_earlier_lock(layout: SessionLayout) -> None:
+    """Remove the ``final-only`` lock an earlier start of this run left in ``layout``: the host starts a run again only
+    once its earlier start has ended, so the pid the lock names is of a process that is gone."""
+
+    lock = layout.final_only_lock
+    if lock.is_file():
+        log.warning("removing %s, which the earlier start of this run left", lock)
+        lock.unlink(missing_ok=True)
 
 
 def take_over_earlier_session(state_dir: Path) -> EarlierSession:
     """The session ``session.json`` names, read back and taken over from the earlier start; raises what :func:`recorded_session` and
-    :func:`~hyperloom_multibranch.scheduling.lifecycle.persisted_run` raise. Blocks.
+    :func:`~hyperloom_multibranch.scheduling.resumption.persisted_run` raise. Blocks.
 
     The host starts a run again only once its earlier start has ended, so a ``final-only`` lock that start left in the
     session is that start's, whose pid names a process of a machine that is gone: it is removed, or the finish would be
@@ -580,11 +659,11 @@ def take_over_earlier_session(state_dir: Path) -> EarlierSession:
     previous = recorded_session(state_dir)
     if previous is None or not SessionLayout(previous).root_recipe.is_file():
         return EarlierSession()
-    lock = SessionLayout(previous).final_only_lock
-    if lock.is_file():
-        log.warning("removing %s, which the earlier start of this run left", lock)
-        lock.unlink(missing_ok=True)
+    release_earlier_lock(SessionLayout(previous))
     if prelude_landed(previous):
+        layout = SessionLayout(previous)
+        if sweep_unfinished(layout, read_manifest(layout.manifest).settings):
+            return EarlierSession(sweep=layout)
         return EarlierSession(finish=persisted_run(previous))
     reported = reported_stop_reason(previous)
     if reported not in (None, SessionStopReason.KILLED.value):
@@ -627,18 +706,20 @@ def hosted_restart_leg(
     persisted: PersistedRun,
     finish: Callable[..., int],
     resume: Callable[..., int],
-    explore_cap: ExploreCap | None = None,
+    grant: GrantEnd | None = None,
 ) -> Callable[..., int]:
     """What a restart of the run runs over ``persisted``, the ``finish`` of :func:`take_over_earlier_session`:
     ``resume`` (``cli.resume``) with ``until`` bound to :func:`hosted_resume_deadline`'s, so its budget counts
-    from the run's first start, and ``cap`` to ``explore_cap`` (the grant's, :func:`grant_explore_cap`), when the
+    from the run's first start, and ``grant`` to the grant's end (:func:`grant_end`), when the
     session was measured in the grant's sandboxes and its baseline still measures what a test measured now would
     (:func:`~hyperloom_multibranch.toolbox.resume_guard.check_hosted_baseline_reusable`: the same build,
     ``MEASUREMENT_EPOCH``, image, base launch and runner template cards; not the node or the account, which a
-    reschedule changes by design); else ``finish`` (``cli.final_only``), and one warning names why. A file of the
+    reschedule changes by design), and the specialists' account can reach the session
+    (:func:`~hyperloom_multibranch.scheduling.specialist_reach.require_specialist_reach`); else ``finish``
+    (``cli.final_only``), whose FINAL and CLOSE start no specialist, and one warning names why. A file of the
     session this account cannot read (:data:`CANNOT_READ_SESSION`) is such a why: the finish then meets it and ends
     the run as it did before there was a resume, rather than this start crashing with no ``exit.json`` for the host
-    to start again. Writes nothing. Blocks."""
+    to start again. Writes nothing but the reach probe's directory, which it removes. Blocks."""
 
     root = persisted.layout.root
     if not persisted.layout.runner_source.exists():  # what a session measured in the grant's sandboxes cloned
@@ -647,11 +728,12 @@ def hosted_restart_leg(
     try:
         check_hosted_baseline_reusable(persisted.layout.toolbox, persisted.settings.workload.tp)
         deadline = hosted_resume_deadline(persisted, time.time())
-    except (BaselineNotReusable, ResumeRefused, *CANNOT_READ_SESSION) as exc:
+        require_specialist_reach(persisted.layout.branches)
+    except (BaselineNotReusable, ResumeRefused, EnvironmentIncomplete, *CANNOT_READ_SESSION) as exc:
         log.warning("hosted run: finishing %s instead of resuming it: %s", root, exc)
         return finish
     log.info("hosted run: resuming %s up to the deadline its first start set", root)
-    return partial(resume, until=deadline, cap=explore_cap)
+    return partial(resume, until=deadline, grant=grant)
 
 
 #: What reading back an earlier session fails with when this account cannot read what it left: a file an earlier leg of
@@ -721,6 +803,70 @@ def reported_stop_reason(root: Path) -> str | None:
     return json.loads(text)["stop_reason"]
 
 
+# -- a hosted conc_sweep run: the closed session it sweeps, the earlier start it takes it over from, and its ending --
+
+#: The prefix of the stop reason a hosted sweep's ``exit.json`` carries, before the sweep's status.
+SWEEP_STOP_PREFIX = "conc_sweep_"
+
+
+def swept_session(spec: CampaignSpec) -> SessionLayout:
+    """The closed multi-branch session ``conc_sweep.session_dir`` names, by the directory it resolves to: the run
+    reads and writes there through no link.
+
+    Raises:
+        HostedRefused: When it resolves to no directory below the resolved workspace root sessions are made in
+            (``USER_DATA_PATH``, :func:`~hyperloom.inference_optimizer.session.paths.workspace_root`), or holds no
+            closed multi-branch session.
+    """
+
+    named = Path(str(spec.sweep_session_dir))
+    resolved = named.resolve()
+    root = workspace_root().resolve()
+    if not resolved.is_relative_to(root) or resolved == root:
+        raise HostedRefused(f"conc_sweep.session_dir {named} is not below the run's workspace {root}")
+    layout = SessionLayout(resolved)
+    if not (layout.manifest.is_file() and layout.report.is_file()):
+        raise HostedRefused(f"conc_sweep.session_dir {named} holds no closed multi-branch session")
+    return layout
+
+
+def require_spec_matches(spec: CampaignSpec, workload: Workload) -> None:
+    """Refuse a spec that describes another workload than the swept session's: its TP, GPU type and framework.
+
+    Raises:
+        HostedRefused: Naming the first field that differs.
+    """
+
+    for field, asked, swept in (
+        ("hardware.tp", spec.tp, workload.tp),
+        ("hardware.gpu_type", spec.gpu_type.lower(), workload.gpu_type.lower()),
+        ("framework.name", spec.framework_name.lower(), workload.framework.lower()),
+    ):
+        if asked != swept:
+            raise HostedRefused(f"{field} {asked} is not the swept session's {swept}")
+
+
+def take_over_swept_session(state_dir: Path, layout: SessionLayout) -> None:
+    """Take ``layout`` as the run's session: the lock an earlier start of this run left in it is released, the rest of
+    the process writes under the group's umask, and ``session.json`` names it. A lock of another run stays."""
+
+    if recorded_session(state_dir) == layout.root:
+        release_earlier_lock(layout)
+    share_with_the_group(layout.root)
+    record_session(state_dir, layout.root)
+
+
+def sweep_stop_reason(layout: SessionLayout) -> str | None:
+    """``conc_sweep_<status>``, with ``:<skip_reason>`` for a skipped sweep, as the report this process wrote in
+    ``layout`` says; ``None`` when it wrote none, as when another run held the session."""
+
+    summary = read_summary(layout.reports)
+    if summary is None or summary.get("pid") != os.getpid():
+        return None
+    reason = f"{SWEEP_STOP_PREFIX}{summary['status']}"
+    return f"{reason}:{summary['skip_reason']}" if summary.get("skip_reason") else reason
+
+
 __all__ = [
     "CANNOT_READ_SESSION",
     "EXIT_FILE",
@@ -730,6 +876,7 @@ __all__ = [
     "FINAL_WIND_DOWN_SECONDS",
     "GRANT_MARGIN_SECONDS",
     "SESSION_FILE",
+    "SWEEP_STOP_PREFIX",
     "EarlierSession",
     "GrantDeadline",
     "GrantEnd",
@@ -742,7 +889,6 @@ __all__ = [
     "final_reserve_seconds",
     "grant_deadline",
     "grant_end",
-    "grant_explore_cap",
     "grant_tests_end_by",
     "grant_tests_that_fit",
     "hosted_restart_leg",
@@ -752,15 +898,19 @@ __all__ = [
     "record_session",
     "recorded_session",
     "refuse_unhosted_branches",
+    "release_earlier_lock",
     "reported_stop_reason",
     "require_hosted_isolation",
     "require_local_image",
+    "require_spec_matches",
     "run_argv",
     "share_with_the_group",
-    "spec_make_before_break",
     "started_session",
     "stop_before_grant_ends",
+    "sweep_stop_reason",
+    "swept_session",
     "take_over_earlier_session",
+    "take_over_swept_session",
     "toolbox_grant",
     "write_final_exit",
 ]

@@ -54,6 +54,13 @@ generic `FRAMEWORK_REPO_PATH`: a session is single-framework by construction
 (the CLI locks `$FRAMEWORK` for the run), so the prefix resolves no possible
 collision and only forces you to rename variables when you switch frameworks.
 
+`--framework-path` and `--benchmark-scripts-dir` set `FRAMEWORK_REPO_PATH` and
+`HYPERLOOM_BYPASS_SCRIPTS_DIR` only when those are not already exported: a
+non-empty exported value wins over the flag, so unset a stale one before
+launch. The same variable serves a shipped framework you build from source: an
+editable `vllm` or `sglang` checkout is as invisible to the source probe as a
+custom one, so point `FRAMEWORK_REPO_PATH` (or `--framework-path`) at it.
+
 ```{warning}
 Hyperloom **commits into this tree**. Each accepted candidate lands as a commit
 whose message looks like `hyperloom KEEP <id> (+12.34%)`. Point the flag at a
@@ -260,10 +267,11 @@ the bundle rather than the lever.
 
 ## Other requirements
 
-**GPU type.** `--gpu-type` accepts `mi300x`, `mi308x`, `mi325x`, `mi355x`,
-`r9700`, `r9600d` and `radeon8060s` (Strix Halo). The entrypoint name uses the board as
-given: `mi325x` looks for `custom_mi325x.sh`, not `custom_mi300x.sh`. Without the flag, Hyperloom auto-detects through
-`rocm-smi --showproductname`.
+**GPU type.** The board is the label of the card the machine reports: its market name reduced to the model
+designation, so an `AMD Instinct MI325X` looks for `custom_mi325x.sh`, not `custom_mi300x.sh`, and an `AMD Radeon 8060S
+Graphics` (Strix Halo) for `custom_radeon8060s.sh`. `--gpu-type` accepts any name (lower-cased) and is used when the
+card reports no model name or cannot be read; a name the card contradicts is overridden with a `WARN`. With neither a
+card nor a name the launch exits 2.
 
 **Pin GPUs with `ROCR_VISIBLE_DEVICES`, not `HIP_VISIBLE_DEVICES`.** On the known
 ROCm stack the latter can make `torch.cuda.is_available()` return false.

@@ -6,14 +6,13 @@ from hyperloom_kb.config import (
     load_declaration,
 )
 from hyperloom_kb.files import FileMismatch, FileStore, file_ref
-from hyperloom_kb.http_service import (
+from hyperloom_kb.experience_service import (
     ExperienceHTTPService,
     HTTPServiceConfig,
     HTTPServiceError,
     MissingFiles,
-    ServiceSettings,
-    create_http_server,
 )
+from hyperloom_kb.http_service import ServiceSettings, create_http_server
 from hyperloom_kb.identity import (
     EXPERIENCE_ID_NAMESPACE,
     derive_experience_id,
@@ -21,7 +20,7 @@ from hyperloom_kb.identity import (
 from hyperloom_kb.knowledge_read import (
     PLANNER_PROMPT_HASH,
     PLANNER_SYSTEM_PROMPT,
-    AnthropicPlannerBackend,
+    GatewayPlannerBackend,
     KnowledgeReadError,
     KnowledgeReadService,
     LLMQueryPlanner,
@@ -135,9 +134,6 @@ from hyperloom_kb.schema import (
     default_search_weight,
     derive_schema_ref,
 )
-from hyperloom_kb.service import (
-    CompleteExperienceRequired,
-)
 from hyperloom_kb.storage import (
     ExperienceStore,
     ImmutableExperienceConflict,
@@ -155,12 +151,8 @@ from hyperloom_kb.sync import (
     SyncUnavailable,
     global_config_from_env,
 )
-from hyperloom_kb.transitions import (
-    ExperienceConflictError,
-)
 
 __all__ = [
-    "AnthropicPlannerBackend",
     "CATEGORIES",
     "CURRENT_SCHEMA_VERSION",
     "KNOWLEDGE_FIELDS",
@@ -173,12 +165,10 @@ __all__ = [
     "CandidateProvider",
     "CapabilityState",
     "CapabilityUnavailable",
-    "CompleteExperienceRequired",
     "ConfigurationError",
     "ConfiguredExperienceKB",
     "EXPERIENCE_ID_NAMESPACE",
     "Experience",
-    "ExperienceConflictError",
     "ExperienceDeclaration",
     "ExperienceHTTPService",
     "ExperienceRenderer",
@@ -196,6 +186,7 @@ __all__ = [
     "FileStore",
     "GLOBAL_TOKEN_ENV",
     "GLOBAL_URL_ENV",
+    "GatewayPlannerBackend",
     "GroupCandidate",
     "HTTPServiceConfig",
     "HTTPServiceError",

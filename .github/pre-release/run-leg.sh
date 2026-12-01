@@ -11,8 +11,7 @@
 # waits for the optimizer's state.json to reach a terminal stop_reason.
 #
 # HYPERLOOM_RUN_MODE is always baremetal here: a `docker-*` leg means "the
-# framework image is the container", not docker-in-docker. The DinD prompts
-# (setup-docker-*.md) belong to bootstrap-pre-release.sh, not to this runner.
+# framework image is the container", not docker-in-docker.
 #
 # Usage:
 #   run-leg.sh <leg-id>              run the leg; exit 0 = pass, 1 = fail, 2 = bad input
@@ -50,7 +49,7 @@
 #   interpreter with no framework and the image's ROCm toolchain is not found),
 #   HF_TOKEN, ANTHROPIC_CUSTOM_HEADERS (a gateway that needs a header gets it from
 #   the caller; none is assumed),
-#   GEAK_CLAUDE_MODEL, FORGE_CLAUDE_MODEL, OPENAI_BASE_URL, OPENAI_API_KEY,
+#   GEAK_CLAUDE_MODEL, OPENAI_BASE_URL, OPENAI_API_KEY,
 #   CODEX_MODEL; timing knobs LEG_SETUP_DEADLINE_S, LEG_SETUP_STALL_S,
 #   LEG_SETUP_MAX_TURNS, LEG_TURN_GAP_S, LEG_WAIT_INTERVAL_S, LEG_STALL_GRACE_S,
 #   LEG_DEMO_REDRIVES, LEG_DEADLINE_S.
@@ -62,7 +61,10 @@
 #
 # Secrets: the LLM key is written only into the leg's 0600 .env (Hyperloom's setup
 # treats that file as authoritative and drops ambient ANTHROPIC_* values), and the
-# EXIT trap scrubs it. Nothing here prints a secret value.
+# EXIT trap scrubs it. Nothing here prints a secret value. Setup reads credentials
+# from that .env only when no other account can write the directory it sits in, so
+# the runner makes the leg workspace writable by its own account alone, whatever
+# group write a shared LEG_WORK_DIR (setgid, a group umask, a default ACL) hands down.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -71,9 +73,9 @@ PROMPTS_DIR="$SCRIPT_DIR/prompts/pre-release"
 
 LEG_ID_RE='^(baremetal|docker)-(sglang|vllm|atom)(-forge)?-(3h|12h)$'
 # Mirrors SUCCESS_STOP_REASONS in hyperloom/inference_optimizer/breakdown/stop_reasons.py.
-CLEAN_STOP_REASONS="target_reached global_converged time_exhausted max_ticks sweep_done"
+CLEAN_STOP_REASONS="target_reached global_converged time_exhausted max_ticks cycle_end_done"
 # Keys copied from the caller's env into .env when set; secret ones are scrubbed on exit.
-PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS GEAK_CLAUDE_MODEL FORGE_CLAUDE_MODEL OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
+PASSTHROUGH_KEYS="ANTHROPIC_CUSTOM_HEADERS GEAK_CLAUDE_MODEL OPENAI_BASE_URL OPENAI_API_KEY CODEX_MODEL"
 SECRET_KEYS="ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS OPENAI_API_KEY"
 
 log() {
@@ -393,6 +395,10 @@ main() {
 
   ROOT="${LEG_WORK_DIR%/}/${CI_VERSION}/${LEG}"
   mkdir -p "$ROOT" "$USER_DATA_PATH"
+  # The workspace holds the leg's credential .env, which setup refuses to read
+  # from a directory its group or others can write (see Secrets above).
+  chmod go-w "$ROOT" 2>/dev/null \
+    || die_usage "cannot make the leg workspace $ROOT writable by this account alone (is it another account's?)"
   # One runner per workspace: a second start would drive the same session twice.
   if command -v flock >/dev/null 2>&1; then
     exec 9>"$ROOT/.run-leg.lock"

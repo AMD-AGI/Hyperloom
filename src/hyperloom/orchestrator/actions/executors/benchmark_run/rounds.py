@@ -23,12 +23,10 @@ from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import (
     ROUND_WARMUP,
     BaselineRound,
 )
-from hyperloom.inference_optimizer.grid_server_args import remove_moe_runner_backend_arg
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
 from ....measurement.integrate_performance import assess_integrate_performance
 from ...stop_attribution import SESSION_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN
-from .. import _server_lifecycle as _lifecycle
-from .bringup import _disable_cuda_graph_flag, _with_cuda_graph_disabled
+from ..serving import _server_lifecycle as _lifecycle
 from .records import (
     _ACCURACY_ROUND_DIR,
     _BENCHMARK_MODE_ATTR,
@@ -38,6 +36,7 @@ from .records import (
     _BenchmarkRound,
     _cold_anchor_from_warmup,
     _requested_framework,
+    _should_establish_quality_ref,
     _unlaunched_round_result,
     carry_eval_score,
     record_eval_score,
@@ -55,6 +54,8 @@ log = logging.getLogger(__name__)
 # climbed 14,202 -> 19,374 -> 22,425 tok/s across three rounds of one unchanged config, i.e. +36% into round 2 and
 # another +16% into round 3.
 _COLD_START_DELTA_WARN_PCT = 25.0
+# A depressed stock anchor can overstate every later gain, independently of a rising cold start.
+_BASELINE_DOWNWARD_DRIFT_LIMIT_PCT = 25.0
 
 
 def _cold_anchor_after_reaped_measure(warmup_result: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -84,20 +85,6 @@ def _record_accuracy_round(result: dict[str, Any], accuracy_result: dict[str, An
 class _BenchmarkRoundsMixin:
     """Round guards, cold-start passes and failed-round results of a benchmark run."""
 
-    def _eager_fallback_armed(self, shared_state: Any | None = None) -> bool:
-        """Peek the one-shot eager fallback flag WITHOUT consuming it."""
-        state = self._resolve_shared_state(shared_state)
-        return bool(getattr(state, "baseline_eager_fallback", False))
-
-    def _consume_eager_fallback(self, shared_state: Any | None = None) -> bool:
-        """Consume the one-shot cuda-graph eager fallback flag from SharedState."""
-        state = self._resolve_shared_state(shared_state)
-        if not getattr(state, "baseline_eager_fallback", False):
-            return False
-        state.baseline_eager_fallback = False
-        state.save(self.session_dir)
-        return True
-
     @staticmethod
     def _warn_on_cold_start_delta(
         result: dict[str, Any],
@@ -121,36 +108,53 @@ class _BenchmarkRoundsMixin:
             measured,
         )
 
-    def _settle_attempt_server_args(
-        self,
-        params: dict[str, Any],
-        shared_state: Any,
-        *,
-        drop_moe_runner_backend: bool,
-    ) -> tuple[str, str]:
-        # One-shot cuda-graph eager fallback: a prior baseline armed state.baseline_eager_fallback.
+    @staticmethod
+    def _retain_warmup_on_downward_drift(
+        warmup_result: dict[str, Any], measured_result: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Use the higher stock round without marking a budget-dropped measure pass."""
+        warm = float(warmup_result.get("output_throughput") or 0.0)
+        measured = float(measured_result.get("output_throughput") or 0.0)
+        delta_pct = incremental_gain_pct(measured, warm) if measured > 0 else None
+        if delta_pct is None or delta_pct >= -_BASELINE_DOWNWARD_DRIFT_LIMIT_PCT:
+            return None
+        anchor = dict(warmup_result)
+        anchor["nonfatal_warnings"] = [*warmup_result.get("nonfatal_warnings", []), "baseline_downward_drift_anchor"]
+        anchor["warmup_round_tput"] = warm
+        anchor["measure_round_rejected"] = {
+            "reason": "downward_drift",
+            "output_throughput": measured,
+            "delta_pct": round(delta_pct, 2),
+            "output_dir": measured_result.get("output_dir"),
+            "workspace": measured_result.get("workspace"),
+        }
+        log.warning(
+            "baseline_executor: measured stock round fell %.1f%% below its warm-up "
+            "(%.1f -> %.1f tok/s); retaining the higher stock anchor and both round artifacts",
+            abs(delta_pct),
+            warm,
+            measured,
+        )
+        return anchor
+
+    def _finalize_stock_anchor(
+        self, attempt: BenchmarkAttempt, warmup_result: dict[str, Any], measured_result: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Record a normal measured round or retain the higher stock round when it drifted down."""
+        if _should_establish_quality_ref(getattr(attempt.ctx.task, "kind", ""), attempt.params):
+            anchor = self._retain_warmup_on_downward_drift(warmup_result, measured_result)
+            if anchor is not None:
+                return anchor
+        self._record_measured_against_warmup(measured_result, warmup_result)
+        return measured_result
+
+    @staticmethod
+    def _settle_attempt_server_args(params: dict[str, Any]) -> tuple[str, str]:
+        """The attempt's framework and server args; args the task named are written back to it as text."""
         server_args = str(params.get("extra_server_args") or "")
-        fw = _requested_framework(params) or ""
-        if not fw and self._eager_fallback_armed(shared_state):
-            log.warning(
-                "baseline_executor: eager fallback is armed but framework is "
-                "unknown; leaving the one-shot armed (not consuming) so a "
-                "later baseline with a known framework can apply it",
-            )
-        elif fw and self._consume_eager_fallback(shared_state):
-            server_args = _with_cuda_graph_disabled(server_args, fw)
-            log.warning(
-                "baseline_executor: retrying with %s after a prior cuda-graph capture failure (framework=%s)",
-                _disable_cuda_graph_flag(fw),
-                fw,
-            )
-        if drop_moe_runner_backend:
-            server_args = remove_moe_runner_backend_arg(server_args)
-        if server_args or "extra_server_args" in params:
-            # Keep the task envelope aligned with the materialized runtime so Roofline fingerprints record one-shot
-            # eager fallback accurately.
+        if "extra_server_args" in params:
             params["extra_server_args"] = server_args
-        return fw, server_args
+        return _requested_framework(params) or "", server_args
 
     def _save_warm_replay_pending(self, state: Any, **fields: Any) -> bool:
         state.warm_replay_pending = {**(state.warm_replay_pending or {}), **fields}
@@ -410,7 +414,7 @@ class _BenchmarkRoundsMixin:
             # The gate before this pass admitted it and the run's clock took it anyway -- the pass overran what it
             # was priced at.
             return _cold_anchor_after_reaped_measure(warmup_result, result)
-        self._record_measured_against_warmup(result, warmup_result)
+        result = self._finalize_stock_anchor(attempt, warmup_result, result)
         if defer_accuracy:
             await self._settle_deferred_accuracy(attempt, output_dir, hot_round, result)
         return result
@@ -593,7 +597,6 @@ class _BenchmarkRoundsMixin:
             if recorder is None:
                 return
             recorder.record_round(
-                run_index=attempt.run_index,
                 round_=BaselineRound(
                     label=label,
                     started_at=started_at,
@@ -645,15 +648,15 @@ class _BenchmarkRoundsMixin:
                 "baseline_executor: RUN_EVAL disabled this run (serving); skipping accuracy parse (no lm-eval executed)"
             )
         else:
-            # Search from ``$RESULT_DIR`` so serving runs survive benchmark_lib.sh moving/cleaning
-            # ``$EVAL_RESULT_DIR`` and scriptable quality gates still resolve from the round reports.
-            eval_data = parse_eval_results(round_.result_dir, framework=eval_framework, benchmark_mode=benchmark_mode)
+            # The run_dir holds the round's eval results and, for a scriptable round, the report its gate is read from.
+            run_dir = Path(result["workspace"])
+            eval_data = parse_eval_results(run_dir, framework=eval_framework, benchmark_mode=benchmark_mode)
             if record_eval_score(result, eval_data):
                 log.info("baseline_executor: accuracy=%.4f (%s)", result["accuracy"], result["accuracy_task"])
             else:
                 log.warning("baseline_executor: accuracy eval not found: %s", eval_data.get("error", "unknown"))
             # Records why the score is ~0; the score itself is already correct.
-            if eval_probe := read_eval_probe(round_.result_dir):
+            if eval_probe := read_eval_probe(run_dir):
                 result["eval_probe"] = eval_probe
                 log.warning("baseline_executor: %s", eval_probe_summary(eval_probe))
         log.info(

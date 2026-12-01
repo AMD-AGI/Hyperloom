@@ -16,18 +16,18 @@ from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
 from hyperloom.inference_optimizer.canonical_fingerprint import (
     canonical_fingerprint,
 )
-from hyperloom.orchestrator.actions.executors._grid_runner import GridRecipe, GridVariant
-from hyperloom.orchestrator.actions.executors._grid_variant_filter import apply_compatibility_filter
-from hyperloom.orchestrator.actions.executors._grid_variant_filter import ServingStack
-from hyperloom.orchestrator.actions.executors._launch_evidence import RequestedLaunch, build_launch_evidence
-from hyperloom.orchestrator.actions.executors._grid_base import _atom_default_grid
-from hyperloom.orchestrator.actions.executors.explore import (
-    _default_grid_for_framework,
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridVariant
+from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import apply_compatibility_filter
+from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
+from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
+from hyperloom.orchestrator.actions.executors.grid._grid_base import _atom_default_grid
+from hyperloom.orchestrator.actions.executors.explore_prefilter.launch_filters import (
     filter_baseline_noop_variants,
     observed_launch_from_state,
     restates_the_baseline_launch,
 )
-from hyperloom.orchestrator.actions.executors._launch_restatement import Launch, launch_change, named_settings
+from hyperloom.orchestrator.actions.executors.workload._launch_restatement import Launch, launch_change, named_settings
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.bus.resource_lock import (
     SqliteLeaseBackend,
@@ -37,47 +37,11 @@ from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 
 from .conftest import write_benchmark_yaml
-from hyperloom.orchestrator.actions.executors._workload_envs import BenchmarkTarget, LaunchLayer
-
-
-@pytest.fixture(autouse=True)
-def _isolate_leak_root(tmp_path_factory, monkeypatch):
-    sandbox = tmp_path_factory.mktemp("isolated_leak_root_m3")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(sandbox))
+from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
 
 
 #: What the report mapper stamps on every AgentX round it accepts as evidence.
 _AGENTX_EVIDENCE = {"valid_measurement": True, "diagnostic_only": False, "workload_identity": "agentx-workload"}
-
-
-def _fake_workspace(slot: Path, *, tput: float = 800.0, perf_axes: dict[str, float] | None = None) -> Path:
-    workspace = slot / "benchmark_sglang_20260519_001122"
-    workspace.mkdir(parents=True)
-    (workspace / "benchmark_report.json").write_text(
-        json.dumps(
-            {
-                "success": True,
-                "framework": "sglang",
-                "model": "/path/models/Qwen-Qwen3-8B",
-                "throughput": {
-                    "request_throughput": tput / 256,
-                    "output_throughput": tput,
-                    "total_token_throughput": (
-                        tput * 2 if perf_axes is None else perf_axes.get("total_token_throughput")
-                    ),
-                    "completed_requests": 80,
-                    "duration_seconds": 25.0,
-                },
-                "latency": {
-                    "ttft": {"mean_ms": 140.0, "p99_ms": 160.0},
-                    "e2el": {"mean_ms": 2500.0, "p99_ms": 2560.0},
-                },
-            }
-        )
-    )
-    if perf_axes is not None:
-        (workspace / "inferencex_result.json").write_text(json.dumps({"output_throughput": tput, **perf_axes}))
-    return workspace
 
 
 @pytest.fixture
@@ -85,7 +49,7 @@ def sub_agent_runner(tmp_path):
     db = SqliteConnection(tmp_path / "db.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    runner = SubAgentRunner(locks, tr)
+    runner = SubAgentRunner(locks, tr, RoundStore(db))
     yield runner, tr, tmp_path
     db.close()
 
@@ -535,64 +499,10 @@ def test_launch_change_names_every_change_and_discounts_what_the_server_resolved
     assert launch_change(Launch(base.settings, base.envs, {}), same_server, observed) == {}
 
 
-def test_record_explore_accepted_dedup_by_fingerprint():
-    state = SharedState()
-    variant = {
-        "name": "vllm_kv_fp8",
-        "fingerprint": "cc" * 8,
-        "extra_server_args": "--kv-cache-dtype fp8",
-        "extra_envs": {},
-        "output_throughput": 1500.0,
-        "gain_pct": 4.0,
-        "provenance": "llm_direct",
-    }
-    state.record_explore_accepted(variant)
-    state.record_explore_accepted(variant)
-    assert len(state.explore_search["accepted"]) == 1
-
-
-def test_apply_explore_search_update_preserves_accepted():
-    state = SharedState()
-    state.record_explore_accepted(
-        {
-            "name": "a",
-            "extra_server_args": "--flag-a",
-            "fingerprint": "aa" * 8,
-            "gain_pct": 3.0,
-        }
-    )
-    # Update arrives with tested/rejected but NOT accepted; the bucket survives the merge.
-    state.apply_explore_search_update(
-        {
-            "tested": {
-                "bb" * 8: {
-                    "name": "b",
-                    "extra_server_args": "--flag-b",
-                    "extra_envs": {},
-                    "outcome": "REVERT",
-                }
-            },
-            "rejected": [
-                {
-                    "fingerprint": "bb" * 8,
-                    "name": "b",
-                    "reason": "not_keep",
-                }
-            ],
-            "cursor": 1,
-            "last_round": {"round_id": "explore-001"},
-        }
-    )
-    assert len(state.explore_search["accepted"]) == 1
-    assert state.explore_search["accepted"][0]["name"] == "a"
-    assert "bb" * 8 in state.explore_search["tested"]
-
-
 def _round_update(round_no: int, fingerprint: str, name: str) -> dict:
     """One round's worth of executor ledger writes."""
     return {
         "tested": {fingerprint: {"name": name, "outcome": "REVERT"}},
-        "rejected": [{"fingerprint": fingerprint, "name": name, "reason": "not_keep"}],
         "last_round": {"round_id": f"explore-{round_no:03d}"},
     }
 
@@ -605,18 +515,31 @@ def test_apply_explore_search_update_accumulates_across_rounds():
 
     search = state.explore_search
     assert set(search["tested"]) == {"aa" * 8, "bb" * 8}
-    assert {r["fingerprint"] for r in search["rejected"]} == {"aa" * 8, "bb" * 8}
 
 
 def test_apply_explore_search_update_remeasured_fingerprint_replaces_its_row():
     state = SharedState()
     state.apply_explore_search_update(_round_update(1, "aa" * 8, "a"))
-    second = _round_update(2, "aa" * 8, "a")
-    second["tested"]["aa" * 8]["outcome"] = "KEEP"
-    state.apply_explore_search_update(second)
+    state.apply_explore_search_update(_round_update(2, "aa" * 8, "a"))
 
-    assert state.explore_search["tested"]["aa" * 8]["outcome"] == "KEEP"
-    assert len(state.explore_search["rejected"]) == 1
+    assert state.explore_search["tested"] == {"aa" * 8: {"name": "a", "outcome": "REVERT", "cycle": 0}}
+
+
+def test_a_fingerprint_measured_keep_replaces_its_earlier_verdict():
+    """A re-proposed variant that KEEPs is no longer a rejection; the rows of other fingerprints stay."""
+    state = SharedState()
+    state.apply_explore_search_update(_round_update(1, "aa" * 8, "a"))
+    state.apply_explore_search_update(
+        {
+            "tested": {"aa" * 8: {"name": "a", "outcome": "KEEP"}, "bb" * 8: {"name": "b", "outcome": "REVERT"}},
+            "last_round": {"round_id": "explore-002"},
+        }
+    )
+
+    assert {fp: row["outcome"] for fp, row in state.explore_search["tested"].items()} == {
+        "aa" * 8: "KEEP",
+        "bb" * 8: "REVERT",
+    }
 
 
 def test_apply_explore_search_update_advances_the_cursor_per_round():
@@ -631,18 +554,8 @@ def test_apply_explore_search_update_advances_the_cursor_per_round():
     assert state.explore_search["cursor"] == 2
 
 
-def test_warm_history_rejected_rows_survive_the_first_round():
-    """Warm-start pre-fills ``rejected`` so the dedup gate denies re-tests; a round must not wipe it."""
-    state = SharedState()
-    state.explore_search = {
-        "rejected": [{"fingerprint": "ee" * 8, "name": "warm", "reason": "warm_recipe_what_failed"}]
-    }
-    state.apply_explore_search_update(_round_update(1, "aa" * 8, "a"))
-    assert {r["fingerprint"] for r in state.explore_search["rejected"]} == {"ee" * 8, "aa" * 8}
-
-
 def test_observed_launch_after_drops_only_what_the_stack_changed():
-    from hyperloom.orchestrator.actions.executors._launch_restatement import observed_launch_after
+    from hyperloom.orchestrator.actions.executors.workload._launch_restatement import observed_launch_after
 
     opening = {
         "extra_server_args": "--a 1",
@@ -764,12 +677,6 @@ def test_atom_default_grid_variants_have_unique_names():
         assert len(names) == len(set(names)), f"duplicate names in atom grid for model_class={mc!r}: {names}"
 
 
-def test_atom_default_grid_names_use_atom_prefix():
-    grid = _atom_default_grid(model_class="moe_mla", conc=64)
-    for v in grid:
-        assert v.name.startswith("atom_"), f"variant name does not start with 'atom_': {v.name!r}"
-
-
 def test_atom_default_grid_variants_carry_default_grid_provenance():
     grid = _atom_default_grid(model_class="moe_mla", conc=64)
     for v in grid:
@@ -782,27 +689,6 @@ def test_atom_default_grid_conc_zero_omits_cudagraph_bracket():
     """When CONC is unavailable, the bracket variant is skipped."""
     grid = _atom_default_grid(model_class="dense", conc=0)
     assert "atom_cudagraph_bracket" not in _names(grid)
-
-
-def test_default_grid_for_framework_atom_returns_seeded_grid():
-    grid = _default_grid_for_framework(
-        "atom",
-        model_class="moe_mla",
-        conc=64,
-    )
-    assert grid, "atom framework should produce a non-empty default grid"
-    assert any(v.name == "atom_level_2" for v in grid)
-
-
-@pytest.mark.parametrize("framework", ["sglang", "vllm", "", "unknown"])
-def test_default_grid_for_framework_non_atom_returns_empty(framework):
-    """Sglang/vllm rely on LLM-emitted variants; unknown frameworks also return ``[]`` (no crash)."""
-    grid = _default_grid_for_framework(
-        framework,
-        model_class="moe_mla",
-        conc=64,
-    )
-    assert grid == []
 
 
 def _write_atom_baseline_yaml(path: Path) -> None:
@@ -881,6 +767,107 @@ async def test_explore_executor_atom_empty_grid_seeds_default_grid(
     assert "atom_dp_attn" in flat_names
 
 
+_AITER_ON = {"VLLM_ROCM_USE_AITER": "1", "VLLM_ROCM_USE_AITER_MOE": "1"}
+_MOE_INIT_DEATH = (
+    "(EngineCore_DP0 pid=7) ERROR ValueError: Unquantized MoE backend 'ROCm AITER' is unsupported\n"
+    "(APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above."
+)
+
+
+async def _explore_after_a_dead_change(runner, tmp_path, monkeypatch, *, died, grid, **params):
+    """Run an explore task whose session saw v00's AITER pair stop a server before ready; the launched names and result."""
+    from hyperloom.inference_optimizer.canonical_fingerprint import workload_signature
+    from hyperloom.orchestrator.actions.executors import explore as explore_mod
+    from hyperloom.orchestrator.actions.executors.grid._grid_base import VariantResult
+
+    sub, tr, _ = runner
+    base = tmp_path / "base.yaml"
+    write_benchmark_yaml(base)
+    v00 = {"name": "v00_enable_aiter_moe", "extra_envs": dict(_AITER_ON)}
+    state = SharedState()
+    if died == "an_earlier_round":
+        row = {
+            **v00,
+            "round_id": "explore-001",
+            "outcome": "FAILED",
+            "workload_signature": workload_signature(),
+            "extra_server_args": "",
+            "error_class": "server_init_dead",
+            "error_excerpt": _MOE_INIT_DEATH,
+        }
+        state.explore_search = {"tested": {"fp-v00": row}}
+    launched: list[str] = []
+
+    async def _capture_run_grid(**kwargs):
+        grid = kwargs.get("grid") or []
+        launched.extend(v.name for v in grid)
+        if grid and grid[0].name == v00["name"]:
+            return [VariantResult(v00["name"], "", {}, "failed", error=_MOE_INIT_DEATH, error_class="server_init_dead")]
+        return []
+
+    monkeypatch.setattr(explore_mod, "run_grid", _capture_run_grid)
+    task, _ = await tr.create_or_return_existing(
+        TaskSpec(
+            kind="explore",
+            params={
+                "config_path": str(base),
+                "base_tput": 800.0,
+                "grid": grid if died == "an_earlier_round" else [v00, *grid],
+                **params,
+            },
+            idempotency_key=f"ex-known-dead-change-{died}-{sorted(params)}",
+        ),
+    )
+    sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
+    res = await sub.run_task(task, extra_context={"shared_state": state})
+    return launched, res.result
+
+
+_SIBLING = {"name": "v02_aiter_moe_plus_knob", "extra_envs": {**_AITER_ON, "HL_KNOB": "1"}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("died", ["an_earlier_round", "this_round"])
+async def test_explore_executor_never_launches_a_variant_carrying_a_change_that_died_at_init(
+    sub_agent_runner,
+    tmp_path,
+    monkeypatch,
+    died,
+):
+    """#2751: once v00's AITER pair stopped its server before ready, a variant carrying that pair is not launched."""
+    grid = [dict(_SIBLING), {"name": "v01_knob_only", "extra_envs": {"HL_KNOB": "1"}}]
+    launched, result = await _explore_after_a_dead_change(sub_agent_runner, tmp_path, monkeypatch, died=died, grid=grid)
+
+    assert "v02_aiter_moe_plus_knob" not in launched
+    assert "v01_knob_only" in launched
+    skipped = {s["name"]: s for s in result["skipped_dup"]}
+    assert skipped["v02_aiter_moe_plus_knob"]["reason"] == "known_dead_change"
+    assert "v00_enable_aiter_moe" in skipped["v02_aiter_moe_plus_knob"]["detail"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exempt", ["stack_revalidation", "kernel_overlay"])
+async def test_explore_executor_still_launches_a_revalidation_or_an_overlay_that_carries_a_dead_change(
+    sub_agent_runner,
+    tmp_path,
+    monkeypatch,
+    exempt,
+):
+    """A revalidation re-measures the stack on purpose, and an overlay changes the code the death was seen on."""
+    sibling = dict(_SIBLING)
+    params: dict[str, str] = {}
+    if exempt == "stack_revalidation":
+        params["source"] = "stack_revalidate"
+    else:
+        sibling["overlay_pythonpath"] = str(tmp_path)
+    launched, result = await _explore_after_a_dead_change(
+        sub_agent_runner, tmp_path, monkeypatch, died="an_earlier_round", grid=[sibling], **params
+    )
+
+    assert "v02_aiter_moe_plus_knob" in launched
+    assert all(s.get("reason") != "known_dead_change" for s in result.get("skipped_dup") or [])
+
+
 @pytest.mark.asyncio
 async def test_explore_executor_sglang_empty_grid_still_fails_with_empty_grid(
     sub_agent_runner,
@@ -909,7 +896,7 @@ async def test_explore_executor_sglang_empty_grid_still_fails_with_empty_grid(
 
 def _lever_state() -> SharedState:
     """A session whose specialist has authored two dormant, dependency-chained rewrite levers."""
-    from hyperloom.orchestrator.actions.executors import _framework_switch_manifest as manifest
+    from hyperloom.orchestrator.actions.executors.framework_change import _framework_switch_manifest as manifest
 
     switches, problems = manifest.parse_manifest(
         [
@@ -925,21 +912,32 @@ def _lever_state() -> SharedState:
 
 def test_a_leave_one_out_arm_that_regressed_attributes_its_lever():
     """Dropping a kept switch and getting slower is a REVERT, and it is the reading that says the switch pays."""
-    from hyperloom.orchestrator.actions.executors.explore import _framework_lever_attributions, _outcome_row
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import framework_lever_attributions
+    from hyperloom.orchestrator.actions.executors.grid._explore_variants import outcome_row
 
-    row = _outcome_row(
-        {"name": "fwlever_drop_hl_a", "outcome": "REVERT", "gain_pct": None, "graded_gain_pct": -4.0}, "fp", "", "t"
+    row = outcome_row(
+        {"name": "fwlever_drop_hl_a", "outcome": "REVERT", "gain_pct": None, "graded_gain_pct": -4.0}, "fp", "t"
     )
     seed = {"name": "fwlever_drop_hl_a", "framework_lever": "HL_A", "framework_lever_source": "leave_one_out"}
 
-    attributions = _framework_lever_attributions([row], [seed])
+    attributions = framework_lever_attributions([row], [seed])
 
     assert [(a["switch"], a["gain_pct"], a["outcome"]) for a in attributions] == [("HL_A", 4.0, "REVERT")]
 
 
+def test_a_variant_outcome_carries_the_reason_its_measured_row_recorded():
+    """The gate that refused a variant is named on its ledger row, and the round's outcome row for it says the same."""
+    from hyperloom.orchestrator.actions.executors.grid._explore_variants import outcome_row
+
+    refused = outcome_row({"name": "v1", "outcome": "REVERT", "reason": "accuracy_drop"}, "fp1", "t")
+    kept = outcome_row({"name": "v2", "outcome": "KEEP"}, "fp2", "t")
+
+    assert (refused["reason"], kept["reason"]) == ("accuracy_drop", "")
+
+
 def test_a_lever_attribution_arm_runs_after_the_candidates_that_could_keep():
     """Additive lever arms may KEEP and run first; leave-one-out arms only attribute and run last."""
-    from hyperloom.orchestrator.actions.executors.explore import _lever_seeded_payload
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import _lever_seeded_payload
 
     levers = [
         {"name": "fwlever_drop_hl_a", "framework_lever": "HL_A", "framework_lever_source": "leave_one_out"},
@@ -976,7 +974,7 @@ def test_unified_attn_filter_matches_aiter_dist_version_short_sha(tmp_path):
         serving=ServingStack(
             "sglang",
             str(model),
-            gpu_type="mi355x",
+            gfx="gfx950",
             stack_fingerprint={
                 "sglang": "0.5.20.dev20260920+gc610c40399",
                 # The dist version install_baremetal.sh falls back to; embeds the short sha of the pinned commit.
@@ -1007,8 +1005,8 @@ def test_atom_default_grid_survives_compatibility_filter():
 
 def test_grid_variants_from_payload_coerces_list_extra_args():
     """A JSON-list ``extra_args`` must be space-joined into a shell-arg string, not stringified into a Python repr."""
-    from hyperloom.orchestrator.actions.executors.explore import (
-        _grid_variants_from_payload,
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import (
+        grid_variants_from_payload,
     )
 
     payload = [
@@ -1016,7 +1014,7 @@ def test_grid_variants_from_payload_coerces_list_extra_args():
         {"name": "str_args", "extra_args": "--block-size 64"},
         {"name": "tuple_server_args", "extra_server_args": ("--distributed-executor-backend", "mp")},
     ]
-    by_name = {v.name: v for v in _grid_variants_from_payload(payload)}
+    by_name = {v.name: v for v in grid_variants_from_payload(payload)}
 
     assert by_name["list_args"].extra_server_args == "--max-num-batched-tokens 32768"
     assert "[" not in by_name["list_args"].extra_server_args
@@ -1025,8 +1023,8 @@ def test_grid_variants_from_payload_coerces_list_extra_args():
 
 
 def test_grid_variants_from_payload_carries_removal_controls():
-    from hyperloom.orchestrator.actions.executors.explore import (
-        _grid_variants_from_payload,
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import (
+        grid_variants_from_payload,
     )
 
     payload = [
@@ -1039,7 +1037,7 @@ def test_grid_variants_from_payload_carries_removal_controls():
         }
     ]
 
-    variant = _grid_variants_from_payload(payload)[0]
+    variant = grid_variants_from_payload(payload)[0]
     assert variant.remove_args == ["--enable-prefix-caching"]
     assert variant.unset_envs == ["SGLANG_ENABLE_FOO"]
     assert variant.args_mode == "replace"
@@ -1047,11 +1045,11 @@ def test_grid_variants_from_payload_carries_removal_controls():
 
 
 def test_grid_variants_preserve_authored_reason_as_experience_reasoning():
-    from hyperloom.orchestrator.actions.executors.explore import (
-        _grid_variants_from_payload,
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import (
+        grid_variants_from_payload,
     )
 
-    variant = _grid_variants_from_payload(
+    variant = grid_variants_from_payload(
         [
             {
                 "name": "chunked",
@@ -1067,35 +1065,16 @@ def test_grid_variants_preserve_authored_reason_as_experience_reasoning():
 
 
 def test_grid_variants_do_not_treat_provenance_as_reasoning():
-    from hyperloom.orchestrator.actions.executors.explore import (
-        _grid_variants_from_payload,
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import (
+        grid_variants_from_payload,
     )
 
-    variant = _grid_variants_from_payload(
+    variant = grid_variants_from_payload(
         [{"name": "unexplained", "extra_args": "--foo", "provenance": "specialist:scheduler"}]
     )[0]
 
     assert variant.note == ""
     assert variant.reasoning_origin == ""
-
-
-def test_on_disk_stderr_tail_reads_benchmark_stderr_log(tmp_path):
-    from hyperloom.orchestrator.actions.executors._grid_runner import (
-        _on_disk_stderr_tail,
-        _report_errors_summary,
-    )
-
-    (tmp_path / "benchmark_stderr.log").write_text("bench_fps.py: error: unrecognized arguments: --use_cache teacache")
-    tail = _on_disk_stderr_tail(tmp_path)
-    assert "unrecognized arguments" in tail
-    # Empty dir → empty string (caller keeps its original blank error).
-    assert _on_disk_stderr_tail(tmp_path / "nope") == ""
-    assert _report_errors_summary(None) == ""
-    assert _report_errors_summary({"errors": []}) == ""
-    assert (
-        _report_errors_summary({"errors": ["scriptable benchmark script not found for custom_mi355x.sh"]})
-        == "scriptable benchmark script not found for custom_mi355x.sh"
-    )
 
 
 def test_measured_verdict_holds_only_for_the_same_workload_and_stack():

@@ -276,6 +276,56 @@ def test_cancel_during_boot_reaps_the_whole_tree(tmp_path):
     assert lifecycle.release() == server.Released(None, None, -signal.SIGTERM)
 
 
+@pytest.mark.parametrize("busy", [True, False, "rss"])
+def test_a_silent_boot_is_working_while_its_processes_use_cpu(tmp_path, monkeypatch, busy):
+    rig = _Rig(tmp_path, "silent")
+    reads: list[int] = []
+    rss_reads: list[int] = []
+
+    def cpu_sec(pid: int) -> float:
+        reads.append(pid)
+        return 100.0 * len(reads) if busy is True else 1.0
+
+    def rss_bytes(pid: int) -> dict[tuple[int, int], int]:
+        rss_reads.append(pid)
+        # CPU flat, resident memory growing: a rank pre-faulting a checkpoint mapped from a network filesystem.
+        return {(pid, 1): (watch.RSS_GROWTH_BYTES * 1000 * len(rss_reads)) if busy == "rss" else 1 << 30}
+
+    monkeypatch.setattr(server, "tree_cpu_sec", cpu_sec)
+    monkeypatch.setattr(server, "tree_rss_bytes", rss_bytes)
+    monkeypatch.setattr(watch, "CPU_SAMPLE_SEC", 0.05)
+    stamped: list[float] = []
+    write = RunLayout.write_boot_active_stamp
+
+    def record(layout: RunLayout, active_unix: float) -> None:
+        stamped.append(active_unix)
+        write(layout, active_unix)
+
+    monkeypatch.setattr(RunLayout, "write_boot_active_stamp", record)
+    started = time.monotonic()
+    config = rig.config("r1", pre_ready_silence_sec=0.5)
+    lifecycle = rig.lifecycle(config, cancel=lambda: "enough" if time.monotonic() - started > 2.0 else "")
+
+    before = time.time()
+    stopped = lifecycle.acquire()
+    after = time.time()
+
+    layout = RunLayout(tmp_path / "r1")
+    assert reads and len(set(reads)) == 1, "the CPU time read is the spawned server's"
+    assert set(rss_reads) == set(reads), "the resident memory read is the spawned server's"
+    if busy:
+        assert stopped == Stop(FailedStep.CANCELLED, "enough")
+        # A watcher outside the round sees the boot only while the stamp keeps moving, in wall-clock seconds.
+        assert len(stamped) >= 2 and all(a < b for a, b in zip(stamped, stamped[1:])), stamped
+        assert before <= stamped[0] and stamped[-1] <= after, (before, stamped, after)
+        assert float(layout.boot_active_stamp.read_text()) == pytest.approx(stamped[-1], abs=1e-3)
+    else:
+        assert isinstance(stopped, Stop) and stopped.step is FailedStep.SERVER_SILENT_BEFORE_READY
+        assert "its processes used under 0.25 of a CPU for" in stopped.detail
+        assert not layout.boot_active_stamp.exists() and not stamped
+    lifecycle.release()
+
+
 def test_a_server_that_exits_before_ready_names_why(tmp_path):
     rig = _Rig(tmp_path, "exit")
     stopped = rig.lifecycle(rig.config("r1")).acquire()
@@ -292,6 +342,58 @@ def test_a_taken_port_is_refused_before_spawning(tmp_path):
         stopped = rig.lifecycle(rig.config("r1")).acquire()
     assert isinstance(stopped, Stop) and stopped.step is FailedStep.PORT_IN_USE
     assert not rig.worker_file.exists()
+
+
+def _pinned(config: SuiteConfig, *cpus: int) -> SuiteConfig:
+    return replace(config, server=replace(config.server, cpus=cpus))
+
+
+def test_a_server_runs_on_the_cpus_its_config_names(tmp_path):
+    rig = _Rig(tmp_path)
+    cpu = min(os.sched_getaffinity(0))
+    lifecycle = rig.lifecycle(_pinned(rig.config("r1"), cpu))
+    assert isinstance(lifecycle.acquire(), Server)
+    try:
+        assert os.sched_getaffinity(rig.worker_pid()) == {cpu}
+    finally:
+        lifecycle.release()
+
+
+def test_a_server_and_the_workers_it_starts_cannot_write_core_dumps(tmp_path):
+    # A rank that faults the GPU makes ROCr dump its GPU memory into the cwd: 154 GiB per rank of one large model.
+    rig = _Rig(tmp_path)
+    asks_for_dumps = replace(rig.launch, env={**rig.launch.env, "HSA_DISABLE_COREDUMP_ON_EXCEPTION": "0"})
+    lifecycle = rig.lifecycle(rig.config("r1"), launch=asks_for_dumps)
+    assert isinstance(lifecycle.acquire(), Server)
+    try:
+        limits = Path(f"/proc/{rig.worker_pid()}/limits").read_text(encoding="utf-8")
+        environ = Path(f"/proc/{rig.worker_pid()}/environ").read_bytes().split(b"\0")
+    finally:
+        lifecycle.release()
+    core = next(line for line in limits.splitlines() if line.startswith("Max core file size"))
+    assert core.split()[4:6] == ["0", "0"], core
+    assert b"HSA_DISABLE_COREDUMP_ON_EXCEPTION=1" in environ
+
+
+def test_an_unpinned_child_runs_no_python_between_fork_and_exec(tmp_path, monkeypatch):
+    # Rounds spawn from threaded processes, where a preexec_fn can deadlock the child before it execs.
+    kwargs = {}
+    popen = subprocess.Popen
+
+    def recording_popen(*args, **kw):
+        kwargs.update(kw)
+        return popen(*args, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", recording_popen)
+    process.spawn([sys.executable, "-c", "pass"], dict(os.environ), tmp_path / "out.log").proc.wait()
+    assert kwargs["preexec_fn"] is None
+
+
+def test_cpus_the_server_cannot_run_on_are_refused_before_spawning(tmp_path):
+    rig = _Rig(tmp_path)
+    stopped = rig.lifecycle(_pinned(rig.config("r1"), min(os.sched_getaffinity(0)), 100_000)).acquire()
+    assert isinstance(stopped, Stop) and stopped.step is FailedStep.CONFIG_INVALID
+    assert "CPU 100000" in stopped.detail and not rig.worker_file.exists()
 
 
 @pytest.mark.parametrize("mode", [LifecycleMode.OWN, LifecycleMode.BOOT])

@@ -15,13 +15,8 @@ from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
 
 def _build_coord(tmp_path: Path, *, gpu_capacity: int) -> Coordinator:
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
-    from hyperloom.orchestrator.roles.mock_backend import (
-        MockBackend,
-        MockTurn,
-        ScriptedPlan,
-    )
     from hyperloom.orchestrator.state.shared_state import SharedState
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 
     state = SharedState(session_id="ws2-lane")
     state.gpu_specialist_capacity = gpu_capacity
@@ -29,11 +24,10 @@ def _build_coord(tmp_path: Path, *, gpu_capacity: int) -> Coordinator:
     state.save(tmp_path)
 
     idle = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {name: MockBackend(idle) for name in ("orchestration", "critic")}
+    backends = {"orchestration": MockBackend(idle)}
     return Coordinator(
         session_dir=tmp_path,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
 

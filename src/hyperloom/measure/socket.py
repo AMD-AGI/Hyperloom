@@ -1,22 +1,20 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The measurement socket: one complete test, run by whichever backend is active.
+"""The measurement socket: one complete test, what a backend is handed to run it and what it gives back.
 
 A test is every measurement that shares one inference server: the server start, the optional warmup round, the
-measured round(s), an accuracy round when the caller asked for one, and the teardown. ``run_test`` blocks; the caller
-puts it in ``asyncio.to_thread``. When it returns, the inference server has been reclaimed.
+measured round(s), an accuracy round when the caller asked for one, and the teardown. A backend's ``run_test`` blocks;
+the caller puts it in ``asyncio.to_thread``. When it returns, the inference server has been reclaimed.
 """
 
 from __future__ import annotations
 
-import importlib
 import subprocess
-import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Literal
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, FailureClass, PhaseTiming, SandboxFacts
 from hyperloom.measure.checkpoint import CheckpointPlan
@@ -29,7 +27,6 @@ from inference_suite.contracts import BaseLaunch, NormalisedManifest
 
 __all__ = [
     "EnvironmentRef",
-    "MeasurementBackend",
     "MeasurementTimeout",
     "RoundOutcome",
     "RoundPlan",
@@ -37,9 +34,6 @@ __all__ = [
     "TestCall",
     "TestMeta",
     "TestOutcome",
-    "active_backend",
-    "run_test",
-    "set_active_backend",
 ]
 
 Prep = Literal["grid", "conc_sweep"]
@@ -91,7 +85,6 @@ class EnvironmentRef:
     """Identifies the software stack a test is meant to run on; empty fields mean 'whatever is installed here'."""
 
     image_digest: str | None = None
-    runtime_manifest_sha256: str | None = None
 
     @classmethod
     def current_stack(cls) -> EnvironmentRef:
@@ -106,7 +99,6 @@ class SessionFacts:
     session's frozen base, which the test's own session directory is given so its rounds run on inference_suite.
     """
 
-    reference_unset_envs: tuple[str, ...] = ()
     inferencex_path: str | None = None
     staging: NormalisedManifest | None = None
     base_launch: BaseLaunch | None = None
@@ -128,17 +120,13 @@ class TestCall:
     rounds: RoundPlan = field(default_factory=RoundPlan.from_env)
     accuracy: bool = False
     meta: TestMeta = field(default_factory=TestMeta)
-    server_log_path: str | None = None
-    result_dir: str | None = None
     silence_timeout_sec: float | None = None
     on_output: Callable[[], None] | None = None
-    session_deadline_sec: float | None = None
     unset_envs: tuple[str, ...] = ()
     env_overrides: Mapping[str, str] = field(default_factory=dict)
     environment: EnvironmentRef = field(default_factory=EnvironmentRef.current_stack)
     avoid_nodes: tuple[str, ...] = ()
     session_facts: SessionFacts | None = None
-    serving_lease: Any = None
     #: What the request ships with it (a ``repro`` test's case). The sheet carries them; whoever runs the call has
     #: unpacked each under ``<cwd>/attach/<id>/`` (a file attachment is the file ``<cwd>/attach/<id>``).
     attachments: tuple[AttachmentRef, ...] = ()
@@ -164,6 +152,13 @@ class TestCall:
     #: Whether the points put a rebuilt framework (a farm, ``measure.farm``) first on the server's import path. Whoever
     #: laid the farm sets it; a serving interpreter that cannot import its framework is the candidate's failure only then.
     framework_changed: bool = False
+    #: The Python files the farm lays for the patch, by their path below the import path (``vllm/model_executor/x.py``;
+    #: ``measure.farm.patched_sources``); whoever laid the farm sets them. A traceback through one is the patch's.
+    patched_sources: frozenset[str] = frozenset()
+    #: How long, at least, the server of each round may take to be ready, never more than ``timeout_sec``
+    #: (``measure.boot_watch.boot_limit_sec``); ``None`` gives it the share of the round's budget it always had, and a
+    #: budget below that share keeps the share.
+    boot_budget_sec: float | None = None
     #: Ends the test when cancelled, as its boot limit does: the backend's own cancellation, which a caller that watches the
     #: test from beside it (the runner's card watch) passes in. ``None`` gives the backend one of its own; a caller that
     #: published a cancel scope of its own owns the cancellation, and this one is not used.
@@ -220,62 +215,3 @@ class MeasurementTimeout(subprocess.TimeoutExpired):
     ) -> None:
         super().__init__(cmd, timeout, output=output)
         self.phases = phases
-
-
-class MeasurementBackend(Protocol):
-    """What a measurement implementation provides."""
-
-    name: str
-
-    def run_test(self, call: TestCall) -> TestOutcome:
-        """Run the test ``call`` describes and return what it produced."""
-
-
-#: The backend used until another is chosen, by import path: the local backend imports this module for its types.
-_DEFAULT_BACKEND = "hyperloom.measure.local:LocalMeasurementBackend"
-
-
-class _Registry:
-    """Holds the chosen backend; ``None`` means the default one."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._backend: MeasurementBackend | None = None
-
-    def set(self, backend: MeasurementBackend | None) -> None:
-        with self._lock:
-            self._backend = backend
-
-    def get(self) -> MeasurementBackend:
-        with self._lock:
-            if self._backend is not None:
-                return self._backend
-        module, _, attribute = _DEFAULT_BACKEND.partition(":")
-        return getattr(importlib.import_module(module), attribute)()
-
-
-_REGISTRY = _Registry()
-
-
-def set_active_backend(backend: MeasurementBackend | None) -> None:
-    """Choose the backend ``run_test`` uses; ``None`` returns to the local one."""
-    _REGISTRY.set(backend)
-
-
-def active_backend() -> MeasurementBackend:
-    """The chosen backend, or the local one when none was chosen."""
-    return _REGISTRY.get()
-
-
-def run_test(call: TestCall) -> TestOutcome:
-    """Run one complete test through the active measurement backend.
-
-    A call with no point or no task id is refused here, and a backend that returns anything but a ``TestOutcome`` is a
-    defect reported at the socket instead of surfacing later in a caller.
-    """
-    if not call.points or not call.task_id:
-        raise ValueError("a test call needs at least one measurement point and a task id")
-    outcome = _REGISTRY.get().run_test(call)
-    if not isinstance(outcome, TestOutcome):
-        raise TypeError(f"a measurement backend must return a TestOutcome, got {type(outcome).__name__}")
-    return outcome

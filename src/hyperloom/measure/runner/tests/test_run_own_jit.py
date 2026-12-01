@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -148,16 +149,16 @@ def test_a_jit_directory_a_points_server_environment_names_is_left_as_it_is(imag
     point.write_text(yaml.safe_dump({"benchmark": {"envs": {"AITER_JIT_DIR": "/elsewhere"}}}), encoding="utf-8")
     call = TestCall(points=(point,), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
 
-    assert own_aiter_jit(call, None, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {}
+    assert own_aiter_jit(call, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {}
     plain = dataclasses.replace(call, points=(_plain_point(tmp_path),))
-    assert own_aiter_jit(plain, None, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {
+    assert own_aiter_jit(plain, None, {}, tmp_path / OWN_AITER_JIT_DIR) == {
         "AITER_JIT_DIR": str(tmp_path / OWN_AITER_JIT_DIR)
     }
-    assert own_aiter_jit(plain, None, None, {"AITER_JIT_DIR": "/inherited"}, tmp_path / "other") == {}
+    assert own_aiter_jit(plain, None, {"AITER_JIT_DIR": "/inherited"}, tmp_path / "other") == {}
     rebuilt = Farm(tmp_path / "farm" / "site", ("aiter",))
-    assert own_aiter_jit(plain, rebuilt, None, {}, tmp_path / "farm_test") == {}, "the farm's jit is the test's own"
+    assert own_aiter_jit(plain, rebuilt, {}, tmp_path / "farm_test") == {}, "the farm's jit is the test's own"
     other = Farm(tmp_path / "farm" / "site", ("sglang",))
-    assert own_aiter_jit(plain, other, None, {}, tmp_path / "sglang_test") != {}, "the server imports the image's aiter"
+    assert own_aiter_jit(plain, other, {}, tmp_path / "sglang_test") != {}, "the server imports the image's aiter"
 
 
 def _plain_point(tmp_path: Path) -> Path:
@@ -275,6 +276,31 @@ def test_the_runner_runs_the_launch_preflight_with_the_prewarm_before_its_test_i
     _run(image, monkeypatch, "preflight", _deliver(image, _by_variable(TEST_TABLE)))
 
     assert calls == [(preflight_build, [])], "once, with the prewarm, before any compile directory"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "level", "said"),
+    [
+        ({"action": "skip", "targets": ["gfx950"]}, logging.INFO, "covers the CSVs this boot loads for gfx950"),
+        (
+            {"action": "noop", "reason": "no aiter JIT directory"},
+            logging.INFO,
+            "nothing checked: no aiter JIT directory",
+        ),
+        ({"action": "invalidate", "targets": ["gfx950"], "removed": []}, logging.WARNING, "outran the serving .so"),
+    ],
+    ids=["skip", "noop", "invalidate"],
+)
+def test_the_runner_logs_one_line_on_what_the_preflight_decided(monkeypatch, caplog, outcome, level, said) -> None:
+    """A preflight that moved and built nothing still says so, so a test's log shows the preflight ran."""
+    monkeypatch.setattr(run_module, "build_image_own_once", lambda build: ServingPreflight(outcome))
+
+    with caplog.at_level(logging.INFO, logger=run_module.log.name):
+        run_module._build_image_own_once()
+
+    lines = [r for r in caplog.records if "aiter serving preflight" in r.getMessage()]
+    assert [r.levelno for r in lines] == [level]
+    assert said in lines[0].getMessage()
 
 
 #: A candidate's table for the serving image's GEMM module (``test_aiter_serving_once``): a kernel of the card's rows that

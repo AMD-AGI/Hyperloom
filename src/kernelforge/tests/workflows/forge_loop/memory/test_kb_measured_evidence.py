@@ -9,6 +9,7 @@ import pytest
 
 from kernelforge.config import Config
 from kernelforge.workflows.forge_loop.memory import knowledge_integration as integration
+from kernelforge.workflows.forge_loop.memory import kb_warmstart as warmstart
 from kernelforge.knowledge.kb_store import writer as sink
 from kernelforge.evaluation.scoring import passes_keep_threshold
 from kernelforge.config import KnowledgeConfig
@@ -24,7 +25,7 @@ from kernelforge.knowledge.kb_store.record_store import (
 from kernelforge.tests.knowledge.kb_store._in_memory_store import InMemoryKBStore, _remote_config
 from kernelforge.tests.conftest import kb_store_run_config as _remote_config_with_token
 from kernelforge.knowledge.kb_store.identity.run import LoopKernel
-from kernelforge.workflows.forge_loop.memory.knowledge_integration import WarmStartHarness
+from kernelforge.workflows.forge_loop.memory.kb_warmstart import WarmStartHarness
 
 PRODUCER_KERNEL_PATH = Path("packages/src/aiter_meta/ops/triton/deterministic_kernel.py")
 CONSUMER_KERNEL_PATH = Path("src/aiter/ops/triton/deterministic_kernel.py")
@@ -190,8 +191,8 @@ def _install_driver_doubles(monkeypatch: pytest.MonkeyPatch, kernel: Path) -> li
     def correctness(_driver: str, _snr_threshold: float) -> bool:
         return "BLOCK_SIZE" in kernel.read_text()
 
-    monkeypatch.setattr(integration, "_bench_once", benchmark)
-    monkeypatch.setattr(integration, "_correctness_once", correctness)
+    monkeypatch.setattr(warmstart, "_bench_once", benchmark)
+    monkeypatch.setattr(warmstart, "_correctness_once", correctness)
     return measured
 
 
@@ -216,8 +217,8 @@ def _install_suite_driver_doubles(
     def correctness(_driver: str, _snr_threshold: float) -> bool:
         return "BLOCK_SIZE" in kernel.read_text()
 
-    monkeypatch.setattr(integration, "_bench_once", benchmark)
-    monkeypatch.setattr(integration, "_correctness_once", correctness)
+    monkeypatch.setattr(warmstart, "_bench_once", benchmark)
+    monkeypatch.setattr(warmstart, "_correctness_once", correctness)
     return measured
 
 
@@ -236,7 +237,7 @@ class _StubClock:
 
 
 def _warm_start(workspace: Path, kernel: Path) -> dict:
-    return integration.kb_warmstart(
+    return warmstart.kb_warmstart(
         config=_run_config(),
         kernel=LoopKernel(kernel_path=str(kernel), kernel_backend="triton", workspace=str(workspace)),
         harness=WarmStartHarness(driver="unused-driver.py"),
@@ -266,21 +267,19 @@ def _index_status(workspace: Path, rank: int) -> str:
 
 
 class MergingKBStore(InMemoryKBStore):
-    """In-memory KB Store that honors the SDK's documented merge mode."""
+    """In-memory KB Store that records every knowledge write and the mode it used."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.knowledge_writes: list[tuple[str, str, dict, str]] = []
 
-    def put_knowledge(self, canonical_id, knowledge, *, session_id="", mode="merge"):
-        self.knowledge_writes.append((canonical_id, session_id, dict(knowledge), mode))
-        key = (canonical_id, session_id)
-        if mode == "merge" and key in self.knowledge:
-            merged = dict(self.knowledge[key])
-            merged.update(knowledge)
-            self.knowledge[key] = merged
-            return {"session_id": session_id, "mode": mode}
-        return super().put_knowledge(canonical_id, knowledge, session_id=session_id, mode=mode)
+    def replace_knowledge(self, canonical_id, session_id, knowledge, **kwargs):
+        self.knowledge_writes.append((canonical_id, session_id, dict(knowledge), "replace"))
+        return super().replace_knowledge(canonical_id, session_id, knowledge, **kwargs)
+
+    def merge_knowledge(self, canonical_id, session_id, knowledge):
+        self.knowledge_writes.append((canonical_id, session_id, dict(knowledge), "merge"))
+        return super().merge_knowledge(canonical_id, session_id, knowledge)
 
 
 @pytest.fixture(autouse=True)
@@ -367,11 +366,10 @@ def test_remote_measured_write_back_merges_into_the_candidate_session(
     store = MergingKBStore()
     monkeypatch.setattr(record_store, "KBStoreClient", lambda *a, **k: store)
     kb = KernelRecipeKB.open_canonical_id(CANONICAL_ID, _remote_config(tmp_path))
-    store.put_knowledge(
+    store.replace_knowledge(
         CANONICAL_ID,
+        "kda-attn-session",
         {"producer": "forge-loop", "speedup": 6.7608, "value": {"tag": "inflated"}},
-        session_id="kda-attn-session",
-        mode="replace",
     )
 
     outcome = kb.record_measured_speedup("kda-attn-session", 5.106)
@@ -406,8 +404,8 @@ def test_a_refused_measured_write_back_redacts_and_bounds_the_store_error(
             f"(sent Bearer {token}); the store said {token} expired" + " and returned an unbounded body" * 20
         )
 
-    monkeypatch.setattr(store, "put_knowledge", refuse)
-    writeback = integration._record_measured_speedup(
+    monkeypatch.setattr(store, "merge_knowledge", refuse)
+    writeback = warmstart._record_measured_speedup(
         _remote_config_with_token(tmp_path, token),
         {
             "solution_slug": f"{CANONICAL_ID}/kda-attn-session",
@@ -433,7 +431,7 @@ def _refusing_write_back_store(monkeypatch, failure: Exception) -> None:
     def refuse(*_args, **_kwargs):
         raise failure
 
-    monkeypatch.setattr(store, "put_knowledge", refuse)
+    monkeypatch.setattr(store, "merge_knowledge", refuse)
 
 
 def test_a_refused_measured_write_back_raises_the_store_error_from_the_facade(tmp_path, monkeypatch):
@@ -445,11 +443,11 @@ def test_a_refused_measured_write_back_raises_the_store_error_from_the_facade(tm
 
 
 def test_an_unexpected_write_back_error_propagates(tmp_path, monkeypatch):
-    _refusing_write_back_store(monkeypatch, TypeError("put_knowledge signature drifted"))
+    _refusing_write_back_store(monkeypatch, TypeError("merge_knowledge signature drifted"))
     sol = {"solution_slug": f"{CANONICAL_ID}/s", "kernel_slug": CANONICAL_ID, "session_id": "s"}
 
-    with pytest.raises(TypeError, match="^put_knowledge signature drifted$"):
-        integration._record_measured_speedup(_remote_config(tmp_path), sol, 5.106, rank=1)
+    with pytest.raises(TypeError, match="^merge_knowledge signature drifted$"):
+        warmstart._record_measured_speedup(_remote_config(tmp_path), sol, 5.106, rank=1)
 
 
 def test_warm_start_adopts_the_best_measured_candidate_not_the_first_applied(
@@ -740,7 +738,7 @@ def test_warm_start_closes_the_field_when_the_search_budget_is_spent(
     monkeypatch.setenv("FORGE_KB_WARMSTART_BUDGET_SEC", "60")
     # Opens the search at t=0 and expires it on the third candidate. Letting real time decide would make the
     # assertions below depend on how fast the machine running them happens to be.
-    monkeypatch.setattr(integration, "time", _StubClock([0.0, 0.0, 0.0, 61.0]))
+    monkeypatch.setattr(warmstart, "time", _StubClock([0.0, 0.0, 0.0, 61.0]))
     consumer, kernel, _base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
     measured = _install_driver_doubles(monkeypatch, kernel)
 
@@ -820,7 +818,7 @@ def test_warm_start_restores_the_worktree_when_no_candidate_is_adoptable(
     )
     consumer, kernel, base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
     _install_driver_doubles(monkeypatch, kernel)
-    monkeypatch.setattr(integration, "_correctness_once", lambda *_a, **_k: False)
+    monkeypatch.setattr(warmstart, "_correctness_once", lambda *_a, **_k: False)
 
     warm = _warm_start(consumer, kernel)
 

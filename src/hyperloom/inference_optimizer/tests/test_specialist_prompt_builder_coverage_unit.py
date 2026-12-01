@@ -9,11 +9,8 @@ import pytest
 
 from hyperloom.common.failure_signature import classify_failure
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
-from hyperloom.orchestrator.prompts.specialist_prompt_builder import (
-    build_specialist_prompts,
-    _render_measured_impact,
-    _format_version_note,
-)
+from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
+from hyperloom.orchestrator.prompts.specialist_context_sections import _render_measured_impact, _format_version_note
 from hyperloom.orchestrator.specialists.domains import SPECIALIST_DOMAINS, get_domain
 
 
@@ -137,35 +134,6 @@ def test_build_rich_user_prompt_sections():
     assert "NOTES FROM ORCHESTRATION" in user_p
 
 
-def test_cold_start_directive():
-    inp = SpecialistPromptInputs(
-        domain=get_domain("serving_specialist"),
-    )
-    _, user_p = build_specialist_prompts(inp)
-    assert "COLD-START MODE" in user_p
-
-
-def test_cold_start_does_not_ask_for_a_field_the_safety_gate_forbids():
-    """It used to direct the fallback proposals to carry ``confidence: low`` -- a field in FORBIDDEN_PROPOSAL_FIELDS -- so a compliant specialist tripped the guard on exactly the round where it was the only source of ideas."""
-    inp = SpecialistPromptInputs(
-        domain=get_domain("serving_specialist"),
-    )
-    _, user_p = build_specialist_prompts(inp)
-
-    cold_start = user_p[user_p.index("COLD-START MODE") :]
-    assert "confidence: low" not in cold_start
-    assert "provenance: domain_focus_default" in cold_start
-
-
-def test_research_hints_fallback():
-    inp = SpecialistPromptInputs(
-        domain=get_domain("serving_specialist"),
-        research_hints="prior: enable aiter",
-    )
-    _, user_p = build_specialist_prompts(inp)
-    assert "enable aiter" in user_p
-
-
 def test_pr_monitor_unavailable():
     inp = SpecialistPromptInputs(
         domain=get_domain("serving_specialist"),
@@ -178,10 +146,10 @@ def test_pr_monitor_unavailable():
 def test_scope_domains_with_extra_tags():
     inp = _rich_inputs(
         scope="domains",
-        extra_focus_tags=("comm_specialist", "compiler_specialist"),
+        extra_focus_tags=("static_recon_specialist", "compiler_specialist"),
     )
     sys_p, _ = build_specialist_prompts(inp)
-    assert "Domain focus — comm_specialist" in sys_p
+    assert "Domain focus — static_recon_specialist" in sys_p
 
 
 def test_scope_freeform():
@@ -198,20 +166,6 @@ def test_gpu_autonomy_block_and_auto_retry():
     assert "specialists.rebench" in sys_p
     assert "Auto-retry notice" in sys_p
     assert "port 8888" not in sys_p
-
-
-def test_output_protocol_leaves_liveness_to_the_runner():
-    """The runner decides liveness from the CLI's own output, so the prompt asks for no heartbeat."""
-    sys_p, _ = build_specialist_prompts(_rich_inputs())
-    assert "- ``residual_questions`` carries to the next specialist round.\n\nHard cap: at most" in sys_p
-
-
-def test_auto_retry_notice_asks_only_for_scoped_work():
-    sys_p, _ = build_specialist_prompts(_rich_inputs(auto_retry_reason="timeout on prior attempt"))
-    assert (
-        "Scope your investigation so you reach a single ``specialist_done`` within ``max_turns`` this time: prefer "
-        "fewer, higher-confidence probes, and avoid long-running shell that risks the same timeout."
-    ) in sys_p
 
 
 def test_no_gpu_iron_rule_retains_serving_port_boundary():

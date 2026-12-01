@@ -12,19 +12,17 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
-from hyperloom.orchestrator.mcp_tool_names import qualified_context_tool_name
-from hyperloom.orchestrator.phases.machine_state import PHASE_NAMES
 from hyperloom_common.coerce import to_unix
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.prompts.prompt_builder import (
     build_orchestration_prompt,
     default_enabled_actions,
-    PromptAssets,
     SessionContext,
 )
-from hyperloom.inference_optimizer.session.paths import asset_system_prompts_dir, make_session_dir
+from hyperloom.inference_optimizer.session.paths import make_session_dir
 from hyperloom.orchestrator.state.task_registry import TaskSpec
+from hyperloom.orchestrator.phases import phase_transitions
 
 
 # fixtures
@@ -40,34 +38,6 @@ def registry() -> dict:
 
 
 # Static system prompts carry phase semantics
-def test_orchestration_prompt_includes_phase_contract(registry):
-    text = build_orchestration_prompt(
-        action_registry=registry,
-        enabled_actions=default_enabled_actions(no_kernel=False),
-        session=SessionContext(framework="sglang", objective_kind="gain_pct", objective_value=10.0, max_minutes=120),
-    )
-    assert "PHASE CONTRACT" in text
-    # Driven off the phase table: a hand-written list keeps naming a phase the build dropped, and passes on any other
-    # string that happens to contain it.
-    for phase in PHASE_NAMES:
-        assert phase in text, f"missing phase {phase} from orchestration prompt"
-    assert "phase-allowed actions" in text.lower()
-    assert "policy_denied" in text.lower()
-
-
-def test_orchestration_prompt_defers_rescue_moves_to_reference(registry):
-    text = build_orchestration_prompt(
-        action_registry=registry,
-        enabled_actions=default_enabled_actions(no_kernel=False),
-        session=SessionContext(framework="sglang", objective_kind="gain_pct", objective_value=10.0, max_minutes=120),
-        assets=PromptAssets(rules_fragment_path=asset_system_prompts_dir() / "orchestration.md"),
-    )
-
-    assert "kill_task" not in text
-    read_reference = qualified_context_tool_name("read_reference")
-    assert f"{read_reference}(name='specialist_rescue')" in text
-
-
 def test_orchestration_prompt_no_kernel_marks_kernel_skipped(registry):
     text = build_orchestration_prompt(
         action_registry=registry,
@@ -98,33 +68,6 @@ def test_orchestration_prompt_all_enabled_session_context_true(registry):
     assert "(DISABLED:" not in text
 
 
-def test_orchestration_md_carries_phase_awareness():
-    """The orchestration rules fragment names the phase chain it plans against."""
-    from hyperloom.inference_optimizer.session.paths import asset_system_prompts_dir
-
-    body = (asset_system_prompts_dir() / "orchestration.md").read_text(encoding="utf-8")
-    assert "Phase awareness" in body
-    assert "PRELUDE" in body or "PHASE_PRELUDE" in body
-    assert "FRAMEWORK_AGENT" in body
-    assert "KERNEL_AGENT" in body
-
-
-def test_critic_phase_orientation_is_delivered_not_inlined():
-    """Critic phase awareness lives in the per-phase injector, not in critic.md."""
-    from hyperloom.inference_optimizer.session.paths import asset_system_prompts_dir
-    from hyperloom.orchestrator.phases import machine_state as _ps
-    from hyperloom.orchestrator.roles._review_constraints import _PHASE_ORIENTATION
-
-    body = (asset_system_prompts_dir() / "critic.md").read_text(encoding="utf-8")
-    assert "Phase-specific rules" in body
-    assert "judge_bundle.phase" in body
-    assert "phase_orientation" in body
-    # The five-phase bullet list must not come back as always-on text.
-    assert "Per-phase orientation:" not in body
-
-    assert set(_PHASE_ORIENTATION) == set(_ps.PHASE_NAMES)
-
-
 # SharedState renderers
 def test_shared_state_phase_status_summary_renders_compact_block():
     from datetime import datetime, timezone
@@ -144,9 +87,9 @@ def test_shared_state_phase_status_summary_renders_compact_block():
         at=_ps.PhaseClock(ts="2026-05-19T00:00:00+00:00", ts_unix=1_000_000.0),
     )
     s.phase_budget_pct = {phase: 0.5}
-    out = _ps.phase_status_summary(s, now_unix=1_000_120.0)
+    out = phase_transitions.phase_status_summary(s, now_unix=1_000_120.0)
     assert f"phase     : {phase}" in out
-    assert "entered   : 1970-01-12T13:46:40Z" in out
+    assert "entered   : 1970-01-12T13:46:40Z reason=prelude_done" in out
     assert "elapsed_sec=120" in out
     # Wiring: the rendered remaining must match the budget helper it delegates to.
     expected_rem = int(_ps.phase_budget_remaining_seconds(s, now_unix=1_000_120.0))
@@ -166,12 +109,8 @@ def test_shared_state_phase_status_summary_no_max_minutes_marks_unlimited():
         evidence={},
         at=_ps.PhaseClock(ts="2026-05-19T00:00:00+00:00", ts_unix=1.0),
     )
-    out = _ps.phase_status_summary(s, now_unix=10.0)
+    out = phase_transitions.phase_status_summary(s, now_unix=10.0)
     assert "unlimited run" in out.lower()
-
-
-def test_shared_state_warm_start_summary_empty_when_no_recipe():
-    assert SharedState().to_warm_start_summary() == ""
 
 
 def _t0_warm_started(tmp_path, **put_kwargs) -> SharedState:
@@ -305,45 +244,26 @@ def _silent_intent() -> Intent:
 
 @pytest.fixture
 def coordinator_with_mocks(session_dir):
-    from hyperloom.orchestrator.roles import (
-        MockBackend,
-        MockCriticBackend,
-        ScriptedPlan,
-    )
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
     from hyperloom.orchestrator.loop.coordinator import Coordinator
 
     silent = ScriptedPlan(turns=[], default_intent=_silent_intent())
     backends = {
         "orchestration": MockBackend(silent, name="orch"),
-        "critic": MockCriticBackend(),
     }
-    return Coordinator(session_dir, backends=backends)
-
-
-@pytest.mark.asyncio
-async def test_compose_prompt_emits_phase_block_for_every_role(
-    coordinator_with_mocks,
-):
-    c = coordinator_with_mocks
-    try:
-        for role in ("orchestration", "critic"):
-            prompt = (await c.conversation.compose_prompt(role)).text
-            assert "=== Phase ===" in prompt, f"{role}: phase block missing"
-            assert "phase     : PRELUDE" in prompt, f"{role}: phase value missing"
-            assert "allowed" in prompt, f"{role}: allowed-actions line missing"
-    finally:
-        await c.stop()
+    coordinator = Coordinator(session_dir, backends=backends)
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
 @pytest.mark.asyncio
 async def test_compose_prompt_keeps_per_tick_values_out_of_the_context(coordinator_with_mocks):
     c = coordinator_with_mocks
     try:
-        before = await c.conversation.compose_prompt("orchestration")
+        before = await c.conversation.compose_prompt()
         c.shared_state.tick = int(c.shared_state.tick or 0) + 7
-        c.shared_state.agent_last_active["orchestration"] = 1.0
         c.shared_state.phase_started_unix = 1_767_225_600.0
-        after = await c.conversation.compose_prompt("orchestration")
+        after = await c.conversation.compose_prompt()
 
         assert after.context == before.context
         assert f"tick={c.shared_state.tick}" in after.turn
@@ -358,9 +278,9 @@ async def test_compose_prompt_keeps_the_session_ledger_out_of_the_context(coordi
     """The ledger moves whenever an action lands, so it must not sit in the cached prefix."""
     c = coordinator_with_mocks
     try:
-        before = await c.conversation.compose_prompt("orchestration")
+        before = await c.conversation.compose_prompt()
         c.shared_state.crash_count = int(c.shared_state.crash_count or 0) + 1
-        after = await c.conversation.compose_prompt("orchestration")
+        after = await c.conversation.compose_prompt()
 
         assert after.context == before.context
         assert after.turn != before.turn
@@ -375,8 +295,8 @@ async def test_compose_prompt_keeps_the_session_ledger_out_of_the_context(coordi
 
 
 @pytest.mark.asyncio
-async def test_compose_prompt_keeps_the_denial_and_proposal_blocks_out_of_the_context(coordinator_with_mocks):
-    """A denial lands and a proposal is benched between two ticks; the cached prefix has to survive both."""
+async def test_compose_prompt_keeps_the_proposal_block_out_of_the_context(coordinator_with_mocks):
+    """A proposal is benched between two ticks; the cached prefix has to survive it."""
     from hyperloom.orchestrator.actions.executors._proposal_identity import controls_of, normalize_proposal
     from hyperloom.orchestrator.phases.machine_state import PHASE_FRAMEWORK_AGENT
 
@@ -389,16 +309,10 @@ async def test_compose_prompt_keeps_the_denial_and_proposal_blocks_out_of_the_co
         c.shared_state.specialist_rounds = [
             {"cycle": 0, "domain": "serving_specialist", "gap_canonical_id": "", "proposal_set": [tried, waiting]}
         ]
-        first = await c.conversation.compose_prompt("orchestration")
+        first = await c.conversation.compose_prompt()
         assert "=== Untested proposals (current cycle) ===" in first.turn
         assert tried["name"] in first.turn
 
-        c.shared_state.record_policy_denial(
-            action_name="explore",
-            rule="phase_gate",
-            hint="wait for the bench slot",
-            intent_type="DISPATCH_TASK",
-        )
         fields = normalize_proposal(tried)
         tested_row = {
             "extra_server_args": fields["extra_args"],
@@ -407,11 +321,9 @@ async def test_compose_prompt_keeps_the_denial_and_proposal_blocks_out_of_the_co
         }
         c.shared_state.explore_search = {"tested": {"explore-1": dict(tested_row, outcome="REVERT")}}
         c.shared_state.tick = int(c.shared_state.tick or 0) + 1
-        second = await c.conversation.compose_prompt("orchestration")
+        second = await c.conversation.compose_prompt()
 
         assert second.context == first.context
-        assert "=== Recent policy denials" in second.turn
-        assert "=== Recent policy denials" not in second.context
         assert "=== Untested proposals (current cycle) ===" not in second.context
         # The benched proposal left the queue; the prefix above it did not move.
         queue = second.turn.split("=== Untested proposals (current cycle) ===", 1)[1]
@@ -428,8 +340,8 @@ async def test_reactor_turn_hands_a_caching_backend_the_context_as_its_system_pr
     backend = c.backends["orchestration"]
     backend.system_prompt_cached = cached
     try:
-        composed = await c.conversation.compose_prompt("orchestration")
-        await c.reactor_pass("orchestration", request="ASK")
+        composed = await c.conversation.compose_prompt()
+        await c.reactor_pass(request="ASK")
         (call,) = backend.calls
 
         assert (composed.context in call["system_prompt"]) is cached
@@ -452,7 +364,7 @@ async def test_conversation_row_joins_the_context_to_the_backend_prompt(coordina
     c = coordinator_with_mocks
     try:
         result = BackendTurnResult(intents=[], raw_text="", metadata={"prompt": "TURN", "response": "R"})
-        c.conversation.record_reactor_conversation("orchestration", result, context="CONTEXT")
+        c.conversation.record_reactor_conversation(result, context="CONTEXT")
         (row,) = [json.loads(line) for line in conversations_path(c.session_dir).read_text().splitlines()]
         assert row["prompt"] == "CONTEXT\nTURN"
     finally:
@@ -476,7 +388,7 @@ async def test_compose_prompt_orchestration_renders_warm_start_when_set(
             },
         }
         c.shared_state.save(session_dir)
-        prompt = (await c.conversation.compose_prompt("orchestration")).text
+        prompt = (await c.conversation.compose_prompt()).text
         assert "=== Warm start (Recipe KB T0) ===" in prompt
         assert "tier=exact" in prompt
         assert "best_throughput=2100" in prompt
@@ -490,24 +402,8 @@ async def test_compose_prompt_orchestration_omits_warm_start_when_empty(
 ):
     c = coordinator_with_mocks
     try:
-        prompt = (await c.conversation.compose_prompt("orchestration")).text
+        prompt = (await c.conversation.compose_prompt()).text
         assert "=== Warm start" not in prompt
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("agent_name", ["orchestration"])
-async def test_compose_prompt_omits_specialist_health_block(
-    coordinator_with_mocks,
-    agent_name,
-):
-    """The periodic specialist block is intentionally gone (see conversation.py)."""
-    c = coordinator_with_mocks
-    try:
-        prompt = (await c.conversation.compose_prompt(agent_name)).text
-        assert "Specialist health" not in prompt
-        assert "stale" not in prompt.lower()
     finally:
         await c.stop()
 
@@ -697,7 +593,7 @@ async def test_running_tasks_reader_reports_in_flight_task(coordinator_with_mock
     [
         ("FRAMEWORK_AGENT", ("explore", "integrate_patch"), "integrate_patch dispatches before any queued explore"),
         ("FRAMEWORK_AGENT", ("explore",), None),
-        ("SWEEP", ("explore", "integrate_patch"), None),
+        ("CYCLE_END", ("explore", "integrate_patch"), None),
     ],
 )
 async def test_running_tasks_reader_states_the_backlog_dispatch_order(coordinator_with_mocks, phase, kinds, order_note):
@@ -953,36 +849,6 @@ async def test_extend_lease_wall_budget_grant_failure_is_recorded_as_an_intent_e
 
 
 @pytest.mark.asyncio
-async def test_enablement_rearm_failure_on_critic_reject_reaches_the_router(coordinator_with_mocks, monkeypatch):
-    from hyperloom.orchestrator.state.pending_proposal import PendingProposal
-    from hyperloom.orchestrator.loop.verdicts import CriticRuling
-
-    c = coordinator_with_mocks
-    try:
-
-        async def _rearm_broke(_result):
-            raise RuntimeError("enablement lane unavailable")
-
-        monkeypatch.setattr(c.enablement_lane, "maybe_rearm_enablement", _rearm_broke)
-        pending = PendingProposal(
-            proposal_msg_id="m-reject",
-            from_agent="orchestration",
-            action_name="integrate_patch",
-            predicted_gain_pct=0.0,
-            payload={"params": {"enablement": True}},
-        )
-        with pytest.raises(RuntimeError, match="enablement lane unavailable"):
-            await c.router._apply_verdict_outcome(
-                pending,
-                ruling=CriticRuling(verdict="reject", reasoning="regresses accuracy"),
-                pa_params={"enablement": True},
-                sid_candidate="t-enable",
-            )
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
 async def test_extend_lease_survives_unreadable_running_age(coordinator_with_mocks):
     """A failed age lookup must degrade to the full TTL, not abort the extension."""
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
@@ -1040,7 +906,7 @@ async def test_extend_lease_survives_unreadable_running_age(coordinator_with_moc
 
 @pytest.mark.asyncio
 async def test_extend_lease_rejects_non_running_task(coordinator_with_mocks):
-    """A queued task cannot be extended; the rejection is recorded, not raised."""
+    """A queued task cannot be extended; the task registry's refusal is recorded as an observation, not raised."""
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
     c = coordinator_with_mocks
@@ -1062,6 +928,34 @@ async def test_extend_lease_rejects_non_running_task(coordinator_with_mocks):
         )
         updated = await c.tasks.get(task.task_id)
         assert updated.lease_ttl_sec == 1800
+        observed = {m.payload.get("kind"): m.payload for m in await c.bus.tail(topic="observation")}
+        assert "policy_denied" not in observed and "handle_intent_exception" not in observed
+        assert observed["extend_lease_rejected"]["task_id"] == task.task_id
+        assert "in state 'queued'" in observed["extend_lease_rejected"]["error"]
+        assert c.shared_state.last_action_failures == []
+    finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_extend_lease_reaches_a_task_that_started_during_the_turn(coordinator_with_mocks):
+    """The dispatcher starts tasks beside the LLM turn, so the task registry alone says whether a lease is live."""
+    c = coordinator_with_mocks
+    try:
+        task, _ = await c.tasks.create_or_return_existing(
+            TaskSpec(kind="specialist", params={}, idempotency_key="k-extend-late", lease_ttl_sec=1800),
+        )
+        await c.reconciler.run(time.time())
+        await c.tasks.transition(task.task_id, "running")
+
+        await c.router.handle_intent(
+            "orchestration",
+            Intent(type=IntentType.EXTEND_LEASE, payload={"task_id": task.task_id, "extra_sec": 600}),
+        )
+
+        assert (await c.tasks.get(task.task_id)).lease_ttl_sec == 2400
+        kinds = {m.payload.get("kind") for m in await c.bus.tail(topic="observation")}
+        assert "extend_lease" in kinds and "policy_denied" not in kinds
     finally:
         await c.stop()
 
@@ -1102,19 +996,21 @@ async def test_prune_branch_on_a_catalogue_family_cancels_every_member_action(co
 
         await c.router.handle_intent(
             "orchestration",
-            Intent(
-                type=IntentType.PROPOSE_ACTION, payload={"action_name": "target_analysis", "predicted_gain_pct": 5.0}
-            ),
+            Intent(type=IntentType.DELEGATE, payload={"action_name": "target_analysis"}),
         )
         obs = await c.bus.tail(topic="observation")
-        assert any(m.payload.get("kind") == "proposal_pruned_advisory" for m in obs)
+        assert any(m.payload.get("kind") == "delegate_pruned_advisory" for m in obs)
     finally:
         await c.stop()
 
 
+@pytest.mark.parametrize("scope", ["queued", "running"])
 @pytest.mark.asyncio
-async def test_prune_branch_queued_scope_on_an_action_name_drains_only_that_kind(coordinator_with_mocks):
-    """A single action name still works, and ``scope='queued'`` leaves the family usable."""
+async def test_prune_branch_queued_scope_on_an_action_name_drains_only_that_kind(coordinator_with_mocks, scope):
+    """A single action name still works, and ``scope='queued'`` leaves the family usable.
+
+    Any scope but ``family`` drains only: a misspelt ``queued`` is not treated as a full prune.
+    """
     c = coordinator_with_mocks
     try:
         target, _ = await c.tasks.create_or_return_existing(
@@ -1128,13 +1024,15 @@ async def test_prune_branch_queued_scope_on_an_action_name_drains_only_that_kind
             "orchestration",
             Intent(
                 type=IntentType.PRUNE_BRANCH,
-                payload={"family": "profile", "reason": "answered", "scope": "queued"},
+                payload={"family": "profile", "reason": "answered", "scope": scope},
             ),
         )
 
         assert (await c.tasks.get(target.task_id)).state == "cancelled"
         assert (await c.tasks.get(sibling.task_id)).state == "queued"
         assert not c.shared_state.is_pruned("profile")
+        assert c.shared_state.pruned_families == []
+        assert not any(m.payload.get("kind") == "policy_denied" for m in await c.bus.tail(topic="observation"))
     finally:
         await c.stop()
 
@@ -1223,13 +1121,13 @@ async def test_send_message_to_a_list_writes_one_message_per_recipient(coordinat
             Intent(
                 type=IntentType.SEND_MESSAGE,
                 payload={
-                    "to": ["specialist:dup-a", "specialist:dup-b", "critic", "specialist:dup-a"],
+                    "to": ["specialist:dup-a", "specialist:dup-b", "kernel_agent", "specialist:dup-a"],
                     "topic": "observation",
                     "body_md": body,
                 },
             ),
         )
-        for name in ("specialist:dup-a", "specialist:dup-b", "critic"):
+        for name in ("specialist:dup-a", "specialist:dup-b", "kernel_agent"):
             mine = [
                 m for m in c.bus.inbox_context_sync(name) if m.to_agent == name and m.payload.get("body_md") == body
             ]
@@ -1243,20 +1141,62 @@ async def test_send_message_to_a_list_writes_one_message_per_recipient(coordinat
         await c.stop()
 
 
+@pytest.mark.parametrize(
+    ("to", "addressed_to"),
+    [
+        ("", ["*"]),
+        ([], ["*"]),
+        (["kernel_agent", ""], ["kernel_agent", ""]),
+        (["kernel_agent", 3], ["kernel_agent", "3"]),
+        (3, ["3"]),
+        ({"agent": "kernel_agent"}, ["{'agent': 'kernel_agent'}"]),
+    ],
+    ids=["empty", "empty-list", "blank-name", "number-in-list", "number", "object"],
+)
 @pytest.mark.asyncio
-async def test_send_message_to_a_list_with_an_empty_name_is_denied_not_crashed(coordinator_with_mocks):
-    """A list holding an empty name is refused by the gate instead of faulting the phase event."""
+async def test_send_message_with_a_to_naming_no_recipient_is_delivered_as_written(
+    coordinator_with_mocks, to, addressed_to
+):
+    """A ``to`` of any shape reaches the bus as one row per name, each a string; nothing is denied or raised.
+
+    An empty ``to`` broadcasts. A raw list or number once reached the events INSERT as ``to_agent`` and faulted the
+    running phase event.
+    """
     c = coordinator_with_mocks
+    body = "addressed to nobody in particular"
     try:
         await c.router.handle_intent(
             "orchestration",
-            Intent(
-                type=IntentType.SEND_MESSAGE,
-                payload={"to": ["critic", ""], "topic": "observation", "body_md": "one name is blank"},
-            ),
+            Intent(type=IntentType.SEND_MESSAGE, payload={"to": to, "topic": "observation", "body_md": body}),
         )
-        denials = c.bus.inbox_context_sync("orchestration")
-        kinds = [m.payload.get("kind") for m in denials if m.payload.get("kind") == "policy_denied"]
-        assert kinds, "expected a policy_denied observation for the malformed recipient"
+
+        observations = await c.bus.tail(topic="observation")
+        assert sorted(m.to_agent for m in observations if m.payload.get("body_md") == body) == sorted(addressed_to)
+        kinds = {m.payload.get("kind") for m in observations}
+        assert "policy_denied" not in kinds and "handle_intent_exception" not in kinds
+        assert c.shared_state.crash_count == 0
+    finally:
+        await c.stop()
+
+
+@pytest.mark.parametrize("topic", ["", "   ", "progress_report", "decision", "event", "delegated_result", "response"])
+@pytest.mark.asyncio
+async def test_send_message_is_stored_as_an_observation_whatever_topic_it_names(coordinator_with_mocks, topic):
+    """An agent's message keeps the topic it named in its payload and never becomes a row of that topic.
+
+    ``delegated_result`` and ``response`` rows are the Coordinator's own record of what was booked and answered, so
+    a message that named one of them must not read back as one.
+    """
+    c = coordinator_with_mocks
+    body = "whatever the topic says"
+    try:
+        await c.router.handle_intent(
+            "orchestration",
+            Intent(type=IntentType.SEND_MESSAGE, payload={"topic": topic, "body_md": body}),
+        )
+
+        sent = [m for m in await c.bus.tail(n=50) if m.payload.get("body_md") == body]
+        assert [(m.topic, m.to_agent, m.payload["topic"]) for m in sent] == [("observation", "*", topic)]
+        assert not any(m.payload.get("kind") == "policy_denied" for m in await c.bus.tail(topic="observation"))
     finally:
         await c.stop()

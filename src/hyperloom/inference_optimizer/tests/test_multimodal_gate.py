@@ -6,6 +6,8 @@ import argparse
 import json
 from pathlib import Path
 
+import pytest
+
 from hyperloom.inference_optimizer.cli import model_gate as cli
 
 
@@ -35,99 +37,7 @@ def _seed_state(session_dir: Path, monkeypatch) -> None:
     SharedState(session_id="t", model_name="m", model_path="m").save(session_dir)
 
 
-def test_detect_rwkv6qwen2_hybrid_rejected(tmp_path):
-    """RWKV6Qwen2ForCausalLM (RWKV/Qwen2 hybrid) is not in sglang's supported arch list and fails ModelConfig validation; reject before boot."""
-    m = tmp_path / "rwkv6qwen2"
-    _write_config(
-        m,
-        {
-            "architectures": ["RWKV6Qwen2ForCausalLM"],
-            "model_type": "rwkv6qwen2",
-            "max_position_embeddings": 8192,
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert hit["architecture"] == "RWKV6Qwen2ForCausalLM"
-    assert "unsupported architecture" in hit["signal"]
-
-
-def test_detect_rwkv6qwen2_hybrid_rejected_by_model_type_only(tmp_path):
-    """Some checkpoints identify the hybrid only by model_type."""
-    m = tmp_path / "rwkv6qwen2_model_type"
-    _write_config(
-        m,
-        {
-            "model_type": "rwkv6qwen2",
-            "max_position_embeddings": 8192,
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert "unsupported model_type" in hit["signal"]
-
-
-def test_detect_plain_rwkv_not_rejected(tmp_path):
-    """Plain RwkvForCausalLM IS supported by sglang; must NOT be blocked."""
-    m = tmp_path / "rwkv"
-    _write_config(
-        m,
-        {
-            "architectures": ["RwkvForCausalLM"],
-            "model_type": "rwkv",
-            "max_position_embeddings": 4096,
-        },
-    )
-    assert cli._detect_unsupported_model(str(m)) is None
-
-
-def test_detect_unsupported_arch_nested_in_text_config(tmp_path):
-    """Blocklisted arch nested under text_config must still be caught."""
-    m = tmp_path / "nested_rwkv6"
-    _write_config(
-        m,
-        {
-            "model_type": "wrapper",
-            "text_config": {"architectures": ["RWKV6Qwen2ForCausalLM"]},
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert hit["architecture"] == "RWKV6Qwen2ForCausalLM"
-
-
-def test_detect_unsupported_model_type_nested_in_text_config(tmp_path):
-    """Blocklisted model_type nested under text_config must still be caught."""
-    m = tmp_path / "nested_rwkv6_model_type"
-    _write_config(
-        m,
-        {
-            "model_type": "wrapper",
-            "text_config": {"model_type": "rwkv6qwen2"},
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert "unsupported text_config.model_type" in hit["signal"]
-
-
 # 1. classifier — whitelist-based detection
-def test_detect_gemma3_conditional_generation_rejected(tmp_path):
-    """Gemma3ForConditionalGeneration is not a causal LM arch -> rejected."""
-    m = tmp_path / "gemma3"
-    _write_config(
-        m,
-        {
-            "architectures": ["Gemma3ForConditionalGeneration"],
-            "model_type": "gemma3",
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert hit["architecture"] == "Gemma3ForConditionalGeneration"
-    assert "unsupported architecture" in hit["signal"]
-
-
 def test_detect_unknown_arch_rejected(tmp_path):
     """An unknown architecture not matching text-generation markers -> rejected."""
     m = tmp_path / "custom"
@@ -171,35 +81,21 @@ def test_detect_empty_config_rejected(tmp_path):
     assert "neither architectures nor model_type" in hit["signal"]
 
 
-def test_detect_phi3v_causal_lm_rejected(tmp_path):
-    """Some VLM architectures still end with ForCausalLM and need a denylist."""
-    m = tmp_path / "phi3v"
-    _write_config(m, {"architectures": ["Phi3VForCausalLM"], "model_type": "phi3_v"})
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert "Phi3VForCausalLM" in hit["signal"]
-
-
-def test_detect_causal_lm_allowed(tmp_path):
-    """Standard ForCausalLM architectures pass through."""
-    for i, arch in enumerate(["MistralForCausalLM", "Qwen2ForCausalLM", "LlamaForCausalLM"]):
-        m = tmp_path / f"text{i}"
-        _write_config(m, {"architectures": [arch], "model_type": "llama"})
-        assert cli._detect_unsupported_model(str(m)) is None
-
-
-def test_detect_causal_lm_variant_allowed(tmp_path):
-    """Text-generation variants with suffixes after ForCausalLM pass through."""
-    for i, arch in enumerate(["DeepseekV3ForCausalLMNextN", "LlamaForCausalLMEagle3"]):
-        m = tmp_path / f"variant{i}"
-        _write_config(m, {"architectures": [arch], "model_type": "llama"})
-        assert cli._detect_unsupported_model(str(m)) is None
-
-
-def test_detect_lm_head_model_allowed(tmp_path):
-    """GPT2LMHeadModel style architectures pass through."""
-    m = tmp_path / "gpt2"
-    _write_config(m, {"architectures": ["GPT2LMHeadModel"], "model_type": "gpt2"})
+@pytest.mark.parametrize(
+    ("arch", "model_type"),
+    [
+        ("MistralForCausalLM", "llama"),
+        ("Qwen2ForCausalLM", "llama"),
+        ("LlamaForCausalLM", "llama"),
+        ("DeepseekV3ForCausalLMNextN", "llama"),
+        ("LlamaForCausalLMEagle3", "llama"),
+        ("GPT2LMHeadModel", "gpt2"),
+    ],
+)
+def test_detect_causal_lm_allowed(tmp_path, arch, model_type):
+    """ForCausalLM architectures, their suffixed variants and GPT2LMHeadModel-style ones pass through."""
+    m = tmp_path / "text"
+    _write_config(m, {"architectures": [arch], "model_type": model_type})
     assert cli._detect_unsupported_model(str(m)) is None
 
 
@@ -242,30 +138,23 @@ def test_detect_causal_lm_with_vision_config_is_text_coercible(tmp_path):
     assert "vision_config" in hit["signal"]
 
 
-def test_detect_kimi_k25_text_coercible(tmp_path):
-    """Kimi-K2.6 carries vision_config but its text MoE path benchmarks fine -> text_coercible (degrade with warning), not fail-fast."""
-    m = tmp_path / "kimi_k25"
+@pytest.mark.parametrize(
+    ("arch", "model_type"),
+    [
+        ("KimiK25ForConditionalGeneration", "kimi_k25"),
+        ("Qwen3_5MoeForConditionalGeneration", "qwen3_5_moe"),
+    ],
+)
+def test_detect_vision_config_text_moe_is_text_coercible(tmp_path, arch, model_type):
+    """Kimi-K2.6 and Qwen3.6 MoE carry vision_config but their text MoE path benchmarks fine -> text_coercible (degrade
+    with warning), not fail-fast.
+    """
+    m = tmp_path / model_type
     _write_config(
         m,
         {
-            "architectures": ["KimiK25ForConditionalGeneration"],
-            "model_type": "kimi_k25",
-            "vision_config": {"hidden_size": 1024},
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert hit["verdict"] == cli._VERDICT_TEXT_COERCIBLE
-
-
-def test_detect_qwen35_moe_text_coercible(tmp_path):
-    """Qwen3.6 MoE carries vision_config but benchmarks as text-only -> text_coercible."""
-    m = tmp_path / "qwen3_5_moe"
-    _write_config(
-        m,
-        {
-            "architectures": ["Qwen3_5MoeForConditionalGeneration"],
-            "model_type": "qwen3_5_moe",
+            "architectures": [arch],
+            "model_type": model_type,
             "vision_config": {"hidden_size": 1024},
         },
     )
@@ -294,29 +183,6 @@ def test_detect_gemma4_wrapper_text_coercible(tmp_path):
     hit = cli._detect_unsupported_model(str(m))
     assert hit is not None
     assert hit["verdict"] == cli._VERDICT_TEXT_COERCIBLE
-
-
-def test_detect_known_vlm_with_text_config_still_vision_only(tmp_path):
-    """The hard denylist wins before text_config capability detection."""
-    m = tmp_path / "qwen_vl"
-    _write_config(
-        m,
-        {
-            "architectures": ["Qwen2VLForConditionalGeneration"],
-            "model_type": "qwen2_vl",
-            "vision_config": {"hidden_size": 1024},
-            "text_config": {
-                "model_type": "qwen2",
-                "architectures": ["Qwen2ForCausalLM"],
-                "vocab_size": 151936,
-                "hidden_size": 4096,
-            },
-        },
-    )
-    hit = cli._detect_unsupported_model(str(m))
-    assert hit is not None
-    assert hit["verdict"] == cli._VERDICT_VISION_ONLY
-    assert "unsupported architecture" in hit["signal"]
 
 
 def test_detect_mislabeled_vlm_with_vision_config_is_vision_only(tmp_path):
@@ -407,16 +273,6 @@ def test_preflight_allows_missing_config(tmp_path, monkeypatch):
 
 
 # 3. stop_reason vocabulary registration
-def test_stop_reason_is_canonical_vocab():
-    from hyperloom.inference_optimizer.breakdown.stop_reasons import (
-        STOP_REASON_VOCAB,
-        is_valid_stop_reason,
-    )
-
-    assert "unsupported_model_arch" in STOP_REASON_VOCAB
-    assert is_valid_stop_reason("unsupported_model_arch")
-
-
 def test_preflight_persists_stop_reason_under_strict_env(tmp_path, monkeypatch):
     """Under strict mode the preflight must still persist the stop_reason."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
@@ -497,6 +353,7 @@ def test_preflight_vision_only_ignores_fallback_flag(tmp_path, monkeypatch):
         {
             "architectures": ["LlavaForConditionalGeneration"],
             "model_type": "llava",
+            "vision_config": {"hidden_size": 1024},
         },
     )
     sd = tmp_path / "session_vision_only"

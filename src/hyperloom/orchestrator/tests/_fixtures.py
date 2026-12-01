@@ -10,14 +10,28 @@ which is what registers them with pytest.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import sys
 
 import pytest
 
+from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
+
+MI355X_CARD = GpuCard("AMD Instinct MI355X", "75a3", "gfx950", 256, 294912, 8000.0, 2400)
+MI325X_CARD = GpuCard("AMD Instinct MI325X", "74a5", "gfx942", 304, 262128, 6144.0, 2100)
+
+
+def publish_card(monkeypatch, card: GpuCard) -> GpuCard:
+    """Make ``card`` the session's card for the rest of the test."""
+    monkeypatch.setenv(SESSION_CARD_ENV, json.dumps(dataclasses.asdict(card)))
+    return card
+
 
 @pytest.fixture(autouse=True)
 def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
-    """Isolate a test from the host: no session-dir pin, single-node, no live GPU power sampling, and a sandbox aiter.
+    """Isolate a test from the host: no session-dir pin, single-node, no session card, no live GPU power sampling, and
+    a sandbox aiter.
 
     Sampling follows ``amd-smi``, so on a GPU host every watchdog-driven test would otherwise query the real cards.
     Tests of the sampler turn it back on themselves.
@@ -27,6 +41,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     overrides, the probe paths) is pointed at a sandbox; tests that model an install plant their own on top of it.
     """
     monkeypatch.delenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", raising=False)
+    monkeypatch.delenv(SESSION_CARD_ENV, raising=False)
     monkeypatch.setenv("HYPERLOOM_GPU_POWER_SAMPLING", "0")
     mn_state_sentinel = tmp_path_factory.mktemp("mn_state") / "missing_state.json"
     monkeypatch.setenv("MULTI_NODE_STATE_FILE", str(mn_state_sentinel))
@@ -47,7 +62,6 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     aiter_jit = sys.modules.get("hyperloom.orchestrator.actions.executors._aiter_jit")
     if aiter_jit is not None:
         monkeypatch.setattr(aiter_jit, "AITER_JIT_PROBE_PATHS", ())
-    _isolate_ray_head(monkeypatch)
     _isolate_framework_trees(monkeypatch)
     _isolate_agent_isolation(monkeypatch)
 
@@ -88,20 +102,6 @@ def _isolate_agent_isolation(monkeypatch) -> None:
     monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process())
 
 
-def _isolate_ray_head(monkeypatch) -> None:
-    """Start every test with a Ray head that answered its driver connect probe, so none probes a real one.
-
-    The verdict is process-wide, so one test's probe would otherwise decide the Ray route of every later test in the
-    worker. Tests of the probe start from a fresh verdict themselves.
-    """
-    ray_runtime = sys.modules.get("hyperloom.orchestrator.actions.executors._ray_runtime")
-    if ray_runtime is None:
-        return
-    verdict = ray_runtime._HeadVerdict()
-    verdict.probe = ray_runtime.RayConnectProbe(answered=True, outcome="connected (test isolation)")
-    monkeypatch.setattr(ray_runtime, "_HEAD_VERDICT", verdict)
-
-
 def _isolate_framework_trees(monkeypatch) -> None:
     """Leave a test no host framework checkout to stash, reset or seal unless it names one itself.
 
@@ -110,7 +110,7 @@ def _isolate_framework_trees(monkeypatch) -> None:
     """
     from hyperloom.orchestrator.kernel import campaign_baseline
 
-    monkeypatch.setattr(campaign_baseline, "_package_repository", lambda _name: None)
+    monkeypatch.setattr(campaign_baseline, "head_import_roots", lambda _framework: ())
     for name in ("FRAMEWORK", "FRAMEWORK_REPO_PATH", "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS"):
         monkeypatch.delenv(name, raising=False)
 

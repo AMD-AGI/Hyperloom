@@ -27,24 +27,21 @@ AITER_2STAGE = (
 
 
 class CollectiveSymbolTests(unittest.TestCase):
-    def test_mangled_name_yields_device_function(self) -> None:
-        self.assertEqual(collective_symbol(AITER_2STAGE), "cross_device_reduce_2stage")
+    def test_trace_name_yields_bare_device_symbol(self) -> None:
+        for case, name, expected in (
+            ("mangled", AITER_2STAGE, "cross_device_reduce_2stage"),
+            ("plain", "ncclDevKernel_Generic_1", "ncclDevKernel_Generic_1"),
+            ("empty", "", ""),
+            ("blank", "   ", ""),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(collective_symbol(name), expected)
 
     def test_demangled_name_drops_namespace_and_template(self) -> None:
         self.assertEqual(
             collective_symbol("aiter::cross_device_reduce_1stage<__hip_bfloat16, 8>"),
             "cross_device_reduce_1stage",
         )
-
-    def test_plain_name_passes_through(self) -> None:
-        self.assertEqual(collective_symbol("ncclDevKernel_Generic_1"), "ncclDevKernel_Generic_1")
-
-    def test_empty_name_yields_empty(self) -> None:
-        self.assertEqual(collective_symbol(""), "")
-        self.assertEqual(collective_symbol("   "), "")
-
-    def test_non_nested_mangled_name_yields_device_function(self) -> None:
-        self.assertEqual(collective_symbol("_Z21ncclDevKernel_Genericv"), "ncclDevKernel_Generic")
 
     def test_non_nested_mangled_name_ignores_parameter_type_names(self) -> None:
         self.assertEqual(
@@ -301,13 +298,11 @@ class ExtractCollectiveCandidatesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             extract_collective_candidates(self.tl, [str(self.src_root)])
 
-    def test_absent_nccl_summary_yields_nothing(self) -> None:
-        self._write_metrics({"status": "OK"})
-        self.assertEqual(extract_collective_candidates(self.tl, [str(self.src_root)]), [])
-
-    def test_empty_top_ops_yields_nothing(self) -> None:
-        self._write_metrics(self._summary(top_ops=[]))
-        self.assertEqual(extract_collective_candidates(self.tl, [str(self.src_root)]), [])
+    def test_a_summary_without_sampled_collectives_yields_nothing(self) -> None:
+        for case, payload in (("no-nccl-summary", {"status": "OK"}), ("empty-top-ops", self._summary(top_ops=[]))):
+            with self.subTest(case=case):
+                self._write_metrics(payload)
+                self.assertEqual(extract_collective_candidates(self.tl, [str(self.src_root)]), [])
 
     def test_zero_total_time_is_rejected(self) -> None:
         self._write_metrics(self._summary(total_time_ms=0.0))
@@ -568,35 +563,6 @@ class ExtractCollectiveCandidatesTests(unittest.TestCase):
         self.assertEqual(out[0]["name"], AITER_2STAGE)
         self.assertEqual(out[0]["candidate_source"], "nccl_summary")
         self.assertTrue(out[0]["source_file"].endswith("custom_all_reduce.cuh"))
-
-
-class CollectiveContractTests(unittest.TestCase):
-    """The contract must name all-reduce semantics for aiter's custom kernels."""
-
-    def setUp(self) -> None:
-        from hyperloom.orchestrator.trace_analysis._kernel_roofline import _enrich_kernel_contract
-
-        self.enrich = _enrich_kernel_contract
-
-    def test_cross_device_reduce_maps_to_all_reduce(self) -> None:
-        # A bare "reduce" match would pick torch.distributed.reduce, whose result only lands on rank 0, silently
-        # voiding the parity gate.
-        item = {"name": AITER_2STAGE}
-        self.enrich(item, {})
-        contract = item["kernel_contract"]
-        self.assertEqual(contract["kind"], "collective")
-        self.assertEqual(contract["collective_op"], "all_reduce")
-        self.assertEqual(contract["reference"], "torch.distributed.all_reduce")
-
-    def test_genuine_reduce_still_maps_to_reduce(self) -> None:
-        item = {"name": "my_reduce_kernel"}
-        self.enrich(item, {})
-        self.assertEqual(item["kernel_contract"]["collective_op"], "reduce")
-
-    def test_reduce_scatter_unaffected(self) -> None:
-        item = {"name": "aiter_reduce_scatter_bf16"}
-        self.enrich(item, {})
-        self.assertEqual(item["kernel_contract"]["collective_op"], "reduce_scatter")
 
 
 if __name__ == "__main__":

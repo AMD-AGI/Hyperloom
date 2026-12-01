@@ -17,16 +17,16 @@ from hyperloom.common.perf_metric import (
     perf_snapshot_from_mapping,
 )
 from hyperloom.common.agentx_early_stop import EARLY_STOP_ENV
-from hyperloom.orchestrator.actions.executors import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors._agentx_checkpoint import (
+from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
+from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
     CheckpointJudge,
     round_checkpoint,
     workspace_checkpoint_p50,
 )
-from hyperloom.orchestrator.actions.executors._grid_base import SuiteRoundExit
-from hyperloom.orchestrator.actions.executors._grid_runner import GridRecipe, GridStop, GridVariant, run_grid
+from hyperloom.orchestrator.actions.executors.grid._grid_base import SuiteRoundExit
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridStop, GridVariant, run_grid
 from hyperloom.orchestrator.actions.executors._subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
@@ -100,7 +100,7 @@ def test_an_inference_suite_agentx_round_carries_the_checkpoint_median(tmp_path)
     layout.report.write_text(json.dumps(_agentx().to_document()), encoding="utf-8")
     _write_export(layout.client_dir, [*_IN_WINDOW, _AFTER_WINDOW])
 
-    measurement = extract_benchmark_measurement(None, workspace=run_dir)
+    measurement = extract_benchmark_measurement(run_dir)
 
     assert measurement[GRADED_INTVTY_P50_CHECKPOINT] == 20.0
 
@@ -195,7 +195,6 @@ def test_judge_rereads_an_export_whose_window_is_still_open(tmp_path):
 
 @pytest.mark.asyncio
 async def test_grid_records_a_stopped_round_and_moves_on(tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(tmp_path / "leaks"))
     base = tmp_path / "base.yaml"
     write_benchmark_yaml(base)
     checkpoint = AgentxCheckpoint(25.0, enforce=True)
@@ -208,7 +207,7 @@ async def test_grid_records_a_stopped_round_and_moves_on(tmp_path, monkeypatch):
         judge.note_phase("measured", 0.0)
         with pytest.raises(AgentxCheckpointMissed):
             judge.tick(1_800.0)
-        return SuiteRoundExit(AGENTX_EARLY_STOP_RETURNCODE)
+        return SuiteRoundExit(AGENTX_EARLY_STOP_RETURNCODE, bench_round.output_dir / "suite_run_0")
 
     monkeypatch.setattr(gr, "suite_route", lambda session_dir: object())
     monkeypatch.setattr(gr, "run_grid_suite_round", _stopped_at_checkpoint)

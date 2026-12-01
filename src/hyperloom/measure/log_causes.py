@@ -10,15 +10,31 @@ the benchmark's stderr, and that line is what the specialist needs, so each read
 signature table does know (an import that failed, a refused flag) quotes its line the same way.
 
 Every reader takes the joined log text and returns the last line that names the cause, shortened to one bounded line, or
-``None``.
+``None``. The file readers at the end (:func:`failure_logs`, :func:`client_logs`) give that text: the tails of the logs a
+failed round left, and the last refusal of an evaluation request wherever it sits in the scanned part of a log.
 """
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from itertools import islice
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-from hyperloom.common.failure_signature import EXCEPTION_NAME_START, IMPORT_FAILURE_LINE, argparse_refusal
+from inference_suite import WARMUP_ERROR_PREFIX
+from inference_suite.contracts import RunLayout
+
+from hyperloom.common.failure_signature import (
+    ENGINE_CAPACITY_LINE,
+    EXCEPTION_NAME_START,
+    IMPORT_FAILURE_LINE,
+    argparse_refusal,
+)
 from hyperloom.common.outside_facts import (
+    AIPERF_CONTEXT_OVERFLOW,
     HIP_ERROR_PREFIX,
     HIP_NO_BINARY_FOR_GPU,
     HIP_NO_KERNEL_IMAGE,
@@ -27,6 +43,9 @@ from hyperloom.common.outside_facts import (
     HUB_RATE_LIMITED,
     TORCH_MEMORY_SNAPSHOT_FRAME,
 )
+
+if TYPE_CHECKING:
+    from hyperloom.orchestrator.actions.executors import VariantResult
 
 #: A cause line longer than this is cut, so a reason stays one readable line.
 CAUSE_CHARS = 300
@@ -57,6 +76,7 @@ _WATCHDOG_TIMEOUT = re.compile(r"watchdog timeout", re.IGNORECASE)
 #: the replay client) that timed out: ``subprocess.TimeoutExpired: Command ['git', ...] timed out after N seconds``.
 _GIT_FETCH_TIMEOUT = re.compile(r"TimeoutExpired: Command \[['\"]git['\"],.*\] timed out after")
 _HUB_RATE_LIMITED = re.compile(HUB_RATE_LIMITED)
+_CONTEXT_OVERFLOW = re.compile(AIPERF_CONTEXT_OVERFLOW)
 #: A frame of aiter's JIT build in a stack dumped at the watchdog: py-spy writes ``build_module (aiter/jit/core.py:N)``, a
 #: Python traceback ``File ".../aiter/jit/core.py", line N, in build_module``.
 _JIT_BUILD_FRAME = re.compile(r"\bbuild_module\b.*\baiter[/.]jit[/.]core\b|\baiter[/.]jit[/.]core\b.*\bbuild_module\b")
@@ -89,6 +109,15 @@ _EXCEPTION_WITH_MESSAGE = re.compile(
 _EXCEPTION_ALONE = re.compile(r"^\s*(?:[A-Za-z_]\w*\.)*(?:[A-Z]\w*)?(?:Error|Exception)\s*$")
 #: A frame of the allocator's memory-snapshot dump SGLang's CUDA-graph profile runs after the capture.
 _SNAPSHOT_FRAME = re.compile(TORCH_MEMORY_SNAPSHOT_FRAME)
+#: The line a Python traceback opens with. What precedes it on its line (a worker's ``(EngineCore_DP0 pid=7)``, a
+#: logger's prefix) precedes every line of that traceback when it precedes the next line, which tells them from the
+#: lines another process wrote between; a logged exception whose frames follow on bare lines has none.
+_TRACEBACK_HEAD = "Traceback (most recent call last):"
+_FRAME = re.compile(r'\s+File "([^"]+)", line \d+')
+#: The line a traceback ends on: the exception's dotted name, then ``: <message>`` or nothing.
+_RAISED = re.compile(r"(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?::\s|:?$)")
+#: Where TorchDynamo's message lists the frames of the code it was compiling when it gave up.
+_USER_CODE = "from user code:"
 
 
 def one_line(text: str) -> str:
@@ -131,6 +160,11 @@ def import_error(text: str) -> str | None:
     return _last_matching(text, lambda line: bool(IMPORT_FAILURE_LINE.search(line)))
 
 
+def engine_capacity(text: str) -> str | None:
+    """The line that says the card holds less than the launch asked for (Mamba cache blocks, KV cache memory)."""
+    return _last_matching(text, lambda line: bool(ENGINE_CAPACITY_LINE.search(line)))
+
+
 def python_exception(text: str) -> str | None:
     """The last ``SomeError: message`` line of a traceback or of a logged exception."""
     return _last_matching(text, lambda line: bool(_EXCEPTION_WITH_MESSAGE.search(line) or _EXCEPTION_ALONE.match(line)))
@@ -152,6 +186,63 @@ def profiler_snapshot_failure(text: str) -> str | None:
                 found = one_line(after)
             break
     return found
+
+
+@dataclass(frozen=True)
+class PythonTraceback:
+    """One traceback of a log: the files of its frames, outermost first, then those of the code TorchDynamo was
+    compiling when the exception's message lists them (``from user code:``); the exception's name without its module
+    (``Unsupported`` for ``torch._dynamo.exc.Unsupported``); and the line it ended on."""
+
+    files: tuple[str, ...]
+    exception: str
+    line: str
+
+
+def python_tracebacks(text: str) -> list[PythonTraceback]:
+    """Every traceback of ``text`` that ends on an exception, in the order they were written. A traceback ends at the
+    first of its lines that is neither a frame nor indented under one; one that ends on anything else (``During handling
+    of the above exception``, a line of another process with no prefix to tell it apart) is left out."""
+    lines = text.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        prefix, head, _ = line.partition(_TRACEBACK_HEAD)
+        ended = _traceback_after(prefix, lines, index + 1) if head else None
+        if ended is not None:
+            found.append(ended)
+    return found
+
+
+def _traceback_after(prefix: str, lines: list[str], start: int) -> PythonTraceback | None:
+    if start < len(lines) and not lines[start].startswith(prefix):
+        prefix = ""
+    own = (line[len(prefix) :] for line in islice(lines, start, None) if line.startswith(prefix))
+    files: list[str] = []
+    for body in own:
+        frame = _FRAME.match(body)
+        if frame:
+            files.append(frame.group(1))
+        elif body.strip() and not body[:1].isspace():
+            raised = _RAISED.match(body)
+            if raised is None or not files:
+                return None
+            return PythonTraceback((*files, *_user_code_files(own)), raised.group(1), one_line(body))
+    return None
+
+
+def _user_code_files(message: Iterator[str]) -> tuple[str, ...]:
+    """The files of the frames an exception's indented message lists after ``from user code:``."""
+    listed = False
+    files = []
+    for body in message:
+        frame = _FRAME.match(body)
+        if listed and frame:
+            files.append(frame.group(1))
+        elif body.strip() == _USER_CODE:
+            listed = True
+        elif body.strip() and not body[:1].isspace():
+            break
+    return tuple(files)
 
 
 def git_fetch_timeout(text: str) -> str | None:
@@ -192,6 +283,18 @@ def hub_rate_limited(text: str) -> str | None:
     return _last_matching(text, lambda line: bool(_HUB_RATE_LIMITED.search(line)))
 
 
+def warmup_context_overflow(text: str) -> str | None:
+    """The line of the AgentX client's warmup abort whose request the server refused as longer than the context it
+    serves. Only the error the patched client logs after :data:`WARMUP_ERROR_PREFIX` is read: the server's refusal, not
+    any line that mentions a context length."""
+
+    def refused(line: str) -> bool:
+        _, prefix, error = line.partition(WARMUP_ERROR_PREFIX)
+        return bool(prefix) and bool(_CONTEXT_OVERFLOW.search(error))
+
+    return _last_matching(text, refused)
+
+
 def terminal_error(text: str) -> str | None:
     """The last exception line of ``text`` (:func:`python_exception`'s line, uncut): the error a log ended on, the final line
     of its last traceback when nothing failed after it."""
@@ -226,3 +329,80 @@ def _is_datasets_lock(path: str) -> bool:
     directory, _, name = path.rpartition("/")
     root_lock = bool(directory) and name.endswith(".lock") and name.startswith(directory.replace("/", "_") + "_")
     return root_lock or bool(_DATASETS_BUILD_LOCK.search(path))
+
+
+# --- the logs a failed round left -----------------------------------------------------------------------------------
+
+#: How much of the end of a log is read.
+LOG_TAIL_CHARS = 64 * 1024
+#: How far back a log is searched for the refusal of an evaluation request, in blocks that overlap by a line's length.
+_MIB = 1 << 20
+REFUSAL_SCAN_CHARS = 16 * _MIB
+_REFUSAL_BLOCK_CHARS = _MIB
+_REFUSAL_BLOCK_OVERLAP_CHARS = 4096
+_UTF8 = "utf-8"
+
+
+def log_tail(path: str | None) -> str:
+    """The last ``LOG_TAIL_CHARS`` of the log at ``path``; ``""`` for none or one that cannot be read."""
+    if not path:
+        return ""
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - LOG_TAIL_CHARS))
+            return handle.read().decode(_UTF8, errors="replace")
+    except OSError:
+        return ""
+
+
+def last_refusal(path: Path) -> str:
+    """The last refusal of an evaluation request the log at ``path`` holds wherever it is in the log, else ``""``.
+
+    The evaluation client prints a refusal when it happens and, once its retries are spent, one traceback for each
+    request that gave up, thousands of them: the tail of the log is those tracebacks and the refusal sits far above.
+    """
+    try:
+        with open(path, "rb") as handle:
+            end = handle.seek(0, os.SEEK_END)
+            floor = max(0, end - REFUSAL_SCAN_CHARS)
+            while end > floor:
+                start = max(floor, end - _REFUSAL_BLOCK_CHARS)
+                handle.seek(start)
+                block = handle.read(end - start).decode(_UTF8, errors="replace")
+                # The block starts mid-line unless it starts the file; the overlap of the next block holds that line whole.
+                found = bad_request(block if start == 0 else block.partition("\n")[2])
+                if found:
+                    return found
+                end = start + _REFUSAL_BLOCK_OVERLAP_CHARS if start > floor else floor
+    except OSError:
+        return ""
+    return ""
+
+
+def failure_logs(failing: Iterable[VariantResult]) -> list[str]:
+    """The tails of the server log and of the client's and the evaluation's stderr of every result with a failed round.
+
+    The launcher's pipe seldom holds the cause: the server prints a refused flag or a crash into ``server.log``, and the
+    client or the evaluation prints a refused request into its own stderr in the round's run_dir.
+    """
+    logs: list[str] = []
+    for result in failing:
+        if result.server_log_path:
+            logs.append(log_tail(result.server_log_path))
+        if result.workspace:
+            layout = RunLayout(Path(result.workspace))
+            stderr_logs = [layout.client_stderr, layout.eval_stderr]
+            logs.extend(log_tail(str(path)) for path in stderr_logs)
+            logs.extend(last_refusal(path) for path in stderr_logs)
+    return logs
+
+
+def client_logs(failing: Iterable[VariantResult]) -> list[str]:
+    """The tails of the AgentX replay client's own log in the run_dir of every result with a failed round.
+
+    The round's report names only the client's exit code; what the client was refused is in this log alone.
+    """
+    return [
+        log_tail(str(RunLayout(Path(result.workspace)).agentx_client_log)) for result in failing if result.workspace
+    ]

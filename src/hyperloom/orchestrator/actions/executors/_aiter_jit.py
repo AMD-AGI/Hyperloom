@@ -25,6 +25,8 @@ from hyperloom_common.aiter_jit_cache import (
     resolve_package_root,
     resolve_serving_context,
 )
+from hyperloom_common.coerce import optional_positive_int
+from hyperloom_common.fs_utils import file_sha256
 
 log = logging.getLogger(__name__)
 
@@ -385,6 +387,13 @@ COMPILED_REGISTRY_MARKER = "not present in the compiled registry"
 # kernelName values with these libtypes are not linked into serving ``module_*.so``.
 NON_JIT_SO_LIBTYPES = frozenset({"asm", "triton", "gluon", "opus", "flydsl"})
 
+#: Name prefixes of a libtype-less row's kernel that another backend runs: the a4w4 tables mix ASM (mangled ``_ZN``),
+#: Triton and FlyDSL kernels with CK ones and name no libtype, and aiter's CK codegen drops these rows by the same
+#: prefixes (``get_tune_dict``, ``csrc/ck_gemm_a4w4_blockscale/gen_instances.py``), so no module holds their names.
+FOREIGN_KERNEL_PREFIXES = ("_ZN", "triton_", "flydsl_")
+#: The column a foreign row names the CK kernel it falls back to in; aiter's CK codegen builds that kernel too.
+_FALLBACK_KERNEL = "fallbackKernelName"
+
 _BLOCKSCALE_CKTILE = "module_gemm_a8w8_blockscale_cktile"
 _BLOCKSCALE_BPRESHUFFLE_CKTILE = "module_gemm_a8w8_blockscale_bpreshuffle_cktile"
 
@@ -484,7 +493,7 @@ def aiter_build_targets(package_root: Path, environ: Mapping[str, str]) -> Build
     that cannot be told -- a named architecture with no count, no ``rocminfo``, cards that differ -- and every row counts.
     """
     archs = str(environ.get("GPU_ARCHS") or "").strip()
-    cu_num = _positive_int(environ.get("CU_NUM"))
+    cu_num = optional_positive_int(environ.get("CU_NUM"))
     if archs and archs.lower() != "native":
         defaults = _default_cu_nums(package_root)
         targets: set[tuple[str, int]] = set()
@@ -496,14 +505,6 @@ def aiter_build_targets(package_root: Path, environ: Mapping[str, str]) -> Build
         return frozenset(targets) or None
     card = card_target()
     return None if card is None else frozenset({(card[0], cu_num or card[1])})
-
-
-def _positive_int(value: object) -> int | None:
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        return None
-    return number if number > 0 else None
 
 
 def _default_cu_nums(package_root: Path) -> dict[str, int]:
@@ -648,7 +649,9 @@ def _dispatch_key(row: dict[str, Any], libtype: str, index: int) -> tuple[str, .
 
 def csv_jit_kernel_rows(csv_path: Path, targets: BuildTargets | None = None) -> list[tuple[str, str]]:
     """Each ``(kernelName, libtype)`` pair linked into a serving ``module_*.so``, once, in first-seen order; only the
-    rows aiter compiles for ``targets`` when they are given, and of the rows sharing a dispatch key only the last.
+    rows aiter compiles for ``targets`` when they are given, and of the rows sharing a dispatch key only the last. A
+    libtype-less row of another backend (:data:`FOREIGN_KERNEL_PREFIXES`) gives its CK ``fallbackKernelName`` instead,
+    when it names one: aiter builds that kernel into the module and not the row's own.
 
     The tables this reads ship with aiter, so their encoding and field sizes are not
     ours to assume: a BOM raises ``UnicodeDecodeError`` and an overlong field raises
@@ -662,12 +665,14 @@ def csv_jit_kernel_rows(csv_path: Path, targets: BuildTargets | None = None) -> 
                 if not name:
                     continue
                 libtype = str(row.get("libtype") or "").strip().lower()
-                if libtype in NON_JIT_SO_LIBTYPES:
+                if libtype in NON_JIT_SO_LIBTYPES or not _compiled_for(row, targets):
                     continue
-                if not libtype and name.startswith("_ZN"):
-                    continue
-                if _compiled_for(row, targets):
+                if libtype or not name.startswith(FOREIGN_KERNEL_PREFIXES):
                     by_key[_dispatch_key(row, libtype, index)] = (name, libtype)
+                    continue
+                fallback = str(row.get(_FALLBACK_KERNEL) or "").strip()
+                if fallback and fallback != "0" and not fallback.startswith(FOREIGN_KERNEL_PREFIXES):
+                    by_key[(_FALLBACK_KERNEL, *_dispatch_key(row, libtype, index))] = (fallback, libtype)
     except (OSError, UnicodeDecodeError, csv.Error) as exc:
         log.warning("aiter_jit: cannot read tuned CSV %s (%s); treating it as covered", csv_path, exc)
         return []
@@ -725,15 +730,6 @@ def serving_modules_cover_rows(jit_dir: Path, modules: tuple[str, ...], rows: li
 AITER_PREWARM_MANIFEST = "hyperloom-prewarm.json"
 AITER_PREWARM_SCHEMA = "hyperloom.aiter_prewarm/1"
 _MODULE_CONFIG = "optCompilerConfig.json"
-_HASH_CHUNK_BYTES = 1024 * 1024
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(_HASH_CHUNK_BYTES):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def tuned_tables_sha256(configs_dir: Path) -> str:
@@ -741,7 +737,7 @@ def tuned_tables_sha256(configs_dir: Path) -> str:
     files = sorted((p.relative_to(configs_dir).as_posix(), p) for p in configs_dir.rglob("*") if p.is_file())
     digest = hashlib.sha256()
     for relative, path in files:
-        digest.update(f"{relative}\t{_file_sha256(path)}\n".encode())
+        digest.update(f"{relative}\t{file_sha256(path)}\n".encode())
     return digest.hexdigest()
 
 
@@ -805,7 +801,7 @@ def _installed_for(entry: object, jit_dir: Path, overridden: set[str], targets: 
     if not name or name in overridden or not so_path.is_file() or not _built_for(entry, targets):
         return None
     try:
-        return name if _file_sha256(so_path) == entry.get("sha256") else None
+        return name if file_sha256(so_path) == entry.get("sha256") else None
     except OSError:
         return None
 

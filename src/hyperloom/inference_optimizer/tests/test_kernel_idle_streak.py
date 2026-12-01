@@ -5,26 +5,27 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from hyperloom.orchestrator.phases import machine_state as ps
+from hyperloom.orchestrator.phases import phase_predicates
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import TaskSpec
 
-from .conftest import make_mock_critic_coordinator
+from .conftest import make_idle_coordinator
 
 
 @pytest.fixture
 def kernel_coordinator(session_dir):
-    c = make_mock_critic_coordinator(session_dir)
+    c = make_idle_coordinator(session_dir)
 
     async def _noop(*_args, **_kwargs):
         return None
 
     c.phase_internal.maybe_enqueue_explore_research_scout = _noop  # type: ignore[method-assign]
-    c.specialist_dispatch.maybe_force_stalled_domain_specialist = _noop  # type: ignore[method-assign]
     c.phase_internal.maybe_enqueue_trajectory_reviewer = _noop  # type: ignore[method-assign]
     c.phase_machine._on_phase_entered = _noop  # type: ignore[method-assign]
     yield c
@@ -52,7 +53,6 @@ def _owe_hot_kernels(st):
             }
             for idx in range(3)
         ],
-        "task_groups": [],
     }
     assert ps.kernel_work_pending(st) is True
 
@@ -75,16 +75,16 @@ async def test_idle_kernel_winds_down_even_while_work_pending(kernel_coordinator
     assert st.kernel_idle_ticks == 0
     assert st.kernel_idle_since_unix > 0.0
 
-    for _ in range(ps._kernel_idle_max_ticks()):
+    for _ in range(phase_predicates._kernel_idle_max_ticks()):
         await c.phase_machine.advance_phase_if_needed()
-    assert st.kernel_idle_ticks >= ps._kernel_idle_max_ticks()
+    assert st.kernel_idle_ticks >= phase_predicates._kernel_idle_max_ticks()
     # The wall-clock floor has not elapsed yet, so the phase is still KERNEL.
     assert st.phase == ps.PHASE_KERNEL_AGENT
 
-    _backdate_streak(st, ps._kernel_idle_min_seconds() + 1.0)
+    _backdate_streak(st, phase_predicates._kernel_idle_min_seconds() + 1.0)
     await c.phase_machine.advance_phase_if_needed()
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     row = st.phase_history[-1]
     assert row["reason"] == "kernel_no_more_leverage"
     assert row["evidence"]["evidence"] == "kernel_idle_no_progress"
@@ -110,11 +110,11 @@ async def test_running_kernel_task_never_winds_down(kernel_coordinator):
 
     # A real build compiles and benchmarks for 30+ minutes without writing a single ledger field while ticks keep
     # arriving every few seconds.
-    for _ in range(ps._kernel_idle_max_ticks() * 20):
+    for _ in range(phase_predicates._kernel_idle_max_ticks() * 20):
         await c.phase_machine.advance_phase_if_needed()
         # Even an aged streak clock must not help: the in-flight branch rebases it every scan, so no idle window can
         # accumulate under the build.
-        _backdate_streak(st, ps._kernel_idle_min_seconds() * 10)
+        _backdate_streak(st, phase_predicates._kernel_idle_min_seconds() * 10)
 
     assert st.phase == ps.PHASE_KERNEL_AGENT
     assert st.kernel_idle_ticks == 0
@@ -129,15 +129,38 @@ async def test_inline_kernel_request_never_winds_down(kernel_coordinator):
     _arm_kernel_phase(st)
     _owe_hot_kernels(st)
 
-    for _ in range(ps._kernel_idle_max_ticks() * 20):
+    for _ in range(phase_predicates._kernel_idle_max_ticks() * 20):
         # What the intent router's heartbeat stamps while the handler runs.
         st.kernel_inline_step_seen_unix = datetime.now(timezone.utc).timestamp()
         await c.phase_machine.advance_phase_if_needed()
-        _backdate_streak(st, ps._kernel_idle_min_seconds() * 10)
+        _backdate_streak(st, phase_predicates._kernel_idle_min_seconds() * 10)
 
     assert st.phase == ps.PHASE_KERNEL_AGENT
     assert st.kernel_idle_ticks == 0
     assert not await c.phase_kernel._inflight_task_ids()
+
+
+@pytest.mark.asyncio
+async def test_inline_step_is_stamped_per_beat_and_writes_no_bus_row(kernel_coordinator, monkeypatch):
+    """The stamp is the heartbeat: set on entry, refreshed per beat, cleared on exit, with nothing on the bus."""
+    from hyperloom.orchestrator.loop.kernel_request import kernel_step_heartbeat
+
+    c = kernel_coordinator
+    st = c.shared_state
+    monkeypatch.setattr(ps, "KERNEL_HEARTBEAT_SEC", 0.01)
+    rows_before = c.bus.count_sync()
+
+    async with kernel_step_heartbeat(c.router):
+        entered = st.kernel_inline_step_seen_unix
+        assert entered > 0.0
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if st.kernel_inline_step_seen_unix > entered:
+                break
+        assert st.kernel_inline_step_seen_unix > entered
+
+    assert st.kernel_inline_step_seen_unix == 0.0
+    assert c.bus.count_sync() == rows_before
 
 
 @pytest.mark.asyncio
@@ -150,12 +173,12 @@ async def test_orphaned_inline_step_stamp_still_winds_down(kernel_coordinator):
     st.kernel_inline_step_seen_unix = datetime.now(timezone.utc).timestamp() - ps.KERNEL_INLINE_STEP_STALE_SECONDS - 1.0
 
     await c.phase_machine.advance_phase_if_needed()
-    for _ in range(ps._kernel_idle_max_ticks()):
+    for _ in range(phase_predicates._kernel_idle_max_ticks()):
         await c.phase_machine.advance_phase_if_needed()
-    _backdate_streak(st, ps._kernel_idle_min_seconds() + 1.0)
+    _backdate_streak(st, phase_predicates._kernel_idle_min_seconds() + 1.0)
     await c.phase_machine.advance_phase_if_needed()
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
 
 
 @pytest.mark.asyncio
@@ -175,9 +198,9 @@ async def test_queued_kernel_task_never_winds_down(kernel_coordinator):
         ),
     )
 
-    for _ in range(ps._kernel_idle_max_ticks() * 20):
+    for _ in range(phase_predicates._kernel_idle_max_ticks() * 20):
         await c.phase_machine.advance_phase_if_needed()
-        _backdate_streak(st, ps._kernel_idle_min_seconds() * 10)
+        _backdate_streak(st, phase_predicates._kernel_idle_min_seconds() * 10)
 
     assert st.phase == ps.PHASE_KERNEL_AGENT
     assert st.kernel_idle_ticks == 0
@@ -190,13 +213,13 @@ async def test_an_integrate_verdict_restarts_the_streak(kernel_coordinator):
     _arm_kernel_phase(st)
     _owe_hot_kernels(st)
 
-    for _ in range(ps._kernel_idle_max_ticks() + 1):
+    for _ in range(phase_predicates._kernel_idle_max_ticks() + 1):
         await c.phase_machine.advance_phase_if_needed()
-    assert st.kernel_idle_ticks >= ps._kernel_idle_max_ticks()
+    assert st.kernel_idle_ticks >= phase_predicates._kernel_idle_max_ticks()
 
     # An attempt resolves: real forward motion resets the streak, and the aged clock is re-stamped so the floor
     # restarts from this moment too.
-    _backdate_streak(st, ps._kernel_idle_min_seconds() * 10)
+    _backdate_streak(st, phase_predicates._kernel_idle_min_seconds() * 10)
     st.record_kernel_integrate_result(
         {"kernel_id": "k000", "patch_path": "/tmp/k000.patch", "target_file": "/repo/op0.py", "decision": "REVERT"}
     )
@@ -270,26 +293,3 @@ async def test_exit_facts_report_a_queued_kernel_agent_only_inside_kernel(kernel
 
     _arm_kernel_phase(st)
     assert (await c.phase_kernel.exit_facts()).agent_in_flight is True
-
-
-@pytest.mark.asyncio
-async def test_framework_pump_drives_the_research_scout_and_the_stalled_domain_specialist(kernel_coordinator):
-    c = kernel_coordinator
-    calls: list[str] = []
-
-    async def _scout():
-        calls.append("scout")
-
-    async def _stalled():
-        calls.append("stalled")
-
-    async def _pump_phase():
-        calls.append("phase")
-
-    c.phase_internal.maybe_enqueue_explore_research_scout = _scout  # type: ignore[method-assign]
-    c.specialist_dispatch.maybe_force_stalled_domain_specialist = _stalled  # type: ignore[method-assign]
-    c.phase_framework._pump_framework_agent_phase = _pump_phase  # type: ignore[method-assign]
-
-    await c.phase_framework.pump()
-
-    assert calls == ["phase", "scout", "stalled"]

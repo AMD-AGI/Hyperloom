@@ -3,10 +3,10 @@
 
 """SubAgentRunner
 
-Runs one already-queued ``tasks`` row under the lease its caller won: replays
-PolicyGate at dispatch, invokes the deterministic Python ``ActionRunner``
-executor registered for ``task.kind`` in ``self.executor_registry``, and
-transitions the row to its terminal state.
+Runs one already-queued ``tasks`` row under the lease its caller won: refuses
+a baseline while another task's bring-up round is open, invokes the
+deterministic Python ``ActionRunner`` executor registered for ``task.kind`` in
+``self.executor_registry``, and transitions the row to its terminal state.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import sys
 from concurrent.futures import CancelledError as FuturesCancelledError
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable
 
 import logging
 
@@ -28,12 +28,10 @@ from ..bus.resource_lock import (
     Lease,
     SqliteLeaseBackend,
 )
-from ..policy.denial import PolicyDenied
+from ..policy.bringup_round import bringup_round_denial
+from ..state.round_store import RoundStore
 from ..state.task_registry import IllegalTransition, Task, TaskRegistry
 from hyperloom.inference_optimizer.trace.task_progress import ProgressReporter, progress_scope
-
-if TYPE_CHECKING:
-    from ..policy.gate import PolicyGate
 
 log = logging.getLogger(__name__)
 
@@ -73,9 +71,8 @@ class SubAgentResult:
             family here is discoverable only via its consumers, not via a
             central registry:
 
-            * ``"policy_{rule}"`` (e.g.
-              ``"policy_path_outside_session_dir"``): a
-              ``PolicyDenied`` dispatch rejection, keyed on
+            * ``"policy_enablement_round_in_flight"``: a baseline refused at
+              dispatch because another task's bring-up round is open, keyed on
               :attr:`PolicyDenied.rule <..policy.denial.PolicyDenied.rule>`.
               The task never ran, so the result is ``cancelled`` and the
               failure ledgers never see it; the rule stays readable on the
@@ -117,8 +114,7 @@ class ExecutionCleanupUnconfirmed(RuntimeError):
         result: The executor's own outcome, for the terminal row.
         tree_pgid: Process group whose teardown went unconfirmed, or None when
             the raise site has no local group to name -- a cleanup that failed
-            before any process existed, or a Ray actor whose ids belong to
-            another node.
+            before any process existed.
     """
 
     def __init__(
@@ -151,27 +147,30 @@ class SubAgentRunner:
         self,
         locks: SqliteLeaseBackend,
         tasks: TaskRegistry,
+        rounds: RoundStore,
         *,
         session_dir: Path | None = None,
     ):
-        """Initialise the runner with its lease store + task registry.
+        """Initialise the runner with the session's lease store, task registry and round store.
 
         Args:
             locks (SqliteLeaseBackend): Lane lease store used to gate
                 task execution.
             tasks (TaskRegistry): Registry the runner transitions task
                 state through.
+            rounds (RoundStore): The session's bring-up round store, asked
+                before a queued baseline is claimed.
             session_dir (Path | None): Session root used to pre-create
                 per-action workspaces; None disables workspace pre-mkdir.
         """
         self.locks = locks
         self.tasks = tasks
+        self.rounds = rounds
         self.executor_registry: dict[str, ExecutorFn] = {}
         self.session_dir = Path(session_dir) if session_dir else None
         # Live SharedState threaded into each executor's ctx.extra so gain-computing
         # executors can recover a baseline anchor when params['base_tput'] is absent.
         self.shared_state: object | None = None
-        self.policy: PolicyGate | None = None
 
     def register_executor(self, kind: str, fn: ExecutorFn) -> None:
         """Register (or replace) the executor for a task kind.
@@ -246,19 +245,17 @@ class SubAgentRunner:
         extra_context: dict | None,
     ) -> tuple[SubAgentResult, dict[str, Any]]:
         """Claim the row and run its executor, returning its outcome and the terminal row's evidence."""
-        if self.policy is not None:
-            # Replay the gate at dispatch time, defending against a forged queued task row.
-            try:
-                self.policy.validate_dispatched_task(task.kind, task.params, task_id=task.task_id)
-            except PolicyDenied as denied:
-                outcome = SubAgentResult(
-                    task_id=task.task_id,
-                    state="cancelled",
-                    result={},
-                    error=str(denied),
-                    error_class=f"policy_{denied.rule or 'denied'}",
-                )
-                return outcome, {"reason": "policy_denied", "rule": denied.rule, "error": str(denied)}
+        # A baseline queued before a bring-up round opened is stopped here: the round holds no lane it needs.
+        denied = await bringup_round_denial(task.kind, self.rounds, task_id=task.task_id)
+        if denied is not None:
+            outcome = SubAgentResult(
+                task_id=task.task_id,
+                state="cancelled",
+                result={},
+                error=str(denied),
+                error_class=f"policy_{denied.rule}",
+            )
+            return outcome, {"reason": "policy_denied", "rule": denied.rule, "error": str(denied)}
 
         # Running an action whose lanes nobody holds would run it
         # unserialised, so a missing lease is a caller bug, not a fallback.
@@ -323,7 +320,7 @@ class SubAgentRunner:
         evidence: dict[str, Any],
         *,
         lease: Lease | None,
-        release_resources: Callable[[], Awaitable[bool]] | None,
+        release_resources: Callable[[], Awaitable[None]] | None,
     ) -> None:
         """Record the execution's terminal row and release what it held.
 
@@ -341,7 +338,9 @@ class SubAgentRunner:
         try:
             if cleanup_error is None:
                 try:
-                    released = release_resources is None or await release_resources() is True
+                    if release_resources is not None:
+                        await release_resources()
+                    released = True
                 except BaseException as exc:
                     cleanup_error = exc
                     raise
@@ -387,7 +386,7 @@ class SubAgentRunner:
         *,
         prebound_lease: Lease | None = None,
         extra_context: dict | None = None,
-        release_resources: Callable[[], Awaitable[bool]] | None = None,
+        release_resources: Callable[[], Awaitable[None]] | None = None,
     ) -> SubAgentResult:
         """Claim the row, execute it, record the outcome.
 
@@ -402,9 +401,9 @@ class SubAgentRunner:
                 released here. ``None`` only for a task that needs no lanes.
             extra_context: Optional extra values merged into the
                 :class:`RunnerContext`.
-            release_resources: Return the execution's other capacity and report
-                whether worker cleanup confirmed; its answer is evidence on the
-                terminal row, not a condition for releasing the lanes.
+            release_resources: Return the execution's other capacity; a raise
+                leaves cleanup unconfirmed, which is evidence on the terminal
+                row, not a condition for releasing the lanes.
 
         Returns:
             The :class:`SubAgentResult` capturing terminal state and payload.
@@ -446,7 +445,8 @@ class SubAgentRunner:
         The caller's lease, cancel scope and progress sink cover the step.
         ``task`` is never written to the registry: a queued row would be visible
         to the pump in the await gaps, and a lane claim of its own would
-        conflict with the lanes the caller already holds.
+        conflict with the lanes the caller already holds. The executor is told
+        so through ``covered_step`` in its extras, which no registry row carries.
 
         Args:
             task: An unpersisted task naming the executor and its params.
@@ -454,7 +454,7 @@ class SubAgentRunner:
         Returns:
             The executor's result payload.
         """
-        ctx = self._context_for(task, lease=None, extra_context=None)
+        ctx = self._context_for(task, lease=None, extra_context={"covered_step": True})
         return await self.executor_registry[task.kind](ctx)
 
     def _progress_reporter(self, task_id: str) -> ProgressReporter:

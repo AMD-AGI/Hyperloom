@@ -7,21 +7,19 @@ from __future__ import annotations
 
 import itertools
 import json
-from types import SimpleNamespace
 
 import pytest
 
-from hyperloom_common.llm.token_usage import openai_usage_counts, uncached_input_tokens
+from hyperloom_common.llm.token_usage import uncached_input_tokens
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
-from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.roles import claude as cl
 from hyperloom.orchestrator.roles.claude_requests import (
     TIMING_ASSISTANT_MESSAGE,
     TIMING_STREAM,
     ClaudeRequestTracker,
 )
-from hyperloom.orchestrator.roles.critic_agent import _accumulate_usage
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.inference_optimizer.trace import parse_usage as pu
 from hyperloom.inference_optimizer.trace import trajectory_trace as tt
 
@@ -125,11 +123,6 @@ def test_a_cut_off_request_is_recorded_failed_under_the_open_call(tmp_path):
     assert request["start_ts"] < request["ts"]
 
 
-class _FakeOptions:
-    def __init__(self, **kwargs):
-        self.kwargs = kwargs
-
-
 def _emit_block():
     return sdk_types.ToolUseBlock(
         id="tu1",
@@ -139,7 +132,7 @@ def _emit_block():
 
 
 @pytest.mark.asyncio
-async def test_claude_backend_streams_partials_and_shares_the_scope_call_id(tmp_path):
+async def test_claude_backend_streams_partials_and_shares_the_scope_call_id(claude_sdk, tmp_path):
     seen_options: list = []
 
     async def _query(*, prompt, options):
@@ -157,11 +150,8 @@ async def test_claude_backend_streams_partials_and_shares_the_scope_call_id(tmp_
             usage={"input_tokens": 10, "output_tokens": 40},
         )
 
-    backend = cl.ClaudeBackend(
-        sdk_query_factory=_query,
-        sdk_options_cls=_FakeOptions,
-        model="claude-x",
-    )
+    claude_sdk.query = _query
+    backend = cl.ClaudeBackend(model="claude-x")
     with tt.trajectory_scope(session_dir=tmp_path, component="orchestration", call_id="c-7"):
         result = await backend.run("hello")
 
@@ -180,8 +170,9 @@ async def test_each_reactor_turn_is_an_llm_call_span_under_the_session(session_d
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
     c = Coordinator(
         session_dir,
-        backends={"orchestration": MockBackend(silent, name="o"), "critic": MockBackend(silent, name="c")},
+        backends={"orchestration": MockBackend(silent, name="o")},
     )
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         await c.run(options=RunOptions(max_ticks=1))
     finally:
@@ -191,7 +182,7 @@ async def test_each_reactor_turn_is_an_llm_call_span_under_the_session(session_d
     calls = [r for r in rows if r["event_type"] == tt.EVENT_LLM_CALL]
     started = [r for r in calls if r["status"] == tt.STATUS_STARTED]
     closed = [r for r in calls if r["status"] == tt.STATUS_COMPLETED]
-    assert {r["agent"] for r in started} == {"orchestration", "critic"}
+    assert {r["agent"] for r in started} == {"orchestration"}
     assert {r["parent_span_id"] for r in started} == {session["span_id"]}
     assert sorted(r["span_id"] for r in started) == sorted(r["span_id"] for r in closed)
     assert all(r["call_id"] for r in started)
@@ -202,21 +193,6 @@ def test_uncached_input_subtracts_the_cached_prefix():
     assert uncached_input_tokens(100, None) == 100
     assert uncached_input_tokens(10, 30) == 0
     assert uncached_input_tokens(None, 5) is None
-
-
-def test_critic_openai_usage_reports_cached_tokens_separately():
-    acc = {"input_tokens": 0, "output_tokens": 0}
-    usage = SimpleNamespace(
-        prompt_tokens=1000,
-        completion_tokens=50,
-        prompt_tokens_details=SimpleNamespace(cached_tokens=800),
-    )
-    second = SimpleNamespace(prompt_tokens=10, completion_tokens=5)
-    _accumulate_usage(acc, openai_usage_counts(usage), usage)
-    _accumulate_usage(acc, openai_usage_counts(second), second)
-    assert acc["input_tokens"] == 200 + 10
-    assert acc["cache_read_input_tokens"] == 800
-    assert acc["output_tokens"] == 55
 
 
 def test_claude_stream_json_usage_names_the_serving_model(tmp_path):

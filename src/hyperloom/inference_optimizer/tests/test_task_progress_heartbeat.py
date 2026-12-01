@@ -22,8 +22,8 @@ from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.loop.sub_agent_runner import (
     ExecutionCleanupUnconfirmed,
     SubAgentRunner,
-    _format_progress,
 )
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
 from hyperloom.inference_optimizer.trace import task_progress
 from hyperloom.inference_optimizer.trace.task_progress import (
@@ -32,13 +32,14 @@ from hyperloom.inference_optimizer.trace.task_progress import (
     progress_scope,
     report_progress,
 )
+from ._lease_helpers import lane_holders
 
 
 def _runner(tmp_path: Path, monkeypatch) -> SubAgentRunner:
     monkeypatch.setenv(paths.ENV_USER_DATA_PATH, str(tmp_path))
     sd = paths.make_session_dir()
     db = SqliteConnection(tmp_path / "coord.db")
-    return SubAgentRunner(SqliteLeaseBackend(db), TaskRegistry(db), session_dir=sd)
+    return SubAgentRunner(SqliteLeaseBackend(db), TaskRegistry(db), RoundStore(db), session_dir=sd)
 
 
 def _progress_notes(task) -> list[dict]:
@@ -177,11 +178,11 @@ async def test_dead_task_requires_local_owner_evidence(tmp_path, monkeypatch, ow
     )
     async with sub.tasks.db.transaction() as cur:
         cur.execute("UPDATE leases SET owner_scope=?, pid=12345", (owner_scope,))
-    reclaimed = await sub.tasks.reclaim_dead_running(reason="test_dead")
+    reclaimed = await sub.tasks.reclaim_dead_running()
     if owner_scope == "test-node" and dead:
         assert reclaimed == [task.task_id]
         row = await sub.tasks.get(task.task_id)
-        assert row.history[-1]["evidence"] == {"reason": "test_dead", "dead_pid": 12345}
+        assert row.history[-1]["evidence"] == {"reason": "reconciler_dead_holder", "dead_pid": 12345}
     else:
         assert reclaimed == []
         assert (await sub.tasks.get(task.task_id)).state == "running"
@@ -205,8 +206,9 @@ async def test_worker_cleanup_precedes_lane_release(tmp_path, monkeypatch, confi
         return {"ok": True}
 
     async def cleanup():
-        assert (await sub.locks.lane_holders())["research_lane"] == 1
-        return confirmed
+        assert (await lane_holders(sub.locks))["research_lane"] == 1
+        if not confirmed:
+            raise OSError("release failed")
 
     sub.register_executor("explore", execute)
     try:
@@ -223,7 +225,7 @@ async def test_worker_cleanup_precedes_lane_release(tmp_path, monkeypatch, confi
             assert "executor failed" in row.history[-1]["evidence"]["error"]
         # Cleanup runs first and its answer lands on the row, but the row is
         # terminal either way, so the lane goes back either way.
-        assert not await sub.locks.lane_holders()
+        assert not await lane_holders(sub.locks)
         retained = await sub.tasks.db.fetchone("SELECT task_id FROM leases WHERE task_id=?", (task.task_id,))
         assert retained is None
     finally:
@@ -245,7 +247,6 @@ async def test_direct_cancel_during_cleanup_releases_capacity_and_warns(tmp_path
     def close():
         entered.set()
         finish.wait(5)
-        return True
 
     async def cleanup():
         return await asyncio.to_thread(close)
@@ -263,7 +264,7 @@ async def test_direct_cancel_during_cleanup_releases_capacity_and_warns(tmp_path
         # task is terminal, so the lane is returned and the warning is what
         # tells an operator a worker may be running without one.
         assert (await sub.tasks.get(task.task_id)).state == "succeeded"
-        assert not await sub.locks.lane_holders()
+        assert not await lane_holders(sub.locks)
         assert "cleanup cancelled" in caplog.text
     finally:
         finish.set()
@@ -278,12 +279,6 @@ async def test_a_sink_that_raises_is_swallowed_not_propagated(tmp_path, monkeypa
 
     with progress_scope(_broken):
         await report_progress(unit="variant")
-
-
-@pytest.mark.asyncio
-async def test_progress_reported_outside_a_task_is_a_no_op() -> None:
-    """Executors call the reporter unconditionally, including from unit tests."""
-    await report_progress(unit="variant", label="unscoped")
 
 
 @pytest.mark.asyncio
@@ -658,10 +653,32 @@ def test_the_tally_is_safe_to_advance_from_reader_threads() -> None:
     assert activity.count() == 800
 
 
-def test_a_counter_reads_as_one_field_in_the_log_line() -> None:
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("note", "counter"),
+    [
+        pytest.param(
+            {"unit": "variant", "label": "v3", "index": 3, "total": 12, "status": None},
+            "progress=3/12",
+            id="index-of-total",
+        ),
+        pytest.param({"index": 2}, "progress=2", id="index-only"),
+    ],
+)
+async def test_a_counter_reads_as_one_field_in_the_log_line(tmp_path, monkeypatch, caplog, note, counter) -> None:
     """``3/12`` is what an operator scans for; two separate keys are not."""
-    line = _format_progress({"unit": "variant", "label": "v3", "index": 3, "total": 12, "status": None})
-    assert "progress=3/12" in line
-    assert "status" not in line
+    sub = _runner(tmp_path, monkeypatch)
 
-    assert "progress=2" in _format_progress({"index": 2})
+    async def _unit(_ctx) -> dict:
+        await report_progress(**note)
+        return {"status": "ok"}
+
+    sub.register_executor("explore", _unit)
+    task, _ = await sub.tasks.create_or_return_existing(TaskSpec(kind="explore", params={}, idempotency_key="grid-log"))
+    with caplog.at_level(logging.INFO, logger=SubAgentRunner.__module__):
+        await sub.run_task(task)
+
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("task_progress:")]
+    assert line.endswith(counter)
+    assert "total=" not in line
+    assert "status" not in line

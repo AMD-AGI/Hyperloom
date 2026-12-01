@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import importlib.metadata
 import json
 import subprocess
 import sys
@@ -15,12 +17,17 @@ from typing import Any
 
 import pytest
 
+from hyperloom.contracts.measurement import FailureClass
+from hyperloom.measure import hosted
+from hyperloom.measure.failures import FRAMEWORK_VERSION_MISMATCH, OUTPUT_TOO_LARGE
 from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.local_templates import image_env
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
+from hyperloom.measure.runner.tools import INFERENCEX_STORE, TOOL_CHECKOUTS_DIR
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch, stage_into
-from hyperloom.measure.returncodes import HOSTED_SPEC_REJECTED_RC
+from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, HOSTED_SPEC_REJECTED_RC
 from hyperloom.measure.socket import SessionFacts
+from hyperloom.measure.spec import MeasurementSpec
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.measure.tests.hosted_fixtures import Rig, make_call, make_rig
 from hyperloom.sandbox.local import LocalTemplate
@@ -36,6 +43,8 @@ RUNNER_CLI = (
     *IDLE_CARDS_PYTHON,
 )
 MARKER = b"MARKED = True\n"
+#: The version of the package the overlay is laid over, as a compile on this interpreter records it.
+PYYAML_VERSION = importlib.metadata.version("PyYAML")
 
 
 def _git_repo(path: Path) -> str:
@@ -61,9 +70,10 @@ def _call(tmp: Path, **overrides: Any):
 
 
 class _Environment:
-    """What a compiled environment hands the sheet: one root that adds a file to the installed ``yaml`` package."""
+    """What a compiled environment hands the sheet: one root that adds a file to the installed ``yaml`` package, compiled
+    against ``version`` of it."""
 
-    def __init__(self, blob_sha: str, blob_root: Path) -> None:
+    def __init__(self, blob_sha: str, blob_root: Path, version: str = PYYAML_VERSION) -> None:
         self.attachments = ()
         self._doc = {
             "roots": [
@@ -71,7 +81,7 @@ class _Environment:
                     "id": "yaml",
                     "kind": "package",
                     "import_name": "yaml",
-                    "dist": {"name": "PyYAML", "version": "0"},
+                    "dist": {"name": "PyYAML", "version": version},
                     "entries": [
                         {"path": "_hl_marker.py", "op": "upsert", "blob": f"sha256:{blob_sha}", "mode": "0644"}
                     ],
@@ -158,7 +168,10 @@ def test_the_shipped_runner_flow_produces_a_result_the_backend_accepts(real, tmp
     assert envs["ROCR_VISIBLE_DEVICES"] == "0", "the rewritten point carries this sandbox's cards"
     inferencex = seen["benchmark"]["inferencex_path"]
     assert inferencex.endswith("InferenceX-" + _head(tmp_path / "inferencex"))
-    assert inferencex.startswith(str(tmp_path / "sandboxes")), "the runner's scratch is the sandbox's own directory"
+    assert not inferencex.startswith(str(tmp_path / "runner-cache")), "the test runs its own tree"
+    assert not (tmp_path / "runner-cache" / TOOL_CHECKOUTS_DIR / INFERENCEX_STORE).exists(), (
+        "the sandbox never writes the runner cache"
+    )
     assert [x.phase for x in outcome.rounds] == ["measure"]
     assert outcome.rounds[0].output_dir == call.output_dir / "suite_run_0"
     assert (outcome.sandbox.gpu_ids, outcome.sandbox.node_name) == ((0,), "node-a")
@@ -181,12 +194,56 @@ def test_a_rebuilt_framework_is_what_the_server_would_import(real, tmp_path) -> 
     assert pythonpath.split(":")[0].endswith("farm/site"), "the farm is first on the server's import path"
 
 
+def test_files_compiled_against_another_framework_version_are_refused_as_infra_before_anything_is_laid(
+    real, tmp_path
+) -> None:
+    r = real()
+    blob = r.config.spec.blobs.put(MARKER)
+    environment = _Environment(blob, r.config.spec.blobs.root, version="0.0.1")
+    call = _call(
+        tmp_path,
+        point=_point(tmp_path, HYPERLOOM_FRAMEWORK_PYTHON=sys.executable),
+        timeout_sec=120,
+        environment=environment,
+    )
+    outcome = r.backend.run_test(call)
+    assert outcome.returncode != 0
+    assert (outcome.failure_class, outcome.failure_reason) == (FailureClass.INFRA, FRAMEWORK_VERSION_MISMATCH)
+    assert "PyYAML 0.0.1" in outcome.stderr and f"PyYAML {PYYAML_VERSION}" in outcome.stderr, outcome.stderr
+    assert not (call.output_dir / "point_seen.json").exists(), "no server is launched over the mixed framework"
+
+
+def test_an_output_larger_than_the_result_may_carry_is_an_infrastructure_failure_not_a_refused_result(
+    real, tmp_path
+) -> None:
+    """The test succeeded, so none of its files is left out to fit: the runner signs no result of it."""
+    r = real(max_total_bytes=1)
+    call = _call(tmp_path, point=_point(tmp_path), timeout_sec=120)
+    outcome = r.backend.run_test(call)
+    assert (outcome.failure_class, outcome.failure_reason) == (FailureClass.INFRA, OUTPUT_TOO_LARGE)
+    assert outcome.returncode == HOSTED_INFRA_FAILURE_RC
+    assert outcome.stderr.startswith(f"{OUTPUT_TOO_LARGE}: the output exceeds 1 bytes"), outcome.stderr
+
+
 @pytest.mark.parametrize("fixture", ["real", "real_cli"])
-def test_a_sheet_the_real_runner_refuses_is_a_refused_sheet_not_a_failed_candidate(fixture, request, tmp_path) -> None:
-    r = request.getfixturevalue(fixture)(model_hashes={"config.json": "00" * 32})
+def test_a_sheet_the_real_runner_refuses_is_a_refused_sheet_not_a_failed_candidate(
+    fixture, request, tmp_path, monkeypatch
+) -> None:
+    r = request.getfixturevalue(fixture)()
+    built = hosted.build_spec
+
+    def serving_nothing(*args: Any, **kwargs: Any) -> MeasurementSpec:
+        """The sheet the backend writes names a framework that serves nothing, which only the runner refuses."""
+        document = built(*args, **kwargs).to_document()
+        text = document["config"][0]["yaml"].replace("framework: sglang", "framework: custom")
+        assert "framework: custom" in text
+        document["config"] = [{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}]
+        return MeasurementSpec.from_document(document)
+
+    monkeypatch.setattr(hosted, "build_spec", serving_nothing)
     call = _call(tmp_path, point=_point(tmp_path), timeout_sec=120)
     outcome = r.backend.run_test(call)
     assert outcome.returncode == HOSTED_SPEC_REJECTED_RC
     assert outcome.failure_class is None
-    assert "spec_rejected" in outcome.stderr and "config.json" in outcome.stderr
+    assert "spec_rejected" in outcome.stderr and "serves nothing" in outcome.stderr
     assert r.provider.find({}, role="measurement") == [], "the sandbox is closed after the refusal"

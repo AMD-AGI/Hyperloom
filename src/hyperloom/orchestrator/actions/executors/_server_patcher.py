@@ -16,14 +16,14 @@ import logging
 import os
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Sequence
 
 from hyperloom_common.unified_diff import parse_unified_diff
 from hyperloom.inference_optimizer.session import paths
 
 from ._git import _git_head_sha
-from ._patch_laying import PatchedServer, _ensure_patched, _ensure_patched_in_place, _lay_in, _PatchPlan
+from .patching._patch_laying import PatchedServer, _ensure_patched, _ensure_patched_in_place, _lay_in, _PatchPlan
 
 log = logging.getLogger(__name__)
 
@@ -363,10 +363,15 @@ def kernel_shape_tool_dir() -> Path | None:
     return tool if tool.is_dir() else None
 
 
+def is_kernel_shape_tool(entry: str) -> bool:
+    """Whether the ``PYTHONPATH`` entry ``entry`` is the no-patch TraceLens ``kernel_shape_tool`` dir, under any root."""
+    return PurePosixPath(entry).parts[-len(_KERNEL_SHAPE_TOOL_REL) :] == _KERNEL_SHAPE_TOOL_REL
+
+
 def _detect_installed_sglang_version() -> str | None:
     """Return the locally-installed SGLang version, or ``None`` if unimportable."""
     try:
-        import sglang  # type: ignore[import-not-found]
+        import sglang
     except (ImportError, OSError):
         return None
     return (getattr(sglang, "__version__", "") or "").strip() or None
@@ -677,7 +682,7 @@ def _discover_vllm_install() -> tuple[str, Path] | None:
     version = ""
     install_root: Path | None = None
     try:
-        import vllm  # type: ignore[import-not-found]
+        import vllm
 
         version = (getattr(vllm, "__version__", "") or "").strip()
         install_root = Path(vllm.__file__).resolve().parent.parent
@@ -771,7 +776,7 @@ def _discover_sglang_plan() -> _PatchPlan | None:
         return None
 
     try:
-        import sglang  # type: ignore[import-not-found]
+        import sglang
     except (ImportError, OSError, RuntimeError) as e:
         log.warning("_server_patcher: sglang not importable (%s); skip patch", e)
         return None
@@ -904,7 +909,7 @@ def _discover_sglang_gc_plan(version: str) -> _PatchPlan | None:
         return None
 
     try:
-        import sglang  # type: ignore[import-not-found]
+        import sglang
     except (ImportError, OSError, RuntimeError) as e:
         log.warning("_server_patcher: sglang not importable (%s); skip graph-capture patch", e)
         return None
@@ -963,5 +968,6 @@ __all__ = [
     "ensure_vllm_patched_for_tracelens",
     "ensure_sglang_patched_for_tracelens",
     "ensure_xdit_patched_for_tracelens",
+    "is_kernel_shape_tool",
     "lay_tracelens_patch",
 ]

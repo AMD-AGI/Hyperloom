@@ -20,23 +20,25 @@ from hyperloom.inference_optimizer.protocol.action_surfaces import (
 )
 from hyperloom.orchestrator.actions.cancel_channel import cancel_scope_listener
 from hyperloom.orchestrator.phases import machine_state as ps
+from hyperloom.orchestrator.phases.controller_settlement import CONTROLLER_TERMINAL_STATUSES
+from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec
-from .conftest import make_mock_critic_coordinator
+from .conftest import make_idle_coordinator
 from ._dispatch_helpers import pump_until_settled
+from ._lease_helpers import lane_holders
 
 _KERNEL_AGENT_LANES = ("server_lifecycle", "workspace_mutation", "benchmark_lane")
 
 
 @pytest.fixture
 def coord(session_dir):
-    c = make_mock_critic_coordinator(session_dir)
+    c = make_idle_coordinator(session_dir)
 
     async def _noop(*_args, **_kwargs):
         return None
 
     c.phase_internal.maybe_enqueue_explore_research_scout = _noop  # type: ignore[method-assign]
-    c.specialist_dispatch.maybe_force_stalled_domain_specialist = _noop  # type: ignore[method-assign]
     c.phase_internal.maybe_enqueue_trajectory_reviewer = _noop  # type: ignore[method-assign]
     c.shared_state.kernel_enabled = True
     yield c
@@ -129,7 +131,7 @@ async def test_entering_kernel_enqueues_one_lane_holding_task_and_returns(coord,
 
     c.sub.register_executor("kernel_agent", _must_not_run)
     monkeypatch.setattr(
-        phase_machine_mod._phase_state,
+        phase_machine_mod.phase_transitions,
         "compute_next_phase",
         lambda *_args, **_kwargs: (ps.PHASE_KERNEL_AGENT, "test_enter_kernel", {"source": "test"}),
     )
@@ -184,7 +186,7 @@ async def test_resumed_entry_reuses_a_live_task_and_replaces_a_settled_one(coord
 async def _next_leg(coord):
     """Stop ``coord`` and reopen its session the way a restarted run does."""
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockBackend, MockCriticBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     coord.shared_state.save(coord.session_dir)
     await coord.stop()
@@ -192,7 +194,6 @@ async def _next_leg(coord):
         coord.session_dir,
         backends={
             "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
-            "critic": MockCriticBackend(),
         },
     )
 
@@ -200,7 +201,6 @@ async def _next_leg(coord):
         return None
 
     leg.phase_internal.maybe_enqueue_explore_research_scout = _noop  # type: ignore[method-assign]
-    leg.specialist_dispatch.maybe_force_stalled_domain_specialist = _noop  # type: ignore[method-assign]
     leg.phase_internal.maybe_enqueue_trajectory_reviewer = _noop  # type: ignore[method-assign]
     return leg
 
@@ -293,7 +293,7 @@ async def test_kernel_agent_dispatch_keeps_authoring_phase_and_validates_contrac
         )
     )
     task = next(task for task in await c.tasks.queued() if task.kind == "kernel_agent")
-    c.shared_state.phase = ps.PHASE_SWEEP
+    c.shared_state.phase = ps.PHASE_CYCLE_END
     c.shared_state.macro_cycle = 4
     c.shared_state.tick = 99
 
@@ -327,7 +327,7 @@ async def test_kernel_agent_dispatch_keeps_authoring_phase_and_validates_contrac
                 setattr(
                     st,
                     "kernel_rewrite_controller_result",
-                    {"status": sorted(ps.CONTROLLER_TERMINAL_STATUSES)[0], "macro_cycle": 0},
+                    {"status": sorted(CONTROLLER_TERMINAL_STATUSES)[0], "macro_cycle": 0},
                 ),
             ),
             "kernel_controller_done",
@@ -335,8 +335,8 @@ async def test_kernel_agent_dispatch_keeps_authoring_phase_and_validates_contrac
         (
             "idle streak",
             lambda st: (
-                setattr(st, "kernel_idle_ticks", ps._kernel_idle_max_ticks()),
-                setattr(st, "kernel_idle_since_unix", time.time() - ps._kernel_idle_min_seconds() - 1.0),
+                setattr(st, "kernel_idle_ticks", phase_predicates._kernel_idle_max_ticks()),
+                setattr(st, "kernel_idle_since_unix", time.time() - phase_predicates._kernel_idle_min_seconds() - 1.0),
             ),
             "kernel_no_more_leverage",
         ),
@@ -348,13 +348,13 @@ def test_kernel_agent_in_flight_blocks_every_leverage_exit(label, arm, reason):
     arm(st)
 
     # Without in-flight flag: the leverage exit fires.
-    out_without_flag = ps.compute_next_phase(st)
+    out_without_flag = phase_transitions.compute_next_phase(st)
     assert out_without_flag is not None and out_without_flag[1] == reason, label
 
-    inputs = ps.workflow_predicate_inputs(st, in_flight=ps.WorkInFlight(kernel=True))
+    inputs = phase_predicates.workflow_predicate_inputs(st, in_flight=phase_predicates.WorkInFlight(kernel=True))
     assert inputs["pending_work"]["kernel_agent_in_flight"] is True
-    assert ps.compute_next_phase(st, in_flight=ps.WorkInFlight(kernel=True)) is None, label
-    assert ps.replay_next_phase(inputs) is None, label
+    assert phase_transitions.compute_next_phase(st, in_flight=phase_predicates.WorkInFlight(kernel=True)) is None, label
+    assert phase_transitions.replay_next_phase(inputs) is None, label
 
 
 def test_kernel_agent_in_flight_never_blocks_a_budget_exit():
@@ -362,16 +362,16 @@ def test_kernel_agent_in_flight_never_blocks_a_budget_exit():
     _arm_kernel_phase(st)
     _spend_the_phase_budget(st)
 
-    transition = ps.compute_next_phase(st, in_flight=ps.WorkInFlight(kernel=True))
+    transition = phase_transitions.compute_next_phase(st, in_flight=phase_predicates.WorkInFlight(kernel=True))
 
     assert transition is not None
     assert transition[1] == "kernel_phase_budget_exhausted"
-    assert ps.replay_next_phase(transition[2]["predicate_inputs"]) == transition
+    assert phase_transitions.replay_next_phase(transition[2]["predicate_inputs"]) == transition
 
 
 @pytest.mark.asyncio
 async def test_kernel_holds_while_its_task_is_in_flight_and_leaves_once_it_settles(coord, monkeypatch):
-    """The exit rule must not hand the GPUs to SWEEP while the kernel_agent task still holds them."""
+    """The exit rule must not hand the GPUs to CYCLE_END while the kernel_agent task still holds them."""
     c = coord
     _skip_phase_entry_effects(c, monkeypatch)
     st = c.shared_state
@@ -379,9 +379,11 @@ async def test_kernel_holds_while_its_task_is_in_flight_and_leaves_once_it_settl
     task = await _create_kernel_agent(c)
     await c.tasks.transition(task.task_id, "running")
 
-    for _ in range(ps._kernel_idle_max_ticks() * 5):
+    for _ in range(phase_predicates._kernel_idle_max_ticks() * 5):
         await c.phase_machine.advance_phase_if_needed()
-        st.kernel_idle_since_unix = datetime.now(timezone.utc).timestamp() - ps._kernel_idle_min_seconds() * 10
+        st.kernel_idle_since_unix = (
+            datetime.now(timezone.utc).timestamp() - phase_predicates._kernel_idle_min_seconds() * 10
+        )
 
     assert st.phase == ps.PHASE_KERNEL_AGENT
     assert st.kernel_idle_ticks == 0
@@ -389,7 +391,7 @@ async def test_kernel_holds_while_its_task_is_in_flight_and_leaves_once_it_settl
     await c.tasks.transition(task.task_id, "succeeded", evidence={"result_keys": []})
     await c.phase_machine.advance_phase_if_needed()
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert st.phase_history[-1]["reason"] == "kernel_no_more_leverage"
 
 
@@ -428,9 +430,9 @@ async def test_a_spent_phase_budget_lets_the_running_kernel_agent_finish_before_
     await _settle(c, task.task_id)
     await asyncio.wait_for(c.phase_machine.advance_phase_if_needed(), timeout=30.0)
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert (await c.tasks.get(task.task_id)).state == "succeeded"
-    assert not any((await c.locks.lane_holders()).values())
+    assert not any((await lane_holders(c.locks)).values())
 
 
 @pytest.mark.asyncio
@@ -473,7 +475,7 @@ async def test_a_terminal_stop_cancels_the_running_kernel_agent_on_the_way_to_cl
     assert (await c.tasks.get(task.task_id)).state == "cancelled"
     assert st.phase == ps.PHASE_CLOSE
     assert st.phase_history[-1]["reason"] == BACKEND_UNHEALTHY_STOP_REASON
-    assert not any((await c.locks.lane_holders()).values())
+    assert not any((await lane_holders(c.locks)).values())
 
 
 @pytest.mark.asyncio
@@ -535,7 +537,7 @@ async def test_a_spent_session_cancels_the_running_kernel_agent(coord):
     await _settle(c, task.task_id)
 
     assert (await c.tasks.get(task.task_id)).state == "cancelled"
-    assert not any((await c.locks.lane_holders()).values())
+    assert not any((await lane_holders(c.locks)).values())
 
 
 def test_the_time_budget_gate_admits_kernel_agent_while_one_baseline_round_fits(coord):
@@ -590,7 +592,7 @@ async def test_a_covered_step_runs_inside_the_lanes_its_caller_holds(coord):
     assert seen[0].lease is None
     assert seen[0].extra["shared_state"] is c.shared_state
     assert [t.task_id for t in await c.tasks.queued()] == [agent.task_id]
-    assert (await c.locks.lane_holders()).get("benchmark_lane") == 1
+    assert (await lane_holders(c.locks)).get("benchmark_lane") == 1
 
 
 @pytest.mark.asyncio
@@ -620,7 +622,7 @@ async def test_phase_transition_waits_until_no_task_is_running(coord, monkeypatc
 
     await c.tasks.transition(task.task_id, "succeeded", evidence={"result_keys": []})
     await c.phase_machine.advance_phase_if_needed()
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert await c.tasks.running() == []
 
 
@@ -636,7 +638,7 @@ async def test_phase_transition_drops_queued_work_the_next_phase_does_not_allow(
 
     await c.phase_machine.advance_phase_if_needed()
 
-    assert st.phase == ps.PHASE_SWEEP
+    assert st.phase == ps.PHASE_CYCLE_END
     assert (await c.tasks.get(roofline.task_id)).state == "cancelled"
     assert await c.tasks.queued() == []
 
@@ -644,57 +646,3 @@ async def test_phase_transition_drops_queued_work_the_next_phase_does_not_allow(
 def test_specialist_is_allowed_in_enablement_but_not_in_kernel():
     assert "specialist" in ps.PHASE_ALLOWED_ACTIONS[ps.PHASE_ENABLEMENT]
     assert "specialist" not in ps.PHASE_ALLOWED_ACTIONS[ps.PHASE_KERNEL_AGENT]
-
-
-@pytest.mark.parametrize(
-    ("phase", "fingerprint", "idle_sec", "turn_succeeded", "expected"),
-    [
-        (ps.PHASE_KERNEL_AGENT, "fp-a", 10.0, True, False),
-        (ps.PHASE_KERNEL_AGENT, "fp-a", 10.0, False, True),
-        (ps.PHASE_KERNEL_AGENT, "fp-b", 10.0, True, True),
-        (ps.PHASE_KERNEL_AGENT, "fp-a", 901.0, True, True),
-        (ps.PHASE_SWEEP, "fp-a", 10.0, True, True),
-    ],
-)
-def test_orchestration_turn_in_kernel_needs_kernel_progress_or_the_heartbeat(
-    coord, phase, fingerprint, idle_sec, turn_succeeded, expected
-):
-    st = coord.shared_state
-    st.phase = phase
-    st.kernel_progress_fingerprint = "fp-a"
-    now = time.time()
-    st.agent_last_active["orchestration"] = now if turn_succeeded else now - 60.0
-    assert coord.conversation.admit_turn("orchestration", now)
-
-    st.kernel_progress_fingerprint = fingerprint
-
-    assert coord.conversation.admit_turn("orchestration", now + idle_sec) is expected
-
-
-async def test_kernel_ticks_run_orchestration_only_on_admitted_turns(coord, monkeypatch):
-    c = coord
-    st = c.shared_state
-    st.phase = ps.PHASE_KERNEL_AGENT
-    st.kernel_progress_fingerprint = "fp-a"
-    turns: list[str] = []
-
-    async def _noop(*_args, **_kwargs):
-        return None
-
-    async def _turn(name, **_kwargs):
-        turns.append(name)
-        st.agent_last_active[name] = time.time()
-
-    monkeypatch.setattr(c, "reactor_pass", _turn)
-    monkeypatch.setattr(c.reconciler, "run", _noop)
-    monkeypatch.setattr(c.phase_machine, "advance_phase_if_needed", _noop)
-    monkeypatch.setattr(c.dispatcher, "pump_dispatcher_once", _noop)
-    monkeypatch.setattr(c.enablement_lane, "pump_enablement_safely", _noop)
-    c.phase_machine.pump_table = {ps.PHASE_KERNEL_AGENT: _noop}
-    c._last_maintenance_ts = time.monotonic()
-
-    await c.tick(2)
-    st.kernel_progress_fingerprint = "fp-b"
-    await c.tick(1)
-
-    assert turns == ["orchestration", "critic", "critic", "orchestration", "critic"]

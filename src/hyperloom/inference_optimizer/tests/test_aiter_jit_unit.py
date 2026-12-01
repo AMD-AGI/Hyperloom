@@ -173,39 +173,16 @@ def test_clean_ignores_non_lock_files(tmp_path):
     assert stats["scanned"] == 0
 
 
-def test_clean_counts_unlink_error(tmp_path, monkeypatch):
-    lock = tmp_path / "lock"
-    lock.write_text("", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("owner", "name"), [(Path, "unlink"), (Path, "stat"), (os, "walk")], ids=["unlink", "stat", "walk"]
+)
+def test_clean_counts_a_failed_filesystem_call_as_an_error(tmp_path, monkeypatch, owner, name):
+    (tmp_path / "lock").write_text("", encoding="utf-8")
 
-    def _boom(self, *a, **k):
-        raise OSError("cannot unlink")
+    def _boom(*_args, **_kwargs):
+        raise OSError(f"{name} failed")
 
-    monkeypatch.setattr(Path, "unlink", _boom)
-    stats = aj.clean_stale_aiter_locks(tmp_path, stale_minutes=0)
-    assert stats["errors"] == 1
-
-
-def test_clean_counts_stat_error(tmp_path, monkeypatch):
-    lock = tmp_path / "lock"
-    lock.write_text("", encoding="utf-8")
-
-    real_stat = Path.stat
-
-    def _stat(self, *a, **k):
-        if self.name == "lock":
-            raise OSError("stat failed")
-        return real_stat(self, *a, **k)
-
-    monkeypatch.setattr(Path, "stat", _stat)
-    stats = aj.clean_stale_aiter_locks(tmp_path, stale_minutes=0)
-    assert stats["errors"] == 1
-
-
-def test_clean_walk_oserror(tmp_path, monkeypatch):
-    def _boom(*a, **k):
-        raise OSError("walk failed")
-
-    monkeypatch.setattr(aj.os, "walk", _boom)
+    monkeypatch.setattr(owner, name, _boom)
     stats = aj.clean_stale_aiter_locks(tmp_path, stale_minutes=0)
     assert stats["errors"] == 1
 
@@ -353,6 +330,17 @@ class _FakeProc:
         self.info = info
 
 
+class _RaisingProc:
+    """A proc whose ``.info`` access raises a per-process psutil error."""
+
+    def __init__(self, exc):
+        self._exc = exc
+
+    @property
+    def info(self):
+        raise self._exc
+
+
 def _install_fake_psutil(monkeypatch, procs, iter_raises=False):
     import types
 
@@ -386,10 +374,23 @@ def _install_fake_psutil(monkeypatch, procs, iter_raises=False):
     return fake
 
 
-def test_any_live_compiler_psutil_missing(monkeypatch):
-    import sys
+def _install_access_denied_psutil(monkeypatch):
+    fake = _install_fake_psutil(monkeypatch, [])
+    fake.process_iter = lambda fields: iter([_RaisingProc(fake.AccessDenied())])
 
-    monkeypatch.setitem(sys.modules, "psutil", None)
+
+@pytest.mark.parametrize(
+    "install",
+    [
+        lambda mp: mp.setitem(sys.modules, "psutil", None),
+        lambda mp: _install_fake_psutil(mp, [], iter_raises=True),
+        _install_access_denied_psutil,
+        lambda mp: _install_fake_psutil(mp, [_FakeProc({"name": None, "cmdline": None, "cwd": None})]),
+    ],
+    ids=["psutil-missing", "enumeration-error", "access-denied", "unreadable-identity"],
+)
+def test_any_live_compiler_is_unknown_when_liveness_cannot_be_read(monkeypatch, install):
+    install(monkeypatch)
     assert aj._any_live_compiler() is None
 
 
@@ -455,22 +456,6 @@ def test_any_live_compiler_none_alive(monkeypatch):
     assert aj._any_live_compiler() is False
 
 
-def test_any_live_compiler_enum_error(monkeypatch):
-    _install_fake_psutil(monkeypatch, [], iter_raises=True)
-    assert aj._any_live_compiler() is None
-
-
-class _RaisingProc:
-    """A proc whose ``.info`` access raises a per-process psutil error."""
-
-    def __init__(self, exc):
-        self._exc = exc
-
-    @property
-    def info(self):
-        raise self._exc
-
-
 def test_any_live_compiler_skips_dead_process(monkeypatch):
     fake = _install_fake_psutil(monkeypatch, [])
     procs = [
@@ -509,17 +494,6 @@ def test_sweep_unknown_liveness_preserves_stale_lock(tmp_path, monkeypatch):
     assert stats["deleted"] == 0
     assert stats["errors"] == 1
     assert lock.exists()
-
-
-def test_any_live_compiler_access_denied_is_unknown(monkeypatch):
-    fake = _install_fake_psutil(monkeypatch, [])
-    fake.process_iter = lambda fields: iter([_RaisingProc(fake.AccessDenied())])
-    assert aj._any_live_compiler() is None
-
-
-def test_any_live_compiler_unreadable_identity_is_unknown(monkeypatch):
-    _install_fake_psutil(monkeypatch, [_FakeProc({"name": None, "cmdline": None, "cwd": None})])
-    assert aj._any_live_compiler() is None
 
 
 def test_live_compiler_unreadable_build_location_is_unknown(monkeypatch, tmp_path):
@@ -588,6 +562,71 @@ def test_csv_jit_kernel_rows_does_not_let_another_libtype_replace_a_row(tmp_path
         encoding="utf-8",
     )
     assert aj.csv_jit_kernel_rows(csv_path) == [("ck_kernel", "ck"), ("tile_kernel", "cktile")]
+
+
+#: Rows of aiter's ``aiter/configs/model_configs/narrow_n_a4w4_blockscale_tuned_gemm.csv`` (ROCm/aiter aaa0597413, which
+#: added it): Triton and FlyDSL winners with no libtype column, falling back to an ASM, a CK or no kernel.
+_NARROW_N_A4W4 = (
+    "gfx,cu_num,M,N,K,kernelId,splitK,us,kernelName,tflops,bw,errRatio,fallbackKernelName,fallbackSplitK\n"
+    "gfx950,256,32,512,4096,-1,0,5.2685,flydsl_mxpsh_32x32x256_F4_F4_B16_w2_x0_sk8,25.48,217.69,0.01,"
+    "_ZN5aiter41f4gemm_bf16_per1x32Fp4_BpreShuffle_32x128E,0\n"
+    "gfx950,256,96,512,7168,-1,0,7.3241,triton_preshuffle_bm32_bn128_bk256_ks8_w4_wpe2_s3_g1_mi16_cmcg,96.21,310.94,0.01,"
+    "a4w4_blockscale_256x64x128x128_16x16_16x16_8x32x1_8x32x1_1x32x1x8_8_2x2_intrawave_v3,0\n"
+    "gfx950,256,32,512,7168,-1,0,5.8144,flydsl_mxpsh_32x32x256_F4_F4_B16_w2_x0_sk14,40.40,340.96,0.01,"
+    "a4w4_blockscale_256x96x128x128_16x16_16x16_8x32x1_8x32x1_1x32x1x8_8_2x2_intrawave_v3,0\n"
+    "gfx950,256,64,256,8192,-1,0,6.3256,triton_preshuffle_bm32_bn64_bk256_ks8_w4_wpe2_s3_g1_mi16_cmcg,42.44,212.39,0.01,,0\n"
+)
+_A4W4_CK_FALLBACKS = [
+    ("a4w4_blockscale_256x64x128x128_16x16_16x16_8x32x1_8x32x1_1x32x1x8_8_2x2_intrawave_v3", ""),
+    ("a4w4_blockscale_256x96x128x128_16x16_16x16_8x32x1_8x32x1_1x32x1x8_8_2x2_intrawave_v3", ""),
+]
+
+
+def test_csv_jit_kernel_rows_gives_the_ck_fallbacks_of_triton_and_flydsl_rows(tmp_path):
+    """aiter's a4w4 CK codegen drops ``_ZN``/``triton_``/``flydsl_`` rows and builds their CK fallbacks."""
+    table = tmp_path / "narrow_n_a4w4_blockscale_tuned_gemm.csv"
+    table.write_text(_NARROW_N_A4W4, encoding="utf-8")
+    assert aj.csv_jit_kernel_rows(table, frozenset({("gfx950", 256)})) == _A4W4_CK_FALLBACKS
+    assert aj.csv_jit_kernel_rows(table, frozenset({("gfx950", 304)})) == []
+
+
+_A4W4_HEADER = "gfx,cu_num,M,N,K,kernelId,splitK,us,kernelName,tflops,bw,errRatio,fallbackKernelName,fallbackSplitK\n"
+
+
+def test_csv_jit_kernel_rows_requires_no_fallback_named_0(tmp_path):
+    """aiter writes ``0`` for a row with no fallback; no kernel of that name is built."""
+    table = tmp_path / "narrow_n_a4w4_blockscale_tuned_gemm.csv"
+    table.write_text(
+        _A4W4_HEADER
+        + "gfx950,256,64,256,8192,-1,0,6.3256,triton_preshuffle_bm32_bn64_bk256_ks8,42.44,212.39,0.01,0,0\n",
+        encoding="utf-8",
+    )
+    assert aj.csv_jit_kernel_rows(table) == []
+
+
+def test_csv_jit_kernel_rows_keeps_a_fallback_beside_a_ck_row_of_the_same_shape(tmp_path):
+    """A CK row and a Triton row's CK fallback of the same shape are both built: neither replaces the other."""
+    table = tmp_path / "a4w4_blockscale_tuned_gemm.csv"
+    table.write_text(
+        _A4W4_HEADER
+        + "gfx950,256,32,512,4096,1,0,6.1,a4w4_blockscale_ck_row,1,1,0.0,,0\n"
+        + "gfx950,256,32,512,4096,-1,0,5.2,triton_preshuffle_bm32_bn128_bk256_ks8,1,1,0.01,a4w4_blockscale_ck_fallback,0\n",
+        encoding="utf-8",
+    )
+    assert aj.csv_jit_kernel_rows(table) == [("a4w4_blockscale_ck_row", ""), ("a4w4_blockscale_ck_fallback", "")]
+
+
+def test_a4w4_module_with_the_ck_fallbacks_covers_the_narrow_n_table(tmp_path):
+    jit_dir = tmp_path / "jit"
+    jit_dir.mkdir()
+    table = tmp_path / "narrow_n_a4w4_blockscale_tuned_gemm.csv"
+    table.write_text(_NARROW_N_A4W4, encoding="utf-8")
+    rows = aj.csv_jit_kernel_rows(table, frozenset({("gfx950", 256)}))
+    module = jit_dir / "module_gemm_a4w4_blockscale.so"
+    module.write_bytes(b"\0".join(name.encode() for name, _ in _A4W4_CK_FALLBACKS))
+    assert aj.serving_modules_cover_rows(jit_dir, ("module_gemm_a4w4_blockscale",), rows)
+    module.write_bytes(_A4W4_CK_FALLBACKS[0][0].encode())
+    assert not aj.serving_modules_cover_rows(jit_dir, ("module_gemm_a4w4_blockscale",), rows)
 
 
 def test_serving_modules_cover_rows_when_a_replaced_row_is_missing_from_so(tmp_path):

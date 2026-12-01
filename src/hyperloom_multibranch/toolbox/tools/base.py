@@ -1,13 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The asynchronous tool contract and the runner that guarantees every tool result reaches the inbox.
+"""The asynchronous tool contract and the runner that pushes every tool result to the inbox.
 
 A tool is one coroutine: a request in, a JSON-serialisable result out. :class:`ToolJobs` accepts a request and returns
 a job id at once; when the tool ends, whatever way it ends (success, failure, cancellation), the runner writes the
 result file and pushes a :class:`~hyperloom_multibranch.contracts.blackboard.records.ToolResultPointer` to the branch
-that asked. A push the sink refuses is retried and, when it still fails, kept for :meth:`ToolJobs.redeliver`, so a
-finished job is never silent.
+that asked. A push the sink refuses is retried; one that still fails is logged as an error.
 
 Work whose answer is the same whoever asks is started once (:meth:`ToolJobs.share`, keyed by the caller): a branch that
 asks while the job runs joins it, and the job's pointer then goes to every branch that joined; one that asks after it
@@ -24,6 +23,7 @@ the loop goes away, instead of leaving it for the interpreter to wait on at exit
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import uuid
@@ -39,6 +39,7 @@ from hyperloom_common.io import atomic_write_json
 from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.actions.executors import COOPERATIVE_REAP_BUDGET_SEC
+from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardError
 from hyperloom_multibranch.contracts.blackboard.records import BuildNotice, ToolResultPointer
 from hyperloom_multibranch.toolbox.tools.shared_jobs import SHARED_JOBS_FILE, SharedEntry, SharedJobLedger
 
@@ -119,7 +120,7 @@ class _Job:
     pointer: ToolResultPointer | None = None
     result: Mapping[str, Any] = field(default_factory=dict)
     #: The branches the result goes to, in the order they asked, those whose push the sink accepted, and those whose push
-    #: is under way (a join or a redelivery meanwhile does not push to them again).
+    #: is under way (a join meanwhile does not push to them again).
     recipients: list[str] = field(default_factory=list)
     delivered: set[str] = field(default_factory=set)
     pushing: set[str] = field(default_factory=set)
@@ -255,9 +256,6 @@ class ToolJobs:
             job.recipients.remove(branch)
         return False if job.recipients else self.cancel(job_id)
 
-    def has_job(self, job_id: str) -> bool:
-        return job_id in self._jobs
-
     def status(self, job_id: str) -> JobStatus:
         return self._job(job_id).status
 
@@ -265,6 +263,26 @@ class ToolJobs:
         """The tool's own result of the job; empty while it runs, when the tool raised, or for a job a restarted runner
         adopted from the shared record."""
         return self._job(job_id).result
+
+    def document(self, job_id: str, branch: str) -> Mapping[str, Any]:
+        """The record of the job ``job_id`` as its result file holds it, the tool's whole result or its error, for a
+        branch the result goes to; its id and status alone while it runs. The file is read, so a job that a runner
+        before this one ended is served too, to the branch that started it.
+
+        Raises :class:`LookupError` for an id no job has and :class:`PermissionError` for another branch's job.
+        """
+        job = self._jobs.get(job_id)
+        path = self._workdir(job_id) / RESULT_FILE
+        if job is not None and job.pointer is None:  # the file is written just before the pointer is set
+            record = {"job_id": job_id, "status": JobStatus.RUNNING.value}
+        elif _JOB_ID.match(job_id) and path.is_file():
+            record = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            raise LookupError(f"no job {job_id!r}")
+        readers = (job.request.branch, *job.recipients) if job is not None else (record["branch"],)
+        if branch not in readers:
+            raise PermissionError(f"job {job_id!r} is not one of branch {branch!r}")
+        return record
 
     def cancel(self, job_id: str) -> bool:
         """Ask the job to stop; False when it already ended. The branch still gets a pointer, saying cancelled."""
@@ -299,17 +317,6 @@ class ToolJobs:
         if job.task is not None:
             await asyncio.shield(job.task)
         return job.status
-
-    def undelivered(self) -> tuple[str, ...]:
-        """Jobs that ended but whose pointer the sink never accepted for some branch it goes to."""
-        return tuple(job.job_id for job in self._jobs.values() if _owed(job))
-
-    async def redeliver(self) -> tuple[str, ...]:
-        """Push every undelivered pointer again; returns the job ids still undelivered."""
-        for job in list(self._jobs.values()):
-            if _owed(job):
-                await self._push(job)
-        return self.undelivered()
 
     def _job(self, job_id: str) -> _Job:
         try:
@@ -389,12 +396,12 @@ class ToolJobs:
 
     async def _push(self, job: _Job) -> None:
         """Push the job's pointer to every branch it goes to that has not accepted it and is not being pushed to, each with
-        its own branch. A branch is claimed before the push is awaited, so a join or a redelivery that runs meanwhile
-        does not push to it a second time."""
+        its own branch. A branch is claimed before the push is awaited, so a join that runs meanwhile does not push to it
+        a second time."""
         assert job.pointer is not None
         for branch in list(job.recipients):
             if branch not in job.recipients or branch in job.delivered or branch in job.pushing:
-                continue  # it left, or a join or a redelivery that ran during an earlier await pushed to it
+                continue  # it left, or a join that ran during an earlier await pushed to it
             job.pushing.add(branch)
             try:
                 accepted = await self._pushed(replace(job.pointer, branch=branch))
@@ -403,21 +410,16 @@ class ToolJobs:
             if accepted:
                 job.delivered.add(branch)
             else:
-                log.error("job %s ended but its result could not be pushed; redeliver() will retry", job.job_id)
+                log.error("job %s ended but its result could not be pushed", job.job_id)
 
     async def _pushed(self, pointer: ToolResultPointer) -> bool:
         for attempt in range(1, self._attempts + 1):
             try:
                 await self._sink.notify_tool_result(pointer)
-            except Exception:
+            except (BlackboardError, OSError):  # the inbox refused or could not take the push
                 log.warning("pushing the result of job %s failed (attempt %d)", pointer.job_id, attempt, exc_info=True)
                 if attempt < self._attempts:
                     await asyncio.sleep(self._delay)
                 continue
             return True
         return False
-
-
-def _owed(job: _Job) -> bool:
-    """Whether the job ended and some branch it goes to has not accepted its pointer."""
-    return job.pointer is not None and any(branch not in job.delivered for branch in job.recipients)

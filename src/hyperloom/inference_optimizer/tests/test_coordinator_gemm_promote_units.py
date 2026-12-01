@@ -26,7 +26,7 @@ from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.phases.kernel import KernelPhase
 import hyperloom.orchestrator.phases.machine_state as machine_state_mod
 from hyperloom.orchestrator.phases.machine_state import LifecycleMark, record_lifecycle_event
-from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.kernel import integrate_accuracy as integrate_accuracy
 from hyperloom.orchestrator.kernel import _integrate_payload as integrate_payload
@@ -80,9 +80,7 @@ def test_syncs_standard_roofline_fallback_into_live_coordinator_state(tmp_path):
         "roofline_snapshot_id": 3,
     }
     persisted.roofline_snapshots = [{"snapshot_id": 3}]
-    persisted.baseline_eager_fallback = False
     persisted.save(tmp_path)
-    coord.shared_state.baseline_eager_fallback = True
 
     coord.phase_kernel._sync_profile_state_after_gemm_roofline(
         {
@@ -97,7 +95,6 @@ def test_syncs_standard_roofline_fallback_into_live_coordinator_state(tmp_path):
     assert coord.shared_state.last_profile_workload == persisted.last_profile_workload
     assert coord.shared_state.last_trace_analyze == persisted.last_trace_analyze
     assert coord.shared_state.roofline_snapshot_id == 3
-    assert coord.shared_state.baseline_eager_fallback is False
 
 
 def test_sync_unions_lifecycle_instead_of_overwriting(tmp_path, monkeypatch):
@@ -144,7 +141,6 @@ def _silent_backends() -> dict[str, object]:
     )
     return {
         "orchestration": MockBackend(silent, name="o"),
-        "critic": MockBackend(silent, name="c"),
     }
 
 
@@ -178,10 +174,7 @@ async def test_gemm_roofline_refresh_survives_terminal_lifecycle_save(
             "steady_state_trace": selected_trace,
             "roofline_snapshot_id": 7,
         }
-        state.baseline_eager_fallback = False
         state.save(coord_session_dir)
-
-        coord.shared_state.baseline_eager_fallback = True
 
         result = {
             "status": "ok",
@@ -198,7 +191,6 @@ async def test_gemm_roofline_refresh_survives_terminal_lifecycle_save(
 
         assert coord.shared_state.last_trace_analyze.get("steady_state_trace") == selected_trace
         assert coord.shared_state.last_profile_status == "succeeded"
-        assert coord.shared_state.baseline_eager_fallback is False
         # It must also survive on disk so the next run can reuse the trace.
         reloaded = SharedState.load_or_init(coord_session_dir)
         assert reloaded.last_trace_analyze.get("steady_state_trace") == selected_trace
@@ -1016,45 +1008,8 @@ class TestBf16DenseFallbackIsInternalToForge:
         assert not any(c["task_id"].endswith("_bf16_fallback") for c in calls)
         assert "bf16_fallback" not in coord.shared_state.last_gemm_tuning.get("task_id", "")
 
-    def test_deleted_fallback_machinery_is_gone(self, tmp_path):
-        """The dedicated bf16-fallback methods no longer exist on the coordinator."""
-        coord = _coord(tmp_path, framework="sglang")
-        for name in (
-            "_run_bf16_dense_gemm_fallback",
-            "_should_run_bf16_dense_gemm_fallback",
-            "_bf16_dense_gemm_fallback_pending",
-            "_bf16_dense_gemm_fallback_attempted",
-            "_is_bf16_dense_gemm_fallback_attempt",
-        ):
-            assert not hasattr(coord, name), f"{name} should have been removed by Change 3"
-
 
 class TestHandleGemmTuningResult:
-    @pytest.mark.asyncio
-    async def test_forge_requires_e2e_routes_to_validator(self, tmp_path):
-        coord = _coord(tmp_path, baseline_tput=100.0)
-        called: dict[str, object] = {}
-
-        async def _fake_validate(result):
-            called["result"] = result
-
-        coord.phase_kernel._validate_gemm_tuning_e2e = _fake_validate  # type: ignore[assignment]
-
-        await coord.phase_kernel._handle_gemm_tuning_result(
-            {
-                "status": "ok",
-                "decision": "KEEP",
-                "best_speedup": 1.3,
-                "backend": "forge",
-                "requires_e2e_validation": True,
-                "extra_envs": {"AITER_CONFIG": "/cfg/tuned.json"},
-            }
-        )
-
-        assert "result" in called
-        # Validator owns promotion; inline promote must not have run.
-        assert coord.shared_state.optimization_stack == []
-
     @pytest.mark.asyncio
     async def test_forge_e2e_rewrites_latest_attempt_history(self, tmp_path, monkeypatch):
         coord = _coord(tmp_path, baseline_tput=100.0, framework="sglang")
@@ -1075,17 +1030,15 @@ class TestHandleGemmTuningResult:
             }
         )
 
-        attempts = coord.shared_state.gemm_tuning_attempts
-        assert len(attempts) == 1
-        assert attempts[0]["engine"] == "forge"
-        assert attempts[0]["e2e_validated"] is True
-        assert attempts[0]["decision"] == "REVERT"
-        assert attempts[0]["best_speedup"] == 1.5
-        assert coord.shared_state.last_gemm_tuning["decision"] == "REVERT"
+        last = coord.shared_state.last_gemm_tuning
+        assert last["engine"] == "forge"
+        assert last["e2e_validated"] is True
+        assert last["decision"] == "REVERT"
+        assert last["best_speedup"] == 1.5
 
     @pytest.mark.asyncio
     async def test_forge_e2e_keep_names_the_artifact_the_stack_recorded(self, tmp_path, monkeypatch):
-        """The history row and the stack entry must name the same artifact."""
+        """The recorded result and the stack entry must name the same artifact."""
         coord = _coord(tmp_path, baseline_tput=100.0, framework="sglang")
         fake = _make_integrate([{"decision": "KEEP", "new_tput": 130.0, "gain_pct": 30.0}])
         monkeypatch.setattr(krh_mod, "integrate_handler", fake)
@@ -1107,10 +1060,10 @@ class TestHandleGemmTuningResult:
         stack = coord.shared_state.optimization_stack
         assert stack, "a KEEP must land on the stack"
         assert stack[-1]["action"] == "gemm_tuning"
-        attempts = coord.shared_state.gemm_tuning_attempts
-        assert attempts[0]["decision"] == "KEEP"
-        assert attempts[0]["tuned_file"], "history row must name the artifact"
-        assert attempts[0]["tuned_file"] == stack[-1]["tuned_file"]
+        last = coord.shared_state.last_gemm_tuning
+        assert last["decision"] == "KEEP"
+        assert last["tuned_file"], "the recorded result must name the artifact"
+        assert last["tuned_file"] == stack[-1]["tuned_file"]
 
     @pytest.mark.asyncio
     async def test_a_second_round_claims_its_own_artifact(self, tmp_path, monkeypatch):
@@ -1144,7 +1097,7 @@ class TestHandleGemmTuningResult:
         )
         await coord.phase_kernel._handle_gemm_tuning_result(_result("/round1.json"))
 
-        first_file = coord.shared_state.gemm_tuning_attempts[-1]["tuned_file"]
+        first_file = coord.shared_state.last_gemm_tuning["tuned_file"]
         assert first_file, "round one must name its artifact"
         stack_len = len(coord.shared_state.optimization_stack)
 
@@ -1157,7 +1110,7 @@ class TestHandleGemmTuningResult:
 
         # Same (action, variant_name): the append is skipped by design.
         assert len(coord.shared_state.optimization_stack) == stack_len
-        second_file = coord.shared_state.gemm_tuning_attempts[-1]["tuned_file"]
+        second_file = coord.shared_state.last_gemm_tuning["tuned_file"]
         assert second_file and second_file != first_file
 
     @pytest.mark.asyncio
@@ -1181,7 +1134,7 @@ class TestHandleGemmTuningResult:
         )
 
         assert coord.shared_state.optimization_stack == []
-        assert not coord.shared_state.gemm_tuning_attempts[0].get("tuned_file")
+        assert not coord.shared_state.last_gemm_tuning.get("tuned_file")
 
     @pytest.mark.asyncio
     async def test_promotes_on_the_measured_tput_not_the_micro_speedup(self, tmp_path, monkeypatch):
@@ -1226,6 +1179,67 @@ _AGENTX_EVIDENCE = {"valid_measurement": True, "diagnostic_only": False, "worklo
 
 
 class TestKernelE2EMeasurementPromotion:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("inherited_pythonpath", ["", "/base/one:/base/two"])
+    async def test_tunableop_hook_survives_integration_keep_and_paired_replay(
+        self, coord, tmp_path, monkeypatch, inherited_pythonpath
+    ):
+        from kernelforge.workflows.gemm_tune.tuners.vllm_dense_tunableop import _candidate_pythonpath
+
+        state = coord.shared_state
+        state.framework = "vllm"
+        state.model_path = "/models/e2e"
+        hook = tmp_path / "runtime_sitecustomize"
+        hook.mkdir()
+        (hook / "sitecustomize.py").write_text("HOOK_LOADED = True\n")
+        tuned = tmp_path / "tunableop.csv"
+        tuned.write_text("GemmTunableOp_BFloat16_TN,shape,solution,1.0\n")
+        monkeypatch.setenv("PYTHONPATH", inherited_pythonpath)
+        pythonpath = _candidate_pythonpath(hook)
+        assert pythonpath.split(":") == [str(hook), *filter(None, inherited_pythonpath.split(":"))]
+        env = {
+            "PYTHONPATH": pythonpath,
+            "HL_TUNABLEOP_MODE": "candidate",
+            "HL_TUNABLEOP_FILE": str(tuned),
+            "PYTORCH_TUNABLEOP_FILENAME": str(tuned),
+        }
+        monkeypatch.setenv("HYPERLOOM_GEMM_PAIRED_PAIRS", "1")
+        payloads = []
+        native_params = []
+        bench = self._bench(110.0, 1200.0, intvty=120.0)
+
+        async def measure(payload, *, session_dir):
+            payloads.append(deepcopy(payload))
+            attempt = integrate_rebaseline._integrate_rebaseline(
+                payload,
+                state,
+                session_dir=session_dir,
+                performance_policy={"base_tput": 100.0, "keep_threshold_pct": 1.0},
+            )
+            native_params.append(attempt.ctx.task.params)
+            return {"status": "ok", "decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0, "bench_result": bench}
+
+        monkeypatch.setattr(krh_mod, "integrate_handler", measure)
+        result = {"backend": "forge", "candidates": [{"tuner": "vllm_dense_tunableop", "env": env}]}
+
+        await KernelPhase(coord)._validate_gemm_tuning_e2e(result)
+
+        assert len(payloads) == 3
+        assert payloads[0]["mode"] == "env_only"
+        assert payloads[0]["runtime_override"] == {"pythonpath_prefix": str(hook)}
+        assert native_params[0]["runtime_override"] == payloads[0]["runtime_override"]
+        assert payloads[1]["runtime_override"] == native_params[1]["runtime_override"] == {}
+        assert (
+            payloads[2]["runtime_override"] == native_params[2]["runtime_override"] == payloads[0]["runtime_override"]
+        )
+        assert state.current_best["final_overlay"] == str(hook)
+        assert state.optimization_stack[-1]["final_overlay"] == str(hook)
+        state.save(tmp_path)
+        restored = SharedState.load_or_init(tmp_path)
+        assert restored.current_best["final_overlay"] == str(hook)
+        assert restored.optimization_stack[-1]["final_overlay"] == str(hook)
+        assert restored.current_best["extra_envs"]["HL_TUNABLEOP_FILE"] == str(tuned)
+
     @pytest.fixture
     def coord(self, tmp_path, monkeypatch):
         monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)

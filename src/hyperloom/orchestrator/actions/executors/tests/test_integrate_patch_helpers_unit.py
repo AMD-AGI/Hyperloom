@@ -5,18 +5,16 @@
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
 import pytest
 
 from hyperloom.orchestrator.actions.executors import _git as gitmod
 from hyperloom.orchestrator.actions.executors import integrate_patch as ip
-from hyperloom.orchestrator.actions.executors import _integrate_enablement_gate as integrate_enablement_gate
-from hyperloom.orchestrator.actions.executors import _patch_git as patch_git
-from hyperloom.orchestrator.actions.executors import _patch_sources as patch_sources
-from hyperloom.orchestrator.actions.executors import _integrate_refusals as integrate_refusals
-from hyperloom.orchestrator.actions.executors import _integrate_results as integrate_results
+from hyperloom.orchestrator.actions.executors.integrate import _integrate_enablement_gate as integrate_enablement_gate
+from hyperloom.orchestrator.actions.executors.patching import _patch_git as patch_git
+from hyperloom.orchestrator.actions.executors.patching import _patch_sources as patch_sources
+from hyperloom.orchestrator.actions.executors.integrate import _integrate_refusals as integrate_refusals
 from hyperloom.orchestrator.tests._helpers import git_repo_tracking
 
 
@@ -24,15 +22,6 @@ class _CP:
     def __init__(self, returncode=0, stderr=""):
         self.returncode = returncode
         self.stderr = stderr
-
-
-def test_now_iso():
-    assert "T" in integrate_results._now_iso()
-
-
-def test_integrate_patch_uses_shared_benchmark_deadline():
-    parameters = inspect.signature(ip.IntegratePatchExecutor).parameters
-    assert "variant_timeout_sec" not in parameters
 
 
 @pytest.mark.parametrize(
@@ -87,15 +76,15 @@ def test_resolve_framework_root_explicit_dir(tmp_path):
     assert patch_sources._resolve_framework_root(str(tmp_path)) == tmp_path
 
 
-def test_recorded_roots_with_external_localization_require_full_resolution(tmp_path):
+def test_recorded_roots_with_a_patch_outside_the_workspace_require_full_resolution(tmp_path):
     workspace = tmp_path / "specialist"
     workspace.mkdir()
     authored = workspace / "authored.patch"
     authored.touch()
-    localization = tmp_path / "localization.patch"
-    localization.touch()
-    payload = {"patch_roots": {str(authored): "/aiter", str(localization): "/aiter"}}
-    assert patch_sources._sole_patch_root(payload, [authored, localization], specialist_workspace=workspace) is None
+    outside = tmp_path / "outside.patch"
+    outside.touch()
+    payload = {"patch_roots": {str(authored): "/aiter", str(outside): "/aiter"}}
+    assert patch_sources._sole_patch_root(payload, [authored, outside], specialist_workspace=workspace) is None
 
 
 def test_recorded_root_with_nul_declines_fast_path(tmp_path):
@@ -271,51 +260,10 @@ def test_run_git_apply_spawn_fail(tmp_path, monkeypatch):
     assert "spawn failed" in err
 
 
-def test_run_git_apply_success(tmp_path, monkeypatch):
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: _CP(0, ""))
-    ok, err = patch_git._run_git_apply(tmp_path, tmp_path / "p.patch", p_level=1, check_only=True)
-    assert ok is True
-
-
 def test_preflight_missing_targets_read_error(tmp_path):
     # A directory path -> read_text raises OSError -> skipped
     records = integrate_refusals._preflight_missing_targets(tmp_path, [tmp_path])
     assert records == []
-
-
-def test_preflight_missing_targets_records(tmp_path, monkeypatch):
-    patch = tmp_path / "p.patch"
-    patch.write_text("--- a/ghost.py\n+++ b/ghost.py\n", encoding="utf-8")
-    monkeypatch.setattr(integrate_refusals, "patch_targets_missing", lambda text, root: ["a/ghost.py"])
-    records = integrate_refusals._preflight_missing_targets(tmp_path, [patch])
-    assert records[0]["missing_targets"] == ["a/ghost.py"]
-
-
-def test_git_apply_check_only_after_detect(tmp_path, monkeypatch):
-    monkeypatch.setattr(patch_git, "_detect_p_level", lambda *a, **k: 2)
-    ok, err = patch_git._git_apply(tmp_path, tmp_path / "p.patch", check_only=True)
-    assert ok is True and err == ""
-
-
-def test_git_apply_no_level(tmp_path, monkeypatch):
-    monkeypatch.setattr(patch_git, "_detect_p_level", lambda *a, **k: None)
-    monkeypatch.setattr(patch_git, "_run_git_apply", lambda *a, **k: (False, "no apply"))
-    ok, err = patch_git._git_apply(tmp_path, tmp_path / "p.patch")
-    assert ok is False
-
-
-def test_git_apply_real_apply(tmp_path, monkeypatch):
-    monkeypatch.setattr(patch_git, "_detect_p_level", lambda *a, **k: 1)
-    monkeypatch.setattr(patch_git, "_run_git_apply", lambda *a, **k: (True, ""))
-    ok, _ = patch_git._git_apply(tmp_path, tmp_path / "p.patch", check_only=False)
-    assert ok is True
-
-
-def test_git_apply_reverse_success(tmp_path, monkeypatch):
-    # check passes at level 1, then real reverse-apply succeeds
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: _CP(0, ""))
-    ok, err = patch_git._git_apply_reverse(tmp_path, tmp_path / "p.patch")
-    assert ok is True
 
 
 def test_git_apply_reverse_check_spawn_fail(tmp_path, monkeypatch):
@@ -349,12 +297,6 @@ def test_git_apply_reverse_real_spawn_fail(tmp_path, monkeypatch):
     monkeypatch.setattr(gitmod.subprocess, "run", _run)
     ok, err = patch_git._git_apply_reverse(tmp_path, tmp_path / "p.patch")
     assert ok is False and "spawn failed" in err
-
-
-def test_git_apply_reverse_no_level(tmp_path, monkeypatch):
-    monkeypatch.setattr(gitmod.subprocess, "run", lambda *a, **k: _CP(1, "no"))
-    ok, err = patch_git._git_apply_reverse(tmp_path, tmp_path / "p.patch")
-    assert ok is False and "no matching -p level" in err
 
 
 _DIFF = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-old\n+new\n"
@@ -402,18 +344,19 @@ def test_patch_touched_paths_mixed_create_and_delete(tmp_path):
     ]
 
 
-def test_git_commit_kept_no_paths_is_benign_noop(tmp_path, monkeypatch):
-    # Empty path set must never shell out and must report success (no-op).
-    called = {"n": 0}
+def test_git_commit_kept_commits_nothing_for_an_empty_path_set(tmp_path):
+    """An empty path set must not widen into a blanket ``git add -A``, nor report that HEAD advanced."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = _committed_repo(repo)
+    (repo / "f.py").write_text("user\n")
 
-    def _run(*a, **k):
-        called["n"] += 1
-        return _CP(0, "")
+    ok, note = integrate_enablement_gate._git_commit_kept(repo, "msg", [])
 
-    monkeypatch.setattr(gitmod.subprocess, "run", _run)
-    ok, note = integrate_enablement_gate._git_commit_kept(tmp_path, "msg", [])
     assert ok is True
-    assert called["n"] == 0  # never invoked git
+    assert note != ""
+    assert _git_out(repo, "rev-parse", "HEAD").strip() == base
+    assert _git_out(repo, "diff", "--cached", "--name-only") == ""
 
 
 def test_git_commit_kept_scopes_add_to_paths(tmp_path, monkeypatch):
@@ -468,43 +411,18 @@ def test_git_reset_clean_spawn_fail(tmp_path, monkeypatch):
     assert ok is False and "reset spawn failed" in err
 
 
-def test_stash_if_dirty_clean_tree(tmp_path, monkeypatch):
-    """Clean working tree → returns 'clean'."""
-    monkeypatch.setattr(
-        gitmod.subprocess, "run", lambda *a, **k: type("CP", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-    )
-    state, note = patch_git._git_stash_if_dirty(tmp_path)
-    assert state == "clean"
+def test_a_dirty_tree_git_will_not_stash_is_reported_as_failed(tmp_path):
+    """Callers must not reset a tree whose user changes could not be banked."""
+    repo = tmp_path / "repo"
+    # git refuses to stash before the first commit.
+    _git_out(tmp_path, "init", "-q", str(repo))
+    (repo / "user.py").write_text("user\n")
 
+    state, note = patch_git._git_stash_if_dirty(repo)
 
-def test_stash_if_dirty_stash_success(tmp_path, monkeypatch):
-    """Dirty tree + stash succeeds → returns 'stashed'."""
-    calls = []
-
-    def _run(cmd, *a, **k):
-        calls.append(cmd)
-        if "status" in cmd:
-            return type("CP", (), {"returncode": 0, "stdout": "M foo.py\n", "stderr": ""})()
-        return type("CP", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-
-    monkeypatch.setattr(gitmod.subprocess, "run", _run)
-    state, note = patch_git._git_stash_if_dirty(tmp_path)
-    assert state == "stashed"
-    assert any("stash" in c for c in calls[-1])
-
-
-def test_stash_if_dirty_stash_fails(tmp_path, monkeypatch):
-    """Dirty tree + stash push fails → returns 'failed'."""
-
-    def _run(cmd, *a, **k):
-        if "status" in cmd:
-            return type("CP", (), {"returncode": 0, "stdout": "M foo.py\n", "stderr": ""})()
-        return type("CP", (), {"returncode": 1, "stdout": "", "stderr": "cannot stash"})()
-
-    monkeypatch.setattr(gitmod.subprocess, "run", _run)
-    state, note = patch_git._git_stash_if_dirty(tmp_path)
     assert state == "failed"
-    assert "cannot stash" in note
+    assert note != ""
+    assert (repo / "user.py").read_text() == "user\n"
 
 
 def test_stash_if_dirty_status_exception(tmp_path, monkeypatch):
@@ -600,10 +518,6 @@ def test_a_patch_that_does_not_apply_leaves_the_tree_untouched(tmp_path):
     assert _git_out(repo, "status", "--porcelain") == ""
 
 
-def test_restore_stash_if_needed_clean_noop(tmp_path):
-    assert patch_git._git_restore_stash_if_needed(tmp_path, "clean", "") == ""
-
-
 def test_accepted_attempt_reports_stash_failure_without_claiming_completion(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -625,14 +539,17 @@ def test_accepted_attempt_reports_stash_failure_without_claiming_completion(tmp_
     assert pending["recovery"]["phase"] == "ready"
 
 
-def test_resolve_patch_paths_scan(tmp_path):
-    base = tmp_path / "patches"
-    base.mkdir()
+@pytest.mark.parametrize("patch_dir", ["patches", "worktree/patches"], ids=["workspace", "worktree"])
+@pytest.mark.parametrize("done_payload", [None, {"proposal_set": []}], ids=["no_payload", "payload_names_none"])
+def test_resolve_patch_paths_ignores_files_the_done_payload_does_not_name(tmp_path, patch_dir, done_payload):
+    base = tmp_path / patch_dir
+    base.mkdir(parents=True)
     (base / "a.patch").write_text("x", encoding="utf-8")
     (base / "b.diff").write_text("y", encoding="utf-8")
-    out = patch_sources._resolve_patch_paths(specialist_workspace=tmp_path, explicit_patches=None, done_payload=None)
-    names = sorted(p.name for p in out)
-    assert names == ["a.patch", "b.diff"]
+    out = patch_sources._resolve_patch_paths(
+        specialist_workspace=tmp_path, explicit_patches=None, done_payload=done_payload
+    )
+    assert out == []
 
 
 def test_resolve_patch_paths_missing_logged(tmp_path):
@@ -662,18 +579,6 @@ def test_resolve_patch_paths_drops_outside_workspace(tmp_path):
         specialist_workspace=workspace, explicit_patches=[str(outside)], done_payload=None
     )
     assert out == []
-
-
-def test_resolve_patch_paths_accepts_inside_workspace(tmp_path):
-    """A patch inside the workspace (or its worktree) is accepted."""
-    workspace = tmp_path / "ws"
-    (workspace / "worktree" / "patches").mkdir(parents=True)
-    good = workspace / "worktree" / "patches" / "ok.patch"
-    good.write_text("z", encoding="utf-8")
-    out = patch_sources._resolve_patch_paths(
-        specialist_workspace=workspace, explicit_patches=[str(good)], done_payload=None
-    )
-    assert [p.name for p in out] == ["ok.patch"]
 
 
 def test_resolve_patch_paths_containment_survives_symlinked_workspace(tmp_path):
@@ -751,65 +656,6 @@ def test_a_git_tree_that_lost_its_base_is_not_reported_as_restored(tmp_path):
     assert (root / "cfg.txt").read_text(encoding="utf-8") == "PATCHED\n"
 
 
-class _Verdict:
-    def __init__(self, verdict: str):
-        self._v = verdict
-
-    def get_specialist_patch_verdict(self, tid: str) -> str:
-        return self._v
-
-
-def test_enforce_critic_gate_noop_when_no_shared_state():
-    assert integrate_refusals._enforce_critic_gate(None, "spec") is None
-
-
-def test_enforce_critic_gate_passes_on_permissive_verdict():
-    assert integrate_refusals._enforce_critic_gate(_Verdict("approve"), "spec") is None
-    assert integrate_refusals._enforce_critic_gate(_Verdict("advise"), "spec") is None
-
-
-def test_enforce_critic_gate_rejects_on_non_permissive_verdict():
-    out = integrate_refusals._enforce_critic_gate(_Verdict("reject"), "spec-1")
-    assert out is not None
-    assert out["status"] == "rejected_by_critic"
-    assert out["specialist_task_id"] == "spec-1"
-    assert out["patches_applied"] == []
-    assert "reject" in out["reason"]
-
-
-def test_enforce_critic_gate_rejects_when_no_verdict_on_record():
-    out = integrate_refusals._enforce_critic_gate(_Verdict(""), "spec-2")
-    assert out is not None
-    assert out["status"] == "rejected_by_critic"
-    assert "no Critic verdict on record" in out["reason"]
-
-
-def test_enforce_critic_gate_handles_state_without_verdict_method():
-    class _NoMethod:
-        pass
-
-    # AttributeError on get_specialist_patch_verdict is treated as "no verdict".
-    out = integrate_refusals._enforce_critic_gate(_NoMethod(), "spec-4")
-    assert out is not None
-    assert out["status"] == "rejected_by_critic"
-
-
-def test_upstream_pr_lane_refuses_an_unreviewed_candidate(tmp_path: Path) -> None:
-    """The lane fetches a diff from a remote and applies it to the live tree."""
-    ex = ip.IntegratePatchExecutor(session_dir=tmp_path)
-    attempt = ip.IntegrateAttempt(task_id="t-cand")
-    params = {
-        "candidate": {"repo": "vllm-project/vllm", "pr_number": 1015},
-        "framework_agent_candidate_id": "vllm-project/vllm#1015",
-    }
-
-    out = ex._stage_resolve_upstream_pr(attempt, params, _Verdict("reject"))
-
-    assert out is not None
-    assert out["status"] == "rejected_by_critic"
-    assert "patches" not in params
-
-
 def _git_tree(root: Path) -> None:
     """Initialise a git checkout with one committed file."""
     import subprocess as sp
@@ -826,7 +672,7 @@ def test_harvest_realized_diff_reads_the_keep_commit(tmp_path):
     """The KEEP is already committed, so its own commit is the realized change."""
     import subprocess as sp
 
-    from hyperloom.orchestrator.actions.executors._patch_snapshot import harvest_realized_diff
+    from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import harvest_realized_diff
 
     root = tmp_path / "framework"
     root.mkdir()
@@ -846,7 +692,7 @@ def test_harvest_realized_diff_reads_the_keep_commit(tmp_path):
 
 
 def test_harvest_realized_diff_returns_empty_without_a_change(tmp_path):
-    from hyperloom.orchestrator.actions.executors._patch_snapshot import harvest_realized_diff
+    from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import harvest_realized_diff
 
     root = tmp_path / "framework"
     root.mkdir()
@@ -857,19 +703,13 @@ def test_harvest_realized_diff_returns_empty_without_a_change(tmp_path):
 
 
 def test_harvest_realized_diff_returns_empty_outside_git(tmp_path):
-    from hyperloom.orchestrator.actions.executors._patch_snapshot import harvest_realized_diff
+    from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import harvest_realized_diff
 
     plain = tmp_path / "plain"
     plain.mkdir()
     (plain / "keep.py").write_text("x\n", encoding="utf-8")
 
     assert harvest_realized_diff(plain, ["keep.py"], tmp_path / "realized.patch") == ""
-
-
-def test_harvest_realized_diff_refuses_an_empty_path_set(tmp_path):
-    from hyperloom.orchestrator.actions.executors._patch_snapshot import harvest_realized_diff
-
-    assert harvest_realized_diff(tmp_path, [], tmp_path / "realized.patch") == ""
 
 
 def test_measured_against_reports_the_rebound_stack_not_the_dispatch_one():

@@ -85,9 +85,15 @@ async def _auto_bench_grid(state: SharedState) -> list[dict[str, Any]]:
         created.append(vars(spec))
         return SimpleNamespace(task_id="t1"), False
 
-    tasks = SimpleNamespace(queued=_none, running=_none, create_or_return_existing=_create)
+    tasks = SimpleNamespace(
+        queued=_none,
+        running=_none,
+        queued_context_sync=list,
+        running_context_sync=list,
+        with_key_prefix_sync=lambda kind, key_prefix: [],
+        create_or_return_existing=_create,
+    )
     dispatcher = SimpleNamespace(
-        admission_frozen=False,
         dispatch_paused_for_phase_budget=lambda: False,
         registry_lanes_ttl=lambda kind: (["benchmark_lane"], 1800),
     )
@@ -100,7 +106,7 @@ async def _auto_bench_grid(state: SharedState) -> list[dict[str, Any]]:
 async def test_an_active_answer_is_queued_ahead_of_specialists_and_benched_as_primatune(service):
     specialist = {"task_id": "s1", "domain": "serving_specialist", "gap_canonical_id": "g1", "cycle": 0,
                   "proposal_set": [{"name": "spec", "extra_args": "--enable-chunked-prefill"}]}  # fmt: skip
-    state = _state(specialist_rounds=[specialist], gaps=[{"canonical_id": "g1", "severity": "high"}])
+    state = _state(specialist_rounds=[specialist], gaps=[{"canonical_id": "g1"}])
     service.answer = _answer(
         Action(server_args={"--kv-cache-dtype": "fp8", "--max-num-seqs": 256}, envs={"VLLM_A": "1", "SGLANG_B": "1"})
     )
@@ -236,18 +242,34 @@ async def test_a_predictor_row_already_in_a_grid_is_named_not_offered_again(serv
     )
 
 
+async def test_a_predictor_row_a_finished_automatic_grid_carried_is_named_not_offered(service):
+    state = _state()
+    service.answer = _answer(
+        Action(server_args={"--kv-cache-dtype": "fp8"}), Action(server_args={"--max-num-seqs": 128}), votes={0: 2, 1: 1}
+    )
+    await _ask_and_file(_pump(), state)
+    carried, offered = state.untested_proposal_rows()
+
+    lines = queue_block(state, carried={carried["fingerprint"]}).splitlines()
+    assert [line.split()[1] for line in lines if line.startswith("• ")] == [offered["name"]]
+    assert lines[-1] == (
+        "Predictor rows an automatic explore grid carried to its end without a verdict; the Coordinator does not "
+        f"bench them again: {carried['name']}"
+    )
+
+
 @pytest.fixture
 async def coordinator(service, tmp_path, monkeypatch):
     """A real Coordinator in FRAMEWORK whose predictor has queued one row, ``--kv-cache-dtype fp8``."""
     from hyperloom.inference_optimizer.session.paths import make_session_dir
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     silent = ScriptedPlan(turns=[])
     coord = Coordinator(
         make_session_dir(),
-        backends={"orchestration": MockBackend(silent, name="o"), "critic": MockBackend(silent, name="c")},
+        backends={"orchestration": MockBackend(silent, name="o")},
     )
     try:
         state = coord.shared_state
@@ -265,7 +287,7 @@ async def _delegate_explore(coord: Any, grid: list[dict[str, Any]]) -> None:
 
     intent = Intent(
         type=IntentType.DELEGATE,
-        payload={"action_name": "explore", "idempotency_key": "e1", "params": {"grid": grid}},
+        payload={"action_name": "explore", "params": {"grid": grid}},
     )
     await coord.router.handle_delegate("orchestration", intent)
 
@@ -289,10 +311,10 @@ async def test_an_explore_orchestration_copies_off_the_queue_is_credited_to_the_
 
 
 async def test_orchestrations_prompt_names_a_predictor_row_its_queued_grid_holds(coordinator):
-    assert "• primatune-c0-s0-r0-0 " in (await coordinator.conversation.compose_prompt("orchestration")).text
+    assert "• primatune-c0-s0-r0-0 " in (await coordinator.conversation.compose_prompt()).text
     await _delegate_explore(coordinator, [{"name": "kv-fp8", "extra_args": "--kv-cache-dtype fp8"}])
 
-    prompt = (await coordinator.conversation.compose_prompt("orchestration")).text
+    prompt = (await coordinator.conversation.compose_prompt()).text
     assert "• primatune-c0-s0-r0-0 " not in prompt
     assert "not to be copied again: primatune-c0-s0-r0-0" in prompt
 
@@ -453,9 +475,7 @@ async def test_the_framework_tick_steps_the_predictor(service, monkeypatch):
             maybe_enqueue_explore_research_scout=_noop,
             maybe_enqueue_config_plateau_static_recon=_noop,
         ),
-        specialist_dispatch=SimpleNamespace(
-            maybe_force_stalled_domain_specialist=_noop, ensure_custom_specialist=_noop
-        ),
+        specialist_dispatch=SimpleNamespace(ensure_custom_specialist=_noop),
         record_exception=lambda **kwargs: pytest.fail(f"the tick raised: {kwargs}"),
     )
     phase = FrameworkPhase(coord)
@@ -522,14 +542,14 @@ async def test_entry_asks_at_its_own_decision_point_after_filing_an_earlier_answ
     # Answered while FRAMEWORK was away, so nothing filed it.
     await phase._predictor._inflight
     state.macro_cycle = 1
-    await phase.on_enter_framework(SimpleNamespace(from_phase="SWEEP"))
+    await phase.on_enter_framework(SimpleNamespace(from_phase="CYCLE_END"))
 
     assert len(service.requests) == 2
     assert [(r["round_id"], r["cycle"]) for r in _predictor_rounds(state)] == [("c0-s0-r0", 0), ("c1-s0-r0", 1)]
 
 
 async def test_a_filed_answer_is_the_phases_work_and_a_run_on_its_event(service, monkeypatch):
-    from hyperloom.orchestrator.phases.machine_state import _framework_predicate_inputs
+    from hyperloom.orchestrator.phases.phase_predicates import _framework_predicate_inputs
     from hyperloom.orchestrator.phases.exit_predicates import framework_exit
     from hyperloom.orchestrator.state.shared_state import ESCALATE_HINT_SKIP_TO_KERNEL
 

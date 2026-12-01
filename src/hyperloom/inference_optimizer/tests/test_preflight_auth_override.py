@@ -22,7 +22,12 @@ import pytest
 
 from hyperloom_common.llm import claude_oneshot
 from hyperloom_common.env import EnvValueError
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CHOICES, deepseek_compat_env, resolve_forge_llm_model
+from hyperloom_common.llm.llm_config import (
+    AGENT_BACKEND_CHOICES,
+    deepseek_compat_env,
+    expand_custom_header_env_refs,
+    resolve_forge_llm_model,
+)
 from hyperloom_common.llm.llm_headers import parse_custom_headers
 from hyperloom.inference_optimizer import cli
 from hyperloom.inference_optimizer.cli import credentials as cli_credentials
@@ -30,6 +35,7 @@ from hyperloom.inference_optimizer.cli import framework_probe as cli_framework_p
 from hyperloom.inference_optimizer.cli import model_catalog
 from hyperloom.inference_optimizer.cli import preflight as cli_preflight
 from hyperloom.inference_optimizer.cli import preflight_env as cli_preflight_env
+from hyperloom.inference_optimizer.cli import session_setup
 from hyperloom.inference_optimizer.cli.parser import _build_parser
 
 
@@ -480,7 +486,7 @@ def test_custom_header_env_refs_are_expanded_for_child_processes(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}")
     monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "X-Tenant: acme")
 
-    cli_preflight._expand_custom_header_env_refs()
+    expand_custom_header_env_refs()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: ak-gateway-token"
     assert os.environ["OPENAI_CUSTOM_HEADERS"] == "X-Tenant: acme"
@@ -497,8 +503,8 @@ def test_a_header_ref_outside_the_credentials_does_not_reach_children(monkeypatc
         f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}\nX-Leaked: ${{{other_secret_var}}}",
     )
 
-    with caplog.at_level(logging.WARNING, logger="hyperloom.inference_optimizer.cli"):
-        cli_preflight._expand_custom_header_env_refs()
+    with caplog.at_level(logging.WARNING, logger="hyperloom_common.llm.llm_config"):
+        expand_custom_header_env_refs()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == (
         f"Ocp-Apim-Subscription-Key: ak-gateway-token\nX-Leaked: ${{{other_secret_var}}}"
@@ -521,7 +527,7 @@ def test_custom_header_ref_to_the_other_anthropic_credential_is_filled_in(monkey
     monkeypatch.setenv(set_var, "gw-token")
     monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Ocp-Apim-Subscription-Key: ${{{referenced_var}}}")
 
-    cli_preflight._expand_custom_header_env_refs()
+    expand_custom_header_env_refs()
 
     assert os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: gw-token"
     assert referenced_var not in os.environ
@@ -1185,48 +1191,6 @@ def test_ensure_python_sdks_installs_missing_claude_agent_sdk(monkeypatch, capsy
     assert "installed claude-agent-sdk" in captured
 
 
-# _ensure_ray
-def test_ensure_ray_skips_when_smoke_passes(monkeypatch, capsys):
-    """Ray smoke passes -> no pip install fires (probe uses the interpreter)."""
-    runner = _RecordingRun([_Completed(returncode=0)])
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_ray("/opt/venv/bin/python", [])
-
-    assert len(runner.calls) == 1
-    probe = runner.calls[0]
-    # Probe validates Ray with the SAME interpreter, not shutil.which on PATH.
-    assert probe[0:2] == ["/opt/venv/bin/python", str(cli_preflight._RAY_SMOKE_SCRIPT)]
-    assert "ray OK" in capsys.readouterr().out
-
-
-def test_ensure_ray_installs_when_smoke_fails(monkeypatch, capsys):
-    """When the Ray smoke fails, pip install runs with the SAME interpreter."""
-    runner = _RecordingRun(
-        [
-            _Completed(returncode=1, stderr="ray start does not accept --resources"),
-            _Completed(returncode=0),
-            _Completed(returncode=0),
-        ]
-    )
-    monkeypatch.setattr(cli_preflight.subprocess, "run", runner)
-
-    cli_preflight._ensure_ray("/opt/venv/bin/python", ["--break-system-packages"])
-
-    assert len(runner.calls) == 3
-    install_call = runner.calls[1]
-    assert install_call[0] == "/opt/venv/bin/python"
-    assert install_call[1:4] == ["-m", "pip", "install"]
-    assert "--break-system-packages" in install_call
-    assert any(arg.startswith("ray[default]==") for arg in install_call)
-    # Only Ray is repaired: the CLI is certified by what it parses, so no click
-    # release is pinned or downgraded on the way.
-    assert not any("click" in arg for arg in install_call)
-    captured = capsys.readouterr().out
-    assert "ray unusable (ray start does not accept --resources)" in captured
-    assert "ray installed OK" in captured
-
-
 # _ensure_bench_serving_deps
 def test_ensure_bench_serving_deps_skips_when_all_present(monkeypatch, capsys):
     """find_spec probe reports nothing missing -> no pip install fires."""
@@ -1318,15 +1282,12 @@ def test_normalize_hip_visible_devices_keeps_hip_when_rocr_unset(monkeypatch):
 
 
 def _make_args(**overrides) -> argparse.Namespace:
-    """Build a minimal Namespace; translates legacy ``critic_mock`` into ``critic_backend``."""
+    """Build a minimal Namespace."""
     base = dict(
         claude_model="claude-opus-4-7",
         codex_model="gpt-5.4",
-        critic_backend="mock",
         no_kernel=False,
     )
-    if "critic_mock" in overrides:
-        base["critic_backend"] = "mock" if overrides.pop("critic_mock") else "agent"
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -1404,35 +1365,24 @@ def test_validate_claude_model_custom_optout_rejects_empty(monkeypatch, capsys):
     assert "is empty" in capsys.readouterr().err
 
 
-def test_validate_claude_model_custom_allowed_by_default(monkeypatch, capsys):
-    """Default (env unset): custom orchestration models pass when the catalog contains them."""
+@pytest.mark.parametrize(
+    ("probe_url", "model", "catalog"),
+    [
+        pytest.param("https://gw.example/v1", "my-org/custom-claude", {"my-org/custom-claude", "gpt-5.4"}, id="custom"),
+        pytest.param("https://api.deepseek.com/anthropic", "deepseek-v4-pro", {"deepseek-v4-pro"}, id="deepseek"),
+    ],
+)
+def test_validate_claude_model_custom_allowed_by_default(monkeypatch, capsys, probe_url, model, catalog):
+    """Default (env unset): custom orchestration models, DeepSeek-style ones included, pass when the configured
+    gateway's catalog contains them.
+    """
     monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
-    monkeypatch.setattr(
-        model_catalog,
-        "_probe_llm_catalog",
-        lambda **kw: {"my-org/custom-claude", "gpt-5.4"},
-    )
-    args = _make_args(claude_model="my-org/custom-claude")
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", probe_url)
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: catalog)
+    args = _make_args(claude_model=model)
     model_catalog._validate_and_resolve_claude_model(args, ("", ""), claude_follows_codex=False)
 
-    assert args.claude_model == "my-org/custom-claude"
-    assert "confirmed in gateway catalog" in capsys.readouterr().out
-
-
-def test_validate_claude_model_deepseek_allowed_by_default(monkeypatch, capsys):
-    """DeepSeek-style orchestration models are valid when the configured gateway serves them."""
-    monkeypatch.delenv("INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL", raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://api.deepseek.com/anthropic")
-    monkeypatch.setattr(
-        model_catalog,
-        "_probe_llm_catalog",
-        lambda **kw: {"deepseek-v4-pro"},
-    )
-    args = _make_args(claude_model="deepseek-v4-pro")
-    model_catalog._validate_and_resolve_claude_model(args, ("", ""), claude_follows_codex=False)
-
-    assert args.claude_model == "deepseek-v4-pro"
+    assert args.claude_model == model
     assert "confirmed in gateway catalog" in capsys.readouterr().out
 
 
@@ -1466,34 +1416,19 @@ def test_validate_claude_model_custom_explicitly_disabled_still_hard_gates(monke
     assert "INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL=1" in err
 
 
-def test_validate_claude_model_opus_5_in_catalog_keeps_choice(monkeypatch, capsys):
-    """The new default passes the gateway gate; the gateway spelling also resolves."""
-    # The AMD gateway lists it as "Claude-Opus-5"; the probe folds that form.
-    assert model_catalog._catalog_compare_model_id("Claude-Opus-5") == "claude-opus-5"
+@pytest.mark.parametrize("model", ["claude-opus-5", "claude-opus-4-7"])
+def test_validate_claude_model_in_catalog_keeps_choice(monkeypatch, capsys, model):
+    """An allowlisted model the gateway lists is kept, not swapped for a lower rung it also lists."""
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
     monkeypatch.setattr(
         model_catalog,
         "_probe_llm_catalog",
-        lambda **kw: {"claude-opus-5", "claude-opus-4-6", "gpt-5.4"},
+        lambda **kw: {model, "claude-opus-4-6", "gpt-5.4"},
     )
-    args = _make_args(claude_model="claude-opus-5")
+    args = _make_args(claude_model=model)
     model_catalog._validate_and_resolve_claude_model(args, ("", ""), claude_follows_codex=False)
 
-    assert args.claude_model == "claude-opus-5"
-    assert "confirmed in gateway catalog" in capsys.readouterr().out
-
-
-def test_validate_claude_model_4_7_in_catalog_keeps_choice(monkeypatch, capsys):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
-    monkeypatch.setattr(
-        model_catalog,
-        "_probe_llm_catalog",
-        lambda **kw: {"claude-opus-4-7", "claude-opus-4-6", "gpt-5.4"},
-    )
-    args = _make_args(claude_model="claude-opus-4-7")
-    model_catalog._validate_and_resolve_claude_model(args, ("", ""), claude_follows_codex=False)
-
-    assert args.claude_model == "claude-opus-4-7"
+    assert args.claude_model == model
     assert "confirmed in gateway catalog" in capsys.readouterr().out
 
 
@@ -2026,14 +1961,6 @@ def test_probe_llm_catalog_returns_none_on_401(monkeypatch):
     assert result is None
 
 
-def test_smoke_test_codex_model_warns_when_missing(monkeypatch, capsys):
-    args = _make_args(codex_model="gpt-99.9", critic_mock=False)
-    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"claude-opus-4-7", "gpt-5.4", "gpt-4.1"})
-    model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
-    out = capsys.readouterr().out
-    assert "WARNING" in out
-
-
 def test_smoke_test_codex_model_probes_openai_side(monkeypatch, capsys):
     """Dual entry: Codex smoke probes the OpenAI URL, not the Anthropic one."""
     monkeypatch.delenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", raising=False)
@@ -2045,15 +1972,18 @@ def test_smoke_test_codex_model_probes_openai_side(monkeypatch, capsys):
         return {"gpt-5.4"}
 
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", _capture)
-    args = _make_args(codex_model="gpt-5.4", critic_mock=False)
+    args = _make_args(codex_model="gpt-5.4")
     model_catalog._smoke_test_codex_model(args, ("https://api.anthropic.com", "https://api.openai.com/v1"))
     assert seen["base_url"] == "https://api.openai.com/v1"
 
 
 def test_smoke_test_codex_model_confirms_when_present(monkeypatch, capsys):
-    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"claude-opus-4-7", "gpt-5.4"})
-    args = _make_args(codex_model="gpt-5.4", critic_mock=False)
+    """A listed model is kept without a warning even when the catalog also lists a higher rung."""
+    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.6-sol", "gpt-5.4"})
+    args = _make_args(codex_model="gpt-5.4")
     model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
+
+    assert args.codex_model == "gpt-5.4"
     out = capsys.readouterr().out
     assert "confirmed in gateway catalog" in out
     assert "WARNING" not in out
@@ -2062,7 +1992,7 @@ def test_smoke_test_codex_model_confirms_when_present(monkeypatch, capsys):
 def test_smoke_test_codex_model_falls_back_to_next_rung(monkeypatch, capsys):
     """A gateway that predates the default Codex model degrades at preflight."""
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.5", "gpt-5.4"})
-    args = _make_args(codex_model="gpt-5.6-sol", critic_mock=False)
+    args = _make_args(codex_model="gpt-5.6-sol")
     model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
 
     assert args.codex_model == "gpt-5.5"
@@ -2073,7 +2003,7 @@ def test_smoke_test_codex_model_falls_back_to_next_rung(monkeypatch, capsys):
 
 def test_smoke_test_codex_model_falls_back_from_the_default_to_the_previous_default(monkeypatch, capsys):
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.6-sol", "gpt-5.5"})
-    args = _make_args(codex_model="gpt-6-astra", critic_mock=False)
+    args = _make_args(codex_model="gpt-6-astra")
     model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
 
     assert args.codex_model == "gpt-5.6-sol"
@@ -2081,7 +2011,7 @@ def test_smoke_test_codex_model_falls_back_from_the_default_to_the_previous_defa
 
 def test_smoke_test_codex_model_ladder_skips_missing_rungs(monkeypatch, capsys):
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.4", "gpt-4.1"})
-    args = _make_args(codex_model="gpt-5.6-sol", critic_mock=False)
+    args = _make_args(codex_model="gpt-5.6-sol")
     model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
 
     assert args.codex_model == "gpt-5.4"
@@ -2090,7 +2020,7 @@ def test_smoke_test_codex_model_ladder_skips_missing_rungs(monkeypatch, capsys):
 def test_smoke_test_codex_model_leaves_custom_ids_alone(monkeypatch, capsys):
     """An operator-chosen id outside the ladder is reported, never rewritten."""
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.5", "gpt-5.4"})
-    args = _make_args(codex_model="my-org/custom-gpt", critic_mock=False)
+    args = _make_args(codex_model="my-org/custom-gpt")
     model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
 
     assert args.codex_model == "my-org/custom-gpt"
@@ -2117,126 +2047,23 @@ def test_openai_only_deploy_walks_the_codex_ladder_before_deriving_claude(monkey
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.5", "gpt-5.4"})
 
     assert cli.llm_config.is_openai_only() is True
-    args = _make_args(codex_model="gpt-5.6-sol", critic_mock=True)
+    args = _make_args(codex_model="gpt-5.6-sol")
     model_catalog._resolve_models_for_run(args, ("", ""), claude_follows_codex=True, codex_follows_claude=False)
 
     assert args.codex_model == "gpt-5.5"
     assert args.claude_model == "gpt-5.5"
 
 
-def test_openai_only_ladder_runs_even_with_a_mock_critic(monkeypatch, capsys):
-    """The ladder cannot be gated on the critic here: codex_model drives orchestration."""
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gw.example/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    for var in (
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_API_KEY",
-    ):
-        monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_CATALOG_PROBE_URL", "https://gw.example/v1")
-    monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: {"gpt-5.4"})
-
-    args = _make_args(codex_model="gpt-5.6-sol", critic_mock=True)
-    model_catalog._resolve_models_for_run(args, ("", ""), claude_follows_codex=True, codex_follows_claude=False)
-
-    assert args.codex_model == "gpt-5.4"
-    assert args.claude_model == "gpt-5.4"
-
-
 def test_smoke_test_codex_model_warns_on_probe_failure(monkeypatch, capsys):
     """OpenAI-side catalog unreachable → WARN-only (does not block startup)."""
     monkeypatch.setattr(model_catalog, "_probe_llm_catalog", lambda **kw: None)
-    args = _make_args(codex_model="gpt-5.4", critic_mock=False)
+    args = _make_args(codex_model="gpt-5.4")
     model_catalog._smoke_test_codex_model(args, ("https://anthropic", "https://openai/v1"))
+
+    assert args.codex_model == "gpt-5.4"
     out = capsys.readouterr().out
     assert "WARNING" in out
     assert "unreachable" in out
-
-
-def _record_critic_probes(monkeypatch, *, fail: bool = False) -> list[tuple[str, str]]:
-    """Stub both review transports and return the ``(protocol, model)`` each probe sent."""
-    sent: list[tuple[str, str]] = []
-
-    def _anthropic(**kw):
-        sent.append(("anthropic", kw["request"].model))
-        if fail:
-            raise RuntimeError("AuthenticationError")
-
-    def _chat(client, **kw):
-        sent.append(("openai", kw["model"]))
-        if fail:
-            raise RuntimeError("AuthenticationError")
-
-    monkeypatch.setattr(cli.llm_config, "anthropic_completion", _anthropic)
-    monkeypatch.setattr(cli.llm_config, "chat_completion", _chat)
-    monkeypatch.setattr(cli.llm_config, "get_openai_client", lambda **kw: object())
-    monkeypatch.setattr("time.sleep", lambda s: None)
-    return sent
-
-
-def test_critic_reviews_with_the_orchestration_model_by_default(monkeypatch, capsys):
-    """A launch that sets CODEX_MODEL still reviews with the Claude-side model orchestration runs on."""
-    sent = _record_critic_probes(monkeypatch)
-    monkeypatch.setattr(model_catalog, "critic_on_codex_side", lambda **kw: False)
-    args = _make_args(claude_model="glm-5-3", codex_model="gpt-5.4", critic_mock=False, critic_protocol="auto")
-
-    model_catalog._probe_critic_review_model(args, codex_follows_claude=False)
-
-    assert sent == [("anthropic", "glm-5-3")]
-    assert "critic model 'glm-5-3' answered" in capsys.readouterr().out
-
-
-def test_critic_follows_an_orchestration_that_runs_on_codex(monkeypatch):
-    sent = _record_critic_probes(monkeypatch)
-    monkeypatch.setattr(model_catalog, "critic_on_codex_side", lambda **kw: True)
-    args = _make_args(claude_model="gpt-5.5", codex_model="gpt-5.5", critic_mock=False, critic_protocol="auto")
-
-    model_catalog._probe_critic_review_model(args, codex_follows_claude=False)
-
-    assert sent == [("openai", "gpt-5.5")]
-
-
-def test_an_explicit_critic_protocol_reviews_with_that_sides_model(monkeypatch):
-    sent = _record_critic_probes(monkeypatch)
-    monkeypatch.setattr(model_catalog, "critic_on_codex_side", lambda **kw: False)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gw.example/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-key")
-    args = _make_args(claude_model="glm-5-3", codex_model="gpt-5.6-sol", critic_mock=False, critic_protocol="openai")
-
-    model_catalog._probe_critic_review_model(args, codex_follows_claude=False)
-
-    assert sent == [("openai", "gpt-5.6-sol")]
-
-
-def test_a_critic_model_that_cannot_answer_stops_the_launch_without_a_fallback(monkeypatch, capsys):
-    sent = _record_critic_probes(monkeypatch, fail=True)
-    monkeypatch.setattr(model_catalog, "critic_on_codex_side", lambda **kw: False)
-    args = _make_args(claude_model="glm-5-3", codex_model="gpt-5.4", critic_mock=False, critic_protocol="auto")
-
-    with pytest.raises(SystemExit) as exc_info:
-        model_catalog._probe_critic_review_model(args, codex_follows_claude=False)
-
-    assert exc_info.value.code == 2
-    # Transient errors get the catalog retries, but every attempt asks the one configured model.
-    assert set(sent) == {("anthropic", "glm-5-3")}
-    assert len(sent) == 1 + len(model_catalog._CATALOG_RETRY_DELAYS_SEC)
-    assert args.claude_model == "glm-5-3"
-    assert args.codex_model == "gpt-5.4"
-    err = capsys.readouterr().err
-    assert "no fallback model" in err
-    assert "Refusing to start" in err
-
-
-def test_a_mock_critic_sends_no_probe(monkeypatch):
-    sent = _record_critic_probes(monkeypatch)
-    args = _make_args(critic_mock=True, critic_protocol="auto")
-
-    model_catalog._probe_critic_review_model(args, codex_follows_claude=False)
-
-    assert sent == []
 
 
 def test_parser_anthropic_only_empty_codex_model_uses_claude_model(monkeypatch):
@@ -2707,7 +2534,7 @@ def test_cli_parser_exposes_degraded_flags():
 def test_expected_framework_guard_rejects_mismatch(monkeypatch, capsys):
     monkeypatch.setenv("EXPECTED_FRAMEWORK", "vllm")
     with pytest.raises(SystemExit) as exc:
-        cli._enforce_expected_framework("sglang")
+        session_setup._enforce_expected_framework("sglang")
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert "EXPECTED_FRAMEWORK" in err
@@ -2717,14 +2544,14 @@ def test_expected_framework_guard_rejects_mismatch(monkeypatch, capsys):
 
 def test_expected_framework_guard_accepts_match(monkeypatch):
     monkeypatch.setenv("EXPECTED_FRAMEWORK", "VLLM")
-    cli._enforce_expected_framework("vllm")
+    session_setup._enforce_expected_framework("vllm")
 
 
 def test_expected_framework_guard_namespaced_env_var(monkeypatch):
     monkeypatch.delenv("EXPECTED_FRAMEWORK", raising=False)
     monkeypatch.setenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "vllm")
     with pytest.raises(SystemExit) as exc:
-        cli._enforce_expected_framework("sglang")
+        session_setup._enforce_expected_framework("sglang")
     assert exc.value.code == 2
 
 
@@ -2733,26 +2560,26 @@ def test_expected_framework_guard_namespaced_takes_precedence(monkeypatch):
     monkeypatch.setenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", "vllm")
     monkeypatch.setenv("EXPECTED_FRAMEWORK", "sglang")
     with pytest.raises(SystemExit):
-        cli._enforce_expected_framework("sglang")
+        session_setup._enforce_expected_framework("sglang")
 
 
 def test_expected_framework_guard_unset_is_noop(monkeypatch):
     monkeypatch.delenv("EXPECTED_FRAMEWORK", raising=False)
     monkeypatch.delenv("INFERENCE_OPTIMIZER_EXPECTED_FRAMEWORK", raising=False)
     # No env pins -> guard is a no-op.
-    cli._enforce_expected_framework("sglang")
-    cli._enforce_expected_framework("anything")
+    session_setup._enforce_expected_framework("sglang")
+    session_setup._enforce_expected_framework("anything")
 
 
 def test_session_framework_blank_resolves_to_the_default():
-    assert cli._registered_framework_or_exit("", hint="h") == "sglang"
-    assert cli._registered_framework_or_exit(" VLLM ", hint="h") == "vllm"
+    assert session_setup._registered_framework_or_exit("", hint="h") == "sglang"
+    assert session_setup._registered_framework_or_exit(" VLLM ", hint="h") == "vllm"
 
 
 def test_session_framework_unregistered_exits(capsys):
     """Fresh launch and resume both pass through here, so no unregistered name reaches $FRAMEWORK."""
     with pytest.raises(SystemExit) as exc:
-        cli._registered_framework_or_exit("tensorrt", hint="it comes from the resumed session")
+        session_setup._registered_framework_or_exit("tensorrt", hint="it comes from the resumed session")
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert "'tensorrt'" in err
@@ -2783,6 +2610,7 @@ def test_model_preflight_runs_off_the_event_loop_so_a_subscription_token_can_ans
     monkeypatch.setattr(cli.llm_config, "is_openai_only", lambda: False)
     monkeypatch.setattr(cli.llm_config, "is_anthropic_only", lambda: False)
     monkeypatch.setattr(cli, "_preflight", Mock(return_value={}))
+    monkeypatch.setattr(cli, "_check_codex_sandbox", Mock())
     monkeypatch.setattr(cli, "_resolve_models_for_run", _resolve)
     args = cli._build_parser().parse_args(["optimize", "--model", "/models/m"])
 

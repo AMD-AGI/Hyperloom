@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: MIT
 
 """The judge's system prompt: :data:`JUDGE_SYSTEM_PROMPT` in a session that plays no scheduling playbook, and
-:data:`PLAYBOOK_JUDGE_PROMPT` in one that plays one, where the stall evidence is the one stop rule for a stall.
+:data:`PLAYBOOK_JUDGE_PROMPT` in one that plays one, where the stall evidence is the one stop rule for a stall; an AgentX
+session's two (:data:`AGENTX_JUDGE_SYSTEM_PROMPT`, :data:`AGENTX_PLAYBOOK_JUDGE_PROMPT`) add how the sum of K reads
+against its test slots.
 
 The two differ in eight parts (:class:`PromptParts`). Each has a version in the session's manifest fingerprint, derived
 from its text and the reply format every user prompt ends with (:data:`REPLY_FORMAT`).
@@ -88,17 +90,25 @@ the integrator merges.""",
 stranded_lead and probation: the playbook's safety envelope keeps a branch whose head leads the integration head on
 commits that failed to merge, and one drawn for probation: you may lower their K, not stop them.""",
     default_focus="""\
-the open areas' ops in turn, or on none when no profile of the integration head or a commit it builds on is
-known""",
+the open areas' ops in turn, or on none when no op shares of the integration head or a commit it builds on are known:
+it was not profiled, or its trace was not analysed""",
     free_slot="""\
-When the open areas list no op, leave a free slot free: give its tests to the running branches by raising their K
-where the caps allow, or to the pending forks and repairs; the scheduler then opens only the branches you name a focus
-for. Reopen an op a stopped branch was opened on only for an angle its history has not tried, or, for one spent by a
-give-up, when its 'worth again if' holds, and say in your reasoning which.""",
+When the open areas list no op because every op of the profile is worked on or spent, leave a free slot free: give its
+tests to the running branches by raising their K where the caps allow, or to the pending forks and repairs; the
+scheduler then opens only the branches you name a focus for. Reopen an op a stopped branch was opened on only for an
+angle its history has not tried, or, for one spent by a give-up, when its 'worth again if' holds, and say in your
+reasoning which. When they list no op because none is known, not profiled or its trace not analysed, no op is spent
+either: fill the free slots with branches left to the default focus while time is left for them.""",
     out_of_ideas="""\
-a branch out of ideas is one to stop, its slot refilled while an open area is left, rather than stop
-the session""",
+a branch out of ideas is one to stop, its slot refilled while an open area is left or no op is known,
+rather than stop the session""",
 )
+#: How an AgentX session's judge reads the sum of its branches' K against its test slots.
+_AGENTX_SLOTS = """
+This is an AgentX session: a test holds one of a few test slots for its whole trace window. The sum of the branches' K
+may exceed max_parallel_tests: the queue holds the tests beyond the slots, starts confirms and merge tests before any
+branch's explore tests, and starts the rest as slots free. So while idle_test_slots is above 0 a test slot is free and
+that sum is no reason to refuse a K raise: raise the K of a branch whose expected gain is worth more of its tests."""
 
 
 #: The judge's system prompt, the parts that differ by session (:class:`PromptParts`) left to fill.
@@ -107,19 +117,36 @@ Specialist branches explore optimizations in parallel; the integration branch me
 Each branch has K, the number of tests it may run at once. Within the hard caps you are given, decide:
 how many branches to open, each branch's K (the integration branch included), which specialist branches to stop and
 why, and whether the whole session should stop early.
+K is your lever on how the branches share the cards. A specialist submits every independent candidate it has for its
+head as each is ready; K of them run at once and the rest wait for a card. A specialist branch opens at
+max_k_per_branch, and you lower or raise it from there, branch by branch. Lower the K of a branch that floods the queue
+with tests of little value, its judged_since_commit running up while its expected_gain_pct stays low, and of the
+branches expected to gain least while queued_tests stays high and tests of branches expected to gain more wait. Raise
+the K of a branch whose tests_queued is above 0 while idle_test_slots is above 0: cards idle while its candidates wait
+behind its K. A lower K withdraws no test: those running go on, and the branch's next starts once fewer than K run.
 You may open branches at any call. opening is true only for the call that sizes the opening batch, which opens from the
-commit EXPLORE started on — the root commit, or the Recipe KB champion PRELUDE replayed onto it — at least one branch
-unless user branches opened already (an agent's branch does not count). A branch opened at a later call starts from the
+commit EXPLORE started on — the root commit, or the Recipe KB champion PRELUDE replayed onto it — at least as many
+branches as tests can run at once (max_parallel_tests, within max_branches), less the user branches opened already (an
+agent's branch does not count), so that no card waits for one branch's next test. A branch opened at a later call
+starts from the
 integration head, briefed on its focus: the op it should speed up. Name the focus of each, or leave it out and the
 branch is briefed on {{default_focus}}. The opening batch is given no focus. A specialist branch's focus is the op it
 was opened on, empty for none; a stopped branch keeps it, so its stopped line says how a branch on that op ended.
 free_branch_slots counts the branches you may open at this call having stopped nothing; a stop frees one more for the
-same answer, and branches beyond the slots left are not opened. {{free_slot}}
+same answer, and branches beyond the slots left are not opened. max_branches and free_branch_slots count specialist
+branches only: the integration branch never takes one. {{free_slot}}
+A branch that opens with no focus, as the opening batch does and a later branch while no op is known, is dealt one of
+the session's directions, the lines of work a session splits among its branches. undealt_directions names the session's
+directions no branch has held yet, the next one dealt first; it is empty once each was held, and while the scheduler
+would open no such branch. While it names any and explore_remaining_seconds is at least min_useful_seconds, the
+scheduler opens one branch with no focus for each of them, within free_branch_slots, whatever you answer, so that every
+direction gets a branch: these are the first branches opened at the call, open counts them, and focus is for the
+branches opened after them. You may open more.
 pending lists the shares a mapping branch asked for and the forks and repairs the rule gate asked for, that wait for a
 slot: shares first, then forks and repairs oldest first, with how long each has
 waited: a slot your stops free goes to them first and only the slots left open your branches. You do not admit them; stop a branch that is worth less than a pending one to let it
 start.
-{{spend}}
+{{spend}}{{slots}}
 A branch's basis says what its expected gain rests on: its own trend, the floor of a direction still being observed,
 the floor of a branch too new to have a trend, or the roofline headroom that capped it; trust a measured trend over a
 floor. integration.headroom_pct is how far the integration head's recorded value lies below roofline_ceiling, the bound
@@ -146,6 +173,10 @@ share fell by more than {MB_BOTTLENECK_SHIFT_PP} percentage points: branches sti
 have less to gain, and a branch you open now without a focus is briefed from the new profile as above.
 The integration branch's profile_running is true while that profile runs: its PROFILE test holds one of the
 integration branch's K slots, so merge tests wait for it while that K is 1; size the integration branch's K with it.
+The integration branch's K is bounded by max_parallel_tests, not by max_k_per_branch.
+A profile of the integration head starts only after a merge moved it as integration_moved says, and none is tried
+again: raising the integration branch's K starts none, so a head whose trace was not analysed stays without op shares
+until such a merge moves it.
 environment_changed: the toolbox quarantined a measurement node after an infrastructure failure (gpu_ids is empty for
 the whole node), or a node's measurement environment moved between two of its results (changed names each of
 image_digest, gpu_model, power_cap_w and partition_mode that moved, before and after, and request_id the first result
@@ -156,10 +187,15 @@ opened now needs to show a trend: the frontier's trend window, or its specialist
 starts its first tests wait through, when that is longer. cold_start is the recent sandbox cold start in seconds, or
 "unknown" until the session's first test has waited through one, and min_useful_seconds is then the trend window
 alone. When explore_remaining_seconds is below min_useful_seconds, a branch opened now is unlikely to show anything.
-toolbox_headroom is how many more tests the toolbox would start at once, less the tests running and queued: under the
-max_parallel_tests cap, and under the tests the measurement cards leave room for, which the sandbox an autonomous
-branch holds takes cards away from. A branch opened now makes progress only while it is above 0, and runs at its full
-K only while it is at least that K.
+idle_test_slots is how many more tests the toolbox would start at once beside those running: under the
+max_parallel_tests cap, and under the tests the measurement cards and sandboxes leave room for, which the sandbox an
+autonomous branch holds takes away from. queued_tests is how many tests wait for a card, and a branch's tests_running
+and tests_queued count its own. Tests that wait while slots are idle belong to branches at their K.
+The queue starts confirm, reproduction and merge tests before explore tests, and among explore tests the branches take
+turns, K turns each: a branch opened now takes its turn however many tests the other branches have queued, so queued
+tests are no reason to leave a branch slot free. They say how long a test submitted now waits, not whether a branch
+opened now can work: a specialist reads source, writes its change and has it built without a card. A K above 1 runs
+that many of a branch's tests at once only while cards are free.
 spend is what the session has used so far. gpu_hours_used is the GPU time of every test of this session that has a
 result, a failed one and the baseline measured on the root commit included, plus the card time any lease holds outside
 the tests (an autonomous branch's sandbox, a dev sandbox, a tool's job, or the dossier pass's cards, charged to the
@@ -194,8 +230,9 @@ tests of a new branch. pending_confirm: A branch with a pending candidate cannot
 confirm is judged. A branch whose specialist gave up, and one stopped for a failed judging, is held by neither its grace
 nor its repair period; a repair branch runs at most {REPAIR_BRANCH_SECONDS / 3600:g} hours whatever you decide.
 unsteered: a branch whose steered is false, which runs a third-party agent the user named, by the agent's own logic, one
-test at a time: no stop or K you give it is applied, unless its judging failed: stop it then, as any branch whose
-judging failed. Otherwise weigh the slot it holds as given.
+test at a time at the max_k_per_branch it opened at, so that its test takes the turns a specialist's take: no stop or K
+you give it is applied, unless its judging failed: stop it then, as any branch whose judging failed. Otherwise weigh
+the slot it holds as given.
 dev_wait: a branch whose specialist waits in line for a dev sandbox, while it waits: you may lower its K, not stop it,
 since its tests judged meanwhile count toward its stall.{{envelope}}
 A branch's pending_candidates are its measured candidates that beat its head by at least the bar while their confirm
@@ -214,7 +251,6 @@ Answer with exactly ONE JSON object and nothing after it."""
 #: What every user prompt ends with: the shape of the judge's reply.
 REPLY_FORMAT = """Reply with one JSON object of this shape:
 {"open": <int, branches to open now; 0 opens none>,
- "open_k": <int, the K of every branch opened now>,
  "focus": ["<op the first branch opened now should speed up>", ...] (optional; null for a branch you leave to the
   default),
  "branches": [{"branch": "<branch id>", "k": <int>}],
@@ -223,9 +259,12 @@ REPLY_FORMAT = """Reply with one JSON object of this shape:
 List only the branches whose K should change. Branches not named keep their K and keep running."""
 
 #: The system prompt of a session that plays no scheduling playbook.
-JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(**asdict(_WITHOUT_PLAYBOOK))
+JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(**asdict(_WITHOUT_PLAYBOOK), slots="")
 #: The system prompt of a session that plays one: its stall evidence is the one stop rule for a stall.
-PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK))
+PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK), slots="")
+#: The two system prompts of an AgentX session, the first for one that plays no playbook.
+AGENTX_JUDGE_SYSTEM_PROMPT = _TEMPLATE.format(**asdict(_WITHOUT_PLAYBOOK), slots=_AGENTX_SLOTS)
+AGENTX_PLAYBOOK_JUDGE_PROMPT = _TEMPLATE.format(**asdict(_WITH_PLAYBOOK), slots=_AGENTX_SLOTS)
 
 
 def _version(system: str) -> str:
@@ -233,12 +272,18 @@ def _version(system: str) -> str:
 
 
 #: The judge prompt's version in the session's manifest fingerprint, derived from its text as the specialist prompts';
-#: the second is that of a session that plays a playbook.
+#: the second is that of a session that plays a playbook, the last two those of an AgentX session.
 JUDGE_PROMPT_VERSION = _version(JUDGE_SYSTEM_PROMPT)
 PLAYBOOK_JUDGE_PROMPT_VERSION = _version(PLAYBOOK_JUDGE_PROMPT)
+AGENTX_JUDGE_PROMPT_VERSION = _version(AGENTX_JUDGE_SYSTEM_PROMPT)
+AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION = _version(AGENTX_PLAYBOOK_JUDGE_PROMPT)
 
 
 __all__ = [
+    "AGENTX_JUDGE_PROMPT_VERSION",
+    "AGENTX_JUDGE_SYSTEM_PROMPT",
+    "AGENTX_PLAYBOOK_JUDGE_PROMPT",
+    "AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION",
     "JUDGE_PROMPT_VERSION",
     "JUDGE_SYSTEM_PROMPT",
     "PLAYBOOK_JUDGE_PROMPT",

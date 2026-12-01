@@ -5,7 +5,12 @@
 
 from __future__ import annotations
 
-from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args, merge_cumulative_extra_server_args
+from hyperloom.inference_optimizer.grid_server_args import (
+    ServerArgsDelta,
+    dedupe_extra_server_args,
+    merge_cumulative_extra_server_args,
+    server_args_delta,
+)
 
 
 def test_dedupe_empty():
@@ -26,6 +31,26 @@ def test_dedupe_multi_value_flag():
 def test_dedupe_positional_token():
     out = dedupe_extra_server_args("foo --tp 8")
     assert out == "foo --tp 8"
+
+
+def test_dedupe_keeps_a_single_dash_flag_with_its_value():
+    out = dedupe_extra_server_args("--trust-remote-code -tp 1 --trust-remote-code -tp 1 --trust-remote-code")
+    assert out == "--trust-remote-code -tp 1"
+
+
+def test_dedupe_keeps_the_last_value_of_a_single_dash_flag():
+    out = dedupe_extra_server_args("-tp 1 --kv_cache_dtype fp8 -tp 2")
+    assert out == "-tp 2 --kv_cache_dtype fp8"
+
+
+def test_dedupe_keeps_a_negative_number_as_a_value():
+    out = dedupe_extra_server_args("--seed -1 --seed -2")
+    assert out == "--seed -2"
+
+
+def test_dedupe_keeps_a_scientific_negative_number_as_a_value():
+    out = dedupe_extra_server_args("--x -1e-3 --x 2")
+    assert out == "--x 2"
 
 
 def test_dedupe_normalizes_equals_form():
@@ -107,3 +132,14 @@ def test_merge_preserves_json_while_deduping_other_flags():
     assert _merge("", args, "") == (
         '--json-model-override-args {"rope_scaling":null} --attention-backend ROCM_AITER_FA'
     )
+
+
+def test_the_delta_between_two_argvs_sets_what_changed_or_is_new_and_removes_what_is_gone():
+    before = "--tp 2 --max-num-seqs 8 --enforce-eager --cuda-graph-sizes 1 2 4"
+    after = "--tp 2 --max-num-seqs 64 --cuda-graph-sizes 1 2 4 8 --max-model-len 4096"
+
+    assert server_args_delta(before, after) == ServerArgsDelta(
+        "--max-num-seqs 64 --cuda-graph-sizes 1 2 4 8 --max-model-len 4096", ("--enforce-eager",)
+    )
+    assert server_args_delta(after, after) == ServerArgsDelta()
+    assert server_args_delta("--max-num-seqs 8 --max-num-seqs 16", "--max-num-seqs 16") == ServerArgsDelta()

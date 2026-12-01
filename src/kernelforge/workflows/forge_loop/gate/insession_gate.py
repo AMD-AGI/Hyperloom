@@ -5,25 +5,35 @@
 
 from __future__ import annotations
 
-import ast
 import contextlib
-from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
 import re
-import shlex
-import string
-import shutil
 import stat
 import sys
+import time
 import traceback
 from typing import Any
 
+from kernelforge.agent_backends.workspace_guard import remove_filesystem_path
 from kernelforge.config.edit_policy import FORGE_PROTECTED_PATHS, PROTECTED_GLOBS
+from kernelforge.utils.device_queue import DEVICE_VISIBILITY_VARIABLES, DeviceQueue, append_usage, usage_record
 from kernelforge.utils.git import GitError, git, git_bytes
+from kernelforge.utils.session_kill import pattern_kill_denial
 from kernelforge.workflows.forge_loop.gate.gate_settings import GateMeasurement, GateScope
+from kernelforge.workflows.forge_loop.gate.insession_scope import (
+    _BASH_REDIRECT_TARGET,
+    _BASH_WRITE_VERBS,
+    _INLINE_WRITE_INTENT,
+    _is_disposable_redirect_target,
+    _python_write_targets,
+    host_wide_kill_reason,
+    inline_programs,
+    _simple_commands,
+    _unquote,
+)
 from kernelforge.evaluation.jit_rebuild import JitRebuildUnavailable, force_jit_rebuild_for_changes
 from kernelforge.evaluation.scoring import (
     KEEP_MEASUREMENT_COUNT,
@@ -47,258 +57,14 @@ _DEFAULT_PROTECTED_GLOBS = list(PROTECTED_GLOBS)
 _EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _EDIT_TOOL_MATCHER = "|".join(_EDIT_TOOLS)
 
+# A command that names a device-visibility variable, which is how a process would reach the device around the queue.
+_DEVICE_VISIBILITY_MENTION = re.compile(r"\b(?:" + "|".join(DEVICE_VISIBILITY_VARIABLES) + r")\b")
+
+# Why the gate allowed a stop on a candidate it measured and accepted.
+_END_CONVERGED = "converged"
+
 # Byte <-> str error handler for git paths and symlink targets: lossless for any bytes.
 _FS_ERRORS = "surrogateescape"
-
-# Shell verbs that WRITE their path arguments (vs reading / executing them).
-_BASH_WRITE_VERBS = frozenset(
-    {
-        "rm",
-        "rmdir",
-        "mv",
-        "cp",
-        "tee",
-        "truncate",
-        "install",
-        "dd",
-        "shred",
-        "chmod",
-        "chown",
-        "ln",
-    }
-)
-# Wrappers to see through when locating a simple command's real verb.
-_BASH_CMD_WRAPPERS = frozenset(
-    {
-        "env",
-        "timeout",
-        "sudo",
-        "nohup",
-        "nice",
-        "ionice",
-        "stdbuf",
-        "command",
-        "exec",
-        "time",
-        "xargs",
-    }
-)
-# A shell variable assignment, which is what precedes a command's verb.
-_SHELL_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-# In-process (python/perl) WRITE APIs — there is no shell verb to key off, so these are detected textually and paired
-# with a protected-file mention below.
-_INLINE_WRITE_INTENT = re.compile(
-    r"\b(?:write_text|write_bytes)\b"
-    r"|\bshutil\.(?:copy\w*|move|rmtree)\b"
-    r"|\b(?:open|io\.open|Path\s*\([^)]*\)\.open)\s*\("
-    r"|\b(?:os\.)?(?:rename|replace)\s*\("
-    r"|\bPath\s*\([^)]*\)\.(?:rename|replace)\s*\(",
-    re.IGNORECASE,
-)
-# ``shutil`` helpers that write their path arguments; ``rmtree`` writes only the first.
-_SHUTIL_WRITE_CALLS = frozenset({"copy", "copy2", "copyfile", "move", "rmtree"})
-_BASH_REDIRECT_TARGET = re.compile(r"(?:^|\s)(?<!<)(?:\d*>>?|\d*>\||&>>?)\s*([^\s;&|]+)")
-_PYTHON_HEREDOC = re.compile(
-    r"<<\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*\n(.*?)\n\1(?:\s|$)",
-    re.DOTALL,
-)
-# The interpreter a heredoc is fed to, as it appears on the line that opens the document.
-_HEREDOC_PYTHON_VERB = re.compile(r"(?:^|\s)(?:[A-Za-z0-9_./-]*/)?python(?:\d+(?:\.\d+)*)?(?:\s|$)")
-# An interpreter word and the whitespace after it; the options that may follow it are walked by
-# _python_c_payload_start, not matched here.
-_PYTHON_INTERPRETER_WORD = re.compile(r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9_./-]*/)?python(?:\d+(?:\.\d+)*)?\s+")
-_COMMAND_SEPARATORS = frozenset(";&|")
-_ASCII_LETTERS = frozenset(string.ascii_letters)
-# Where a ``python -c`` payload word ends, by the quote it opens with: a single-quoted word at the next quote, a
-# double-quoted one at the next quote no backslash escapes, a bare word at whitespace or a command separator.
-_PAYLOAD_WORD_BODY = {
-    "'": re.compile(r"[^']*"),
-    '"': re.compile(r'(?:[^"\\]|\\.)*', re.DOTALL),
-    "": re.compile(r"[^\s;&|]*"),
-}
-# An interpreter as a simple command's verb, which _simple_commands has already reduced to a basename, so
-# `/usr/bin/python3.11` arrives here as `python3.11`.
-_PYTHON_VERB = re.compile(r"^python(?:\d+(?:\.\d+)*)?$")
-# A shell whose ``-c`` argument is another command line rather than one of its own.
-_SHELL_VERBS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
-
-
-def _unquote(token: str) -> str:
-    """Strip surrounding whitespace and one layer of shell quoting."""
-    return token.strip().strip("'\"")
-
-
-def _short_option_value(args: Sequence[str], letter: str) -> str:
-    """What a short option carries, however it was written, or \"\"."""
-    for index, arg in enumerate(args):
-        if not arg.startswith("-") or arg.startswith("--"):
-            continue
-        cluster = arg[1:]
-        position = cluster.find(letter)
-        if position < 0:
-            continue
-        attached = cluster[position + 1 :]
-        if attached:
-            return attached
-        return args[index + 1] if index + 1 < len(args) else ""
-    return ""
-
-
-def _operator_segments(text: str) -> Iterator[str]:
-    """Split shell text on the operators that separate commands, respecting quotes."""
-    for line in text.split("\n"):
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        segment: list[str] = []
-        try:
-            for token in lexer:
-                if token and set(token) <= {"&", "|", ";"}:
-                    yield shlex.join(segment) if segment else ""
-                    segment = []
-                    continue
-                segment.append(token)
-        except ValueError:
-            yield from re.split(r"(?:&&|\|\||[;|&])", line)
-            continue
-        yield shlex.join(segment) if segment else ""
-
-
-def _simple_commands(text: str) -> Iterator[tuple[str, list[str]]]:
-    """Split shell text into simple commands, each as its verb and arguments."""
-    for segment in _operator_segments(text):
-        try:
-            words = shlex.split(segment)
-        except ValueError:
-            words = segment.split()
-        index = 0
-        while index < len(words) and (
-            _SHELL_ASSIGNMENT.match(words[index]) or os.path.basename(_unquote(words[index])) in _BASH_CMD_WRAPPERS
-        ):
-            index += 1
-        if index >= len(words):
-            continue
-        yield os.path.basename(_unquote(words[index])), words[index + 1 :]
-        if index:
-            for position in range(index + 1, len(words)):
-                yield (
-                    os.path.basename(_unquote(words[position])),
-                    words[position + 1 :],
-                )
-
-
-def _skip_whitespace(text: str, position: int) -> int:
-    while position < len(text) and text[position].isspace():
-        position += 1
-    return position
-
-
-def _python_c_payload_start(command: str, cursor: int) -> int | None:
-    """Where the payload of the next ``python [options] -c`` at or after ``cursor`` starts, or None.
-
-    The options between the interpreter and ``-c`` (``-`` and an ASCII letter, then anything up to whitespace
-    or a command separator, then whitespace) are walked one word at a time, so a long run of them costs linear
-    time. When the run holds ``-c`` more than once, the payload follows the last one.
-    """
-    for interpreter in _PYTHON_INTERPRETER_WORD.finditer(command, cursor):
-        position, payload_start = interpreter.end(), None
-        while command.startswith("-", position) and command[position + 1 : position + 2] in _ASCII_LETTERS:
-            word_end = position + 1
-            while word_end < len(command) and not (
-                command[word_end].isspace() or command[word_end] in _COMMAND_SEPARATORS
-            ):
-                word_end += 1
-            next_word = _skip_whitespace(command, word_end)
-            if next_word == word_end:
-                break
-            if command[position:word_end] == "-c":
-                payload_start = next_word
-            position = next_word
-        if payload_start is not None:
-            return payload_start
-    return None
-
-
-def _python_command_payloads(command: str) -> list[tuple[str, int, int]]:
-    """Extract ``python -c`` payloads with a linear quoted-string scan."""
-    payloads: list[tuple[str, int, int]] = []
-    cursor = 0
-    while True:
-        start = _python_c_payload_start(command, cursor)
-        if start is None:
-            break
-        if start >= len(command):
-            break
-
-        quote = command[start] if command[start] in {"'", '"'} else ""
-        content_start = start + 1 if quote else start
-        end = _PAYLOAD_WORD_BODY[quote].match(command, content_start).end()
-        if quote and not command.startswith(quote, end):
-            cursor = start + 1
-            continue
-        payload_end = end + 1 if quote else end
-        try:
-            source = shlex.split(command[start:payload_end])[0]
-        except (ValueError, IndexError):
-            cursor = max(payload_end, start + 1)
-            continue
-        payloads.append((source, content_start, end))
-        cursor = payload_end
-    return payloads
-
-
-def _heredoc_payloads(command: str) -> list[tuple[str, int, int]]:
-    """Extract every heredoc body with its span, as ``(source, start, end)``.
-
-    A heredoc the surrounding line does not feed to an interpreter yields an
-    empty source: there is no program to parse, but its span is still reported
-    so the caller blanks the document instead of scanning it as shell text.
-    """
-    payloads: list[tuple[str, int, int]] = []
-    for match in _PYTHON_HEREDOC.finditer(command):
-        line_start = command.rfind("\n", 0, match.start()) + 1
-        prefix = command[line_start : match.start()]
-        source = match.group(2) if _HEREDOC_PYTHON_VERB.search(prefix) else ""
-        payloads.append((source, match.start(), match.end()))
-    return payloads
-
-
-def _blank_heredocs(text: str, spans: Sequence[tuple[int, int]]) -> str:
-    """Blank heredoc bodies, keeping their newlines.
-
-    A heredoc body occupies whole lines of the command, so the newlines around
-    it are the command's own: dropping them would join the line before the
-    ``<<`` to the line after the terminator.
-    """
-    if not spans:
-        return text
-    chars = list(text)
-    for start, end in spans:
-        for index in range(start, end):
-            if chars[index] != "\n":
-                chars[index] = " "
-    return "".join(chars)
-
-
-def _blank_quoted_payloads(text: str, spans: Sequence[tuple[int, int]]) -> str:
-    """Blank quoted payloads whole, newlines included.
-
-    A ``python -c`` program sits inside one quoted word, so its newlines belong
-    to the program, not to the shell. Keeping them would split the rest of the
-    command across lines and leave each half with an unmatched quote -- which is
-    how a write verb gets separated from the protected path it names.
-    """
-    if not spans:
-        return text
-    chars = list(text)
-    for start, end in spans:
-        chars[start:end] = " " * (end - start)
-    return "".join(chars)
-
-
-def _is_disposable_redirect_target(raw: str) -> bool:
-    """Whether a redirect destination is a scratch sink that no protected file can hide behind."""
-    target = raw.strip().strip("'\"")
-    return not target or target == "/dev/null" or target.startswith(("/tmp/", "$tmp", "${tmp"))
 
 
 @dataclass(frozen=True)
@@ -313,153 +79,6 @@ class _ProtectedFileState:
     error: str = ""
 
 
-def _fold_literal_path(node: ast.AST | None, constants: dict[str, str]) -> str | None:
-    """Fold an expression into the literal path it names, or None when it names none.
-
-    ``constants`` carries the names already bound to a literal path earlier in
-    the same module, so a script that assigns its output path once and writes
-    through the name still resolves.
-    """
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.Name):
-        return constants.get(node.id)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        left = _fold_literal_path(node.left, constants)
-        right = _fold_literal_path(node.right, constants)
-        return str(Path(left) / right) if left is not None and right is not None else None
-    if isinstance(node, ast.Call):
-        return _fold_literal_path_call(node, constants)
-    return None
-
-
-def _fold_literal_path_call(node: ast.Call, constants: dict[str, str]) -> str | None:
-    """Fold the call shapes that still name a literal path: ``Path``, ``.resolve``, ``os.path.join``."""
-    if isinstance(node.func, ast.Name):
-        if node.func.id == "Path" and node.args:
-            return _fold_literal_path(node.args[0], constants)
-        return None
-    if not isinstance(node.func, ast.Attribute):
-        return None
-    if node.func.attr in {"resolve", "absolute"}:
-        return _fold_literal_path(node.func.value, constants)
-    if _is_os_path_join(node.func):
-        parts = [_fold_literal_path(arg, constants) for arg in node.args]
-        if parts and all(part is not None for part in parts):
-            return os.path.join(*(part for part in parts if part is not None))
-    return None
-
-
-def _is_os_path_join(func: ast.Attribute) -> bool:
-    """Whether an attribute call target is literally ``os.path.join``."""
-    return (
-        func.attr == "join"
-        and isinstance(func.value, ast.Attribute)
-        and func.value.attr == "path"
-        and isinstance(func.value.value, ast.Name)
-        and func.value.value.id == "os"
-    )
-
-
-def _bind_literal_path(node: ast.Assign | ast.AnnAssign, constants: dict[str, str]) -> None:
-    """Bind each name this assignment targets to the literal path it was given."""
-    value = _fold_literal_path(node.value, constants)
-    if value is None:
-        return
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    for target in targets:
-        if isinstance(target, ast.Name):
-            constants[target.id] = value
-
-
-def _open_write_targets(node: ast.Call, constants: dict[str, str]) -> list[ast.AST | None] | None:
-    """Nodes naming what an ``open``-family call writes, or None when it opens nothing for writing.
-
-    A ``[None]`` return says the call writes somewhere the analysis could not
-    name -- the mode itself did not resolve, so the path cannot be cleared.
-    """
-    is_builtin_open = isinstance(node.func, ast.Name) and node.func.id == "open"
-    is_io_open = (
-        isinstance(node.func, ast.Attribute)
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "io"
-        and node.func.attr == "open"
-    )
-    is_path_open = isinstance(node.func, ast.Attribute) and node.func.attr == "open" and not is_io_open
-    if not (is_builtin_open or is_io_open or is_path_open):
-        return None
-    positional_mode_index = 0 if is_path_open else 1
-    mode_node = (
-        node.args[positional_mode_index]
-        if len(node.args) > positional_mode_index
-        else next((keyword.value for keyword in node.keywords if keyword.arg == "mode"), None)
-    )
-    mode = _fold_literal_path(mode_node, constants) if mode_node is not None else "r"
-    if mode is None:
-        return [None]
-    if not any(flag in mode for flag in "wax+"):
-        return None
-    return [node.func.value if is_path_open else (node.args[0] if node.args else None)]
-
-
-def _method_write_targets(node: ast.Call) -> list[ast.AST] | None:
-    """Nodes naming what a write method or ``shutil``/``os`` helper writes, or None when it writes nothing."""
-    if not isinstance(node.func, ast.Attribute):
-        return None
-    attribute = node.func.attr
-    receiver = node.func.value
-    if attribute in {"write_text", "write_bytes", "unlink", "rmdir"}:
-        return [receiver]
-    if isinstance(receiver, ast.Name) and receiver.id == "shutil" and attribute in _SHUTIL_WRITE_CALLS:
-        return list(node.args[:1] if attribute == "rmtree" else node.args[:2])
-    if isinstance(receiver, ast.Name) and receiver.id == "os" and attribute in {"rename", "replace"}:
-        return list(node.args[:2])
-    if attribute in {"rename", "replace"}:
-        return [receiver, *node.args[:1]]
-    return None
-
-
-class _WriteTargetSet:
-    """The paths one script writes, and whether any write stayed unresolved."""
-
-    def __init__(self) -> None:
-        self.paths: set[str] = set()
-        self.ambiguous = False
-        self.found_write = False
-
-    def record(self, nodes: Sequence[ast.AST | None], constants: dict[str, str]) -> None:
-        """Book one write call: its targets when they resolve, ambiguity when they do not."""
-        self.found_write = True
-        for node in nodes:
-            resolved = _fold_literal_path(node, constants)
-            if resolved is None:
-                self.ambiguous = True
-            else:
-                self.paths.add(resolved)
-
-
-def _python_write_targets(source: str) -> tuple[set[str], bool, bool]:
-    """Return resolved write targets, ambiguity, and whether writes were found."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return set(), True, bool(_INLINE_WRITE_INTENT.search(source))
-
-    constants: dict[str, str] = {}
-    written = _WriteTargetSet()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            _bind_literal_path(node, constants)
-        if not isinstance(node, ast.Call):
-            continue
-        targets = _open_write_targets(node, constants)
-        if targets is None:
-            targets = _method_write_targets(node)
-        if targets is not None:
-            written.record(targets, constants)
-    return written.paths, written.ambiguous, written.found_write
-
-
 class InSessionGate:
     """Per-iteration harness-protection gate driving the Stop hook."""
 
@@ -470,13 +89,16 @@ class InSessionGate:
         *,
         baseline_case_times: dict | None = None,
         best_mean_case_speedup: float | None = None,
+        starts_on_measured_candidate: bool = False,
     ):
         driver_script, kernel_file = measurement.driver_script, scope.kernel_file
         self.driver_script = driver_script
-        # The wrapper script this session must reach the driver through, when a caller interposed one.
-        self.interposed_driver_path = measurement.interposed_driver_path or ""
+        # How this session reaches a device it shares with other lanes; None when the device is its own.
+        self.device = measurement.device
+        self.gain_required = measurement.gain_required
         self.snr_threshold = measurement.snr_threshold
         self.bench_repeat = measurement.bench_repeat
+        self.case_aggregate = measurement.case_aggregate
         self.baseline_case_times = dict(baseline_case_times or {})
         self.best_mean_case_speedup = best_mean_case_speedup
         # Correctness-only phase (e.g. PORT): the gate requires ONLY correctness and never runs the perf gate (no
@@ -514,8 +136,9 @@ class InSessionGate:
         # outer loop force-REVERTs it. "validation_timeout" — full-suite correctness timed out; the outer loop
         # performs the one authoritative retry. "jit_rebuild_unavailable" — the workspace could not assert a rebuild
         # of the edited sources, so nothing was measured in-session; the candidate is untouched and the outer loop
-        # measures it itself. "no_changes" — the stop left no tracked implementation change from HEAD, so there was no
-        # candidate to measure. "gate_error" — the gate itself raised; fail OPEN.
+        # measures it itself. "no_changes" — the stop left no tracked implementation change from HEAD, or left exactly
+        # the measured candidate the session started on, so there was no candidate of its own to measure.
+        # "gate_error" — the gate itself raised; fail OPEN.
         self.end_reason = ""
         # Real failure signals seen this session (block reasons: compile errors, "correct but not faster", …).
         self.findings: list[str] = []
@@ -530,6 +153,10 @@ class InSessionGate:
             if p:
                 self.protected_abs.add(os.path.normpath(os.path.abspath(p)))
         self.workspace_root = self._infer_workspace_root(scope.workspace, driver_script, kernel_file)
+        # A session that merges a round starts on a lane's result rather than on HEAD, and a stop that leaves that as
+        # it was has no candidate of its own to measure. Any other session's uncommitted start is its own to answer
+        # for -- a retried PORT attempt starts on the attempt before it -- so nothing is remembered for it.
+        self._found_fingerprint = self._workspace_fingerprint() if starts_on_measured_candidate else None
 
         globs = list(_DEFAULT_PROTECTED_GLOBS)
         # Repository tasks ship the reference/test implementation INSIDE the repo tree (e.g. AITER's
@@ -561,7 +188,7 @@ class InSessionGate:
         return self.stage_timeout_sec + benchmark_budget + 120
 
     # ── hook wiring ──────────────────────────────────────────────────────────
-    def make_agent_hooks(self, *, stop_check: bool = True):
+    def make_agent_hooks(self):
         """Build provider-neutral lifecycle hooks for capable backends."""
         from kernelforge.agent_backends.base import AgentHook, AgentHooks
 
@@ -577,17 +204,7 @@ class InSessionGate:
                 ),
             ],
             # Stop: harness protection, then canonical correctness+bench self-check.
-            stop=(
-                [
-                    AgentHook(
-                        matcher="",
-                        callback=self._on_stop,
-                        timeout_sec=self.hook_timeout_sec,
-                    )
-                ]
-                if stop_check
-                else []
-            ),
+            stop=[AgentHook(matcher="", callback=self._on_stop, timeout_sec=self.hook_timeout_sec)],
         )
 
     # ── path helpers ─────────────────────────────────────────────────────────
@@ -659,6 +276,30 @@ class InSessionGate:
             raise RuntimeError("candidate diff fingerprint requires a workspace")
         diff = git("diff", "HEAD", "--", ".", cwd=self.workspace_root).stdout
         return hashlib.sha256(diff.encode()).hexdigest()
+
+    def _workspace_fingerprint(self) -> str | None:
+        """Fingerprint what a candidate is made of: the tracked diff from HEAD and the new files git does not ignore.
+
+        A new file is told apart by its size and modification time, not its bytes, so a workspace that carries large
+        untracked build output costs no more to fingerprint. None where the workspace cannot be read; a fingerprint
+        that is missing or differs only ever sends a stop on to be measured.
+        """
+        root = self.workspace_root
+        if root is None:
+            return None
+        try:
+            digest = hashlib.sha256(self._candidate_diff_sha256().encode())
+            names = git_bytes("ls-files", "--others", "--exclude-standard", "-z", "--", ".", cwd=root).stdout
+            for name in sorted(filter(None, names.split(b"\0"))):
+                found = os.lstat(os.path.join(os.fsencode(root), name))
+                digest.update(b"\0%b\0%d\0%d" % (name, found.st_size, found.st_mtime_ns))
+        except (GitError, OSError):
+            return None
+        return digest.hexdigest()
+
+    def _workspace_is_as_found(self) -> bool:
+        """Whether the workspace holds exactly what this session started on."""
+        return self._found_fingerprint is not None and self._workspace_fingerprint() == self._found_fingerprint
 
     def _protected_key(self, path: Path) -> str:
         root = self.workspace_root
@@ -826,17 +467,6 @@ class InSessionGate:
                 self.findings.append(finding[:1200])
         return reason
 
-    @staticmethod
-    def _remove_filesystem_path(path: Path) -> None:
-        try:
-            metadata = path.lstat()
-        except FileNotFoundError:
-            return
-        if stat.S_ISDIR(metadata.st_mode) and not stat.S_ISLNK(metadata.st_mode):
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-
     def restore_protected_files(self) -> None:
         """Restore the complete protected inventory to its pre-session state."""
 
@@ -857,7 +487,7 @@ class InSessionGate:
         ):
             added = current[key]
             if added.kind != "missing":
-                self._remove_filesystem_path(added.path)
+                remove_filesystem_path(added.path)
 
         for key, state in baseline.items():
             if state.error:
@@ -867,9 +497,9 @@ class InSessionGate:
                 continue
             path = state.path
             if state.kind == "missing":
-                self._remove_filesystem_path(path)
+                remove_filesystem_path(path)
                 continue
-            self._remove_filesystem_path(path)
+            remove_filesystem_path(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             if state.kind == "file":
                 path.write_bytes(state.content)
@@ -967,52 +597,23 @@ class InSessionGate:
             return ""
         # Every inline Python payload is parsed on its own, then blanked out so the
         # textual scans below never read a quoted program as shell text.
-        remainder = command
-        for find_payloads, blank in (
-            (_heredoc_payloads, _blank_heredocs),
-            (_python_command_payloads, _blank_quoted_payloads),
-        ):
-            payloads = find_payloads(remainder)
-            for source, _start, _end in payloads:
-                reason = self._python_write_deny_reason(source)
-                if reason:
-                    return reason
-            remainder = blank(remainder, [(start, end) for _source, start, end in payloads])
+        sources, remainder = inline_programs(command)
+        for source in sources:
+            reason = self._python_write_deny_reason(source)
+            if reason:
+                return reason
         return (
             self._redirect_deny_reason(remainder)
             or self._write_verb_deny_reason(remainder)
             or self._inline_write_deny_reason(remainder)
         )
 
-    def _bash_bypass_reason(self, command: str) -> str:
-        """WHY a Bash command reaches the driver around its wrapper, or \"\"."""
-        driver_base = os.path.basename(self.driver_script)
-        if not self.interposed_driver_path or not command or not driver_base:
+    def _device_bypass_reason(self, command: str) -> str:
+        """WHY a Bash command would reach the shared device around its queue, or \"\"."""
+        if self.device is None:
             return ""
-        driver_stem = os.path.splitext(driver_base)[0]
-        run_base = os.path.basename(_unquote(self.interposed_driver_path))
-        for verb, args in _simple_commands(command):
-            if verb == run_base:
-                continue
-            if verb == driver_base:
-                return f"`{verb}` runs the driver outside `{run_base}`"
-            if verb in _SHELL_VERBS:
-                # A nested shell carries its command line inside one word, so the split above cannot see into it.
-                nested = self._bash_bypass_reason(_short_option_value(args, "c"))
-                if nested:
-                    return nested
-                continue
-            if not _PYTHON_VERB.match(verb):
-                continue
-            # An interpreter reaches the driver by module as readily as by path, and `-m` names it without the suffix
-            # the path carries, so the scan below cannot see it.
-            module = _short_option_value(args, "m")
-            if module and module.rsplit(".", 1)[-1] == driver_stem:
-                return f"`{verb} -m {module}` runs the driver outside `{run_base}`"
-            # Every non-option word, not just the first.
-            if any(os.path.basename(_unquote(arg)) == driver_base for arg in args if not arg.startswith("-")):
-                return f"`{verb} {driver_base}` runs the driver outside `{run_base}`"
-        return ""
+        match = _DEVICE_VISIBILITY_MENTION.search(command or "")
+        return f"`{match.group(0)}` selects a device outside the queue" if match else ""
 
     # ── hooks ────────────────────────────────────────────────────────────────
     async def _on_pre_edit(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
@@ -1051,7 +652,7 @@ class InSessionGate:
         }
 
     async def _on_pre_bash(self, input_data: dict, tool_use_id: str | None, context: Any) -> dict:
-        """Deny shell writes to protected harness files, and driver runs that would go around the command this session must measure through."""
+        """Deny shell writes to protected harness files, device selection around the queue, and host-wide kills."""
         if input_data.get("tool_name", "") != "Bash":
             return {}
         command = self._bash_command(input_data)
@@ -1067,24 +668,27 @@ class InSessionGate:
                     "do not edit it; modify only kernel implementation files."
                 ),
             )
-        reason = self._bash_bypass_reason(command)
+        reason = self._device_bypass_reason(command)
         if reason:
-            driver_base = os.path.basename(self.driver_script)
             return self._deny_bash(
                 command,
                 reason=reason,
-                finding="DENIED driver run outside the interposed command",
+                finding="DENIED device selection outside the device queue",
                 told=(
-                    f"Run the driver as `python3 {self.interposed_driver_path}` "
-                    f"instead. It passes every argument through to "
-                    f"{driver_base} unchanged, writes nothing of its own and "
-                    "returns its exit status — but it first takes a lock on the "
-                    "GPU this session shares with others running right now. "
-                    "Timing two kernels on one device at once corrupts both "
-                    "numbers, including the ones this session is judged on. It "
-                    "may sit silent before it starts; that wait is another "
-                    "session's benchmark, not a hang."
+                    "This session shares its GPU with other sessions, so no device is visible to a command it starts "
+                    f"directly. Run every command that needs the GPU as `python3 {self.device.runner} <command>`: it "
+                    "waits its turn, makes the device visible to that command and runs it unchanged. Timing two "
+                    "kernels on one device at once corrupts both numbers, including the ones this session is judged "
+                    "on."
                 ),
+            )
+        reason = host_wide_kill_reason(command)
+        if reason:
+            return self._deny_bash(
+                command,
+                reason=reason,
+                finding="DENIED process kill that chooses its targets by name across the host",
+                told=pattern_kill_denial(reason),
             )
         return {}
 
@@ -1129,12 +733,15 @@ class InSessionGate:
         return self._allow()
 
     def _stop_without_candidate(self) -> dict:
-        """Allow a stop that leaves nothing changed from HEAD: there is no candidate to validate or bench."""
+        """Allow a stop that leaves the workspace as the session found it: it has no candidate of its own to bench."""
         self.end_reason = "no_changes"
         self.last_wall_ms = None
         self.last_mean_case_speedup = None
         self.last_bench_result = None
-        self._log("ALLOW (no tracked changes from HEAD; nothing to measure) edit=0")
+        if self.edit_count:
+            self._log(f"ALLOW (the workspace is as this session found it; nothing to measure) edit={self.edit_count}")
+        else:
+            self._log("ALLOW (no tracked changes from HEAD; nothing to measure) edit=0")
         return self._allow()
 
     def _record_insession_bench(
@@ -1170,13 +777,23 @@ class InSessionGate:
             "Keep the kernel correct and try a DIFFERENT optimization to reduce wall time, then continue."
         )
 
+    def _allow_for_the_merge(self, mean_case_speedup: float) -> dict:
+        """Allow a correct candidate whose round has other lanes: its measurement is the merge's to use."""
+        self.passed = True
+        self.end_reason = _END_CONVERGED
+        self._log(
+            f"ALLOW (correct; mean case speedup {mean_case_speedup:.6f}x recorded for the round's merge) "
+            f"edit={self.edit_count}"
+        )
+        return self._allow()
+
     async def _stop_performance_verdict(self) -> dict:
         """Bench the correct candidate and allow only when it clears the KEEP bar."""
         self.last_wall_ms = None
         self.last_mean_case_speedup = None
         self.last_bench_result = None
         bench = await measure_wallclock(
-            BenchRun(self.driver_script, driver_args=[], repeat=self.bench_repeat),
+            BenchRun(self.driver_script, driver_args=[], repeat=self.bench_repeat, env=self._measurement_env()),
             measurements=KEEP_MEASUREMENT_COUNT,
             timeout_sec=self.bench_timeout_sec,
         )
@@ -1193,6 +810,7 @@ class InSessionGate:
                 bench,
                 self.baseline_case_times,
                 expected_measurements=KEEP_MEASUREMENT_COUNT,
+                aggregate=self.case_aggregate,
             )
         except CaseCoverageError as error:
             self._log(f"BLOCK (case coverage failed: {error})")
@@ -1211,13 +829,16 @@ class InSessionGate:
             )
         self._record_insession_bench(bench, wall, mean_case_speedup, measurement_scores)
 
+        if not self.gain_required:
+            return self._allow_for_the_merge(mean_case_speedup)
+
         required = required_keep_speedup(self.best_mean_case_speedup, measurement_scores)
         if passes_keep_threshold(
             measurement_scores,
             best_mean_case_speedup=self.best_mean_case_speedup,
         ):
             self.passed = True
-            self.end_reason = "converged"
+            self.end_reason = _END_CONVERGED
             self._log(
                 f"ALLOW (correct + faster: mean case speedup mean score={mean_case_speedup:.6f}x >= {required:.6f}x "
                 f"from scores={[round(score, 6) for score in measurement_scores]}; raw mean {wall} ms) "
@@ -1227,8 +848,31 @@ class InSessionGate:
 
         return self._block_not_faster(mean_case_speedup, wall, required)
 
+    def _measurement_env(self):
+        """The environment overlay this gate's driver runs take: a lane's own, none for a session with its own device."""
+        return dict(self.device.environment) if self.device is not None else None
+
     async def _stop_candidate_verdict(self) -> dict:
-        """Run in-session correctness (and performance) and allow or block the stop."""
+        """Run in-session correctness (and performance) and allow or block the stop, holding a shared device for both."""
+        if self.device is None:
+            return await self._measure_candidate()
+        async with DeviceQueue(self.device.queue_root).held_async() as waited:
+            started = time.monotonic()
+            try:
+                return await self._measure_candidate()
+            finally:
+                append_usage(
+                    self.device.usage_log,
+                    usage_record(
+                        lane=self.device.lane,
+                        command="stop check",
+                        wait_sec=waited,
+                        hold_sec=time.monotonic() - started,
+                    ),
+                )
+
+    async def _measure_candidate(self) -> dict:
+        """Correctness, then performance unless the phase is correctness-only; allow or block the stop on them."""
         # Ensure the canonical check compiles the kernel the agent has on disk RIGHT NOW: the SDK hook may run in a
         # subprocess that did not inherit the loop's AITER_REBUILD, so (re)assert it here. Its measurement is the one
         # the outer loop reuses, so a shard chosen from a stale source list would decide keep/revert on the previous
@@ -1250,6 +894,7 @@ class InSessionGate:
             driver_args=[],
             snr_threshold=self.snr_threshold,
             timeout_sec=self.stage_timeout_sec,
+            env=self._measurement_env(),
         )
         if not corr.get("passed"):
             outcome = str(corr.get("outcome") or "correctness_failure")
@@ -1274,7 +919,7 @@ class InSessionGate:
         # Correctness-only phase (e.g. PORT): there is no performance requirement, so a CORRECT kernel is done.
         if self.correctness_only:
             self.passed = True
-            self.end_reason = "converged"
+            self.end_reason = _END_CONVERGED
             self._log(f"ALLOW (correct; correctness-only phase) edit={self.edit_count}")
             return self._allow()
         return await self._stop_performance_verdict()
@@ -1290,12 +935,14 @@ class InSessionGate:
             if protected_delta:
                 return self._stop_for_protected_harness(protected_delta)
 
-            # An unchanged tree is the incumbent: benching it again could only block on noise.
+            # An unchanged tree is the incumbent, and the lane a merge started on has its own measurement: benching
+            # either again could only block on noise. Whether what the workspace holds is kept is the outer loop's
+            # canonical measurement to decide.
             try:
                 self.edit_count = len(self._changed_implementation_paths())
             except (GitError, OSError) as error:
                 return self._allow_unmeasured(f"{type(error).__name__}: {error}")
-            if not self.edit_count:
+            if not self.edit_count or self._workspace_is_as_found():
                 return self._stop_without_candidate()
 
             # Budget (bounded so the gate never hangs the session). Checked before the (GPU-costly) canonical

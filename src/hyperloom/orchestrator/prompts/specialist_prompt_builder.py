@@ -23,7 +23,7 @@ from typing import Any
 from hyperloom_common.coerce import first_text
 from hyperloom.common.prompt_safety import defang_prompt_structure
 from hyperloom.inference_optimizer.framework_registry import python_package
-from .agentx_context import corpus_lines, grading_lines
+from .native_server_blocks import carries_timing_lines, native_server_blocks
 from .roofline_evidence_section import roofline_evidence_section
 from .proposal_schemas import (
     EXPLORE_VARIANT_CONTRACT,
@@ -31,7 +31,7 @@ from .proposal_schemas import (
     UPSTREAM_CANDIDATE_CONTRACT,
     UPSTREAM_CANDIDATE_EXAMPLE,
 )
-from .specialist_focus import _DOMAIN_FOCUS_TEMPLATES, _is_agentx
+from .specialist_focus import _DOMAIN_FOCUS_TEMPLATES
 from .specialist_prompt_text import (
     IDENTITY_MANDATE_LINES,
     ORCHESTRATOR_CHANNEL_LINES,
@@ -41,15 +41,25 @@ from .specialist_prompt_text import (
 from ..measurement.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
 
 from ..specialists.domains import domain_for_tag
+from ..specialists.option_reviews import review_request
 from ..specialists.profile import MODE_PATCH
 from ..specialists.prompt_inputs import SpecialistPromptInputs
-
-
-_NONE_PLACEHOLDER = "(none)"
+from .specialist_context_sections import (
+    _NONE_PLACEHOLDER,
+    _section_execution_budget,
+    _section_experience_kb,
+    _section_gap,
+    _section_hardware,
+    _section_kb_context,
+    _section_lessons,
+    _section_pitfalls,
+    _section_recipe,
+    _section_runtime_findings,
+)
 
 
 # Per-task-kind brief appended by _section_mandate; only the per-dispatch dynamic
-# context (PR lead, critic feedback, apply errors, residual questions) lives in
+# context (PR lead, apply errors, residual questions) lives in
 # ``inp.notes``. Boilerplate that is the same for every dispatch of a given kind
 # lives here so it is maintained in one place.
 _TASK_KIND_BRIEFS: dict[str, str] = {
@@ -92,8 +102,8 @@ def _authors_patches(inp: SpecialistPromptInputs) -> bool:
     return inp.mode == MODE_PATCH
 
 
-#: Throughput domains whose focus block offers flags first, so the coda has
-#: something to raise the sights from. ``enablement_specialist`` is absent
+#: Throughput domains that can answer a gap with a flag or with source, so the
+#: coda raises the sights from the former. ``enablement_specialist`` is absent
 #: because its ladder book says climb only as far as runnability needs;
 #: ``framework_rewrite_specialist`` because it authors source rewrites and
 #: nothing else, and already carries its own "Where the wins are" taxonomy;
@@ -117,7 +127,7 @@ def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
         "",
         "### Altitude — where the durable wins are",
         "",
-        "The flags above are cheap to validate and their ceiling is fixed by",
+        "Flags and env vars are cheap to validate and their ceiling is fixed by",
         "whoever wired them up; a source change moves that ceiling and keeps",
         "paying in later rounds. When the cheap levers do not close the gap, stop",
         "permuting them and read the source for:",
@@ -130,8 +140,8 @@ def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
         "  fires when it should not. Fixing it is a KEEP like any other.",
         "- **Component usage this architecture argues against** — the order,",
         "  granularity or fusion of the pieces, not their settings.",
-        "Deliver a unified diff in your worktree `patches/` dir, small (target ≤5",
-        "files) and grounded: a patch you cannot point at a profile line or a",
+        "Deliver a unified diff in your worktree `patches/` dir, small",
+        "and grounded: a patch you cannot point at a profile line or a",
         "source predicate is budget spent for nothing.",
     ]
 
@@ -163,11 +173,11 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
     if _authors_patches(inp):
         capability_line = (
             "probe the host via Bash, **author source patches into your isolated"
-            " worktree**, and use as many of your ``max_turns`` LLM turns as you need"
+            " worktree**, and use as many LLM turns as you need"
         )
         deliverable_line = "(Section 8) carrying ``proposal_set`` + ``patches_written``. The hard"
     else:
-        capability_line = "probe the host via Bash, and use as many of your ``max_turns`` LLM turns as you need"
+        capability_line = "probe the host via Bash, and use as many LLM turns as you need"
         deliverable_line = "(Section 8) carrying ``proposal_set``. The hard"
     if inp.allocated_gpu_ids:
         leaf_examples = "bench N candidates of one lever at once, or read several subsystems"
@@ -210,6 +220,7 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
     if inp.allocated_gpu_ids:
         body.extend(_gpu_autonomy_block(inp))
     body.extend(_cpu_selfcheck_block(inp))
+    body.extend(native_server_blocks(inp))
     if inp.auto_retry_reason.strip():
         body.extend(_auto_retry_note_block(inp))
     return body
@@ -217,9 +228,7 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
 
 def _auto_retry_note_block(inp: SpecialistPromptInputs) -> list[str]:
     """Heads-up block when this dispatch is a bounded auto-retry of a prior
-    transient (timeout / crash / stale-heartbeat) attempt. Advisory only —
-    the mandate is unchanged; the note nudges the specialist to scope its work
-    so it finishes within budget this time.
+    transient (timeout / crash / stale-heartbeat) attempt.
 
     Args:
         inp: The specialist prompt inputs (reads ``auto_retry_reason``).
@@ -234,11 +243,6 @@ def _auto_retry_note_block(inp: SpecialistPromptInputs) -> list[str]:
         "",
         "Your previous attempt on this task did NOT finish cleanly — the "
         f"Coordinator is re-dispatching you. Reason: ``{reason}``.",
-        "This is a transient infrastructure failure (a timeout, crash, or "
-        + "silent hang), not a rejection of the approach. Scope your "
-        + "investigation so you reach a single ``specialist_done`` within "
-        + "``max_turns`` this time: prefer fewer, higher-confidence probes, "
-        + "and avoid long-running shell that risks the same timeout.",
     ]
 
 
@@ -344,8 +348,7 @@ def _freeform_block(inp: SpecialistPromptInputs) -> list[str]:
         f"> {desc}",
         "",
         "Set ``scope='freeform'`` on each proposal. Your single deliverable is "
-        + f"still ONE ``specialist_done`` carrying {deliverable}. Never "
-        + "self-report numeric speedups — the Coordinator measures gain.",
+        + f"still ONE ``specialist_done`` carrying {deliverable}.",
     ]
 
 
@@ -353,7 +356,7 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
     """Cross-domain mandate appended when ``scope == 'domains'``. The
     single deliverable is still
     ONE ``specialist_done``; the difference is the patch may span every domain
-    in scope and the Critic will hold it to the cross-domain rules.
+    in scope.
 
     Args:
         inp: The specialist prompt inputs (reads ``extra_focus_tags`` /
@@ -372,17 +375,6 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
         + "together when (and only when) the change must happen jointly — a "
         + "combination no single-domain specialist could surface from within "
         + "its own boundary.",
-        "",
-        "In your ``specialist_done`` you MUST justify the combination:",
-        "- give an independent rationale for the change **within each domain** " + "in scope;",
-        "- name the **coupling points** (why these changes must land together) "
-        + "and at least one **side effect** of the combination;",
-        "- show this is genuine cross-domain synthesis, not a concatenation of "
-        + "two independent single-domain edits (that is an explore grid combo, "
-        + "not a cross-domain patch).",
-        "Set ``scope='domains'`` on the proposal so the Critic attaches the "
-        + "cross-domain review rules. Never self-report numeric speedups — the "
-        + "Coordinator measures gain.",
     ]
 
 
@@ -440,10 +432,10 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
         rows.extend(
             [
                 "",
-                "Already tried this session — avoid the same or equivalent change:",
+                "Already tried this session:",
             ]
         )
-        for att in inp.prior_attempts[:20]:
+        for att in inp.prior_attempts:
             ref = first_text(att.get("ref"))
             if not ref:
                 continue
@@ -463,7 +455,7 @@ def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
 
     if not (inp.baseline_tput > 0 or inp.keep_threshold_pct > 0):
         return []
-    rows = ["", "Run status (read-only context; do NOT re-state these as your own measurements):"]
+    rows = ["", "Run status (read-only context):"]
     if inp.baseline_tput > 0:
         rows.append(f"- baseline: {format_primary_metric(inp.framework, inp.baseline_tput)}")
     if inp.current_tput > 0:
@@ -476,459 +468,9 @@ def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
         rows.append(f"- KEEP threshold this cycle: {inp.keep_threshold_pct:.2f}%")
     if inp.applied_stack:
         stack_items = ", ".join(
-            f"{e.get('variant_name', '?')} ({e.get('gain_pct', 0):+.2f}%)" for e in inp.applied_stack[:6]
+            f"{e.get('variant_name', '?')} ({e.get('gain_pct', 0):+.2f}%)" for e in inp.applied_stack
         )
         rows.append(f"- applied stack: {stack_items}")
-    return rows
-
-
-# Section 2 — Hardware context
-def _section_hardware(inp: SpecialistPromptInputs) -> list[str]:
-    """Render Section 2 (hardware + workload context) of the prompt.
-
-    Emits GPU type, TP, HBM, peak TFLOPs, and any populated workload
-    fields (precision, concurrency, ISL/OSL, max_model_len, arch notes).
-
-    Args:
-        inp (SpecialistPromptInputs): The assembled prompt inputs.
-
-    Returns:
-        list[str]: Markdown lines for the hardware-context section.
-    """
-    rows: list[str] = ["## 2. HARDWARE CONTEXT", ""]
-    if inp.gpu_type:
-        rows.append(f"- gpu_type: {inp.gpu_type}")
-    else:
-        rows.append(f"- gpu_type: {_NONE_PLACEHOLDER}")
-    if inp.allocated_gpu_ids:
-        rows.append("- allocated specialist GPU ids: " + ", ".join(str(g) for g in inp.allocated_gpu_ids))
-    if inp.tp > 0:
-        rows.append(f"- TP: {inp.tp}")
-    else:
-        rows.append(f"- TP: {_NONE_PLACEHOLDER}")
-    # Workload context.
-    workload_rows: list[str] = []
-    if inp.precision:
-        workload_rows.append(f"- precision: {inp.precision}")
-    if inp.conc > 0:
-        workload_rows.append(f"- concurrency: {inp.conc}")
-    if _is_agentx(inp):
-        # The corpus fixes the request shape, so ISL/OSL carry no information.
-        workload_rows += corpus_lines(inp.agentx_corpus_shape)
-        workload_rows += grading_lines(inp.agentx_grading, inp.agentx_backend)
-    else:
-        if inp.isl > 0:
-            workload_rows.append(f"- ISL (input seq len): {inp.isl}")
-        if inp.osl > 0:
-            workload_rows.append(f"- OSL (output seq len): {inp.osl}")
-    if inp.max_model_len > 0:
-        workload_rows.append(f"- max_model_len: {inp.max_model_len}")
-    if workload_rows:
-        rows.append("")
-        rows.append("Workload:")
-        rows.extend(workload_rows)
-    if inp.arch_notes:
-        rows.append("")
-        rows.append(f"Model architecture (advisory): {inp.arch_notes}")
-    if inp.target_gap_notes:
-        rows.append("")
-        rows.append(inp.target_gap_notes)
-    return rows
-
-
-# Section 2a — Execution budget (wall-clock)
-def _section_execution_budget(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the wall-clock budget block so the specialist can self-throttle.
-
-    Renders the time left on the dispatch deadline (seconds + minutes) and the
-    dispatch start timestamp. Returns ``[]`` when no budget was supplied, so the
-    section is omitted entirely rather than emitting a placeholder.
-
-    Args:
-        inp: The specialist prompt inputs (reads ``wall_budget_sec`` /
-            ``started_at_iso``).
-
-    Returns:
-        The rendered execution-budget section lines, or ``[]`` when no budget
-        is set.
-    """
-    if inp.wall_budget_sec <= 0:
-        return []
-    mins = inp.wall_budget_sec / 60.0
-    rows = [
-        "## 2a. EXECUTION BUDGET (wall-clock)",
-        "",
-        f"- Hard wall-clock budget for this entire dispatch: **{inp.wall_budget_sec:.0f}s (~{mins:.0f} min)**.",
-    ]
-    if inp.started_at_iso:
-        rows.append(f"- Dispatch started at: {inp.started_at_iso} (UTC).")
-    rows.extend(
-        [
-            "- The Coordinator hard-kills your subprocess when this budget is "
-            + "exhausted — turns are NOT the stop signal. Scope your work to "
-            + "reach a deliverable conclusion inside the budget.",
-            "- Self-throttle: check elapsed wall-clock with Bash "
-            + "(``date -u +%s`` vs the start above), keep your "
-            + "``specialist_done.partial.json`` checkpoint current, and write "
-            + "the final ``specialist_done.json`` before the budget runs out so "
-            + "your best work is never lost to a kill.",
-        ]
-    )
-    return rows
-
-
-# Section 3 — Gap statement
-def _section_gap(inp: SpecialistPromptInputs) -> list[str]:
-    """Render Section 3 (gap statement) of the specialist prompt.
-
-    Emits the canonical gap id, layer, symptom, and most-recent evidence
-    JSON, or a ``(none)`` placeholder when no gap is set.
-
-    Args:
-        inp (SpecialistPromptInputs): The assembled prompt inputs.
-
-    Returns:
-        list[str]: Markdown lines for the gap-statement section.
-    """
-    rows = ["## 3. GAP STATEMENT", ""]
-    if not inp.gap_canonical_id:
-        rows.append(_NONE_PLACEHOLDER)
-        return rows
-    rows.append(f"- gap_canonical_id: `{inp.gap_canonical_id}`")
-    if inp.gap_layer:
-        rows.append(f"- layer: {inp.gap_layer}")
-    if inp.gap_symptom:
-        rows.append(f"- symptom: {inp.gap_symptom}")
-    if inp.gap_evidence:
-        rows.append("")
-        rows.append("Most recent evidence:")
-        rows.append("```json")
-        rows.append(json.dumps(inp.gap_evidence, sort_keys=True, indent=2))
-        rows.append("```")
-    return rows
-
-
-# Section 4 — optional KB context
-def _is_cold_start(inp: SpecialistPromptInputs) -> bool:
-    """Return True when every prior KB/PR/research source is empty, so the
-    cold-start directive is injected in place of the KB block.
-
-    Args:
-        inp: The specialist prompt inputs.
-
-    Returns:
-        True when every prior KB/PR/research source is empty.
-    """
-    return (
-        not inp.experience_kb_block
-        and not inp.warm_start_recipe
-        and not inp.warm_start_lessons
-        and not inp.warm_start_pitfalls
-        and not inp.research_hints
-    )
-
-
-# Cold-start directive: fall back to the Section 1 defaults, or exit empty with a rationale.
-_COLD_START_DIRECTIVE = (
-    "**COLD-START MODE — no priors available.**",
-    "",
-    "All prior sources for this gap are empty:",
-    "",
-    "- KB context: ``(none)`` — no RecipeKB warm-start facts or "
-    + "research hints were available for this "
-    + "(model, hardware, domain) tuple.",
-    "- Warm-start recipe: ``(none)`` (Section 5).",
-    "- Use ``mcp__pr_monitor__*`` tools (Section 6) to query PRs on demand.",
-    "",
-    "**Directive — a coin-flip proposal is worse than none.** "
-    + "Treat the *Winning techniques* + *Pitfalls* bullets in "
-    + "Section 1 as your fallback prior and take the **1–2 "
-    + "most conservative, well-attested defaults** that fit "
-    + "the hardware (Section 2) and the gap symptom "
-    + "(Section 3); flag each ``provenance: "
-    + "domain_focus_default`` and call it an unvalidated "
-    + "fallback in the proposal's ``reason``. If none clears "
-    + "that bar, emit ``proposal_set=[]`` and cite in ``summary`` "
-    + "which you considered and why each was rejected — a "
-    + "bare empty exit with no rationale reads as a tool "
-    + "failure. Do NOT add a ``confidence`` field: "
-    + "self-reported confidence / gain fields are stripped "
-    + "before review. Record in ``residual_questions`` what "
-    + "RecipeKB, research, or ``mcp__pr_monitor__*`` query a "
-    + "future round should pursue.",
-)
-
-
-def _section_kb_context(inp: SpecialistPromptInputs) -> list[str]:
-    """Build the advisory KB-context section of the specialist prompt.
-
-    Renders the research hints, the cold-start directive, or the none placeholder.
-
-    Args:
-        inp: Assembled prompt inputs for the current dispatch.
-
-    Returns:
-        Prompt lines for the KB-context section.
-    """
-    rows = ["## 4. KB CONTEXT (optional, advisory)", ""]
-    if inp.research_hints:
-        rows.extend(
-            [
-                "Structured KB context is empty for this (model, hardware, domain), but "
-                + "the research scout collected source-backed priors this "
-                + "session. Treat these as your advisory prior (co-equal with "
-                + "RecipeKB priors; the Critic still gates the final answer):",
-                "",
-                inp.research_hints,
-                "",
-                "Anchor proposals on these hints where they fit the gap " + "(Section 3) and hardware (Section 2).",
-            ]
-        )
-        return rows
-    if _is_cold_start(inp):
-        rows.extend(_COLD_START_DIRECTIVE)
-    else:
-        rows.extend(
-            [
-                _NONE_PLACEHOLDER,
-                "",
-                "(No structured KB context supplied. Use Sections 1, 3, 5, "
-                + "and 6 plus source inspection; record missing RecipeKB / "
-                + "research / PR questions in ``residual_questions`` so a "
-                + "future round can warm richer advisory context.)",
-            ]
-        )
-    return rows
-
-
-def _section_experience_kb(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the Experience KB section; omitted when this dispatch rendered no Experience.
-
-    Args:
-        inp: Assembled prompt inputs for the current dispatch.
-
-    Returns:
-        Prompt lines carrying the Experience service block, or ``[]``.
-    """
-    if not inp.experience_kb_block:
-        return []
-    return [
-        "## 4b. EXPERIENCE KB (measured outcomes from earlier sessions)",
-        "",
-        "Compare each Experience's identity and baseline configuration with Sections 2 and 3 "
-        + "before relying on it. When one shaped a proposal, cite it in that proposal's "
-        + "``experience_citations``, or for a patch you wrote in the payload's top-level "
-        + "``experience_citations``: ``{id, stance, claim}`` with ``stance`` one of ``adopt`` "
-        + "(you did its change), ``adapt`` (you did it modified), ``avoid`` (you left it out "
-        + "because of its outcome), or ``contrast`` (you chose a different change designed "
-        + "against it), and ``claim`` one sentence on why. Only ids shown below are kept.",
-        "",
-        inp.experience_kb_block,
-    ]
-
-
-def _section_runtime_findings(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the scanned runtime findings; omitted when none were injected."""
-    if not inp.runtime_findings:
-        return []
-    return [
-        "## 4c. RUNTIME FINDINGS (current best server.log, already scanned)",
-        "",
-        "Do not re-read the server log for these. A disabled or falling-back hot "
-        "path is restored first; do not optimize the fallback implementation.",
-        "",
-        "```text",
-        inp.runtime_findings,
-        "```",
-    ]
-
-
-# Section 5 — Recipe summary
-def _section_recipe(inp: SpecialistPromptInputs) -> list[str]:
-    """Render Section 5 (warm-start recipe summary) of the prompt.
-
-    Dumps the T0 warm-start recipe as JSON, or a ``(none)`` placeholder
-    when no warm-start recipe was supplied.
-
-    Args:
-        inp (SpecialistPromptInputs): The assembled prompt inputs.
-
-    Returns:
-        list[str]: Markdown lines for the recipe-summary section.
-    """
-    rows = ["## 5. WARM-START RECIPE SUMMARY", ""]
-    if not inp.warm_start_recipe:
-        rows.append(_NONE_PLACEHOLDER)
-        return rows
-    rows.append("**find-recipe result:**")
-    rows.append("```json")
-    rows.append(json.dumps(inp.warm_start_recipe, sort_keys=True, separators=(",", ":")))
-    rows.append("```")
-    return rows
-
-
-# Section 5b — Related lessons (positive priors from prior KEEPs)
-def _section_lessons(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the recipe row's ``lessons`` from prior KEEPs, compactly
-    (statement + measured_impact).
-
-    Rows are the flat shape ``Recipe.to_dict`` writes —
-    ``{statement, measured_impact, ...}`` — normalised by ``recipe_kb_t0``
-    before they land on ``warm_start_lessons``.
-
-    Args:
-        inp: The specialist prompt inputs (reads ``warm_start_lessons``).
-
-    Returns:
-        The rendered related-lessons section lines.
-    """
-    rows = ["## 5b. RELATED LESSONS (prior KEEPs on this model+hw)", ""]
-    for point in inp.warm_start_lessons:
-        line = _kb_point_line(inp, point, text_key="statement", count_label="validated")
-        if not line:
-            continue
-        rows.append(line)
-        impact_str = _render_measured_impact(point.get("measured_impact")) if isinstance(point, dict) else ""
-        if impact_str:
-            rows.append(f"    impact: {impact_str}")
-    if len(rows) == 2:  # only the header + blank line: no lessons, or all filtered out
-        rows.append(_NONE_PLACEHOLDER)
-    return rows
-
-
-def _kb_point_line(
-    inp: SpecialistPromptInputs,
-    point: Any,
-    *,
-    text_key: str,
-    count_label: str,
-    lead_meta_key: str = "",
-) -> str:
-    """Render one RecipeKB lesson / pitfall row as a prompt bullet.
-
-    Args:
-        inp: The specialist prompt inputs (reads the framework version).
-        point: The row: a ``{text_key, confidence, validated_count, ...}``
-            dict, or a bare string.
-        text_key: The dict key holding the row's text.
-        count_label: The label ``validated_count`` renders under.
-        lead_meta_key: A dict key rendered first in the metadata, if any.
-
-    Returns:
-        The bullet line, or "" when the row carries no text.
-    """
-    # External warm-start data may arrive as a plain string rather than a
-    # dict "point"; render the bare text to tolerate shape drift.
-    if isinstance(point, str):
-        text = point.strip()
-        return f"- **{defang_prompt_structure(text)}**" if text else ""
-    if not isinstance(point, dict):
-        return ""
-    text = str(point.get(text_key) or "").strip()
-    if not text:
-        return ""
-    meta_bits: list[str] = []
-    lead = str(point.get(lead_meta_key) or "").strip() if lead_meta_key else ""
-    if lead:
-        meta_bits.append(f"{lead_meta_key}={lead}")
-    conf = point.get("confidence")
-    if isinstance(conf, (int, float)) and conf > 0:
-        meta_bits.append(f"conf={float(conf):.2f}")
-    # validated_count is the strongest cross-session signal; fall back to source_session_id.
-    vc = point.get("validated_count")
-    if isinstance(vc, int) and vc > 1:
-        meta_bits.append(f"{count_label}={vc}")
-    recent_ids = point.get("source_session_ids")
-    if isinstance(recent_ids, list) and recent_ids:
-        meta_bits.append(f"recent={recent_ids[-1]}")
-    else:
-        src_sid = str(point.get("source_session_id") or "").strip()
-        if src_sid:
-            meta_bits.append(f"src={src_sid}")
-    meta = f" ({', '.join(meta_bits)})" if meta_bits else ""
-    # Version-mismatch annotation; the LLM gets the final call.
-    return f"- **{defang_prompt_structure(text)}**{meta}{_format_version_note(inp, point)}"
-
-
-def _format_version_note(
-    inp: SpecialistPromptInputs,
-    row: dict[str, Any],
-) -> str:
-    """Render a ``[from sglang@X.Y, you're on A.B]`` annotation when
-    the row's framework_version differs; empty when either side is
-    unknown or they match.
-
-    Args:
-        inp: The specialist prompt inputs (reads ``framework`` /
-            ``framework_version``).
-        row: The lesson or pitfall row (reads ``framework_version``).
-
-    Returns:
-        The version-mismatch annotation, or "" when unknown or matching.
-    """
-    lesson_fv = str(row.get("framework_version") or "").strip()
-    current_fv = (inp.framework_version or "").strip()
-    if not lesson_fv or not current_fv:
-        return ""
-    if lesson_fv == current_fv:
-        return ""
-    framework_label = (inp.framework or "framework").strip() or "framework"
-    return f" [from {framework_label}@{lesson_fv}, you're on {current_fv}]"
-
-
-def _render_measured_impact(raw: Any) -> str:
-    """Back-compat renderer for a row's ``measured_impact`` (dict, legacy
-    string, or other).
-
-    Args:
-        raw: The ``measured_impact`` value (dict, string, None, or other).
-
-    Returns:
-        A compact human-readable impact string ("" when ``raw`` is None).
-    """
-    if isinstance(raw, dict):
-        parts: list[str] = []
-        gain = raw.get("gain_pct")
-        if isinstance(gain, (int, float)):
-            parts.append(f"+{float(gain):.2f}%")
-        tput = raw.get("throughput_after")
-        if isinstance(tput, (int, float)):
-            parts.append(f"tput={float(tput):.1f}")
-        depth = raw.get("stack_depth_at_apply")
-        if isinstance(depth, int):
-            parts.append(f"depth={depth}")
-        when = str(raw.get("measured_at") or "").strip()
-        if when:
-            parts.append(when[:10])  # keep yyyy-mm-dd for compactness
-        return ", ".join(parts)
-    if isinstance(raw, str):
-        return raw.strip()
-    if raw is None:
-        return ""
-    return str(raw).strip()
-
-
-# Section 5c — Known pitfalls (anti-priors from prior REVERTs)
-def _section_pitfalls(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the recipe row's ``pitfalls`` from prior REVERTs (description +
-    severity); framed as forbidden paths, not suggestions.
-
-    Rows are the flat ``{description, severity, ...}`` shape ``Recipe.to_dict``
-    writes, normalised by ``recipe_kb_t0``.
-
-    Args:
-        inp: The specialist prompt inputs (reads ``warm_start_pitfalls``).
-
-    Returns:
-        The rendered known-pitfalls section lines.
-    """
-    rows = ["## 5c. KNOWN PITFALLS (do NOT repeat — prior REVERTs)", ""]
-    for point in inp.warm_start_pitfalls:
-        line = _kb_point_line(inp, point, text_key="description", count_label="observed", lead_meta_key="severity")
-        if line:
-            rows.append(line)
-    if len(rows) == 2:  # only the header + blank line: no pitfalls, or all filtered out
-        rows.append(_NONE_PLACEHOLDER)
     return rows
 
 
@@ -1143,8 +685,7 @@ def _section_output_protocol(inp: SpecialistPromptInputs) -> list[str]:
         "  emit source-backed ``{what, source, expected_impact, accuracy_risk,",
         "  domain_tags[]}`` records.",
         "- ``residual_questions`` carries to the next specialist round.",
-        "",
-        (f"Hard cap: at most **{inp.max_turns}** LLM turns. Emit specialist_done before the cap."),
+        *review_request(inp),
     ]
 
 
@@ -1200,9 +741,7 @@ def _section_iron_rules(inp: SpecialistPromptInputs) -> list[str]:
         *integration_rule,
         "3. Only ``specialist_done``, ``send_message``, and ``alert`` are",
         "   accepted intents; all others are dropped.",
-        "4. You **MUST** finish within ``max_turns`` LLM turns and end with",
-        "   exactly one ``specialist_done`` exit signal. Silence past the cap",
-        "   synthesizes an empty done.",
+        "4. End with exactly one ``specialist_done`` exit signal.",
         f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the",
         "   only directories the dispatcher hands you to write; the source trees",
         "   are yours to read.",
@@ -1221,11 +760,9 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     ``enablement_failure_signature``. Kept in the user prompt so the cached
     system prompt stays task-independent.
 
-    The dispatch's own evidence — source lines near the offending site (plus the
-    checkpoint weight inventory on a weight-init failure) and the ranked bridging
-    refs — is folded in from ``enablement_*`` inputs. Without them the mandate
-    renders its generic skeleton, so the agent is told to find a bridge while the
-    candidates already discovered for it are withheld.
+    The dispatch's own evidence — source lines near the offending site, plus the
+    checkpoint weight inventory on a weight-init failure — is folded in from
+    ``enablement_source_context``.
 
     Args:
         inp: Assembled prompt inputs for the current dispatch.
@@ -1241,7 +778,6 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
         (inp.framework or "").strip().lower(),
         model or "(target model)",
         FailureSignature.from_dict(inp.enablement_failure_signature),
-        candidate_refs=inp.enablement_candidate_refs,
         source_context=inp.enablement_source_context,
     )
     rows = ["## 1b. ENABLEMENT PLAYBOOK", ""]
@@ -1308,10 +844,6 @@ def _section_pd_disaggregation(inp: SpecialistPromptInputs) -> list[str]:
         "device selection affects decode start latency.",
         "- **Balance**: tune the prefill:decode node/TP ratio to the workload shape "
         + "— a saturated role caps end-to-end throughput.",
-        "",
-        "Per-role GPU telemetry is in the benchmark report's "
-        "`gpu_monitor_by_role` (prefill vs decode util / power / VRAM); use it to "
-        "confirm which role is the bottleneck BEFORE proposing changes.",
     ]
 
 
@@ -1363,9 +895,9 @@ def build_specialist_prompts(inp: SpecialistPromptInputs) -> tuple[str, str]:
             _section_execution_budget(inp),
             _section_gap(inp),
             _section_experience_kb(inp),
+            _section_runtime_findings(inp) if carries_timing_lines(inp) else [],
+            _section_source_hint(inp) if _authors_patches(inp) else [],
         ]
-        if _authors_patches(inp):
-            user_sections.append(_section_source_hint(inp))
     else:
         user_sections = [
             _section_mandate(inp),

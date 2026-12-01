@@ -22,6 +22,7 @@ from hyperloom.inference_optimizer.breakdown.workflow_contract import workflow_c
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 
 from . import machine_state as _phase_state
+from . import phase_predicates, phase_transitions
 from .machine import Transition
 from ..bus.message_bus import Message
 from ..state.task_registry import TERMINAL_STATES, IllegalTransition, Task, TaskNotFound, TaskSpec
@@ -436,7 +437,7 @@ class ClosePhase(CoordinatorCollaborator):
         await self._record_close_step("langfuse_flush", status="done")
 
     async def _do_artifact_package(self) -> Path | None:
-        """Bundle session artifacts into a zip under ``/workspace``.
+        """Bundle session artifacts into a zip under the package destination.
 
         Returns the package path (or None when nothing was written) so the caller
         can pass it directly to the post-sequencer close-section rebuild.
@@ -505,10 +506,8 @@ class ClosePhase(CoordinatorCollaborator):
         # to final counts and patch_breakdown_langfuse splices it back into session_breakdown.json.
         await self._run_close_step("langfuse_flush", self._do_langfuse_flush())
 
-        # Artifact package: bundle the curated result/report/analysis files into a single zip under
-        # ``HYPERLOOM_SESSION_PACKAGE_DEST`` (``/workspace`` when unset, where the Claw sandbox sync ships it to object
-        # storage even when ``$USER_DATA_PATH`` is outside ``/workspace``).  A hosted run points it at
-        # ``<session dir>/archive`` on the shared storage instead.
+        # Artifact package: bundle the curated result/report/analysis files into a single zip under the destination
+        # ``session_package._dest_root`` resolves.
         pkg_path: Path | None = None
         try:
             pkg_path = await self._do_artifact_package()
@@ -849,9 +848,9 @@ class ClosePhase(CoordinatorCollaborator):
         )
         kernel_facts = await self._coord.phase_kernel.exit_facts()
         now = time.time()
-        decision = _phase_state.compute_next_phase(
+        decision = phase_transitions.compute_next_phase(
             state,
-            in_flight=_phase_state.WorkInFlight(
+            in_flight=phase_predicates.WorkInFlight(
                 enablement=enablement_in_flight,
                 kernel=kernel_facts.agent_in_flight,
             ),
@@ -862,7 +861,6 @@ class ClosePhase(CoordinatorCollaborator):
         target, reason, evidence = decision
         move = Transition(from_phase=prior, to_phase=target, reason=reason, evidence=evidence)
         machine.set_terminal_stop_reason(reason)
-        machine.settle_escalate_hint(move)
         _phase_state.record_phase_transition(
             state, to_phase=target, reason=reason, evidence=evidence, at=_phase_state.PhaseClock(ts_unix=now)
         )

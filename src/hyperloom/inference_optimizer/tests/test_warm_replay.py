@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.breakdown.recorder.phase_event import is_phase_transition_row
 from hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches import restore_warm_kernel_snapshots
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.phases import prelude as prelude_mod
+from hyperloom.orchestrator.phases import prelude_warm_settle as warm_settle_mod
 from hyperloom.orchestrator.phases import prelude_warm_kernel as prelude_warm_kernel_mod
 from hyperloom.orchestrator.phases.prelude import PRELUDE_ARM_DROPPED
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -72,6 +72,9 @@ class _StubTaskRegistry:
 
     def __init__(self):
         self.calls: list[dict] = []
+
+    async def find_by_idempotency_key(self, _idempotency_key: str) -> None:
+        return None
 
     async def create_or_return_existing(self, spec):
         self.calls.append(
@@ -724,8 +727,10 @@ async def test_warm_replay_skips_when_best_config_empty(tmp_path):
     assert coord.shared_state.warm_replay_outcome["reason"] == "best_config_empty"
 
 
-def _vllm_baseline(tmp_path: Path, coord: Coordinator) -> None:
-    """Point the stub at a real vLLM baseline config the replay would be appended to."""
+def _vllm_baseline(
+    tmp_path: Path, coord: Coordinator, args: str = "--kv-cache-dtype fp8 --enable-prefix-caching --max-num-seqs 64"
+) -> None:
+    """Point the stub at a real vLLM baseline config launching ``args``, which the replay would be appended to."""
     config = tmp_path / "baseline_config.with_envs.yaml"
     config.write_text(
         json.dumps(
@@ -734,7 +739,7 @@ def _vllm_baseline(tmp_path: Path, coord: Coordinator) -> None:
                     "framework": "vllm",
                     "envs": {
                         "VLLM_ROCM_USE_AITER": "1",
-                        "EXTRA_VLLM_ARGS": "--kv-cache-dtype fp8 --enable-prefix-caching --max-num-seqs 64",
+                        "EXTRA_VLLM_ARGS": args,
                     },
                 }
             }
@@ -805,6 +810,43 @@ async def test_warm_replay_runs_a_recipe_that_changes_the_baseline(tmp_path):
     assert [call["params"]["extra_server_args"] for call in coord.tasks.calls] == [
         "--kv-cache-dtype fp8 --max-num-seqs 128"
     ]
+
+
+_NGRAM_GPU_DRAFT = '--speculative-config {"method":"ngram_gpu","num_speculative_tokens":2,"prompt_lookup_max":5}'
+
+
+@pytest.mark.asyncio
+async def test_warm_replay_skips_a_recipe_that_introduces_a_copying_draft(tmp_path):
+    """A recipe whose best config adds a context-copying draft would carry it into current_best on a synthetic run."""
+    recipe = _warm_recipe_t1(extra_server_args=f"--max-num-seqs 128 {_NGRAM_GPU_DRAFT}")
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
+    _vllm_baseline(tmp_path, coord)
+
+    assert await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0) is None
+
+    assert coord.tasks.calls == []
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "skipped"
+    assert outcome["reason"].startswith("speculative_context_copy_on_synthetic: ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("benchmark_mode", "baseline_args"),
+    [
+        pytest.param("agentx", "--max-num-seqs 64", id="agentx"),
+        pytest.param("synthetic", f"--max-num-seqs 64 {_NGRAM_GPU_DRAFT}", id="draft-the-baseline-runs"),
+    ],
+)
+async def test_warm_replay_runs_a_copying_draft_the_rule_does_not_cover(tmp_path, benchmark_mode, baseline_args):
+    recipe = _warm_recipe_t1(extra_server_args=f"--max-num-seqs 128 {_NGRAM_GPU_DRAFT}")
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
+    _vllm_baseline(tmp_path, coord, baseline_args)
+    coord.shared_state.benchmark_mode = benchmark_mode
+
+    assert await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0) is not None
+
+    assert len(coord.tasks.calls) == 1
 
 
 @pytest.mark.asyncio
@@ -1001,6 +1043,25 @@ def test_promote_warm_replay_reproduced_pushes_stack_and_updates_gain(
     assert coord.shared_state.cumulative_gain_validated_stack_len == 1
     assert coord.shared_state.current_best["action"] == "replay_warm_recipe"
     assert coord.shared_state.current_best["tput"] == 738.0
+
+
+def test_promote_warm_replay_reproduced_with_envs_only_pushes_stack(tmp_path):
+    """Envs alone are a configuration to replay: a replay whose params carry no server args is still adopted."""
+    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
+    coord.shared_state.warm_replay_outcome = {
+        "status": "in_flight",
+        "expected_gain_pct": 25.0,
+        "replay_task_id": "task-warm-replay-prelude",
+    }
+    task = _StubTask(params={"extra_envs": {"VLLM_ROCM_USE_AITER": "1"}, "baseline_tput_anchor": 600.0})
+
+    coord.phase_prelude.promote_warm_replay({"status": "succeeded", "output_throughput": 738.0}, task=task)
+
+    assert coord.shared_state.warm_replay_outcome["status"] == "reproduced"
+    assert len(coord.shared_state.optimization_stack) == 1
+    entry = coord.shared_state.optimization_stack[0]
+    assert entry["extra_server_args"] == ""
+    assert entry["extra_envs"] == {"VLLM_ROCM_USE_AITER": "1"}
 
 
 def test_promote_warm_replay_refused_by_the_lift_is_not_reproduced(tmp_path):
@@ -1257,6 +1318,127 @@ def test_promote_warm_replay_adopts_on_any_positive_gain(tmp_path):
     assert coord.shared_state.current_best["action"] == "replay_warm_recipe"
 
 
+def _settle_replay_measuring(tmp_path, *, tput: float, expected_tput: float | None, expected_gain_pct: float = 25.0):
+    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
+    outcome = {"status": "in_flight", "expected_gain_pct": expected_gain_pct, "warm_recipe_tier": "exact"}
+    if expected_tput is not None:
+        outcome["expected_tput"] = expected_tput
+    coord.shared_state.warm_replay_outcome = outcome
+    task = _StubTask(params={"extra_server_args": "--attention-backend AITER", "baseline_tput_anchor": 600.0})
+    coord.phase_prelude.promote_warm_replay({"status": "succeeded", "output_throughput": tput}, task=task)
+    return coord
+
+
+def test_a_replay_far_below_the_recorded_throughput_is_adopted_and_flagged(tmp_path, caplog):
+    """660 tok/s against a recorded 800 still seeds the stack, and the shortfall is on the outcome and in the log."""
+    with caplog.at_level("WARNING"):
+        coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=800.0)
+
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "reproduced"
+    assert outcome["below_expected_throughput"] is True
+    assert len(coord.shared_state.optimization_stack) == 1
+    assert any("below the recipe's recorded throughput" in record.getMessage() for record in caplog.records)
+
+
+def test_a_replay_near_the_recorded_throughput_is_not_flagged(tmp_path, caplog):
+    with caplog.at_level("WARNING"):
+        coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=700.0)
+
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "reproduced"
+    assert "below_expected_throughput" not in outcome
+    assert not any("below the recipe's recorded throughput" in record.getMessage() for record in caplog.records)
+
+
+def test_a_replay_that_reaches_the_recorded_throughput_is_not_flagged_when_its_gain_is_small(tmp_path):
+    """The session's baseline is higher than the donor's, so +10% is all that is left to gain over it."""
+    coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=650.0, expected_gain_pct=42.6)
+
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "reproduced"
+    assert "below_expected_throughput" not in outcome
+
+
+def test_a_replay_without_a_recorded_throughput_is_not_flagged(tmp_path):
+    coord = _settle_replay_measuring(tmp_path, tput=660.0, expected_tput=None)
+
+    outcome = coord.shared_state.warm_replay_outcome
+    assert outcome["status"] == "reproduced"
+    assert "below_expected_throughput" not in outcome
+
+
+@pytest.mark.asyncio
+async def test_warm_replay_records_the_recipe_throughput_it_is_judged_against(tmp_path):
+    recipe = _warm_recipe_t1()
+    recipe["recipe"]["attrs"]["best_throughput"] = 5430.9
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 5430.9
+    assert coord.shared_state.warm_replay_outcome["expected_tput"] == 5430.9
+
+
+@pytest.mark.asyncio
+async def test_a_recipe_from_a_non_exact_match_has_no_recorded_throughput_to_be_judged_against(tmp_path):
+    recipe = _warm_recipe_t1(tier="same_arch_class")
+    recipe["recipe"]["attrs"]["best_throughput"] = 5430.9
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 0.0
+    assert coord.shared_state.warm_replay_outcome["expected_tput"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_recommended_replay_from_a_non_exact_match_has_no_recorded_throughput_to_be_judged_against(tmp_path):
+    recipe = _warm_recipe_t1(tier="same_arch_class")
+    context = {
+        "status": "hit",
+        "match": {"tier": "same_arch_class", "confidence": 0.85, "source": "gbrain"},
+        "recommended_replay": {
+            "extra_server_args": "--from-donor",
+            "extra_envs": {},
+            "expected_gain_pct": 25.0,
+            "best_throughput": 5430.9,
+            "config_tier": "self",
+            "donor_model": "donor-model",
+        },
+    }
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe, warm_start_context=context)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_an_exact_recommended_replay_records_its_throughput(tmp_path):
+    recipe = _warm_recipe_t1()
+    context = {
+        "status": "hit",
+        "match": {"tier": "exact", "confidence": 0.85, "source": "gbrain"},
+        "recommended_replay": {
+            "extra_server_args": "--from-context",
+            "extra_envs": {},
+            "expected_gain_pct": 25.0,
+            "best_throughput": 5430.9,
+            "config_tier": "self",
+        },
+    }
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe, warm_start_context=context)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 5430.9
+
+
 def test_promote_warm_replay_no_gain_is_drift(tmp_path):
     """Zero or negative measured gain → ``drift``, no stack push."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
@@ -1278,20 +1460,6 @@ def test_promote_warm_replay_no_gain_is_drift(tmp_path):
     assert outcome["status"] == "drift"
     assert coord.shared_state.optimization_stack == []
     assert coord.shared_state.cumulative_gain_validated == 0.0
-
-
-def test_promote_warm_replay_succeeded_but_zero_gain_is_drift(tmp_path):
-    """``expected_gain_pct=0`` → any positive measurement is reproduced; zero/negative falls to drift."""
-    coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
-    coord.shared_state.warm_replay_outcome = {
-        "status": "in_flight",
-        "expected_gain_pct": 0.0,
-    }
-    task = _StubTask(params={"extra_server_args": "--foo"})
-    result = {"status": "succeeded", "output_throughput": 600.0}
-    coord.phase_prelude.promote_warm_replay(result, task=task)
-    assert coord.shared_state.warm_replay_outcome["status"] == "drift"
-    assert coord.shared_state.warm_replay_outcome["actual_gain_pct"] == 0.0
 
 
 def test_promote_warm_replay_failed_records_outcome(tmp_path):
@@ -1385,6 +1553,10 @@ def test_multi_file_kernel_targets_share_one_framework_root(
         "+new\n",
         encoding="utf-8",
     )
+    monkeypatch.setattr(
+        "hyperloom.inference_optimizer.framework_paths.resolve_session_framework_root",
+        lambda: str(framework_root),
+    )
 
     targets = coord.phase_prelude._resolve_kernel_target_paths(
         {
@@ -1396,27 +1568,37 @@ def test_multi_file_kernel_targets_share_one_framework_root(
     assert targets == [str(existing), str(added)]
 
 
-def test_kernel_target_uses_the_recorded_root_not_the_session_one(tmp_path, monkeypatch):
-    """The recorded checkout is where the gain was measured, so it outranks the session's."""
-    coord = _make_coord(tmp_path)
-    active_root = tmp_path / "active"
-    recorded_root = tmp_path / "recorded"
-    recorded_target = recorded_root / "src/kernel.py"
-    active_root.mkdir()
-    recorded_target.parent.mkdir(parents=True)
-    recorded_target.write_text("old\n", encoding="utf-8")
+_KERNEL_PATCH = (
+    "diff --git a/src/kernel.py b/src/kernel.py\n--- a/src/kernel.py\n+++ b/src/kernel.py\n@@ -1 +1 @@\n-old\n+new\n"
+)
+
+
+def _recorded_kernel(tmp_path, recorded_root):
+    """A one-file kernel patch and the file it rewrites under ``recorded_root``."""
+    target = recorded_root / "src/kernel.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("old\n", encoding="utf-8")
     patch = tmp_path / "kernel.patch"
-    patch.write_text(
-        "diff --git a/src/kernel.py b/src/kernel.py\n"
-        "--- a/src/kernel.py\n"
-        "+++ b/src/kernel.py\n"
-        "@@ -1 +1 @@\n-old\n+new\n",
-        encoding="utf-8",
-    )
+    patch.write_text(_KERNEL_PATCH, encoding="utf-8")
+    return patch, target
+
+
+def _session_framework_root(monkeypatch, root) -> None:
     monkeypatch.setattr(
         "hyperloom.inference_optimizer.framework_paths.resolve_session_framework_root",
-        lambda: str(active_root),
+        lambda: str(root) if root else "",
     )
+
+
+def test_kernel_target_is_placed_under_the_recorded_root_not_the_session_one(tmp_path, monkeypatch):
+    """The recorded checkout is where the gain was measured: inside the session's tree it decides the file."""
+    coord = _make_coord(tmp_path)
+    active_root = tmp_path / "active"
+    recorded_root = active_root / "third_party/kernels"
+    patch, recorded_target = _recorded_kernel(tmp_path, recorded_root)
+    (active_root / "src").mkdir()
+    (active_root / "src/kernel.py").write_text("old\n", encoding="utf-8")
+    _session_framework_root(monkeypatch, active_root)
 
     entry = {
         "patch_path": str(patch),
@@ -1428,6 +1610,66 @@ def test_kernel_target_uses_the_recorded_root_not_the_session_one(tmp_path, monk
     assert coord.phase_prelude._resolve_kernel_target_paths(entry) == [str(recorded_target)]
     assert "resolution_error" not in entry
     assert "resolution_reason" not in entry
+
+
+@pytest.mark.parametrize("session_names_a_root", [True, False], ids=["another-checkout", "no-session-root"])
+def test_kernel_target_outside_the_session_framework_root_is_refused(tmp_path, monkeypatch, session_names_a_root):
+    """The recorded root is a path another session published; a target outside this session's tree is not taken."""
+    coord = _make_coord(tmp_path)
+    active_root = tmp_path / "active"
+    active_root.mkdir()
+    patch, _target = _recorded_kernel(tmp_path, tmp_path / "recorded")
+    _session_framework_root(monkeypatch, active_root if session_names_a_root else None)
+    # A root that names nothing resolves to the working directory, which here holds the recorded checkout.
+    monkeypatch.chdir(tmp_path)
+
+    entry = {"patch_path": str(patch), "apply_root": str(tmp_path / "recorded")}
+
+    assert coord.phase_prelude._resolve_kernel_target_paths(entry) == []
+    assert "outside the Session framework root" in entry["resolution_error"]
+
+
+def test_kernel_target_reached_through_a_symlink_out_of_the_recorded_root_is_refused(tmp_path, monkeypatch):
+    """A link inside the checkout does not carry the patch to a file outside it."""
+    coord = _make_coord(tmp_path)
+    recorded_root = tmp_path / "framework"
+    recorded_root.mkdir()
+    patch, _escaped_target = _recorded_kernel(tmp_path, tmp_path / "escaped")
+    (recorded_root / "src").symlink_to(tmp_path / "escaped/src", target_is_directory=True)
+    _session_framework_root(monkeypatch, recorded_root)
+
+    entry = {"patch_path": str(patch), "apply_root": str(recorded_root)}
+
+    assert coord.phase_prelude._resolve_kernel_target_paths(entry) == []
+    assert "escapes" in entry["resolution_error"]
+
+
+def test_a_kernel_item_outside_the_session_framework_root_is_deferred_before_anything_is_patched(tmp_path, monkeypatch):
+    """The check runs ahead of the snapshot and the apply, so a refused item leaves its file and the plan clean."""
+    coord = _make_coord(tmp_path)
+    active_root = tmp_path / "active"
+    active_root.mkdir()
+    patch, target = _recorded_kernel(tmp_path, tmp_path / "recorded")
+    _session_framework_root(monkeypatch, active_root)
+    plan = [
+        {
+            "column": "rewrite",
+            "meta": {"kernel_name": "k1"},
+            "recipe_row": {},
+            "patch_path": str(patch),
+            "apply_root": str(tmp_path / "recorded"),
+        }
+    ]
+
+    outcome = coord.phase_prelude._apply_warm_kernel_plan(plan)
+
+    assert target.read_text(encoding="utf-8") == "old\n"
+    assert plan[0]["decision"] == "DEFERRED"
+    assert plan[0]["apply_result"]["status"] == "skipped"
+    assert "outside the Session framework root" in plan[0]["apply_result"]["reason"]
+    assert (outcome["status"], outcome["deferred"]) == ("loaded", 1)
+    assert outcome["pending"] == outcome["applied"] == outcome["snapshots"] == []
+    assert not (coord.session_dir / "runtime" / "warm_kernel_snapshots").exists()
 
 
 def test_kernel_item_recording_no_root_is_refused(tmp_path):
@@ -1707,172 +1949,27 @@ async def test_prelude_initial_analysis_runs_when_the_budget_covers_it(tmp_path)
     assert coord.shared_state.auto_roofline_pending_task_id
 
 
-def test_prelude_bootstrap_runs_on_positive_baseline(tmp_path):
+def test_prelude_bootstrap_runs_after_a_promoted_baseline(tmp_path):
     coord = _make_coord(tmp_path)
-    assert coord.writeback._should_run_prelude_bootstrap(600.0) is True
+    assert coord.writeback._should_run_prelude_bootstrap() is True
 
 
-def test_prelude_bootstrap_skipped_without_throughput(tmp_path):
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param({"auto_roofline_pending_task_id": "task-roofline"}, id="roofline-pending"),
+        pytest.param({"stop_reason": "baseline_accuracy_failed"}, id="stop-pending"),
+    ],
+)
+def test_prelude_bootstrap_skipped(tmp_path, state):
+    """No bootstrap while a roofline is pending, or once a stop is pending.
+
+    A baseline that halted the run must not enqueue/dispatch any post-baseline bootstrap work before the halt fires.
+    """
     coord = _make_coord(tmp_path)
-    assert coord.writeback._should_run_prelude_bootstrap(0.0) is False
-    assert coord.writeback._should_run_prelude_bootstrap(None) is False
-
-
-def test_prelude_bootstrap_skipped_when_roofline_pending(tmp_path):
-    coord = _make_coord(tmp_path)
-    coord.shared_state.auto_roofline_pending_task_id = "task-roofline"
-    assert coord.writeback._should_run_prelude_bootstrap(600.0) is False
-
-
-def test_prelude_bootstrap_skipped_when_stop_pending(tmp_path):
-    """A baseline that halted the run (e.g. baseline_accuracy_failed) must not enqueue/dispatch any post-baseline bootstrap work before the halt fires."""
-    coord = _make_coord(tmp_path)
-    coord.shared_state.stop_reason = "baseline_accuracy_failed"
-    assert coord.writeback._should_run_prelude_bootstrap(600.0) is False
-
-
-def test_inject_warm_recipe_history_skips_when_no_recipe(tmp_path):
-    """No warm_start_recipe → nothing to inject; flag still flipped to prevent retries."""
-    coord = _make_coord(tmp_path, warm_start_recipe={})
-    coord.shared_state.explore_search = {}
-    added = coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    assert added == 0
-    assert coord.shared_state.warm_history_injected is True
-    assert coord.shared_state.explore_search.get("rejected", []) == []
-
-
-def test_inject_warm_recipe_history_adds_what_failed_rows(tmp_path):
-    """Every what_failed row carries a canonical fingerprint into the rejected ledger, with ``source=warm_start_recipe``."""
-    recipe = _warm_recipe_t1(
-        what_failed=[
-            {
-                "name": "fp4_kv_cache",
-                "extra_server_args": "--kv-cache-dtype fp4",
-                "extra_envs": {},
-                "gain_pct": -8.0,
-                "error_class": "regress",
-            },
-            {
-                "name": "tilelang_mla",
-                "extra_server_args": "",
-                "extra_envs": {"SGLANG_HACK_FLASHMLA_BACKEND": "tilelang"},
-                "gain_pct": None,
-                "error_class": "crash",
-            },
-        ],
-    )
-    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
-    coord.shared_state.explore_search = {}
-    added = coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    assert added == 2
-    rejected = coord.shared_state.explore_search["rejected"]
-    assert len(rejected) == 2
-    for row in rejected:
-        assert isinstance(row.get("fingerprint"), str) and len(row["fingerprint"]) == 16
-        assert row["reason"] == "warm_recipe_what_failed"
-        assert row["source"] == "warm_start_recipe"
-        assert row["source_tier"] == "exact"
-    assert any(r["error_class"] == "regress" for r in rejected)
-    assert any(r["error_class"] == "crash" for r in rejected)
-    assert coord.shared_state.warm_history_injected is True
-
-
-def test_inject_warm_recipe_history_v2_arbor_top_level(tmp_path):
-    """Regression: the injector must read v2 ``what_failed`` at the TOP LEVEL, else negative-history injection no-ops."""
-    recipe = {
-        "tier": "exact",
-        "confidence": 1.0,
-        "recipe": {
-            "canonical_id": "inference:deepseek-r1:mi300x:sglang:0.4.5:fp8",
-            "model": "deepseek-r1",
-            "what_failed": [
-                {
-                    "name": "fp4_kv_cache",
-                    "extra_server_args": "--kv-cache-dtype fp4",
-                    "extra_envs": {},
-                    "gain_pct": -8.0,
-                    "error_class": "regress",
-                },
-            ],
-        },
-    }
-    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
-    coord.shared_state.explore_search = {}
-    added = coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    assert added == 1, "v2 arbor top-level what_failed not read"
-    rejected = coord.shared_state.explore_search["rejected"]
-    assert len(rejected) == 1
-    assert rejected[0]["source"] == "warm_start_recipe"
-
-
-def test_inject_warm_recipe_history_is_idempotent(tmp_path):
-    """Resume safety: re-invoking the injector after the one-shot flag is set must not re-append rows."""
-    recipe = _warm_recipe_t1(
-        what_failed=[
-            {
-                "name": "x",
-                "extra_server_args": "--bad-flag",
-                "extra_envs": {},
-                "gain_pct": -10.0,
-            }
-        ],
-    )
-    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
-    coord.shared_state.explore_search = {}
-    coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    first = list(coord.shared_state.explore_search["rejected"])
-    added = coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    assert added == 0
-    assert coord.shared_state.explore_search["rejected"] == first
-
-
-def test_inject_warm_recipe_history_dedupes_with_existing_ledger(tmp_path):
-    """A ledger row with the same fingerprint is not duplicated."""
-    from hyperloom.inference_optimizer.canonical_fingerprint import (
-        canonical_fingerprint,
-    )
-
-    failed_args = "--kv-cache-dtype fp4"
-    pre_existing_fp = canonical_fingerprint(failed_args, {})
-    recipe = _warm_recipe_t1(
-        what_failed=[
-            {
-                "name": "fp4",
-                "extra_server_args": failed_args,
-                "extra_envs": {},
-                "gain_pct": -8.0,
-            }
-        ],
-    )
-    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
-    coord.shared_state.explore_search = {
-        "rejected": [
-            {
-                "name": "explore_round_1_X",
-                "fingerprint": pre_existing_fp,
-                "reason": "stack_unstable",
-            }
-        ],
-    }
-    added = coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    assert added == 0
-    assert len(coord.shared_state.explore_search["rejected"]) == 1
-    assert coord.shared_state.explore_search["rejected"][0]["reason"] == "stack_unstable"
-
-
-def test_inject_warm_recipe_history_skips_empty_rows(tmp_path):
-    """A what_failed row with neither args nor envs is unreplayable; skip silently."""
-    recipe = _warm_recipe_t1(
-        what_failed=[
-            {"name": "bogus", "extra_server_args": "", "extra_envs": {}},
-            {"name": "real", "extra_server_args": "--actual-flag", "extra_envs": {}},
-        ],
-    )
-    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
-    coord.shared_state.explore_search = {}
-    added = coord.phase_prelude.inject_warm_recipe_history_into_ledger()
-    assert added == 1
-    assert coord.shared_state.explore_search["rejected"][0]["name"] == "real"
+    for name, value in state.items():
+        setattr(coord.shared_state, name, value)
+    assert coord.writeback._should_run_prelude_bootstrap() is False
 
 
 @pytest.mark.asyncio
@@ -2104,7 +2201,7 @@ def test_combined_replay_revert_rolls_back_recipe_and_kernel(tmp_path, monkeypat
         lambda target, sha, manifest=None: recipe_rollbacks.append((target, sha)) or {"ok": True, "errors": []},
     )
     monkeypatch.setattr(
-        prelude_mod,
+        warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: kernel_rollbacks.append(applied) or {"ok": True, "errors": []},
     )
@@ -2381,7 +2478,7 @@ def test_checkout_promotion_failure_rejects_keep_and_rolls_kernel(tmp_path, monk
     coord.shared_state.warm_replay_outcome = {"expected_gain_pct": 0.0}
     kernel_rollbacks: list[list[dict]] = []
     monkeypatch.setattr(
-        prelude_mod,
+        warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: kernel_rollbacks.append(applied) or {"ok": True, "errors": []},
     )
@@ -2568,7 +2665,7 @@ def test_rollback_restores_a_nogit_tree_from_its_backups(tmp_path, monkeypatch):
     )
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     monkeypatch.setattr(
-        prelude_mod,
+        warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: {"ok": True, "errors": []},
     )
@@ -2597,7 +2694,7 @@ def test_rollback_of_an_unmutated_tree_is_a_no_op(tmp_path, monkeypatch):
     """An overlay already present is applied as a no-op, so there is nothing to undo."""
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     monkeypatch.setattr(
-        prelude_mod,
+        warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: {"ok": True, "errors": []},
     )
@@ -2664,7 +2761,7 @@ def test_rollback_restores_every_tree_the_replay_patched(tmp_path, monkeypatch):
     )
     coord = _make_coord(tmp_path, warm_start_recipe=_warm_recipe_t1())
     monkeypatch.setattr(
-        prelude_mod,
+        warm_settle_mod,
         "revert_warm_kernel_patches",
         lambda applied, snapshots=None: {"ok": True, "errors": []},
     )
@@ -3297,7 +3394,7 @@ def test_a_promoted_warm_replay_patch_is_reinstalled_on_a_fresh_tree(tmp_path):
 
 def test_a_candidate_after_a_promoted_warm_replay_still_benches_its_overlays(tmp_path):
     """Every integrate_patch candidate stashes a dirty tree first, so the adopted overlays have to be committed."""
-    from hyperloom.orchestrator.actions.executors._patch_git import _git_stash_if_dirty
+    from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_stash_if_dirty
 
     coord, tree, result, params = _replayed_on_a_git_tree(tmp_path)
     stock_head = _tree_git(tree, "rev-parse", "HEAD").strip()

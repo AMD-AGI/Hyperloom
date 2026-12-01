@@ -46,33 +46,6 @@ def _write_config(path: Path, **envs) -> Path:
     return path
 
 
-def _fake_workspace(slot: Path, *, tput: float = 1500.0) -> Path:
-    ws = slot / "benchmark_sglang_20260812_010101"
-    ws.mkdir(parents=True, exist_ok=True)
-    (ws / "benchmark_report.json").write_text(
-        yaml.safe_dump(
-            {
-                "success": True,
-                "framework": "sglang",
-                "model": "/path/models/Qwen-Qwen3-8B",
-                "throughput": {
-                    "request_throughput": tput / 256,
-                    "output_throughput": tput,
-                    "total_token_throughput": tput * 2,
-                    "completed_requests": 64,
-                    "duration_seconds": 25.0,
-                },
-                "latency": {
-                    "ttft": {"mean_ms": 100.0, "p99_ms": 120.0},
-                    "e2el": {"mean_ms": 2000.0, "p99_ms": 2300.0},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    return ws
-
-
 # Grid arm: assert the bounds landed, on the same terms as the baseline arm
 
 
@@ -107,12 +80,18 @@ def test_the_shared_reader_lives_in_a_module_every_arm_can_import():
     executors = _Path(_accuracy_gate.__file__).parent
 
     def siblings(module: str) -> set[str]:
-        tree = ast.parse((executors / f"{module}.py").read_text(encoding="utf-8"))
-        return {
-            node.module.split(".")[0]
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module
-        }
+        tree = ast.parse((executors / f"{module.replace('.', '/')}.py").read_text(encoding="utf-8"))
+        package = module.split(".")[:-1]
+        found = set()
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.ImportFrom) and node.level and node.module):
+                continue
+            if node.level - 1 > len(package):
+                continue
+            target = ".".join([*package[: len(package) - node.level + 1], *node.module.split(".")])
+            if (executors / f"{target.replace('.', '/')}.py").is_file():
+                found.add(target)
+        return found
 
     reached, frontier = set(), siblings("_accuracy_gate")
     while frontier:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,11 +23,12 @@ import yaml
 
 from hyperloom.common.deadline import Deadline
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
-from hyperloom.orchestrator.actions.executors import _grid_base, _grid_runner
+from hyperloom.orchestrator.actions.executors.grid import _grid_base, _grid_runner
 from hyperloom.orchestrator.actions.executors._suite import rounds as suite_rounds
 from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
-from hyperloom.orchestrator.actions.executors._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
-from hyperloom.orchestrator.actions.executors._grid_runner import run_grid
+from hyperloom.orchestrator.actions.executors.tests.test_baseline_suite_round import _CAPACITY_SERVER_LOG
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridLaunch, GridRecipe, GridStop, GridVariant
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import run_grid
 from hyperloom.orchestrator.actions.executors._suite.config import MEASURED_SEED
 from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX, TOOL_CACHE_ENV
 from hyperloom.orchestrator.actions.executors._suite.config import WARMUP_SEED
@@ -34,7 +36,7 @@ from hyperloom.orchestrator.actions.executors.tests.test_suite_config import _MO
 from hyperloom.orchestrator.rehearsal import READY, STAGE_FAILED, LaunchAttempt, LaunchScenario, ScriptedRounds
 from hyperloom.orchestrator.rehearsal import VirtualClock, installed_clock
 from hyperloom.orchestrator.rehearsal.scenario import ScenarioError
-from hyperloom.orchestrator.state.failure_evidence import ARGV_INVALID
+from hyperloom.orchestrator.state.failure_evidence import ARGV_INVALID, ENGINE_CAPACITY
 from hyperloom.orchestrator.actions.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS, SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.contracts import FailedStep, LifecycleMode, RunLayout, WorkloadKind
 from inference_suite.runtime.process import Reaped
@@ -71,7 +73,6 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     cache.mkdir()
     (cache / "staging_manifest.json").write_text("{}", encoding="utf-8")
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(tmp_path / "leaks"))
     monkeypatch.setenv(_SCRUBBED_ENV, "1")
     monkeypatch.setattr(_grid_runner, "_resolve_session_dir", lambda: session)
     monkeypatch.setattr(suite_rounds, "_resolve_probe_python", lambda framework: sys.executable)
@@ -213,6 +214,18 @@ def test_a_round_stopped_at_a_step_fails_the_variant_under_that_steps_class(monk
     assert row.workspace == str(slot / f"{RUN_DIR_PREFIX}0")
 
 
+def test_a_server_that_exits_on_a_capacity_error_fails_the_variant_as_engine_capacity(monkeypatch, suite):
+    row, _, _ = _play(
+        monkeypatch,
+        suite,
+        LaunchAttempt(outcome=STAGE_FAILED, stage="engine_init", server_log=_CAPACITY_SERVER_LOG),
+        launch=GridLaunch(warmup_before_measure=False),
+    )
+
+    assert row.status == "failed"
+    assert row.error_class == ENGINE_CAPACITY
+
+
 def test_a_cancelled_round_is_the_runs_own_stop(monkeypatch, suite):
     monkeypatch.setattr(suite_rounds, "cancel_scope_listener", _cancelled_scope)
     row, _, _ = _play(
@@ -254,6 +267,27 @@ def test_a_variants_unset_envs_are_not_inherited_by_its_round(monkeypatch, suite
 
     (config,) = (call.config for call in calls)
     assert _SCRUBBED_ENV not in config.server.env_inherit
+
+
+def test_the_servers_a_round_starts_are_pinned_to_the_cpus_the_host_names(monkeypatch, suite):
+    cpus = tuple(sorted(os.sched_getaffinity(0))[:2])
+    monkeypatch.setenv("HYPERLOOM_SERVER_CPUS", ",".join(str(cpu) for cpu in cpus))
+    _, calls, _ = _play(
+        monkeypatch, suite, LaunchAttempt(outcome=READY, metrics=_HOT), launch=GridLaunch(warmup_before_measure=False)
+    )
+
+    assert {call.config.server.cpus for call in calls} == {cpus}
+
+
+def test_server_cpus_that_name_no_cpu_list_refuse_the_round_as_an_invalid_config(monkeypatch, suite):
+    monkeypatch.setenv("HYPERLOOM_SERVER_CPUS", "all")
+    row, calls, _ = _play(
+        monkeypatch, suite, LaunchAttempt(outcome=READY), launch=GridLaunch(warmup_before_measure=False)
+    )
+
+    assert row.status == "failed" and row.error_class == failed_step_error_class(FailedStep.CONFIG_INVALID), row
+    assert "HYPERLOOM_SERVER_CPUS" in row.error
+    assert not calls
 
 
 def test_a_point_without_a_frozen_base_is_refused_as_an_invalid_config_and_runs_nothing(monkeypatch, suite, tmp_path):

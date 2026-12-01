@@ -3,7 +3,7 @@
 
 """The local sandbox provider: every sandbox is a temporary directory on this machine.
 
-Used for development, CI, the consistency check and local multi-branch runs. It speaks
+Used for development, CI and local multi-branch runs. It speaks
 the same socket as a hosted provider (:mod:`hyperloom.sandbox.socket`), with
 the same sealed policy, the same ``agent-sandbox.io/`` metadata and one process group
 per runner that is reaped as a tree.
@@ -79,8 +79,8 @@ class ProcessUsers:
     processes of a kind no account is named for.
 
     ``launcher_python`` must be executable by ``sealed_user`` / ``unsealed_user`` when those are set. ``sealed_user``
-    is the optional ``(uid, gid)`` that sealed sandboxes' processes run as, ``unsealed_user`` the one for dev and
-    sub-run sandboxes. ``plan`` is what those of a kind with neither read when they are confined
+    is the optional ``(uid, gid)`` that sealed sandboxes' processes run as, ``unsealed_user`` the one for dev
+    sandboxes. ``plan`` is what those of a kind with neither read when they are confined
     (:class:`~hyperloom.sandbox.confined.RunnerPlan`); without one nothing is confined.
     """
 

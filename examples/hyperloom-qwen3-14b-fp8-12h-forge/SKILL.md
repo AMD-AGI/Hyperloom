@@ -96,9 +96,9 @@ skip the user-approval step (#1314).
 
 Suggested Docker images:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.33.0-rocm100`
-- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261102`
-- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261102`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
+- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111`
+- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111`
 
 In Docker mode, start a long-running container on `HYPERLOOM_DOCKER_TARGET_HOST`
 (or the current host when it is unset) before running setup or optimize:
@@ -191,7 +191,7 @@ PY
 
 Before the first `optimize` launch, run the full runtime installer in the same
 environment that will launch the optimizer. Preflight loads `kernel-agent.env.sh`
-before it can reach the later Ray and benchmark-client auto-install checks, so this
+before it can reach the later benchmark-client auto-install checks, so this
 step must happen before launching.
 
 For Docker mode, run this inside the container. For bare-metal mode, run it on
@@ -204,7 +204,6 @@ load_dotenv_no_clobber
 : "${USER_DATA_PATH:?USER_DATA_PATH missing}"
 export USER_DATA_PATH
 export PYTHONPATH="${REPO_ROOT}:${PYTHONPATH:-}"
-ulimit -Sn 65536 || true
 bash "$INSTALL_SH"
 ```
 
@@ -276,7 +275,7 @@ and the stop reason. Never print API keys, tokens, or custom header values.
    before launch. In docker mode, set it inside the same `docker exec` that runs
    `optimize`.
 3. Keep `PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}"` in the launch shell so
-   critic subprocesses can import `hyperloom.agents` after changing cwd.
+   the optimizer's subprocesses can import `hyperloom` after changing cwd.
 4. Run it detached the way the harness understands: if `$CLAW_SESSION_ID` is set and your bash tool takes a `run_in_background` parameter, hand the optimizer command to it with `run_in_background=true`, without shell-level detachment (`setsid`, `nohup`, or a trailing `&`); otherwise use `setsid nohup ... &`. See the Launch section of the packaged `hyperloom/inference_optimizer/SKILL.md` for why — a hand-detached run is invisible to Claw and its sandbox is reclaimed about fifteen minutes after the turn ends.
 5. Pass all required optimize CLI flags in the `python -m hyperloom optimize` command. Do not rely on `.env` alone for `TP`, `CONC`, `ISL`, `OSL`, or `PRECISION`: the flag is the top of the ladder, while a value reaching the environment from `.env` is indistinguishable from one a previous run left there, and on `--resume-from` the session's recorded workload outranks it.
 6. Include `--phase-budget-framework-pct 0.43` and `--phase-budget-kernel-pct 0.42`

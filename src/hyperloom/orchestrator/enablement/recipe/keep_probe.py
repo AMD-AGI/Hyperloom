@@ -24,9 +24,8 @@ import logging
 import os
 import subprocess  # nosec B404 - local interpreter probe, argv-only, no shell.
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping, Sequence
-
-from .steps import select_linked_build
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +44,30 @@ _PROBE_SCRIPT = (
     "print(json.dumps({'interpreter_tag': sys.version.split()[0], 'interpreter': sys.executable, "
     "'distributions': d}))\n"
 )
+
+
+def _linked_build_row(build_manifest: Sequence[Any], round_task_id: str) -> dict[str, Any]:
+    """Return the attempt row of the build whose launch probe is ``round_task_id``, ``{}`` when none is linked.
+
+    The build is the manifest entry whose ``probe_task_id`` equals the round's
+    task id, and its attempt row the one whose ``attempt_root`` is named by that
+    entry's ``task_id``. Both joins are equalities, so completions interleaving
+    in the manifest cannot bind the round to another build's row.
+    """
+    round_task_id = str(round_task_id or "").strip()
+    if not round_task_id:
+        return {}
+    for entry in build_manifest:
+        if not isinstance(entry, dict) or str(entry.get("probe_task_id") or "").strip() != round_task_id:
+            continue
+        task_id = str(entry.get("task_id") or "").strip()
+        for row in build_manifest:
+            if not isinstance(row, dict) or row.get("ok") is None:
+                continue
+            if task_id and Path(str(row.get("attempt_root") or "")).name == task_id:
+                return row
+        return {}
+    return {}
 
 
 def resolve_keep_interpreter(override: Mapping[str, Any] | None, *, server_python: str = "") -> str:
@@ -96,15 +119,12 @@ def keep_assertion_packages(
             linked build's routing sentinel names.
 
     Returns:
-        The names to assert, empty when no source names any, which the
-        sufficiency rules read as an assertion set never observed at the KEEP.
+        The names to assert, empty when no source names any.
     """
     if provision_versions is not None:
         return tuple(str(name) for name in provision_versions)
-    _sentinel, row = select_linked_build(
-        {"build_manifest": list(build_manifest or []), "last_specialist_task_id": specialist_task_id}
-    )
-    return tuple(str(name) for name in (row or {}).get("installed_versions") or {})
+    row = _linked_build_row(build_manifest or (), specialist_task_id)
+    return tuple(str(name) for name in row.get("installed_versions") or {})
 
 
 def probe_environment_closure(
@@ -125,8 +145,7 @@ def probe_environment_closure(
 
     Returns:
         ``(environment_closure, installed_versions_at_keep)``; both empty when
-        the probe cannot run or returns nothing, which the sufficiency rules
-        read as absent rather than as an empty environment.
+        the probe cannot run or returns nothing.
     """
     if not interpreter:
         return {}, {}
@@ -183,7 +202,7 @@ def graded_framework(params: Mapping[str, Any], materialized_config: str) -> str
     whose config declares no framework.
     """
     if materialized_config:
-        from ...actions.executors._server_argv import config_point
+        from ...actions.executors.serving._server_argv import config_point
 
         declared = config_point(materialized_config).framework.strip().lower()
         if declared:
@@ -205,7 +224,7 @@ def graded_launch_env(override: Mapping[str, Any] | None, materialized_config: s
     env = _keep_probe_env(override)
     if not materialized_config:
         return env
-    from ...actions.executors._server_argv import config_launch_env
+    from ...actions.executors.serving._server_argv import config_launch_env
 
     return config_launch_env(materialized_config, env)
 
@@ -242,9 +261,9 @@ def probe_keep_environment(
     An enablement that patches the framework tree in place has neither, and
     is graded under the *serving framework's* interpreter with no override
     applied; the probe runs there too, because a closure observed only when
-    some runtime was provisioned is absent for exactly the topology whose
-    replay most needs it. The composed launch environment is what both the
-    interpreter resolution and the probe itself run under. That fallback is
+    some runtime was provisioned is absent for that topology. The composed
+    launch environment is what both the interpreter resolution and the probe
+    itself run under. That fallback is
     ``_resolve_probe_python``, the single source of the server's
     ``framework_python``, on every backend -- on a split-venv host the
     benchmark client runs from one venv while the server runs from another,

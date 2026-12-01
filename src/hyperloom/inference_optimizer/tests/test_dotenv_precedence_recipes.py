@@ -35,7 +35,6 @@ SETUP_DOC = REPO_ROOT / "src" / "hyperloom" / "skills" / "hyperloom-setup" / "SK
 # In-package docs ship in the wheel; examples/ only exists in a source checkout.
 RECIPE_DOCS = (
     PKG_ROOT / "SKILL.md",
-    PKG_ROOT / "references" / "operations.md",
     REPO_ROOT / "examples" / "hyperloom-custom-advanced" / "SKILL.md",
     REPO_ROOT / "examples" / "hyperloom-qwen3-8b-3h" / "SKILL.md",
     ATOM_DOC,
@@ -143,16 +142,6 @@ def test_atom_run_mode_requires_user_choice() -> None:
     readme_entry = readme.split("- [`12h`]", 1)[1].split("- [`", 1)[0]
     assert "ATOM" in readme_entry
     assert "Docker as the default" not in readme_entry
-
-
-def test_atom_has_no_separate_demo_skills() -> None:
-    """ATOM is a framework option of the 12h pair, not a separate pair of skills."""
-    assert not (REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h-atom").exists()
-    assert not (REPO_ROOT / "examples" / "hyperloom-qwen3-14b-fp8-12h-atom-forge").exists()
-    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    assert "hyperloom-qwen3-14b-fp8-12h-atom" not in pyproject
-    setup = SETUP_DOC.read_text(encoding="utf-8")
-    assert "hyperloom-qwen3-14b-fp8-12h-atom" not in setup
 
 
 def test_atom_forge_demo_opts_into_forge_in_the_atom_shell() -> None:

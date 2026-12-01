@@ -14,18 +14,19 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom_multibranch.scheduling import budget, lifecycle
+from hyperloom_multibranch.scheduling import budget
 from hyperloom_multibranch.scheduling.budget import ExploreCap, FinalWork, SessionBudget
+from hyperloom_multibranch.scheduling.explore import EXPLORE_TICK_SECONDS
 from hyperloom_multibranch.scheduling.resumption import deadline_after_downtime, resumable_run
+from hyperloom_multibranch.scheduling.session_types import SessionOutcome
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
 from hyperloom_multibranch.tests.test_skeleton import SETTINGS, START, Stage, _decisions, _resumed, _signalling, _stage
 
 
-async def _run(stage: Stage, cap: ExploreCap | None) -> lifecycle.SessionOutcome:
+async def _run(stage: Stage, cap: ExploreCap | None) -> SessionOutcome:
     """:meth:`Stage.run` with ``cap`` given to the session."""
 
-    with stage._polls_on_virtual_time() as patch:
-        patch.setattr(lifecycle, "run_image_check", stage.image_check)
+    with stage._polls_on_virtual_time():
         return await stage._session().run(cap)
 
 
@@ -118,6 +119,28 @@ async def test_explore_s_end_is_asked_again_while_it_runs_and_ends_explore_once_
     assert outcome.final is not None and outcome.final.chosen is not None
 
 
+async def test_explore_s_end_pulled_earlier_becomes_the_running_branches_deadline_in_the_toolbox_s_policy(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    pulled: list[float] = []
+
+    def cap(_work: FinalWork) -> float:
+        if not stage.toolbox.policies or not stage.toolbox.policies[-1].branch_deadline:
+            return math.inf
+        if not pulled:
+            pulled.append(stage.time.now() + 10 * EXPLORE_TICK_SECONDS)
+        return pulled[0]
+
+    outcome = await _run(stage, cap)
+
+    assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED and pulled
+    deadlines = [set(policy.branch_deadline.values()) for policy in stage.toolbox.policies if policy.branch_deadline]
+    explore_end = float(str(_phase(stage, "explore")["detail"]["explore_end"]))  # type: ignore[index]
+    assert deadlines[0] == {explore_end} and pulled[0] < explore_end
+    assert deadlines[-1] == {pulled[0]}, "the running branches' deadline is EXPLORE's end as it was pulled earlier"
+
+
 async def test_a_resumed_session_ends_explore_at_the_cap_it_is_given_and_final_still_runs(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.steps = _signalling(stage)
@@ -130,8 +153,7 @@ async def test_a_resumed_session_ends_explore_at_the_cap_it_is_given_and_final_s
         asked.append(work)
         return START
 
-    with resumed._polls_on_virtual_time() as patch:
-        patch.setattr(lifecycle, "run_image_check", resumed.image_check)
+    with resumed._polls_on_virtual_time():
         deadline = deadline_after_downtime(resumed.layout, resumed.time.now())
         outcome = await resumed._session().resume(persisted.ended, deadline, cap)
 

@@ -1065,6 +1065,16 @@ def test_a_failing_store_read_cold_starts_through_the_rewrite_reader(tmp_path, m
     assert Path(spec.flydsl_kernel).read_bytes() == seed
 
 
+def test_an_unexpected_store_error_propagates_through_the_rewrite_reader(tmp_path, monkeypatch):
+    from kernelforge.workflows.flydsl_rewrite import runner
+
+    spec, target = _failing_read_target(tmp_path, monkeypatch)
+    monkeypatch.setattr(kb, "_read_top_candidates", _raiser(TypeError("store contract drifted")))
+
+    with pytest.raises(TypeError, match="^store contract drifted$"):
+        runner._RewriteKb(target, True).read(source_case_ms={_CASE: 10.0}, search_stop_unix=0.0)
+
+
 def _artifact_read(_tmp_path, _monkeypatch, failure: Exception) -> bytes:
     plan = kb._ReadPlan(SimpleNamespace(read_bytes=_raiser(failure)), [], "hit")
     candidate = {"canonical_id": SOFTMAX_IDENTITY, "session_id": "s1", "attrs": {"flydsl_kernel": "kernel.py"}}
@@ -1074,7 +1084,7 @@ def _artifact_read(_tmp_path, _monkeypatch, failure: Exception) -> bytes:
 def _publication(tmp_path, monkeypatch, failure: Exception) -> dict:
     store = _use_in_memory_kb_store(monkeypatch)
     spec, driver = _spec(tmp_path)
-    monkeypatch.setattr(store, "put_knowledge", _raiser(failure))
+    monkeypatch.setattr(store, "replace_knowledge", _raiser(failure))
     target = kb.RewriteKbTarget(spec, str(driver), _remote_config(tmp_path))
     return kb.write_flydsl_kb_solution(target, FlydslMeasurement(10.0, 5.0, 2))
 

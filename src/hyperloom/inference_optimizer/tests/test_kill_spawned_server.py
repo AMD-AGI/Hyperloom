@@ -28,15 +28,12 @@ from hyperloom.orchestrator.actions.executors._subprocess_kill import (
     kill_my_spawned_server,
     run_with_session_kill,
     session_deadline_to_remaining_sec,
-    session_remaining_to_deadline_sec,
 )
 from inference_suite.server_log import death_excerpt
 
 
 class _FakeCapture:
     """A capture whose child wrote ``out`` and ``err`` and nothing the watchdog could see arrive."""
-
-    last_activity_at = None
 
     def __init__(self, out: str = "", err: str = "") -> None:
         self._captured = (out, err)
@@ -73,13 +70,11 @@ def test_capture_partial_utf8_records_bytes_before_newline():
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    capture = sk._StreamCapture(proc)
+    activity = threading.Event()
+    capture = sk._StreamCapture(proc, on_output=activity.set)
     capture.start()
     try:
-        deadline = time.monotonic() + 0.35
-        while capture.last_activity_at is None and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert capture.last_activity_at is not None
+        assert activity.wait(0.35)
         assert proc.poll() is None
         proc.wait(timeout=5)
         stdout, stderr = capture.finish()
@@ -496,14 +491,13 @@ class TestAnOrchestratorCancelReachesTheChild:
 class TestSessionDeadlineCrossesAProcessBoundary:
     """A ``time.monotonic()`` instant is only meaningful in the process that read it.
 
-    Handing the absolute deadline to a Ray worker would name an instant on the
-    worker's own clock, whose origin is unrelated -- an immediate kill or one
+    Handing the absolute deadline to another process would name an instant on its
+    own clock, whose origin is unrelated -- an immediate kill or one
     that never fires, both silently. Only a duration survives the trip.
     """
 
-    def test_an_unbounded_budget_stays_unbounded_in_both_directions(self):
+    def test_an_unbounded_budget_stays_unbounded(self):
         assert session_deadline_to_remaining_sec(None) is None
-        assert session_remaining_to_deadline_sec(None) is None
 
     def test_a_deadline_becomes_the_seconds_it_has_left(self, monkeypatch):
         monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
@@ -514,42 +508,26 @@ class TestSessionDeadlineCrossesAProcessBoundary:
         monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
         assert session_deadline_to_remaining_sec(940.0) == pytest.approx(-60.0)
 
-    def test_the_duration_re_anchors_onto_the_reading_clock(self, monkeypatch):
-        """The same duration names a different instant on each side; that is the point."""
-        monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
-        remaining = session_deadline_to_remaining_sec(1300.0)
-        monkeypatch.setattr(time, "monotonic", lambda: 5_000_000.0)
-        assert session_remaining_to_deadline_sec(remaining) == pytest.approx(5_000_300.0)
-
-    def test_the_round_trip_is_the_identity_within_one_clock(self, monkeypatch):
-        monkeypatch.setattr(time, "monotonic", lambda: 1000.0)
-        assert session_remaining_to_deadline_sec(session_deadline_to_remaining_sec(1234.5)) == pytest.approx(1234.5)
-
 
 def _sentinel_returncodes() -> dict[int, set[str]]:
     """Map every sentinel returncode to the qualified names that claim it."""
-    from hyperloom.orchestrator.actions.executors import _ray_serving, _subprocess_kill
+    from hyperloom.orchestrator.actions.executors import _subprocess_kill
 
     assigned: dict[int, set[str]] = {}
-    for module in (_subprocess_kill, _ray_serving):
-        short = module.__name__.rsplit(".", 1)[-1]
-        for name, value in vars(module).items():
-            if not isinstance(value, int) or isinstance(value, bool):
-                continue
-            if not (name.endswith(("_RETURNCODE", "_RC"))):
-                continue
-            assigned.setdefault(value, set()).add(f"{short}.{name}")
+    for name, value in vars(_subprocess_kill).items():
+        if not isinstance(value, int) or isinstance(value, bool):
+            continue
+        if not (name.endswith(("_RETURNCODE", "_RC"))):
+            continue
+        assigned.setdefault(value, set()).add(f"_subprocess_kill.{name}")
     return assigned
 
 
 def test_every_sentinel_returncode_names_exactly_one_cause():
     """A sentinel shared by two causes makes attribution a coin flip.
 
-    The codes are handed out in more than one module and all arrive at their
-    consumer as a plain ``returncode``, so a new one can quietly reuse a number
-    already taken. That is how the session-budget code first landed on the Ray
-    actor-died number, which would have had every actor death read as a spent
-    budget and taught the ledger the wrong thing about both.
+    The codes all arrive at their consumer as a plain ``returncode``, so a new
+    one can quietly reuse a number already taken.
     """
     assigned = _sentinel_returncodes()
 
@@ -815,3 +793,28 @@ def test_a_legacy_marker_that_contains_a_fatal_one_keeps_legacy_handling(tmp_pat
         assert excerpt is not None, legacy
         assert "out of memory" in excerpt.lower(), f"{legacy} must keep the cause above it"
         assert classify_failure(excerpt).kind == "resource_constraint", legacy
+
+
+def test_death_excerpt_keeps_the_exception_below_the_marker(tmp_path):
+    """``EngineCore failed to start`` precedes its traceback; on Python 3.14 the cause sits 62 lines below it."""
+    from hyperloom.common.failure_signature import is_engine_capacity_error
+
+    err = "(EngineCore pid=14353) ERROR 11-09 16:41:10 [core.py:1349]"
+    marker = f"{err} EngineCore failed to start."
+    cause = f"{err} ValueError: max_num_seqs (256) exceeds available Mamba cache blocks (237)."
+    lines = [f"(EngineCore pid=14353) INFO 11-09 16:41:10 [kv_cache_utils.py:2235] line {i}" for i in range(56)]
+    lines += [marker, f"{err} Traceback (most recent call last):"]
+    lines += [f"{err}     frame {i}" if i % 2 else f"{err}     ~~~^^^ {i}" for i in range(60)]
+    lines += [
+        cause,
+        "(EngineCore pid=14353) Process EngineCore:",
+        "(EngineCore pid=14353) Traceback (most recent call last):",
+    ]
+    lines += ["(APIServer pid=13758) RuntimeError: Engine core initialization failed. See root cause above."]
+    assert lines.index(cause) - lines.index(marker) == 62
+    log_path = tmp_path / "server.log"
+    log_path.write_text("\n".join(lines) + "\n")
+    excerpt = death_excerpt(str(log_path))
+    assert excerpt is not None
+    assert "EngineCore failed to start" in excerpt
+    assert is_engine_capacity_error(excerpt)

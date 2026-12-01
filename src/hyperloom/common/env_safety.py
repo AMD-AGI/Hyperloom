@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, MutableMapping, Sequence
 from hyperloom_common.credential_names import env_name_spelled_by, is_credential_env_name
-from hyperloom_common.env import env_str
 from hyperloom_common.git_safety import trusted_admin_dir
 from hyperloom_common.fs_utils import rewrite_lines_nofollow
 
@@ -187,6 +186,7 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_MODEL",
         "CODEX_MODEL",
+        "DATASET_PATH",
         # Retired provider variables, still readable so a pre-migration .env can be normalized by
         # hyperloom_common.llm.llm_config.deepseek_compat_env.
         "DEEPSEEK_API_KEY",
@@ -250,7 +250,7 @@ DOTENV_PREFIX_ALLOWLIST: tuple[str, ...] = (
 # assets/runtime_env.sh; test_dotenv_allow_list.py holds the two equal and FRAMEWORK's values to the registry.
 DOTENV_NOT_PRIVATE_LENT_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
     {
-        "FRAMEWORK": frozenset({"atom", "custom", "sglang", "vllm", "xdit"}),
+        "FRAMEWORK": frozenset({"atom", "custom", "llamacpp", "sglang", "vllm", "xdit"}),
         "HF_DATASETS_OFFLINE": frozenset({"0", "1"}),
         "HF_HUB_OFFLINE": frozenset({"0", "1"}),
         "HYPERLOOM_DOTENV_CREDENTIALS": frozenset({"kernel-agent-env"}),
@@ -315,6 +315,7 @@ BLOCKED_EXTERNAL_ENV_NAMES: frozenset[str] = (
             ENV_ISL,
             ENV_OSL,
             ENV_MAX_MODEL_LEN,
+            "DATASET_PATH",
             "PRECISION",
             "PORT",
             ENV_NUM_PROMPTS,
@@ -876,11 +877,6 @@ def resolve_run_as(user: str | None) -> RunAs | None:
     return RunAs(
         user=entry.pw_name, uid=entry.pw_uid, gid=entry.pw_gid, groups=groups, home=entry.pw_dir, drop_tool=drop_tool
     )
-
-
-def specialist_run_as() -> RunAs | None:
-    """Resolve ``HYPERLOOM_SPECIALIST_USER``; ``None`` (today's behaviour) when unset or blank. No side effects."""
-    return resolve_run_as(env_str(SPECIALIST_USER_ENV))
 
 
 _CAPABILITIES = {"CAP_KILL": 5, "CAP_SETGID": 6, "CAP_SETUID": 7}

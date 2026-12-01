@@ -3,8 +3,8 @@
 
 """The round's server: own, boot or reuse it, and :func:`stop` one a round left running.
 
-``own`` and ``boot`` first refuse a port something listens on and GPUs that are not visible or not free, once a
-holder that may be exiting has had its release window. ``own``
+``own`` and ``boot`` first refuse CPUs the server cannot be pinned to, a port something listens on and GPUs that are
+not visible or not free, once a holder that may be exiting has had its release window. ``own``
 starts the server, logs to the run_dir's ``server.log``, keeps ``server.pid`` there while it runs (so a host
 can still stop it if the round's process dies) and tears it down at release. ``boot`` starts it with its live log and
 pidfile in ``pid_dir`` and leaves it running. ``reuse`` runs against the server ``pid_dir`` records, once it has shown
@@ -12,6 +12,12 @@ it owns that server. ``external`` runs against a server something else starts an
 copies the bytes the server logged during the round into its run_dir's ``server.log`` and records their range.
 
 Ready means three things at once: ``/health`` answers 200, the process is alive, and the log shows a ready marker.
+Until then, when ``HYPERLOOM_WEIGHT_PREFETCH`` says so, the model's checkpoint is read into the page cache alongside the
+boot (:mod:`hyperloom_common.weight_prefetch`), and what that did is written to the run_dir's ``weight_prefetch.json``.
+The reads end earlier when the log says every rank has ended all the weight loads the launch runs, a speculative server's
+draft loads included (:mod:`~inference_suite.runtime.weight_loads`): the checkpoint has then been consumed, and reading it
+again while the server warms up only competes with its neighbours for the file system. A launch whose number of loads
+is not known from its flags and its checkpoint is read until ready.
 """
 
 from __future__ import annotations
@@ -24,7 +30,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperloom_common.proctree import proc_identity
+from hyperloom_common.cpu_list import runnable_cpus
+from hyperloom_common.proctree import proc_identity, tree_cpu_sec, tree_io_bytes, tree_rss_bytes
+from hyperloom_common.weight_prefetch import WeightPrefetch, start_weight_prefetch
 
 from inference_suite.contracts.config import LifecycleMode, ServerConfig, SuiteConfig
 from inference_suite.contracts.layout import SERVER_LOG, SERVER_PID, ReadyStamp, RunLayout
@@ -39,14 +47,20 @@ from inference_suite.runtime.process import (
     group_listens,
     listening_inodes,
     reap,
+    ChildPlace,
     spawn,
 )
-from inference_suite.runtime.watch import POLL_SEC, Cancel, RoundGate, ServerWatch, Stop
+from inference_suite.runtime.watch import POLL_SEC, Cancel, RoundGate, BootReaders, ServerWatch, Stop
+from inference_suite.runtime.weight_loads import weight_loads
 
 _HEALTH_PATH = "/health"
 _HEALTH_TIMEOUT_SEC = 5.0
 _HTTP_OK = 200
 _COPY_CHUNK = 1 << 20
+#: Why a boot's checkpoint prefetch was stopped, as ``weight_prefetch.json``'s ``stopped_by`` records it.
+_PREFETCH_WEIGHTS_LOADED = "weights_loaded"
+_PREFETCH_READY = "ready"
+_PREFETCH_BOOT_STOPPED = "boot_stopped"
 
 
 @dataclass(frozen=True)
@@ -216,6 +230,11 @@ class ServerLifecycle:
         return None
 
     def _boot(self) -> Server | Stop:
+        cpus = self._config.server.cpus
+        absent = sorted(set(cpus) - runnable_cpus(cpus))
+        if absent:
+            detail = f"the server's cpus name {len(absent)} CPU(s) it cannot run on here, the lowest CPU {absent[0]}"
+            return Stop(FailedStep.CONFIG_INVALID, detail)
         port = self._config.server.port
         if listening_inodes(port):
             return Stop(FailedStep.PORT_IN_USE, f"something already listens on port {port}")
@@ -224,12 +243,28 @@ class ServerLifecycle:
             return busy
         started = time.monotonic()
         self._clock.mark(Phase.SPAWN, started)
-        spawned = self._spawned = spawn(
-            self._launch.argv, self._server_env(), self._log, cwd=self._layout.framework_cwd
-        )
+        place = ChildPlace(self._layout.framework_cwd, cpus)
+        spawned = self._spawned = spawn(self._launch.argv, self._server_env(), self._log, place=place)
+        # Alongside the boot, not before it: the boot's own steps overlap the reads (hyperloom_common.weight_prefetch).
+        prefetch = start_weight_prefetch(self._config.server.model_path, os.environ)
         self._record(spawned)
-        watch = ServerWatch(self._log, self._log_start, self._config.deadlines, started)
-        stop = self._await_ready(spawned, watch)
+        pid = spawned.proc.pid
+        watch = ServerWatch(
+            self._log,
+            self._log_start,
+            self._config.deadlines,
+            started,
+            BootReaders(cpu=lambda: tree_cpu_sec(pid), rss=lambda: tree_rss_bytes(pid), io=lambda: tree_io_bytes(pid)),
+        )
+        reason = _PREFETCH_BOOT_STOPPED
+        try:
+            stop = self._await_ready(spawned, watch, prefetch)
+            if stop is None:
+                reason = _PREFETCH_READY
+        finally:
+            if prefetch is not None:
+                prefetch.stop(reason)
+                prefetch.write_outcome(self._layout.weight_prefetch)
         if stop is not None:
             self._teardown_stop = self._teardown()
             return stop
@@ -259,13 +294,21 @@ class ServerLifecycle:
             launch_digest=self._launch.digest,
         ).write(self._pidfile)
 
-    def _await_ready(self, spawned: Spawned, watch: ServerWatch) -> Stop | None:
+    def _await_ready(self, spawned: Spawned, watch: ServerWatch, prefetch: WeightPrefetch | None) -> Stop | None:
+        stamped: float | None = None
+        loads = weight_loads(self._launch.argv, self._config.server.model_path)
         while True:
             now = time.monotonic()
             stop = self._gate.check(now)
             if stop is not None:
                 return stop
             watch.advance(now)
+            if prefetch is not None and loads is not None and watch.weight_loads_ended >= loads:
+                prefetch.stop(_PREFETCH_WEIGHTS_LOADED)
+                prefetch = None
+            if watch.boot_active_at is not None and watch.boot_active_at != stamped:
+                stamped = watch.boot_active_at
+                self._layout.write_boot_active_stamp(time.time())
             stop = watch.before_ready(now, spawned.proc.poll())
             if stop is not None:
                 return stop

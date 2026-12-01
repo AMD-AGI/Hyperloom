@@ -6,15 +6,12 @@
 from __future__ import annotations
 
 import glob
-import http.client
 import json
 import re
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from hyperloom.agents.framework.sources.pr_monitor import PRMonitorError
-from hyperloom.common.deadline import Deadline
 from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.orchestrator.lever import LEVER_ENABLEMENT
 
@@ -25,12 +22,8 @@ import logging as _logging
 
 log = _logging.getLogger(__name__)
 
-#: How long a round may spend discovering bridging candidates before the tick
-#: stops waiting; discovery then degrades to repos-only.
+#: How long a round may spend building its specialist params before the tick stops waiting.
 ENABLEMENT_PARAMS_BUDGET_SEC: float = 45.0
-
-#: How many ranked bridging candidates a round asks each repo for and keeps.
-_MAX_CANDIDATE_REFS = 5
 
 
 def _enablement_carrier_params(state: Any) -> dict[str, Any]:
@@ -62,7 +55,7 @@ def _prior_progress_note(enablement: Any) -> str:
     if prior_patches:
         bits.append(f"{len(prior_patches)} prior patch(es) already in the tree: {prior_patches}")
     if prior_artifacts:
-        art_targets = [a["target"] for a in prior_artifacts[:4]]
+        art_targets = [a["target"] for a in prior_artifacts]
         bits.append(f"{len(prior_artifacts)} prior artifact(s) already in the tree: {art_targets}")
     if base_setup:
         bits.append(f"{len(base_setup)} prior setup command(s): {base_setup}")
@@ -84,14 +77,14 @@ def _apply_feedback_note(enablement: Any) -> str:
     feedback = [fb for fb in (enablement.last_apply_feedback or []) if isinstance(fb, dict)]
     if not feedback:
         return ""
-    from ..actions.executors._apply_feedback import ApplyFeedback
+    from ..actions.executors.patching._apply_feedback import ApplyFeedback
 
     blocks = [
         "APPLY FAILURE FEEDBACK: the prior round's patch never reached the "
         "framework tree. Re-ground the diff against the target file as it "
         "reads now \u2014 the errors below name the conflict."
     ]
-    blocks.extend(ApplyFeedback.from_dict(fb).format_for_mandate() for fb in feedback[:5])
+    blocks.extend(ApplyFeedback.from_dict(fb).format_for_mandate() for fb in feedback)
     return "\n\n".join(blocks)
 
 
@@ -133,7 +126,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
             "SETUP COMMAND REFUSED: setup_commands are replayed before every "
             "boot and are limited to package/tool installation, so the prior "
             "round was failed WITHOUT running any of them. Refused: "
-            + "; ".join(setup_refusals[:4])
+            + "; ".join(setup_refusals)
             + ". Re-author these as installer invocations, or carry the work "
             "in a patch instead."
         )
@@ -142,7 +135,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
             "PATCH GROUNDING FAILURE: the patches the prior round submitted "
             "were dropped because their target file(s) do not exist in ANY "
             "allowlisted framework source tree. Targets: "
-            + "; ".join(grounding_drops[:4])
+            + "; ".join(grounding_drops)
             + ". Verify the target path with Glob/Read inside the worktree "
             "before authoring the diff."
         )
@@ -152,7 +145,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
             "without serving, and its boot stopped at the same wall with the "
             "same failure as the boot before it, as though its change were not "
             "there; its diff reads environment variable(s) "
-            + ", ".join(inert_env_reads[:4])
+            + ", ".join(inert_env_reads)
             + " that nothing set for that boot. Check whether the patched "
             "path is switched off by default. This is one lead among others, "
             "not a finding: a read may be an opt-out, a value the code needs "
@@ -163,7 +156,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
         blocks.append(
             f"RETRY ({attempt} prior round(s) cleared nothing): the last enablement "
             f"patch for this failure never made the combo runnable \u2014 it failed to apply "
-            f"or did not advance the boot. Try a DIFFERENT bridging approach / candidate than before."
+            f"or did not advance the boot. Try a DIFFERENT bridging approach than before."
         )
     blocks.append(_prior_progress_note(enablement))
     return "\n\n".join(block for block in blocks if block)
@@ -219,10 +212,8 @@ class EnablementParams(CoordinatorCollaborator):
     def build_enablement_specialist_params(self, launch_log: str, *, attempt: int = 0) -> dict[str, Any] | None:
         """Build enablement-specialist params from a captured launch failure.
 
-        Classifies the failure (advisory ``kind`` only — see Q1 hardening),
-        plans bridging discovery, and runs a **best-effort** candidate-PR
-        enumeration (network; fully exception-guarded, degrades to repos-only).
-        The mandate itself is rendered downstream by
+        Classifies the failure (advisory ``kind`` only — see Q1 hardening) and
+        reads the source near the offending site. The mandate itself is rendered downstream by
         ``_section_enablement_playbook`` from the structured ``enablement_*``
         params emitted here, so the prompt text is built once, at the point of
         use. Returns ``None`` **only** when the launch log is blank (nothing to
@@ -230,14 +221,13 @@ class EnablementParams(CoordinatorCollaborator):
         as ``UNKNOWN`` — the LLM specialist repairs from the raw log so a
         brand-new gap type never wedges the run.
 
-        After a round that bought no ground (``attempt > 0``) the ranked
-        candidate list is *rotated* so a different bridging PR leads, and the
-        notes flag the revert — steering the sub-agent toward a different bridge.
+        After a round that bought no ground (``attempt > 0``) the notes flag
+        the revert, steering the sub-agent toward a different approach.
 
         Args:
             launch_log: Captured launch / traceback text.
-            attempt: Consecutive rounds that cleared nothing; drives candidate
-                rotation and a retry hint in the mandate. Zero after an advance,
+            attempt: Consecutive rounds that cleared nothing; drives a retry
+                hint in the mandate. Zero after an advance,
                 so a progressing bring-up is never told to change approach.
 
         Returns:
@@ -246,17 +236,13 @@ class EnablementParams(CoordinatorCollaborator):
         text = (launch_log or "").strip()
         if not text:
             return None
-        from .mandate import build_search_plan
-        from hyperloom.inference_optimizer import framework_registry
-
         state = self.shared_state
         framework = (getattr(state, "framework", "") or "").strip().lower()
         model = (getattr(state, "model_name", "") or "").strip()
-        repo_url = framework_registry.repo_url(framework)
 
         # Dispatch a specialist for ANY non-blank launch log, even one that
-        # classifies as ``UNKNOWN``: ``kind`` is advisory (routes bridge-repo
-        # hints and labels the mandate), not a gate.
+        # classifies as ``UNKNOWN``: ``kind`` is advisory (it labels the
+        # mandate), not a gate.
         verdict, loaded = recorded_verdict(
             state.enablement.launch_observation_path,
             wrapper_text=text,
@@ -268,18 +254,6 @@ class EnablementParams(CoordinatorCollaborator):
                 "ENABLEMENT: routing on a re-derived signature (%s); no boot observation was recorded",
                 loaded.degraded,
             )
-        plan = build_search_plan(signature, framework_repo_url=repo_url, model=model)
-        candidate_refs = self._discover_enablement_candidate_refs(
-            plan, deadline=Deadline.after(ENABLEMENT_PARAMS_BUDGET_SEC)
-        )
-        # Lead with a different candidate each stalled round (deterministic left-rotation).
-        if candidate_refs and attempt:
-            n = len(candidate_refs)
-            k = attempt % n
-            candidate_refs = candidate_refs[k:] + candidate_refs[:k]
-        # Nothing here writes session state: this runs on a worker thread the
-        # tick may already have stopped waiting on. The refs travel back in the
-        # returned params for the lane to record.
         source_context = self._read_enablement_source_context(signature)
         # For a weight-init failure, fold the checkpoint's ground-truth per-layer
         # weight inventory into the mandate so the loop self-corrects each retry.
@@ -301,7 +275,6 @@ class EnablementParams(CoordinatorCollaborator):
             "framework": framework,
             "lever_kind": LEVER_ENABLEMENT,
             "enablement_failure_kind": signature.kind,
-            "enablement_candidate_refs": list(candidate_refs),
             # Source lines near the offending site, plus (on a weight-init
             # failure) the checkpoint's per-layer weight inventory. Rendered
             # into the mandate by _section_enablement_playbook.
@@ -325,7 +298,7 @@ class EnablementParams(CoordinatorCollaborator):
         Fully exception-guarded: any failure returns ``""`` so the mandate
         degrades to the no-context form (G is grounding, never a hard dependency).
 
-        Delegates to :func:`~..actions.executors._apply_feedback.source_context_for_file`
+        Delegates to :func:`~..actions.executors.patching._apply_feedback.source_context_for_file`
         which is the shared file-resolve + window primitive.
 
         Args:
@@ -339,7 +312,7 @@ class EnablementParams(CoordinatorCollaborator):
         if not offending_file:
             return ""
         symbol = str(getattr(signature, "offending_symbol", "") or "").strip()
-        from ..actions.executors._apply_feedback import source_context_for_file
+        from ..actions.executors.patching._apply_feedback import source_context_for_file
         from hyperloom.inference_optimizer.framework_paths import resolve_kernel_search_roots
 
         search_roots = [Path(str(r)) for r in resolve_kernel_search_roots()]
@@ -426,82 +399,3 @@ class EnablementParams(CoordinatorCollaborator):
             "never executed and the SAME weights stayed uninitialized."
         )
         return header + "\n" + "\n".join(lines) + "\n" + footer
-
-    def _discover_enablement_candidate_refs(self, plan: Any, *, deadline: Deadline) -> tuple[str, ...]:
-        """Best-effort enumerate + rank bridging PRs for an enablement failure.
-
-        Enumerates candidate PRs across every repo in ``plan.repos`` (framework
-        + opted-in ROCm/HIP/aiter bridge repos) via the ``sources`` layer, then
-        ranks each :class:`hyperloom.agents.framework.models.Candidate` with
-        ``score_enablement_title`` (per-Candidate so the ref/html_url is
-        preserved) and returns the top ``_MAX_CANDIDATE_REFS`` refs
-        (``html_url`` preferred).
-
-        Network + git. Enumeration is guarded per repo, so a repo that fails is
-        skipped and the rest are still ranked; a run that collects nothing
-        returns an empty tuple and the mandate falls back to repos-only.
-
-        ``deadline`` bounds the worker thread, not the caller: enumeration stops
-        between repos and ranks whatever was collected.
-
-        Args:
-            plan: The :class:`hyperloom.orchestrator.enablement.mandate.EnablementSearchPlan`.
-            deadline: When to stop enumerating further repos.
-
-        Returns:
-            tuple[str, ...]: Ranked candidate refs (best first; possibly empty).
-        """
-        from .mandate import score_enablement_title
-        from hyperloom.agents.framework.models import Candidate, CandidateSearchRequest, PRMonitorConfig
-        from hyperloom.agents.framework.sources import enumerate_candidates
-        from hyperloom_common.pr_monitor_urls import pr_monitor_base_url
-
-        # The PR query service is co-hosted by KB Store.
-        plane = self.knowledge_plane
-        pr_enabled = bool(plane is not None and getattr(plane, "pr_monitor_enabled", False))
-        pr_monitor_url = pr_monitor_base_url() if pr_enabled else ""
-        pr_monitor = PRMonitorConfig(base_url=pr_monitor_url) if pr_monitor_url else None
-        search_modes = ("pr_monitor", "github") if pr_monitor else ("github",)
-
-        collected: list[Candidate] = []
-        for repo in plan.repos:
-            if deadline.expired():
-                log.info(
-                    "enablement: candidate discovery stopped at its deadline with %d collected",
-                    len(collected),
-                )
-                break
-            try:
-                search = CandidateSearchRequest(
-                    repo_url=repo,
-                    search_modes=search_modes,
-                    keywords=tuple(plan.keywords),
-                    max_search_candidates=_MAX_CANDIDATE_REFS,
-                    pr_monitor=pr_monitor,
-                )
-                collected.extend(enumerate_candidates(search))
-            except (PRMonitorError, http.client.HTTPException):
-                log.debug(
-                    "enablement: candidate discovery failed for repo=%s",
-                    repo,
-                    exc_info=True,
-                )
-                continue
-
-        if not collected:
-            return ()
-        ranked = sorted(
-            collected,
-            key=lambda c: score_enablement_title(getattr(c, "title", "") or "", plan),
-            reverse=True,
-        )
-        refs: list[str] = []
-        seen: set[str] = set()
-        for cand in ranked:
-            ref = str(getattr(cand, "html_url", "") or getattr(cand, "ref", "") or "").strip()
-            if ref and ref not in seen:
-                seen.add(ref)
-                refs.append(ref)
-            if len(refs) >= _MAX_CANDIDATE_REFS:
-                break
-        return tuple(refs)

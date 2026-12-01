@@ -40,8 +40,6 @@ from hyperloom_common.jsonio import read_jsonl
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, GRADED_OUTPUT
 from hyperloom_common.proctree import running
-from hyperloom.common.outside_facts.image_check import FactResult, ImageCheckFailed, ImageCheckMode, ImageCheckReport
-from hyperloom.common.outside_facts.image_check_eval import Status
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.contracts.measurement import (
     NOT_REPRODUCED,
@@ -54,8 +52,10 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import MIN_TOKEN_LENGTH, McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
+from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.measure.versions import socket_versions
+from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.intent import Intent, IntentLayer
@@ -124,38 +124,39 @@ from hyperloom_multibranch.scheduling.budget import (
 )
 from hyperloom_multibranch.scheduling import branches
 from hyperloom_multibranch.scheduling import events
+from hyperloom_multibranch.scheduling import explore
 from hyperloom_multibranch.scheduling.events import PROFILE_UNAVAILABLE, PROFILED
 from hyperloom_multibranch.scheduling.explore import (
     EXPLORE_TICK_SECONDS,
     FORK_NOT_LANDED,
     OPEN_CUT_REASON,
 )
-from hyperloom_multibranch.scheduling.exports import ARCHIVED_BEFORE, IMAGE_CHECK_FILE
+from hyperloom_multibranch.scheduling.exports import ARCHIVED_BEFORE
 from hyperloom_multibranch.scheduling.final import INTEGRATION_LABEL, PRIMARY_POINT_ONLY
 from hyperloom_multibranch.scheduling import judge
 from hyperloom_multibranch.scheduling.judge import GRACE_KEY, HoldReason
 from hyperloom_multibranch.scheduling.judge_prompt import JUDGE_PROMPT_VERSION
-from hyperloom_multibranch.scheduling.integrator import ADOPTING_LEAD
+from hyperloom_multibranch.scheduling.integrator import ADOPTING_LEAD, EXPLORATION_ENDED
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.hosted_run import prelude_landed
 from hyperloom_multibranch.scheduling.layout import SessionLayout, create_session
 from hyperloom_multibranch.scheduling import lifecycle
-from hyperloom_multibranch.scheduling.lifecycle import (
-    COMPLETED_REASONS,
-    CUT_SHORT,
-    LESSONS_KEY,
-    NO_BASELINE,
-    NO_CARDS_LEFT,
+from hyperloom_multibranch.scheduling.lifecycle import CUT_SHORT, LESSONS_KEY, NO_BASELINE, NO_CARDS_LEFT, Session
+from hyperloom_multibranch.scheduling.local_peers import workload_rule
+from hyperloom_multibranch.scheduling.manifest import read_manifest
+from hyperloom_multibranch.scheduling.resumption import (
     PersistedRun,
-    Session,
+    ResumeRefused,
+    deadline_after_downtime,
+    persisted_run,
+    resumable_run,
+)
+from hyperloom_multibranch.scheduling.session_types import (
+    COMPLETED_REASONS,
     SessionHost,
     SessionOutcome,
     SessionServices,
-    persisted_run,
 )
-from hyperloom_multibranch.scheduling.local_peers import workload_rule
-from hyperloom_multibranch.scheduling.manifest import read_manifest
-from hyperloom_multibranch.scheduling.resumption import ResumeRefused, deadline_after_downtime, resumable_run
 from hyperloom_multibranch.contracts.llm import CompletionFailed, CompletionReply
 from hyperloom_multibranch.scheduling.peers import Peers, PeerSetup
 from hyperloom_multibranch.scheduling.prelude import roofline_ceiling
@@ -203,7 +204,7 @@ from hyperloom_multibranch.scheduling.tests.model_checkout import model_checkout
 from hyperloom_multibranch.scheduling.processes import SCHEDULER_BRANCH
 from hyperloom_multibranch.tests.fakes import RecordingVerifier, RefusingCritic
 from hyperloom_multibranch.toolbox.attempts import TestJob
-from hyperloom_multibranch.toolbox.tests.fake_model import DEFAULT_BASELINE, Fate
+from hyperloom_multibranch.toolbox.tests.fake_model import DEFAULT_BASELINE, FakeToolboxConfig, Fate
 from hyperloom_multibranch.toolbox.tools.base import JobStatus
 from hyperloom_multibranch.scheduling.agent_plans import (
     DOSSIER_ENDED,
@@ -229,9 +230,9 @@ from hyperloom_multibranch.scheduling.review import (
 )
 from hyperloom_multibranch.scheduling.settings import DOSSIER_MINUTES
 from hyperloom_multibranch.specialist import autonomous_session
-from hyperloom_multibranch.specialist.arbor_adapter import MAPPED, SplitFailed
+from hyperloom_multibranch.specialist.component_agent import MAPPED, SplitFailed
 from hyperloom_multibranch.specialist.dev_sandbox import DevLeases
-from hyperloom_multibranch.specialist.directions import DIRECTIONS
+from hyperloom_multibranch.specialist.directions import DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.dossier_pass import DossierOutcome, DossierPass, DossierStart
 from hyperloom_multibranch.specialist.prompts import prompt_versions
 from hyperloom_multibranch.specialist.runtime import MAX_LOSS_RESTARTS, SessionCrashed
@@ -245,14 +246,6 @@ WORKLOAD = Workload(
 )
 #: The same workload as an AgentX trace replay.
 AGENTX = replace(WORKLOAD, inferencex=None)
-#: What the session's image check finds: one fact of the rule pack that does not hold here, under the default mode.
-IMAGE_CHECK = ImageCheckReport(
-    ImageCheckMode.WARN,
-    rule_pack_identity(),
-    "2023-11-14T22:13:20Z",
-    {"python": "/usr/bin/python3"},
-    (FactResult("sglang.renamed-flag", "sglang", Status.FAIL, (), "the flag is gone"),),
-)
 #: How the session's peers launch its agents and tests: all unconfined, as no account is configured and no bubblewrap
 #: is found.
 ISOLATION = LaunchIsolation(
@@ -264,18 +257,21 @@ ISOLATION = LaunchIsolation(
 )
 #: How the peers of a ``final-only`` recovery would launch agents, which is not how the session's ran.
 RECOVERY_ISOLATION = LaunchIsolation("bwrap", "none", "bwrap", False, ("an agent sandbox runs unconfined",))
-#: The review gate pauses a session with Arbor agents for a person; these sessions open their branches without one,
-#: as ``run --no-review-gate`` does, and the review's own tests turn it on.
+#: The review gate pauses a session with component agents for a person; these sessions open their branches without
+#: one, as ``run --no-review-gate`` does, and the review's own tests turn it on. Two tests run at once, so the opening
+#: batch of two branches these sessions' judge asks for is its to size.
 SETTINGS = RunSettings(
     WORKLOAD,
     max_hours=0.5,
     max_gpu_hours=0.0,
     max_llm_usd=0.0,
-    caps=RosterCaps(3, 2, 8),
+    caps=RosterCaps(3, 2, 2),
     judge_interval_seconds=600.0,
     review_gate=False,
-    agent_share_minutes=0.0,  # these sessions are shorter than the time an Arbor iteration needs
+    agent_share_minutes=0.0,  # these sessions are shorter than the time one iteration of a component agent needs
 )
+#: A session whose cards hold one test at a time: its judge may open one branch alone.
+ONE_TEST = replace(SETTINGS, caps=RosterCaps(3, 2, 1))
 #: An InferenceX matrix with one single-node entry for the workload's model.
 LLAMA_MATRIX = """\
 llama3-bf16-mi355x-sglang:
@@ -309,6 +305,9 @@ LAUNCH_USD = 3.0
 JUDGE_TOKENS = TokenCounts(input=400, output=120, cache_read=3600)
 JUDGE_USD = 0.04
 CONVERGED_REASON = "every branch is flat"
+#: How long one test of the fake toolbox takes, which the session's longest root test is: the time a merge waiting
+#: for its confirm gets once EXPLORE ended.
+ONE_TEST_SECONDS = FakeToolboxConfig().attempt_seconds
 #: What the scheduler's own tests measure: the root, ``c1`` alone (the integration head once merged) and ``c2``, which
 #: sweeps higher than the integration head but measures the root's value when reproduced; every other recipe measures
 #: 1000.
@@ -340,7 +339,7 @@ def _reply(document: dict[str, object]) -> str:
 
 AUTHOR_MODEL = "author-model"
 RESOLVER_MODEL = "resolver-model"
-OPENING = _reply({"open": 2, "open_k": 9, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
+OPENING = _reply({"open": 2, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
 STEER = _reply({"open": 0, "branches": [{"branch": "b01", "k": 7}], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
 
 
@@ -383,7 +382,7 @@ def _measured(repo: Path, explored_curves: Curves, measured_curves: Curves) -> C
 class InsistingRuntime(RefusingRuntime):
     """A runtime whose stop hangs after the operator signals again; a failure double, not a placeholder."""
 
-    async def stop(self, branch: str) -> None:
+    async def stop(self, branch: str, *, finish_tests: bool = False) -> None:
         os.kill(os.getpid(), signal.SIGINT)
         await asyncio.Event().wait()
 
@@ -457,7 +456,6 @@ class Stage:
     critic: Callable[[UsageSink], FixReviewer] = lambda _usage: RefusingCritic()
     author: ScriptedCompletion = field(default_factory=ScriptedCompletion)
     learnings: LearningRecall | None = None
-    image_check: Callable[[], ImageCheckReport] = lambda: IMAGE_CHECK
     isolation: LaunchIsolation = ISOLATION
     dossier_pass: DossierPass | None = None
     dev_leases: DevLeases | None = None
@@ -483,11 +481,10 @@ class Stage:
             conc=CONC,
             log=setup.layout.toolbox / SUBMISSIONS,
             repo=repo,
+            clock=self.time.now,
         )
         if isinstance(toolbox, StuckToolbox) and self.stuck:
             toolbox.stuck = self.stuck
-        if isinstance(toolbox, LeasingToolbox):
-            toolbox.clock = self.time.now
         rule = workload_rule(setup.workload, self.handle(Role.GATE))
         self.sessions = RecordedSessions(
             toolbox,
@@ -518,7 +515,7 @@ class Stage:
         runtime.refusing = self.refusing
         self.toolbox, self.repo, self.setup = toolbox, repo, setup
         self.briefs = SessionBriefs(self.handle(Role.OBSERVER), repo=repo, learnings=self.learnings)
-        mcp = McpServer(McpServerConfig(host_token="t" * MIN_TOKEN_LENGTH), campaign=setup.layout.session_id)
+        mcp = McpServer(McpServerConfig(), campaign=setup.layout.session_id)
         gate = session_gate(self.handle(Role.GATE), toolbox, rule)
         digest = toolbox.config.image_digest
         return Peers(
@@ -594,10 +591,9 @@ class Stage:
         await then(branch, head)
 
     async def run(self) -> SessionOutcome:
-        """Run the session, its image check answered by ``image_check`` instead of this environment."""
+        """Run the session."""
 
-        with self._polls_on_virtual_time() as patch:
-            patch.setattr(lifecycle, "run_image_check", self.image_check)
+        with self._polls_on_virtual_time():
             return await self._session().run()
 
     async def finish(self, ended: SessionStopReason, *, restart: bool = False) -> SessionOutcome:
@@ -613,8 +609,7 @@ class Stage:
 
         if deadline is None:
             deadline = deadline_after_downtime(self.layout, self.time.now())
-        with self._polls_on_virtual_time() as patch:
-            patch.setattr(lifecycle, "run_image_check", self.image_check)
+        with self._polls_on_virtual_time():
             return await self._session().resume(ended, deadline)
 
     @contextlib.contextmanager
@@ -752,6 +747,8 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
         k for policy in stage.toolbox.policies for b, k in policy.branch_k.items() if b != INTEGRATION_BRANCH
     ]
     assert max(specialist_ks) == SETTINGS.caps.max_k_per_branch
+    opened = next(policy for policy in stage.toolbox.policies if INTEGRATION_BRANCH in policy.branch_k)
+    assert opened.k_for(INTEGRATION_BRANCH) == 2
     steering = [policy for policy in stage.toolbox.policies if "b01" in policy.branch_k]
     assert steering[-1].k_for(INTEGRATION_BRANCH) == 2 and "b02" not in steering[-1].branch_k
     assert all(policy.listed_branches_only for policy in stage.toolbox.policies)
@@ -804,8 +801,6 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     manifest = json.loads(stage.layout.manifest.read_text())
     assert set(manifest["code_version"]) == {"package", "git_sha"} and manifest["metric"] == GRADED_OUTPUT
     assert manifest["rule_pack"] == rule_pack_identity()
-    assert manifest["image_check"] == IMAGE_CHECK.summary()
-    assert json.loads((stage.layout.reports / IMAGE_CHECK_FILE).read_text()) == IMAGE_CHECK.to_json()
     assert manifest["agent_isolation"] == json.loads(stage.layout.report.read_text())["agent_isolation"]
     assert read_manifest(stage.layout.manifest).agent_isolation == ISOLATION
     assert "A" + ISOLATION.line()[1:] in stage.layout.report_markdown.read_text().splitlines()
@@ -905,7 +900,12 @@ async def test_a_session_scores_its_frontier_with_the_defaults_for_its_budget(tm
     assert all(line["window_seconds"] >= defaults.window_seconds for line in lines)
 
 
-async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(tmp_path: Path) -> None:
+async def test_the_judge_reads_the_headroom_to_the_ceiling_prelude_modelled_for_the_workload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The ceiling rests on the session's card alone: no arch spec TraceLens measured on this host.
+    publish_card(monkeypatch, MI355X_CARD)
+    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "TraceLens"))
     stage = _stage(tmp_path)
     workload = replace(WORKLOAD, model=str(model_checkout(tmp_path)))
     stage.settings = replace(SETTINGS, workload=workload)
@@ -991,16 +991,22 @@ async def test_a_manifest_an_earlier_build_wrote_reads_with_the_agents_isolation
     assert read_manifest(stage.layout.manifest).agent_isolation is None
 
 
-async def test_a_manifest_written_with_the_removed_reuse_prelude_setting_still_reads(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("reuse_prelude", {"session": "/old", "child_session": "/old/child", "root_recipe_digest": "d"}),
+        ("make_before_break", False),
+    ],
+    ids=["reuse-prelude", "make-before-break"],
+)
+async def test_a_manifest_written_with_a_setting_the_session_no_longer_has_still_reads(
+    tmp_path: Path, name: str, value: object
+) -> None:
     stage = _stage(tmp_path)
     _script(stage)
     await stage.run()
     manifest = json.loads(stage.layout.manifest.read_text())
-    manifest["settings"]["reuse_prelude"] = {
-        "session": "/old",
-        "child_session": "/old/child",
-        "root_recipe_digest": "d",
-    }
+    manifest["settings"][name] = value
     stage.layout.manifest.write_text(json.dumps(manifest))
 
     assert read_manifest(stage.layout.manifest).settings == stage.settings
@@ -1047,45 +1053,36 @@ async def test_a_run_given_the_inferencex_checkout_briefs_its_launches_for_the_s
     assert briefed["without"] == ()
 
 
-async def test_the_dev_leases_of_the_run_reach_the_peers(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("dev_leases", 2),
+        ("agent_port", 32100),
+        ("inferencex_commit", "8a76a78e41"),
+    ],
+    ids=["dev-leases", "agent-port", "inferencex-commit"],
+)
+async def test_a_setting_of_the_run_reaches_the_peers(tmp_path: Path, name: str, value: object) -> None:
     stage = _stage(tmp_path)
-    stage.settings = replace(stage.settings, dev_leases=2)
+    stage.settings = replace(stage.settings, **{name: value})
 
     stage._session()
 
-    assert stage.setup.dev_leases == 2
+    assert getattr(stage.setup, name) == value
 
 
-@pytest.mark.parametrize("keep", [True, False])
-async def test_the_make_before_break_of_the_run_reaches_the_peers(tmp_path: Path, keep: bool) -> None:
+async def test_the_integrator_compares_merges_by_the_option_inventory_the_peers_laid(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
-    stage.settings = replace(stage.settings, make_before_break=keep)
+    inventory = OptionInventory("llama-server", "0" * 64, "-c 4096", (ServerOption(("-c", "--ctx-size"), "", True),))
+    write_inventory(inventory, stage.layout.toolbox)
 
-    stage._session()
+    session = stage._session()
 
-    assert stage.setup.make_before_break is keep
-
-
-async def test_the_agent_port_of_the_run_reaches_the_peers(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    stage.settings = replace(stage.settings, agent_port=32100)
-
-    stage._session()
-
-    assert stage.setup.agent_port == 32100
-
-
-async def test_the_inferencex_commit_of_the_run_reaches_the_peers(tmp_path: Path) -> None:
-    stage = _stage(tmp_path)
-    stage.settings = replace(stage.settings, inferencex_commit="8a76a78e41")
-
-    stage._session()
-
-    assert stage.setup.inferencex_commit == "8a76a78e41"
+    assert session._integrator.options == inventory
 
 
 @pytest.mark.parametrize(("review_gate", "handed"), [(True, "host"), (False, "off")])
-async def test_the_session_s_review_stands_in_for_each_arbor_s_own(
+async def test_the_session_s_review_stands_in_for_each_component_agent_s_own(
     tmp_path: Path, review_gate: bool, handed: str
 ) -> None:
     stage = _stage(tmp_path)
@@ -1169,6 +1166,7 @@ async def test_a_session_opens_explore_on_the_roots_own_profile_read_before_the_
     tmp_path: Path,
 ) -> None:
     stage = _stage(tmp_path)
+    stage.settings = ONE_TEST
     stage.toolbox_type = ProfilingToolbox
     stage.judge = ScriptedCompletion([_reply({"open": 1, "branches": [], "stop": []})])
 
@@ -1243,23 +1241,6 @@ async def test_the_profile_of_a_replayed_start_commit_is_stopped_before_final_wh
 
     assert outcome.stop_reason is SessionStopReason.JUDGE_STOPPED
     assert "profile" in order and "stop" in order[order.index("profile") : order.index("final")]
-
-
-def _fails_strictly() -> ImageCheckReport:
-    raise ImageCheckFailed(replace(IMAGE_CHECK, mode=ImageCheckMode.STRICT))
-
-
-async def test_a_strict_image_check_that_fails_stops_the_session_before_its_manifest_and_any_phase(
-    tmp_path: Path,
-) -> None:
-    stage = _stage(tmp_path)
-    stage.image_check = _fails_strictly
-
-    with pytest.raises(ImageCheckFailed, match="sglang.renamed-flag"):
-        await stage.run()
-
-    assert not stage.layout.manifest.exists() and not stage.layout.report.exists()
-    assert stage.judge.calls == []
 
 
 async def test_a_stop_signal_skips_to_close_and_stops_every_branch(tmp_path: Path) -> None:
@@ -1572,6 +1553,237 @@ async def test_a_judge_soft_stop_ends_explore_early_and_still_runs_final(tmp_pat
     assert sorted(stage.sessions.stopped) == ["b01", "b02"]
 
 
+def _merge_confirm_at_the_soft_stop(stage: Stage, seconds: float, hanging: str = "") -> None:
+    """``b01`` commits ``c1``; the judge stops the session once the confirm of ``c1``'s merge test runs, and that
+    confirm runs ``seconds`` of virtual time more, so EXPLORE ends while the merge waits for it. With ``hanging``, a
+    tag, the judge also waits for the confirm of the merge carrying it, which never ends. Test doubles for
+    a confirm in flight at the end of EXPLORE, not placeholders."""
+
+    running, stopping, hung = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    if not hanging:
+        hung.set()
+
+    class ConfirmingToolbox(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: TestJob) -> TestResult:
+                if job.request.branch_id == INTEGRATION_BRANCH and job.request.purpose is Purpose.CONFIRM:
+                    if hanging and hanging in job.request.delta.config.server_args:
+                        hung.set()
+                        await asyncio.Event().wait()
+                    running.set()
+                    await stopping.wait()
+                    await stage.time.sleep(seconds)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    class StoppingJudge(ScriptedCompletion):
+        async def __call__(self, system: str, user: str) -> CompletionReply:
+            if self.calls:
+                await running.wait()
+                await hung.wait()
+                stopping.set()
+            return await super().__call__(system, user)
+
+    stage.toolbox_type = ConfirmingToolbox
+    stage.judge = StoppingJudge([OPENING, _reply({"open": 0, "stop_session": {"reason": CONVERGED_REASON}})])
+    stage.scripts = {"b01": SCRIPTS["b01"]}
+
+
+def _from_soft_stop_to_final(stage: Stage) -> tuple[float, list[object]]:
+    """How long after the judge's soft stop was recorded FINAL started, and the commits FINAL was given."""
+
+    decisions = _decisions(stage)
+    stopped = [row for row in decisions if row["kind"] == "judge"][-1]
+    [final_phase] = [row for row in decisions if row["kind"] == "phase" and row["reason"] == "final"]
+    waited = float(str(final_phase["at"])) - float(str(stopped["at"]))
+    return waited, [row["commit"] for row in final_phase["detail"]["candidates"]]
+
+
+async def test_a_merge_waiting_for_its_confirm_when_explore_ends_lands_before_final_reads_its_candidates(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    _merge_confirm_at_the_soft_stop(stage, ONE_TEST_SECONDS / 2)
+
+    outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.JUDGE_STOPPED, "")
+    root, head = await stage.root(), await stage.repo.head(INTEGRATION_BRANCH)
+    assert head != root and recipe_tags(await stage.repo.read_recipe(head)) == {"c1"}
+    waited, candidates = _from_soft_stop_to_final(stage)
+    assert head in candidates and root not in candidates
+    assert ONE_TEST_SECONDS / 2 <= waited < ONE_TEST_SECONDS
+    assert EXPLORATION_ENDED not in stage.toolbox.withdrawn.values()
+
+
+async def test_a_merge_whose_confirm_outlasts_one_test_after_explore_ended_is_withdrawn_named_and_final_starts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stage = _stage(tmp_path)
+    _merge_confirm_at_the_soft_stop(stage, 2 * ONE_TEST_SECONDS)
+
+    with caplog.at_level(logging.WARNING, logger=explore.__name__):
+        outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.JUDGE_STOPPED, "")
+    root = await stage.root()
+    assert await stage.repo.head(INTEGRATION_BRANCH) == root
+    waited, candidates = _from_soft_stop_to_final(stage)
+    assert root in candidates and ONE_TEST_SECONDS <= waited < 2 * ONE_TEST_SECONDS
+    [confirm, *_] = [
+        request_id
+        for request_id, test in stage.toolbox.requests.items()
+        if test.branch_id == INTEGRATION_BRANCH and test.purpose is Purpose.CONFIRM
+    ]
+    assert stage.toolbox.withdrawn[confirm] == EXPLORATION_ENDED
+    [warned] = [record.getMessage() for record in caplog.records if record.name == explore.__name__]
+    assert await stage.repo.head("b01") in warned and f"{ONE_TEST_SECONDS:.0f} s" in warned
+    assert outcome.final is not None and outcome.final.chosen is not None
+
+
+def _regression_set_taking(stage: Stage, wait: Callable[[], Awaitable[object]]) -> None:
+    """The session's regression set finishes ``wait`` before it answers for a merge. A test double for a merge with a
+    regression case left to run, not a placeholder."""
+
+    class SlowRegressionSet(FakeRegressionCheck):
+        async def check(
+            self, base_commit: str, candidate_delta: RecipeDelta, *, sources: tuple[str, ...]
+        ) -> RegressionOutcome:
+            await wait()
+            return await super().check(base_commit, candidate_delta, sources=sources)
+
+    stage.regression = SlowRegressionSet()
+
+
+async def test_a_merge_confirmed_in_the_wait_whose_regression_set_outlasts_it_still_lands(tmp_path: Path) -> None:
+    stage = _stage(tmp_path)
+    _merge_confirm_at_the_soft_stop(stage, ONE_TEST_SECONDS / 2)
+    _regression_set_taking(stage, lambda: stage.time.sleep(ONE_TEST_SECONDS))
+
+    outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.JUDGE_STOPPED, "")
+    head = await stage.repo.head(INTEGRATION_BRANCH)
+    assert recipe_tags(await stage.repo.read_recipe(head)) == {"c1"}
+    waited, candidates = _from_soft_stop_to_final(stage)
+    assert head in candidates and ONE_TEST_SECONDS < waited < 2 * ONE_TEST_SECONDS
+
+
+async def test_a_merge_confirmed_in_the_wait_lands_though_another_merge_test_of_its_round_outlasts_the_wait(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    stage = _stage(tmp_path)
+    _merge_confirm_at_the_soft_stop(stage, ONE_TEST_SECONDS / 2, hanging="c2")
+    _regression_set_taking(stage, lambda: stage.time.sleep(0.75 * ONE_TEST_SECONDS))
+    stage.scripts = SCRIPTS
+    stage.measured = {**CURVES, frozenset({"c2"}): {MAIN_POINT: 1050.0, CONC: 1050.0}}
+
+    with caplog.at_level(logging.WARNING, logger=explore.__name__):
+        outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.JUDGE_STOPPED, "")
+    head = await stage.repo.head(INTEGRATION_BRANCH)
+    assert recipe_tags(await stage.repo.read_recipe(head)) == {"c1"}
+    waited, candidates = _from_soft_stop_to_final(stage)
+    assert head in candidates and ONE_TEST_SECONDS < waited < 2 * ONE_TEST_SECONDS
+    [warned] = [record.getMessage() for record in caplog.records if record.name == explore.__name__]
+    assert await stage.repo.head("b02") in warned and await stage.repo.head("b01") not in warned
+    confirms = [
+        request_id
+        for request_id, test in stage.toolbox.requests.items()
+        if test.branch_id == INTEGRATION_BRANCH and test.purpose is Purpose.CONFIRM
+    ]
+    assert len(confirms) == len(SCRIPTS) and len(set(confirms) & set(stage.toolbox.withdrawn)) == 1
+    assert EXPLORATION_ENDED not in stage.toolbox.withdrawn.values()
+
+
+async def test_a_regression_set_that_hangs_after_the_confirm_is_cancelled_at_the_deadline_and_final_runs(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    _merge_confirm_at_the_soft_stop(stage, ONE_TEST_SECONDS / 2)
+    _regression_set_taking(stage, asyncio.Event().wait)
+
+    outcome = await stage.run()
+
+    assert outcome.final is not None and outcome.final.chosen is not None
+    assert await stage.repo.head(INTEGRATION_BRANCH) == await stage.root()
+    waited, _ = _from_soft_stop_to_final(stage)
+    assert waited > ONE_TEST_SECONDS
+
+
+def _confirm_queued_behind_specialist_tests(stage: Stage) -> list[bool]:
+    """``b01`` commits ``c1``. ``b02``'s test holds one of the session's two cards from the start; ``b03`` submits its
+    test while ``c1``'s merge test runs on the other, takes that card as the merge test ends and holds it. The judge
+    stops the session once the merge's confirm is queued; the list returned says whether that confirm had a card by
+    then. Test doubles for specialist tests that outlast EXPLORE, not placeholders."""
+
+    reading, confirming = asyncio.Event(), asyncio.Event()
+    on_a_card: list[bool] = []
+
+    def requested(branch: str, purpose: Purpose) -> bool:
+        return any(test.branch_id == branch and test.purpose is purpose for test in stage.toolbox.requests.values())
+
+    class CrowdedToolbox(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: TestJob) -> TestResult:
+                branch, purpose = job.request.branch_id, job.request.purpose
+                if branch in ("b02", "b03"):
+                    await asyncio.Event().wait()
+                elif branch == INTEGRATION_BRANCH and purpose is Purpose.CONFIRM:
+                    confirming.set()
+                elif branch == INTEGRATION_BRANCH and purpose is Purpose.INTEGRATION:
+                    reading.set()
+                    while not requested("b03", Purpose.EXPLORE):
+                        await stage.time.sleep(VIRTUAL_POLL_SECONDS)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    class StoppingJudge(ScriptedCompletion):
+        async def __call__(self, system: str, user: str) -> CompletionReply:
+            if self.calls:
+                while not requested(INTEGRATION_BRANCH, Purpose.CONFIRM):
+                    await stage.time.sleep(VIRTUAL_POLL_SECONDS)
+                on_a_card.append(confirming.is_set())
+            return await super().__call__(system, user)
+
+    async def once_the_merge_test_runs(branch: str) -> None:
+        await reading.wait()
+
+    stage.toolbox_type = CrowdedToolbox
+    opening, stop = {"open": 3, "branches": [], "stop": []}, {"open": 0, "stop_session": {"reason": CONVERGED_REASON}}
+    stage.judge = StoppingJudge([_reply(opening), _reply(stop)])
+    stage.scripts = {"b01": SCRIPTS["b01"], "b02": (tagged("held"),), "b03": (tagged("late"),)}
+    stage.steps = {"b03": once_the_merge_test_runs}
+    return on_a_card
+
+
+async def test_a_confirm_queued_behind_specialist_tests_when_explore_ends_gets_their_cards_and_its_merge_lands(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    on_a_card = _confirm_queued_behind_specialist_tests(stage)
+
+    outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.JUDGE_STOPPED, "")
+    assert on_a_card == [False]
+    root, head = await stage.root(), await stage.repo.head(INTEGRATION_BRANCH)
+    assert head != root and recipe_tags(await stage.repo.read_recipe(head)) == {"c1"}
+    waited, candidates = _from_soft_stop_to_final(stage)
+    assert head in candidates and waited < ONE_TEST_SECONDS
+    taken_back = {stage.toolbox.requests[request_id].branch_id for request_id in stage.toolbox.withdrawn}
+    assert taken_back == {"b02", "b03"}
+
+
 async def test_a_specialist_that_never_stops_at_the_end_of_explore_does_not_hold_final_up(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.judge = ScriptedCompletion([OPENING, _reply({"open": 0, "stop_session": {"reason": CONVERGED_REASON}})])
@@ -1600,6 +1812,52 @@ async def test_a_judge_stop_that_never_returns_does_not_freeze_explore(tmp_path:
     [stop] = [row for row in _decisions(stage) if row["kind"] == "stop" and row["branch"] == "b02"]
     assert stop["reason"] == f"judge: {STOP_REASON}" and "b02" in stage.toolbox.tool_cancels
     assert len(stage.judge.calls) > 2
+
+
+def _in_flight_at_the_judge_stop(stage: Stage) -> list[tuple[str, bool]]:
+    """``b02``'s one test runs until the judge has stopped the branch and measures the root's value; returns the
+    stops the runtime is asked for, each with whether it leaves the branch's tests to finish. Test doubles for a test
+    in flight at a judge stop, not placeholders."""
+
+    stops: list[tuple[str, bool]] = []
+
+    class OutlastingToolbox(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: TestJob) -> TestResult:
+                while job.request.branch_id == "b02" and "b02" not in stage.sessions.stopped:
+                    await stage.time.sleep(VIRTUAL_POLL_SECONDS)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    class NotingRuntime(RefusingRuntime):
+        async def stop(self, branch: str, *, finish_tests: bool = False) -> None:
+            stops.append((branch, finish_tests))
+            await super().stop(branch, finish_tests=finish_tests)
+
+    stage.toolbox_type, stage.runtime_type = OutlastingToolbox, NotingRuntime
+    stage.scripts = {"b02": (tagged("flat"),)}
+    return stops
+
+
+async def test_a_test_in_flight_when_the_judge_stops_its_branch_is_judged_and_its_judge_ends_with_explore(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stops = _in_flight_at_the_judge_stop(stage)
+
+    outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
+    records = (await stage.handle(Role.OBSERVER).snapshot()).records
+    [left] = [record for record in records if record.request.branch_id == "b02"]
+    [stop] = [row for row in _decisions(stage) if row["kind"] == "stop" and row["branch"] == "b02"]
+    assert stop["reason"] == f"judge: {STOP_REASON}" and left.measured_at is not None and left.measured_at > stop["at"]
+    assert left.judgement is not None and left.conclusion is Conclusion.RECORDED_ONLY
+    assert stops == [("b02", True), ("b01", False), ("b02", False)]
 
 
 async def test_a_first_signal_during_close_cuts_it_short_after_one_close_grace(tmp_path: Path) -> None:
@@ -1642,7 +1900,7 @@ async def test_a_soft_stop_on_the_opening_call_opens_no_branch(tmp_path: Path) -
     assert stage.sessions.started == {} and outcome.final is not None
 
 
-async def test_a_failed_opening_judge_call_opens_one_branch_at_k_one(tmp_path: Path) -> None:
+async def test_a_failed_opening_judge_call_opens_one_branch(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.judge = ScriptedCompletion(error=CompletionFailed("judge call failed: RuntimeError: status=529"))
 
@@ -1650,7 +1908,7 @@ async def test_a_failed_opening_judge_call_opens_one_branch_at_k_one(tmp_path: P
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
     assert stage.sessions.started == {"b01": await stage.root()}
-    assert stage.sessions.k == {"b01": 1}
+    assert stage.sessions.k == {"b01": SETTINGS.caps.max_k_per_branch}
     failed = [row["reason"] for row in _decisions(stage) if row["kind"] == "judge_failed"]
     assert failed and set(failed) == {"kept the status quo"}
     assert not [
@@ -2212,7 +2470,8 @@ async def test_a_resume_after_a_stop_signal_continues_explore_on_new_branches_an
     assert [row["reason"] for row in _decisions(stage) if row["kind"] == "phase"].count("prelude") == 1
     roster = {entry["branch"]: entry for entry in json.loads(stage.layout.roster.read_text())["entries"]}
     assert {"b01", "b02"} < roster.keys() and roster["b03"]["origin"] == BranchOrigin.FIRST_BATCH.value
-    assert resumed.sessions.started == {"b03": await stage.root()}
+    # The resumed leg's judge sizes two branches; the third opens for a direction no branch of that leg has held.
+    assert resumed.sessions.started == dict.fromkeys(("b03", "b04", "b05"), await stage.root())
     lineage = {branch.branch: branch for branch in (await resumed.handle(Role.OBSERVER).lineage()).branches}
     assert lineage[INTEGRATION_BRANCH].stop_reason == f"session_end: {SessionStopReason.TIME_EXHAUSTED.value}"
     report = json.loads(stage.layout.report.read_text())
@@ -2379,7 +2638,39 @@ async def test_an_unreadable_steering_reply_keeps_every_branch_and_k_as_they_wer
     ] * (len(stage.judge.calls) - 1)
     assert {row["reason"] for row in decisions if row["kind"] == "judge_failed"} == {"kept the status quo"}
     assert not [row for row in decisions if row["kind"] == "stop" and str(row["reason"]).startswith("judge:")]
-    assert stage.sessions.k == {"b01": 2, "b02": 2}
+    # The opening judge sizes two branches; the third opens for a direction no branch has held.
+    assert stage.sessions.k == {"b01": 2, "b02": 2, "b03": 2}
+
+
+async def test_every_judge_round_opens_a_branch_for_each_direction_no_branch_has_held_whatever_the_judge_answers(
+    tmp_path: Path,
+) -> None:
+    """A judge that sized the opening batch at two and answered ``open: 0`` at every steering call left free slots
+    unused and directions of the session without a branch."""
+
+    stage = _stage(tmp_path)
+    stop = _reply({"open": 0, "branches": [], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
+    stage.judge = ScriptedCompletion([OPENING, stop], fallback=_reply({"open": 0}))
+    stage.settings = replace(SETTINGS, max_hours=2.0)
+
+    outcome = await stage.run()
+
+    assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
+    first, refill = BranchOrigin.FIRST_BATCH.value, BranchOrigin.REFILL.value
+    assert _origins(stage) == {"b01": first, "b02": first, "b03": first, "b04": refill}
+    assert {branch: runs[0] for branch, runs in stage.sessions.directions.items()} == dict(
+        zip(("b01", "b02", "b03", "b04"), DIRECTIONS)
+    )
+    names = [direction_name(direction) for direction in DIRECTIONS]
+    opening, stopping, refilling, *later = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
+    assert opening["undealt_directions"] == names
+    assert (stopping["free_branch_slots"], stopping["undealt_directions"]) == (0, names[3:])
+    assert (refilling["free_branch_slots"], refilling["undealt_directions"]) == (1, names[3:])
+    held = [(state["free_branch_slots"], state["undealt_directions"]) for state in later]
+    assert held and all(state == (0, names[4:]) for state in held)
+    judged = [row["detail"] for row in _decisions(stage) if row["kind"] == "judge"]
+    assert [(detail["open"], detail["unfocused"]) for detail in judged[:3]] == [(3, 3), (0, 0), (1, 1)]
+    assert all((detail["open"], detail["unfocused"]) == (0, 0) for detail in judged[3:])
 
 
 async def test_a_judge_stop_the_runtime_refuses_does_not_end_the_session(tmp_path: Path) -> None:
@@ -2502,8 +2793,8 @@ def _judged_rows(prompt: str) -> dict[str, dict[str, Any]]:
 async def test_two_agents_each_start_at_the_root_on_the_share_of_the_session_s_directions_split_after_prelude(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The split's own subprocesses are tested with a fake Arbor in scheduling/tests/test_agent_plans.py; here a
-    # stand-in, since real subprocesses would let the virtual clock run past EXPLORE.
+    # The split's own subprocesses are tested with a stand-in agent in scheduling/tests/test_agent_plans.py; here the
+    # split itself is one, since real subprocesses would let the virtual clock run past EXPLORE.
     asked: list[tuple[tuple[str, ...], str, Path]] = []
     given: list[OpShares | None] = []
 
@@ -2516,13 +2807,15 @@ async def test_two_agents_each_start_at_the_root_on_the_share_of_the_session_s_d
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor", "/agents/arbor"), agent_directions="/maps/d.json")
+    stage.settings = replace(
+        SETTINGS, agents=("/agents/component", "/agents/component"), agent_directions="/maps/d.json"
+    )
     stage.judge = ScriptedCompletion([])
 
     outcome = await stage.run()
 
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
-    assert asked == [(("/agents/arbor", "/agents/arbor"), "/maps/d.json", stage.layout.agent_plans)]
+    assert asked == [(("/agents/component", "/agents/component"), "/maps/d.json", stage.layout.agent_plans)]
     assert {branch for branch, origin in _origins(stage).items() if origin == "agent"} == {"b01", "b02"}
     root = await stage.root()
     assert given == [await stage.handle(Role.OBSERVER).op_shares(root)]
@@ -2543,16 +2836,16 @@ AGENT_CURVES = {
 async def test_two_agents_started_on_their_shares_both_have_their_keeps_merged_into_the_integration_branch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The operator's first work item (plan, two Arbors, merge), with each agent's keep as its branch's scripted change.
+    # A plan, two component agents and a merge, with each agent's keep as its branch's scripted change.
     async def split(
         agents: tuple[str, ...], map_file: str, work_dir: Path, root_shares: OpShares | None = None, *_source: str
     ) -> tuple[str, ...]:
         return ("/shares/share-1.json", "/shares/share-2.json")
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
-    monkeypatch.setattr(lifecycle, "arbor_agents", _two_arbors)
+    monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor", "/agents/arbor"))
+    stage.settings = replace(SETTINGS, agents=("/agents/component", "/agents/component"))
     # b01 maps, and the two shares open as b02 and b03.
     stage.scripts = {"b02": (tagged("a1"),), "b03": (tagged("a2"),)}
     stage.explored = stage.measured = AGENT_CURVES
@@ -2570,8 +2863,9 @@ async def test_two_agents_started_on_their_shares_both_have_their_keeps_merged_i
     assert recipe_tags(await stage.repo.read_recipe(head)) == {"a1", "a2"}
 
 
-async def _two_arbors(agents: tuple[str, ...], work_dir: Path) -> dict[int, Path]:
-    """Every agent an Arbor checkout, with none fetched: real subprocesses would let the virtual clock run on."""
+async def _two_component_agents(agents: tuple[str, ...], work_dir: Path) -> dict[int, Path]:
+    """Every agent a component agent's checkout, with none fetched: real subprocesses would let the virtual clock run
+    on."""
 
     return dict.fromkeys(range(len(agents)), work_dir / "sources" / "0")
 
@@ -2592,7 +2886,7 @@ def _agent_map(stage: Stage) -> list[dict[str, Any]]:
 PASS_SECONDS = 600.0
 
 
-async def test_without_a_map_two_arbors_split_the_map_of_the_session_s_dossier_pass(
+async def test_without_a_map_two_component_agents_split_the_map_of_the_session_s_dossier_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: list[tuple[str, OpShares | None]] = []
@@ -2610,9 +2904,9 @@ async def test_without_a_map_two_arbors_split_the_map_of_the_session_s_dossier_p
         return DossierOutcome(Path("/pass/directions.json"), Path("/pass/docs/dossier/qwen3-8b"), MAPPED)
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
-    monkeypatch.setattr(lifecycle, "arbor_agents", _two_arbors)
+    monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor", "/agents/arbor"))
+    stage.settings = replace(SETTINGS, agents=("/agents/component", "/agents/component"))
     stage.dossier_pass = dossier
     stage.judge = ScriptedCompletion([])
 
@@ -2621,8 +2915,8 @@ async def test_without_a_map_two_arbors_split_the_map_of_the_session_s_dossier_p
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
     [start] = started
     root = await stage.root()
-    assert (start.source, start.start_commit) == ("/agents/arbor", root)
-    assert stage.sessions.mapping == {"b01": ("/agents/arbor", "/agents/arbor")}
+    assert (start.source, start.start_commit) == ("/agents/component", root)
+    assert stage.sessions.mapping == {"b01": ("/agents/component", "/agents/component")}
     assert asked == [("/pass/directions.json", None)]
     read, began, ended = _agent_map(stage)
     assert [read["reason"], began["reason"], ended["reason"]] == [ROOT_SHARES_READ, DOSSIER_STARTED, DOSSIER_ENDED]
@@ -2664,9 +2958,9 @@ async def test_a_dossier_pass_with_no_map_or_no_minutes_leaves_the_split_to_the_
         return DossierOutcome(None, None, "it refused its config: the pack has no dossier skill")
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
-    monkeypatch.setattr(lifecycle, "arbor_agents", _two_arbors)
+    monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor", "/agents/arbor"), agent_dossier_minutes=minutes)
+    stage.settings = replace(SETTINGS, agents=("/agents/component", "/agents/component"), agent_dossier_minutes=minutes)
     stage.dossier_pass = dossier
     stage.judge = ScriptedCompletion([])
 
@@ -2682,7 +2976,7 @@ async def test_a_dossier_pass_with_no_map_or_no_minutes_leaves_the_split_to_the_
         assert (steps, started) == ([ROOT_SHARES_READ, DOSSIER_SKIPPED], [])
 
 
-async def _one_arbor(agents: tuple[str, ...], work_dir: Path) -> dict[int, Path]:
+async def _one_component_agent(agents: tuple[str, ...], work_dir: Path) -> dict[int, Path]:
     return {0: work_dir / "sources" / "0"}
 
 
@@ -2696,7 +2990,7 @@ def _pass_wrote(tmp_path: Path) -> tuple[Path, Path]:
     return map_file, dossier
 
 
-async def test_a_run_that_stops_after_its_map_maps_one_arbor_keeps_map_and_dossier_and_opens_no_branch(
+async def test_a_run_that_stops_after_its_map_maps_one_component_agent_keeps_map_and_dossier_and_opens_no_branch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     map_file, dossier = _pass_wrote(tmp_path)
@@ -2706,9 +3000,9 @@ async def test_a_run_that_stops_after_its_map_maps_one_arbor_keeps_map_and_dossi
         started.append(start)
         return DossierOutcome(map_file, dossier, MAPPED)
 
-    monkeypatch.setattr(lifecycle, "arbor_agents", _one_arbor)
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor",), stop_after_map=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), stop_after_map=True)
     stage.dossier_pass = mapping
 
     outcome = await stage.run()
@@ -2720,7 +3014,7 @@ async def test_a_run_that_stops_after_its_map_maps_one_arbor_keeps_map_and_dossi
     summary = json.loads((kept / KEPT_SUMMARY).read_text())
     assert summary == {
         "conc": SETTINGS.workload.conc,
-        "source": "/agents/arbor",
+        "source": "/agents/component",
         "start_commit": start.start_commit,
         "pass": MAPPED,
         "made_by": MADE_BY_PASS,
@@ -2747,10 +3041,10 @@ async def test_a_run_that_stops_after_its_map_keeps_a_map_generated_from_the_roo
     async def generate(*_args: object) -> Path:
         return generated
 
-    monkeypatch.setattr(lifecycle, "arbor_agents", _one_arbor)
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
     monkeypatch.setattr(lifecycle, "generated_map", generate)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor",), stop_after_map=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), stop_after_map=True)
     stage.dossier_pass = mapping
 
     outcome = await stage.run()
@@ -2775,10 +3069,10 @@ async def test_a_run_that_stops_after_its_map_and_gets_none_fails_with_why_and_k
     async def generate(*_args: object) -> Path:
         raise SplitFailed("the root has no shares to generate a map from")
 
-    monkeypatch.setattr(lifecycle, "arbor_agents", _one_arbor)
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
     monkeypatch.setattr(lifecycle, "generated_map", generate)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor",), stop_after_map=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), stop_after_map=True)
     stage.dossier_pass = mapping
 
     outcome = await stage.run()
@@ -2795,9 +3089,9 @@ async def test_a_run_that_stops_after_its_map_fails_when_its_dossier_pass_crashe
     async def mapping(_start: DossierStart) -> DossierOutcome:
         raise RuntimeError("the pass lost its sandbox")
 
-    monkeypatch.setattr(lifecycle, "arbor_agents", _one_arbor)
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor",), stop_after_map=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), stop_after_map=True)
     stage.dossier_pass = mapping
 
     with pytest.raises(RuntimeError, match="the pass lost its sandbox"):
@@ -2837,9 +3131,11 @@ def _review_steps(stage: Stage) -> list[str]:
     return [str(row["reason"]) for row in _decisions(stage) if str(row["reason"]).startswith("review ")]
 
 
-def _two_arbors_reviewed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: list[str]) -> tuple[Stage, Path, Path]:
-    """A session of two Arbors with the review on, whose dossier pass writes a map and a dossier; the split records
-    the map's text as it reads it."""
+def _two_component_agents_reviewed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: list[str]
+) -> tuple[Stage, Path, Path]:
+    """A session of two component agents with the review on, whose dossier pass writes a map and a dossier; the split
+    records the map's text as it reads it."""
     map_file, dossier = _pass_wrote(tmp_path)
 
     async def split(
@@ -2852,19 +3148,19 @@ def _two_arbors_reviewed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read: 
         return DossierOutcome(map_file, dossier, MAPPED)
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
-    monkeypatch.setattr(lifecycle, "arbor_agents", _two_arbors)
+    monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor", "/agents/arbor"), review_gate=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component", "/agents/component"), review_gate=True)
     stage.dossier_pass = mapping
     stage.judge = ScriptedCompletion([])
     return stage, map_file, dossier
 
 
-async def test_two_arbors_wait_for_a_person_s_review_of_the_map_as_edited_while_the_other_branches_go_on(
+async def test_two_component_agents_wait_for_a_person_s_review_of_the_map_as_edited_while_the_other_branches_go_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read: list[str] = []
-    stage, map_file, dossier = _two_arbors_reviewed(tmp_path, monkeypatch, read)
+    stage, map_file, dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, read)
     edited = json.dumps({"directions": [{"id": "m-attn", "title": "attention"}, {"id": "m-gemm"}]})
 
     outcome, decided = await asyncio.gather(
@@ -2895,7 +3191,7 @@ async def test_a_rejected_map_opens_no_share_branch_and_the_session_goes_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read: list[str] = []
-    stage, _map_file, _dossier = _two_arbors_reviewed(tmp_path, monkeypatch, read)
+    stage, _map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, read)
 
     outcome, decided = await asyncio.gather(stage.run(), _decide(stage, False))
 
@@ -2912,11 +3208,11 @@ def _too_late(stage: Stage) -> list[tuple[object, ...]]:
     return [(row["kind"], row["branch"], row["detail"]["step"], row["detail"]["floor"]) for row in rows]
 
 
-async def test_shares_with_less_time_than_an_arbor_iteration_needs_open_none_and_ask_no_review(
+async def test_shares_with_less_time_than_one_iteration_of_a_component_agent_needs_open_none_and_ask_no_review(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read: list[str] = []
-    stage, _map_file, _dossier = _two_arbors_reviewed(tmp_path, monkeypatch, read)
+    stage, _map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, read)
     stage.settings = replace(stage.settings, agent_share_minutes=600.0)
 
     outcome = await stage.run()
@@ -2941,7 +3237,7 @@ async def test_a_review_decided_after_its_clock_ran_out_opens_no_share_and_says_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read: list[str] = []
-    stage, _map_file, _dossier = _two_arbors_reviewed(tmp_path, monkeypatch, read)
+    stage, _map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, read)
     stage.settings = replace(stage.settings, agent_share_minutes=2.0)
     # No margin before EXPLORE's end: a share opened at any time would run until it, so the clock is EXPLORE's alone.
     monkeypatch.setattr(autonomous_session, "collection_margin", lambda _records, _floor: 0.0)
@@ -2959,11 +3255,11 @@ async def test_a_review_decided_after_its_clock_ran_out_opens_no_share_and_says_
     assert "**Decide by about:**" in (stage.layout.review / REVIEW_PAGE).read_text()
 
 
-async def test_without_the_review_gate_two_arbors_split_their_map_at_once_and_the_skip_is_recorded(
+async def test_without_the_review_gate_two_component_agents_split_their_map_at_once_and_the_skip_is_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read: list[str] = []
-    stage, map_file, _dossier = _two_arbors_reviewed(tmp_path, monkeypatch, read)
+    stage, map_file, _dossier = _two_component_agents_reviewed(tmp_path, monkeypatch, read)
     stage.settings = replace(stage.settings, review_gate=False)
 
     outcome = await stage.run()
@@ -2974,7 +3270,7 @@ async def test_without_the_review_gate_two_arbors_split_their_map_at_once_and_th
     assert sorted(_shares(stage).values()) == ["/shares/share-1.json", "/shares/share-2.json"]
 
 
-async def test_with_the_review_on_one_arbor_gets_the_map_step_and_takes_the_reviewed_map_whole(
+async def test_with_the_review_on_one_component_agent_gets_the_map_step_and_takes_the_reviewed_map_whole(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     map_file, dossier = _pass_wrote(tmp_path)
@@ -2990,20 +3286,20 @@ async def test_with_the_review_on_one_arbor_gets_the_map_step_and_takes_the_revi
         return DossierOutcome(map_file, dossier, MAPPED)
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
-    monkeypatch.setattr(lifecycle, "arbor_agents", _one_arbor)
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor",), review_gate=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), review_gate=True)
     stage.dossier_pass = mapping
     stage.judge = ScriptedCompletion([])
 
     outcome, _decided = await asyncio.gather(stage.run(), _decide(stage, True))
 
     assert outcome.stop_reason is SessionStopReason.TIME_EXHAUSTED
-    assert asked == [(("/agents/arbor",), str(map_file))]
+    assert asked == [(("/agents/component",), str(map_file))]
     steps = [row["reason"] for row in _agent_map(stage)]
     assert steps == [ROOT_SHARES_READ, DOSSIER_STARTED, DOSSIER_ENDED]
     assert _review_steps(stage) == [REVIEW_REQUESTED, REVIEW_APPROVED]
-    assert stage.sessions.mapping == {"b01": ("/agents/arbor",)}
+    assert stage.sessions.mapping == {"b01": ("/agents/component",)}
     assert list(_shares(stage).values()) == ["/shares/share-1.json"]
 
 
@@ -3020,10 +3316,10 @@ async def test_a_given_map_is_reviewed_too_and_split_as_given(tmp_path: Path, mo
         return ("/shares/share-1.json", "/shares/share-2.json")
 
     monkeypatch.setattr(lifecycle, "agent_plans", split)
-    monkeypatch.setattr(lifecycle, "arbor_agents", _two_arbors)
+    monkeypatch.setattr(lifecycle, "component_agents", _two_component_agents)
     stage = _stage(tmp_path)
     stage.settings = replace(
-        SETTINGS, agents=("/agents/arbor", "/agents/arbor"), agent_directions=str(given), review_gate=True
+        SETTINGS, agents=("/agents/component", "/agents/component"), agent_directions=str(given), review_gate=True
     )
     stage.judge = ScriptedCompletion([])
 
@@ -3044,9 +3340,9 @@ async def test_a_run_that_stops_after_its_map_does_not_pause_even_with_the_revie
     async def mapping(_start: DossierStart) -> DossierOutcome:
         return DossierOutcome(map_file, dossier, MAPPED)
 
-    monkeypatch.setattr(lifecycle, "arbor_agents", _one_arbor)
+    monkeypatch.setattr(lifecycle, "component_agents", _one_component_agent)
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, agents=("/agents/arbor",), stop_after_map=True, review_gate=True)
+    stage.settings = replace(SETTINGS, agents=("/agents/component",), stop_after_map=True, review_gate=True)
     stage.dossier_pass = mapping
 
     outcome = await stage.run()
@@ -3265,6 +3561,7 @@ async def test_a_judge_opens_a_later_batch_without_stopping_a_branch_on_the_larg
     tmp_path: Path,
 ) -> None:
     stage = _stage(tmp_path)
+    stage.settings = ONE_TEST
     opening = _reply({"open": 1, "focus": ["attention"], "branches": [], "stop": []})
     stage.judge = ScriptedCompletion([opening, _reply({"open": 1, "branches": [], "stop": []})])
 
@@ -3476,6 +3773,7 @@ async def test_a_branch_the_judge_opens_that_fails_to_start_does_not_have_the_ju
 
 async def test_a_repair_admitted_while_a_refill_starts_cuts_the_refill_and_the_session_goes_on(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
+    stage.settings = ONE_TEST
     stage.judge = ScriptedCompletion([_reply({"open": 1}), _reply({"open": 2})])
 
     class CrowdingRefill(RefusingRuntime):
@@ -3539,6 +3837,7 @@ async def test_a_toolbox_without_cards_for_a_test_ends_explore_as_a_failed_sessi
     tmp_path: Path,
 ) -> None:
     stage = _stage(tmp_path)
+    stage.settings = ONE_TEST
     stage.judge = ScriptedCompletion([_reply({"open": 1, "branches": [], "stop": []})])
     stage.toolbox_type = CardsLostToolbox
 
@@ -3650,7 +3949,7 @@ async def test_an_agentx_large_merge_leaves_the_head_unprofiled_until_the_judge_
     tmp_path: Path,
 ) -> None:
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, workload=AGENTX)
+    stage.settings = replace(ONE_TEST, workload=AGENTX)
     opening = _reply({"open": 1, "branches": [], "stop": []})
     stage.judge = ScriptedCompletion([opening, opening])
     stage.scripts = {"b01": (tagged("c1"),)}

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -29,9 +29,10 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom_multibranch import cli
+from hyperloom_multibranch import cli_options
 from hyperloom_multibranch.contracts.llm import CompletionReply
 from hyperloom_multibranch.contracts.blackboard import Role
+from hyperloom_multibranch.contracts.blackboard.records import ToolResultPointer
 from hyperloom_multibranch.blackboard.rsi.archive import (
     ARCHIVE_ENV,
     ARCHIVED,
@@ -65,6 +66,7 @@ from hyperloom_multibranch.blackboard.rsi.session import NO_PLAYBOOK_PLAYED, STO
 from hyperloom_multibranch.blackboard.tools import CODE_TITLE, MAP_TITLE, SETTINGS_TITLE
 from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling.agent_map import JUDGE_RULE
+from hyperloom_multibranch.scheduling.events import PROFILE_NOT_ANALYSED
 from hyperloom_multibranch.scheduling.explore import PLAYBOOK_FALLBACK_REASON, PLAYBOOK_OPEN_CUT_REASON
 from hyperloom_multibranch.scheduling.judge import GRACE_KEY, HoldReason
 from hyperloom_multibranch.scheduling.judge_prompt import (
@@ -112,7 +114,7 @@ WORKLOAD_ARGS = [
 ]  # fmt: skip
 #: The settings :data:`~hyperloom_multibranch.tests.test_skeleton.SETTINGS` holds, as the command line spells them.
 SESSION_ARGS = [
-    "--max-hours", "0.5", "--max-branches", "3", "--max-k-per-branch", "2", "--max-parallel-tests", "8",
+    "--max-hours", "0.5", "--max-branches", "3", "--max-k-per-branch", "2", "--max-parallel-tests", "2",
     "--judge-interval-sec", "600",
 ]  # fmt: skip
 STALLED = "stalled past the bar"
@@ -153,7 +155,7 @@ class PlaybookJudge(ScriptedCompletion):
         self.calls.append((system, user))
         state = _judge_state(user)
         if state["opening"]:
-            return self._answer({"open": self.opening, "open_k": 2, "branches": [], "stop": []})
+            return self._answer({"open": self.opening, "branches": [], "stop": []})
         stops = [
             {"branch": row["branch"], "reason": STALLED if _candidate(row) else INSISTED}
             for row in state["branches"]
@@ -161,7 +163,7 @@ class PlaybookJudge(ScriptedCompletion):
             and "stopped" not in row
             and (_candidate(row) or row["branch"] in self.insist)
         ]
-        refill = {"open": self.refill, "open_k": 2, "focus": list(self.focus), "branches": [], "stop": stops}
+        refill = {"open": self.refill, "focus": list(self.focus), "branches": [], "stop": stops}
         return self._answer(refill)
 
     def _answer(self, document: dict[str, object]) -> CompletionReply:
@@ -314,8 +316,8 @@ async def test_a_challenger_the_command_line_asks_for_plays_until_its_judge_brea
     monkeypatch.setattr(frontier, "drawn_for_probation", lambda *_: True)
     pool = PlaybookPool.beside(archive)
     pool.register(Playbook("stall-4", replaced(H0, stall_tests=4).numbers, parent=H0.label, hypothesis="earlier stops"))
-    settings = cli.settings_from(
-        cli.build_parser().parse_args(["run", *WORKLOAD_ARGS, *SESSION_ARGS, "--playbook", "challenger"])
+    settings = cli_options.settings_from(
+        cli_options.build_parser().parse_args(["run", *WORKLOAD_ARGS, *SESSION_ARGS, "--playbook", "challenger"])
     )
     stage = _stage(tmp_path)
     stage.settings = settings
@@ -498,14 +500,39 @@ async def test_with_too_little_of_explore_left_for_a_first_commit_every_refill_t
     assert "b03" not in await _stops(stage)
 
 
+async def test_a_slot_freed_once_too_little_of_explore_is_left_for_a_first_commit_opens_for_no_unheld_direction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = _archive(tmp_path, monkeypatch)
+    numbers = replaced(H0, last_open_minutes=240.0, grace_tests=1, probation_share=0.0).numbers
+    _crowned(archive, Playbook("open-early", numbers, parent=H0.label))
+    stage = _stage(tmp_path)
+    stage.settings = replace(SETTINGS, max_hours=2.0)
+    stage.judge = PlaybookJudge(insist=frozenset({"b02"}))
+    stage.scripts = {"b01": (tagged("c1"),), "b02": FLAT[:2]}
+
+    outcome = await stage.run()
+
+    assert outcome.exit_code == 0
+    opening, *steering = [_judge_state(prompt) for prompt in _judge_prompts(stage)]
+    assert opening["undealt_directions"] and "b03" in await _stops(stage)
+    assert (await _stops(stage))["b02"] == f"judge: {INSISTED}"
+    in_time = [state for state in steering if state["explore_remaining_seconds"] >= state["min_useful_seconds"]]
+    assert any(state["free_branch_slots"] == 1 for state in in_time)
+    assert all(state["undealt_directions"] == [] for state in steering)
+    assert "b04" not in await _stops(stage)
+    assert not [row for row in _decisions(stage) if row["reason"] == PLAYBOOK_OPEN_CUT_REASON]
+
+
 def _focused_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: PlaybookJudge) -> Stage:
-    """A session on the root's profile of ``moe_gemm`` and ``attention`` with room for four branches, whose branches
-    test on without a commit, under a champion whose stall bar no branch reaches."""
+    """A session on the root's profile of ``moe_gemm`` and ``attention`` with room for four branches and one test at a
+    time, so its judge may open one branch alone, whose branches test on without a commit, under a champion whose
+    stall bar no branch reaches."""
 
     archive = _archive(tmp_path, monkeypatch)
     _crowned(archive, Playbook("no-stall", replaced(H0, stall_tests=20).numbers, parent=H0.label))
     stage = _stage(tmp_path)
-    stage.settings = replace(SETTINGS, caps=RosterCaps(4, 2, 8), judge_interval_seconds=200.0)
+    stage.settings = replace(SETTINGS, caps=RosterCaps(4, 2, 1), judge_interval_seconds=200.0)
     stage.toolbox_type = ProfilingToolbox
     stage.judge = judge
     stage.scripts = dict.fromkeys(("b01", "b02", "b03", "b04"), FLAT)
@@ -534,7 +561,46 @@ async def test_refills_the_judge_names_no_focus_for_take_the_open_areas_in_turn_
     assert (rows["b02"]["focus"], rows["b03"]["focus"]) == ("moe_gemm", "attention")
 
 
-async def test_a_refill_leaves_the_op_a_running_arbor_branch_holds_and_its_brief_and_the_judge_read_the_map(
+class UnanalysedToolbox(ProfilingToolbox):
+    """The profiling toolbox whose TraceLens analysis ends at once and leaves no op shares, as a degraded report does."""
+
+    async def submit_analysis(
+        self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
+    ) -> str:
+        commit = self.requests[profile_request_id].parent_commit
+        pointer = ToolResultPointer(
+            branch, "tracelens-1", "/a", "trace analysed, no op shares", commit, profile_request_id
+        )
+        await self.blackboard.notify_tool_result(pointer)
+        return pointer.job_id
+
+    def tool_result(self, job_id: str) -> Mapping[str, Any]:
+        return {}
+
+
+async def test_refills_open_unfocused_and_uncut_when_the_root_is_profiled_but_its_trace_left_no_op_shares(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _focused_stage(tmp_path, monkeypatch, PlaybookJudge(opening=1, refill=1))
+    stage.toolbox_type = UnanalysedToolbox
+
+    outcome = await stage.run()
+
+    assert outcome.exit_code == 0
+    root = await stage.root()
+    assert [row["reason"] for row in _decisions(stage) if row["kind"] == "profile"] == [PROFILE_NOT_ANALYSED]
+    focus = await _lineage_focus(stage)
+    assert set(focus) >= {"b02", "b03", "b04"} and not any(focus.values())
+    assert not [row for row in _decisions(stage) if row["reason"] == PLAYBOOK_OPEN_CUT_REASON]
+    unknown = (
+        f"Open areas for a new branch: unknown. The integration head {root} is profiled, its trace not analysed: "
+        "it left no op shares, so no op is known."
+    )
+    steering = [prompt for prompt in _judge_prompts(stage) if not _judge_state(prompt)["opening"]]
+    assert steering and all(unknown in prompt.splitlines() for prompt in steering)
+
+
+async def test_a_refill_leaves_the_op_a_running_agent_branch_holds_and_its_brief_and_the_judge_read_the_map(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     moe = {"id": "m-moe", "kind": "increment", "title": "MoE: expert GEMMs", "status": "open", "why": "moe_gemm 41.5 %"}
@@ -549,7 +615,7 @@ async def test_a_refill_leaves_the_op_a_running_arbor_branch_holds_and_its_brief
     monkeypatch.setattr(lifecycle, "agent_plans", split)
     stage = _focused_stage(tmp_path, monkeypatch, PlaybookJudge(opening=1, refill=1))
     stage.settings = replace(
-        stage.settings, agents=("/agents/arbor",), agent_directions=str(map_file), review_gate=False
+        stage.settings, agents=("/agents/component",), agent_directions=str(map_file), review_gate=False
     )
     briefs: dict[str, str] = {}
 
@@ -574,7 +640,7 @@ async def test_a_refill_leaves_the_op_a_running_arbor_branch_holds_and_its_brief
     steering = [prompt for prompt in _judge_prompts(stage) if not _judge_state(prompt)["opening"]]
     assert steering and all(JUDGE_RULE in prompt for prompt in steering)
     assert all(line in prompt.splitlines() for prompt in steering for line in entries)
-    assert all("moe_gemm, worked on by b01 (Arbor, m-moe)" in prompt for prompt in steering)
+    assert all("moe_gemm, worked on by b01 (agent map, m-moe)" in prompt for prompt in steering)
 
 
 async def test_with_no_op_left_open_only_the_refill_the_judge_names_opens_on_the_profile_op_its_text_names(

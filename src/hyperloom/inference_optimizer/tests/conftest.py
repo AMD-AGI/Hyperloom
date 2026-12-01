@@ -8,8 +8,11 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import time
+from importlib.machinery import ModuleSpec
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -17,6 +20,7 @@ import pytest
 import yaml
 
 from hyperloom.inference_optimizer.session.paths import make_session_dir
+from hyperloom.orchestrator.mcp_tool_names import EMIT_INTENT_TOOL_QUALIFIED, MCP_SERVER_NAME
 from hyperloom.orchestrator.tests._helpers import git_commit_all, init_git_repo  # noqa: F401
 from hyperloom.orchestrator.tests._fixtures import (  # noqa: F401
     NoLaunchBackendInstalled,
@@ -56,6 +60,21 @@ def _kfd_nodes_in_pci_order(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_readable_cards(monkeypatch):
+    """No test reaches a real ``amd-smi static``: the machine reads as one whose cards cannot be read.
+
+    A test of a session that has a card patches ``gpu_card.read_cards`` again, or publishes one with ``publish_card``.
+    """
+    from hyperloom_common import gpu_card
+    from hyperloom_common.amd_smi import AmdSmiError
+
+    def _unreadable():
+        raise AmdSmiError("amd-smi static could not run (test)")
+
+    monkeypatch.setattr(gpu_card, "read_cards", _unreadable)
+
+
+@pytest.fixture(autouse=True)
 def _no_node_power_management(monkeypatch):
     """No test reaches a real ``amd-smi node``: the node reads as an amd-smi without the command, which records nothing.
 
@@ -82,7 +101,7 @@ def process_environ():
 
 def enable_multi_node(monkeypatch, nodes: int = 2) -> None:
     """Put the executors in multi-node mode with a no-op per-round server restart."""
-    from hyperloom.orchestrator.actions.executors import _multi_node_server_lifecycle as mnl
+    from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as mnl
 
     async def _no_restart(*_args, **_kwargs) -> None:
         return None
@@ -183,8 +202,7 @@ def make_coordinator(session_dir: Path, *, shared_state_overrides: dict[str, Any
     by assigning to the returned instance directly after construction.
     """
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles.agent_role import default_role_registry
-    from hyperloom.orchestrator.roles.mock_backend import MockBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
     def _idle_plan() -> ScriptedPlan:
@@ -195,18 +213,83 @@ def make_coordinator(session_dir: Path, *, shared_state_overrides: dict[str, Any
 
     backends = coord_kwargs.pop("backends", None) or {
         "orchestration": MockBackend(_idle_plan(), name="orchestration"),
-        "critic": MockBackend(_idle_plan(), name="critic"),
     }
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=coord_kwargs.pop("role_registry", None) or default_role_registry(),
         **coord_kwargs,
     )
+    coord.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     if shared_state_overrides:
         for k, v in shared_state_overrides.items():
             setattr(coord.shared_state, k, v)
     return coord
+
+
+class SdkOptions:
+    """Stand-in for ``ClaudeAgentOptions`` that keeps the keyword arguments it was built with."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+
+async def _no_sdk_messages(*, prompt: Any, options: Any):
+    for message in ():
+        yield message
+
+
+def _sdk_tool(name: str, description: str, input_schema: dict[str, Any]):
+    return lambda handler: SimpleNamespace(
+        name=name, description=description, input_schema=input_schema, handler=handler
+    )
+
+
+async def call_emit_intent(options: Any, tool_input: Any) -> dict[str, Any]:
+    """Call the ``emit_intent`` tool ``options`` registers the way the SDK does: its input schema first, then its handler."""
+    tool = options.kwargs["mcp_servers"][MCP_SERVER_NAME]["tools"][0]
+    import jsonschema
+
+    try:
+        jsonschema.validate(instance=tool_input, schema=tool.input_schema)
+    except jsonschema.ValidationError as exc:
+        return {"content": [{"type": "text", "text": f"Input validation error: {exc.message}"}], "is_error": True}
+    return await tool.handler(tool_input)
+
+
+def sdk_messages(messages: list[Any]):
+    """A ``claude_agent_sdk.query`` that streams ``messages`` and makes each ``emit_intent`` call they carry.
+
+    Claude Code runs a tool call when the assistant message that carries it is complete, so the call is made before
+    the message is streamed on.
+    """
+
+    async def _query(*, prompt: Any, options: Any):
+        for message in messages:
+            for block in getattr(message, "content", None) or ():
+                if getattr(block, "name", None) == EMIT_INTENT_TOOL_QUALIFIED:
+                    await call_emit_intent(options, block.input)
+            yield message
+
+    return _query
+
+
+@pytest.fixture
+def claude_sdk(monkeypatch) -> ModuleType:
+    """A stand-in ``claude_agent_sdk`` that the Claude backend imports in place of the installed SDK.
+
+    ``query`` streams no messages and ``ClaudeAgentOptions`` keeps its keyword arguments; a test assigns its own to
+    either before it builds or runs the backend. ``tool`` and ``create_sdk_mcp_server`` hand back what they were
+    given, so the tools a server was built with can be read off its config under ``"tools"``.
+    """
+    sdk = ModuleType("claude_agent_sdk")
+    sdk.__spec__ = ModuleSpec("claude_agent_sdk", loader=None)
+    sdk.__version__ = "0.0.0+stand-in"
+    sdk.query = _no_sdk_messages
+    sdk.ClaudeAgentOptions = SdkOptions
+    sdk.tool = _sdk_tool
+    sdk.create_sdk_mcp_server = lambda name, version, tools: {"name": name, "version": version, "tools": tools}
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    return sdk
 
 
 @pytest.fixture
@@ -431,7 +514,7 @@ def build_coord(tmp_path):
 def patch_integrate_patch_roots(monkeypatch, tmp_path: Path) -> None:
     """Register common tmp_path framework repos as integrate_patch search roots."""
     from hyperloom.inference_optimizer import framework_paths as fp
-    from hyperloom.orchestrator.actions.executors import _patch_artifacts, _patch_sources
+    from hyperloom.orchestrator.actions.executors.patching import _patch_artifacts, _patch_sources
 
     real = fp.resolve_kernel_search_roots
 
@@ -538,241 +621,6 @@ def chatty_child(cadence: ProgressCadence, inner, *, blocks_for_s: float, line_e
     return _run
 
 
-class _RayDoubleActorClass:
-    """The ``@ray.remote`` class: ``.options(...)`` then ``.remote()`` for a handle."""
-
-    def __init__(self, cls: type) -> None:
-        self._cls = cls
-        self._options: dict = {}
-
-    def options(self, **opts):
-        self._options = dict(opts)
-        return self
-
-    def remote(self, *args, **kwargs) -> "_RayDoubleActorHandle":
-        return _RayDoubleActorHandle(self._cls(*args, **kwargs), self._options)
-
-
-class _RayDoubleActorHandle:
-    """An actor handle whose methods run in a pool sized like the real actor's."""
-
-    def __init__(self, obj, options: dict) -> None:
-        from concurrent.futures import ThreadPoolExecutor
-
-        self._obj = obj
-        self._pool = ThreadPoolExecutor(max_workers=int(options.get("max_concurrency", 1) or 1))
-        self.killed = False
-
-    def __getattr__(self, name: str):
-        from types import SimpleNamespace
-
-        method = getattr(self._obj, name)
-        return SimpleNamespace(remote=lambda *a, **kw: self._pool.submit(method, *a, **kw))
-
-
-class RayDouble:
-    """A ``ray`` module stand-in that runs actor methods in real threads."""
-
-    class exceptions:
-        class RayError(Exception):
-            pass
-
-        class RayActorError(RayError):
-            pass
-
-        class OutOfMemoryError(RayError):
-            pass
-
-        class RayTaskError(RayError):
-            pass
-
-        class GetTimeoutError(RayError):
-            pass
-
-    def __init__(self) -> None:
-        self.killed: list = []
-
-    def remote(self, cls: type) -> _RayDoubleActorClass:
-        return _RayDoubleActorClass(cls)
-
-    def cluster_resources(self) -> dict:
-        return {"CPU": 8.0, "GPU": 8.0, "serving_slot": 1.0}
-
-    def get(self, ref, timeout: float | None = None):
-        return ref.result(timeout)
-
-    def wait(self, refs: list, *, num_returns: int = 1, timeout: float | None = None):
-        from concurrent.futures import FIRST_COMPLETED
-        from concurrent.futures import wait as futures_wait
-
-        done, not_done = futures_wait(refs, timeout=timeout, return_when=FIRST_COMPLETED)
-        return list(done)[:num_returns], list(not_done)
-
-    def kill(self, actor) -> None:
-        actor.killed = True
-        self.killed.append(actor)
-
-
-@pytest.fixture
-def serving_lease_on_a_ray_double(monkeypatch):
-    """A real :class:`ServingLease` over :class:`RayDouble`, closed on teardown."""
-    import sys
-    from types import SimpleNamespace
-
-    from hyperloom.orchestrator.actions.executors import _ray_backend as rb
-    from hyperloom.orchestrator.actions.executors import _ray_serving as rs
-
-    monkeypatch.setitem(sys.modules, "ray", RayDouble())
-    monkeypatch.setattr(rb, "get_ray_backend", lambda: SimpleNamespace(ensure=lambda **_kw: None))
-    lease = rs.ServingLease(num_gpus=1)
-    lease.ensure()
-    try:
-        yield lease
-    finally:
-        lease.close()
-
-
-#: A ``ray`` package whose ``init`` answers as ``FAKE_RAY_HEAD`` says, logging each call with its pid.
-_FAKE_RAY_PACKAGE = """
-import ctypes, os, subprocess, sys, time
-
-from . import exceptions
-
-
-def _note(line):
-    with open(os.environ["FAKE_RAY_LOG"], "a", encoding="utf-8") as log:
-        log.write(line + "\\n")
-
-
-def init(address=None, **_kwargs):
-    _note(f"init {os.getpid()} {address}")
-    mode = os.environ["FAKE_RAY_HEAD"]
-    if mode in ("silent", "gilhold"):
-        # A raylet that never replies, after the driver started a process of its own.
-        daemon = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)"])
-        _note(f"daemon {daemon.pid}")
-    if mode == "gilhold":
-        # Waiting the way Ray's registration does: in native code with the GIL held, so no other thread of the
-        # process runs until it returns. Bounded, so a test that connects to it in-process fails instead of hanging.
-        ctypes.PyDLL(None).sleep(int(os.environ.get("FAKE_RAY_GIL_HOLD_SEC", "3600")))
-        return
-    while mode == "silent":
-        time.sleep(3600)
-    if mode == "raises":
-        raise ConnectionError("the raylet refused the driver")
-    if mode == "mismatch":
-        raise RuntimeError("Version mismatch: The cluster was started with: Ray: 2.44.1")
-
-
-def shutdown():
-    _note(f"shutdown {os.getpid()}")
-"""
-
-#: The ``ray.exceptions`` of :data:`_FAKE_RAY_PACKAGE`.
-_FAKE_RAY_EXCEPTIONS = """
-class RayError(Exception):
-    pass
-"""
-
-#: A ``ray`` CLI whose every command succeeds, logging its arguments.
-_FAKE_RAY_CLI = """#!/bin/sh
-echo "$*" >> "$FAKE_RAY_CLI_LOG"
-"""
-
-
-class FakeRayHead:
-    """A Ray head as a driver sees it: a stand-in ``ray`` package on the child ``PYTHONPATH``, and a ``ray`` CLI.
-
-    The routing decision sees a running head (``ray status`` answers) and starts from no verdict, so the first
-    question about the Ray route runs the real connect probe against this package. ``ray start`` and ``ray stop``
-    succeed, so a head this process (re)starts is this one again.
-    """
-
-    def __init__(self, root: Path, monkeypatch) -> None:
-        import os
-
-        from hyperloom.orchestrator.actions.executors import _ray_runtime
-
-        package = root / "ray"
-        package.mkdir(parents=True)
-        (package / "__init__.py").write_text(_FAKE_RAY_PACKAGE, encoding="utf-8")
-        (package / "exceptions.py").write_text(_FAKE_RAY_EXCEPTIONS, encoding="utf-8")
-        self._package = package
-        cli = root / "bin" / "ray"
-        cli.parent.mkdir()
-        cli.write_text(_FAKE_RAY_CLI, encoding="utf-8")
-        cli.chmod(0o755)
-        self._log = root / "ray_calls.log"
-        self._log.touch()
-        self._cli_log = root / "ray_cli.log"
-        self._cli_log.touch()
-        self._monkeypatch = monkeypatch
-        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(root), os.environ.get("PYTHONPATH")])))
-        monkeypatch.setenv("PATH", os.pathsep.join(filter(None, [str(cli.parent), os.environ.get("PATH")])))
-        monkeypatch.setenv("FAKE_RAY_LOG", str(self._log))
-        monkeypatch.setenv("FAKE_RAY_CLI_LOG", str(self._cli_log))
-        monkeypatch.setenv("FAKE_RAY_HEAD", "answers")
-        monkeypatch.setenv("INFERENCE_OPTIMIZER_RAY_EXEC", "1")
-        monkeypatch.setattr(_ray_runtime, "_HEAD_VERDICT", _ray_runtime._HeadVerdict())
-        monkeypatch.setattr(_ray_runtime, "ray_probe", lambda timeout=None: _ray_runtime.RayProbe.UP)
-
-    def answers(self, mode: str) -> None:
-        """Answer every later driver connect as ``mode``.
-
-        ``answers``, ``raises`` or ``mismatch``; ``silent`` never returns, and ``gilhold`` holds the GIL for
-        ``FAKE_RAY_GIL_HOLD_SEC`` and then connects.
-        """
-        self._monkeypatch.setenv("FAKE_RAY_HEAD", mode)
-
-    def import_in_process(self) -> Any:
-        """Make this package the ``ray`` this process imports, for the in-process connect."""
-        import importlib.util
-        import sys
-
-        # The submodule first, so the package's ``from . import exceptions`` finds it registered.
-        modules = {}
-        for name, path, search in (
-            ("ray.exceptions", self._package / "exceptions.py", None),
-            ("ray", self._package / "__init__.py", [str(self._package)]),
-        ):
-            spec = importlib.util.spec_from_file_location(name, path, submodule_search_locations=search)
-            modules[name] = importlib.util.module_from_spec(spec)
-            self._monkeypatch.setitem(sys.modules, name, modules[name])
-            spec.loader.exec_module(modules[name])
-        return modules["ray"]
-
-    def calls(self) -> list[tuple[str, int]]:
-        """Every ``init``, ``daemon`` and ``shutdown`` so far, with the pid it names."""
-        return [(kind, int(pid)) for kind, pid, *_ in (line.split() for line in self._log.read_text().splitlines())]
-
-    def connects(self) -> list[int]:
-        """The pid of every driver that called ``init``."""
-        return [pid for kind, pid in self.calls() if kind == "init"]
-
-    def cli_calls(self) -> list[str]:
-        """The arguments of every ``ray`` CLI command so far."""
-        return self._cli_log.read_text(encoding="utf-8").splitlines()
-
-    def kill_daemons(self) -> None:
-        """SIGKILL every process a driver started that still runs: a probe that worked leaves none."""
-        import contextlib
-        import os
-        import signal
-
-        for kind, pid in self.calls():
-            with contextlib.suppress(OSError):
-                if kind == "daemon" and b"time.sleep(3600)" in Path(f"/proc/{pid}/cmdline").read_bytes():
-                    os.kill(pid, signal.SIGKILL)
-
-
-@pytest.fixture
-def fake_ray_head(tmp_path: Path, monkeypatch):
-    """A running Ray head that answers a driver connect; tests switch it with :meth:`FakeRayHead.answers`."""
-    head = FakeRayHead(tmp_path / "fake_ray_head", monkeypatch)
-    yield head
-    head.kill_daemons()
-
-
 def cli_call_sequence(entry: str) -> list[str]:
     """Every call ``entry`` makes, in source order, descending into the CLI package's own functions.
 
@@ -789,10 +637,10 @@ def cli_call_sequence(entry: str) -> list[str]:
     import pathlib
 
     from hyperloom.inference_optimizer import cli
-    from hyperloom.inference_optimizer.cli import launch_shape, model_catalog
+    from hyperloom.inference_optimizer.cli import launch_shape, model_catalog, session_resume, session_setup
 
     functions = {}
-    for module in (cli, model_catalog, launch_shape):
+    for module in (cli, model_catalog, launch_shape, session_resume, session_setup):
         tree = ast.parse(pathlib.Path(module.__file__).read_text(encoding="utf-8"))
         functions.update(
             {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
@@ -848,42 +696,25 @@ def write_benchmark_yaml(
         yaml.safe_dump({"benchmark": benchmark}, f)
 
 
-def make_mock_critic_coordinator(session_dir: Path):
-    """A real Coordinator whose orchestration plan is empty and whose critic is the mock critic."""
+def make_idle_coordinator(session_dir: Path):
+    """A real Coordinator whose orchestration plan is empty."""
     from hyperloom.orchestrator.loop.coordinator import Coordinator
-    from hyperloom.orchestrator.roles import MockBackend, MockCriticBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     backends = {
         "orchestration": MockBackend(ScriptedPlan(turns=[]), name="orchestration"),
-        "critic": MockCriticBackend(),
     }
-    return Coordinator(session_dir, backends=backends)
+    coordinator = Coordinator(session_dir, backends=backends)
+    coordinator.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    return coordinator
 
 
 def silent_backends() -> dict[str, object]:
-    """Orchestration and critic mock backends sharing one plan that only sends heartbeats."""
+    """An orchestration mock backend whose plan only sends heartbeats."""
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-    from hyperloom.orchestrator.roles import MockBackend, ScriptedPlan
+    from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
     silent = ScriptedPlan(
         turns=[], default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"})
     )
-    return {
-        "orchestration": MockBackend(silent, name="o"),
-        "critic": MockBackend(silent, name="c"),
-    }
-
-
-def heartbeat_orchestration_with_mock_critic() -> dict[str, object]:
-    """A heartbeat-only orchestration backend beside the default mock critic."""
-    from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-    from hyperloom.orchestrator.roles import MockBackend, MockCriticBackend, ScriptedPlan
-
-    silent = ScriptedPlan(
-        turns=[],
-        default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
-    )
-    return {
-        "orchestration": MockBackend(silent, name="orch"),
-        "critic": MockCriticBackend(),
-    }
+    return {"orchestration": MockBackend(silent, name="o")}

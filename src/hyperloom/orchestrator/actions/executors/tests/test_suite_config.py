@@ -19,7 +19,7 @@ import yaml
 
 from hyperloom.orchestrator.actions.executors._suite.config import RoundSettings, fixed_workload, suite_config
 from hyperloom.orchestrator.actions.executors._suite.rounds import point_server
-from hyperloom.orchestrator.actions.executors._workload_envs import (
+from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     materialize_config_with_envs,
@@ -27,20 +27,21 @@ from hyperloom.orchestrator.actions.executors._workload_envs import (
 from hyperloom.orchestrator.state.tests._session_base import freeze_base
 from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv
-from inference_suite.compose import RoundFacts, compose
+from inference_suite.compose import READY_TIMEOUT_SEC, RoundFacts, compose
 from inference_suite.contracts import (
     BaseLaunch,
     ConfigError,
     GpuTelemetry,
     Lifecycle,
     LifecycleMode,
+    PromptDataset,
     RunPaths,
     SuiteConfig,
     Telemetry,
     Workload,
     WorkloadKind,
 )
-from inference_suite.contracts.launch import Launch, VersionCheck
+from inference_suite.contracts.launch import Launch, LayerSource, VersionCheck
 from inference_suite.recipe.resolve import UnreadSource
 
 _MODEL = "/models/Qwen3-8B"
@@ -50,6 +51,7 @@ _EXTRA = {
     "sglang": ("EXTRA_SGLANG_ARGS", "--context-length 8192 --cuda-graph-max-bs 64"),
     "vllm": ("EXTRA_VLLM_ARGS", "--max-num-seqs 64 --gpu-memory-utilization 0.9"),
     "atom": ("EXTRA_ATOM_ARGS", "--trust-remote-code"),
+    "llamacpp": ("EXTRA_LLAMACPP_ARGS", "-np 4"),
 }
 _PYTHON = "/opt/venv/bin/python"
 _SGLANG_ENTRY = (_PYTHON, "-m", "sglang.launch_server")
@@ -67,7 +69,7 @@ _VLLM_ARGV = (
 )
 _ATOM_ARGV = (
     *("-tp", "2", "--max-model-len", "8192", "--trust-remote-code", "--model", _MODEL, "--host", "127.0.0.1"),
-    *("--server-port", "8888"),
+    *("--server-port", "8888", "--served-model-name", _MODEL),
 )
 #: The server environment every framework gets from ``_point``: its non-knob variables and the round's GPU masks.
 _POINT_ENV = {
@@ -76,12 +78,19 @@ _POINT_ENV = {
     "ROCR_VISIBLE_DEVICES": "4,5",
     "HIP_VISIBLE_DEVICES": "0,1",
 }
+#: The guard's hold on each framework's own ready timeout, and on SGLang's wait for core dumps; ATOM has neither.
+_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC), "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0"}
+_VLLM_READY = {"VLLM_ENGINE_READY_TIMEOUT_S": str(READY_TIMEOUT_SEC)}
 #: (server command under the framework python, argv after it, server environment) per framework and board.
 _LAUNCH = {
-    ("sglang", "mi300x"): (_SGLANG_ENTRY, _SGLANG_ARGV, {"SGLANG_USE_AITER": "1", "SGLANG_AITER_MLA_PERSIST": "1"}),
-    ("sglang", "mi355x"): (_SGLANG_ENTRY, _SGLANG_ARGV, {"SGLANG_USE_AITER": "1"}),
-    ("vllm", "mi300x"): (_VLLM_ENTRY, _VLLM_ARGV, {"VLLM_ROCM_USE_AITER": "1"}),
-    ("vllm", "mi355x"): (_VLLM_ENTRY, _VLLM_ARGV, {"VLLM_ROCM_USE_AITER": "1"}),
+    ("sglang", "mi300x"): (
+        _SGLANG_ENTRY,
+        _SGLANG_ARGV,
+        {"SGLANG_USE_AITER": "1", "SGLANG_AITER_MLA_PERSIST": "1", **_SGLANG_READY},
+    ),
+    ("sglang", "mi355x"): (_SGLANG_ENTRY, _SGLANG_ARGV, {"SGLANG_USE_AITER": "1", **_SGLANG_READY}),
+    ("vllm", "mi300x"): (_VLLM_ENTRY, _VLLM_ARGV, {"VLLM_ROCM_USE_AITER": "1", **_VLLM_READY}),
+    ("vllm", "mi355x"): (_VLLM_ENTRY, _VLLM_ARGV, {"VLLM_ROCM_USE_AITER": "1", **_VLLM_READY}),
     ("atom", "mi300x"): (_ATOM_ENTRY, _ATOM_ARGV, {}),
     ("atom", "mi355x"): (_ATOM_ENTRY, _ATOM_ARGV, {}),
 }
@@ -121,7 +130,8 @@ def _seeded(point: dict, base: BaseLaunch) -> dict:
 
 def _base(framework: str, board: str = "mi355x", tp: int = 2) -> BaseLaunch:
     snapshot = SourceSnapshot(None, 1_793_000_000, unread=UnreadSource("InferenceX", "offline"))
-    query = LaunchQuery(_MODEL_ID, framework, board, Workload.FIXED, (64,), isl=1024, osl=1024, tp=tp)
+    gfx = {"mi300x": "gfx942", "mi355x": "gfx950"}[board]
+    query = LaunchQuery(_MODEL_ID, framework, board, Workload.FIXED, (64,), isl=1024, osl=1024, tp=tp, gfx=gfx)
     base = resolve_base(query, snapshot, gpus=8)
     assert isinstance(base, BaseLaunch), base
     return base
@@ -166,6 +176,20 @@ def test_the_translated_launch_is_the_base_under_the_points_server_layer(framewo
     assert dict(launch.env) == {**env, **_POINT_ENV}
 
 
+@pytest.mark.parametrize(
+    ("framework", "name"), [("vllm", "VLLM_ENGINE_READY_TIMEOUT_S"), ("sglang", "SGLANG_WARMUP_TIMEOUT")]
+)
+def test_a_base_that_raises_the_ready_timeout_still_composes_a_fixed_round(framework: str, name: str) -> None:
+    """Recipes raise the framework's own ready timeout for a slow start; the point seeded from such a base re-states it
+    in the round's user layer, and the guard's value replaces it there as it does the base's."""
+    base = _base(framework)
+    base = replace(base, env={**base.env, name: "7200"})
+    launch = _launch(suite_config(_seeded(_point(framework), base), base, _settings()), base)
+
+    entry = {entry.name: entry for entry in launch.env_sources}[name]
+    assert (entry.value, entry.source) == (str(READY_TIMEOUT_SEC), LayerSource.GUARD)
+
+
 def test_the_point_knobs_become_the_config_fields() -> None:
     config = suite_config(
         _point("sglang", HYPERLOOM_EVAL_PROBE_MIN_SAMPLES="64", HYPERLOOM_EVAL_LIMIT="200"),
@@ -194,6 +218,7 @@ def test_the_point_knobs_become_the_config_fields() -> None:
         (4, 5),
         "/opt/venv/bin/python",
     )
+    assert config.server.import_packages == ("aiter", "aiter_meta", "sgl_kernel")
     assert (config.deadlines.boot_sec, config.deadlines.round_sec, config.deadlines.silence_sec) == (7200, 7200, 600)
     assert config.server.base.digest == _base("sglang").digest()
     assert SuiteConfig.from_document(json.loads(json.dumps(config.to_document()))) == config
@@ -203,6 +228,28 @@ def test_the_fixed_workload_of_a_point_is_the_one_its_round_sends() -> None:
     point = _point("vllm", NUM_WARMUPS="16", HYPERLOOM_CLIENT_TOKENIZER_MODE="slow")
 
     assert fixed_workload(point) == suite_config(point, _base("vllm"), _settings()).fixed
+
+
+def test_a_point_naming_a_prompt_dataset_sends_its_prompts_and_keeps_the_names_off_the_server() -> None:
+    point = _point("vllm", DATASET_PATH="/data/prompts.jsonl")
+    config = suite_config(point, _base("vllm"), _settings())
+
+    assert config.fixed.dataset == PromptDataset("/data/prompts.jsonl")
+    assert "DATASET_PATH" not in config.server.user.env_set
+    assert fixed_workload(_point("vllm")).dataset is None
+
+
+def test_a_prompt_dataset_the_operator_exports_reaches_the_materialized_point(tmp_path, monkeypatch) -> None:
+    session = tmp_path / "session"
+    base = freeze_base(session, _base("sglang"))
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    monkeypatch.setenv("DATASET_PATH", "/data/prompts.jsonl")
+    source = tmp_path / "recipe.yaml"
+    source.write_text(yaml.safe_dump(_point("sglang")), encoding="utf-8")
+    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+
+    config = suite_config(yaml.safe_load(point.read_text(encoding="utf-8")), base, _settings())
+    assert config.fixed.dataset == PromptDataset("/data/prompts.jsonl")
 
 
 def test_a_server_phase_point_boots_the_server_and_runs_no_load_or_eval() -> None:
@@ -388,7 +435,7 @@ def test_a_round_without_an_external_server_keeps_its_own_lifecycle_and_telemetr
     assert (config.server.host, config.telemetry.gpu.enabled) == ("127.0.0.1", True)
 
 
-#: What the AgentX switch writes into an MLPerf point (``_workload_envs.apply_agentx_switch``).
+#: What the AgentX switch writes into an MLPerf point (``_agentx_switch.apply_agentx_switch``).
 _MLPERF_ENVS = {
     "HYPERLOOM_AGENTIC_BACKEND": "mlperf",
     "MLPERF_AGENTIC_MODEL": "kimi-k3",
@@ -514,6 +561,27 @@ def test_a_point_that_unsets_a_base_variable_launches_without_it(tmp_path, monke
     launch = _materialized_launch(tmp_path, monkeypatch, LaunchLayer(unset_envs=["SGLANG_USE_AITER"]))
 
     assert "SGLANG_USE_AITER" not in dict(launch.env)
+
+
+def test_a_point_of_a_session_whose_base_occupies_more_cards_than_its_tp_is_pinned_on_the_base_s_cards(
+    tmp_path, monkeypatch
+) -> None:
+    session = tmp_path / "session"
+    base = _base("sglang")
+    freeze_base(session, replace(base, args=(*base.args, "--dp-size", "2")))
+    monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(session))
+    for name in ("INFERENCE_OPTIMIZER_SERVER_ARGS", "ROCR_VISIBLE_DEVICES"):
+        monkeypatch.delenv(name, raising=False)
+    recipe = _point("sglang")
+    del recipe["benchmark"]["envs"]["ROCR_VISIBLE_DEVICES"]
+    source = tmp_path / "recipe.yaml"
+    source.write_text(yaml.safe_dump(recipe), encoding="utf-8")
+
+    point = materialize_config_with_envs(source, tmp_path / "point", target=BenchmarkTarget(model_path=_MODEL))
+    envs = yaml.safe_load(point.read_text(encoding="utf-8"))["benchmark"]["envs"]
+
+    assert (envs["TP"], envs["ROCR_VISIBLE_DEVICES"]) == (2, "0,1,2,3")
+    assert "--dp-size 2" in envs["EXTRA_SGLANG_ARGS"]
 
 
 def _materialized_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layer: LaunchLayer) -> Launch:

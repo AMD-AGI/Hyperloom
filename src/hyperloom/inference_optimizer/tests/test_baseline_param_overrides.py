@@ -13,19 +13,14 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors._grid_runner import (
-    sanitize_result_dir,
-    sanitize_script_name,
-)
-from hyperloom.orchestrator.actions.executors._workload_envs import (
+from hyperloom.orchestrator.actions.executors.grid._grid_inputs import sanitize_script_name
+from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     materialize_config_with_envs,
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
 )
-from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.orchestrator.actions.executors.benchmark_run.bringup import _with_cuda_graph_disabled
-from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 _CLI_STUB = SimpleNamespace(
@@ -33,13 +28,6 @@ _CLI_STUB = SimpleNamespace(
     _model_has_dual_chunk_attention=lambda _model: False,
     _model_moe_runner_requires_aiter=lambda _model: False,
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolate_leak_root(tmp_path_factory, monkeypatch):
-    """Pin ``INFERENCE_OPTIMIZER_LEAK_ROOTS`` to an empty sandbox so the artifact harvest does not scrape the host's ``/workspace``."""
-    sandbox = tmp_path_factory.mktemp("isolated_leak_root")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(sandbox))
 
 
 # Sanitization
@@ -72,36 +60,6 @@ def test_sanitize_script_name_empty_returns_none():
 def test_sanitize_script_name_rejects_unsafe(bad):
     with pytest.raises(ValueError):
         sanitize_script_name(bad)
-
-
-def test_sanitize_result_dir_accepts_paths():
-    assert sanitize_result_dir("/workspace/hyperloom/runs/baseline/t1") == ("/workspace/hyperloom/runs/baseline/t1")
-    assert sanitize_result_dir("runs/baseline/t1") == "runs/baseline/t1"
-    assert sanitize_result_dir(" /tmp/leak ") == "/tmp/leak"
-
-
-def test_sanitize_result_dir_empty_returns_none():
-    assert sanitize_result_dir(None) is None
-    assert sanitize_result_dir("") is None
-    assert sanitize_result_dir("   ") is None
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "/tmp/with space",
-        "/tmp/leak;rm -rf /",
-        "/tmp/$(evil)",
-        "/tmp/leak`whoami`",
-        "/tmp/leak\nrm",
-        "/tmp/leak|rm",
-        "/tmp/leak&rm",
-        "/tmp/leak<other",
-    ],
-)
-def test_sanitize_result_dir_rejects_unsafe(bad):
-    with pytest.raises(ValueError):
-        sanitize_result_dir(bad)
 
 
 # materialize_config_with_envs honors benchmark_script after gpu_type pop
@@ -353,22 +311,6 @@ def _make_ctx(params: dict) -> SimpleNamespace:
 
 def _run(coro):
     return asyncio.run(coro)
-
-
-def test_baseline_eager_fallback_save_failure_is_not_reported_as_unarmed(tmp_path, monkeypatch):
-    shared_state = SharedState(baseline_eager_fallback=True, model_path="/models/qwen")
-
-    def _disk_full(session_dir):
-        raise OSError("No space left on device")
-
-    monkeypatch.setattr(shared_state, "save", _disk_full)
-    executor = BaselineExecutor(
-        default_config_path=tmp_path / "base.yaml",
-        session_dir=tmp_path,
-        shared_state=shared_state,
-    )
-    with pytest.raises(OSError, match="No space left on device"):
-        executor._consume_eager_fallback(shared_state)
 
 
 # reference-script base layer (precedence + 0-degrade)

@@ -7,11 +7,14 @@ One function decides for the local backend, the hosted backend and the runner, s
 wherever it is read. The classes drive different follow-ups in the tool layer:
 
 * ``infra``: nothing about the candidate was learned; retry in a fresh sandbox, write no negative result;
-* ``candidate``: the log carries a known failure signature, the server refused its own command line, or it did not
-  become ready within its boot limit; record a negative result;
+* ``candidate``: the log carries a known failure signature or an error the candidate's own code raises on every run
+  (:data:`CANDIDATE_CODE_ERROR`), the server or the suite refused its own command line, or it did not become ready
+  within its boot limit; record a negative result;
 * ``unclear``: non-zero with no known signature, a stalled server, or a timeout; rerun once in a fresh sandbox. The
   reason still names what the log says (a refused evaluation request, a Python exception) when it says anything. A
-  profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``.
+  profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``;
+  nor is one that died with it open and left no failure a candidate is known to cause: :data:`PROFILER_DIED`, ``infra``;
+  nor one that refused to open it: :data:`PROFILE_REFUSED`, ``infra``.
 
 A refused instruction sheet or a rejected result bundle is none of these. It is a program error (or a tampered result),
 so it gets no failure class at all: calling it ``candidate`` would write a false negative, and calling it ``unclear`` or
@@ -32,6 +35,7 @@ from hyperloom.common.failure_signature import (
     HIP_KERNEL_MISSING,
     HIP_RUNTIME_ERROR,
     IMPORT_ERROR,
+    RESOURCE_CONSTRAINT,
     SERVE_FLAG,
     FailureSignature,
     classify_failure,
@@ -56,8 +60,9 @@ LOG_TAIL_CHARS = 128 * 1024
 #: could stall a runner or the tool layer for minutes.
 LOG_LINE_CHARS = 2000
 
-#: A process outside the test held one of the test's cards, so nothing the test showed is the candidate's: retried on
-#: other cards like any infrastructure failure (``hyperloom.measure.runner.card_watch``).
+#: A process outside the test held one of the test's cards, so nothing the test showed is the candidate's: an
+#: infrastructure failure whose retry waits for the cards to free and may run on the same node, which is neither
+#: reported nor quarantined (``hyperloom.measure.runner.card_watch``).
 FOREIGN_PROCESS_ON_CARD = "foreign_process_on_card"
 
 #: The runner's view of the machine refused it the kernel's list for its cards (a container shown only some GPUs), so the
@@ -73,15 +78,38 @@ CARDS_UNOBSERVABLE = "cards_unobservable"
 DISK_FULL = "disk_full"
 _DISK_FULL_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
 
+#: The candidate's framework files were compiled against one version of the framework and the sandbox's interpreter has
+#: another installed (``hyperloom.measure.farm.FrameworkVersionMismatch``): laying them would mix two releases in one
+#: package, so the runner refuses the test before it lays anything. The candidate is not to blame, and every sandbox of
+#: the same image has the same version: an infrastructure failure that is not retried
+#: (``hyperloom_multibranch.toolbox.attempts``) and not held against the node.
+FRAMEWORK_VERSION_MISMATCH = "framework_version_mismatch"
+
 #: No sandbox started within the runner's start timeout (``hyperloom.measure.hosted``): the platform short of sandboxes,
 #: or on a local host every card held by a process outside the toolbox. Retried like any infrastructure failure.
 RUNNER_START_TIMEOUT = "runner_start_timeout"
-#: The platform had no room for the sandbox. Retried like any infrastructure failure.
-CAPACITY_UNAVAILABLE = "capacity_unavailable"
+
+#: A listed result file whose every copy out of the sandbox received another byte count than the signed manifest lists
+#: (``hyperloom.measure.hosted_copy``); the detail names the path and both sizes. The platform's file API ended the
+#: transfer early, so neither the candidate nor the node is to blame: ``hyperloom_multibranch.toolbox.attempts`` retries
+#: it in a new sandbox after a wait and does not hold it against the node. A download whose sizes all match and then
+#: fails verification stays a refused result.
+RESULT_DOWNLOAD_INCOMPLETE = "result_download_incomplete"
 
 #: The runner process exited without writing ``status.json`` (it died importing, say): the host stops waiting at once
 #: instead of polling until the test's timeout. Retried like any infrastructure failure.
 RUNNER_EXITED = "runner_exited"
+
+#: The files a test that succeeded left add up to more than its result may carry (``hyperloom.measure.runner.inventory``;
+#: a failed test's largest files are left out instead, ``runner.trace_fit``), so the runner signs no result and nothing
+#: about the candidate was learned. A fresh sandbox runs the same test and writes the same output: an infrastructure
+#: failure that is not retried (``hyperloom_multibranch.toolbox.attempts``) and not held against the node.
+OUTPUT_TOO_LARGE = "output_too_large"
+#: The output holds a link, a special file or a name the result bundle owns (``hyperloom.measure.runner.inventory``),
+#: so the runner signs no result of it: a program error.
+UNSAFE_OUTPUT = "unsafe_output"
+#: The runner raised an error it has no class for; its message names where. A defect of the runner: a program error.
+RUNNER_ERROR = "runner_error"
 
 #: The server's scheduler watchdog fired while a rank was still building an aiter JIT module (a tuned table named
 #: kernel instances the image's prebuilt module lacks, so aiter rebuilt it at the first prefill). Nothing about the
@@ -98,13 +126,41 @@ HUB_RATE_LIMITED = "hub_rate_limited"
 #: A Hugging Face cache (the ``datasets`` lock of the evaluation's dataset, say) refused the test with ``[Errno 13]
 #: Permission denied``; the reason is ``<this>: <the path refused>``. The cache is a volume every sandbox of the platform
 #: mounts alike, so no candidate causes it and a fresh sandbox meets it again: ``hyperloom_multibranch.toolbox.attempts``
-#: ends the test with it at once and does not hold it against the node.
+#: ends the test with it at once and does not hold it against the node. A runner that could not link the datasets of an
+#: unwritable ``datasets`` cache (``hyperloom.measure.runner.datasets_cache``) reports it as its ``error_class``.
 HF_CACHE_PERMISSION = "hf_cache_permission"
 #: The test's own timeout passed while its attempt waited for a slot of the sandbox pool or for room in the grant's
 #: quota, before any sandbox was made (``hyperloom.measure.sandboxes.AcquireTimedOut``); the reason is ``<this>: <what it
 #: waited for and what held it>``. Nothing ran, so no node and no candidate is to blame, and a retry would wait on the same
 #: sandboxes: ``hyperloom_multibranch.toolbox.attempts`` ends the test with it.
 SANDBOX_ACQUIRE_TIMEOUT = "sandbox_acquire_timeout"
+
+#: A warmup request of an AgentX replay was refused as longer than the context the server serves, so the replay aborted
+#: before profiling; the reason is ``<this>: <the client's warmup abort line>``. The candidate served a shorter context
+#: than the corpus needs (a smaller ``--max-model-len``, say), and every rerun replays the same requests: decisive.
+AGENTX_CONTEXT_OVERFLOW = "agentx_context_overflow"
+
+#: A Python traceback through a file the test's patch laid (:attr:`FailureEvidence.patched_sources`) ended on an error
+#: that code raises on every run: a name, type or attribute it gets wrong, a syntax error, an assertion it fails, or
+#: code the compiler it is handed to refuses (TorchDynamo's ``Unsupported``, a Triton kernel that does not compile or
+#: fails its ``static_assert``). A fresh sandbox only repeats it, so it is the candidate's failure and is not rerun. The
+#: reason is ``<this>: <the exception's line>``. Any other exception, or one raised through no patched file, stays
+#: unclear.
+CANDIDATE_CODE_ERROR = "candidate_code_error"
+_CODE_ERRORS = frozenset(
+    {
+        "NameError",
+        "UnboundLocalError",
+        "TypeError",
+        "AttributeError",
+        "SyntaxError",
+        "IndentationError",
+        "AssertionError",
+        "Unsupported",
+        "CompilationError",
+        "CompileTimeAssertionFailure",
+    }
+)
 
 #: The AgentX checkpoint stopped the measured round for trailing its reference by more than the allowed drop
 #: (``measure.checkpoint``): a ruling on the candidate, never retried. The ruling itself is in the round's slot.
@@ -127,6 +183,22 @@ PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 #: so does one whose only sign is an unanswered ``/start_profile``: the window sends it whatever the server is doing.
 PROFILER_HUNG = "profiler_hung"
 
+#: The server of a profile round died while the round's profile window was open (``FailedStep.SERVER_DIED``), and its
+#: logs name no failure a candidate is known to cause. The profiler killed the server: an image whose activity tracer
+#: crashes a worker on live serving steps crashes it in every sandbox of that image, and the candidate, whose measurement
+#: runs without the profiler, is not what failed. An infrastructure failure a fresh sandbox likely repeats, though not
+#: when the fault was the node's (``hyperloom_multibranch.toolbox.attempts`` retries it once, on another node). The reason is ``<this>: <the round's
+#: failure detail>`` when the round gave one. A death before the window opened stays with the logs, and so does one
+#: after it closed: after a closing ``/stop_profile`` the server answered, or, for a window that closed before the
+#: round's ``finished`` mark, after that close (``round_marks.died_in_profile_window``).
+PROFILER_DIED = "profiler_died"
+
+#: The server of a profile round answered its ``/start_profile`` with an error status, and the round ended there
+#: (``FailedStep.PROFILE_REFUSED``): the image's server will not profile as the round asks, which is no candidate's
+#: doing, and every sandbox of the image refuses it the same way (``hyperloom_multibranch.toolbox.attempts`` ends the
+#: test with it at once). The reason is ``<this>: <the refused request and the status>``.
+PROFILE_REFUSED = FailedStep.PROFILE_REFUSED.value
+
 #: ``error_class`` values a runner, the hosted backend or the platform reports that are not about the candidate.
 INFRA_ERROR_CLASSES: frozenset[str] = frozenset(
     {
@@ -137,20 +209,24 @@ INFRA_ERROR_CLASSES: frozenset[str] = frozenset(
         "preflight_mismatch",
         FOREIGN_PROCESS_ON_CARD,
         DISK_FULL,
+        FRAMEWORK_VERSION_MISMATCH,
+        HF_CACHE_PERMISSION,
         "node_fault",
         "no_spec",
         "sandbox_create_failed",
-        CAPACITY_UNAVAILABLE,
-        "image_pull_failed",
         "result_read_failed",
+        RESULT_DOWNLOAD_INCOMPLETE,
         "archive_failed",
         # The test went silent before its server was ready (``boot_watch``): a hang a new sandbox does not repeat.
         HUNG_BEFORE_READY,
         RUNNER_EXITED,
+        OUTPUT_TOO_LARGE,
     }
 )
 #: ``error_class`` values that mean the framework or the result is wrong, not the measurement or the candidate.
-PROGRAM_ERROR_CLASSES: frozenset[str] = frozenset({"spec_rejected", "result_rejected", CARDS_UNOBSERVABLE})
+PROGRAM_ERROR_CLASSES: frozenset[str] = frozenset(
+    {"spec_rejected", "result_rejected", CARDS_UNOBSERVABLE, UNSAFE_OUTPUT, RUNNER_ERROR}
+)
 
 #: The test ran past its own timeout: unclear, since a hung server and a test longer than its timeout end alike.
 #: ``hyperloom_multibranch.toolbox.attempts`` does not rerun a sweep that ends so.
@@ -172,19 +248,25 @@ FRAMEWORK_UNIMPORTABLE_REASON = "framework_unimportable"
 _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     # The suite parses the argv before the server starts, so no server log holds the refusal.
     FailedStep.FLAG_UNKNOWN: (FailureClass.CANDIDATE, SERVE_FLAG),
+    # The candidate's layer sets or removes a setting the golden launch owns; refused before the server starts.
+    FailedStep.GOLDEN_OWNED_TOUCHED: (FailureClass.CANDIDATE, SERVE_FLAG),
     FailedStep.PORT_IN_USE: (FailureClass.INFRA, PORT_IN_USE_REASON),
     FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE_REASON),
     FailedStep.SERVER_SILENT_BEFORE_READY: (FailureClass.INFRA, HUNG_BEFORE_READY),
     FailedStep.TEARDOWN_INCOMPLETE: (FailureClass.INFRA, FailedStep.TEARDOWN_INCOMPLETE.value),
     FailedStep.SERVER_STALLED: (FailureClass.UNCLEAR, SERVER_STALLED_REASON),
+    FailedStep.PROFILE_REFUSED: (FailureClass.INFRA, PROFILE_REFUSED),
 }
 #: The steps whose reason quotes the report's ``failure_detail``, as ``<reason>: <detail>``.
-_DETAILED_STEPS = frozenset({FailedStep.FLAG_UNKNOWN})
+_DETAILED_STEPS = frozenset({FailedStep.FLAG_UNKNOWN, FailedStep.GOLDEN_OWNED_TOUCHED, FailedStep.PROFILE_REFUSED})
 #: The two causes an unclear failure names when its log carries them; the reason is ``<prefix>: <the log's line>``.
 #: A failure the log only calls a crashed evaluation names the refused request too, when the log carries one.
 LM_EVAL_BAD_REQUEST_REASON = "lm_eval_http_400"
 PYTHON_EXCEPTION_REASON = "python_exception"
 NO_KNOWN_SIGNATURE_REASON = "no_known_signature"
+#: The server died at start because the card holds less than the launch asked for (Mamba cache blocks, KV cache memory);
+#: the reason is ``<this>: <the log's line>``. A fresh sandbox of the same card meets it again.
+ENGINE_CAPACITY_REASON = "engine_capacity"
 #: The kinds of the shared signature table whose reason also quotes the log line that states them, with the reader of it.
 _QUOTED_KINDS = {
     SERVE_FLAG: log_causes.argparse_error,
@@ -202,9 +284,12 @@ _DECISIVE_REASONS = frozenset(
         IMPORT_ERROR,
         SERVE_FLAG,
         EVAL_RUNTIME_FAILURE,
+        ENGINE_CAPACITY_REASON,
         LM_EVAL_BAD_REQUEST_REASON,
         PYTHON_EXCEPTION_REASON,
         SERVER_BOOT_TIMEOUT_REASON,
+        AGENTX_CONTEXT_OVERFLOW,
+        CANDIDATE_CODE_ERROR,
     }
 )
 _PORT_IN_USE = re.compile(r"address already in use|\[Errno 98\]", re.IGNORECASE)
@@ -265,6 +350,8 @@ class StepFailure:
     #: ``None`` unless the round stalled while its profile window was open; then the last line of its server log, ``""``
     #: when it has none.
     profile_stall: str | None = None
+    #: Whether the round died while its profile window was open.
+    profile_death: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,13 +360,15 @@ class FailureEvidence:
 
     ``logs`` are the texts a known failure signature may be found in (stdout and stderr tails, the tails of
     ``server.log`` and of the benchmark's stderr); ``client_logs`` are the benchmark client's own output, read only for
-    the infrastructure cause it states (a Hub download refused), never for a candidate's signature, since a client that
-    failed on its own says nothing of the server; ``detail`` is what the caller observed of a boot timeout, which the
+    the infrastructure cause it states (a Hub download refused) and for the server's refusal of a warmup request it
+    quotes (:data:`AGENTX_CONTEXT_OVERFLOW`), never for a candidate's signature, since a client that failed on its own
+    says nothing of the server; ``detail`` is what the caller observed of a boot timeout, which the
     return code alone does not say; ``step_failure`` is the step the failed round's ``report.json`` names, with its
     detail, which inference_suite records in place of the return code it exits with; ``unrun`` is ``<error_class>:
     <message>`` of a failed round refused before it ran, which left no log: the only account of it there is;
     ``framework_changed`` is whether the test put a rebuilt framework on its server's import path
-    (:attr:`~hyperloom.measure.socket.TestCall.framework_changed`).
+    (:attr:`~hyperloom.measure.socket.TestCall.framework_changed`); ``patched_sources`` are the Python files it laid
+    there (:attr:`~hyperloom.measure.socket.TestCall.patched_sources`).
     """
 
     logs: tuple[str, ...] = ()
@@ -288,6 +377,7 @@ class FailureEvidence:
     step_failure: StepFailure | None = None
     unrun: str = ""
     framework_changed: bool = False
+    patched_sources: frozenset[str] = frozenset()
 
 
 def classify_test_failure(
@@ -315,7 +405,8 @@ def classify_test_failure(
         return FailureClassification(Disposition.SUCCEEDED)
     parts = [_bounded(part) for part in evidence.logs if part]
     text = "\n".join(parts)
-    refused = log_causes.hub_rate_limited("\n".join([text, *(_bounded(part) for part in evidence.client_logs if part)]))
+    client_text = "\n".join(map(_bounded, evidence.client_logs))
+    refused = log_causes.hub_rate_limited("\n".join([text, client_text]))
     if refused:
         # Before the signatures: the client that was refused may then fail to load a tokenizer, which reads as one.
         return _infra(f"{HUB_RATE_LIMITED}: {refused}")
@@ -324,7 +415,10 @@ def classify_test_failure(
     by_step = _from_step(reported, evidence.framework_changed) if reported else None
     if by_step is not None:
         return by_step
-    named = _named_by_logs(text, parts, eval_failed=step is FailedStep.EVAL_FAILED)
+    overflow = log_causes.warmup_context_overflow(client_text)
+    if overflow:
+        return _candidate(f"{AGENTX_CONTEXT_OVERFLOW}: {overflow}")
+    named = _named_or_profiler_death(text, parts, reported, evidence.patched_sources)
     if named is not None:
         return named
     if returncode == SERVER_BOOT_TIMEOUT_RC or step is FailedStep.SERVER_BOOT_TIMEOUT:
@@ -383,12 +477,15 @@ def _framework_unimportable(detail: str, changed: bool) -> FailureClassification
     return _infra(f"{FRAMEWORK_UNIMPORTABLE_REASON}: {line}")
 
 
-def _named_by_logs(text: str, parts: list[str], *, eval_failed: bool = False) -> FailureClassification | None:
-    """The verdict a log gives by itself: a port taken, a known signature, a refused command line, a profile's snapshot
-    dump that failed; else ``None``.
+def _named_by_logs(
+    text: str, parts: list[str], patched: frozenset[str], *, eval_failed: bool = False
+) -> FailureClassification | None:
+    """The verdict a log gives by itself: a port taken, a known signature, a refused command line, an error of the
+    candidate's code, a profile's snapshot dump that failed; else ``None``.
 
-    ``text`` is the logs ``parts`` joined. ``eval_failed`` is a round report's ``eval_failed``, which states what the
-    ``run_eval failed`` line of the signature table states: the evaluation itself ended the test.
+    ``text`` is the logs ``parts`` joined. ``patched`` are the Python files the test's patch laid. ``eval_failed`` is a
+    round report's ``eval_failed``, which states what the ``run_eval failed`` line of the signature table states: the
+    evaluation itself ended the test.
     """
     if _PORT_IN_USE.search(text):
         return _infra(PORT_IN_USE_REASON)
@@ -407,6 +504,10 @@ def _named_by_logs(text: str, parts: list[str], *, eval_failed: bool = False) ->
     if hang:
         return _infra(f"{JIT_BUILD_TIMEOUT}: {hang}")
     signature = classify_failure(text)
+    if signature.kind == RESOURCE_CONSTRAINT:
+        capacity = log_causes.engine_capacity(text)
+        if capacity:
+            return _candidate(f"{ENGINE_CAPACITY_REASON}: {capacity}")
     if eval_failed and not signature.is_actionable:
         signature = FailureSignature(kind=EVAL_RUNTIME_FAILURE)
     if signature.kind == EVAL_RUNTIME_FAILURE:
@@ -421,11 +522,46 @@ def _named_by_logs(text: str, parts: list[str], *, eval_failed: bool = False) ->
     flag_error = log_causes.argparse_error(text)
     if flag_error:
         return _candidate(f"{SERVE_FLAG}: {flag_error}")
+    code_error = _candidate_code_error(parts, patched)
+    if code_error:
+        return _candidate(f"{CANDIDATE_CODE_ERROR}: {code_error}")
     # After the signatures: a failure a candidate is known to cause stays the candidate's even in a profile's log.
     snapshot = log_causes.profiler_snapshot_failure(text)
     if snapshot:
         return _infra(f"{PROFILER_SNAPSHOT_FAILED}: {snapshot}")
     return None
+
+
+def _named_or_profiler_death(
+    text: str, parts: list[str], reported: StepFailure | None, patched: frozenset[str]
+) -> FailureClassification | None:
+    """The verdict the logs give by themselves (:func:`_named_by_logs`); else :data:`PROFILER_DIED` for a round that died
+    with its profile window open; else ``None``. The death comes after the signatures, as the snapshot dump does: a
+    failure a candidate is known to cause stays the candidate's even when the profiler was running."""
+    eval_failed = reported is not None and reported.step is FailedStep.EVAL_FAILED
+    named = _named_by_logs(text, parts, patched, eval_failed=eval_failed)
+    if named is not None or reported is None or not reported.profile_death:
+        return named
+    detail = log_causes.one_line(reported.detail)
+    return _infra(f"{PROFILER_DIED}: {detail}" if detail else PROFILER_DIED)
+
+
+def _candidate_code_error(parts: list[str], patched: frozenset[str]) -> str | None:
+    """The line of the last :data:`CANDIDATE_CODE_ERROR` in ``parts``, else ``None``. Every traceback counts, not only
+    a log's last: a worker's error is followed by the traceback of the process that saw the worker die."""
+    if not patched:
+        return None
+    found = None
+    for part in parts:
+        for traceback in log_causes.python_tracebacks(part):
+            if traceback.exception in _CODE_ERRORS and any(_laid_by(file, patched) for file in traceback.files):
+                found = traceback.line
+    return found
+
+
+def _laid_by(file: str, patched: frozenset[str]) -> bool:
+    """Whether a traceback's ``file`` is one of the ``patched`` files: their paths below the import path end it."""
+    return any(file.endswith(f"/{source}") for source in patched)
 
 
 def _hf_cache_refusal(parts: list[str]) -> str | None:

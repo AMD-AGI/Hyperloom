@@ -7,7 +7,7 @@ from __future__ import annotations
 
 
 from inference_suite import server_log
-from inference_suite.server_log import READY_MARKERS, LogCursor, throughput_samples
+from inference_suite.server_log import READY_MARKERS, LogCursor
 
 
 def test_the_ready_table_is_the_only_one_the_launcher_reads() -> None:
@@ -29,65 +29,18 @@ def test_scan_increment_detects_vllm_rust_frontend_ready(tmp_path):
     assert server_log._scan_increment(str(log_path), 0).saw_ready is True
 
 
-def test_scan_increment_detects_ready_and_progress(tmp_path):
-    """The incremental scanner advances its offset and flags ready/progress
-    markers only in the newly appended bytes."""
+def test_scan_increment_flags_ready_only_in_the_appended_bytes(tmp_path):
+    """The incremental scanner advances its offset and flags the ready marker
+    only in the newly appended bytes."""
     log_path = tmp_path / "server.log"
     log_path.write_text("INFO loading weights\nApplication startup complete\n")
     first = server_log._scan_increment(str(log_path), 0)
     assert first.saw_ready is True
-    assert first.saw_progress is False and first.saw_eval_start is False
     assert first.offset == log_path.stat().st_size
     # Re-scan from the advanced offset: nothing new, no re-trigger.
     second = server_log._scan_increment(str(log_path), first.offset)
-    assert second.saw_ready is False and second.saw_progress is False and second.saw_eval_start is False
+    assert second.saw_ready is False
     assert second.offset == first.offset
-    # Append a vLLM throughput line; only the new bytes are scanned.
-    with log_path.open("a") as f:
-        f.write("Avg generation throughput: 123.4 tokens/s, Running: 8\n")
-    third = server_log._scan_increment(str(log_path), second.offset)
-    assert third.saw_progress is True and third.saw_ready is False and third.saw_eval_start is False
-    assert third.offset == log_path.stat().st_size
-    # The eval-start marker is reported independently of ready/progress.
-    with log_path.open("a") as f:
-        f.write("HYPERLOOM_EVAL_START\n")
-    fourth = server_log._scan_increment(str(log_path), third.offset)
-    assert fourth.saw_eval_start is True and fourth.saw_ready is False and fourth.saw_progress is False
-    assert fourth.offset == log_path.stat().st_size
-    # An idle engine keeps printing the same line with no rate on it: the value
-    # is the progress signal, not the marker.
-    with log_path.open("a") as f:
-        f.write("Avg generation throughput: 0.0 tokens/s, Running: 0 reqs\n")
-    fifth = server_log._scan_increment(str(log_path), fourth.offset)
-    assert fifth.saw_progress is False and fifth.offset == log_path.stat().st_size
-
-
-def test_log_cursor_tells_the_childs_own_log_from_the_servers(tmp_path):
-    """Only one of the resolved logs is written by the process being waited on.
-
-    ``server.log`` is the inference server's; ``benchmark_stderr.log`` holds the
-    benchmark body's own stderr, so the parent's pipe stays empty for the whole
-    round and that file is the only place the child's own output shows up.
-    Liveness that cannot tell them apart either vouches for a wedged client or
-    leaves a working one unable to report.
-    """
-    server_log = tmp_path / "server.log"
-    child_log = tmp_path / "benchmark_stderr.log"
-    server_log.write_text("Application startup complete\n")
-    child_log.write_text("running benchmark\n")
-    passed = str(tmp_path / "server.log")
-    cursor = LogCursor()
-    cursor.advance(passed)
-
-    with server_log.open("a") as f:
-        f.write("[atom 22:29:41] Scheduled prefill batch: 4 reqs, 3707 new tokens\n")
-    server_only = cursor.advance(passed)
-    assert server_only.grew is True and server_only.child_spoke is False
-
-    with child_log.open("a") as f:
-        f.write("bench: 128/2000 requests done\n")
-    child_only = cursor.advance(passed)
-    assert child_only.grew is True and child_only.child_spoke is True
 
 
 def test_health_probe_lines_are_not_server_activity(tmp_path):
@@ -198,19 +151,6 @@ def test_truncation_drops_the_carried_tail(tmp_path):
     assert after.saw_measured_begin is False
 
 
-def test_throughput_samples_reads_sglang_and_vllm_lines_and_drops_non_positive() -> None:
-    text = "\n".join(
-        [
-            "Decode batch. #running-req: 4 gen throughput (token/s): 100.0",
-            "Decode batch. #running-req: 4 gen throughput (token/s): 200.5",
-            "Avg generation throughput: 300 tokens/s",
-            "irrelevant line",
-            "gen throughput (token/s): 0",
-        ]
-    )
-    assert throughput_samples(text) == [100.0, 200.5, 300.0]
-
-
 def test_a_death_excerpt_cut_anywhere_carries_no_surrounding_whitespace(tmp_path):
     words = " ".join(f"word{i}" for i in range(80))
     dead = tmp_path / "dead.log"
@@ -221,3 +161,76 @@ def test_a_death_excerpt_cut_anywhere_carries_no_surrounding_whitespace(tmp_path
         for max_chars in range(40, 1200, 7):
             excerpt = server_log.death_excerpt(str(path), max_chars=max_chars)
             assert excerpt is not None and excerpt == excerpt.strip(), (path.name, max_chars)
+
+
+def test_the_cause_of_an_init_death_is_its_first_exception_not_the_report_of_the_death(tmp_path):
+    """vLLM reports the death after its cause, so a reader of the excerpt's last exception sees only the report."""
+    core = "(EngineCore_DP0 pid=7) ERROR 11-18 10:00:00 [core.py:700]"
+    log_path = tmp_path / "server.log"
+    log_path.write_text(
+        "INFO loading weights\n"
+        f"{core} EngineCore failed to start.\n"
+        f"{core} Traceback (most recent call last):\n"
+        f"{core} ValueError: Unquantized MoE backend 'ROCm AITER' does not support the deployment configuration.\n"
+        "(APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above.\n"
+    )
+    excerpt = server_log.death_excerpt(str(log_path))
+    assert server_log.cause_line(excerpt) == (
+        "ValueError: Unquantized MoE backend 'ROCm AITER' does not support the deployment configuration."
+    )
+
+
+def test_a_runtime_line_that_names_the_fault_outright_is_the_cause():
+    excerpt = (
+        "[2] [FATAL ERROR]: HIP failure: 'out of memory' (in ncclCommInitRank)\n"
+        "RuntimeError: NCCL error: unhandled cuda error\n"
+        "EngineCore failed to start.\n"
+    )
+    assert server_log.cause_line(excerpt) == "[2] [FATAL ERROR]: HIP failure: 'out of memory' (in ncclCommInitRank)"
+
+
+def test_a_line_logged_below_error_level_is_not_the_cause():
+    """A fallback warning that quotes an ImportError precedes the error that stopped the engine."""
+    core = "(EngineCore_DP0 pid=7)"
+    excerpt = (
+        f"{core} WARNING 11-18 10:00:00 [utils.py:12] ImportError: flash_attn is not installed; falling back\n"
+        f"{core} INFO 11-18 10:00:01 [worker.py:40] retrying after out of memory on probe\n"
+        "DEBUG:vllm:KeyError: 'rope_scaling' ignored\n"
+        f"{core} ERROR 11-18 10:00:02 [core.py:700] ValueError: max_model_len exceeds the model's limit\n"
+    )
+    assert server_log.cause_line(excerpt) == "ValueError: max_model_len exceeds the model's limit"
+    assert server_log.cause_line(f"{core} ERROR ValueError: WARNING about INFO in the message") == (
+        "ValueError: WARNING about INFO in the message"
+    )
+
+
+def test_an_excerpt_that_only_reports_the_death_names_no_cause():
+    assert server_log.cause_line("(APIServer pid=1) RuntimeError: Engine core initialization failed.") is None
+    assert server_log.cause_line("vllm.v1.engine.exceptions.EngineDeadError: EngineCore encountered an issue") is None
+    assert server_log.cause_line(None) is None
+
+
+def test_scan_increment_detects_llama_server_ready(tmp_path):
+    log_path = tmp_path / "server.log"
+    for line in ("main: server is listening on http://127.0.0.1:8080", "srv  server_on_li: listening on http://h:1"):
+        log_path.write_text(f"{line}\n")
+        assert server_log._scan_increment(str(log_path), 0).saw_ready is True
+
+
+def test_the_cursor_reports_each_sglang_rank_s_weight_load_lines_once_and_in_order(tmp_path):
+    """SGLang's per-rank ``Load weight begin`` / ``Load weight end`` come back as ``(rank, ended)``, a line split across
+    two reads once; a plain ``loading weights`` and vLLM's one-rank ``Loading weights took`` are not counted."""
+    log_path = tmp_path / "server.log"
+    log_path.write_text(
+        "INFO loading weights\n"
+        "[2026-11-28 10:00:00 TP0] Load weight begin. avail mem=235.00 GB\n"
+        "[2026-11-28 10:00:00.120 DP1 TP1] Load weight begin. avail mem=235.00 GB\n"
+        "(Worker pid=30) INFO 11-11 23:11:00 [default_loader.py:1] Loading weights took 40.00 seconds\n"
+        "[2026-11-28 10:10:00 TP0] Load weight en"
+    )
+    cursor = LogCursor()
+    assert cursor.advance(str(log_path)).weight_loads == (("TP0", False), ("DP1 TP1", False))
+    with log_path.open("a") as fh:
+        fh.write("d. elapsed=600.00 s, type=DeepseekV4ForCausalLM\n")
+    assert cursor.advance(str(log_path)).weight_loads == (("TP0", True),)
+    assert cursor.advance(str(log_path)).weight_loads == ()

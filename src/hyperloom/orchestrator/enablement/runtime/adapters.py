@@ -15,7 +15,6 @@ from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from hyperloom.agents.framework.isolation import checkout_ref, create_venv
-from hyperloom.common.failure_signature import FailureSignature
 from hyperloom.inference_optimizer import framework_registry
 
 from .build_actions import resolve_build_ref
@@ -104,7 +103,7 @@ def _resolved_packages(python_path: str, names: list[str], *, run: RunFn = _defa
     The digest is a sha256 over the distribution's own ``RECORD`` manifest, read
     in the same interpreter: a version names the release the metadata claims,
     not the bytes installed. A distribution publishing no ``RECORD`` carries an
-    empty digest, which is a judged condition rather than a default.
+    empty digest.
     """
     if not names:
         return {}
@@ -166,7 +165,7 @@ class BaseAdapter:
     """Base enablement adapter."""
 
     framework: str = ""
-    # The importable package's directory in the upstream repo; localization keeps only files under it.
+    # The importable package's directory in the upstream repo.
     package_path: str = ""
 
     def __init__(self, run: RunFn = _default_run) -> None:
@@ -185,30 +184,6 @@ class BaseAdapter:
         """
         return ProvisionResult(ok=False, error=f"{self.framework or 'null'} adapter does not provision")
 
-    def build_localization_action(
-        self,
-        signature: FailureSignature,
-        *,
-        candidate_ref: str,
-        repo_url: str,
-    ) -> EnablementStackAction | None:
-        """Build a pr_backport localization from a PR ref, or None when this framework has no package to localize into."""
-        if not self.package_path:
-            return None
-        pr_number = _pr_number_from_ref(candidate_ref)
-        if pr_number <= 0:
-            return None
-        return EnablementStackAction(
-            kind="pr_backport",
-            framework=self.framework,
-            gap_id=f"gap.enablement.{signature.kind}",
-            capability=signature.kind,
-            reason=f"{self.framework} PR backport #{pr_number} for {signature.kind}",
-            acquisition_method="none",
-            repo_url=repo_url,
-            pr_number=pr_number,
-        )
-
     def source_import_root(self, framework_root: str) -> str:
         """Return the import root relative to a source snapshot's ``files/`` dir.
 
@@ -219,22 +194,6 @@ class BaseAdapter:
             return ""
         parent = PurePosixPath(self.package_path).parent.as_posix()
         return "" if parent == "." else parent
-
-
-def _pr_number_from_ref(candidate_ref: str) -> int:
-    """Parse a PR number from a ``"PR:1234"`` ref or a PR html_url; 0 if absent."""
-    ref = str(candidate_ref or "").strip()
-    if not ref:
-        return 0
-    if ref.upper().startswith("PR:"):
-        tail = ref.split(":", 1)[1].strip()
-        return int(tail) if tail.isdigit() else 0
-    # .../pull/1234 (optionally with a trailing segment).
-    parts = [p for p in ref.rstrip("/").split("/") if p]
-    for i, seg in enumerate(parts):
-        if seg == "pull" and i + 1 < len(parts) and parts[i + 1].isdigit():
-            return int(parts[i + 1])
-    return int(parts[-1]) if parts and parts[-1].isdigit() else 0
 
 
 class NullAdapter(BaseAdapter):
@@ -250,9 +209,7 @@ class _VenvProvisionMixin(BaseAdapter):
         """An editable checkout of ``request.ref`` with its packages beside it, or the packages alone."""
         capability = request.capability or "runtime"
         action = EnablementStackAction(
-            kind="runtime_candidate",
             framework=self.framework,
-            gap_id=f"gap.enablement.{capability}",
             capability=capability,
             reason=request.reason or f"{self.framework} runtime with {', '.join(request.packages)}",
             acquisition_method="wheel",
@@ -478,16 +435,16 @@ class SglangAdapter(_VenvProvisionMixin):
 
 
 class AtomAdapter(BaseAdapter):
-    """Atom adapter: no runtime acquisition, but Python localization."""
+    """Atom adapter: no runtime acquisition."""
 
     framework = "atom"
     package_path = "atom"
 
 
-class XditAdapter(BaseAdapter):
-    """xDiT adapter: unsupported for runtime acquisition and localization here."""
+class LlamacppAdapter(BaseAdapter):
+    """llama.cpp adapter: a native server, built rather than pip-installed."""
 
-    framework = "xdit"
+    framework = "llamacpp"
 
 
 # Registry: one adapter class per framework. Extend here (single source).
@@ -495,7 +452,7 @@ _ADAPTERS: dict[str, type[BaseAdapter]] = {
     "vllm": VllmRocmAdapter,
     "sglang": SglangAdapter,
     "atom": AtomAdapter,
-    "xdit": XditAdapter,
+    "llamacpp": LlamacppAdapter,
 }
 
 
@@ -511,10 +468,10 @@ def get_adapter(framework: str | None, *, run: RunFn = _default_run) -> BaseAdap
 __all__ = [
     "AtomAdapter",
     "BaseAdapter",
+    "LlamacppAdapter",
     "NullAdapter",
     "SglangAdapter",
     "VllmRocmAdapter",
-    "XditAdapter",
     "get_adapter",
     "verify_torch_is_rocm",
     "verify_vllm_rocm",

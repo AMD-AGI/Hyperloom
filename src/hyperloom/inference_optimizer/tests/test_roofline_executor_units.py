@@ -21,10 +21,13 @@ from hyperloom.orchestrator.actions.executors import roofline as rf
 from hyperloom.orchestrator.actions.executors.roofline import (
     RooflineExecutor,
     _extract_steady_state_retry_mode,
-    _preflight_probe,
     _profile_err_text,
     _profile_server_log_tail,
-    _server_liveness_probe,
+)
+from hyperloom.orchestrator.actions.executors.serving._profile_evidence import (
+    preflight_probe,
+    reap_session_orphans,
+    server_liveness_probe,
 )
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
@@ -179,14 +182,17 @@ def test_profile_err_text_ignores_non_dict_sub_result():
 
 
 # _profile_server_log_tail
-def test_profile_server_log_tail_non_dict_returns_empty():
-    assert _profile_server_log_tail(None) == ""
-    assert _profile_server_log_tail("garbage") == ""
-
-
-def test_profile_server_log_tail_no_base_returns_empty():
-    assert _profile_server_log_tail({}) == ""
-    assert _profile_server_log_tail({"trace_dir": ""}) == ""
+@pytest.mark.parametrize(
+    "profile_result",
+    [
+        pytest.param(None, id="none"),
+        pytest.param("garbage", id="not-a-dict"),
+        pytest.param({}, id="no-log-dir"),
+        pytest.param({"trace_dir": ""}, id="empty-trace-dir"),
+    ],
+)
+def test_profile_server_log_tail_is_empty_without_a_log_dir(profile_result):
+    assert _profile_server_log_tail(profile_result) == ""
 
 
 def test_profile_server_log_tail_reads_newest_log(tmp_path):
@@ -215,17 +221,6 @@ def test_profile_server_log_tail_swallows_oserror(monkeypatch, tmp_path):
     assert _profile_server_log_tail({"trace_dir": str(trace_dir)}) == ""
 
 
-def test_profile_server_log_tail_swallows_importerror(monkeypatch):
-    # Patch the lazy import target so importing _find_server_logs raises.
-    import hyperloom.orchestrator.actions.executors.benchmark_result as br
-
-    def boom(_slot):
-        raise ImportError("simulated import failure")
-
-    monkeypatch.setattr(br, "_find_server_logs", boom)
-    assert _profile_server_log_tail({"workspace": "/nonexistent"}) == ""
-
-
 def test_profile_server_log_tail_empty_when_no_logs(tmp_path):
     empty = tmp_path / "empty_ws"
     empty.mkdir()
@@ -240,7 +235,7 @@ def test_preflight_probe_reports_leftover_traces_and_disk(tmp_path):
     (run_dir / "old.pt.trace.json.gz").write_bytes(b"leftover")
     (run_dir / "server.log").write_text("not a trace", encoding="utf-8")
 
-    probe = _preflight_probe(tmp_path, "t-rf-units", reaped=[4242])
+    probe = preflight_probe(tmp_path, "t-rf-units", reaped=[4242])
 
     assert probe["orphans_reaped"] == [4242]
     assert probe["orphans_reaped_count"] == 1
@@ -253,7 +248,7 @@ def test_preflight_probe_reports_leftover_traces_and_disk(tmp_path):
 
 def test_preflight_probe_is_clean_on_a_fresh_session(tmp_path):
     """No runs directory is not a finding, so the leftover list stays empty rather than absent."""
-    probe = _preflight_probe(tmp_path, "t-rf-units", reaped=[])
+    probe = preflight_probe(tmp_path, "t-rf-units", reaped=[])
 
     assert probe["stale_traces"] == []
     assert probe["stale_trace_count"] == 0
@@ -276,7 +271,7 @@ def test_server_liveness_probe_reads_the_server_fate_from_this_task_reports(tmp_
     # Another task's round must not be attributed to this one.
     _write_round_report(tmp_path / "runs" / "roofline" / "t-other" / "r0", FailedStep.SERVER_DIED)
 
-    probe = _server_liveness_probe(tmp_path, "t-rf-units")
+    probe = server_liveness_probe(tmp_path, "t-rf-units")
 
     assert probe["reports"] == 4
     assert probe["server_died"] == 2
@@ -291,11 +286,11 @@ def test_server_liveness_probe_reads_the_server_fate_from_this_task_reports(tmp_
 def test_server_liveness_probe_counts_reports_whose_server_ended_cleanly(tmp_path):
     _write_round_report(tmp_path / "runs" / "roofline" / "t-rf-units" / "r0", None)
 
-    assert _server_liveness_probe(tmp_path, "t-rf-units") == {"reports": 1}
+    assert server_liveness_probe(tmp_path, "t-rf-units") == {"reports": 1}
 
 
 def test_server_liveness_probe_is_empty_without_a_runs_dir(tmp_path):
-    assert _server_liveness_probe(tmp_path, "t-rf-units") == {}
+    assert server_liveness_probe(tmp_path, "t-rf-units") == {}
 
 
 def _recorded_action(session_dir: Path) -> dict:
@@ -401,19 +396,19 @@ async def test_instrumentation_tolerates_a_profiler_without_a_report(tmp_path):
 def test_drain_instrumentation_takes_the_report_once():
     """Draining, not reading: a later attempt must not inherit an earlier attempt's report."""
     from hyperloom.orchestrator.actions.executors.profile import ProfileExecutor
-    from hyperloom.orchestrator.actions.executors.roofline import _drain_instrumentation
+    from hyperloom.orchestrator.actions.executors.serving._profile_evidence import drain_instrumentation
 
     executor = ProfileExecutor()
     executor._instrumentation_preflight = {"check_id": "instrumentation_preflight", "status": "passed"}
 
-    assert _drain_instrumentation(executor)["status"] == "passed"
-    assert _drain_instrumentation(executor) is None
+    assert drain_instrumentation(executor)["status"] == "passed"
+    assert drain_instrumentation(executor) is None
 
 
 def test_drain_instrumentation_tolerates_an_executor_without_one():
-    from hyperloom.orchestrator.actions.executors.roofline import _drain_instrumentation
+    from hyperloom.orchestrator.actions.executors.serving._profile_evidence import drain_instrumentation
 
-    assert _drain_instrumentation(object()) is None
+    assert drain_instrumentation(object()) is None
 
 
 # Exception-path cuda-graph classification
@@ -519,7 +514,7 @@ async def test_retry_returns_non_dict_fails_and_keeps_the_previous_analysis(tmp_
 
     state = _state()
     state.last_profile_trace = "/prev/trace.gz"
-    state.last_trace_analyze = {"trace_input": "/prev/trace.gz", "analysis_md_text": "prev", "roofline_snapshot_id": 9}
+    state.last_trace_analyze = {"trace_input": "/prev/trace.gz", "has_analysis_md": True, "roofline_snapshot_id": 9}
     executor = RooflineExecutor(shared_state=state)
     with (
         patch(
@@ -542,7 +537,7 @@ async def test_retry_returns_non_dict_fails_and_keeps_the_previous_analysis(tmp_
     assert state.last_profile_trace == "/prev/trace.gz"
     assert state.last_trace_analyze == {
         "trace_input": "/prev/trace.gz",
-        "analysis_md_text": "prev",
+        "has_analysis_md": True,
         "roofline_snapshot_id": 9,
     }
 
@@ -639,29 +634,39 @@ def test_resolve_framework_prefers_params(monkeypatch):
     assert exe._resolve_framework(ctx) == "sglang"
 
 
-def test_resolve_framework_falls_back_to_env(monkeypatch):
+@pytest.mark.asyncio
+async def test_the_framework_env_outranks_shared_state(tmp_path, monkeypatch):
+    """Without a framework param, FRAMEWORK in the environment names the stack ahead of shared_state.framework."""
     monkeypatch.setenv("FRAMEWORK", "vllm")
     state = _state()
-    state.framework = ""
-    exe = RooflineExecutor(shared_state=state)
-    ctx = _ctx(params={"base_extra_args": ""})
-    assert exe._resolve_framework(ctx) == "vllm"
-
-
-def test_resolve_framework_falls_back_to_shared_state(monkeypatch):
-    monkeypatch.delenv("FRAMEWORK", raising=False)
-    state = _state()
     state.framework = "atom"
-    exe = RooflineExecutor(shared_state=state)
-    ctx = _ctx(params={"base_extra_args": ""})
-    assert exe._resolve_framework(ctx) == "atom"
+    md = tmp_path / "analysis.md"
+    md.write_text("# Executive Summary\n", encoding="utf-8")
+    payloads: list[dict] = []
+
+    async def fake_profile(ctx):
+        return _profile_success()
+
+    async def fake_ta(payload, *, session_dir):
+        payloads.append(payload)
+        return _ta_ok(md)
+
+    with (
+        patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=fake_profile),
+        patch("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", new=fake_ta),
+    ):
+        await RooflineExecutor(shared_state=state)(_ctx(tmp_path))
+
+    assert payloads[0]["framework"] == "vllm"
 
 
 async def test_orphan_reap_failure_propagates(monkeypatch, tmp_path):
     def _boom(_session_dir):
         raise OSError("pidfile scan failed")
 
-    monkeypatch.setattr("hyperloom.orchestrator.actions.executors._server_lifecycle.reap_orphaned_servers", _boom)
+    monkeypatch.setattr(
+        "hyperloom.orchestrator.actions.executors.serving._server_lifecycle.reap_orphaned_servers", _boom
+    )
 
     with pytest.raises(OSError, match="pidfile scan failed"):
-        await rf._reap_session_orphans(tmp_path)
+        await reap_session_orphans(tmp_path)

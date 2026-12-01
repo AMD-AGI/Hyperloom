@@ -12,6 +12,7 @@ import inspect
 import json
 import logging
 import os
+import sys
 import subprocess
 import urllib.request
 from collections.abc import AsyncIterator, Mapping
@@ -19,6 +20,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -32,28 +34,53 @@ from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
+from hyperloom_common import gpu_card
+from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.bwrap import BwrapProbe
+from hyperloom_common.gpu_card import GpuCard, session_card
 from hyperloom_common.env import forge_explicitly_enabled
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.common import visible_devices
 from hyperloom.common.visible_devices import COUNTING_VISIBLE_DEVICE_VARS
 from hyperloom.measure import compile as compile_module
-from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, UnsupportedComponentError
+from hyperloom.measure.compile import (
+    COMPONENT_LAYOUTS,
+    ComponentLayout,
+    LocalBlobStore,
+    PackageBase,
+    UnsupportedComponentError,
+)
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
-from hyperloom_kb import ReadStatus
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom_multibranch.contracts.blackboard.records import LineageEvent
+from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot, JudgementWrite, LineageEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import Conclusion, InboxKind, LearningKind, LeaseKind, LineageKind
 from hyperloom_multibranch.blackboard import STALL_TESTS, LocalBlackboard
+from hyperloom_multibranch.blackboard.knowledge.experience import experience_identity
+from hyperloom_multibranch.blackboard.knowledge.recall import SchemaReaders
+from hyperloom_multibranch.blackboard.knowledge.tests.fakes import (
+    FakeExperienceReader,
+    completed_read,
+    experience_summary,
+)
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, TreeArchive
 from hyperloom_multibranch.blackboard.rsi.lesson_recall import LessonRecall
 from hyperloom_multibranch.blackboard.rsi.lessons import LessonPool, LessonRevision, lesson_id_for, revision_id_for
 from hyperloom_multibranch.blackboard.rsi.similarity import task_conditions
-from hyperloom_multibranch.blackboard.tests.factories import START, delta, intent, judgement, profile, request, result
-from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant
+from hyperloom_multibranch.blackboard.tests.factories import (
+    START,
+    FakeClock,
+    delta,
+    intent,
+    judgement,
+    profile,
+    request,
+    result,
+)
+from hyperloom_multibranch.blackboard.tests.sessions import scripted_session
+from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, WorkloadKind
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID, FixCase, read_case
 from hyperloom_multibranch.rulegate.gate import RuleGate
@@ -65,6 +92,7 @@ from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.decisions import DecisionLog
 from hyperloom_multibranch.scheduling.forks import ForkDesk
+from hyperloom_multibranch.scheduling.experience_kb import ExperienceReaders
 from hyperloom_multibranch.scheduling.hosted_peers import HostedSandboxes
 from hyperloom_multibranch.scheduling.layout import SESSION_PREFIX, SessionLayout, create_session
 from hyperloom_multibranch.scheduling import launch_isolation as launch_isolation_module
@@ -74,6 +102,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     AGENTX_ENV,
     AGENTX_OUTSIDE_TRACE_SEC,
     AGENTX_TRACE_SEC,
+    OUTSIDE_BOOT_SEC,
     InferenceXCheckout,
     LocalCards,
     MeasurementHost,
@@ -85,6 +114,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     machine_cards,
     machine_parallel_tests,
     measurement_host,
+    PROMPT_CACHE_TTL_ENV,
     model_backed_sessions,
     native_trees,
     render_nodes,
@@ -94,6 +124,7 @@ from hyperloom_multibranch.scheduling.local_peers import (
     workload_environment,
     workload_rule,
     _agent_spec,
+    _export_workload,
     _lease_area,
     _specialist_role,
     specialist_readable,
@@ -114,21 +145,30 @@ from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
+from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.fakes import RefusingCritic
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
+from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
+from hyperloom.measure.farm import BASE_BINS_ENV
 from hyperloom.measure.runner import suite_publish
+from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory
+from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.tests.bundle_factory import base_launch
+from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
+from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
 from hyperloom.orchestrator.state.base_launch import ServerBase, freeze_base, frozen_base, server_base
+from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
+from hyperloom_common.proctree import REAP_MARK_ENV
 from inference_suite import SourceSnapshot
 from inference_suite.recipe.resolve import UnreadSource
 from inference_suite.contracts import BaseLaunch
 from hyperloom_multibranch.toolbox.hosted_leases import HostedBranchLease
 from hyperloom_multibranch.specialist.gate_client import AgentxGateClient, GateClient
 from hyperloom_multibranch.specialist.model_sessions import ModelSessions
-from hyperloom_multibranch.specialist.prompts import RoleWorkload, role_prompt
+from hyperloom_multibranch.specialist.prompts import RoleServer, RoleWorkload, role_prompt
 from hyperloom_multibranch.specialist.runtime import SessionStart, SpecialistRuntime
 from hyperloom_multibranch.specialist.worktree import BranchWorktree
 from hyperloom_multibranch.toolbox import local_hosted
@@ -136,16 +176,21 @@ from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.socket import Role as SandboxRole, SandboxInfo
 from hyperloom_multibranch.toolbox import hosted_toolbox
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC
+from hyperloom.common.benchmark_config import BenchmarkPoint
+from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec
 from hyperloom_multibranch.toolbox.hosted_toolbox import HostedToolbox, HostedToolboxInputs
 from hyperloom_multibranch.toolbox.branch_leases import BranchLeases
 from hyperloom_multibranch.toolbox.local_hosted import LocalHostedToolbox
 from hyperloom_multibranch.toolbox.mcp_tools import McpSpecialistTokens
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
+from hyperloom_multibranch.toolbox.tests.test_option_reviews import HELP
 
 WORKLOAD = Workload(
     "/models/Llama-3-8B", "sglang", 2, 16, "bf16", "mi355x", KernelOptimizer.FORGE, InferenceXShape(1024, 512)
 )
 AGENTX = replace(WORKLOAD, inferencex=None)
+DATASET = "/data/prompts.jsonl"
+ON_A_DATASET = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, DATASET))
 TOTAL_AGENTX = replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 BASE = ServerBase(args="--tp-size 2 --enable-hierarchical-cache --hicache-size 180", env={"SGLANG_X": "true"})
 IMAGE = ActiveImage("registry.example/sglang:v1", "sha256:" + "2" * 64)
@@ -207,6 +252,48 @@ def test_the_workload_reaches_the_renderer_as_hyperloom_optimize_exports_it(monk
     }
 
 
+def test_a_workload_on_a_prompt_dataset_reaches_the_renderer_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+
+    assert workload_environment(ON_A_DATASET)["DATASET_PATH"] == DATASET
+    assert "DATASET_PATH" not in workload_environment(WORKLOAD)
+
+
+def test_a_workload_reaches_the_renderer_at_the_context_it_was_settled_at_and_an_earlier_one_at_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    settled = replace(WORKLOAD, inferencex=InferenceXShape(8192, 1024, max_model_len=13312))
+
+    assert workload_environment(settled)["MAX_MODEL_LEN"] == "13312"
+    assert "MAX_MODEL_LEN" not in workload_environment(WORKLOAD)
+
+
+@pytest.mark.parametrize(
+    ("workload", "exported", "sent"),
+    [
+        (ON_A_DATASET, None, DATASET),
+        (ON_A_DATASET, "/data/other.jsonl", DATASET),
+        (WORKLOAD, "/data/other.jsonl", None),
+    ],
+    ids=["resumed_without_it", "resumed_on_another", "random_prompts_resumed_with_one"],
+)
+def test_a_leg_sends_the_prompts_its_workload_records_whatever_its_shell_exports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, workload: Workload, exported: str | None, sent: str | None
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    for name in workload_environment(ON_A_DATASET):
+        monkeypatch.setenv(name, "")
+    if exported is None:
+        monkeypatch.delenv("DATASET_PATH")
+    else:
+        monkeypatch.setenv("DATASET_PATH", exported)
+
+    _export_workload(workload, tmp_path, IMAGE.ref)
+
+    assert os.environ.get("DATASET_PATH") == sent
+
+
 def test_an_inferencex_workload_at_an_ep_reaches_the_renderer_at_that_ep(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
     assert workload_environment(replace(WORKLOAD, ep=8))["EP"] == "8"
@@ -254,12 +341,12 @@ def test_the_specialists_are_told_an_agentx_workload_and_no_sequence_lengths() -
     assert "graded on total token throughput (total_token_throughput)," in _specialist_role(TOTAL_AGENTX)
 
 
-def test_the_agents_spec_names_the_pack_the_session_gives_its_arbors_and_none_by_default() -> None:
-    assert _agent_spec(WORKLOAD, "agentx-qwen38-1").pack == "agentx-qwen38-1"
+def test_the_agents_spec_names_the_pack_the_session_gives_its_component_agents_and_none_by_default() -> None:
+    assert _agent_spec(WORKLOAD, "agentx-pack").pack == "agentx-pack"
     assert _agent_spec(WORKLOAD).pack is None
 
 
-def test_the_agents_spec_names_the_launch_file_the_session_gives_its_arbors_and_none_by_default() -> None:
+def test_the_agents_spec_names_the_launch_file_the_session_gives_its_component_agents_and_none_by_default() -> None:
     assert _agent_spec(WORKLOAD, "", "/runs/launch.json").launch == "/runs/launch.json"
     assert _agent_spec(WORKLOAD).launch is None
 
@@ -320,6 +407,37 @@ def test_the_specialists_run_the_agent_cli_found_on_path(tmp_path: Path) -> None
 def test_without_the_agent_cli_the_peers_are_refused(tmp_path: Path) -> None:
     with pytest.raises(PeersUnavailable, match="claude CLI the specialists run is not on PATH"):
         specialist_command({"PATH": str(tmp_path), "ANTHROPIC_API_KEY": "dummy"})
+
+
+def test_the_claude_cli_install_sh_installed_off_path_is_run_from_where_it_installed_it(tmp_path: Path) -> None:
+    # install.sh puts the CLI in ~/.local/bin, on PATH only in a shell that sourced the kernel-agent env file
+    installed = tmp_path / "home" / ".local" / "bin"
+    installed.mkdir(parents=True)
+    cli = installed / "claude"
+    cli.write_text("#!/bin/sh\nexit 0\n")
+    cli.chmod(0o755)
+    env = {"PATH": str(tmp_path / "empty-bin"), "HOME": str(tmp_path / "home"), "ANTHROPIC_API_KEY": "dummy"}
+
+    assert specialist_command(env).executable == str(cli)
+
+
+def test_a_claude_cli_on_path_wins_over_the_installed_one(tmp_path: Path) -> None:
+    for directory in (tmp_path / "bin", tmp_path / "home" / ".local" / "bin"):
+        directory.mkdir(parents=True)
+        (directory / "claude").write_text("#!/bin/sh\nexit 0\n")
+        (directory / "claude").chmod(0o755)
+    env = {"PATH": str(tmp_path / "bin"), "HOME": str(tmp_path / "home"), "ANTHROPIC_API_KEY": "dummy"}
+
+    assert specialist_command(env).executable == str(tmp_path / "bin" / "claude")
+
+
+def test_without_the_claude_cli_on_path_or_where_install_sh_puts_it_the_peers_are_refused_naming_both(
+    tmp_path: Path,
+) -> None:
+    env = {"PATH": str(tmp_path / "empty-bin"), "HOME": str(tmp_path / "home"), "ANTHROPIC_API_KEY": "dummy"}
+
+    with pytest.raises(PeersUnavailable, match=r"not on PATH nor in .*/home/\.local/bin"):
+        specialist_command(env)
 
 
 def test_a_specialist_model_the_price_sheet_lacks_runs_on_its_tokens_and_says_so(
@@ -452,6 +570,57 @@ def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
         require_framework_package(framework)
 
 
+def test_a_server_built_from_its_checkout_refuses_the_peers_on_a_host_with_no_build_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for section in COMPONENT_LAYOUTS["llamacpp"].spec.sections:
+        (tmp_path / section.prefix).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("FRAMEWORK_REPO_PATH", str(tmp_path))
+    monkeypatch.delenv("HYPERLOOM_BUILD_STORE", raising=False)
+
+    with pytest.raises(PeersUnavailable, match=r"llamacpp is built from its checkout .* no build store \(HYPERLOOM_"):
+        require_framework_package("llamacpp")
+
+    monkeypatch.setenv("HYPERLOOM_BUILD_STORE", str(tmp_path / "store"))
+    require_framework_package("llamacpp")
+
+
+@pytest.mark.parametrize(
+    ("framework", "dealt", "profiled"), [("llamacpp", CHECKOUT_DIRECTIONS, False), ("sglang", DIRECTIONS, True)]
+)
+def test_the_specialists_of_a_server_built_from_its_checkout_get_its_directions_test_outputs_and_no_profiler(
+    framework: str, dealt: tuple[str, ...], profiled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = _specialist_setup(tmp_path, monkeypatch, replace(WORKLOAD, framework=framework))
+    role = " ".join(setup.role.split())
+
+    assert "; ".join(direction_name(direction) for direction in dealt) + "." in role
+    assert setup.profiled is profiled
+    assert ("This server runs under no profiler here" in role) is not profiled
+    assert (str(tmp_path / "MB-toolbox") in role) is (framework == "llamacpp")
+
+
+def test_the_specialists_of_a_session_that_laid_its_option_inventory_are_handed_it_and_may_read_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workload = replace(WORKLOAD, framework="llamacpp")
+    without = _specialist_setup(tmp_path, monkeypatch, workload)
+    options = (ServerOption(("--alpha",), "the first", True), ServerOption(("--beta",), "the second", False))
+    inventory = write_inventory(OptionInventory("server", "0" * 64, "--alpha 1", options), tmp_path / "MB-toolbox")
+
+    handed = _specialist_setup(tmp_path, monkeypatch, workload)
+
+    assert f"to {inventory}: 2 options, 1 of them not set by the launch." in " ".join(handed.role.split())
+    assert "option_review" in handed.role and "option_review" not in without.role
+    assert handed.readable == (*without.readable, inventory)
+    workspace = tmp_path / "s1" / "workspace"
+    (workspace / "worktree").mkdir(parents=True)
+    (inventory.parent / "tests").mkdir()
+    place = LaunchPlace(workspace, workspace / "worktree", readable=handed.readable)
+    policy = specialist_confinement(place, sys.executable, {"PATH": "/usr/bin:/bin", REAP_MARK_ENV: "mark-1"}).policy()
+    assert shown(policy, inventory) and not shown(policy, inventory.parent / "tests")
+
+
 def test_a_session_nobody_names_the_image_of_refuses_the_peers() -> None:
     with pytest.raises(PeersUnavailable, match=f"{IMAGE_VARS[0]}, {IMAGE_VARS[1]} not set"):
         measurement_host({}, LOCAL)
@@ -476,6 +645,23 @@ def test_a_machine_that_shows_no_card_fits_no_test(monkeypatch: pytest.MonkeyPat
         machine_parallel_tests(1)
 
 
+def test_local_cards_of_two_kinds_refuse_the_peers_naming_each_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gpu_card, "read_cards", lambda: [MI325X_CARD, MI355X_CARD])
+
+    with pytest.raises(PeersUnavailable, match=r"cards \[0, 1\].*1x AMD Instinct MI325X.*1x AMD Instinct MI355X"):
+        LocalCards((0, 1)).card()
+
+
+def test_cards_amd_smi_cannot_read_refuse_the_peers_saying_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreadable() -> list[GpuCard]:
+        raise AmdSmiError("amd-smi static --json exited 1 and printed nothing")
+
+    monkeypatch.setattr(gpu_card, "read_cards", unreadable)
+
+    with pytest.raises(PeersUnavailable, match="cannot be described: amd-smi static --json exited 1"):
+        LOCAL.card()
+
+
 @dataclass(frozen=True)
 class _Built:
     layout: SessionLayout
@@ -495,17 +681,23 @@ async def _peers(
     inferencex_commit: str = "",
     reference_script: str = "",
     base: BaseLaunch | None = None,
-    agent_launch: str = "/launches/arbor.json",
+    agent_launch: str = "/launches/agent.json",
+    kb_url: str = "",
 ) -> AsyncIterator[_Built]:
     """The real peers of a session of ``workload`` on ``host`` in ``tmp_path`` lending ``dev_leases`` dev sandboxes,
     with the wiring their specialist sessions were built on; a branch's worktree, holding no component, is served
     only when the session lends dev sandboxes. The session froze ``base`` (a fixed one by default) unless ``freeze``
-    is false, from the operator's ``reference_script`` when one is given. Every variable the build exports is restored afterwards."""
+    is false, from the operator's ``reference_script`` when one is given. The Experience KB is ``kb_url``'s, none
+    by default. Every variable the build exports is restored afterwards."""
 
     for name in (*workload_environment(workload), BENCHMARK_CONFIG_ENV):
         monkeypatch.setenv(name, "")
     monkeypatch.delenv("GPU_TYPE", raising=False)
-    monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
+    if kb_url:
+        monkeypatch.setenv("HYPERLOOM_KB_URL", kb_url)
+        monkeypatch.setenv("HYPERLOOM_KB_TOKEN", "workspace-token")
+    else:
+        monkeypatch.delenv("HYPERLOOM_KB_URL", raising=False)
     clock = Clock()
     layout = create_session(tmp_path, workload.model_basename, clock)
     if freeze:
@@ -624,6 +816,84 @@ async def test_an_agentx_session_replays_the_trace_window_it_names_and_its_tests
     assert options.timeout_sec == 600 + AGENTX_OUTSIDE_TRACE_SEC
 
 
+@pytest.mark.parametrize(
+    ("workload", "timeout"),
+    [
+        (WORKLOAD, DEFAULT_TEST_TIMEOUT_SEC),
+        (replace(WORKLOAD, boot_budget_sec=5400), OUTSIDE_BOOT_SEC + 5400),
+        (AGENTX, AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC),
+        (replace(AGENTX, boot_budget_sec=5400), AGENTX_TRACE_SEC + OUTSIDE_BOOT_SEC + 5400),
+        (replace(AGENTX, agentx_duration_sec=600, boot_budget_sec=5400), 600 + OUTSIDE_BOOT_SEC + 5400),
+    ],
+    ids=["inferencex", "inferencex-budget", "agentx", "agentx-budget", "agentx-window-budget"],
+)
+def test_a_boot_budget_longer_than_the_default_margin_lengthens_an_attempt_and_none_keeps_the_defaults(
+    workload: Workload, timeout: int
+) -> None:
+    assert attempt_timeout_sec(workload) == timeout
+
+
+@pytest.mark.parametrize("budget", [1, 60, 1799, OUTSIDE_BOOT_SEC])
+@pytest.mark.parametrize("workload", [WORKLOAD, AGENTX, replace(AGENTX, agentx_duration_sec=600)])
+def test_a_boot_budget_of_half_an_hour_or_less_never_shortens_an_attempt(workload: Workload, budget: int) -> None:
+    assert attempt_timeout_sec(replace(workload, boot_budget_sec=budget)) == attempt_timeout_sec(workload)
+
+
+def test_an_inferencex_budget_under_half_an_hour_keeps_the_hour_and_its_half_hour_boot() -> None:
+    timeout = attempt_timeout_sec(replace(WORKLOAD, boot_budget_sec=60))
+
+    assert timeout == DEFAULT_TEST_TIMEOUT_SEC, "not 1800 + 60 s"
+    assert boot_limit_sec(_serving_point(timeout), timeout, 60) == DEFAULT_TEST_TIMEOUT_SEC * BOOT_SHARE
+
+
+def test_an_agentx_budget_of_half_an_hour_keeps_the_window_s_timeout_and_its_hour_long_boot() -> None:
+    timeout = attempt_timeout_sec(replace(AGENTX, boot_budget_sec=1800))
+
+    assert timeout == AGENTX_TRACE_SEC + AGENTX_OUTSIDE_TRACE_SEC
+    assert boot_limit_sec(_serving_point(timeout), timeout, 1800) == timeout * BOOT_SHARE, (
+        "not halved to the 1800 s budget"
+    )
+
+
+def _serving_point(timeout_sec: int) -> BenchmarkPoint:
+    """A point of a serving framework whose ready timeout is the attempt's, as every round sets it
+    (``sync_benchmark_timeout``)."""
+
+    lifecycle = {"server_ready_timeout_s": timeout_sec}
+    return BenchmarkPoint.from_document({"benchmark": {"framework": "sglang", "server_lifecycle": lifecycle}})
+
+
+async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_local_toolbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = _options_given(monkeypatch, local_hosted, "build_local_toolbox")
+    executors = _executors_built(monkeypatch, local_hosted)
+
+    async with _peers(tmp_path / "budget", monkeypatch, replace(WORKLOAD, boot_budget_sec=5400)):
+        pass
+    async with _peers(tmp_path / "default", monkeypatch, WORKLOAD):
+        pass
+
+    [budget, default] = given
+    assert (budget.timeout_sec, budget.boot_budget_sec) == (OUTSIDE_BOOT_SEC + 5400, 5400)
+    assert (default.timeout_sec, default.boot_budget_sec) == (DEFAULT_TEST_TIMEOUT_SEC, None)
+    assert executors == [(OUTSIDE_BOOT_SEC + 5400, 5400), (DEFAULT_TEST_TIMEOUT_SEC, None)]
+
+
+def _executors_built(monkeypatch: pytest.MonkeyPatch, module: object) -> list[tuple[int, int | None]]:
+    """The attempt timeout and boot budget of every executor ``module`` builds from here on; it still builds them."""
+
+    built: list[tuple[int, int | None]] = []
+    executor = module.HostedExecutor  # type: ignore[attr-defined]
+
+    def recorded(*args: object, **kwargs: Any) -> object:
+        built.append((kwargs["timeout_sec"], kwargs.get("boot_budget_sec")))
+        return executor(*args, **kwargs)
+
+    monkeypatch.setattr(module, "HostedExecutor", recorded)
+    return built
+
+
 def _options_given(monkeypatch: pytest.MonkeyPatch, module: object, builder: str) -> list[object]:
     """The options every toolbox ``builder`` of ``module`` builds from here on is given, its default when none is; it
     still builds it."""
@@ -658,15 +928,65 @@ async def test_an_agentx_test_may_outlast_its_trace_window_and_an_inferencex_tes
     assert inferencex.timeout_sec == DEFAULT_TEST_TIMEOUT_SEC
 
 
-def test_the_specialists_recall_no_past_learnings_whatever_experience_kb_the_environment_names(
+async def _snapshot(root: Path) -> BlackboardSnapshot:
+    return await (await scripted_session(root, FakeClock())).snapshot()
+
+
+def _kb_learning() -> FakeExperienceReader:
+    return FakeExperienceReader(completed_read(experience_summary("exp-kb", experience_identity(profile()))))
+
+
+async def test_the_specialists_recall_no_past_learnings_without_an_experience_kb(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HYPERLOOM_KB_URL", "http://127.0.0.1:9/kb")
     monkeypatch.delenv(ARCHIVE_ENV, raising=False)
+    snapshot = await _snapshot(tmp_path / "blackboard")
 
-    past = specialist_recall(tmp_path).past(profile(), "kv cache", limit=5)
+    found = specialist_recall(tmp_path / "reports").notes(snapshot, "kv cache", limit=5)
 
-    assert (past.status, past.items) == (ReadStatus.DISABLED.value, ())
+    assert found.past == ()
+
+
+async def test_the_specialists_recall_past_learnings_from_the_experience_kb_they_are_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ARCHIVE_ENV, raising=False)
+    snapshot = await _snapshot(tmp_path / "blackboard")
+    reader = _kb_learning()
+
+    found = specialist_recall(tmp_path / "reports", reader).notes(snapshot, "kv cache", limit=5)
+
+    assert [item.experience_id for item in found.past] == ["exp-kb"] and len(reader.calls) == 1
+
+
+async def test_the_briefs_of_an_inferencex_session_recall_tests_under_both_schemas_from_the_environments_kb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD, kb_url="http://127.0.0.1:9") as built:
+        briefs = built.peers.briefs
+
+    assert isinstance(briefs.experiences, SchemaReaders) and len(briefs.experiences.readers) == 2
+
+
+async def test_the_briefs_and_the_learnings_tool_read_the_readers_of_the_sessions_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tests, learnings = FakeExperienceReader(completed_read()), _kb_learning()
+    snapshot = await _snapshot(tmp_path / "blackboard")
+    kinds: list[WorkloadKind] = []
+
+    def readers(kind: WorkloadKind) -> ExperienceReaders:
+        kinds.append(kind)
+        return ExperienceReaders(tests, learnings)
+
+    monkeypatch.setattr(local_peers_module, "experience_readers", readers)
+
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD) as built:
+        briefs = built.peers.briefs
+
+    assert kinds == [WorkloadKind.INFERENCEX] and briefs.experiences is tests and briefs.learnings is not None
+    assert any(line.endswith("[exp-kb]") for line in await briefs.learnings.lines(snapshot, "kv cache", limit=5))
+    assert len(learnings.calls) == 1 and tests.calls == []
 
 
 def test_the_specialists_recall_past_sessions_lessons_from_the_pool_beside_the_archive(
@@ -731,7 +1051,7 @@ def test_the_local_cards_hand_their_toolbox_the_time_every_test_must_end_by(
     built: list[object] = []
     monkeypatch.setattr(local_hosted, "build_local_toolbox", lambda *args, options: built.append(options) or options)
     layout = SimpleNamespace(toolbox=tmp_path / "MB-toolbox", session_id="MB-1")
-    setup = SimpleNamespace(layout=layout, workload=WORKLOAD)
+    setup = SimpleNamespace(layout=layout, workload=WORKLOAD, test_points=1)
 
     LocalCards((0, 1), tests_end_by).toolbox(setup, None, None, None)  # type: ignore[arg-type]
 
@@ -783,7 +1103,7 @@ async def test_a_fresh_session_reads_inferencex_at_the_commit_its_setup_names(
         assert commits == ["8a76a78e41"]
 
 
-async def test_a_reference_script_is_frozen_as_the_base_and_served_to_the_arbors(
+async def test_a_reference_script_is_frozen_as_the_base_and_served_to_the_component_agents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
@@ -800,7 +1120,7 @@ async def test_a_reference_script_is_frozen_as_the_base_and_served_to_the_arbors
         assert built.wiring.setup.agent_launch == str(frozen.path)
 
 
-async def test_without_a_launch_file_the_arbors_are_served_the_session_s_frozen_base(
+async def test_without_a_launch_file_the_component_agents_are_served_the_session_s_frozen_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with _peers(tmp_path, monkeypatch, WORKLOAD, agent_launch="") as built:
@@ -808,8 +1128,8 @@ async def test_without_a_launch_file_the_arbors_are_served_the_session_s_frozen_
         assert frozen is not None and built.wiring.setup.agent_launch == str(frozen.path)
 
 
-async def test_an_arbor_launch_file_is_served_in_place_of_the_frozen_base(built: _Built) -> None:
-    assert built.wiring.setup.agent_launch == "/launches/arbor.json"
+async def test_a_component_agent_launch_file_is_served_in_place_of_the_frozen_base(built: _Built) -> None:
+    assert built.wiring.setup.agent_launch == "/launches/agent.json"
 
 
 async def test_the_specialists_are_wired_the_frozen_base_launch_s_server_half(built: _Built) -> None:
@@ -817,6 +1137,46 @@ async def test_the_specialists_are_wired_the_frozen_base_launch_s_server_half(bu
 
     assert frozen is not None and built.wiring.base == server_base(frozen.launch)
     assert built.wiring.base.args
+
+
+def _workspace_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A workspace root this process runs in outside any Hyperloom session, as a leg dispatched into an agent's
+    shell does: the root ``USER_DATA_PATH`` names, and no session directory pinned."""
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    monkeypatch.setenv(ENV_USER_DATA_PATH, str(root))
+    monkeypatch.delenv(ENV_CURRENT_SESSION_DIR, raising=False)
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    return root
+
+
+async def test_a_session_renders_its_canonical_over_a_state_another_run_left_unreadable_at_the_workspace_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _workspace_root(tmp_path, monkeypatch) / "state.json"
+    state.write_text("{", encoding="utf-8")
+    state.chmod(0)  # what an earlier run as another account leaves; root reads it anyway, and finds no JSON
+
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD) as built:
+        canonical = yaml.safe_load((built.layout.toolbox / "canonical" / "canonical.yaml").read_text())["benchmark"]
+
+    assert canonical["model"] == WORKLOAD.model
+
+
+async def test_a_sessions_canonical_carries_no_base_another_run_froze_at_the_workspace_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    foreign = base_launch()
+    freeze_base(
+        _workspace_root(tmp_path, monkeypatch), replace(foreign, args=(*foreign.args, "--max-running-requests", "4321"))
+    )
+
+    async with _peers(tmp_path / "run", monkeypatch, WORKLOAD) as built:
+        canonical = yaml.safe_load((built.layout.toolbox / "canonical" / "canonical.yaml").read_text())["benchmark"]
+
+    assert "4321" not in str(canonical["envs"].get("EXTRA_SGLANG_ARGS", ""))
+    assert len(str(canonical["envs"]["ROCR_VISIBLE_DEVICES"]).split(",")) == WORKLOAD.tp
 
 
 async def test_the_real_peers_live_inside_the_session_directory(built: _Built) -> None:
@@ -832,6 +1192,7 @@ async def test_the_real_peers_live_inside_the_session_directory(built: _Built) -
     assert benchmark_config_path() is None and not (layout.toolbox / "benchmark.yaml").exists()
     assert peers.base_image_digest == IMAGE.digest
     assert peers.mcp.url.startswith("http://127.0.0.1:")
+    assert "baseline test of the session" not in peers.mcp._tools["wait_test"].description
     assert {name: os.environ[name] for name in workload_environment(WORKLOAD)} == workload_environment(WORKLOAD)
     root = await peers.repo.init_root(Recipe(IMAGE.digest))
     assert await peers.repo.head(INTEGRATION_BRANCH) == root
@@ -985,6 +1346,42 @@ async def test_a_hosted_session_measures_in_the_services_sandboxes_under_its_too
         assert toolbox.trace_root == layout.toolbox and toolbox.blobs is built.setup.blobs
         assert built.peers.base_image_digest == IMAGE.digest
         assert (layout.toolbox / "canonical" / "canonical.yaml").is_file()
+        assert session_card() == MI325X_CARD, "the session's card is the recording of the runners' node"
+
+
+async def test_the_session_publishes_the_card_its_tests_run_on_and_every_instruction_sheet_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    specs: list[SpecContext] = []
+    build = local_hosted.build_local_toolbox
+
+    def signed(*args: object, **options: object) -> LocalHostedToolbox:
+        specs.append(args[-1])
+        return build(*args, **options)
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", signed)
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+
+    with caplog.at_level(logging.WARNING, logger=local_peers_module.__name__):
+        async with _peers(tmp_path, monkeypatch, WORKLOAD):
+            assert session_card() == MI355X_CARD
+            assert [spec.card for spec in specs] == [MI355X_CARD]
+
+    assert "call themselves" not in caplog.text, "the GPU type is the card's own label"
+
+
+async def test_a_gpu_type_other_than_the_cards_own_label_stays_the_sessions_and_both_are_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    workload = replace(WORKLOAD, gpu_type="mi350x")
+
+    with caplog.at_level(logging.WARNING, logger=local_peers_module.__name__):
+        async with _peers(tmp_path, monkeypatch, workload):
+            assert os.environ["GPU_TYPE"] == "mi350x" and session_card() == MI355X_CARD
+
+    said = "the GPU type is given as 'mi350x', but the cards are 'mi355x' (AMD Instinct MI355X (gfx950"
+    assert said in caplog.text and "looked up under 'mi350x'" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -1055,6 +1452,24 @@ async def test_an_agentx_test_in_the_services_sandboxes_may_outlast_its_trace_wi
 
     [agentx] = given
     assert agentx.timeout_sec > max(AGENTX_TRACE_SEC, AGENTX_TEST_PAST_AN_HOUR_SEC)
+
+
+async def test_the_boot_budget_and_the_timeout_it_sets_reach_the_toolbox_in_the_services_sandboxes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = tmp_path / "models" / "GLM-5.3"
+    model.mkdir(parents=True)
+    given = _options_given(monkeypatch, hosted_toolbox, "build_hosted_toolbox")
+    executors = _executors_built(monkeypatch, hosted_toolbox)
+    host = replace(HOST, backend=_service_sandboxes(monkeypatch, []))
+    workload = replace(AGENTX, model=str(model), agentx_duration_sec=600, boot_budget_sec=5400)
+
+    async with _peers(tmp_path / "workspace", monkeypatch, workload, host):
+        pass
+
+    [agentx] = given
+    assert (agentx.timeout_sec, agentx.boot_budget_sec) == (600 + OUTSIDE_BOOT_SEC + 5400, 5400)
+    assert executors == [(600 + OUTSIDE_BOOT_SEC + 5400, 5400)]
 
 
 def _agent_clients(monkeypatch: pytest.MonkeyPatch) -> list[GateClient | None]:
@@ -1169,9 +1584,8 @@ async def test_a_session_without_agents_reads_no_canonical(built: _Built, monkey
     assert clients == [None]
 
 
-async def test_an_agentx_session_s_specialists_are_told_its_objective(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _specialist_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload) -> AgentSetup:
+    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload``."""
     built: list[AgentSetup] = []
 
     def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
@@ -1179,10 +1593,16 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
         return ModelSessions(lambda start: None, lambda branch: None)
 
     monkeypatch.setattr(model_sessions_module, "model_sessions", sessions)
-    layout = SimpleNamespace(logs=tmp_path, source=tmp_path, branch_dir=lambda branch: tmp_path)
+    layout = SimpleNamespace(
+        root=tmp_path,
+        logs=tmp_path,
+        source=tmp_path,
+        toolbox=tmp_path / "MB-toolbox",
+        branch_dir=lambda branch: tmp_path,
+    )
     setup = SimpleNamespace(
         layout=layout,
-        workload=TOTAL_AGENTX,
+        workload=workload,
         references={},
         processes=None,
         agents=(),
@@ -1207,12 +1627,44 @@ async def test_an_agentx_session_s_specialists_are_told_its_objective(
         base=BASE,
     )
     model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
+    [setup] = built
+    return setup
+
+
+async def test_an_agentx_session_s_specialists_are_told_its_objective(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = _specialist_setup(tmp_path, monkeypatch, TOTAL_AGENTX)
 
     objective = AgentXObjective.TOTAL_TOKEN_THROUGHPUT
-    assert built[0].role == role_prompt(
-        RoleWorkload(_specialist_role(TOTAL_AGENTX), objective), references={}, base=BASE
+    assert setup.role == role_prompt(
+        RoleWorkload(_specialist_role(TOTAL_AGENTX), objective), references={}, server=RoleServer(BASE)
     )
-    assert objective.description in " ".join(built[0].role.split())
+    assert objective.description in " ".join(setup.role.split())
+
+
+@pytest.mark.parametrize(("workload", "ttl"), [(WORKLOAD, "1h"), (AGENTX, None)])
+def test_a_specialist_caches_its_prompt_for_an_hour_on_inferencex_and_at_the_cli_s_default_on_agentx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, ttl: str | None
+) -> None:
+    for name in PROMPT_CACHE_TTL_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+    env = _specialist_setup(tmp_path, monkeypatch, workload).env
+
+    assert [env.get(name) for name in PROMPT_CACHE_TTL_ENV] == [ttl, ttl]
+
+
+@pytest.mark.parametrize("workload", [WORKLOAD, AGENTX])
+def test_the_operator_s_prompt_cache_ttl_reaches_the_specialist_on_either_workload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m")
+    monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "1h")
+
+    env = _specialist_setup(tmp_path, monkeypatch, workload).env
+
+    assert (env.get("CLAUDE_CODE_PROMPT_CACHE_TTL"), env.get("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")) == ("5m", "1h")
 
 
 async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_session_lends(
@@ -1226,7 +1678,13 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
 
     monkeypatch.setattr(model_sessions_module, "model_sessions", sessions)
     leases = SimpleNamespace(limits=SimpleNamespace(cap=1))
-    layout = SimpleNamespace(logs=tmp_path, source=tmp_path, branch_dir=lambda branch: tmp_path)
+    layout = SimpleNamespace(
+        root=tmp_path,
+        logs=tmp_path,
+        source=tmp_path,
+        toolbox=tmp_path / "MB-toolbox",
+        branch_dir=lambda branch: tmp_path,
+    )
     for held in (None, leases):
         wiring = SimpleNamespace(
             setup=SimpleNamespace(
@@ -1257,10 +1715,10 @@ async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_s
 
     without, lending = built
     assert (without.dev_leases, lending.dev_leases) == (None, leases)
-    assert without.role == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, base=BASE)
+    assert without.role == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
     assert (
         lending.role
-        == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, base=BASE, dev_leases=1)
+        == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE), dev_leases=1)
         != without.role
     )
     # A hosted lease's sandbox roots in the branch's directory: the branch's specialist is shown that area alone.
@@ -1277,8 +1735,51 @@ def test_the_specialists_read_the_session_s_references_and_the_model_directory_i
     served = replace(WORKLOAD, model="meta-llama/Llama-3-8B")
     unknown = replace(WORKLOAD, model="meta-llama/Not-Here")
 
-    assert specialist_readable(references, served) == (references["geak"], tmp_path / "models" / "Llama-3-8B")
-    assert specialist_readable({}, unknown) == ()
+    session = tmp_path / "session"
+    assert specialist_readable(references, served, BASE, session) == (
+        references["geak"],
+        tmp_path / "models" / "Llama-3-8B",
+    )
+    assert specialist_readable({}, unknown, BASE, session) == ()
+
+
+@pytest.mark.parametrize("loose", [False, True])
+def test_a_confined_specialist_is_shown_the_model_files_and_no_test_output_of_any_branch_or_session(
+    tmp_path: Path, loose: bool
+) -> None:
+    """``loose``: the model files lie in the directory that holds the session, which is then not shown for them."""
+    store, drafts = (tmp_path, tmp_path) if loose else (tmp_path / "store", tmp_path / "drafts")
+    served, weights, draft = tmp_path / "models" / "target", store / "t.gguf", drafts / "d.gguf"
+    for file in (weights, draft, tmp_path / "models" / "other" / "o.gguf"):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"GGUF")
+    served.mkdir(parents=True)
+    (served / "t.gguf").symlink_to(weights)
+    layout, other = SessionLayout(tmp_path / "session"), SessionLayout(tmp_path / "other-session")
+    logs = [
+        layout.toolbox / "tests" / request / "attempt-1" / "round_1" / "server.log"
+        for request in ("own-test", "peer-test", "baseline-1")
+    ]
+    logs.append(other.toolbox / "tests" / "own-test" / "attempt-1" / "round_1" / "server.log")
+    for log in logs:
+        log.parent.mkdir(parents=True)
+        log.write_text("eval time = 1 ms\n", encoding="utf-8")
+    workspace = layout.branch_dir("s1") / "workspace"
+    (workspace / "worktree").mkdir(parents=True)
+    layout.branch_dir("s2").mkdir()
+    references = {"geak": layout.reference / "geak"}
+    references["geak"].mkdir(parents=True)
+    workload = replace(WORKLOAD, model=str(served), framework="llamacpp")
+
+    readable = specialist_readable(references, workload, ServerBase(args=f"-ngl 99 -md {draft}"), layout.root)
+    place = LaunchPlace(workspace, workspace / "worktree", readable=readable)
+    policy = specialist_confinement(place, sys.executable, {"PATH": "/usr/bin:/bin", REAP_MARK_ENV: "mark-1"}).policy()
+
+    assert readable[1:] == ((served, weights, draft) if loose else (served, store, drafts))
+    for reached in (workspace, served / "t.gguf", weights, draft, references["geak"]):
+        assert shown(policy, reached), reached
+    for hidden in (*logs, layout.toolbox, layout.blackboard, layout.branch_dir("s2"), tmp_path / "models" / "other"):
+        assert not shown(policy, hidden), hidden
 
 
 def test_a_local_toolbox_s_specialist_reads_its_own_holder_area_of_the_leases(tmp_path: Path) -> None:
@@ -1318,6 +1819,43 @@ def _git_checkout_of(root: Path) -> str:
     return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def _source_wiring(tmp_path: Path, source: str, native: Mapping[str, object]) -> SimpleNamespace:
+    """The wiring of a session below ``tmp_path`` whose source base is laid in ``source`` and holds ``native``."""
+    layout = SimpleNamespace(
+        root=tmp_path,
+        logs=tmp_path / "logs",
+        source=tmp_path / source,
+        toolbox=tmp_path / "MB-toolbox",
+        branch_dir=lambda branch: tmp_path / branch,
+    )
+    setup = SimpleNamespace(
+        layout=layout,
+        workload=WORKLOAD,
+        references={},
+        processes=None,
+        agents=(),
+        agent_pack="",
+        agent_launch="",
+        agent_port=AGENT_PORT,
+        agent_dossier="",
+        agent_review="",
+        agent_maps=None,
+        agent_share_minutes=SHARE_MINUTES,
+    )
+    return SimpleNamespace(
+        setup=setup,
+        tokens=None,
+        repo=None,
+        briefs=SimpleNamespace(text=None),
+        toolbox=None,
+        blackboards=None,
+        dev_leases=None,
+        native=native,
+        agent_sandboxes=None,
+        base=BASE,
+    )
+
+
 @pytest.mark.parametrize(
     ("aiter", "laid_out"),
     [
@@ -1340,41 +1878,13 @@ def test_the_specialists_source_base_holds_aiter_beside_the_framework_only_from_
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed[layout.import_name]
 
-    monkeypatch.setattr(worktree_module, "locate_installed_package", locate)
-    layout = SimpleNamespace(
-        logs=tmp_path / "logs",
-        source=tmp_path / "MB-source",
-        branch_dir=lambda branch: tmp_path / branch,
-    )
-    wiring = SimpleNamespace(
-        setup=SimpleNamespace(
-            layout=layout,
-            workload=WORKLOAD,
-            references={},
-            processes=None,
-            agents=(),
-            agent_pack="",
-            agent_launch="",
-            agent_port=AGENT_PORT,
-            agent_dossier="",
-            agent_review="",
-            agent_maps=None,
-            agent_share_minutes=SHARE_MINUTES,
-        ),
-        tokens=None,
-        repo=None,
-        briefs=SimpleNamespace(text=None),
-        toolbox=None,
-        blackboards=None,
-        dev_leases=None,
-        native={},
-        agent_sandboxes=None,
-        base=BASE,
-    )
+    monkeypatch.setattr(worktree_module, "locate_source", locate)
+    wiring = _source_wiring(tmp_path, "MB-source", {})
 
     model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
 
-    tracked = subprocess.run(["git", "ls-files"], cwd=layout.source, check=True, capture_output=True, text=True)
+    source = wiring.setup.layout.source
+    tracked = subprocess.run(["git", "ls-files"], cwd=source, check=True, capture_output=True, text=True)
     assert sorted(tracked.stdout.split()) == laid_out
     left_out = [record.getMessage() for record in caplog.records if "leaves aiter out" in record.getMessage()]
     assert len(left_out) == (0 if aiter == "develop" else 1)
@@ -1419,7 +1929,9 @@ async def test_the_specialist_blackboard_handle_briefs_a_branch_after_stall_test
             request_id = f"r{n}-{count}"
             await toolbox.write_request(request(request_id, intent("b01", "c0", target=request_id)))
             await toolbox.write_result(result(request_id))
-            await gate.write_judgement(request_id, judgement(0.1, (request_id,)), Conclusion.RECORDED_ONLY, None)
+            await gate.write_judgement(
+                JudgementWrite(request_id, judgement(0.1, (request_id,)), Conclusion.RECORDED_ONLY, None)
+            )
         return [item.summary for item in (await handle.poll("b01")).items if item.kind is InboxKind.BRIEF]
 
     assert await judged(STALL_TESTS - 1) == []
@@ -1459,7 +1971,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
             raise UnsupportedComponentError(f"package {layout.import_name} is not installed in this image")
         return installed[layout.import_name]
 
-    monkeypatch.setattr(worktree_module, "locate_installed_package", locate)
+    monkeypatch.setattr(worktree_module, "locate_source", locate)
     real = model_sessions_module.model_sessions
 
     def sessions(setup: AgentSetup, **kwargs: object) -> ModelSessions:
@@ -1468,35 +1980,7 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
 
     monkeypatch.setattr(model_sessions_module, "model_sessions", sessions)
     for native, source in ((native_trees(environ), "with"), (native_trees({}), "without")):
-        layout = SimpleNamespace(
-            logs=tmp_path / "logs", source=tmp_path / source, branch_dir=lambda branch: tmp_path / branch
-        )
-        wiring = SimpleNamespace(
-            setup=SimpleNamespace(
-                layout=layout,
-                workload=WORKLOAD,
-                references={},
-                processes=None,
-                agents=(),
-                agent_pack="",
-                agent_launch="",
-                agent_port=AGENT_PORT,
-                agent_dossier="",
-                agent_review="",
-                agent_maps=None,
-                agent_share_minutes=SHARE_MINUTES,
-            ),
-            tokens=None,
-            repo=None,
-            briefs=SimpleNamespace(text=None),
-            toolbox=None,
-            blackboards=None,
-            dev_leases=None,
-            native=native,
-            agent_sandboxes=None,
-            base=BASE,
-        )
-        model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
+        model_backed_sessions(AgentCommand("claude", "claude"))(_source_wiring(tmp_path, source, native))
 
     laid = {
         source: subprocess.run(
@@ -1509,4 +1993,75 @@ def test_a_session_on_a_host_that_builds_native_code_lays_out_the_native_tree_an
     assert laid["without"] == ["python/sglang/__init__.py"]
     with_native, without = roles[0], roles[-1]
     assert "python/sglang/kernels/aot" in with_native and "pending_build" in with_native
-    assert without == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, base=BASE)
+    assert without == role_prompt(RoleWorkload(_specialist_role(WORKLOAD)), references={}, server=RoleServer(BASE))
+
+
+def base_build(root: Path, *, code: int = 0) -> dict[str, str]:
+    """The runner variable naming a base build whose ``llama-server`` prints ``HELP`` and names the card it ran on."""
+    bin_dir = root / "base-builds" / "bin"
+    bin_dir.mkdir(parents=True)
+    (root / "help.txt").write_text(HELP, encoding="utf-8")
+    program = bin_dir / "llama-server"
+    ran = 'echo "$ROCR_VISIBLE_DEVICES"'
+    program.write_text(
+        f'#!/bin/sh\n/bin/cat "{root / "help.txt"}"\n{ran} > "{root / "ran"}"\nexit {code}\n', encoding="utf-8"
+    )
+    program.chmod(0o755)
+    return {BASE_BINS_ENV: str(bin_dir)}
+
+
+def llamacpp_base(*args: str) -> BaseLaunch:
+    """A frozen base of a llama.cpp session whose launch spells ``args``; the runner sets ``--keep`` itself."""
+    owned = replace(base_launch().runner_owned, args=("--keep",))
+    return replace(base_launch(), framework="llamacpp", args=args, env={}, golden_al=None, runner_owned=owned)
+
+
+async def test_the_options_of_the_base_server_build_are_laid_in_the_toolbox_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    probe_env = base_build(tmp_path)
+    build = local_hosted.build_local_toolbox
+
+    def with_base_build(*args: object, **options: object) -> LocalHostedToolbox:
+        toolbox = build(*args, **options)
+        toolbox.base_probe_env = probe_env
+        return toolbox
+
+    monkeypatch.setattr(local_hosted, "build_local_toolbox", with_base_build)
+
+    workload, frozen = replace(WORKLOAD, framework="llamacpp"), llamacpp_base("-c", "4096")
+    async with _peers(tmp_path / "workspace", monkeypatch, workload, base=frozen) as built:
+        inventory = read_inventory(built.layout.toolbox / SERVER_OPTIONS_FILE)
+        assert "option_review" in built.peers.mcp._tools
+        assert "baseline test of the session" in built.peers.mcp._tools["wait_test"].description
+
+    assert inventory.base_args == built.wiring.base.args == "-c 4096"
+    assert [option.name for option in inventory.unset] == ["--threads", "--no-jinja"]
+
+
+def test_a_resumed_leg_keeps_the_inventory_the_session_laid_and_does_not_ask_the_build_again(tmp_path: Path) -> None:
+    toolbox = SimpleNamespace(base_probe_env={**base_build(tmp_path), "ROCR_VISIBLE_DEVICES": "5"})
+    frozen = freeze_base(tmp_path, llamacpp_base("-c", "4096")).launch
+    first = local_peers_module._option_reviews(frozen, toolbox, tmp_path)
+    laid, asked = (tmp_path / SERVER_OPTIONS_FILE).read_bytes(), tmp_path / "ran"
+    assert asked.read_text().strip() == "5"
+    asked.unlink()
+
+    resumed = local_peers_module._option_reviews(frozen, toolbox, tmp_path)
+
+    assert first is not None and resumed is not None
+    assert not asked.exists() and (tmp_path / SERVER_OPTIONS_FILE).read_bytes() == laid
+
+
+def test_a_toolbox_that_lays_no_base_build_lays_no_inventory(tmp_path: Path) -> None:
+    toolbox = SimpleNamespace(base_probe_env={})
+
+    assert local_peers_module._option_reviews(llamacpp_base("-c", "4096"), toolbox, tmp_path) is None
+    assert not (tmp_path / SERVER_OPTIONS_FILE).exists()
+
+
+def test_a_base_server_build_that_cannot_list_its_options_refuses_the_peers(tmp_path: Path) -> None:
+    toolbox = SimpleNamespace(base_probe_env=base_build(tmp_path, code=3))
+
+    with pytest.raises(PeersUnavailable, match="the session.s server cannot list its options: .* exited 3"):
+        local_peers_module._option_reviews(llamacpp_base(), toolbox, tmp_path)

@@ -149,6 +149,8 @@ def build_forge_loop_invocation(
         command.extend(["--target-functions", ",".join(task.target_functions)])
     if task.world_size > 1:
         command.extend(["--nproc-per-node", str(task.world_size)])
+    if worktree.import_name:
+        command.extend(["--import-name", worktree.import_name])
     return ForgeLoopInvocation(
         command=tuple(command),
         workspace=worktree.workspace,
@@ -185,14 +187,14 @@ class _CheckpointProbe:
 
     callback: Callable[[], None] | None
     failures: int = 0
-    last_error: Exception | None = None
+    last_error: OSError | subprocess.SubprocessError | None = None
 
     def tick(self) -> None:
         if self.callback is None:
             return
         try:
             self.callback()
-        except Exception as error:  # isolation boundary: one checkpoint-recovery probe tick
+        except (OSError, subprocess.SubprocessError) as error:  # git or workspace I/O failed while publishing
             log.debug("checkpoint recovery probe raised", exc_info=True)
             self.failures += 1
             self.last_error = error

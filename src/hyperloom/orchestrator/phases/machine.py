@@ -12,20 +12,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import machine_state as _phase_state
-from ..bus.message_bus import Message
+from . import phase_predicates, phase_transitions
 from ..prompts import write_prompt_snapshot as _write_prompt_snapshot
 from ..collaborator import CoordinatorCollaborator
-from hyperloom.plugs import progress as _progress
 
 log = _logging.getLogger(__name__)
 
-# SWEEP budget exits end the run for lack of time; every other CLOSE transition reason is itself a stop reason.
-_BUDGET_EXIT_STOP_REASONS = {
-    "sweep_budget_exhausted": "time_exhausted",
-}
-
 # The FRAMEWORK_AGENT exit reason for a plateau or an LLM hint; budget and terminal exits never wait.
 _LEVERAGE_EXIT_REASON = "optimize_no_more_leverage"
+
+# CYCLE_END's pump dispatches nothing: it writes the directive the next macro-cycle opens on, so it runs while
+# CYCLE_END's exit is held.
+_PUMPS_RUN_WHILE_LEAVING = frozenset({_phase_state.PHASE_CYCLE_END})
 
 
 def is_leverage_exit(next_phase: tuple[str, str, dict[str, Any]]) -> bool:
@@ -61,12 +59,12 @@ class MachinePhase(CoordinatorCollaborator):
         self._on_enter = {
             _phase_state.PHASE_FRAMEWORK_AGENT: c.phase_framework.on_enter_framework,
             _phase_state.PHASE_KERNEL_AGENT: c.phase_kernel.on_enter_kernel,
-            _phase_state.PHASE_SWEEP: c.phase_sweep.on_enter_sweep,
+            _phase_state.PHASE_CYCLE_END: c.phase_cycle_end.on_enter_cycle_end,
             _phase_state.PHASE_CLOSE: c.phase_close.on_enter_close,
         }
         self.pump_table = {
             _phase_state.PHASE_FRAMEWORK_AGENT: c.phase_framework.pump,
-            _phase_state.PHASE_SWEEP: c.phase_sweep.pump,
+            _phase_state.PHASE_CYCLE_END: c.phase_cycle_end.pump,
         }
 
     def ensure_phase_initialised(self, budget_pct: dict[str, float] | None) -> None:
@@ -82,7 +80,6 @@ class MachinePhase(CoordinatorCollaborator):
                 _phase_state.normalize_budget_pct(budget_pct),
                 optimize_enabled=state.framework_agent_phase_enabled,
                 kernel_enabled=state.kernel_enabled,
-                sweep_enabled=state.conc_sweep_enabled,
             )
         current = (state.phase or "").strip().upper()
         # Only an unset phase means fresh; an unknown one would otherwise re-run PRELUDE over the earlier build's
@@ -103,7 +100,7 @@ class MachinePhase(CoordinatorCollaborator):
                 reason="phase_entered",
                 evidence={
                     "trigger": "fresh_session",
-                    "predicate_inputs": _phase_state.initial_workflow_predicate_inputs(
+                    "predicate_inputs": phase_predicates.initial_workflow_predicate_inputs(
                         state,
                         current_phase="",
                         flags=self.phase_flags(),
@@ -134,7 +131,7 @@ class MachinePhase(CoordinatorCollaborator):
             reason="phase_entered",
             evidence={
                 "trigger": "resumed_from_close",
-                "predicate_inputs": _phase_state.initial_workflow_predicate_inputs(
+                "predicate_inputs": phase_predicates.initial_workflow_predicate_inputs(
                     state,
                     current_phase=_phase_state.PHASE_CLOSE,
                     flags=self.phase_flags(),
@@ -175,23 +172,23 @@ class MachinePhase(CoordinatorCollaborator):
             session_dir=self.session_dir,
         )
 
-    def phase_flags(self) -> _phase_state.PhaseFlags:
+    def phase_flags(self) -> phase_predicates.PhaseFlags:
         """The run's phase toggles, as the transition predicates read them."""
         state = self.shared_state
-        return _phase_state.PhaseFlags(
+        return phase_predicates.PhaseFlags(
             kernel_enabled=state.kernel_enabled,
             optimize_enabled=state.framework_agent_phase_enabled,
             enablement_enabled=self._coord.enablement_lane.enablement_admitted(),
         )
 
     def set_terminal_stop_reason(self, reason: str) -> None:
-        """Derive the stop reason for a CLOSE transition. The first reason recorded wins.
+        """Record the CLOSE transition's reason as the stop reason. The first reason recorded wins.
 
         Must run before CLOSE writes the session breakdown: the collector derives the stop reason from ``state.json``.
         """
         state = self.shared_state
         if not state.stop_reason:
-            state.set_stop_reason(_BUDGET_EXIT_STOP_REASONS.get(reason, reason), strict=True)
+            state.set_stop_reason(reason, strict=True)
 
     async def _framework_round_fits(self) -> bool:
         """Whether FRAMEWORK_AGENT has a round left: work queued or running, or an action its time gate still admits."""
@@ -205,10 +202,10 @@ class MachinePhase(CoordinatorCollaborator):
             for action in _phase_state.allowed_actions_for(_phase_state.PHASE_FRAMEWORK_AGENT)
         )
 
-    async def _next_phase(self, *, in_flight: _phase_state.WorkInFlight) -> tuple[str, str, dict[str, Any]] | None:
+    async def _next_phase(self, *, in_flight: phase_predicates.WorkInFlight) -> tuple[str, str, dict[str, Any]] | None:
         """The transition the predicates ask for, held while the operator-defined specialist's work is pending."""
         state = self.shared_state
-        next_phase = _phase_state.compute_next_phase(
+        next_phase = phase_transitions.compute_next_phase(
             state,
             in_flight=in_flight,
             framework_round_fits=await self._framework_round_fits(),
@@ -224,6 +221,23 @@ class MachinePhase(CoordinatorCollaborator):
     def _transition_pending(self, next_phase: tuple[str, str, dict[str, Any]] | None) -> bool:
         return next_phase is not None and next_phase[0] != (self.shared_state.phase or "").upper()
 
+    async def pump_current_phase(self) -> None:
+        """Run the current phase's pump, unless the machine is leaving the phase.
+
+        While a transition waits for running work, what FRAMEWORK_AGENT's pump queues -- candidate discovery and
+        authoring, scout specialists, explore grids -- is work no phase it moves to admits:
+        :meth:`_drain_for_transition` cancels it on the same tick, and the pump would queue it again on the next.
+        """
+        if not self.pump_table:
+            self.build_dispatch_tables()
+        phase = (self.shared_state.phase or "").strip().upper()
+        pump = self.pump_table.get(phase)
+        if pump is None:
+            return
+        if self._coord.dispatcher.admission_frozen and phase not in _PUMPS_RUN_WHILE_LEAVING:
+            return
+        await pump()
+
     async def refresh_admission_freeze(self) -> None:
         """Re-derive the freeze after reactors, releasing any hold they settled."""
         state = self.shared_state
@@ -231,30 +245,13 @@ class MachinePhase(CoordinatorCollaborator):
         in_enablement = str(state.phase or "").upper() == _phase_state.PHASE_ENABLEMENT
         in_prelude = str(state.phase or "").upper() == _phase_state.PHASE_PRELUDE
         next_phase = await self._next_phase(
-            in_flight=_phase_state.WorkInFlight(
+            in_flight=phase_predicates.WorkInFlight(
                 enablement=in_enablement and await self._coord.enablement_lane.enablement_in_flight(),
                 kernel=await self._coord.phase_kernel.agent_in_flight(),
                 prelude=in_prelude and await self._prelude_work_in_flight(),
             ),
         )
         self._coord.dispatcher.admission_frozen = self._transition_pending(next_phase)
-
-    def settle_escalate_hint(self, move: Transition) -> None:
-        """Consume or discard the pending escalate hint, according to what drove this transition."""
-        state = self.shared_state
-        if "hint" in move.evidence:
-            state.consume_pending_escalate_hint()
-        elif state.pending_escalate_hint:
-            # A hint speaks for the phase it was emitted in; carried across a transition it did not drive, it would
-            # act on a phase it was never about.
-            discarded_hint = state.discard_pending_escalate_hint()
-            log.info(
-                "phase_machine: discarded stale pending_escalate_hint=%r on unrelated transition %s -> %s (reason=%s)",
-                discarded_hint,
-                move.from_phase,
-                move.to_phase,
-                move.reason,
-            )
 
     def _carry_cycle_facts_across(self, move: Transition) -> None:
         """Persist the cycle-level facts the entered phase, or a later resume, has to see."""
@@ -278,11 +275,10 @@ class MachinePhase(CoordinatorCollaborator):
             state.no_gain_cycle_streak = int(move.evidence.get("no_gain_cycle_streak_effective", 0) or 0)
 
     def _open_next_macro_cycle(self, no_gain_cycle_streak: int, *, trigger: str) -> None:
-        """Open the next macro-cycle and record the strategy it starts on."""
+        """Open the next macro-cycle."""
         state = self.shared_state
         prior_cycle = state.macro_cycle
         state.open_macro_cycle(no_gain_cycle_streak=no_gain_cycle_streak)
-        self._coord.phase_macro_cycle.record_cycle_strategy_for_current_cycle()
         log.info(
             "Coordinator: macro-cycle %s %d -> %d (no_gain_streak=%d, gain_anchor=%.4f)",
             trigger,
@@ -291,26 +287,6 @@ class MachinePhase(CoordinatorCollaborator):
             state.no_gain_cycle_streak,
             state.gain_at_cycle_start,
         )
-
-    async def _announce_transition(self, move: Transition) -> None:
-        """Publish the phase boundary on the bus for the roles that follow it."""
-        try:
-            await self.bus.append_and_seq(
-                Message.new(
-                    "coordinator",
-                    "*",
-                    "event",
-                    {
-                        "kind": "phase_transition",
-                        "from_phase": move.from_phase,
-                        "to_phase": move.to_phase,
-                        "reason": move.reason,
-                        "evidence": move.evidence,
-                    },
-                )
-            )
-        except sqlite3.Error:
-            log.exception("Coordinator: phase_transition event bus write failed")
 
     async def _fire_phase_entry(self, move: Transition) -> None:
         """Run the entered phase's side effects, recording rather than raising a hook's storage failure."""
@@ -332,7 +308,6 @@ class MachinePhase(CoordinatorCollaborator):
     async def _commit_transition(self, move: Transition) -> None:
         """Record the phase move and run everything the boundary owes, in order."""
         state = self.shared_state
-        self.settle_escalate_hint(move)
         if move.to_phase == _phase_state.PHASE_CLOSE:
             self.set_terminal_stop_reason(move.reason)
         self._carry_cycle_facts_across(move)
@@ -362,17 +337,12 @@ class MachinePhase(CoordinatorCollaborator):
             state.save(self.session_dir)
         except OSError as exc:
             save_error = exc
-            _progress.warn(
-                "state_save_failed", f"state.json could not be written at the {move.to_phase} boundary: {exc}"
-            )
-        _progress.phase_changed(move.from_phase, move.to_phase, state.macro_cycle)
         log.info(
             "Coordinator.phase: %s → %s (reason=%s)",
             move.from_phase or "<unset>",
             move.to_phase,
             move.reason,
         )
-        await self._announce_transition(move)
         await self._fire_phase_entry(move)
         if is_loopback:
             await self._coord.phase_macro_cycle.run_cycle_soft_restart(
@@ -398,7 +368,7 @@ class MachinePhase(CoordinatorCollaborator):
         in_prelude = str(state.phase or "").upper() == _phase_state.PHASE_PRELUDE
         await self._release_holds_no_task_will_settle()
         next_phase = await self._next_phase(
-            in_flight=_phase_state.WorkInFlight(
+            in_flight=phase_predicates.WorkInFlight(
                 enablement=in_enablement and await self._coord.enablement_lane.enablement_in_flight(),
                 kernel=kernel_facts.agent_in_flight,
                 prelude=in_prelude and await self._prelude_work_in_flight(),
@@ -448,8 +418,8 @@ class MachinePhase(CoordinatorCollaborator):
         if phase in (_phase_state.PHASE_PRELUDE, _phase_state.PHASE_ENABLEMENT):
             # Both phases hold their exit for this marker.
             await self._coord.phase_kernel.release_finished_roofline_gate()
-        # SWEEP waits for its conc_sweep's outcome; checked on a resumed process's first decision only.
-        await self._coord.phase_sweep.resume_unsettled_sweep()
+        # CYCLE_END waits for its entry work; checked on a resumed process's first decision only.
+        await self._coord.phase_cycle_end.resume_unsettled_cycle_end()
 
     async def _ask_again_for_a_cancelled_initial_analysis(self) -> None:
         """Request PRELUDE's initial analysis again when the task its hold names was cancelled before it analyzed."""
@@ -563,15 +533,9 @@ class MachinePhase(CoordinatorCollaborator):
         if rebuild is None:
             return False
         state = self.shared_state
-        cycle = int(state.macro_cycle or 0)
-        log_rows = list(state.cycle_strategy_log or [])
-        prior_cycles = [r for r in log_rows if isinstance(r, dict) and int(r.get("cycle", -1) or -1) != cycle]
-        focus_plan = self._coord.phase_macro_cycle.plan_cycle_focus()
-        focus_plan["prior_cycles"] = prior_cycles[-5:]
         scoped = rebuild(
             macro_cycle=state.macro_cycle,
             cycle_directive=self._cycle_directive(),
-            cycle_strategy=focus_plan,
             phase=phase,
         )
         orch_prompt.set("orchestration", scoped)

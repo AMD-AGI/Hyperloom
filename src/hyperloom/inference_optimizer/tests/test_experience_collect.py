@@ -29,8 +29,7 @@ from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
 from hyperloom.orchestrator.phases.framework_records import _patch_material
 from hyperloom.orchestrator.phases.machine import Transition
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
-from hyperloom.orchestrator.roles.mock_backend import MockBackend, MockTurn, ScriptedPlan
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom_kb import (
     PACKAGED_DECLARATION,
     ExperienceHTTPService,
@@ -53,15 +52,14 @@ def session_dir(tmp_path: Path):
 
 
 def _tr(reason: str) -> Transition:
-    return Transition(from_phase="FRAMEWORK_AGENT", to_phase="SWEEP", reason=reason, evidence={})
+    return Transition(from_phase="FRAMEWORK_AGENT", to_phase="CYCLE_END", reason=reason, evidence={})
 
 
 def _coordinator(session_dir: Path) -> Coordinator:
     idle = ScriptedPlan(turns=[MockTurn(intents=[])])
     return Coordinator(
         session_dir=session_dir,
-        backends={"orchestration": MockBackend(idle), "critic": MockBackend(idle)},
-        role_registry=default_role_registry(),
+        backends={"orchestration": MockBackend(idle)},
         advisory=AdvisoryServices(knowledge_plane=None),
     )
 
@@ -479,7 +477,8 @@ def test_recorded_framework_attempts_satisfy_the_packaged_mapping(session_dir: P
 def test_an_auto_benched_specialist_proposal_publishes_its_reasoning_citations_and_read(session_dir: Path) -> None:
     import asyncio
 
-    from hyperloom.orchestrator.actions.executors.explore import _decision_fields, _grid_variants_from_payload
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import grid_variants_from_payload
+    from hyperloom.orchestrator.actions.executors.grid._explore_variants import decision_fields
 
     coord = _coordinator(session_dir)
     coord.shared_state.phase = "FRAMEWORK_AGENT"
@@ -502,7 +501,7 @@ def test_an_auto_benched_specialist_proposal_publishes_its_reasoning_citations_a
 
     asyncio.run(coord.phase_framework._maybe_bench_untested_proposals())
     [task] = [task for task in asyncio.run(coord.tasks.queued()) if task.kind == "explore"]
-    [variant] = _grid_variants_from_payload(task.params["grid"])
+    [variant] = grid_variants_from_payload(task.params["grid"])
     asyncio.run(
         coord.recipe_journal.fact_write_hook(
             task=task,
@@ -515,7 +514,7 @@ def test_an_auto_benched_specialist_proposal_publishes_its_reasoning_citations_a
                         "reason": "gain_below_threshold",
                         "fingerprint": "fp-auto",
                         "metrics": {"base_tput": 100.0, "tput": 99.0, "gain_pct": -1.0},
-                        "variant": {"extra_server_args": variant.extra_server_args, **_decision_fields(variant)},
+                        "variant": {"extra_server_args": variant.extra_server_args, **decision_fields(variant)},
                         "measured_against": {"throughput": 100.0, "extra_server_args": ""},
                         "gates": [{"gate": "keep_threshold", "passed": False, "observed": -1.0, "threshold": 3.0}],
                     }
@@ -538,9 +537,10 @@ def test_an_auto_benched_specialist_proposal_publishes_its_reasoning_citations_a
     assert experience["provenance"]["extra"]["kb_read_id"] == "read-specialist"
 
 
-def test_a_specialists_config_only_deliverable_is_published_as_a_config_experience(session_dir: Path) -> None:
-    import asyncio
-
+def test_a_source_attempt_that_delivered_only_configuration_is_published_as_a_config_experience(
+    session_dir: Path,
+) -> None:
+    """An integrate round with no patch, as an ENABLEMENT config round is, still records the levers it measured."""
     coord = _coordinator(session_dir)
     coord.shared_state.phase = "FRAMEWORK_AGENT"
     coord.phase_framework._open_framework_timeline()
@@ -561,34 +561,20 @@ def test_a_specialists_config_only_deliverable_is_published_as_a_config_experien
             ]
         },
     )
-    authoring = SimpleNamespace(
-        task_id="t-auth-7",
-        params={
-            "framework_agent_authoring": True,
-            "framework_agent_candidate_id": "https://x/pr/7",
-            "domain": "serving_specialist",
-            "kb_read_id": "read-authoring",
-            "kb_rendered_refs": [],
-        },
-    )
-    asyncio.run(
-        coord.phase_framework.maybe_autosubmit_framework_config(
-            task=authoring,
-            done_payload={
-                "proposal_set": [
-                    {
-                        "name": "fused-moe-routing",
-                        "extra_args": "--enable-fused-moe",
-                        "extra_envs": {"VLLM_FUSED_MOE": "1"},
-                        "reason": "The PR reduces to this server flag on the installed version.",
-                    }
-                ]
-            },
-        )
-    )
-    [pending] = coord.state.pending_proposals.values()
     coord.phase_framework._record_framework_agent_authored_outcome(
-        task=SimpleNamespace(task_id="t-int-7", kind="integrate_patch", params=dict(pending.payload["params"])),
+        task=SimpleNamespace(
+            task_id="t-int-7",
+            kind="integrate_patch",
+            params={
+                "framework_agent_authoring": True,
+                "specialist_task_id": "t-auth-7",
+                "framework_agent_candidate_id": "https://x/pr/7",
+                "extra_server_args": "--enable-fused-moe",
+                "extra_envs": {"VLLM_FUSED_MOE": "1"},
+                "kb_read_id": "read-authoring",
+                "kb_rendered_refs": [],
+            },
+        ),
         result={
             "status": "kept",
             "base_tput": 100.0,
@@ -605,6 +591,9 @@ def test_a_specialists_config_only_deliverable_is_published_as_a_config_experien
 
     report = kb_collect.collect(experience_kb_service.MAPPING, _document(timeline), dry_run=True).to_dict()
 
+    [attempt] = timeline[0]["ext"]["attempts"]
+    assert attempt["config_delta"]["extra_server_args"] == "--enable-fused-moe"
+    assert attempt["config_delta"]["extra_envs"] == {"VLLM_FUSED_MOE": "1"}
     assert report["skipped"] == []
     [row] = report["collected"]
     experience = row["experience"]

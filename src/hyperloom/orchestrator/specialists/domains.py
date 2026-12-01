@@ -109,8 +109,8 @@ SPECIALIST_DOMAINS: tuple[SpecialistDomain, ...] = (
             "allowlisted repos for the live bottleneck, ranks what it finds "
             "against the stack and the already-tried ledger, and judges each "
             "candidate: already present, not applicable, or worth a bench and "
-            "by which route. Writes candidates to the ledger; Orchestration "
-            "then proposes integrate_patch for the ones it wants. A first-class "
+            "by which route. Writes candidates to the ledger; the Coordinator "
+            "then routes each one worth a bench. A first-class "
             "lever alongside configuration search, not an occasional top-up."
         ),
     ),
@@ -158,8 +158,8 @@ SPECIALIST_DOMAINS: tuple[SpecialistDomain, ...] = (
             "its accuracy eval, *run correctly*. Given a "
             "structured failure signature (missing model arch, unsupported "
             "dtype, missing HIP kernel, import/build error, shape mismatch, "
-            "not-implemented, accuracy below floor, eval runtime failure) and "
-            "ranked bridging PRs, it authors a bridging "
+            "not-implemented, accuracy below floor, eval runtime failure), "
+            "it authors a bridging "
             "patch into an isolated worktree — editing the framework source, "
             "and, when the framework layer cannot bridge it, /opt/rocm / HIP / "
             "aiter source. Gated on RUNNABILITY (server boots + minimal "
@@ -208,7 +208,6 @@ def _derive_knowledge_domain_tags() -> tuple[str, ...]:
     """Collect the distinct knowledge-domain tags from the catalogue."""
     seen: dict[str, None] = {}
     for d in SPECIALIST_DOMAINS:
-        # Operator-defined domains are per session, so they get no round counters.
         if d.layer == OPERATOR_DEFINED_LAYER:
             continue
         anchor = d.kb_anchor.strip()
@@ -298,7 +297,7 @@ def gap_backfilled_domain(params: Mapping[str, Any], find_gap: Callable[[str], M
     named = str(params.get("domain") or "").strip()
     if named:
         return named
-    gap_cid = str(params.get("gap_canonical_id") or "").strip() or str(params.get("gap") or "").strip()
+    gap_cid = str(params.get("gap_canonical_id") or "").strip()
     gap = find_gap(gap_cid) if gap_cid else None
     return str((gap or {}).get("domain_hint") or "").strip()
 
@@ -346,23 +345,14 @@ FREEFORM_DOMAIN: SpecialistDomain = SpecialistDomain(
 )
 
 
-# Default number of LLM turns a specialist may run.
-DEFAULT_SPECIALIST_MAX_TURNS: int = 1000
-
-# Hard cap; PolicyGate denies a dispatch that asks for more turns.
-SPECIALIST_MAX_TURNS_HARD_CAP: int = 1000
-
-
 __all__ = [
     "CUSTOM_SPECIALIST_KEY",
-    "DEFAULT_SPECIALIST_MAX_TURNS",
     "FREEFORM_DOMAIN",
     "KNOWLEDGE_DOMAIN_TAGS",
     "KNOWLEDGE_DOMAIN_TAG_SET",
     "PR_QUERY_REPOS",
     "SPECIALIST_DOMAINS",
     "SPECIALIST_DOMAIN_KEYS",
-    "SPECIALIST_MAX_TURNS_HARD_CAP",
     "SpecialistDomain",
     "custom_specialist_key",
     "dispatch_domain",

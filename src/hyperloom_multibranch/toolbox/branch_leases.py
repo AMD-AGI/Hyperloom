@@ -3,8 +3,8 @@
 
 """A lease on the local backend: cards out of the measurement pool and a directory of their own.
 
-An autonomous branch runs its own agent, which serves its own models on cards of its own; a tool job (``kernel_tune``)
-tunes on a card of its own. The lease takes those cards from the provider's :class:`~hyperloom.sandbox.gpu_pool.GpuPool`,
+An autonomous branch runs its own agent, which serves its own models on cards of its own; a tool job (``knob_tune``)
+times on a card of its own. The lease takes those cards from the provider's :class:`~hyperloom.sandbox.gpu_pool.GpuPool`,
 the pool every measurement sandbox takes its cards from, so a test never runs on a leased card and a leased card is never
 measured on, whoever holds it. The cards are promised from the moment the request is checked, while it waits for running
 tests to give some back, so the toolbox starts no test the cards would not run. The lease owns only the cards and the
@@ -250,12 +250,6 @@ class BranchLeases:
         if busy:
             name = f"hl-lease-drain-{lease_id}"
             threading.Thread(target=self._drain, args=(lease_id, busy), name=name, daemon=True).start()
-
-    def held_out(self) -> frozenset[int]:
-        """The cards of released leases not yet back in the pool, because memory is still listed on them."""
-
-        with self._guard:
-            return frozenset(self._held_out)
 
     def close(self) -> None:
         """Release every lease and refuse the waiting ones their cards."""

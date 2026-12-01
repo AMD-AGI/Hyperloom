@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import lane_agents
+
 import asyncio
 import importlib
 import inspect
@@ -16,6 +18,7 @@ from click.testing import CliRunner
 
 from kernelforge import cli as cli_module
 from kernelforge.agent_backends.base import AgentProviderUnavailableError
+from kernelforge.evaluation.scoring import CaseAggregate
 from kernelforge.workflows.forge_loop.bootstrap.errors import InvalidOptionValue
 from kernelforge.workflows.forge_loop.bootstrap.request import validate_roofline_target
 from kernelforge.workflows.forge_loop.bootstrap.run import _make_ceiling_estimator
@@ -27,6 +30,11 @@ from kernelforge.roofline_ceiling.estimate import estimate_ceiling as real_estim
 from kernelforge.roofline_ceiling.report import REPORT_FILENAME, WORKSPACE_SUBDIR
 from kernelforge.workflows.forge_loop.campaign.run_state import RunState
 from kernelforge.workflows.forge_loop.iteration.runner import IterationConfig, IterationLoop
+from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import (
+    _make_loop,
+    _no_change_agent,
+    _unused_supervisor,
+)
 
 
 def _report(cases=(("decode-t1", 12.8),)):
@@ -99,15 +107,13 @@ def test_an_unreadable_ceiling_costs_a_log_line_not_the_campaign(tmp_path, caplo
     assert "ceiling unavailable" in caplog.text
 
 
-def test_an_unreadable_ceiling_is_not_re_read_every_iteration(tmp_path):
-    missing = tmp_path / "absent.json"
-    loop = _loop(str(missing))
+def test_an_unreadable_ceiling_is_not_re_read_every_iteration(tmp_path, caplog):
+    loop = _loop(str(tmp_path / "absent.json"))
 
     loop._render_ceiling_advisory()
-    # A second call must not touch the filesystem again: the sentinel records
-    # that the lookup already happened and failed.
-    assert loop._ceiling_report is None
+
     assert loop._render_ceiling_advisory() == ""
+    assert caplog.text.count("ceiling unavailable") == 1
 
 
 def test_the_ceiling_never_reaches_the_keep_decision():
@@ -153,9 +159,9 @@ def test_one_reader_loads_the_ceiling_for_the_whole_loop():
 
 
 def _planning_context(*case_ids):
-    from kernelforge.workflows.forge_loop.roles.contracts import CaseEvidence, OrchestrationContext
+    from kernelforge.workflows.forge_loop.roles.contracts import CaseEvidence, EvidenceContext
 
-    return OrchestrationContext(
+    return EvidenceContext(
         analysis_commit="abc123",
         workspace="/w",
         gpu_target="gfx950",
@@ -210,7 +216,7 @@ def test_a_ceiling_that_failed_to_estimate_injects_nothing_anywhere():
     context = _planning_context("decode-t1")
 
     assert loop._with_ceiling_standing(context) is context
-    assert "roofline" not in _supervisor_payload(loop, context)["orchestration_context"]
+    assert "roofline" not in _supervisor_payload(loop, context)["evidence_context"]
 
 
 def test_the_planner_sees_the_campaign_mean_the_target_and_how_to_read_them(tmp_path):
@@ -236,7 +242,7 @@ def test_the_campaign_standing_says_when_it_covers_only_part_of_the_suite(tmp_pa
     assert roofline["target"] is None
 
 
-def test_a_specialist_scoped_to_one_case_still_sees_the_campaign_standing(tmp_path):
+def test_a_context_scoped_to_one_case_still_sees_the_campaign_standing(tmp_path):
     path = _publish(_report((("a", 9.0), ("b", 4.0))), tmp_path)
     loop = _loop(str(path), case_times={"a": 10.0, "b": 8.0})
 
@@ -247,10 +253,9 @@ def test_a_specialist_scoped_to_one_case_still_sees_the_campaign_standing(tmp_pa
 
 
 def _supervisor_payload(loop, context):
-    loop._build_orchestration_context = lambda: context
+    loop._build_evidence_context = lambda: context
     loop._analysis_bundle = None
     loop._active_analysis_context = None
-    loop._latest_optimization_plan_path = ""
     loop.lessons = None
     return json.loads(loop._build_supervisor_evidence_context(3))
 
@@ -259,7 +264,7 @@ def test_the_supervisor_reviews_a_stall_with_the_same_standing_as_the_planner(tm
     path = _publish(_report((("a", 9.0), ("b", 4.0))), tmp_path)
     loop = _loop(str(path), target=0.86, case_times={"a": 10.0, "b": 8.0})
 
-    payload = _supervisor_payload(loop, _planning_context("a", "b"))["orchestration_context"]
+    payload = _supervisor_payload(loop, _planning_context("a", "b"))["evidence_context"]
 
     assert payload["roofline"]["mean_attainment"] == pytest.approx(0.7)
     assert {case["case_id"]: case["roofline"]["attainment"] for case in payload["cases"]} == {
@@ -269,18 +274,10 @@ def test_the_supervisor_reviews_a_stall_with_the_same_standing_as_the_planner(tm
 
 
 def test_without_a_ceiling_the_supervisor_sees_no_roofline():
-    payload = _supervisor_payload(_loop(), _planning_context("decode-t1"))["orchestration_context"]
+    payload = _supervisor_payload(_loop(), _planning_context("decode-t1"))["evidence_context"]
 
     assert "roofline" not in payload
     assert all("roofline" not in case for case in payload["cases"])
-
-
-def test_the_standing_is_attached_where_the_round_is_planned():
-    """Pinned at the call site: attaching it anywhere after planning reaches only the implementer."""
-    source = inspect.getsource(IterationLoop._run_orchestration)
-    planned_at = source.index("orchestration_service.run(")
-
-    assert -1 < source.index("self._with_ceiling_standing(") < planned_at
 
 
 def test_the_ceiling_is_off_unless_an_operator_turns_it_on():
@@ -390,6 +387,21 @@ def test_the_mean_is_equal_weight_across_cases_like_the_keep_objective(tmp_path)
     assert not loop._is_roofline_target_met()
 
 
+def test_a_geometric_campaign_is_stopped_by_the_mean_it_is_scored_under(tmp_path):
+    """100% and 25%: the arithmetic mean is past a 60% target and the geometric one is not."""
+    path = _publish(_report((("a", 5.0), ("b", 5.0))), tmp_path)
+    case_times = {"a": 5.0, "b": 20.0}
+    arithmetic = _loop(str(path), target=0.6, case_times=case_times)
+    geometric = _loop(str(path), target=0.6, case_times=case_times)
+    geometric.ic.case_aggregate = CaseAggregate.GEOMETRIC
+
+    assert arithmetic._is_roofline_target_met()
+    assert geometric._roofline_attainment().mean == pytest.approx(0.5)
+    assert not geometric._is_roofline_target_met()
+    assert "(equal-weight geometric mean across scored cases)" in geometric._render_ceiling_advisory()
+    assert "(equal-weight arithmetic mean across scored cases)" in arithmetic._render_ceiling_advisory()
+
+
 def test_a_ceiling_below_the_measured_latency_cannot_end_the_campaign(tmp_path):
     """The estimate contradicting itself must not read as a finished kernel."""
     path = _publish(_report((("a", 9.0), ("b", 4.0))), tmp_path)
@@ -457,11 +469,15 @@ def test_a_ceiling_with_no_usable_case_logs_that_instead_of_a_figure(tmp_path):
     assert loop._render_roofline_progress() == "  [roofline] attainment: no scored case has a usable ceiling"
 
 
-def test_the_progress_is_logged_with_each_iteration_header():
-    source = inspect.getsource(IterationLoop._open_iteration)
-    header_at = source.index("print(iteration_header(")
+def test_the_progress_is_logged_with_each_iteration_header(tmp_path, monkeypatch, capsys):
+    loop, _ = _make_loop(tmp_path, monkeypatch, baseline_case_times={"case": 1.0})
+    loop._ceiling_report_path = str(_publish(_report((("case", 0.5),)), tmp_path / "ceiling"))
 
-    assert header_at < source.index("self._render_roofline_progress()")
+    asyncio.run(loop.run(lane_agents(_no_change_agent, supervisor_fn=_unused_supervisor)))
+
+    lines = capsys.readouterr().out.splitlines()
+    header = next(i for i, line in enumerate(lines) if line.startswith("--- Iteration 1 "))
+    assert lines[header + 1] == "  [roofline] attainment 50.0% of the estimated ceiling"
 
 
 def test_attainment_follows_the_incumbent_not_the_frozen_anchor(tmp_path):
@@ -624,10 +640,6 @@ def test_off_leaves_a_report_sitting_in_the_workspace_unread(tmp_path):
 
     assert loop._ceiling_report_path == ""
     assert loop._render_ceiling_advisory() == ""
-
-
-def test_the_ceiling_command_is_registered():
-    assert "roofline-ceiling" in cli_module.main.commands
 
 
 def test_the_ceiling_command_announces_the_collection_before_it_starts(monkeypatch, tmp_path):

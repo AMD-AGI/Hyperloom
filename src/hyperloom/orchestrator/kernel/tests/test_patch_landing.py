@@ -15,21 +15,19 @@ from hyperloom.orchestrator.kernel import patch_landing as pl
 # --- record_source_path: one spelling read on both sides ---------------------
 
 
-def test_source_path_prefers_target_file() -> None:
+@pytest.mark.parametrize(
+    ("record", "expected"),
+    [
+        ({"target_file": "a.py", "source_file": "b.py"}, "a.py"),
+        ({"source_file": "b.py"}, "b.py"),
+        ({}, ""),
+        ({"target_file": "  a.py \n"}, "a.py"),
+    ],
+    ids=["target-file-wins", "source-file-fallback", "neither-set", "strips-whitespace"],
+)
+def test_source_path_prefers_target_file_then_source_file(record: dict[str, str], expected: str) -> None:
     """target_file wins so the write side and read side cannot disagree."""
-    assert pl.record_source_path({"target_file": "a.py", "source_file": "b.py"}) == "a.py"
-
-
-def test_source_path_falls_back_to_source_file() -> None:
-    assert pl.record_source_path({"source_file": "b.py"}) == "b.py"
-
-
-def test_source_path_is_empty_when_neither_is_set() -> None:
-    assert pl.record_source_path({}) == ""
-
-
-def test_source_path_strips_whitespace() -> None:
-    assert pl.record_source_path({"target_file": "  a.py \n"}) == "a.py"
+    assert pl.record_source_path(record) == expected
 
 
 @pytest.mark.parametrize("value", [None, "not-a-mapping", 42, ["a.py"]])
@@ -49,12 +47,9 @@ def test_budget_defaults_when_nothing_is_configured() -> None:
     assert pl.patch_budget(None) == pl.DEFAULT_PATCH_BUDGET
 
 
-def test_budget_honours_a_configured_override() -> None:
-    assert pl.patch_budget(5) == 5
-
-
-def test_budget_accepts_a_numeric_string() -> None:
-    assert pl.patch_budget("7") == 7
+@pytest.mark.parametrize(("value", "expected"), [(5, 5), ("7", 7)], ids=["int", "numeric-string"])
+def test_budget_honours_a_configured_override(value: Any, expected: int) -> None:
+    assert pl.patch_budget(value) == expected
 
 
 @pytest.mark.parametrize("value", [0, -1, "0", "-4"])
@@ -192,41 +187,34 @@ def test_covers_matches_on_the_source_file_alone() -> None:
     """A whole-file overwrite retires every queued patch on that file, whoever owns them."""
     stack = pl.IntegratedStack.of([{"action": "integrate", "kernel_id": "k9", "target_file": "/repo/a.py"}])
 
-    assert stack.covers(kernel_ids=("k1",), task_group_key="g1", source_file="/repo/a.py") is True
+    assert stack.covers(kernel_id="k1", task_group_key="g1", source_file="/repo/a.py") is True
 
 
 def test_covers_reads_a_source_path_the_way_a_record_spells_it() -> None:
     stack = pl.IntegratedStack.of([{"action": "integrate", "source_file": "  /repo/a.py "}])
 
-    assert stack.covers(kernel_ids=(), task_group_key="", source_file="/repo/a.py") is True
+    assert stack.covers(kernel_id="", task_group_key="", source_file="/repo/a.py") is True
 
 
 def test_a_fusion_row_covers_like_an_integrate_row() -> None:
     stack = pl.IntegratedStack.of([{"action": "fusion", "kernel_id": "k2"}])
 
-    assert stack.covers(kernel_ids=("k1", "k2"), task_group_key="", source_file="") is True
+    assert stack.covers(kernel_id="k2", task_group_key="", source_file="") is True
 
 
 def test_a_non_integrating_row_covers_nothing() -> None:
     stack = pl.IntegratedStack.of([None, {"action": "benchmark", "kernel_id": "k1", "target_file": "/repo/a.py"}])
 
-    assert stack.covers(kernel_ids=("k1",), task_group_key="", source_file="/repo/a.py") is False
+    assert stack.covers(kernel_id="k1", task_group_key="", source_file="/repo/a.py") is False
 
 
-def test_covers_is_false_without_members_and_without_a_source_match() -> None:
+def test_covers_is_false_for_another_kernel_on_another_file() -> None:
     stack = pl.IntegratedStack.of([{"action": "integrate", "kernel_id": "k9", "target_file": "/repo/a.py"}])
 
-    assert stack.covers(kernel_ids=(), task_group_key="g1", source_file="/repo/b.py") is False
-
-
-def test_covers_honours_a_task_group_alias() -> None:
-    """A task renamed mid-run is still the task the stack already landed."""
-    stack = pl.IntegratedStack.of([{"action": "integrate", "task_group_key": "old"}])
-
-    assert stack.covers(kernel_ids=("k1",), task_group_key="new", source_file="", task_group_aliases={"old"}) is True
+    assert stack.covers(kernel_id="k1", task_group_key="g1", source_file="/repo/b.py") is False
 
 
 def test_covers_refuses_an_unrelated_task_group_key() -> None:
     stack = pl.IntegratedStack.of([{"action": "integrate", "task_group_key": "other"}])
 
-    assert stack.covers(kernel_ids=("k1",), task_group_key="g1", source_file="") is False
+    assert stack.covers(kernel_id="k1", task_group_key="g1", source_file="") is False

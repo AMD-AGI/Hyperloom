@@ -21,6 +21,7 @@ import pytest
 from hyperloom.inference_optimizer.session.paths import db_path_for
 from hyperloom.inference_optimizer.session.resume_guard import ResumeBlocked, ensure_resume_safe
 from hyperloom.orchestrator.state.task_registry import TaskSpec
+from ._lease_helpers import lane_holders
 
 
 def test_real_coordinator_database_path_is_checked_before_resume(tmp_path):
@@ -127,7 +128,6 @@ def test_unobserved_terminal_holder_keeps_open_round_blocked(tmp_path, with_leas
     path = _database(tmp_path)
     _task(path, state="cancelled", evidence={"reason": "cancelled_in_flight"})
     _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
-    _execute(path, "INSERT INTO leases VALUES ('bringup_round', 'round-1', 'task-1', 0, '')")
     if with_lease:
         _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, 'local')")
     before = path.read_bytes()
@@ -145,7 +145,6 @@ def test_completed_or_unstarted_holder_without_resources_can_resume(tmp_path, st
     path = _database(tmp_path)
     _task(path, state=state, evidence={"reason": "completed"})
     _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
-    _execute(path, "INSERT INTO leases VALUES ('bringup_round', 'round-1', 'task-1', 0, '')")
 
     ensure_resume_safe(tmp_path, owner_scope="local")
 
@@ -168,7 +167,6 @@ def test_open_round_uses_latest_cleanup_outcome(tmp_path, state, appended, confi
             history.append({"progress": {"message": "completion recorded"}})
             db.execute("UPDATE tasks SET history=?", (json.dumps(history),))
     _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
-    _execute(path, "INSERT INTO leases VALUES ('bringup_round', 'round-1', 'task-1', 0, '')")
     before = path.read_bytes()
 
     if confirmed:
@@ -257,10 +255,6 @@ def test_current_schema_round_holder_without_unknown_execution_is_allowed(tmp_pa
             "INSERT INTO bringup_rounds (round_id, state, holder_task_id, opened_unix, renewed_unix, expires_unix) "
             "VALUES ('round-1', 'open', 'task-1', 1, 1, 2)"
         )
-        db.execute(
-            "INSERT INTO leases (lane, holder_id, task_id, action, pid, acquired_at, expires_at) "
-            "VALUES ('bringup_round', 'round-1', 'task-1', 'bringup_round', 0, 'old', 'old')"
-        )
     before = path.read_bytes()
     ensure_resume_safe(tmp_path, owner_scope="local")
     assert path.read_bytes() == before
@@ -294,7 +288,7 @@ async def test_matching_scope_dead_holder_reaches_existing_reaper(tmp_path, monk
         assert await tasks.reclaim_dead_running() == ["task-1"]
         assert await leases.reap_dead_holders()
         assert (await tasks.get("task-1")).state == "failed"
-        assert await leases.lane_holders() == {}
+        assert await lane_holders(leases) == {}
     finally:
         db.close()
 
@@ -303,7 +297,7 @@ async def test_matching_scope_dead_holder_reaches_existing_reaper(tmp_path, monk
 async def test_current_handoff_to_unstarted_holder_remains_resumable(tmp_path):
     from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
     from hyperloom.orchestrator.bus.storage.schema import ensure_schema
-    from hyperloom.orchestrator.state.round_store import RoundRequest, RoundStore
+    from hyperloom.orchestrator.state.round_store import RoundStore
     from hyperloom.orchestrator.state.task_registry import TaskRegistry
 
     path = db_path_for(tmp_path)
@@ -317,15 +311,13 @@ async def test_current_handoff_to_unstarted_holder_remains_resumable(tmp_path):
             await tasks.create_or_return_existing(
                 TaskSpec(kind="baseline", params={}, idempotency_key=task_id, task_id=task_id)
             )
-        opened = await rounds.open(
-            "round-1", RoundRequest(now_unix=1, request_id="open"), holder_task_id="first", lease_sec=1
-        )
+        opened = await rounds.open("round-1", now_unix=1, holder_task_id="first", lease_sec=1)
         assert opened.ok
         await tasks.transition("first", "running")
         await tasks.transition("first", "succeeded", evidence={"reason": "completed"})
         handed_off = await rounds.handoff(
             await rounds.get("round-1"),
-            RoundRequest(now_unix=2, request_id="handoff"),
+            now_unix=2,
             new_holder_task_id="next",
             lease_sec=1,
         )
@@ -406,6 +398,7 @@ def test_wal_ownership_is_seen_without_changing_database_or_history(tmp_path):
 @pytest.mark.parametrize("residual", ["foreign", "cancelled", "matching", "older_schema"])
 def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkeypatch, capsys, residual):
     import hyperloom.inference_optimizer.cli as cli
+    from hyperloom.inference_optimizer.cli import session_resume
     from hyperloom.orchestrator.bus import resource_lock
 
     monkeypatch.setattr(os, "environ", os.environ.copy())
@@ -434,20 +427,21 @@ def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkey
     monkeypatch.setattr(cli, "_preflight", Mock(return_value={}))
     monkeypatch.setattr(cli, "_resolve_models_for_run", Mock())
     monkeypatch.setattr(cli, "_preflight_agentx_backend", Mock())
+    monkeypatch.setattr(cli, "_check_codex_sandbox", Mock())
     monkeypatch.setattr(resource_lock, "local_owner_scope", lambda: "local")
     lock = Mock()
-    monkeypatch.setattr(cli, "_acquire_session_lock_or_exit", Mock(return_value=lock))
+    monkeypatch.setattr(session_resume, "_acquire_session_lock_or_exit", Mock(return_value=lock))
     install = Mock()
-    monkeypatch.setattr(cli, "_persist_install_event", install)
+    monkeypatch.setattr(session_resume, "_persist_install_event", install)
     coordinator = Mock(side_effect=AssertionError("execution must not start"))
     monkeypatch.setattr(cli, "Coordinator", coordinator)
     resume_leg = Mock(side_effect=AssertionError("resume history must not change"))
-    monkeypatch.setattr(cli, "_begin_resume_leg", resume_leg)
+    monkeypatch.setattr(session_resume, "_begin_resume_leg", resume_leg)
 
     class AdmissionPassed(Exception):
         pass
 
-    monkeypatch.setattr(cli, "load_manifest", Mock(side_effect=AdmissionPassed))
+    monkeypatch.setattr(session_resume, "load_manifest", Mock(side_effect=AdmissionPassed))
     args = cli._build_parser().parse_args(["optimize", "--resume-from", str(session_dir)])
     if residual == "matching":
         with pytest.raises(AdmissionPassed):
@@ -462,7 +456,7 @@ def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkey
         err = capsys.readouterr().err
         if residual == "older_schema":
             assert (
-                "ERROR: --resume-from coordinator.db is at schema version 6, older than this build's 8: sessions "
+                "ERROR: --resume-from coordinator.db is at schema version 6, older than this build's 9: sessions "
                 "created before this release cannot be resumed. Finish the session under the build that started "
                 "it, or start a new session."
             ) in err.splitlines()
@@ -488,7 +482,7 @@ def _recover_args(tmp_path, **changes):
         session_dir=tmp_path,
         force=False,
         confirm_stopped="task-1",
-        confirmation_reason="Verified process tree and Ray actors stopped; secret-ticket",
+        confirmation_reason="Verified process tree and remote workers stopped; secret-ticket",
     )
     values.update(changes)
     return argparse.Namespace(**values)
@@ -541,22 +535,6 @@ def test_confirmation_cli_rejects_bad_argument_pairs_before_reports(tmp_path, mo
     confirm.assert_not_called()
 
 
-def test_confirmation_cli_keeps_old_namespace_compatible(tmp_path, monkeypatch):
-    recover = _recover_module()
-    status_probe = Mock(
-        return_value=dict(
-            close_done=True, breakdown_exists=True, breakdown_recorded=True, counts_final=True, looks_complete=True
-        )
-    )
-    monkeypatch.setattr(recover, "_session_recovery_status", status_probe)
-    args = argparse.Namespace(session_dir=tmp_path, force=False)
-
-    result = recover._run_recover_session(args)
-
-    assert result == 0
-    status_probe.assert_called_once_with(tmp_path.resolve())
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="CLI parser imports require POSIX fcntl")
 def test_confirmation_parser_accepts_only_explicit_task_arguments(tmp_path):
     from hyperloom.inference_optimizer.cli.parser import _build_parser
@@ -580,7 +558,7 @@ def test_confirmation_parser_accepts_only_explicit_task_arguments(tmp_path):
 
 
 _CONFIRMED_AT = "2026-09-18T12:00:00+00:00"
-_CONFIRMATION_REASON = "Verified the entire process tree and every Ray actor stopped"
+_CONFIRMATION_REASON = "Verified the entire process tree and every remote worker stopped"
 
 
 def _confirm_in_sqlite(path, *, task_id="task-1", reason=_CONFIRMATION_REASON):
@@ -606,7 +584,6 @@ def test_confirmation_clears_only_target_execution_with_durable_audit(tmp_path):
     _task(path, state="queued", task_id="other-task")
     for lane, holder, task in [
         ("benchmark_lane", "execution-1", "task-1"),
-        ("bringup_round", "round-1", "task-1"),
         ("other_lane", "execution-2", "other-task"),
     ]:
         _execute(path, "INSERT INTO leases VALUES (?, ?, ?, 123, '')", (lane, holder, task))
@@ -614,7 +591,6 @@ def test_confirmation_clears_only_target_execution_with_durable_audit(tmp_path):
     _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker-0', 'task-1')")
     _execute(path, "INSERT INTO gpu_leases VALUES (1, 'worker-1', 'other-task')")
     before_rounds = _rows(path, "bringup_rounds")
-    before_round_leases = [row for row in _rows(path, "leases") if row["lane"] == "bringup_round"]
     before_other = _rows(path, "tasks")[1]
     with pytest.raises(ResumeBlocked):
         ensure_resume_safe(tmp_path, owner_scope="local")
@@ -640,7 +616,6 @@ def test_confirmation_clears_only_target_execution_with_durable_audit(tmp_path):
     assert outcome["task_id"] == "task-1" and outcome["state"] == "cancelled" and outcome["result"] == {}
     assert outcome["error"] and outcome["error_class"] == "operator_confirmed_stopped"
     assert _rows(path, "bringup_rounds") == before_rounds
-    assert [row for row in _rows(path, "leases") if row["lane"] == "bringup_round"] == before_round_leases
     assert _rows(path, "gpu_leases") == [{"gpu_id": 1, "holder_id": "worker-1", "task_id": "other-task"}]
     with pytest.raises(ResumeBlocked, match="other-task"):
         ensure_resume_safe(tmp_path, owner_scope="local")
@@ -688,7 +663,6 @@ def test_confirmation_does_not_cancel_clean_or_unstarted_task(tmp_path, state, o
     _task(path, state=state, evidence={"reason": "completed"})
     if open_round:
         _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
-        _execute(path, "INSERT INTO leases VALUES ('bringup_round', 'round-1', 'task-1', 0, '')")
     before = path.read_bytes()
     result = _confirm_in_sqlite(path)
     assert result == dict(status="nothing_to_confirm", task_id="task-1", released_leases=0, released_gpu_leases=0)
@@ -696,14 +670,13 @@ def test_confirmation_does_not_cancel_clean_or_unstarted_task(tmp_path, state, o
 
 
 @pytest.mark.parametrize("scope", ["local", "foreign", " ", 0])
-@pytest.mark.parametrize("lane", ["benchmark_lane", "bringup_round"])
-def test_confirmation_rejects_any_nonempty_or_invalid_target_scope(tmp_path, scope, lane):
+def test_confirmation_rejects_any_nonempty_or_invalid_target_scope(tmp_path, scope):
     from hyperloom.inference_optimizer.session.resume_guard import CleanupConfirmationError
 
     path = _database(tmp_path)
     _task(path)
     _execute(path, "INSERT INTO leases VALUES ('other_lane', 'empty-owner', 'task-1', 123, '')")
-    _execute(path, "INSERT INTO leases VALUES (?, 'owner', 'task-1', 123, ?)", (lane, scope))
+    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'owner', 'task-1', 123, ?)", (scope,))
     _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker-0', 'task-1')")
     before = path.read_bytes()
     with pytest.raises(CleanupConfirmationError, match="scope"):
@@ -804,21 +777,6 @@ def test_confirmation_sql_failure_rolls_back_history_and_all_releases(tmp_path, 
     assert path.read_bytes() == before
 
 
-def test_confirmation_requires_fcntl_before_acquiring_session_lock(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.session import lock, resume_guard
-
-    path = _database(tmp_path)
-    _task(path)
-    before = path.read_bytes()
-    monkeypatch.setattr(lock, "fcntl", None)
-    acquire = Mock(side_effect=AssertionError("non-exclusive fallback must not be used"))
-    monkeypatch.setattr(lock.SessionLock, "acquire", acquire)
-    with pytest.raises(resume_guard.CleanupConfirmationError, match="POSIX|fcntl"):
-        resume_guard.confirm_task_stopped(tmp_path, task_id="task-1", reason=_CONFIRMATION_REASON)
-    acquire.assert_not_called()
-    assert path.read_bytes() == before
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="Confirmation requires a real POSIX flock")
 def test_confirmation_public_uses_real_session_lock_and_existing_database(tmp_path):
     from hyperloom.inference_optimizer.session.lock import SessionLock
@@ -887,8 +845,7 @@ async def test_confirmation_leaves_round_fence_and_events_for_existing_reconcile
     from hyperloom.orchestrator.bringup.reconcile import ReconcileLinks, Reconciler, ReconcileStores
     from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
     from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
-    from hyperloom.orchestrator.state.round_store import EXPIRED_REAPED, RoundRequest, RoundStore
-    from hyperloom.orchestrator.policy.projection import ResourceFacts
+    from hyperloom.orchestrator.state.round_store import EXPIRED_REAPED, RoundStore
     from hyperloom.orchestrator.state.shared_state import SharedState
     from hyperloom.orchestrator.state.task_registry import TaskRegistry
 
@@ -903,24 +860,19 @@ async def test_confirmation_leaves_round_fence_and_events_for_existing_reconcile
         )
         await tasks.transition("task-1", "running")
         await tasks.transition("task-1", "cancelled", evidence={"reason": "cancelled_in_flight"})
-        opened = await rounds.open(
-            "round-1", RoundRequest(now_unix=1, request_id="open"), holder_task_id="task-1", lease_sec=1
-        )
+        opened = await rounds.open("round-1", now_unix=1, holder_task_id="task-1", lease_sec=1)
         assert opened.ok
         reconciler = Reconciler(
             ReconcileStores(rounds=rounds, tasks=tasks, locks=SqliteLeaseBackend(db)),
             SharedState(),
             links=ReconcileLinks(
-                resources=ResourceFacts(),
-                proposals=dict,
-                drop_proposal=lambda _pending, _reason: None,
                 session_dir=tmp_path,
                 result_pending=lambda _task_id: False,
             ),
         )
         report = await reconciler.run(2_000_000_000)
         assert not report.settled and not report.failures
-        before = {table: _rows(path, table) for table in ("bringup_rounds", "leases", "events", "round_events")}
+        before = {table: _rows(path, table) for table in ("bringup_rounds", "leases", "events")}
         old_updated_at = (await tasks.get("task-1")).updated_at
 
         result = _confirm_in_sqlite(path)

@@ -31,11 +31,9 @@ import yaml
 from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.inference_optimizer.framework_registry import FRAMEWORKS
 from hyperloom.measure.farm import Farm, FarmError, locate_package, server_python
-from hyperloom.measure.framework.table_modules import stale_table_modules
 from hyperloom.measure.jit.key import AITER_PACKAGE
-from hyperloom.measure.jit.modules import config_path, env_touched_entries, module_build_limit_sec, read_config
-from hyperloom.measure.jit.prewarmed import unlike_prewarmed
-from hyperloom.measure.runner.own_jit import point_configs, server_environments
+from hyperloom.measure.jit.modules import module_build_limit_sec
+from hyperloom.measure.runner.own_jit import point_configs, server_environments, stale_entries
 from hyperloom.measure.socket import TestCall
 
 __all__ = ["WATCHDOG_MARGIN_SEC", "raise_rebuild_watchdog", "rebuild_watchdog_sec"]
@@ -58,7 +56,6 @@ def raise_rebuild_watchdog(
     call: TestCall,
     farm: Farm | None,
     environ: Mapping[str, str],
-    cwd: Path,
     built: Collection[str] = (),
     gfx_arch: str | None = None,
 ) -> str | None:
@@ -72,7 +69,7 @@ def raise_rebuild_watchdog(
     configs = point_configs(call)
     if not configs:
         return None
-    stale = _stale_modules(configs, server_environments(call, configs, environ), environ, farm, cwd, gfx_arch)
+    stale = _stale_modules(call, configs, environ, farm, gfx_arch)
     modules = stale | set(built)
     if not modules:
         return None
@@ -92,30 +89,18 @@ def raise_rebuild_watchdog(
 
 
 def _stale_modules(
-    configs: list[dict],
-    servers: list[dict[str, str]],
-    environ: Mapping[str, str],
-    farm: Farm | None,
-    cwd: Path,
-    gfx_arch: str | None,
+    call: TestCall, configs: list[dict], environ: Mapping[str, str], farm: Farm | None, gfx_arch: str | None
 ) -> frozenset[str]:
     """The module config entries the servers' tuned tables, or the build variables they set otherwise than ``environ``
     (or than the prewarm built a module of the image under), make stale, as the aiter they import resolves them (the
     farm's, when it rebuilds aiter); none when the image has no aiter or its module config cannot be read."""
+    servers = server_environments(call, configs, environ)
     try:
-        image = locate_package(AITER_PACKAGE, server_python(configs[0], default="python3"), cwd)
+        image = locate_package(AITER_PACKAGE, server_python(configs[0], default="python3"), Path(call.cwd))
     except FarmError:
         return frozenset()
     package = farm.site / AITER_PACKAGE if farm is not None and AITER_PACKAGE in farm.packages else image
-    try:
-        config = read_config(config_path(package))
-    except (OSError, ValueError):
-        return frozenset()
-    return (
-        stale_table_modules(config, image, package, servers)
-        | env_touched_entries(config, servers, environ, gfx_arch)
-        | unlike_prewarmed(image / "jit", servers, gfx_arch)
-    )
+    return stale_entries(package, image, servers, environ, gfx_arch)[1]
 
 
 def _with_watchdog(config: dict[str, Any], seconds: int) -> bool:

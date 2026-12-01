@@ -35,7 +35,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import (
     LaneRunFields,
 )
 from ..actions.stop_attribution import stopped_by_the_run_class
-from ..state.analysis_failures import analysis_skip_reason, remembered_trace_failure
+from ..state.analysis_failures import analysis_skip_reason, no_gpu_trace_reason
 from ..state.task_registry import TERMINAL_STATES, TaskNotFound, TaskSpec
 from ..bus.message_bus import Message
 from ..kernel import kernel_decisions
@@ -45,7 +45,8 @@ from .kernel_geak_promotion import _GeakPromotionMixin, _covered_step
 from .kernel_gemm_tuning import _GemmTuningMixin, _first_text
 
 if TYPE_CHECKING:
-    from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import KernelEventRecorder
+    from hyperloom.inference_optimizer.breakdown.recorder.kernel_event_recorder import KernelEventRecorder
+    from ..kernel.campaign_baseline import RepoBaseline
     from .machine import Transition
 
 log = _logging.getLogger(__name__)
@@ -276,7 +277,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
         reprofile_task = _covered_step(task_kind, params, idempotency_key=f"internal-analysis-{idempotency_reason}")
         try:
             await self.sub.execute_covered(reprofile_task)
-        except (OSError, RuntimeError):  # the kernel-entry reprofile step, recorded as dispatch_failed
+        except (OSError, RuntimeError, ValueError):  # the kernel-entry reprofile step, recorded as dispatch_failed
             log.exception("kernel-entry reprofile failed; the phase proceeds on the existing snapshot")
             _note_reprofile(replace(attempt, ran=True, skipped_reason="dispatch_failed"))
             return
@@ -305,7 +306,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
 
     def _open_kernel_timeline(self, *, route: str, route_reason: str, from_phase: str) -> None:
         """Open the kernel timeline event for this KERNEL entry."""
-        from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import make_kernel_recorder
+        from hyperloom.inference_optimizer.breakdown.recorder.kernel_event_recorder import make_kernel_recorder
 
         state = self.shared_state
         recorder = make_kernel_recorder(
@@ -624,7 +625,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
         from_phase = str((ctx.task.params or {}).get("from_phase") or "")
         if self.geak_enabled():
             # GEAK owns the whole KERNEL_AGENT phase: one in-process e2e run seeded with the best config so far, then
-            # hand straight to SWEEP.
+            # hand straight to CYCLE_END.
             await self._run_geak_kernel_phase(from_phase=from_phase)
             return {"status": "ok", "route": "geak"}
         if not self._gemm_tuning_required_before_kernel_opt():
@@ -670,7 +671,6 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
                 "orchestration",
                 "response",
                 {
-                    "in_reply_to": "",
                     "kind": "run_gemm_tuning_done",
                     "status": status,
                     "result": result,
@@ -765,12 +765,13 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
         # they left is part of what the server is now running. Committing it is
         # what lets a campaign name its own baseline -- the diff's starting
         # point, and the state a borrowed repository is handed back at.
-        baselines: dict[str, object] = {}
+        baselines: dict[str, RepoBaseline] = {}
         try:
-            from ..kernel.campaign_baseline import seal_campaign_baseline
+            from ..kernel.campaign_baseline import seal_campaign_baseline, served_import_roots
 
             baselines = seal_campaign_baseline(
-                self.shared_state,
+                served_import_roots(self.shared_state),
+                session_dir=self.session_dir,
                 session_id=str(self.shared_state.session_id or self.session_dir.name),
                 macro_cycle=int(self.shared_state.macro_cycle or 0),
             )
@@ -785,10 +786,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
 
         env_spec = self._coord.writeback.build_env_spec()
         handoff_dir = write_forge_handoff(
-            self.shared_state,
-            env_spec=env_spec,
-            handoff_dir=handoff_dir,
-            baselines=baselines,
+            self.shared_state, env_spec=env_spec, handoff_dir=handoff_dir, repositories=baselines
         )
         log.info("KERNEL entry: wrote Forge handoff to %s", handoff_dir)
         await self._run_kernel_rewrite_controller(handoff_dir, attempt_dir, baselines)
@@ -828,7 +826,9 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
         # ``state.json`` itself and must not be able to report a budget other than the one it was given.
         return {**attempt, **result, **{key: attempt[key] for key in _CONTROLLER_ATTEMPT_FACTS}}
 
-    async def _integrate_controller_output(self, result: dict[str, Any], output_dir: Path) -> None:
+    async def _integrate_controller_output(
+        self, result: dict[str, Any], output_dir: Path, baselines: Mapping[str, RepoBaseline]
+    ) -> None:
         if int(result.get("patch_count") or 0) <= 0:
             result["integration"] = {
                 "status": "not_run",
@@ -848,6 +848,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
                     shared_state=self.shared_state,
                     record_keep=self._coord.writeback.record_integrate_keep,
                 ),
+                repositories=baselines,
                 admit_round=lambda rounds_run: controller_round_stop(self.shared_state, rounds_run),
             )
             result["integration"] = integration.to_dict()
@@ -876,7 +877,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
         )
 
     async def _run_kernel_rewrite_controller(
-        self, handoff_dir: Path, output_dir: Path, baselines: dict[str, object]
+        self, handoff_dir: Path, output_dir: Path, baselines: dict[str, RepoBaseline]
     ) -> None:
         """Run one Controller attempt without preselecting operators."""
         from ..kernel.controller_submit import record_controller_llm_usage
@@ -900,7 +901,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
             log.exception("KERNEL entry: reclaiming the campaign repositories failed")
         if result["status"] == "cancelled":  # unsettled: the resumed entry runs a fresh Controller
             return
-        await self._integrate_controller_output(result, output_dir)
+        await self._integrate_controller_output(result, output_dir, baselines)
         self._record_kernel_rewrite_controller_timeline(result)
         self.shared_state.kernel_rewrite_controller_result = result
         self._file_controller_integration_failure(result)
@@ -912,7 +913,6 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
                 "orchestration",
                 "response",
                 {
-                    "in_reply_to": "",
                     "kind": "kernel_rewrite_controller_done",
                     "status": result.get("status", "failed"),
                     "result": result,
@@ -1017,7 +1017,6 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
                     "orchestration",
                     "response",
                     {
-                        "in_reply_to": "",
                         "kind": "run_fusion_done",
                         "status": status,
                         "result": result,
@@ -1065,7 +1064,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
             if record is not None:
                 queued += 1
         log.info(
-            "KERNEL entry: queued %d/%d fusion sibling(s) for SWEEP-entry integrate (refused=%s)",
+            "KERNEL entry: queued %d/%d fusion sibling(s) for CYCLE_END-entry integrate (refused=%s)",
             queued,
             len(outcome.patches),
             refused or "none",
@@ -1089,7 +1088,7 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
     def _needs_roofline_for_watermark(self) -> bool:
         """True iff projected tput crossed the watermark over ``last_roofline_tput`` (False until PRELUDE roofline ran, or while auto_roofline_pending_task_id is in-flight)."""
         state = self.shared_state
-        if str(state.gpu_trace_unsupported_reason or ""):
+        if no_gpu_trace_reason(state):
             return False
         try:
             last_rl = float(state.last_roofline_tput or 0.0)
@@ -1168,31 +1167,3 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
             ROOFLINE_WATERMARK_RATIO,
         )
         return True
-
-    def cached_kernel_request(self, kind: str, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """Return the result to serve without running the handler: the trace's last successful analysis
-        (``last_trace_analyze``), else a failure the same trace is known to reproduce; ``None`` to run it.
-        """
-        if kind != "trace_analyze":
-            return None
-        return self._cached_trace_analysis(payload) or remembered_trace_failure(self.shared_state, payload)
-
-    def _cached_trace_analysis(self, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """The last successful analysis of ``payload``'s trace, when its candidates are still on disk."""
-        cached = self.shared_state.last_trace_analyze or {}
-        if not isinstance(cached, dict) or not cached:
-            return None
-        trace_input = payload.get("trace_input") or payload.get("trace_dir")
-        if not trace_input or trace_input != cached.get("trace_input"):
-            return None
-        candidates_path = cached.get("candidates_path")
-        if not candidates_path or not Path(candidates_path).exists():
-            return None
-        return {
-            "status": "ok",
-            "candidates_path": candidates_path,
-            "hot_kernels_top15": cached.get("hot_kernels_top15", []),
-            "reusable_native_kernel_ids": cached.get("reusable_native_kernel_ids", []),
-            "cached_at": cached.get("ts"),
-            "note": "served from shared_state.last_trace_analyze cache",
-        }

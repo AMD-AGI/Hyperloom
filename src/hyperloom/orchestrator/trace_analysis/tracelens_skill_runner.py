@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
 import yaml
-from TraceLens.Agent.Analysis.utils.config_utils import check_config
+from TraceLens.Agent.Analysis.utils.config_utils import SCOPE_MULTI_TRACE, SCOPE_STANDALONE, check_config
+from TraceLens.Reporting.aggregate_perf_reports import POLICY_BY_NODE
 
 from hyperloom.common.codex_session import (
     CodexSessionConfig,
@@ -38,14 +39,13 @@ from hyperloom.common.codex_session import (
 from hyperloom_common.llm import llm_config
 from hyperloom.common.deepseek_task import DeepSeekTaskRequest
 from hyperloom_common.llm.llm_config import DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, claude_sdk_env_options
-from ._capture_shapes import is_capture_dir_name
+from ._capture_shapes import discover_capture_folder
 from ._literal_utils import LITERAL_EVAL_ERRORS as _LITERAL_EVAL_ERRORS
 from ._literal_utils import safe_literal_eval as _safe_literal_eval
 from ._task_group_contract import (
     build_operator_identity,
     finalize_task_groups,
     is_native_source,
-    legacy_operator_identity_keys,
     operator_identity_key,
 )
 
@@ -172,7 +172,7 @@ _TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed",
 
 def _terminal_task_statuses() -> frozenset[str]:
     try:
-        from claude_agent_sdk import TERMINAL_TASK_STATUSES  # type: ignore[import-not-found]
+        from claude_agent_sdk import TERMINAL_TASK_STATUSES
     except ImportError:
         return _TERMINAL_TASK_STATUSES
     return frozenset(str(s) for s in TERMINAL_TASK_STATUSES)
@@ -181,11 +181,13 @@ def _terminal_task_statuses() -> frozenset[str]:
 class _InFlight:
     """Whether the run is waiting on work that emits no SDK message until it ends.
 
-    That is a foreground tool call, or a background task (an async sub-agent)
-    whose launching tool call already returned. A background task is tracked by
-    id from ``TaskStartedMessage`` until a ``TaskNotificationMessage`` or a
-    ``TaskUpdatedMessage`` with a terminal status, which is how the SDK says
-    active task ids must be cleared.
+    That is a foreground tool call, or a background task (an async sub-agent, or
+    a shell the CLI moved to the background) whose launching tool call already
+    returned. A background task is tracked by id from ``TaskStartedMessage``
+    until a ``TaskNotificationMessage`` or a ``TaskUpdatedMessage`` with a
+    terminal status, which is how the SDK says active task ids must be cleared.
+    A ``ResultMessage`` does not clear it: the CLI ends the turn while the task
+    still runs, and starts the next turn from the task's notification.
     """
 
     def __init__(self) -> None:
@@ -204,11 +206,9 @@ class _InFlight:
             self.tool = False
         name = type(message).__name__
         task_id = str(getattr(message, "task_id", "") or "")
-        if name == "ResultMessage":
-            self.tasks.clear()
-        elif not task_id:
+        if not task_id:
             return
-        elif name == "TaskStartedMessage":
+        if name == "TaskStartedMessage":
             self.tasks.add(task_id)
         elif name == "TaskNotificationMessage":
             self.tasks.discard(task_id)
@@ -276,7 +276,8 @@ def write_run_config(
         trace_path (Path): The trace to analyse.
         platform (str): The target platform name.
         analysis_mode (str): ``"default"`` or ``"inference"``.
-        capture_folder (Path | None): Graph-capture folder; omitted when ``None``.
+        capture_folder (Path | None): Graph-capture folder; omitted when ``None``. TraceLens accepts one only
+            under ``"inference"``, and refusing the rest here is what reports an operator's wrong ``--capture-folder``.
 
     Returns:
         Path: The path of the written ``run.yaml``.
@@ -294,47 +295,28 @@ def write_run_config(
     return config_path
 
 
-def discover_capture_folder(trace_input: Path, trace_files: list[Path]) -> Path | None:
-    """Find a graph-capture folder near a torch_trace input.
+def write_multi_trace_run_config(*, output_dir: Path, jobs: list[dict[str, Any]], analysis_mode: str) -> Path:
+    """Write the ``combine_by_node`` multi-trace run config for ``jobs``, the first job being the focus.
 
-    Scans the trace input directory and the first trace file's neighbourhood for
-    a subdirectory whose name matches the shared capture-directory shape, so a
-    layout that ranking already demotes is also a layout discovery can find.
-    Matching by shape rather than by two hard-coded names is what lets an
-    unpatched SGLang's ``graph_capture_profile/`` through, so the capture folder
-    is passed on whenever the workload trace was picked.
-
-    Args:
-        trace_input (Path): The trace input path (file or directory).
-        trace_files (list[Path]): Discovered trace files; only the first is used.
-
-    Returns:
-        Path | None: The capture folder if one exists nearby, else ``None``.
+    Checked with TraceLens's ``check_config`` under the ``multi_trace`` scope; job paths are made absolute. A rejected
+    config raises ``ConfigError``.
     """
-
-    capture_dir_priority = ("capture_traces", "graph_capture_profile", "graph_capture")
-    search_roots: list[Path] = []
-    if trace_input.is_dir():
-        search_roots.append(trace_input)
-    for trace_file in trace_files[:1]:
-        search_roots.extend([trace_file.parent, trace_file.parent.parent])
-    seen: set[Path] = set()
-    for root in search_roots:
-        if root in seen or not root.is_dir():
-            continue
-        seen.add(root)
-        try:
-            children = [child for child in root.iterdir() if child.is_dir()]
-        except OSError:
-            continue
-        children_by_name = {child.name.lower(): child for child in children}
-        for name in capture_dir_priority:
-            if child := children_by_name.get(name):
-                return child
-        for child in sorted(children):
-            if is_capture_dir_name(child.name):
-                return child
-    return None
+    resolved = []
+    for job in jobs:
+        entry = {**job, "trace_path": str(Path(job["trace_path"]).resolve())}
+        if job.get("capture_folder"):
+            entry["capture_folder"] = str(Path(job["capture_folder"]).resolve())
+        resolved.append(entry)
+    config = {
+        "analysis_mode": analysis_mode,
+        "output_dir": str(output_dir.resolve()),
+        "aggregation": {"policy": POLICY_BY_NODE},
+        "jobs": resolved,
+    }
+    check_config(config, SCOPE_MULTI_TRACE)
+    config_path = output_dir / RUN_CONFIG_NAME
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    return config_path
 
 
 @dataclass(frozen=True)
@@ -348,6 +330,8 @@ class TraceLensSkillRequest:
         tracelens_internal_root: The TraceLens-internal root, ``None`` in OSS-only mode.
         capture_folder: Graph-capture folder, read only as the Codex runner's
             write scope; the run config already names it.
+        scope: The TraceLens scope the skill runs the config under.
+        extra_capture_folders: Further graph-capture folders the run config names, writable like ``capture_folder``.
     """
 
     skill_path: Path
@@ -355,6 +339,8 @@ class TraceLensSkillRequest:
     tracelens_root: Path
     tracelens_internal_root: Path | None
     capture_folder: Path | None
+    scope: str = SCOPE_STANDALONE
+    extra_capture_folders: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -384,7 +370,7 @@ class _StreamIdleBounds:
 
 
 def build_orchestrator_prompt(request: TraceLensSkillRequest) -> str:
-    """Prompt an agent to run the TraceLens standalone skill from ``run.yaml``.
+    """Prompt an agent to run the TraceLens skill from ``run.yaml`` under ``request.scope``.
 
     Provider-neutral: the same prompt drives the Claude SDK runner and the
     Codex SDK runner. The trace, platform, analysis mode and capture folder
@@ -404,12 +390,12 @@ def build_orchestrator_prompt(request: TraceLensSkillRequest) -> str:
         str(request.tracelens_internal_root) if request.tracelens_internal_root else "(not installed; OSS-only mode)"
     )
     tl_extension_text = "TraceLens_internal" if request.tracelens_internal_root else "(unset)"
-    return f"""You are running TraceLens standalone analysis for Hyperloom.
+    return f"""You are running TraceLens {request.scope} analysis for Hyperloom.
 
 Read and follow the FULL instructions in this skill file:
 {request.skill_path}
 
-Run it from config {run_config}, standalone.
+Run it from config {run_config}, {request.scope}.
 The execution context below answers the remaining Step 0 questions.
 Do not ask the user any questions; proceed with the analysis.
 
@@ -449,7 +435,7 @@ def _import_sdk() -> tuple[Any, Any]:
             the expected ``query`` / ``ClaudeAgentOptions`` attributes.
     """
     try:
-        import claude_agent_sdk as sdk  # type: ignore[import-not-found]
+        import claude_agent_sdk as sdk
     except ImportError as exc:
         spec = importlib.util.find_spec("claude_agent_sdk")
         if spec is None:
@@ -568,6 +554,8 @@ async def _drive_sdk_stream(
     Each next message is bounded by an idle timeout (inactivity, not a total budget), widened while a tool call or a
     background task is in flight because the SDK emits nothing between its launch and its result.
     """
+    from claude_agent_sdk import ClaudeSDKError
+
     sdk_error = ""
     in_flight = _InFlight()
     stream_iter = stream.__aiter__() if hasattr(stream, "__aiter__") else stream
@@ -589,8 +577,8 @@ async def _drive_sdk_stream(
             if log:
                 for text in _iter_message_text(message):
                     log(f"[claude-sdk] {text[:1000]}")
-    except Exception as exc:  # noqa: BLE001 - isolation boundary: the SDK stream, returned as sdk_error
-        # SDK may error after writing artifacts; treat artifact presence as truth.
+    except ClaudeSDKError as exc:
+        # The SDK can fail after the report landed; artifact presence decides.
         sdk_error = f"{type(exc).__name__}: {exc}"
         _log.warning("tracelens: claude SDK stream failed: %s", sdk_error, exc_info=True)
         if log:
@@ -610,7 +598,7 @@ async def _run_tracelens_skill_codex(
     The session works out of ``tracelens_root``, matching the Claude path, so
     the skill's command-prefix cache and the TraceLens CLIs' own relative paths
     resolve identically on both runners. The write scope is that workspace,
-    ``output_dir`` and ``capture_folder``; the rest of the host is readable but
+    ``output_dir`` and the capture folders; the rest of the host is readable but
     immutable. The TraceLens checkout has to stay writable because its CLIs
     write caches and intermediates into their own tree, so narrowing the
     workspace to ``output_dir`` alone would break the analysis rather than
@@ -638,7 +626,7 @@ async def _run_tracelens_skill_codex(
     codex_error = ""
     result = CodexSessionResult()
     try:
-        roots = (output_dir, capture_folder) if capture_folder else (output_dir,)
+        roots = (output_dir, *([capture_folder] if capture_folder else []), *run.request.extra_capture_folders)
         result = await codex_turn_runner(
             config=CodexSessionConfig(cwd=run.request.tracelens_root, model=model, writable_roots=roots),
             request=turn,
@@ -761,7 +749,6 @@ async def run_tracelens_skill(
             prompt=prompt,
             system_prompt=_TRACELENS_SYSTEM_PROMPT,
             cwd=tracelens_root,
-            writable=True,
             log=log,
             timeout_sec=timeout_sec,
         )
@@ -1101,7 +1088,6 @@ def aggregate_by_source_function(candidates: list[dict[str, Any]]) -> list[dict[
         }
         identity = build_operator_identity(**identity_args)
         key = operator_identity_key(**identity_args)
-        legacy_keys = legacy_operator_identity_keys(**identity_args)
         bucket = groups.get(key)
         if bucket is None:
             bucket = groups[key] = {
@@ -1109,7 +1095,6 @@ def aggregate_by_source_function(candidates: list[dict[str, Any]]) -> list[dict[
                 "task_group_key": key,
                 "operator_identity": identity,
                 "identity_route": "skill",
-                "legacy_task_group_keys": legacy_keys,
                 "operation": operation,
                 "operation_key": str(identity["operation"]),
                 "source_path": str(identity["source_path"]),
@@ -1123,8 +1108,6 @@ def aggregate_by_source_function(candidates: list[dict[str, Any]]) -> list[dict[
                 "aggregate_call_count": 0,
                 "aggregate_gpu_pct": 0.0,
             }
-        else:
-            bucket["legacy_task_group_keys"] = list(dict.fromkeys([*bucket["legacy_task_group_keys"], *legacy_keys]))
         kid = str(cand.get("kernel_id") or "") or cand.get("name") or ""
         if kid and kid not in bucket["kernel_ids"]:
             bucket["kernel_ids"].append(kid)
@@ -1151,5 +1134,6 @@ __all__ = [
     "extract_idle_pct_from_analysis_md",
     "run_tracelens_skill",
     "write_local_cmd_prefix",
+    "write_multi_trace_run_config",
     "write_run_config",
 ]

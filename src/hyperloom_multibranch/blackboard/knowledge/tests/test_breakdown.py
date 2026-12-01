@@ -13,7 +13,11 @@ import pytest
 
 from hyperloom.contracts.measurement import BuildCharge, BuildPayment
 from hyperloom.contracts.recipe import LaunchConfig, Recipe
+from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom.orchestrator.knowledge.remote_recipe.models import RemoteWriteResult
+from inference_suite import LaunchQuery, SourceSnapshot, resolve_base
+from inference_suite.contracts import BaseLaunch, Workload
+from inference_suite.recipe.resolve import UnreadSource
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import (
@@ -115,12 +119,10 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the
         "HYPERLOOM_IMAGE": "rocm/sglang:x",
     }
     sandbox = {"request_id": "r1", "sandbox_id": "sb-1", "node_name": "node-1", "same_node": True}
-    plugs = {"profile": "default", "fingerprint": "sha256:p", "sockets": {"measure": {"impl": "hosted"}}}
     (tmp_path / "hosted").mkdir()
     (tmp_path / "hosted" / "measurement_sandboxes.jsonl").write_text(
         json.dumps(sandbox) + '\n{"request_id": "r', "utf-8"
     )
-    (tmp_path / "plugs.resolved.json").write_text(json.dumps(plugs), "utf-8")
 
     for name in SESSION_VARIABLES.values():
         monkeypatch.delenv(name, raising=False)
@@ -136,7 +138,7 @@ def test_a_hosted_run_adds_the_session_block_and_its_records_under_the_names_the
         "image": "rocm/sglang:x",
         "node_name": None,
     }
-    assert (metadata["measurement_sandboxes"], metadata["plugs"]) == ([sandbox], plugs)
+    assert metadata["measurement_sandboxes"] == [sandbox]
     assert not {"specialist_resources", "container_resources", "hosted_measurement"} & set(metadata)
     assert local["session"]["claw_session_id"] is None and "measurement_sandboxes" not in local
 
@@ -156,6 +158,59 @@ def test_the_agent_runners_samples_give_each_specialists_record_and_the_containe
 
     assert (metadata["specialist_resources"], metadata["container_resources"]) == ([first, second], late)
     assert not {"specialist_resources", "container_resources"} & set(unsampled)
+
+
+def frozen_base_launch() -> BaseLaunch:
+    """A base resolved offline from the default table, as a session without InferenceX access freezes one."""
+    snapshot = SourceSnapshot(None, 1_793_000_000, unread=UnreadSource("InferenceX", "offline"))
+    query = LaunchQuery(
+        "meta-llama/Llama-3.1-8B-Instruct", "sglang", "mi355x", Workload.FIXED, (64,), isl=1024, osl=1024, tp=1
+    )
+    base = resolve_base(query, snapshot, gpus=8)
+    assert isinstance(base, BaseLaunch), base
+    return base
+
+
+def test_the_metadata_reports_where_the_frozen_base_came_from_its_image_and_topology(
+    snapshot: BlackboardSnapshot, tmp_path: Path
+) -> None:
+    base = frozen_base_launch()
+    write_base_launch(tmp_path, base)
+    document = base.to_document()
+
+    metadata = build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
+
+    assert metadata["base_launch"] == {key: document[key] for key in ("source", "image", "topology")}
+
+
+def test_no_frozen_base_gives_no_base_launch(snapshot: BlackboardSnapshot, tmp_path: Path) -> None:
+    assert "base_launch" not in build_breakdown(snapshot)["metadata"]
+    assert "base_launch" not in build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
+
+
+def test_a_base_that_fails_its_digest_check_is_logged_and_left_out(
+    snapshot: BlackboardSnapshot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = write_base_launch(tmp_path, frozen_base_launch())
+    tampered = json.loads(path.read_text(encoding="utf-8"))
+    tampered["digest"] = tampered["digest"][:-8] + "00000000"
+    path.write_text(json.dumps(tampered), encoding="utf-8")
+
+    metadata = build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
+
+    assert "base_launch" not in metadata
+    assert any("cannot be read" in r.getMessage() for r in caplog.records)
+
+
+def test_a_base_that_cannot_be_read_is_logged_and_left_out(
+    snapshot: BlackboardSnapshot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "base_launch.json").mkdir()
+
+    metadata = build_breakdown(snapshot, place=SessionPlace(toolbox_dir=tmp_path))["metadata"]
+
+    assert "base_launch" not in metadata
+    assert any("cannot be read" in r.getMessage() for r in caplog.records)
 
 
 def test_the_spend_counts_the_tokens_of_unpriced_llm_calls_beside_the_dollars(snapshot: BlackboardSnapshot) -> None:
@@ -178,10 +233,10 @@ def test_the_card_holds_count_each_lease_to_the_snapshot_and_total_them_by_branc
     snapshot: BlackboardSnapshot,
 ) -> None:
     start = snapshot.taken_at - 3600.0
-    arbor = LeaseStart("lease-1", "s1", "s1", LeaseKind.AUTONOMOUS, 2, start, gpu_ids=(4, 5))
+    agent = LeaseStart("lease-1", "s1", "s1", LeaseKind.AUTONOMOUS, 2, start, gpu_ids=(4, 5))
     forge = LeaseStart("lease-2", "tool:job-7", "s1", LeaseKind.TOOL_JOB, 1, start, tool="forge", sandbox_id="sb-1")
     # Card 4 went back after half an hour and card 5 is still out; the Forge job's one card went back after 15 min.
-    holds = (CardHold(arbor, {4: start + 1800.0}), CardHold(forge, {0: start + 900.0}, LeaseEndReason.RELEASED))
+    holds = (CardHold(agent, {4: start + 1800.0}), CardHold(forge, {0: start + 900.0}, LeaseEndReason.RELEASED))
 
     breakdown = build_breakdown(dataclasses.replace(snapshot, card_holds=holds))
 
@@ -217,3 +272,18 @@ def test_the_breakdown_is_written_as_sorted_indented_json(snapshot: BlackboardSn
     assert path == tmp_path / "export" / FILENAME
     assert json.loads(path.read_text(encoding="utf-8")) == breakdown
     assert path.read_text(encoding="utf-8").startswith('{\n  "agent_manifests"')
+
+
+@pytest.mark.parametrize(
+    ("given", "named"), [("claw-other", "claw-other"), (None, "claw-first")], ids=["another", "none"]
+)
+def test_the_breakdown_names_the_claw_session_of_the_exporting_leg_else_the_recorded_one(
+    snapshot: BlackboardSnapshot, monkeypatch: pytest.MonkeyPatch, given: str | None, named: str
+) -> None:
+    monkeypatch.delenv("CLAW_SESSION_ID", raising=False)
+    if given is not None:
+        monkeypatch.setenv("CLAW_SESSION_ID", given)
+
+    metadata = build_breakdown(snapshot, place=SessionPlace(claw_session_id="claw-first"))["metadata"]
+
+    assert metadata["session"]["claw_session_id"] == named

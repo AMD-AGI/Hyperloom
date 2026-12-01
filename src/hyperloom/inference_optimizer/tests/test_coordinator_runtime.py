@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import signal
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,22 +16,17 @@ from typing import Any
 import pytest
 
 
-from hyperloom.orchestrator.actions.executors import (
-    _multi_node_restart_settings,
-    report_executor,
-)
-from hyperloom.orchestrator.roles import (
-    Backend,
-    MockBackend,
-    MockTurn,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.actions.executors.serving import _multi_node_restart_settings
+from hyperloom.orchestrator.actions.executors import report_executor
+from hyperloom.orchestrator.roles import Backend, ClaudeBackend
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
 from hyperloom.orchestrator.loop._baseline_promotion import _BASELINE_FINGERPRINT_KEYS
 from hyperloom.orchestrator.loop.writeback import WritebackCollaborator
 from hyperloom.orchestrator.loop.proposals import ProposalsCollaborator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType, NoIntentEmitted
 from hyperloom.orchestrator.state.objective import TargetGainObjective
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.loop.sub_agent_runner import (
     SubAgentRunner,
@@ -48,6 +44,9 @@ from hyperloom.orchestrator.loop.dispatcher import DispatcherCollaborator
 from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from ._dispatch_helpers import pump_until_settled
+from .conftest import call_emit_intent
+from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
+from ._lease_helpers import lane_holders
 
 
 async def _immediately(payload: dict) -> dict:
@@ -65,10 +64,7 @@ def _silent_plan() -> ScriptedPlan:
 
 
 def _build_backends(scripts: dict[str, ScriptedPlan]) -> dict[str, Backend]:
-    backends: dict[str, Backend] = {}
-    for name in ("orchestration", "critic"):
-        backends[name] = MockBackend(scripts.get(name, _silent_plan()), name=name)
-    return backends
+    return {"orchestration": MockBackend(scripts.get("orchestration", _silent_plan()), name="orchestration")}
 
 
 def test_signal_stop_reason_comes_from_the_received_signal(session_dir):
@@ -171,16 +167,13 @@ async def test_a_failed_close_sequence_fails_the_run_after_releasing_it(session_
         nonlocal finalize_calls
         finalize_calls += 1
 
-    closed_proposals: list[str] = []
     c.phase_close.ensure_close_sequence = _close
     c._recipe_kb_t4_hook = _finalize
-    c._close_undecided_proposals = closed_proposals.append
     try:
         with pytest.raises(RuntimeError, match="^close sequence broke$"):
             await c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=1))
         state = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
         assert (finalize_calls, state["stop_reason"]) == (1, "signal")
-        assert closed_proposals == ["signal"]
     finally:
         await c.stop()
 
@@ -196,8 +189,8 @@ async def test_a_failed_pre_reactor_phase_advance_fails_the_tick(session_dir, mo
     async def _advance():
         raise RuntimeError("phase entry hook broke")
 
-    async def _turn(name, **kwargs):
-        turns.append(name)
+    async def _turn(**kwargs):
+        turns.append("orchestration")
 
     monkeypatch.setattr(c.reconciler, "run", _noop)
     monkeypatch.setattr(c.phase_machine, "advance_phase_if_needed", _advance)
@@ -329,7 +322,7 @@ async def test_sub_agent_runner_succeeds(tmp_path):
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     sub.register_executor("baseline", lambda ctx: _async_return({"tput": 1840}))
     task, _ = await tr.create_or_return_existing(TaskSpec(kind="baseline", params={}, idempotency_key="k-baseline-1"))
     res = await sub.run_task(task)
@@ -349,7 +342,7 @@ async def test_sub_agent_runner_no_executor_fails(tmp_path):
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     task, _ = await tr.create_or_return_existing(TaskSpec(kind="never_registered", params={}, idempotency_key="k-x"))
     res = await sub.run_task(task)
     assert res.state == "failed"
@@ -364,7 +357,7 @@ async def test_sub_agent_runner_executor_exception_sets_error_class(tmp_path):
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
 
     async def exe(ctx):
         raise TimeoutError("benchmark server never came up")
@@ -383,7 +376,7 @@ async def test_sub_agent_runner_hands_its_lease_to_the_executor_and_gives_it_bac
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     seen_lease = {}
 
     async def exe(ctx):
@@ -412,7 +405,7 @@ async def test_sub_agent_runner_hands_its_lease_to_the_executor_and_gives_it_bac
 
     assert res.state == "succeeded"
     assert "benchmark_lane" in seen_lease["lanes"]
-    assert "benchmark_lane" not in await locks.lane_holders()
+    assert "benchmark_lane" not in await lane_holders(locks)
     db.close()
 
 
@@ -422,7 +415,7 @@ async def test_sub_agent_runner_refuses_a_lane_holding_task_with_no_lease(tmp_pa
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     ran = {"called": False}
 
     async def exe(_ctx):
@@ -451,32 +444,50 @@ async def test_sub_agent_runner_refuses_a_lane_holding_task_with_no_lease(tmp_pa
 # Coordinator — bounded ticks
 @pytest.mark.asyncio
 async def test_coordinator_starts_with_silent_backends(session_dir):
+    c = Coordinator(session_dir, backends=_build_backends({}))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    try:
+        await c.tick(2)
+        msgs = await c.bus.tail(n=20, topic="observation")
+        assert len(msgs) == 1
+        assert msgs[0].from_agent == "orchestration"
+    finally:
+        await c.stop()
+
+
+def test_a_coordinator_without_the_orchestration_backend_is_refused(session_dir):
+    with pytest.raises(ValueError, match="missing backend for role 'orchestration'"):
+        Coordinator(session_dir, backends={})
+
+
+@pytest.mark.asyncio
+async def test_a_turn_without_an_installed_system_prompt_raises_before_the_backend_is_called(session_dir):
     backends = _build_backends({})
     c = Coordinator(session_dir, backends=backends)
     try:
-        await c.tick(2)
-        # 3 agents × 2 ticks × 1 idle message = 6 send_message events
-        msgs = await c.bus.tail(n=20, topic="observation")
-        assert len(msgs) == 4
+        with pytest.raises(KeyError, match="orchestration"):
+            await c.reactor_pass()
+        assert backends["orchestration"].calls == []
     finally:
         await c.stop()
 
 
 @pytest.mark.asyncio
 async def test_a_tick_while_closing_runs_no_reactor_turn(session_dir):
-    backends = {name: _AlwaysFailingBackend(name) for name in ("orchestration", "critic")}
-    c = Coordinator(session_dir, backends=backends)
+    backend = _AlwaysFailingBackend("orchestration")
+    c = Coordinator(session_dir, backends={"orchestration": backend})
     try:
         c.shared_state.closing_phase = True
         await c.tick(1)
-        assert [b.calls for b in backends.values()] == [0, 0]
+        assert backend.calls == 0
     finally:
         await c.stop()
 
 
 @pytest.mark.asyncio
-async def test_a_phase_advance_that_raises_is_recorded_at_the_session_tick(session_dir, monkeypatch):
+async def test_a_phase_advance_that_raises_fails_the_tick_and_is_recorded_at_the_session_tick(session_dir, monkeypatch):
     c = Coordinator(session_dir, backends=_build_backends({}))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     calls = 0
 
     async def _raise() -> None:
@@ -489,14 +500,14 @@ async def test_a_phase_advance_that_raises_is_recorded_at_the_session_tick(sessi
     try:
         # A resumed session carries its tick forward; the record uses that clock, not a per-run count.
         c.shared_state.tick = 41
-        await c.tick(1)
+        await c.run(options=RunOptions(max_ticks=1))
         recorded = c.shared_state.last_tick_exception
-        assert (recorded["stage"], recorded["tick"], recorded["message"]) == ("advance_phase", 42, "advance broke")
+        assert (recorded["stage"], recorded["tick"], recorded["message"]) == ("tick_body", 42, "advance broke")
     finally:
         await c.stop()
 
 
-# Backend-error streak (critic subprocess health)
+# Backend-error streak
 class _AlwaysFailingBackend(Backend):
     """Backend that always raises BackendError."""
 
@@ -510,7 +521,6 @@ class _AlwaysFailingBackend(Backend):
         *,
         system_prompt: str | None = None,
         tools: list[str] | None = None,
-        max_turns: int = 1,
     ) -> "BackendTurnResult":  # noqa: F821 — protocol return type, raises before returning
         from hyperloom.orchestrator.roles.base import BackendError
 
@@ -531,7 +541,6 @@ class _LLMFailingBackend(Backend):
         *,
         system_prompt: str | None = None,
         tools: list[str] | None = None,
-        max_turns: int = 1,
     ) -> "BackendTurnResult":  # noqa: F821 — protocol return type, raises before returning
         from hyperloom.orchestrator.roles.base import LLMCallFailed
 
@@ -552,9 +561,8 @@ def _llm_error_rows(session_dir: Path) -> list[dict]:
 @pytest.mark.asyncio
 async def test_plain_backend_error_records_no_llm_error_row(session_dir):
     """A deterministic local fault must not be counted as a provider failure."""
-    backends = _build_backends({})
-    backends["critic"] = _AlwaysFailingBackend("critic")
-    c = Coordinator(session_dir, backends=backends)
+    c = Coordinator(session_dir, backends={"orchestration": _AlwaysFailingBackend("orchestration")})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         await c.tick(2)
         assert _llm_error_rows(session_dir) == []
@@ -565,80 +573,17 @@ async def test_plain_backend_error_records_no_llm_error_row(session_dir):
 @pytest.mark.asyncio
 async def test_llm_call_failed_records_one_error_row_per_turn(session_dir, monkeypatch):
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0)
-    backends = _build_backends({})
-    backends["critic"] = _LLMFailingBackend("critic")
-    c = Coordinator(session_dir, backends=backends)
+    c = Coordinator(session_dir, backends={"orchestration": _LLMFailingBackend("orchestration")})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         await c.tick(2)
         rows = _llm_error_rows(session_dir)
         assert len(rows) == 2
         row = rows[0]
-        assert row["component"] == "critic"
+        assert row["component"] == "orchestration"
         assert row["error_type"] == "LLMCallFailed"
         assert "gateway 400" in row["error_message"]
         assert row["input_tokens"] is None and row["output_tokens"] is None
-    finally:
-        await c.stop()
-
-
-class _SelfTracingLLMFailingBackend(_LLMFailingBackend):
-    """A self-tracing backend (critic-shaped): writes its own row, then raises."""
-
-    def __init__(self, name: str, session_dir: Path) -> None:
-        super().__init__(name)
-        self._session_dir = session_dir
-        self.trace_ctx_calls = 0
-        self.trace_contexts: list[dict[str, object]] = []
-
-    def set_trace_context(
-        self,
-        *,
-        tick: int | None = None,
-        phase: str | None = None,
-        macro_cycle: int | None = None,
-    ) -> None:
-        self.trace_ctx_calls += 1
-        self.trace_contexts.append({"tick": tick, "phase": phase, "macro_cycle": macro_cycle})
-
-    async def run(
-        self,
-        prompt: str,
-        *,
-        system_prompt: str | None = None,
-        tools: list[str] | None = None,
-        max_turns: int = 1,
-    ) -> "BackendTurnResult":  # noqa: F821 — protocol return type, raises before returning
-        from hyperloom.orchestrator.roles.base import LLMCallFailed
-        from hyperloom.inference_optimizer.trace.llm_trace import LLMCallRecord, LLMCallSite, append_llm_call
-
-        self.calls += 1
-        error = LLMCallFailed(f"simulated {self.name} gateway 400 #{self.calls}")
-        append_llm_call(
-            session_dir=self._session_dir,
-            record=LLMCallRecord.for_failure(
-                LLMCallSite(session_id=self._session_dir.name, component="critic", role="critic"),
-                error,
-                model="claude-opus-4-7",
-            ),
-        )
-        raise error
-
-
-@pytest.mark.asyncio
-async def test_self_tracing_backend_failure_is_recorded_exactly_once(session_dir):
-    """One provider failure must produce one row, not one per writer."""
-    backends = _build_backends({})
-    backends["critic"] = _SelfTracingLLMFailingBackend("critic", session_dir)
-    c = Coordinator(session_dir, backends=backends)
-    try:
-        await c.tick(2)
-        rows = _llm_error_rows(session_dir)
-        assert len(rows) == backends["critic"].calls
-        # The surviving row is the backend's richer one (real review model).
-        assert {r["model"] for r in rows} == {"claude-opus-4-7"}
-        assert {r["component"] for r in rows} == {"critic"}
-        assert backends["critic"].trace_contexts
-        assert all("macro_cycle" in context for context in backends["critic"].trace_contexts)
     finally:
         await c.stop()
 
@@ -656,47 +601,43 @@ class _AlwaysCrashingBackend(Backend):
         *,
         system_prompt: str | None = None,
         tools: list[str] | None = None,
-        max_turns: int = 1,
     ) -> "BackendTurnResult":  # noqa: F821 — protocol return type, raises before returning
         self.calls += 1
         raise RuntimeError(f"simulated {self.name} unexpected crash #{self.calls}")
 
 
+_LOOP_FAILURE_KINDS = {"backend_error", "backend_unhealthy", "reactor_exception"}
+
+
+async def _loop_failure_observations(c: Coordinator) -> list[str]:
+    observations = await c.bus.tail(n=200, topic="observation")
+    return [o.payload["kind"] for o in observations if (o.payload or {}).get("kind") in _LOOP_FAILURE_KINDS]
+
+
 @pytest.mark.asyncio
-async def test_backend_error_streak_fires_backend_unhealthy_once_at_threshold(
-    session_dir,
-    monkeypatch,
-):
-    """A consecutive BackendError streak promotes per-call ``backend_error`` events into a single ``backend_unhealthy`` observation, fired once."""
-    monkeypatch.setenv(
-        "INFERENCE_OPTIMIZER_BACKEND_ERROR_STREAK_THRESHOLD",
-        "3",
-    )
+async def test_a_failed_backend_call_is_on_the_trajectory_and_not_in_the_agents_inbox(session_dir, monkeypatch):
+    """The loop's own failure is not news for the agent whose call failed: nothing is written to its inbox, the
+    turn is asked again because it never settled, and the error text is on the call's trajectory row."""
+    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
+
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0)
-    backends = _build_backends({})
-    backends["critic"] = _AlwaysFailingBackend("critic")
-    c = Coordinator(session_dir, backends=backends)
+    failing = _AlwaysFailingBackend("orchestration")
+    c = Coordinator(session_dir, backends={"orchestration": failing})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
-        await c.tick(4)
-        observations = await c.bus.tail(n=50, topic="observation")
-        backend_errors = [
-            o
-            for o in observations
-            if (o.payload or {}).get("kind") == "backend_error" and (o.payload or {}).get("agent") == "critic"
+        assert await c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=6)) == "max_ticks"
+
+        assert failing.calls == 6
+        assert c._backend_error_streak == 6
+        assert await _loop_failure_observations(c) == []
+        assert not await c.bus.has_actionable_inbox("orchestration", after_seq=0)
+        calls = [
+            row
+            for row in tt.load_events(session_dir)
+            if row["event_type"] == tt.EVENT_LLM_CALL and row["status"] == tt.STATUS_FAILED
         ]
-        backend_unhealthy = [
-            o
-            for o in observations
-            if (o.payload or {}).get("kind") == "backend_unhealthy" and (o.payload or {}).get("agent") == "critic"
-        ]
-        assert len(backend_errors) == 4
-        assert len(backend_unhealthy) == 1
-        promoted = backend_unhealthy[0].payload
-        assert promoted["consecutive_errors"] == 3
-        assert promoted["threshold"] == 3
-        assert promoted["severity"] == "high"
-        assert promoted["agent"] == "critic"
-        assert "subprocess backend has failed" in promoted["hint"]
+        assert [row["attributes"]["error_type"] for row in calls] == ["BackendError"] * 6
+        assert calls[0]["attributes"]["error_message"] == "simulated orchestration subprocess crash #1"
     finally:
         await c.stop()
 
@@ -706,16 +647,17 @@ async def test_unexpected_backend_exception_records_last_tick_exception(session_
     backends = _build_backends({})
     backends["orchestration"] = _AlwaysCrashingBackend("orchestration")
     c = Coordinator(session_dir, backends=backends)
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
-        await c.tick(1)
+        await c.run(options=RunOptions(max_ticks=1))
         assert c.shared_state.crash_count == 1
-        assert c.shared_state.last_tick_exception["stage"] == "reactor_pass"
-        assert c.shared_state.last_tick_exception["agent"] == "orchestration"
+        assert c.shared_state.last_tick_exception["stage"] == "tick_body"
         assert c.shared_state.last_tick_exception["type"] == "RuntimeError"
         assert "simulated orchestration unexpected crash" in c.shared_state.last_tick_exception["message"]
 
         persisted = SharedState.load_or_init(session_dir)
         assert persisted.last_tick_exception == c.shared_state.last_tick_exception
+        assert await _loop_failure_observations(c) == []
     finally:
         await c.stop()
 
@@ -725,48 +667,38 @@ async def test_backend_error_streak_resets_after_successful_turn(
     session_dir,
     monkeypatch,
 ):
-    """A successful turn resets the streak counter and re-arms the alarm."""
-    monkeypatch.setenv(
-        "INFERENCE_OPTIMIZER_BACKEND_ERROR_STREAK_THRESHOLD",
-        "2",
-    )
+    """A successful turn resets the streak the back-off grows with."""
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0)
-    backends = _build_backends({})
-    failing = _AlwaysFailingBackend("critic")
-    backends["critic"] = failing
-    c = Coordinator(session_dir, backends=backends)
+    # Orchestration takes a turn in every tick, as it does once its heartbeat elapses.
+    monkeypatch.setattr("hyperloom.orchestrator.loop.conversation._ORCHESTRATION_HEARTBEAT_SEC", 0)
+    failing = _AlwaysFailingBackend("orchestration")
+    c = Coordinator(session_dir, backends={"orchestration": failing})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         await c.tick(2)
-        assert c._backend_error_streak["critic"] == 2
-        assert c._backend_error_alarm_armed["critic"] is False
+        assert c._backend_error_streak == 2
 
         # Healthy backend → reset.
-        backends_silent = _build_backends({})
-        c.backends["critic"] = backends_silent["critic"]
+        c.backends.update(_build_backends({}))
         await c.tick(1)
-        assert c._backend_error_streak["critic"] == 0
-        assert c._backend_error_alarm_armed["critic"] is True
+        assert c._backend_error_streak == 0
+        assert c._backend_retry_at == 0.0
 
-        # Re-arm: failing backend back in → alarm fires again.
-        c.backends["critic"] = failing
+        c.backends["orchestration"] = failing
         await c.tick(2)
-        observations = await c.bus.tail(n=50, topic="observation")
-        backend_unhealthy = [o for o in observations if (o.payload or {}).get("kind") == "backend_unhealthy"]
-        assert len(backend_unhealthy) == 2
-        assert backend_unhealthy[-1].payload["consecutive_errors"] == 2
+        assert c._backend_error_streak == 2
     finally:
         await c.stop()
 
 
 @pytest.mark.asyncio
-async def test_run_does_not_call_a_failing_backend_before_its_retry(session_dir, monkeypatch):
+async def test_a_tick_does_not_call_a_failing_backend_before_its_retry(session_dir, monkeypatch):
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 3600)
-    backends = _build_backends({})
-    failing = _AlwaysFailingBackend("critic")
-    backends["critic"] = failing
-    c = Coordinator(session_dir, backends=backends)
+    failing = _AlwaysFailingBackend("orchestration")
+    c = Coordinator(session_dir, backends={"orchestration": failing})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
-        assert await c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=3)) == "max_ticks"
+        await c.tick(3)
         assert failing.calls == 1
     finally:
         await c.stop()
@@ -775,21 +707,54 @@ async def test_run_does_not_call_a_failing_backend_before_its_retry(session_dir,
 @pytest.mark.asyncio
 async def test_run_waits_for_a_retry_when_every_backend_is_failing(session_dir, monkeypatch):
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 0.2)
-    backends = {name: _AlwaysFailingBackend(name) for name in ("orchestration", "critic")}
-    c = Coordinator(session_dir, backends=backends)
+    failing = _AlwaysFailingBackend("orchestration")
+    c = Coordinator(session_dir, backends={"orchestration": failing})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         assert await c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=3)) == "max_ticks"
-        assert backends["orchestration"].calls >= 2
+        assert failing.calls >= 2
     finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_run_dispatches_and_books_a_task_before_a_failing_backend_is_retried(session_dir, monkeypatch):
+    """The wait for a retry is cut at the dispatcher's poll, so a queued task does not wait out the back-off."""
+    monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_RETRY_BASE_SEC", 3600)
+    failing = _AlwaysFailingBackend("orchestration")
+    c = Coordinator(session_dir, backends={"orchestration": failing})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    c.dispatcher.poll_sec = 0.01
+
+    async def _profile(_ctx):
+        return {"status": "ok"}
+
+    c.sub.register_executor("profile", _profile)
+    lanes, ttl = c.dispatcher.registry_lanes_ttl("profile")
+    task, _ = await c.tasks.create_or_return_existing(
+        TaskSpec(kind="profile", params={}, idempotency_key="profile-1", requires_lanes=lanes, lease_ttl_sec=ttl)
+    )
+
+    async def _stop_once_booked() -> None:
+        while not await c.bus.tail(topic="delegated_result", n=1):
+            await asyncio.sleep(0.01)
+        c._stop.set()
+
+    watcher = asyncio.create_task(_stop_once_booked())
+    try:
+        await asyncio.wait_for(c.run(options=RunOptions(tick_interval_sec=0.0)), timeout=30)
+        assert [m.payload["task_id"] for m in await c.bus.tail(topic="delegated_result", n=5)] == [task.task_id]
+        assert failing.calls == 1
+    finally:
+        watcher.cancel()
         await c.stop()
 
 
 @pytest.mark.asyncio
 async def test_run_stops_once_a_backend_has_failed_for_the_unhealthy_window(session_dir, monkeypatch):
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._BACKEND_UNHEALTHY_STOP_SEC", 0.0)
-    backends = _build_backends({})
-    backends["critic"] = _AlwaysFailingBackend("critic")
-    c = Coordinator(session_dir, backends=backends)
+    c = Coordinator(session_dir, backends={"orchestration": _AlwaysFailingBackend("orchestration")})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         assert await c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=5)) == "backend_unhealthy"
         assert c.shared_state.stop_reason == "backend_unhealthy"
@@ -806,12 +771,13 @@ async def test_a_no_intent_streak_stops_the_session_once(session_dir, monkeypatc
         loop_last=True,
     )
     c = Coordinator(session_dir, backends=_build_backends({"orchestration": plan}))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         for _ in range(2):
-            await c.reactor_pass("orchestration")
+            await c.reactor_pass()
         assert not c.shared_state.stop_reason
         for _ in range(2):
-            await c.reactor_pass("orchestration")
+            await c.reactor_pass()
         assert c.shared_state.stop_reason == "backend_unhealthy"
         observations = await c.bus.tail(n=50, topic="observation")
         streaks = [o.payload for o in observations if (o.payload or {}).get("kind") == "no_intent_streak"]
@@ -824,104 +790,70 @@ async def test_a_no_intent_streak_stops_the_session_once(session_dir, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_a_claude_session_whose_tool_inputs_arrive_as_strings_stops_on_the_no_intent_streak(
+    session_dir, monkeypatch, claude_sdk
+):
+    """Every call is refused, so no turn leaves an intent: the session ends on the streak with no action charged."""
+    monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._NO_INTENT_STOP_TURNS", 3)
+    answers: list[dict[str, Any]] = []
+
+    async def string_delivering_gateway(*, prompt, options):
+        delegate = {"intent_type": "delegate", "payload": {"action_name": "baseline"}}
+        answers.append(await call_emit_intent(options, json.dumps(delegate)))
+        yield SimpleNamespace(content=[])
+
+    claude_sdk.query = string_delivering_gateway
+    c = Coordinator(session_dir, backends={"orchestration": ClaudeBackend()})
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    try:
+        for _ in range(3):
+            assert not c.shared_state.stop_reason
+            assert await c.conversation.admit_turn(time.time())
+            await c.reactor_pass()
+        assert [answer["is_error"] for answer in answers] == [True, True, True]
+        assert c.shared_state.stop_reason == "backend_unhealthy"
+        observations = [o.payload for o in await c.bus.tail(n=50, topic="observation")]
+        assert [o["kind"] for o in reversed(observations)] == [
+            "no_intent_emitted",
+            "no_intent_emitted",
+            "no_intent_emitted",
+            "no_intent_streak",
+        ]
+        assert (await c.tasks.db.fetchone("SELECT COUNT(*) AS n FROM tasks"))["n"] == 0
+        assert c.shared_state.last_action_failures == []
+        assert c.shared_state.crash_count == 0
+    finally:
+        await c.stop()
+
+
+@pytest.mark.asyncio
 async def test_a_turn_with_an_intent_ends_the_no_intent_streak(session_dir, monkeypatch):
     monkeypatch.setattr("hyperloom.orchestrator.loop.coordinator._NO_INTENT_STOP_TURNS", 3)
     silent = MockTurn(raw_text="thinking out loud")
     plan = ScriptedPlan(turns=[silent, silent, MockTurn(intents=[_heartbeat()]), silent, silent])
     c = Coordinator(session_dir, backends=_build_backends({"orchestration": plan}))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         for _ in range(5):
-            await c.reactor_pass("orchestration")
+            await c.reactor_pass()
         assert not c.shared_state.stop_reason
     finally:
         await c.stop()
 
 
 @pytest.mark.asyncio
-async def test_coordinator_propose_action_creates_pending(session_dir):
-    propose = Intent(
-        type=IntentType.PROPOSE_ACTION,
-        payload={
-            "action_name": "baseline",
-            "predicted_gain_pct": 0.0,
-        },
-    )
-    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[propose])])}
-    c = Coordinator(session_dir, backends=_build_backends(plans))
+async def test_an_admitted_delegate_queues_its_task_and_announces_it(session_dir):
+    c = Coordinator(session_dir, backends=_build_backends({}))
     try:
-        await c.tick(1)
-        assert len(c.state.pending_proposals) == 1
-        prop = next(iter(c.state.pending_proposals.values()))
-        assert prop.action_name == "baseline"
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_coordinator_review_verdict_approve_creates_task(session_dir):
-    propose = Intent(
-        type=IntentType.PROPOSE_ACTION,
-        payload={
-            "action_name": "baseline",
-            "predicted_gain_pct": 0.0,
-        },
-    )
-    plans = {
-        "orchestration": ScriptedPlan(turns=[MockTurn(intents=[propose])]),
-    }
-    c = Coordinator(session_dir, backends=_build_backends(plans))
-    try:
-        await c.tick(1)
-        proposal_id = next(iter(c.state.pending_proposals.keys()))
-
-        verdict = Intent(
-            type=IntentType.REVIEW_VERDICT,
-            payload={
-                "target_proposal_msg_id": proposal_id,
-                "verdict": "approve",
-                "reasoning": "matches kb-1",
-            },
-        )
-        await c.router.handle_intent("critic", verdict)
-
-        # Decided proposals are removed from pending_proposals on verdict.
-        # Verify via the decision bus event instead.
-        decisions = await c.bus.tail(topic="decision")
-        assert any(m.payload.get("kind") == "approved_proposal" for m in decisions)
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_coordinator_review_verdict_reject_no_task(session_dir):
-    propose = Intent(
-        type=IntentType.PROPOSE_ACTION,
-        payload={
-            "action_name": "baseline",
-            "predicted_gain_pct": 0.0,
-        },
-    )
-    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[propose])])}
-    c = Coordinator(session_dir, backends=_build_backends(plans))
-    try:
-        await c.tick(1)
-        proposal_id = next(iter(c.state.pending_proposals.keys()))
         await c.router.handle_intent(
-            "critic",
-            Intent(
-                type=IntentType.REVIEW_VERDICT,
-                payload={
-                    "target_proposal_msg_id": proposal_id,
-                    "verdict": "reject",
-                    "reasoning": "kb-2 says no",
-                    "kb_evidence": "kb-2",
-                },
-            ),
+            "orchestration", Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
         )
-        decisions = await c.bus.tail(topic="decision")
-        assert not any(m.payload.get("kind") == "approved_proposal" for m in decisions)
-        verdicts = await c.bus.tail(topic="review_verdict")
-        assert any(m.payload.get("verdict") == "reject" for m in verdicts)
+        (task,) = await c.tasks.by_state("queued")
+        assert task.kind == "baseline"
+        events = await c.bus.tail(topic="event")
+        assert [m.payload for m in events if m.payload.get("kind") == "task_queued"] == [
+            {"kind": "task_queued", "task_id": task.task_id, "source": "orchestration", "action": "baseline"}
+        ]
     finally:
         await c.stop()
 
@@ -933,12 +865,12 @@ async def test_coordinator_delegate_task_run_via_dispatcher(session_dir):
         payload={
             "action_name": "baseline",
             "params": {"runs": 1},
-            "idempotency_key": "k-deleg-1",
         },
     )
     plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[delegate])])}
 
     c = Coordinator(session_dir, backends=_build_backends(plans))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     c.sub.register_executor("baseline", lambda ctx: _async_return({"tput": 1840}))
     try:
         await c.tick(1)
@@ -950,14 +882,15 @@ async def test_coordinator_delegate_task_run_via_dispatcher(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_delegate_accepts_nested_params_idempotency_key(session_dir):
-    """When idempotency_key is under params, Coordinator treats it as the delegate key and removes it from executor params."""
+async def test_a_delegate_key_under_params_names_nothing_and_never_reaches_the_executor(session_dir):
+    """An ``idempotency_key`` the agent wrote under params is neither the task's key nor one of its params."""
     delegate = Intent(
         type=IntentType.DELEGATE,
         payload={"action_name": "baseline", "params": {"runs": 1, "idempotency_key": "baseline-nested-1"}},
     )
     plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[delegate])])}
     c = Coordinator(session_dir, backends=_build_backends(plans))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     captured: dict[str, object] = {}
 
     async def _runner(ctx):
@@ -969,8 +902,8 @@ async def test_delegate_accepts_nested_params_idempotency_key(session_dir):
     try:
         await c.tick(1)
         await pump_until_settled(c.dispatcher)
-        assert captured["idempotency_key"] == "baseline-nested-1"
-        assert "idempotency_key" not in captured["params"]
+        assert str(captured["idempotency_key"]).startswith("baseline:")
+        assert captured["params"] == {"runs": 1}
         denied = await c.bus.tail(topic="observation")
         assert not any(m.payload.get("rule") == "duplicate_idempotency_key" for m in denied)
     finally:
@@ -978,31 +911,8 @@ async def test_delegate_accepts_nested_params_idempotency_key(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_coordinator_request_routes_to_kernel(session_dir):
-    req = Intent(
-        type=IntentType.REQUEST,
-        payload={
-            "target_agent": "kernel_agent",
-            "kind": "trace_analyze",
-            "params": {"top_k": 5},
-        },
-    )
-    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[req])])}
-    c = Coordinator(session_dir, backends=_build_backends(plans))
-    try:
-        c.shared_state.baseline_tput = 100.0
-        c.shared_state.last_profile_trace = "/tmp/trace.json.gz"
-        c.shared_state.save(session_dir)
-        await c.tick(1)
-        kernel_inbox = await c.bus.tail(to_agent="kernel_agent", topic="request")
-        assert any(m.payload.get("kind") == "trace_analyze" for m in kernel_inbox)
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_coordinator_response_routes_back_to_requester(session_dir):
-    """Programmatic handler emits RESPONSE to orchestration without an LLM turn."""
+async def test_coordinator_request_and_response_route_between_requester_and_kernel(session_dir):
+    """The request is mirrored to the kernel inbox and the programmatic handler answers without an LLM turn."""
     from unittest.mock import patch
     from hyperloom.orchestrator.kernel import request_handlers as krh
 
@@ -1010,26 +920,26 @@ async def test_coordinator_response_routes_back_to_requester(session_dir):
         type=IntentType.REQUEST,
         payload={
             "target_agent": "kernel_agent",
-            "kind": "trace_analyze",
-            "params": {"trace_input": str(session_dir / "trace.json.gz")},
+            "kind": "integrate",
+            "params": {"kernel_id": "k001", "patch_path": str(session_dir / "k001.patch")},
         },
     )
     plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[req])])}
     c = Coordinator(session_dir, backends=_build_backends(plans))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
 
     async def _fake_handler(payload, *, session_dir, **_kw):
-        return {"status": "ok", "hot_kernels": [], "candidates_path": ""}
+        return {"status": "ok", "decision": "NEEDS_REVIEW", "kernel_id": "k001"}
 
-    with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"trace_analyze": _fake_handler}):
+    with patch.dict(krh.KERNEL_REQUEST_HANDLERS, {"integrate": _fake_handler}):
         try:
             c.shared_state.baseline_tput = 100.0
-            c.shared_state.last_profile_trace = "/tmp/trace.json.gz"
             c.shared_state.kernel_enabled = True
             c.shared_state.save(session_dir)
             await c.tick(1)
-            kernel_inbox = await c.bus.tail(to_agent="kernel_agent", topic="request")
-            assert kernel_inbox, "no request mirrored to kernel"
-            responses = await c.bus.tail(topic="response", to_agent="orchestration")
+            kernel_inbox = await c.bus.tail(topic="request")
+            assert any(m.payload.get("kind") == "integrate" for m in kernel_inbox), "no request mirrored to kernel"
+            responses = await c.bus.tail(topic="response")
             assert responses
             assert responses[0].payload["status"] == "ok"
             assert responses[0].payload["source"] == "programmatic_handler"
@@ -1040,15 +950,10 @@ async def test_coordinator_response_routes_back_to_requester(session_dir):
 @pytest.mark.asyncio
 async def test_explore_not_denied_before_profile(session_dir):
     """After baseline, ``explore`` is no longer blocked on empty ``last_profile_trace``."""
-    propose = Intent(
-        type=IntentType.PROPOSE_ACTION,
-        payload={
-            "action_name": "explore",
-            "predicted_gain_pct": 5.0,
-        },
-    )
-    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[propose])])}
+    delegate = Intent(type=IntentType.DELEGATE, payload={"action_name": "explore"})
+    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[delegate])])}
     c = Coordinator(session_dir, backends=_build_backends(plans))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         c.shared_state.baseline_tput = 100.0
         c.shared_state.last_profile_trace = ""
@@ -1056,7 +961,7 @@ async def test_explore_not_denied_before_profile(session_dir):
 
         await c.tick(1)
 
-        obs = await c.bus.tail(to_agent="orchestration", topic="observation")
+        obs = await c.bus.tail(topic="observation")
         for m in obs:
             if m.payload.get("kind") != "policy_denied":
                 continue
@@ -1072,15 +977,10 @@ async def test_execution_order_does_not_deny_backends_when_trace_analyze_stale(
     session_dir,
 ):
     """Actions must NOT be denied when ``last_trace_analyze`` is stale (the action-layer ``trace_analyze`` hard-gate was removed)."""
-    propose = Intent(
-        type=IntentType.PROPOSE_ACTION,
-        payload={
-            "action_name": "explore",
-            "predicted_gain_pct": 3.0,
-        },
-    )
-    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[propose])])}
+    delegate = Intent(type=IntentType.DELEGATE, payload={"action_name": "explore"})
+    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[delegate])])}
     c = Coordinator(session_dir, backends=_build_backends(plans))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         c.shared_state.baseline_tput = 100.0
         c.shared_state.last_profile_trace = "/tmp/trace-a.json.gz"
@@ -1089,7 +989,7 @@ async def test_execution_order_does_not_deny_backends_when_trace_analyze_stale(
 
         await c.tick(1)
 
-        obs = await c.bus.tail(to_agent="orchestration", topic="observation")
+        obs = await c.bus.tail(topic="observation")
         for m in obs:
             if m.payload.get("kind") != "policy_denied":
                 continue
@@ -1101,27 +1001,10 @@ async def test_execution_order_does_not_deny_backends_when_trace_analyze_stale(
 
 
 @pytest.mark.asyncio
-async def test_orchestration_prompt_has_no_execution_checklist(session_dir):
-    """The Coordinator no longer injects an enforced next-step checklist."""
-    c = Coordinator(session_dir, backends=_build_backends({}))
-    try:
-        c.shared_state.baseline_tput = 100.0
-        c.shared_state.last_profile_trace = ""
-        c.shared_state.save(session_dir)
-
-        prompt = (await c.conversation.compose_prompt("orchestration")).text
-
-        assert "Execution checklist" not in prompt
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
 async def test_coordinator_prune_branch_cancels_family_and_records_advisory(session_dir):
     c = Coordinator(session_dir, backends=_build_backends({}))
     try:
-        # ``baseline`` flows through the normal Critic/pending-proposal path; the prune-advisory mechanism under test
-        # is family-agnostic.
+        # The prune-advisory mechanism under test is family-agnostic.
         a, _ = await c.tasks.create_or_return_existing(TaskSpec(kind="baseline", params={}, idempotency_key="ka"))
         b, _ = await c.tasks.create_or_return_existing(TaskSpec(kind="baseline", params={}, idempotency_key="kb"))
 
@@ -1139,17 +1022,14 @@ async def test_coordinator_prune_branch_cancels_family_and_records_advisory(sess
         assert b_after.state == "cancelled"
         assert "baseline" in c.shared_state.pruned_families
 
-        # Future propose_action carries an advisory but is not dropped.
+        # A later delegate carries an advisory but is not dropped.
         await c.router.handle_intent(
-            "orchestration",
-            Intent(
-                type=IntentType.PROPOSE_ACTION,
-                payload={"action_name": "baseline", "predicted_gain_pct": 5.0},
-            ),
+            "orchestration", Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
         )
-        assert c.state.pending_proposals
+        (delegated,) = await c.tasks.by_state("queued")
+        assert delegated.kind == "baseline"
         obs = await c.bus.tail(topic="observation")
-        assert any(m.payload.get("kind") == "proposal_pruned_advisory" for m in obs)
+        assert any(m.payload.get("kind") == "delegate_pruned_advisory" for m in obs)
     finally:
         await c.stop()
 
@@ -1187,15 +1067,16 @@ async def test_coordinator_prune_branch_queued_scope_drains_without_retiring(ses
 
 @pytest.mark.asyncio
 async def test_coordinator_policy_denied_surfaces_as_observation(session_dir):
-    bad = Intent(type=IntentType.DELEGATE, payload={"action_name": "baseline"})
-    plans = {"critic": ScriptedPlan(turns=[MockTurn(intents=[bad])])}
+    bad = Intent(type=IntentType.DELEGATE, payload={"params": {"runs": 1}})
+    plans = {"orchestration": ScriptedPlan(turns=[MockTurn(intents=[bad])])}
     c = Coordinator(session_dir, backends=_build_backends(plans))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
         await c.tick(1)
         denied = await c.bus.tail(topic="observation")
         hits = [m for m in denied if m.payload.get("kind") == "policy_denied"]
         assert hits, "expected a policy_denied observation"
-        assert hits[0].payload["rule"] == "role"
+        assert hits[0].payload["rule"] == "payload"
     finally:
         await c.stop()
 
@@ -1203,10 +1084,7 @@ async def test_coordinator_policy_denied_surfaces_as_observation(session_dir):
 # Coordinator audit-trail wiring.
 def _silent_backends() -> dict[str, object]:
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
-    return {
-        "orchestration": MockBackend(silent, name="o"),
-        "critic": MockBackend(silent, name="c"),
-    }
+    return {"orchestration": MockBackend(silent, name="o")}
 
 
 def _mute_action_scoring(coordinator: Coordinator) -> None:
@@ -1244,7 +1122,6 @@ async def test_promote_baseline_records_success_attempt(session_dir):
         assert last["key_metric"] == pytest.approx(1500.0)
         assert last["key_metric_kind"] == "output_throughput"
         assert last["extras"]["accuracy"] == 0.81
-        assert len(c.shared_state.baseline_attempts) == 1
     finally:
         await c.stop()
 
@@ -1397,66 +1274,6 @@ async def test_promote_baseline_revalidation_reanchors_below_prior(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_promote_profile_records_success_attempt(session_dir):
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        task = _mk_task("profile", "t-prof-1")
-        result = {
-            "main_trace_path": "/tmp/trace.json",
-            "output_throughput": 1234.5,
-            "workspace": "/runs/profile/t-prof-1",
-        }
-        await c.writeback.promote_to_shared_state("profile", result, task=task)
-        last = c.shared_state.last_profile
-        assert last["status"] == "succeeded"
-        assert last["decision"] == "promoted"
-        assert last["extras"]["trace_path"] == "/tmp/trace.json"
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_promote_explore_records_success_attempt(session_dir):
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        c.shared_state.baseline_tput = 800.0
-        c.shared_state.current_best = {"action": "baseline", "tput": 800.0}
-        task = _mk_task("explore", "t-ex-1")
-        result = {
-            "status": "succeeded",
-            "winners": [
-                {
-                    "name": "v1",
-                    "fingerprint": "fp-v1",
-                    "extra_server_args": "--foo",
-                    "extra_envs": {"K": "1"},
-                    "tput": 900.0,
-                }
-            ],
-            "best_variant": {
-                "name": "v1",
-                "extra_server_args": "--foo",
-                "extra_envs": {"K": "1"},
-                "tput": 900.0,
-            },
-            "output_throughput": 900.0,
-            "best_gain_pct": 12.5,
-            "base_tput": 800.0,
-            "round_id": "round-1",
-        }
-        await c.writeback.promote_to_shared_state("explore", result, task=task)
-        last = c.shared_state.last_explore
-        assert last["status"] == "succeeded"
-        assert last["decision"] == "promoted"
-        assert last["extras"]["best_variant_name"] == "v1"
-        assert last["extras"]["winners_count"] == 1
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
 async def test_promote_explore_updates_validated_gain(session_dir):
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
@@ -1545,8 +1362,7 @@ async def test_handle_unpromotable_baseline_records_failure(session_dir):
             "reported_success": False,
         }
         await c.writeback.handle_unpromotable_result(task, result)
-        assert len(c.shared_state.baseline_attempts) == 1
-        attempt = c.shared_state.baseline_attempts[-1]
+        attempt = c.shared_state.last_baseline
         assert attempt["status"] == "failed"
         assert attempt["decision"] == "no_promote"
         assert attempt["error_class"] == "no_report"
@@ -1556,6 +1372,11 @@ async def test_handle_unpromotable_baseline_records_failure(session_dir):
         assert fail["error_class"] == "no_report"
         assert c.shared_state.baseline_failure_streak == 1
         assert c.shared_state.stop_reason in ("", None)
+        # The state summary of every turn carries the failure; the bus is told nothing more about it.
+        summary = c.shared_state.to_prompt_summary()
+        assert "baseline_failure_streak=1" in summary
+        assert "no_report" in summary
+        assert await c.bus.tail(n=20) == []
     finally:
         await c.stop()
 
@@ -1682,10 +1503,8 @@ async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_
         assert c.shared_state.baseline_failure_streak == 3
         assert c.shared_state.stop_reason in ("", None)
         assert c.shared_state.enablement.origin == "eval"
-        assert c.shared_state.enablement.pending is True
         assert c.shared_state.enablement.accuracy_floor == 0.2
         assert c.shared_state.enablement.probe_config_path == "/runs/baseline/materialized.yaml"
-        assert c.shared_state.enablement.eval_definition_digest == "sha256:abc123"
         assert c.shared_state.enablement.baseline_eval_kind == "eval_runtime_failure"
         assert c.shared_state.enablement.launch_log
     finally:
@@ -1824,25 +1643,20 @@ async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_di
     try:
         st = c.shared_state
         st.enablement.baseline_eval_kind = "accuracy_below_floor"
-        st.enablement.observed_accuracy = 0.0
-        st.enablement.observed_task = "gsm8k"
-        st.enablement.observed_metric = "exact_match,strict-match"
-        st.enablement.baseline_eval_evidence = "measured: accuracy=0.0 task=gsm8k source=/runs/.../results.json"
         st.enablement.probe_config_path = "/runs/baseline/measured.yaml"
-        st.enablement.eval_definition_digest = "sha256:measured"
+        st.enablement.record_launch_observation(
+            log="measured: accuracy=0.0 task=gsm8k source=/runs/.../results.json", observation_path="/obs/measured.json"
+        )
 
         await c.writeback.handle_unpromotable_result(_mk_task("baseline", "t-noeval"), _eval_unavailable_result())
 
         # The measured characterization survives...
         assert st.enablement.baseline_eval_kind == "accuracy_below_floor"
-        assert st.enablement.observed_task == "gsm8k"
-        assert st.enablement.observed_metric == "exact_match,strict-match"
-        assert "accuracy=0.0" in st.enablement.baseline_eval_evidence
         assert st.enablement.probe_config_path == "/runs/baseline/measured.yaml"
-        assert st.enablement.eval_definition_digest == "sha256:measured"
+        assert "accuracy=0.0" in st.enablement.launch_log
+        assert st.enablement.launch_observation_path == "/obs/measured.json"
         # ...while the round still registers as an eval-rooted failure.
         assert st.enablement.origin == "eval"
-        assert st.enablement.pending is True
     finally:
         await c.stop()
 
@@ -1856,7 +1670,7 @@ async def test_measured_trigger_overwrites_earlier_unavailable(session_dir, monk
     try:
         st = c.shared_state
         st.enablement.baseline_eval_kind = "accuracy_unavailable"
-        st.enablement.baseline_eval_evidence = "accuracy=None"
+        st.enablement.record_launch_observation(log="accuracy=None", observation_path="")
 
         measured = _eval_unavailable_result()
         measured["baseline_eval_failure_kind"] = "accuracy_below_floor"
@@ -1867,8 +1681,8 @@ async def test_measured_trigger_overwrites_earlier_unavailable(session_dir, monk
         await c.writeback.handle_unpromotable_result(_mk_task("baseline", "t-measured"), measured)
 
         assert st.enablement.baseline_eval_kind == "accuracy_below_floor"
-        assert st.enablement.observed_task == "gsm8k"
-        assert "measured" in st.enablement.baseline_eval_evidence
+        assert st.enablement.probe_config_path == "/runs/baseline/noeval.yaml"
+        assert "measured" in st.enablement.launch_log
     finally:
         await c.stop()
 
@@ -1882,7 +1696,6 @@ async def test_revalidation_boot_failure_clears_pending_and_rearmes(session_dir,
     try:
         c.shared_state.enablement.validation_pending = True
         c.shared_state.enablement.revalidation_task_id = "t-reval-boot"
-        c.shared_state.enablement.eval_definition_digest = "sha256:frozen"
         c.shared_state.enablement.accuracy_floor = 0.5
         await c.writeback.handle_unpromotable_result(
             _mk_task("baseline", "t-reval-boot"),
@@ -1890,8 +1703,7 @@ async def test_revalidation_boot_failure_clears_pending_and_rearmes(session_dir,
         )
         assert c.shared_state.enablement.validation_pending is False
         assert c.shared_state.enablement.revalidation_task_id == ""
-        # Frozen trigger identity must be preserved.
-        assert c.shared_state.enablement.eval_definition_digest == "sha256:frozen"
+        # The frozen trigger floor must be preserved.
         assert c.shared_state.enablement.accuracy_floor == 0.5
     finally:
         await c.stop()
@@ -2018,8 +1830,7 @@ async def test_handle_unpromotable_records_for_non_baseline_kinds(session_dir):
         )
         assert c.shared_state.baseline_failure_streak == 0
         assert c.shared_state.stop_reason in ("", None)
-        assert len(c.shared_state.explore_attempts) == 1
-        assert c.shared_state.explore_attempts[-1]["status"] == "failed"
+        assert c.shared_state.last_baseline == {}
         assert len(c.shared_state.last_action_failures) == 1
         fail = c.shared_state.last_action_failures[-1]
         assert fail["action"] == "explore"
@@ -2045,97 +1856,6 @@ async def test_handle_unpromotable_kernel_action_records_global_only(
         assert entry["action"] == "kernel_opt"
         assert entry["error_class"] == "timeout"
         assert entry["stderr_tail"] is not None
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_handle_unpromotable_baseline_capture_failure_arms_eager_fallback(
-    session_dir,
-):
-    """cuda_graph_capture_failed (no baseline yet) must arm the one-shot eager fallback flag through the real coordinator failure handler."""
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        assert c.shared_state.baseline_eager_fallback is False
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-1"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is True
-        # One-shot: a second capture failure must not re-arm (already set).
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-2"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is True
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_baseline_eager_fallback_consume_updates_coordinator_live_state(
-    session_dir,
-):
-    """Executor consumption must clear Coordinator's live state too, or a later coordinator save re-persists stale True and makes the one-shot eager fallback sticky for all later baseline retries."""
-    from hyperloom.orchestrator.actions.executors.baseline import (
-        BaselineExecutor,
-    )
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-arm"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is True
-
-        executor = BaselineExecutor(
-            session_dir=session_dir,
-            shared_state=c.shared_state,
-        )
-        assert executor._consume_eager_fallback() is True
-        assert c.shared_state.baseline_eager_fallback is False
-
-        # A later coordinator path flushing the live SharedState.
-        c.shared_state.save(session_dir)
-        assert SharedState.load_or_init(session_dir).baseline_eager_fallback is False
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_handle_unpromotable_capture_failure_no_arm_when_baseline_promoted(
-    session_dir,
-):
-    """Resume case: with an existing baseline (tput > 0) the coordinator must NOT arm the eager fallback on a later cuda-graph capture failure."""
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        c.shared_state.baseline_tput = 1234.0
-        await c.writeback.handle_unpromotable_result(
-            _mk_task("baseline", "t-cg-resume"),
-            {
-                "status": "failed",
-                "error_class": "cuda_graph_capture_failed",
-                "error": "operation not permitted when stream is capturing",
-            },
-        )
-        assert c.shared_state.baseline_eager_fallback is False
     finally:
         await c.stop()
 
@@ -2168,11 +1888,8 @@ async def test_handle_unpromotable_roofline_increments_failure_streak(
                 _mk_task("roofline", task_id),
                 result,
             )
-        # (a) audit entry exists.
-        assert len(c.shared_state.roofline_attempts) == 1
-        attempt = c.shared_state.roofline_attempts[-1]
-        assert attempt["status"] == "failed"
-        assert attempt["decision"] == "no_promote"
+        # (a) the failure is on the global log.
+        assert [row["action"] for row in c.shared_state.last_action_failures] == ["roofline"]
         # (b) failure streak +1.
         assert c.shared_state.roofline_failure_streak == streak_before + 1, (
             "roofline_failure_streak silently stays at 0; LLM + operators have "
@@ -2194,7 +1911,6 @@ async def test_handle_unpromotable_roofline_increments_failure_streak(
 @pytest.mark.asyncio
 async def test_handle_unpromotable_profile_clears_the_initial_analysis_gate(session_dir):
     """With enable_roofline off the initial analysis is a profile; a failed one must release PRELUDE."""
-    from hyperloom.orchestrator.phases import machine_state as phase_state
 
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
@@ -2208,7 +1924,7 @@ async def test_handle_unpromotable_profile_clears_the_initial_analysis_gate(sess
         )
         assert c.shared_state.auto_roofline_pending_task_id == ""
         assert (
-            phase_state.compute_next_phase(c.shared_state, flags=phase_state.PhaseFlags(kernel_enabled=True))
+            phase_transitions.compute_next_phase(c.shared_state, flags=phase_predicates.PhaseFlags(kernel_enabled=True))
             is not None
         )
 
@@ -2242,7 +1958,6 @@ async def test_a_phase_settles_the_initial_analysis_gate_when_its_task_ended_unb
     Both phases release the marker, except that PRELUDE asks again for an analysis that was cancelled
     before it ran and holds on that one instead.
     """
-    from hyperloom.orchestrator.phases import machine_state as phase_state
 
     c = Coordinator(session_dir, backends=_silent_backends())
     _mute_action_scoring(c)
@@ -2259,7 +1974,10 @@ async def test_a_phase_settles_the_initial_analysis_gate_when_its_task_ended_unb
         assert c.shared_state.auto_roofline_pending_task_id == task.task_id
 
         await c.tasks.transition(task.task_id, ending)
-        assert phase_state.compute_next_phase(c.shared_state, flags=phase_state.PhaseFlags(kernel_enabled=True)) is None
+        assert (
+            phase_transitions.compute_next_phase(c.shared_state, flags=phase_predicates.PhaseFlags(kernel_enabled=True))
+            is None
+        )
         await c.phase_machine.advance_phase_if_needed()
         marker = c.shared_state.auto_roofline_pending_task_id
         if asks_again:
@@ -2323,7 +2041,6 @@ def _mk_baseline_task(params: dict, *, task_id: str = "t-fp-1") -> Task:
 def test_fingerprint_keys_covers_recovery_surface():
     expected = {
         "benchmark_script",
-        "result_dir",
         "extra_server_args",
         "extra_envs",
         "model_path",
@@ -2343,7 +2060,6 @@ def test_fingerprint_normalizes_extra_envs_order():
 def test_fingerprint_missing_keys_become_none_or_empty():
     fp = WritebackCollaborator.baseline_params_fingerprint({"benchmark_script": "sglang_mi300x.sh"})
     assert fp["benchmark_script"] == "sglang_mi300x.sh"
-    assert fp["result_dir"] is None
     assert fp["extra_server_args"] is None
     assert fp["extra_envs"] == []
     assert fp["model_path"] is None
@@ -2370,7 +2086,7 @@ def test_fingerprint_stringifies_scalar_values():
 def test_fingerprint_different_overrides_produce_different_fingerprints():
     a = WritebackCollaborator.baseline_params_fingerprint({"benchmark_script": "sglang_mi300x.sh"})
     b = WritebackCollaborator.baseline_params_fingerprint({"benchmark_script": "dsr1_fp8_mi300x.sh"})
-    c = WritebackCollaborator.baseline_params_fingerprint({"result_dir": "/workspace"})
+    c = WritebackCollaborator.baseline_params_fingerprint({"model_path": "/path/models/DeepSeek-R1"})
     d = WritebackCollaborator.baseline_params_fingerprint({"extra_server_args": "--mem-fraction-static 0.9"})
     encoded = {json.dumps(x, sort_keys=True) for x in (a, b, c, d)}
     assert len(encoded) == 4
@@ -2420,30 +2136,10 @@ async def test_handle_unpromotable_baseline_records_fingerprint(session_dir):
             "error": "benchmark_report.json missing",
         }
         await c.writeback.handle_unpromotable_result(task, result)
-        attempt = c.shared_state.baseline_attempts[-1]
+        attempt = c.shared_state.last_baseline
         assert attempt["status"] == "failed"
         fp = attempt["extras"]["fingerprint"]
         assert fp["benchmark_script"] == "dsr1_fp8_mi300x.sh"
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_handle_unpromotable_non_baseline_omits_fingerprint(session_dir):
-    c = Coordinator(session_dir, backends=_silent_backends())
-    _mute_action_scoring(c)
-    try:
-        task = Task(
-            task_id="t-ex-fail",
-            kind="explore",
-            state="queued",
-            params={"benchmark_script": "sglang_mi300x.sh"},
-            idempotency_key="idem-ex",
-        )
-        await c.writeback.handle_unpromotable_result(task, {"status": "failed"})
-        attempt = c.shared_state.explore_attempts[-1]
-        assert attempt["status"] == "failed"
-        assert "fingerprint" not in attempt["extras"]
     finally:
         await c.stop()
 
@@ -2452,7 +2148,7 @@ def test_default_health_timeout_is_900s_not_1800s():
     assert _multi_node_restart_settings.DEFAULT_HEALTH_TIMEOUT_S == 900
 
 
-# Critic auto-approve archival actions + Coordinator silent-tick early-closing.
+# Coordinator silent-tick early-closing.
 def _write_marker_target_baseline(session_dir: Path) -> None:
     path = target_baseline_json(session_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -2480,18 +2176,6 @@ async def test_idle_run_reaches_max_ticks_without_closing(session_dir):
         await c.stop()
 
 
-def test_critic_md_carves_out_archival_actions():
-    from hyperloom.inference_optimizer.session.paths import asset_system_prompts_dir
-
-    path = asset_system_prompts_dir() / "critic.md"
-    text = path.read_text(encoding="utf-8")
-    assert "archival actions" in text.lower()
-    assert "`report`" in text
-    assert "`session_breakdown`" in text
-    assert "`target_analysis`" in text
-    assert "Always `approve` archival actions" in text
-
-
 @pytest.mark.asyncio
 async def test_sub_agent_runner_hands_back_lanes_when_the_claim_is_rejected(
     tmp_path,
@@ -2500,7 +2184,7 @@ async def test_sub_agent_runner_hands_back_lanes_when_the_claim_is_rejected(
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     sub.register_executor("explore", lambda _ctx: _immediately({}))
 
     task, _ = await tr.create_or_return_existing(
@@ -2524,7 +2208,7 @@ async def test_sub_agent_runner_hands_back_lanes_when_the_claim_is_rejected(
     with pytest.raises(IllegalTransition):
         await sub.run_task(task, prebound_lease=lease)
 
-    assert await locks.lane_holders() == {}
+    assert await lane_holders(locks) == {}
     db.close()
 
 
@@ -2536,7 +2220,7 @@ async def test_a_registered_run_leaves_a_row_queued_when_its_lanes_are_busy(
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
 
     ran = {"called": False}
 
@@ -2576,7 +2260,7 @@ async def test_a_registered_run_is_reachable_by_the_wall_clock_defences(tmp_path
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     disp = DispatcherCollaborator(SimpleNamespace(locks=locks, sub=sub))
     registered: list[str] = []
 
@@ -2603,7 +2287,7 @@ async def test_a_registered_run_labels_its_llm_calls_with_the_action(tmp_path):
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     disp = DispatcherCollaborator(SimpleNamespace(locks=locks, sub=sub))
     seen: list[str] = []
 
@@ -2611,12 +2295,12 @@ async def test_a_registered_run_labels_its_llm_calls_with_the_action(tmp_path):
         seen.append(current_action())
         return {}
 
-    sub.register_executor("conc_sweep", runner)
-    task, _ = await tr.create_or_return_existing(TaskSpec(kind="conc_sweep", params={}, idempotency_key="k-labelled"))
+    sub.register_executor("explore", runner)
+    task, _ = await tr.create_or_return_existing(TaskSpec(kind="explore", params={}, idempotency_key="k-labelled"))
 
     await disp.run_task_registered(task)
 
-    assert seen == ["conc_sweep"]
+    assert seen == ["explore"]
     assert current_action() == "", "the label must not outlive the action"
     db.close()
 
@@ -2629,7 +2313,7 @@ async def test_sub_agent_runner_fails_a_row_whose_workspace_cannot_be_made(
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     sub.register_executor("explore", lambda _ctx: _immediately({}))
 
     def _no_space(_task):
@@ -2652,7 +2336,7 @@ async def test_sub_agent_runner_normal_path_still_records_transitions(
     db = SqliteConnection(tmp_path / "x.db")
     locks = SqliteLeaseBackend(db)
     tr = TaskRegistry(db)
-    sub = SubAgentRunner(locks, tr)
+    sub = SubAgentRunner(locks, tr, RoundStore(db))
     sub.register_executor("baseline", lambda ctx: _async_return({"tput": 1.0}))
     task, _ = await tr.create_or_return_existing(TaskSpec(kind="baseline", params={}, idempotency_key="k-ok"))
     res = await sub.run_task(task)
@@ -2745,105 +2429,40 @@ async def test_run_preserves_prior_stop_reason_when_loop_exits_without_new_reaso
 
 
 @pytest.mark.asyncio
-async def test_dispatch_audit_logs_task_without_executor(session_dir, caplog):
-    # Defensive audit (log-only): a queued task whose kind has no registered executor is flagged in the process log;
-    # dispatch itself is unchanged (the task still fails on the missing runner). Admission refuses such a kind from
-    # the orchestrator, so the task is queued directly, the way a Coordinator-internal producer would.
-    import logging
-
+async def test_a_queued_task_whose_kind_has_no_executor_fails_on_dispatch(session_dir):
+    # Admission refuses such a kind from the orchestrator, so the task is queued directly, the way a
+    # Coordinator-internal producer would.
     c = Coordinator(session_dir, backends=_build_backends({}))
 
     async def _noop_executor(ctx):
         return {}
 
-    # A fresh SubAgentRunner has an empty registry; the audit only fires once the registry is populated, so register
-    # one unrelated executor first.
     c.sub.register_executor("report", _noop_executor)
     try:
-        await c.tasks.create_or_return_existing(
-            TaskSpec(kind="long_running", params={}, idempotency_key="k-audit-dispatch-1")
+        task, _ = await c.tasks.create_or_return_existing(
+            TaskSpec(kind="long_running", params={}, idempotency_key="k-no-executor-1")
         )
-        with caplog.at_level(logging.WARNING, logger="hyperloom.orchestrator.loop.dispatcher"):
-            await pump_until_settled(c.dispatcher)
-        assert any("dispatch audit" in r.getMessage() and "long_running" in r.getMessage() for r in caplog.records)
-        assert await c.tasks.by_state("failed")
+        await pump_until_settled(c.dispatcher)
+        assert (await c.tasks.get(task.task_id)).state == "failed"
     finally:
         await c.stop()
 
 
 @pytest.mark.asyncio
-async def test_a_failed_sweep_is_not_renamed_by_a_met_target(session_dir):
-    """A met target does not relabel a sweep that failed."""
-    _write_marker_target_baseline(session_dir)
-    c = Coordinator(session_dir, backends=_silent_backends())
-    c.sub.register_executor("report", report_executor)
-    c.shared_state.baseline_tput = 100.0
-    c.shared_state.cumulative_gain_validated = 50.0
-    c.shared_state.last_conc_sweep = {"status": "failed"}
-    c.shared_state.save(session_dir)
-
-    async def _ladder_already_settled(**_kwargs):
-        return None
-
-    c.phase_sweep._enqueue_internal_conc_sweep_task = _ladder_already_settled  # type: ignore[method-assign]
-    try:
-        reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
-        assert reason == "sweep_failed"
-        assert c.shared_state.target_reached_at
-        hops = [(r.get("to_phase"), r.get("reason")) for r in c.shared_state.phase_history]
-        assert ("SWEEP", "target_reached") in hops
-        assert ("CLOSE", "sweep_failed") in hops
-        assert ("CLOSE", "target_reached") not in hops
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_a_met_target_waits_for_the_ladder_it_routed_to(session_dir):
-    """The run must not stop on the hop into SWEEP."""
+async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
+    """A met objective goes to CYCLE_END first, then closes on the target."""
     _write_marker_target_baseline(session_dir)
     c = Coordinator(session_dir, backends=_silent_backends())
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
     c.shared_state.cumulative_gain_validated = 50.0
     c.shared_state.save(session_dir)
-
-    async def _ladder_stays_queued(**_kwargs):
-        return None
-
-    c.phase_sweep._enqueue_internal_conc_sweep_task = _ladder_stays_queued  # type: ignore[method-assign]
-    try:
-        reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
-        assert reason == "max_ticks"
-        assert c.shared_state.target_reached_at
-        assert c.shared_state.last_conc_sweep == {}
-        terminal = c.shared_state.phase_history[-1]
-        assert (terminal["from_phase"], terminal["to_phase"], terminal["reason"]) == ("SWEEP", "CLOSE", "max_ticks")
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_target_reached_routes_through_sweep_then_close(session_dir):
-    """A met objective goes to SWEEP first, then closes on the target."""
-    _write_marker_target_baseline(session_dir)
-    c = Coordinator(session_dir, backends=_silent_backends())
-    c.sub.register_executor("report", report_executor)
-    c.shared_state.baseline_tput = 100.0
-    c.shared_state.cumulative_gain_validated = 50.0
-    c.shared_state.last_conc_sweep = {"status": "succeeded"}
-    c.shared_state.save(session_dir)
-
-    async def _ladder_already_settled(**_kwargs):
-        return None
-
-    c.phase_sweep._enqueue_internal_conc_sweep_task = _ladder_already_settled  # type: ignore[method-assign]
     try:
         reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
         assert reason == "target_reached"
         assert c.shared_state.target_reached_at
         hops = [(r.get("to_phase"), r.get("reason")) for r in c.shared_state.phase_history]
-        assert ("SWEEP", "target_reached") in hops
+        assert ("CYCLE_END", "target_reached") in hops
         assert ("CLOSE", "target_reached") in hops
         assert c.shared_state.close_sequence_done is True
     finally:
@@ -2858,8 +2477,7 @@ async def test_target_reached_close_still_runs_the_post_opt_roofline(session_dir
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
     c.shared_state.cumulative_gain_validated = 50.0
-    c.shared_state.last_conc_sweep = {"status": "succeeded"}
-    c.shared_state.optimization_stack = [{"action": "integrate", "tput": 150.0}]
+    c.shared_state.optimization_stack = [{"action": "integrate", "kernel_id": "k1", "tput": 150.0}]
     c.shared_state.save(session_dir)
 
     ran: list[str] = []
@@ -2867,10 +2485,6 @@ async def test_target_reached_close_still_runs_the_post_opt_roofline(session_dir
     async def _record_roofline() -> None:
         ran.append(str(c.shared_state.closing_phase))
 
-    async def _ladder_already_settled(**_kwargs):
-        return None
-
-    c.phase_sweep._enqueue_internal_conc_sweep_task = _ladder_already_settled  # type: ignore[method-assign]
     c.phase_close._maybe_run_close_post_opt_roofline = _record_roofline  # type: ignore[method-assign]
     try:
         reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
@@ -2878,16 +2492,3 @@ async def test_target_reached_close_still_runs_the_post_opt_roofline(session_dir
         assert ran == ["False"], f"post-opt roofline saw closing_phase={ran}"
     finally:
         await c.stop()
-
-
-def test_a_failing_proposal_outcome_record_propagates(monkeypatch) -> None:
-    from hyperloom.inference_optimizer.breakdown.recorder import phase_event
-    from hyperloom.orchestrator.loop import proposals
-
-    def _boom(_outcome) -> None:
-        raise RuntimeError("proposal outcome bug")
-
-    monkeypatch.setattr(phase_event, "record_proposal_outcome", _boom)
-
-    with pytest.raises(RuntimeError, match="proposal outcome bug"):
-        proposals._record_proposal_materialized("m-1", "t-1")

@@ -14,7 +14,6 @@ from hyperloom_multibranch.toolbox.queue import (
     State,
     WorkQueue,
     exempt_from_k,
-    sandbox_priority,
 )
 from hyperloom_multibranch.toolbox.tests.helpers import req
 
@@ -57,6 +56,100 @@ def test_the_queue_hands_out_the_highest_priority_first_then_arrival_order() -> 
     assert order == ["d", "b", "e", "a", "c"]
 
 
+def _starts(queue: WorkQueue, count: int) -> list[str]:
+    """The branches of the next ``count`` tests the queue starts; when none may start, the test running longest ends."""
+    running = [item.request_id for item in queue.items() if item.state is State.RUNNING]
+    branches: list[str] = []
+    while len(branches) < count:
+        item = queue.take()
+        if item is None:
+            queue.remove(running.pop(0))
+            continue
+        branches.append(item.branch)
+        running.append(item.request_id)
+    return branches
+
+
+def _backlog(queue: WorkQueue, branch: str, tests: range) -> None:
+    for index in tests:
+        queue.push(_item(f"{branch}-{index}", branch))
+
+
+def test_branches_that_each_hold_a_backlog_start_their_tests_in_rotation() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=2)
+    branches = ["b1", "b2", "b3", "b4", "b5"]
+    for branch in branches:
+        _backlog(queue, branch, range(4))
+    assert _starts(queue, 20) == branches * 4
+
+
+def test_a_branch_of_twice_the_k_takes_twice_the_starts_and_no_more() -> None:
+    queue = _queue(per_branch_k=1, branch_k={"wide": 2}, global_concurrency=2)
+    _backlog(queue, "wide", range(8))
+    for branch in ("n1", "n2", "n3", "n4"):
+        _backlog(queue, branch, range(4))
+    assert _starts(queue, 18) == ["wide", "n1", "n2", "n3", "n4", "wide"] * 3
+
+
+def test_a_branch_that_queues_late_takes_its_turn_and_none_of_the_turns_it_missed() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=1)
+    _backlog(queue, "b1", range(8))
+    _backlog(queue, "b2", range(8))
+    assert _starts(queue, 6) == ["b1", "b2"] * 3
+    _backlog(queue, "late", range(4))
+    assert _starts(queue, 6) == ["late", "b1", "b2"] * 2
+
+
+def test_a_branch_that_had_nothing_to_start_is_owed_no_turn_when_it_queues_again() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=1)
+    _backlog(queue, "b1", range(2))
+    _backlog(queue, "b2", range(8))
+    assert _starts(queue, 7) == ["b1", "b2", "b1", "b2", "b2", "b2", "b2"]
+    _backlog(queue, "b1", range(2, 6))
+    assert _starts(queue, 4) == ["b1", "b2", "b1", "b2"]
+
+
+def test_a_changed_k_weighs_only_the_tests_started_under_it() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=1)
+    _backlog(queue, "b1", range(8))
+    _backlog(queue, "b2", range(8))
+    assert _starts(queue, 4) == ["b1", "b2"] * 2
+    queue.set_policy(QueuePolicy(per_branch_k=1, branch_k={"b2": 2}, global_concurrency=1))
+    assert _starts(queue, 6) == ["b1", "b2", "b2"] * 2
+
+
+def test_a_test_of_a_higher_priority_starts_first_and_costs_its_branch_no_turn_in_the_lower_one() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=1)
+    _backlog(queue, "b1", range(3))
+    _backlog(queue, "b2", range(3))
+    assert _starts(queue, 2) == ["b1", "b2"]
+    queue.push(_item("urgent", "b1", priority=2))
+    assert _starts(queue, 5) == ["b1", "b1", "b2", "b1", "b2"]
+
+
+def test_an_exempt_test_takes_no_turn_and_keeps_its_arrival_order() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=1)
+    _backlog(queue, "b1", range(2))
+    queue.push(_item("health", "b2", purpose=Purpose.HEALTH))
+    _backlog(queue, "b2", range(2))
+    order = [queue.take().request_id]  # type: ignore[union-attr]
+    while len(order) < 5:
+        queue.remove(order[-1])
+        order.append(queue.take().request_id)  # type: ignore[union-attr]
+    assert order == ["b1-0", "health", "b2-0", "b1-1", "b2-1"]
+
+
+def test_queued_ahead_counts_the_tests_that_take_their_turn_first_and_takes_none() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=1)
+    _backlog(queue, "b1", range(4))
+    _backlog(queue, "b2", range(1))
+    assert queue.take().request_id == "b1-0"  # type: ignore[union-attr]
+    assert queue.queued_ahead("b2-0") == 0, "b1 took its turn, so the three tests it still holds come after"
+    assert [queue.queued_ahead(f"b1-{index}") for index in (1, 2, 3)] == [1, 2, 3]
+    queue.remove("b1-0")
+    assert queue.take().request_id == "b2-0"  # type: ignore[union-attr]
+
+
 def test_the_cards_of_the_toolbox_lower_the_global_concurrency_but_never_raise_it() -> None:
     queue = _queue(per_branch_k=9, global_concurrency=3)
     for name in "abcd":
@@ -93,6 +186,20 @@ def test_a_running_confirm_does_not_use_a_slot_of_k() -> None:
     assert queue.take().request_id == "confirm"  # type: ignore[union-attr]
     queue.push(_item("explore"))
     assert queue.take().request_id == "explore"  # type: ignore[union-attr]
+
+
+def test_branches_whose_k_overcommits_the_slots_keep_their_explores_behind_confirms_and_merge_tests() -> None:
+    queue = _queue(per_branch_k=2, branch_k={"integration": 1}, global_concurrency=2)
+    _backlog(queue, "b1", range(2))
+    _backlog(queue, "b2", range(2))
+    assert _starts(queue, 2) == ["b1", "b2"]
+    queue.push(_item("merge", "integration", purpose=Purpose.INTEGRATION))
+    queue.push(_item("confirm", "b2", purpose=Purpose.CONFIRM, retest_of="b2-0"))
+    order = []
+    for running in ("b1-0", "b2-0", "confirm", "merge"):
+        queue.remove(running)
+        order.append(queue.take().request_id)  # type: ignore[union-attr]
+    assert order == ["confirm", "merge", "b1-1", "b2-1"]
 
 
 def test_the_global_limit_applies_to_exempt_tests_too() -> None:
@@ -150,6 +257,70 @@ def test_the_queue_state_counts_by_priority_branch_and_running() -> None:
     assert dict(state.running_by_branch) == {"b1": 1} and dict(state.queued_by_branch) == {"b1": 1}
 
 
+def test_the_queue_state_gives_each_branch_its_k_and_the_slots_of_it_its_running_tests_leave() -> None:
+    queue = _queue(per_branch_k=1, branch_k={"b1": 3, "idle": 2}, global_concurrency=9)
+    queue.push(_item("explore"))
+    queue.push(_item("profile", purpose=Purpose.PROFILE))
+    queue.push(_item("confirm", purpose=Purpose.CONFIRM, retest_of="explore"))
+    queue.push(_item("baseline", "integration", purpose=Purpose.BASELINE))
+    while queue.take() is not None:
+        pass
+    state = queue.state()
+    assert dict(state.k_by_branch) == {"b1": 3, "idle": 2, "integration": 1}
+    assert dict(state.free_slots_by_branch) == {"b1": 1, "idle": 2, "integration": 1}, (
+        "a confirm or baseline takes none"
+    )
+
+
+def test_a_branch_s_free_slots_are_those_the_queue_would_start_its_next_test_in() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=2)
+    queue.push(_item("queued"))
+    queue.push(_pending("built"))
+    assert queue.state().free_slots_by_branch["b1"] == 1, "a waiting test takes no slot of K"
+    assert queue.take().request_id == "queued"  # type: ignore[union-attr]
+    assert queue.state().free_slots_by_branch["b1"] == 0
+
+
+def test_a_test_slot_is_free_only_where_no_queued_test_that_may_start_would_take_it() -> None:
+    queue = _queue(per_branch_k=2, global_concurrency=2)
+    for branch in ("b1", "b2", "b3"):
+        queue.push(_item(f"{branch}-0", branch))
+    assert _starts(queue, 2) == ["b1", "b2"]
+    assert queue.state().free_test_slots == 0, "both slots run and b3 waits"
+    queue.remove("b1-0")
+    assert queue.state().free_test_slots == 0, "the slot b1 left is b3's"
+    queue.take()
+    queue.remove("b2-0")
+    assert queue.state().free_test_slots == 1
+
+
+def test_a_queued_test_held_back_by_its_branch_k_leaves_the_slot_free() -> None:
+    queue = _queue(per_branch_k=1, global_concurrency=3)
+    queue.push(_item("a"))
+    queue.push(_item("b"))
+    queue.take()
+    assert queue.state().free_test_slots == 2
+    assert queue.state(parallel_limit=1).free_test_slots == 0, "the cards run one test"
+
+
+def test_a_branch_backlog_beyond_its_k_takes_only_the_slots_its_k_leaves() -> None:
+    queue = _queue(per_branch_k=2, global_concurrency=4)
+    _backlog(queue, "b1", range(4))
+    queue.take()
+    assert queue.state().free_test_slots == 2, "one of the three queued may start beside the running one"
+
+
+@pytest.mark.parametrize(("parallel_limit", "idle"), [(None, 1), (5, 1), (2, 0), (1, 0)])
+def test_the_idle_test_slots_are_what_the_queue_would_start_beside_the_running_tests_whatever_waits(
+    parallel_limit: int | None, idle: int
+) -> None:
+    queue = _queue(per_branch_k=2, global_concurrency=3)
+    for name in "abcd":
+        queue.push(_item(name))
+    assert _starts(queue, 2) == ["b1", "b1"]
+    assert queue.state(parallel_limit).idle_test_slots == idle, "the two queued wait behind K; a lower limit idles none"
+
+
 def test_a_new_policy_reprioritises_only_queued_tests_without_an_explicit_priority() -> None:
     queue = _queue()
     queue.push(_item("default"))
@@ -157,10 +328,6 @@ def test_a_new_policy_reprioritises_only_queued_tests_without_an_explicit_priori
     queue.set_policy(QueuePolicy(priority_override={"explore": 0}))
     queue.reprioritise()
     assert (queue.get("default").priority, queue.get("explicit").priority) == (0, 4)  # type: ignore[union-attr]
-
-
-def test_sandbox_priority_has_three_tiers() -> None:
-    assert [sandbox_priority(p) for p in range(5)] == [0, 0, 1, 1, 2]
 
 
 def test_a_policy_outside_the_contract_is_refused() -> None:
@@ -173,9 +340,6 @@ def test_a_policy_outside_the_contract_is_refused() -> None:
 def test_k_is_a_default_with_per_branch_overrides() -> None:
     policy = QueuePolicy(per_branch_k=2, branch_k={"slow": 1, "wide": 5})
     assert [policy.k_for(b) for b in ("other", "slow", "wide")] == [2, 1, 5]
-    draft = QueuePolicy(per_branch_k={"*": 3, "slow": 1})
-    assert (draft.per_branch_k, draft.k_for("slow"), draft.k_for("x")) == (3, 1, 3)
-    assert QueuePolicy(per_branch_k={"a": 4}).k_for("b") == 2, "a mapping without a default keeps the default of 2"
     with pytest.raises(ValueError, match="at least 1"):
         QueuePolicy(branch_k={"a": 0})
 

@@ -21,12 +21,13 @@ from typing import Any
 from hyperloom_common.io import SHARED, atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
-from hyperloom_multibranch.contracts.blackboard.vocab import BranchDriver
+from hyperloom_multibranch.contracts.blackboard.vocab import GAVE_UP_CAUSE, BranchDriver
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 
-#: Names how :meth:`Roster.quota_policy` hands out K; recorded in the manifest fingerprint.
-QUOTA_POLICY_VERSION = "quota-5"
+#: Names how K is handed out, the K a branch opens at and what a K gives a branch in the toolbox's queue; recorded in
+#: the manifest fingerprint.
+QUOTA_POLICY_VERSION = "quota-7"
 
 
 class BranchKind(str, Enum):
@@ -37,8 +38,8 @@ class BranchKind(str, Enum):
 class BranchOrigin(str, Enum):
     """Where a branch's start comes from: the root commit (integration), a direction the user wrote or a third-party
     agent the user named, both opening ahead of the opening batch, the opening batch, a later batch that refills freed
-    slots, a rule-gate request: a fork for a correctness fix or a repair of a blocked gain, or an Arbor agent's share of
-    the map a mapping branch made."""
+    slots, a rule-gate request: a fork for a correctness fix or a repair of a blocked gain, or a component agent's share
+    of the map a mapping branch made."""
 
     ROOT = "root"
     USER = "user"
@@ -92,7 +93,7 @@ class StopCause(str, Enum):
     JUDGE = "judge"
     SESSION_END = "session_end"
     START_FAILED = "start_failed"
-    GAVE_UP = "gave_up"
+    GAVE_UP = GAVE_UP_CAUSE
     REPAIR_TIME_LIMIT = "repair_time_limit"
 
     @property
@@ -146,16 +147,24 @@ class BranchEntry:
         return self.stop is not None and self.stop.cause.lets_tests_finish
 
 
-def specialist_open(entries: Iterable[BranchEntry]) -> bool:
-    """Whether a branch among ``entries`` whose specialist the judge steers is admitted or running; an agent's branch
-    searches by its own logic, so it does not stand for the session's specialists."""
+def open_specialists(entries: Iterable[BranchEntry]) -> int:
+    """How many branches among ``entries`` whose specialist the judge steers are admitted or running; an agent's
+    branch searches by its own logic, so it does not stand for the session's specialists."""
 
-    return any(entry.counts_toward_cap and entry.origin.steered_by_judge for entry in entries)
+    return sum(entry.counts_toward_cap and entry.origin.steered_by_judge for entry in entries)
+
+
+def specialist_open(entries: Iterable[BranchEntry]) -> bool:
+    """Whether any of :func:`open_specialists` is."""
+
+    return open_specialists(entries) > 0
 
 
 @dataclass(frozen=True)
 class RosterCaps:
-    """The hard limits the judge's decisions are cut to."""
+    """The hard limits the judge's decisions are cut to. ``max_k_per_branch`` bounds the K of a specialist's branch;
+    the integration branch is the scheduler's own lane for merge tests and the head's profiles, which only
+    ``max_parallel_tests`` bounds."""
 
     max_branches: int
     max_k_per_branch: int
@@ -166,10 +175,11 @@ class RosterCaps:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)}")
 
-    def clamp_k(self, k: int) -> int:
-        """``k`` cut to ``[1, max_k_per_branch]``; a branch is brought to no tests by stopping it."""
+    def clamp_k(self, k: int, kind: BranchKind) -> int:
+        """``k`` cut to ``[1, ceiling]`` for a branch of ``kind``; a branch is brought to no tests by stopping it."""
 
-        return min(max(k, 1), self.max_k_per_branch)
+        ceiling = self.max_parallel_tests if kind is BranchKind.INTEGRATION else self.max_k_per_branch
+        return min(max(k, 1), ceiling)
 
 
 class RosterFull(RuntimeError):
@@ -273,7 +283,7 @@ class Roster:
             BranchKind.INTEGRATION,
             BranchOrigin.ROOT,
             root_commit,
-            self.caps.clamp_k(k),
+            self.caps.clamp_k(k, BranchKind.INTEGRATION),
             self._clock.now(),
         )
         return self._add(entry)
@@ -291,7 +301,7 @@ class Roster:
             BranchKind.SPECIALIST,
             origin,
             start_commit,
-            self.caps.clamp_k(k),
+            self.caps.clamp_k(k, BranchKind.SPECIALIST),
             self._clock.now(),
             from_branch=from_branch,
         )
@@ -303,7 +313,8 @@ class Roster:
         return self._update(self._live(branch), start_commit=start_commit)
 
     def set_k(self, branch: str, k: int) -> BranchEntry:
-        return self._update(self._live(branch), k=self.caps.clamp_k(k))
+        entry = self._live(branch)
+        return self._update(entry, k=self.caps.clamp_k(k, entry.kind))
 
     def stop(self, branch: str, stop: BranchStop) -> BranchEntry:
         """Stops ``branch``; stopping it again keeps the first stop."""

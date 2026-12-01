@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import subprocess
 import threading
 from pathlib import Path
@@ -20,10 +19,12 @@ import yaml
 from hyperloom_common.env import is_truthy
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
 from hyperloom.measure import farm as farm_module
+from hyperloom.measure import log_causes
 from hyperloom.measure import local
-from hyperloom.measure.local import SUPPORTED_KINDS, LocalMeasurementBackend, TestCallRefused
+from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
 from hyperloom.measure.points import AMBIENT_SHAPE_ENVS
 from hyperloom.measure.repro import read_verdict
+from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.tests import eval_refusal_logs, test_hf_cache_permission, test_log_causes
@@ -35,7 +36,7 @@ from hyperloom.orchestrator.actions.executors import (
     PatchedServer,
     VariantResult,
 )
-from hyperloom.orchestrator.actions.executors._server_lifecycle import REUSE_PORT_DEFAULT
+from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_boot_budget_sec
 from inference_suite.contracts import Deadlines, FailedStep, RunLayout
 from inference_suite.tests import test_config_contract
 
@@ -70,6 +71,7 @@ class _Grid:
         self.env_seen: list[dict[str, str | None]] = []
         self.configs: list[dict[str, Any]] = []  # what each call's point held while it ran: a copy is gone after
         self.shapes: list[dict[str, str]] = []  # the round's shape run_grid would read from the environment
+        self.datasets: list[str | None] = []  # the prompt dataset it would read there
 
     def result(self, name: str, **kwargs: Any) -> VariantResult:
         workspace = self.tmp_path / "ws" / name
@@ -88,6 +90,7 @@ class _Grid:
         self.calls.append(kwargs)
         self.configs.append(yaml.safe_load(Path(kwargs["recipe"].base_yaml_path).read_text()))
         self.shapes.append({key: os.environ[key] for key in AMBIENT_SHAPE_ENVS if key in os.environ})
+        self.datasets.append(os.environ.get("DATASET_PATH"))
         self.env_seen.append(
             {
                 key: os.environ.get(key)
@@ -143,33 +146,20 @@ def _run(call: TestCall):
     return LocalMeasurementBackend().run_test(call)
 
 
-def _own_port(config: dict[str, Any]) -> int:
-    """The port a round's point carries, taken out of it: what is left is the point the test was asked to run."""
-    port = int(config["benchmark"]["envs"].pop("PORT"))
-    assert port != REUSE_PORT_DEFAULT, "the default is the port every round without one shares"
-    return port
-
-
 # --- single-point test --------------------------------------------------------------------------------------------
 
 
 def test_a_single_point_test_is_one_run_grid_call_with_one_variant(grid, unheld, tmp_path):
-    call = _call(tmp_path, result_dir="/res", session_deadline_sec=123.0, serving_lease="lease")
+    call = _call(tmp_path)
 
     outcome = _run(call)
 
     (kwargs,) = grid.calls
     assert [v.name for v in kwargs["grid"]] == ["test"]
     assert kwargs["output_root"] == tmp_path / "out"
-    assert (kwargs["launch"].result_dir, kwargs["stop"].session_deadline_sec, kwargs["launch"].serving_lease) == (
-        "/res",
-        123.0,
-        "lease",
-    )
     assert kwargs["launch"].server_lifecycle is None
     (config,) = grid.configs
-    _own_port(config)
-    assert config == yaml.safe_load(call.points[0].read_text()), "the point is run as it is, with a port of its own"
+    assert config == yaml.safe_load(call.points[0].read_text()), "the point is run as it is"
     assert [(r.point, r.phase, r.returncode) for r in outcome.rounds] == [(0, "measure", 0)]
     assert (outcome.returncode, outcome.failure_class, outcome.request_id) == (0, None, "t-1")
     assert outcome.sandbox.backend == "local"
@@ -199,11 +189,6 @@ def test_the_warnings_run_grid_wrote_ride_on_the_first_round_of_the_point_once(g
 
     assert [r.nonfatal_warnings for r in outcome.rounds] == [tuple(warnings), ()]
     assert [w for r in outcome.rounds for w in r.nonfatal_warnings] == warnings
-
-
-def test_a_point_that_run_grid_did_not_warn_about_carries_none(grid, tmp_path):
-    outcome = _run(_call(tmp_path))
-    assert [r.nonfatal_warnings for r in outcome.rounds] == [()]
 
 
 def test_an_accuracy_test_reports_the_accuracy_round_with_the_eval_exit_code(grid, unheld, tmp_path):
@@ -242,18 +227,6 @@ def test_the_accuracy_round_carries_the_measured_rounds_scores_not_the_warmups(g
     assert by_phase["warmup"] == by_phase["measure"] == ()
 
 
-def test_the_accuracy_round_carries_the_version_lm_eval_reported(grid, unheld, tmp_path):
-    result = grid.result("test")
-    _evaluated(Path(result.workspace), 0.64)
-    grid.answers["test"] = result
-    point = _point(tmp_path, "acc", run_eval="true")
-
-    outcome = _run(_call(tmp_path, point, accuracy=True, kind="accuracy"))
-
-    (value,) = [r.accuracy for r in outcome.rounds if r.phase == "accuracy"][0]
-    assert value.version == "lm_eval=0.4.9;gsm8k=3"
-
-
 def test_an_accuracy_round_with_only_a_warmup_evaluation_carries_no_score(grid, tmp_path):
     result = grid.result("test", nonfatal_warnings=["run_grid_warmup_discarded_first"])
     _evaluated(Path(result.workspace).parent / "warmup_round", 0.10)
@@ -263,12 +236,6 @@ def test_an_accuracy_round_with_only_a_warmup_evaluation_carries_no_score(grid, 
     outcome = _run(_call(tmp_path, point, accuracy=True, kind="accuracy"))
 
     assert [r.accuracy for r in outcome.rounds if r.phase == "accuracy"] == [()]
-
-
-def test_a_test_that_did_not_ask_for_accuracy_reports_no_accuracy_round(grid, tmp_path):
-    outcome = _run(_call(tmp_path))
-
-    assert [r.phase for r in outcome.rounds] == ["measure"]
 
 
 # --- every test runs its rounds on one held server, the evaluation after the measured bench -------------------------
@@ -416,14 +383,14 @@ def test_the_rounds_file_of_a_graded_test_lists_its_rounds_in_the_order_they_ran
 
 def test_the_warmup_round_of_a_held_test_says_what_run_grid_says_of_a_discarded_one(grid, server, tmp_path):
     _graded_answers(grid)
-    grid.answers["warmup"].nonfatal_warnings.append("harvested_leaked_artifact:x")
+    grid.answers["warmup"].nonfatal_warnings.append("warmup_note")
     grid.answers["test"].nonfatal_warnings.append("served_slowly")
     grid.answers["eval"].nonfatal_warnings.append("eval_note")
 
     outcome = _run(_graded_call(tmp_path))
 
     assert [r.nonfatal_warnings for r in outcome.rounds] == [
-        ("run_grid_warmup_discarded_first", "warmup_round_tput:1111.0", "harvested_leaked_artifact:x"),
+        ("run_grid_warmup_discarded_first", "warmup_round_tput:1111.0", "warmup_note"),
         ("served_slowly",),
         ("eval_note",),
     ]
@@ -621,6 +588,88 @@ def test_a_server_that_stalled_with_its_profile_window_open_is_the_profilers_fai
     workspace = _stalled_profile_round(grid.tmp_path / "ws" / "warmup", marks, window_error)
     grid.answers["warmup"] = grid.result(
         "warmup", status="failed", returncode=1, error="server_stalled", server_log_path=str(workspace / "server.log")
+    )
+
+    outcome = _run(_graded_call(tmp_path))
+
+    assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
+
+
+@pytest.mark.parametrize(
+    ("patched", "failure_class", "reason"),
+    [
+        (
+            frozenset({test_log_causes.STATIC_ASSERT_SOURCE}),
+            "candidate",
+            "candidate_code_error: triton.compiler.errors.CompileTimeAssertionFailure: at 281:4:",
+        ),
+        (
+            frozenset({"vllm/v1/attention/backends/rocm_aiter_fa.py"}),
+            "unclear",
+            "python_exception: RuntimeError: Engine core initialization failed. See root cause above. Failed core "
+            "proc(s): {}",
+        ),
+    ],
+    ids=["raised_through_the_patch", "raised_elsewhere"],
+)
+def test_a_server_that_died_on_an_error_of_its_patched_code_ends_the_test_as_the_candidates(
+    grid, server, tmp_path, patched, failure_class, reason
+):
+    _graded_answers(grid)
+    workspace = write_run_dir(
+        grid.tmp_path / "ws" / "warmup", failed_step=FailedStep.SERVER_DIED, failure_detail="the server exited with 1"
+    )
+    RunLayout(workspace).server_log.write_text(test_log_causes.STATIC_ASSERT_LOG, encoding="utf-8")
+    grid.answers["warmup"] = grid.result(
+        "warmup", status="failed", returncode=1, error="server_died", server_log_path=str(workspace / "server.log")
+    )
+
+    outcome = _run(_graded_call(tmp_path, patched_sources=patched))
+
+    assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
+    assert [c["grid"][0].name for c in grid.calls] == ["warmup"], "a server that crashed is not booted again"
+
+
+#: What vLLM's engine logs when the tracer killed a worker under it: a Python exception, which alone reads as unclear.
+_ENGINE_DIED = (
+    "ERROR EngineCore encountered a fatal error.\nRuntimeError: Engine core process EngineCore died unexpectedly.\n"
+)
+_ENGINE_DIED_REASON = "python_exception: RuntimeError: Engine core process EngineCore died unexpectedly."
+
+
+@pytest.mark.parametrize(
+    ("marks", "failure_class", "reason"),
+    [
+        # The AgentX window opened at 400, a worker died at 403 and the round ended at 411, closing the window.
+        (
+            {"ready": 0.0, "measured": 100.0, "profile_open": 400.0, "finished": 411.0, "profile_close": 411.0},
+            "infra",
+            "profiler_died: ERROR EngineCore encountered a fatal error.",
+        ),
+        # The server died at 311, before the window would have opened: no window mark.
+        ({"ready": 0.0, "measured": 100.0, "finished": 311.0}, "unclear", _ENGINE_DIED_REASON),
+        # The window ran 400-460 and closed; the server died at 511, after it.
+        (
+            {"ready": 0.0, "measured": 100.0, "profile_open": 400.0, "profile_close": 460.0, "finished": 511.0},
+            "unclear",
+            _ENGINE_DIED_REASON,
+        ),
+    ],
+    ids=["inside_the_window", "before_the_window", "after_the_window"],
+)
+def test_a_server_that_died_with_its_profile_window_open_is_the_profilers_failure(
+    grid, server, tmp_path, marks, failure_class, reason
+):
+    """A tracer that kills a worker kills it in every sandbox of the image; any other death stays with its logs."""
+    workspace = write_run_dir(
+        grid.tmp_path / "ws" / "warmup", failed_step=FailedStep.SERVER_DIED, failure_detail=_ENGINE_DIED.splitlines()[0]
+    )
+    layout = RunLayout(workspace)
+    document = {"phase_marks": [{"phase": phase, "ts": 1.7e9 + at, "mono": at} for phase, at in marks.items()]}
+    layout.phase_marks.write_text(json.dumps(document), encoding="utf-8")
+    layout.server_log.write_text(_ENGINE_DIED, encoding="utf-8")
+    grid.answers["warmup"] = grid.result(
+        "warmup", status="failed", returncode=1, error="server_died", server_log_path=str(workspace / "server.log")
     )
 
     outcome = _run(_graded_call(tmp_path))
@@ -827,9 +876,9 @@ def test_the_session_is_a_fresh_empty_directory_and_the_environment_is_put_back(
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", "/the/real/session")
     monkeypatch.delenv("HL_TEST_FLAG", raising=False)
     monkeypatch.delenv("INFERENCEX_PATH", raising=False)
-    facts = SessionFacts(reference_unset_envs=("A_PIN",), inferencex_path="/ix")
+    facts = SessionFacts(inferencex_path="/ix")
 
-    _run(_call(tmp_path, env_overrides={"HL_TEST_FLAG": "on"}, unset_envs=("B_PIN",), session_facts=facts))
+    _run(_call(tmp_path, env_overrides={"HL_TEST_FLAG": "on"}, unset_envs=("A_PIN", "B_PIN"), session_facts=facts))
 
     seen = grid.env_seen[0]
     assert seen["INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR"] != "/the/real/session"
@@ -897,26 +946,78 @@ def test_the_test_session_holds_the_calls_frozen_base_and_never_the_applications
     assert not frozen.path.exists(), "the test session is removed with the test"
 
 
-def test_the_per_round_cap_and_the_leak_scope_come_from_the_call(grid, tmp_path, monkeypatch):
-    captured: dict[str, str | None] = {}
+def test_the_per_round_cap_comes_from_the_call(grid, tmp_path, monkeypatch):
+    captured: list[str | None] = []
 
     async def look(**kwargs):
-        captured.update(
-            {
-                k: os.environ.get(k)
-                for k in ("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", "INFERENCE_OPTIMIZER_LEAK_ROOTS")
-            }
-        )
+        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC"))
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
     monkeypatch.setattr(local, "run_grid", look)
 
     _run(_call(tmp_path, timeout_sec=321))
 
-    assert captured == {
-        "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": "321",
-        "INFERENCE_OPTIMIZER_LEAK_ROOTS": str(tmp_path),
-    }
+    assert captured == ["321"]
+
+
+@pytest.mark.parametrize(("budget", "named"), [(None, None), (14400.0, "14400.0")])
+def test_the_boot_budget_of_the_call_is_named_to_its_rounds(grid, tmp_path, monkeypatch, budget, named):
+    """A round reads the test's boot budget from the environment and holds the framework's ready timeout past it."""
+    monkeypatch.delenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", raising=False)
+    captured: list[str | None] = []
+
+    async def look(**kwargs):
+        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"))
+        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+
+    monkeypatch.setattr(local, "run_grid", look)
+
+    _run(_call(tmp_path, timeout_sec=20000, boot_budget_sec=budget))
+
+    assert captured == [named]
+    assert "INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC" not in os.environ, "the test puts the environment back"
+
+
+@pytest.mark.parametrize("budget", [None, 14400.0])
+def test_the_round_reads_the_boot_budget_the_backend_names(grid, tmp_path, monkeypatch, budget):
+    """The backend's side and the round's side agree on where the budget travels: a rename on one side alone fails."""
+    monkeypatch.delenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", raising=False)
+    read: list[float | None] = []
+
+    async def look(**kwargs):
+        read.append(resolve_boot_budget_sec())
+        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+
+    monkeypatch.setattr(local, "run_grid", look)
+
+    _run(_call(tmp_path, timeout_sec=20000, boot_budget_sec=budget))
+
+    assert read == [budget]
+
+
+@pytest.mark.parametrize("source", ["operator", "sheet"])
+def test_an_exported_boot_budget_does_not_reach_a_test_without_one(grid, tmp_path, monkeypatch, source):
+    """The budget is the backend's own: a value the operator or the sheet exported is removed from a test with none,
+    and the call's own budget wins over it, and the operator's value is back once the test ends."""
+    overrides: dict[str, str] = {}
+    if source == "operator":
+        monkeypatch.setenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", "9000")
+    else:
+        monkeypatch.delenv("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC", raising=False)
+        overrides["INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"] = "9000"
+    captured: list[str | None] = []
+
+    async def look(**kwargs):
+        captured.append(os.environ.get("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC"))
+        return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
+
+    monkeypatch.setattr(local, "run_grid", look)
+
+    _run(_call(tmp_path, timeout_sec=20000, env_overrides=overrides))
+    _run(_call(tmp_path, timeout_sec=20000, boot_budget_sec=14400.0, env_overrides=overrides))
+
+    assert captured == [None, "14400.0"]
+    assert os.environ.get("INFERENCE_OPTIMIZER_BOOT_BUDGET_SEC") == ("9000" if source == "operator" else None)
 
 
 def test_two_tests_in_one_process_do_not_overlap(monkeypatch, tmp_path):
@@ -962,7 +1063,7 @@ BOOT_ENVS = {"RUN_EVAL": "false", "NUM_PROMPTS": "1"}
 def _envs_handed_to_the_round(grid: _Grid, tmp_path: Path, call: dict[str, Any]) -> dict[str, Any]:
     """The ``benchmark.envs`` ``run_grid`` makes of one recorded call: its own layering of the point and the recipe's
     base variables over the round's shape the process environment held while the call ran."""
-    from hyperloom.orchestrator.actions.executors._grid_runner import _build_variant_yaml
+    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
 
     shape = grid.shapes[next(index for index, recorded in enumerate(grid.calls) if recorded is call)]
     with mock.patch.dict(os.environ):
@@ -1051,6 +1152,30 @@ def test_the_boot_of_a_sweep_arm_does_not_evaluate_and_asks_one_request_and_no_b
     ]
     assert outcome.returncode == 0
     assert os.environ.get("CONC") == ambient_conc, "the process environment is put back after the test"
+
+
+@pytest.mark.parametrize(
+    ("point", "left", "read"),
+    [
+        ("/data/prompts.jsonl", None, "/data/prompts.jsonl"),
+        ("/data/prompts.jsonl", "/data/other.jsonl", "/data/prompts.jsonl"),
+        (None, "/data/other.jsonl", None),
+    ],
+    ids=["none_in_the_process", "another_in_the_process", "random_prompts_with_one_in_the_process"],
+)
+def test_a_test_reads_the_prompt_dataset_of_its_point_whatever_the_process_holds(
+    grid, server, tmp_path, monkeypatch, point, left, read
+):
+    if left is None:
+        monkeypatch.delenv("DATASET_PATH", raising=False)
+    else:
+        monkeypatch.setenv("DATASET_PATH", left)
+    counts = {} if point is None else {"DATASET_PATH": point}
+
+    _run(_call(tmp_path, _point(tmp_path, "p", **counts)))
+
+    assert grid.datasets and set(grid.datasets) == {read}
+    assert os.environ.get("DATASET_PATH") == left, "the process environment is put back after the test"
 
 
 def _graded_sweep_answers(grid: _Grid, *levels: int, score: float = 0.64) -> VariantResult:
@@ -1170,23 +1295,6 @@ def test_a_graded_sweep_on_a_framework_that_cannot_hold_a_server_evaluates_in_ea
     ]
 
 
-def test_a_sweep_that_does_not_run_accuracy_boots_the_same_way(grid, server, tmp_path):
-    _run(_graded_sweep(tmp_path, 8, 4, run_eval="false"))
-
-    boot, *measured = grid.calls
-    assert boot["recipe"].base.extra_envs == BOOT_ENVS and all(c["recipe"].base.extra_envs is None for c in measured)
-
-
-def test_a_boot_does_not_pin_what_the_point_pins_for_a_graded_round(grid, server, tmp_path):
-    """The boot's overrides live in its round's environment; the call's own validation reads the point."""
-    call = _graded_sweep(tmp_path, 8, 4)
-
-    _run(call)  # an accuracy sweep whose points say RUN_EVAL=true is accepted, and its boots run
-
-    assert all(yaml.safe_load(Path(p).read_text())["benchmark"]["envs"]["RUN_EVAL"] == "true" for p in call.points)
-    assert grid.calls[0]["recipe"].base_yaml_path == call.points[0]
-
-
 def test_an_agentx_boot_pins_nothing(grid, server, tmp_path, monkeypatch):
     """An AgentX point has no evaluation round and no prompt count, and no backend phase is said for a boot."""
     _boot_only(grid)
@@ -1217,12 +1325,6 @@ def test_an_agentx_sweep_boots_a_server_of_its_own_for_each_level(grid, tmp_path
     assert outcome.returncode == 0 and torn_down == []
 
 
-def test_no_call_of_a_sweep_runs_without_the_shared_server(grid, server, tmp_path):
-    _run(_sweep_call(tmp_path, 8, 4, 2))
-
-    assert all(_lifecycle(c) is not None for c in grid.calls)
-
-
 def test_a_round_the_lifecycle_holds_runs_from_the_point_itself_on_the_lifecycles_port(grid, server, tmp_path):
     call = _sweep_call(tmp_path, 8, 4)
 
@@ -1233,23 +1335,21 @@ def test_a_round_the_lifecycle_holds_runs_from_the_point_itself_on_the_lifecycle
     assert {_lifecycle(c)["port"] for c in grid.calls} == {8123}
 
 
-def test_a_sweep_that_restarts_per_level_gives_every_level_a_port_of_its_own(monkeypatch, grid, tmp_path):
+def test_a_sweep_that_restarts_per_level_runs_every_level_from_its_own_point(monkeypatch, grid, tmp_path):
+    # Each level's server gets a free port of its own where its round reads the point (_suite.rounds._round_point).
     _Server(monkeypatch, eligible=False)
     call = _sweep_call(tmp_path, 8, 4)
 
     _run(call)
 
-    ports = [_own_port(config) for config in grid.configs]
-    assert len(ports) == 2 and all(0 < port < 65536 for port in ports)
+    assert len(grid.configs) == 2
     assert all(config == yaml.safe_load(point.read_text()) for config, point in zip(grid.configs, call.points[:2]))
 
 
 @pytest.mark.parametrize("levels", [(8, 4, 2), (8,)], ids=["levels", "one-level"])
 def test_a_boot_that_fails_is_the_sweeps_failed_row_and_the_launch_is_not_booted_again(grid, server, tmp_path, levels):
     """A level's CONC never reaches the server's launch: a lower level, or a server per level, boots the same one."""
-    grid.answers["c8"] = grid.result(
-        "c8", status="failed", returncode=1, error_class="no_benchmark_workspace", error="oom"
-    )
+    grid.answers["c8"] = grid.result("c8", status="failed", returncode=1, error_class="server_init_dead", error="oom")
 
     outcome = _run(_sweep_call(tmp_path, *levels))
 
@@ -1326,7 +1426,7 @@ def installed_framework(tmp_path):
 
 def _compile(tmp_path, installed_framework):
     from hyperloom.contracts.recipe import RecipeDelta
-    from hyperloom.measure.compile import ComponentLayout, LocalBlobStore, PackageBase, compile_environment
+    from hyperloom.measure.compile import ComponentLayout, EnvironmentCompiler, LocalBlobStore, PackageBase
     from hyperloom.measure.tests._recipes import IMAGE, PREFIX, git_patch, put_patch, recipe_with
 
     _, package = installed_framework
@@ -1338,7 +1438,7 @@ def _compile(tmp_path, installed_framework):
     def locate(layout: ComponentLayout) -> PackageBase:
         return base
 
-    return compile_environment(recipe, RecipeDelta(), blobs=blobs, active_image_digest=IMAGE, locator=locate)
+    return EnvironmentCompiler(blobs=blobs, active_image_digest=IMAGE, locator=locate).compile(recipe, RecipeDelta())
 
 
 def _point_with_python(tmp_path, python) -> Path:
@@ -1386,7 +1486,7 @@ def test_a_patched_test_tells_the_rounds_verdict_that_it_changed_the_framework(
 ):
     python, _ = installed_framework
     seen: list[bool] = []
-    ended = local._ended
+    ended = local.ended
 
     def record(run):
         seen.append(run.call.framework_changed)
@@ -1396,7 +1496,7 @@ def test_a_patched_test_tells_the_rounds_verdict_that_it_changed_the_framework(
         return [VariantResult(name="test", extra_server_args="", extra_envs={}, status="succeeded", returncode=0)]
 
     monkeypatch.setattr(local, "run_grid", look)
-    monkeypatch.setattr(local, "_ended", record)
+    monkeypatch.setattr(local, "ended", record)
     point = _point_with_python(tmp_path, python)
 
     _run(_call(tmp_path, point, environment=_compile(tmp_path, installed_framework)))
@@ -1424,7 +1524,7 @@ def _agentx_launch(monkeypatch, tmp_path, python) -> dict[str, Any]:
     """What ``run_grid`` hands the round for the point, and what the server it launches then imports from ``a.f()``."""
     import subprocess
 
-    from hyperloom.orchestrator.actions.executors._grid_runner import _build_variant_yaml
+    from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml
 
     launched: dict[str, Any] = {}
 
@@ -1506,17 +1606,16 @@ def test_a_profile_whose_patch_cannot_be_laid_in_the_rebuilt_framework_runs_and_
 
 def test_a_test_on_the_image_as_it_is_runs_the_point_unchanged(grid, unheld, tmp_path, installed_framework):
     from hyperloom.contracts.recipe import RecipeDelta
-    from hyperloom.measure.compile import LocalBlobStore, compile_environment
+    from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore
     from hyperloom.measure.tests._recipes import IMAGE, recipe_with
 
-    compiled = compile_environment(
-        recipe_with(), RecipeDelta(), blobs=LocalBlobStore(tmp_path / "blobs"), active_image_digest=IMAGE
+    compiled = EnvironmentCompiler(blobs=LocalBlobStore(tmp_path / "blobs"), active_image_digest=IMAGE).compile(
+        recipe_with(), RecipeDelta()
     )
     call = _call(tmp_path, environment=compiled)
 
     _run(call)
 
-    _own_port(grid.configs[0])
     assert compiled.is_base and grid.configs[0] == yaml.safe_load(call.points[0].read_text())
 
 
@@ -1742,7 +1841,6 @@ def test_an_agentx_profile_test_is_one_profiled_round_that_turns_the_profiler_on
     outcome = _run(_call(tmp_path, point, kind="profile", rounds=RoundPlan(warmup_rounds=1)))
 
     (kwargs,) = grid.calls
-    _own_port(grid.configs[0])
     assert kwargs["launch"].warmup_before_measure is False and grid.configs[0] == yaml.safe_load(point.read_text())
     assert outcome.returncode == 0
     assert (tmp_path / "out" / "profile" / "torch_trace" / capture / "rank0.pt.trace.json.gz").is_file()
@@ -1762,86 +1860,6 @@ def test_a_plain_test_does_not_gather_traces(grid, tmp_path):
     _run(_call(tmp_path))
 
     assert not (tmp_path / "out" / "profile").exists()
-
-
-class _Machine:
-    """One machine's ports: ``run_grid`` as it is for a round whose server is up, listening on the port the round's own
-    config names in ``benchmark.envs.PORT`` (the default when it names none).
-
-    The InferenceX script reads it from the environment it is run with; an AgentX recipe reads it into the ``--port``
-    of the server's argv and ``PORT`` is not one of ``launch_overrides.env``, so the AgentX server's port can come from
-    nowhere else.
-
-    The listeners stay open to the end of the test, as the servers of tests running at the same time do; a round whose
-    port is taken fails the way the real one did: its server dies.
-    """
-
-    def __init__(self, tmp_path: Path) -> None:
-        self.tmp_path = tmp_path
-        self.ports: list[int] = []
-        self.launches: list[dict[str, Any]] = []
-        self.listeners: list[socket.socket] = []
-
-    async def __call__(self, **kwargs: Any) -> list[VariantResult]:
-        from hyperloom.orchestrator.actions.executors._grid_runner import _build_variant_yaml
-
-        variant = kwargs["grid"][0]
-        slot = self.tmp_path / "slots" / str(len(self.ports))
-        launched = _build_variant_yaml(kwargs["recipe"], variant, output_subdir=slot)
-        self.launches.append(benchmark := yaml.safe_load(launched.read_text())["benchmark"])
-        self.ports.append(port := int((benchmark.get("envs") or {}).get("PORT", REUSE_PORT_DEFAULT)))
-        workspace = slot / "suite_run_0"
-        RunLayout(workspace).profile_torch_trace.mkdir(parents=True)
-        (RunLayout(workspace).profile_torch_trace / "rank0.pt.trace.json.gz").write_bytes(b"trace")
-        listener = socket.socket()
-        try:
-            listener.bind(("127.0.0.1", port))
-            listener.listen()
-        except OSError as exc:
-            listener.close()
-            error = f"Server process died during benchmark: {exc}"
-            return [
-                VariantResult(
-                    variant.name, "", {}, status="failed", returncode=1, workspace=str(workspace), error=error
-                )
-            ]
-        self.listeners.append(listener)
-        return [VariantResult(variant.name, "", {}, status="succeeded", returncode=0, workspace=str(workspace))]
-
-
-@pytest.fixture
-def machine(monkeypatch, tmp_path):
-    fake = _Machine(tmp_path)
-    monkeypatch.setattr(local, "run_grid", fake)
-    yield fake
-    for listener in fake.listeners:
-        listener.close()
-
-
-def _profile_agentx_point(tmp_path: Path, monkeypatch) -> Path:
-    from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile
-
-    point = _agentx_point(tmp_path, monkeypatch)
-    enable_profile(point)
-    return point
-
-
-@pytest.mark.parametrize("make_point", [_profile_point, _profile_agentx_point], ids=["inferencex", "agentx"])
-def test_two_profile_tests_on_one_machine_launch_their_servers_on_ports_of_their_own(
-    machine, tmp_path, monkeypatch, make_point
-):
-    """A profile round is not held by the server lifecycle, so no port was assigned to it: both listened on 8888."""
-    point = make_point(tmp_path) if make_point is _profile_point else make_point(tmp_path, monkeypatch)
-    shared = point.read_text()
-
-    first = _run(_call(tmp_path, point, kind="profile", output_dir=tmp_path / "first"))
-    second = _run(_call(tmp_path, point, kind="profile", output_dir=tmp_path / "second"))
-
-    assert [first.returncode, second.returncode] == [0, 0], "the second server found its port taken"
-    assert len(set(machine.ports)) == 2 and REUSE_PORT_DEFAULT not in machine.ports
-    server_envs = [((b.get("agentx") or {}).get("launch_overrides") or {}).get("env") or {} for b in machine.launches]
-    assert all("PORT" not in env for env in server_envs), "PORT is never among an AgentX server's variables"
-    assert point.read_text() == shared, "the point is shared by every test that runs it: it is not written to"
 
 
 # --- repro test ---------------------------------------------------------------------------------------------------
@@ -1880,10 +1898,6 @@ def _repro_call(tmp_path: Path, **kwargs: Any) -> TestCall:
 
 def _boot_only(grid: _Grid) -> None:
     grid.answers["repro"] = grid.result("repro", note="server_lifecycle_boot_only")
-
-
-def test_repro_is_a_kind_the_local_backend_runs():
-    assert "repro" in SUPPORTED_KINDS
 
 
 @pytest.mark.parametrize(("code", "verdict"), [(0, "not_reproduced"), (1, "reproduced")])
@@ -1931,7 +1945,7 @@ def test_a_case_that_cannot_run_to_a_verdict_is_a_failure_of_the_measurement_not
 
     outcome = _run(_repro_call(tmp_path, timeout_sec=1))
 
-    assert outcome.failure_class == "infra" and outcome.returncode == local.HOSTED_INFRA_FAILURE_RC
+    assert outcome.failure_class == "infra" and outcome.returncode == HOSTED_INFRA_FAILURE_RC
     assert reason in outcome.stderr and "repro_case_error" in outcome.stderr
     assert not (tmp_path / "out" / "repro" / "verdict.json").exists()
     assert len(case.events) == 1, "the server is reclaimed whatever became of the case"
@@ -2083,16 +2097,16 @@ def _log_with_refusal_at(tmp_path: Path, *, from_end: int, size: int) -> Path:
 def test_the_refusal_is_found_wherever_it_sits_in_the_scanned_part_of_a_log(tmp_path, from_end):
     path = _log_with_refusal_at(tmp_path, from_end=from_end, size=5 * (1 << 20))
 
-    assert local._read_refusal(path) == eval_refusal_logs.REFUSAL, "the whole line, not the half a block cut"
+    assert log_causes.last_refusal(path) == eval_refusal_logs.REFUSAL, "the whole line, not the half a block cut"
 
 
 def test_a_refusal_older_than_the_scanned_part_of_a_log_is_not_searched_for(tmp_path):
     path = _log_with_refusal_at(
-        tmp_path, from_end=local._REFUSAL_SCAN_CHARS + 1000, size=local._REFUSAL_SCAN_CHARS + 2000
+        tmp_path, from_end=log_causes.REFUSAL_SCAN_CHARS + 1000, size=log_causes.REFUSAL_SCAN_CHARS + 2000
     )
 
-    assert local._read_refusal(path) == ""
-    assert local._read_refusal(tmp_path / "missing.log") == ""
+    assert log_causes.last_refusal(path) == ""
+    assert log_causes.last_refusal(tmp_path / "missing.log") == ""
 
 
 def test_an_evaluation_that_fails_is_classified_from_the_logs_it_wrote(grid, server, tmp_path):

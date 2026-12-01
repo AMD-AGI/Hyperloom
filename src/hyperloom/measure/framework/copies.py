@@ -49,7 +49,6 @@ from hyperloom.measure.framework.base import (
     SNAPSHOT_ENV,
     FrameworkBaseError,
     Snapshot,
-    file_sha256,
     files_digest,
     load_snapshot,
     restore,
@@ -60,6 +59,7 @@ from hyperloom.measure.framework.merge import MergeView
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER, RowsOnlyRefused, lay_rows_over
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.socket import TestCall
+from hyperloom_common.fs_utils import file_sha256
 
 __all__ = ["PrivateFramework", "private_framework"]
 
@@ -346,9 +346,7 @@ class _TestBase:
         private_sha = files_digest(tree_files(private / _CONFIGS))
         patched = _lay_patch(call.tables_patch, private / _CONFIGS)
         redirect = self._redirect = _Redirect(snapshot, private, patched)
-        unset = frozenset(call.unset_envs) | frozenset(
-            call.session_facts.reference_unset_envs if call.session_facts else ()
-        )
+        unset = frozenset(call.unset_envs)
         values = redirect.process_env(call, unset)
         hook_env = self._install_merge_hook(redirect, private)
         points = tuple(redirect.point(point, index, unset) for index, point in enumerate(call.points))

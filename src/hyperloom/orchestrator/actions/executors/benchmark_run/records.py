@@ -15,8 +15,8 @@ import yaml
 
 from ...stop_attribution import StoppedByTheRun
 from .._accuracy_gate import ACCURACY_DEFINITION_DIGEST_KEY, EVAL_DEFINITION_DIGEST_KEY
-from .._grid_runner import stopped_by_the_run
-from .._server_argv import ConfigUnreadable, config_point
+from ..grid._grid_runner import stopped_by_the_run
+from ..serving._server_argv import ConfigUnreadable, config_point
 from .._suite.rounds import SuiteRoute
 from inference_suite.contracts import RunLayout
 
@@ -178,16 +178,6 @@ def _set_materialized_run_eval(config_path: Path, *, enabled: bool) -> None:
     )
 
 
-def _resolve_result_dir(output_dir: Path, override_result_dir: str | None) -> Path:
-    """Resolve the benchmark ``$RESULT_DIR`` exactly as the subprocess sees it."""
-    if not override_result_dir:
-        return output_dir
-    result_dir = Path(override_result_dir)
-    if result_dir.is_absolute():
-        return result_dir
-    return (output_dir / result_dir).resolve()
-
-
 def _should_establish_quality_ref(task_kind: str | None, params: dict[str, Any] | None = None) -> bool:
     """Only a genuine ``baseline`` task may establish/overwrite the quality reference."""
     if str(task_kind or "") != "baseline":
@@ -276,17 +266,13 @@ class BenchmarkAttempt:
     """What every benchmark round of one attempt runs with, and the recorder its rounds report to."""
 
     timeout_sec: int
-    override_result_dir: str | None
     resolved_model: str
     materialized_config_path: Path
-    inferencex_path: str
     effective_extra_server_args: str
     params: dict[str, Any]
     ctx: RunnerContext
     run_eval_disabled: bool = False
-    serving_lease: Any = None
     recorder: Any = None
-    run_index: int = 0
     #: Where the attempt's rounds run on inference_suite; set once the attempt resolved its session's route.
     suite: SuiteRoute | None = None
 
@@ -295,27 +281,20 @@ class _BenchmarkRound(NamedTuple):
     config_path: Path
     materialized_config_path: Path
     output_dir: Path
-    result_dir: Path
-    ctx: RunnerContext
     ctx_extra: Mapping[str, Any]
     framework: str
     watchdog_server_log: str | None
     capture_meta: dict[str, Any]
     timeout_sec: int
-    silence_timeout_sec: Any
     session_deadline_sec: Any
-    serving_lease: Any
     server_already_ready: bool
     run_eval_disabled: bool
 
 
 class _BenchProcess(NamedTuple):
     returncode: Any
-    stdout: str
-    stderr: str
     runtime_sec: float
     started_unix: float
-    server_log_text: str = ""
     boot_observation_ref: Any = None
     workspace: Path | None = None
 

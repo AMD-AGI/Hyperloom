@@ -45,9 +45,10 @@ them with the `Read` tool; what follows is the part you must not have to look up
   than with `bool(value)` (`bool("0")` is `True`, so the OFF point would time the
   ON kernel and the echo would still confirm it), and take one data point per
   command:
-  `python3 -m kernelforge.evaluation.benchmark.runner --driver <driver command> --case <CASE_ID> --set <NAME>=<value>`
-  Pass `--driver` exactly the command you were told to run the driver with (name
-  the WRAPPER when your session names one). Sweep coupled constants JOINTLY, and
+  `python3 -m kernelforge.evaluation.benchmark.runner --driver <driver script> --case <CASE_ID> --set <NAME>=<value>`
+  `--driver` is the driver script itself. When your session reaches the GPU
+  through a device runner, run this whole command through that runner, as you
+  run the driver. Sweep coupled constants JOINTLY, and
   sweep every inherited literal in BOTH directions. Sweep numbers are
   exploratory; the canonical gate still decides what survives.
   **The knobs last one turn.** Instrument the kernel in place — the driver loads
@@ -57,3 +58,13 @@ them with the `Read` tool; what follows is the part you must not have to look up
   What carries an axis to the next session is the constant you name in this
   iteration's lesson — the values you timed and what they cost — not a knob left
   behind in the shipped file for someone to mistake for live configuration."""
+
+
+def render_system_prompt(template: str, config_gpu_target: str, knowledge_content: str, canonical_gate: str) -> str:
+    """Fill a backend's ``str.format`` template: target, gate, the edit-surface card and the knowledge block."""
+    return template.format(
+        config_gpu_target=config_gpu_target,
+        canonical_gate=canonical_gate,
+        edit_surface=EDIT_SURFACE_AND_SWEEPS_PROMPT,
+        context_sections=context_sections_block(knowledge_content=knowledge_content),
+    )

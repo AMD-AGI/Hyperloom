@@ -13,10 +13,8 @@ import pytest
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.measurement.runtime_findings import persist_runtime_findings, scan_server_log
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
-from hyperloom.orchestrator.prompts.specialist_prompt_builder import (
-    _section_runtime_findings,
-    build_specialist_prompts,
-)
+from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
+from hyperloom.orchestrator.prompts.specialist_context_sections import _section_runtime_findings
 from hyperloom.orchestrator.specialists.domains import get_domain
 from hyperloom.orchestrator.state.shared_state import SharedState
 
@@ -66,9 +64,6 @@ async def test_warm_specialist_params_skips_without_current_best(tmp_path):
 def test_section_wraps_findings_in_text_block():
     assert _section_runtime_findings(_make_inp("runtime findings for /s/server.log [vllm]")) == [
         "## 4c. RUNTIME FINDINGS (current best server.log, already scanned)",
-        "",
-        "Do not re-read the server log for these. A disabled or falling-back hot "
-        "path is restored first; do not optimize the fallback implementation.",
         "",
         "```text",
         "runtime findings for /s/server.log [vllm]",

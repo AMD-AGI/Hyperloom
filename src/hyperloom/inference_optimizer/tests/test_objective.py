@@ -10,10 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.roles import (
-    MockBackend,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.actions.executors import report_executor
 from hyperloom.orchestrator.loop import coordinator as coordinator_mod
 from hyperloom.orchestrator.loop.coordinator import Coordinator, RunOptions
@@ -48,10 +45,7 @@ def _heartbeat() -> Intent:
 
 def _backends_silent() -> dict[str, object]:
     silent = ScriptedPlan(turns=[], default_intent=_heartbeat())
-    return {
-        "orchestration": MockBackend(silent, name="o"),
-        "critic": MockBackend(silent, name="c"),
-    }
+    return {"orchestration": MockBackend(silent, name="o")}
 
 
 # TargetGainObjective
@@ -155,14 +149,18 @@ def test_target_baseline_falls_back_to_a_warmup_only_reference(tmp_path):
     """A budget-dropped measure round leaves the warmup as the only report."""
     workspace = tmp_path / "warmup-only"
     _write_round(workspace, "f6b7/warmup_round", 800.0)
-    assert TargetBaselineObjective(baseline_dir=str(workspace))._ref_tput == pytest.approx(800.0)
+    obj = TargetBaselineObjective(baseline_dir=str(workspace))
+    assert not obj.reached(SharedState(current_best={"tput": 799.0}))
+    assert obj.reached(SharedState(current_best={"tput": 800.0}))
 
 
 def test_target_baseline_prefers_the_measured_round_over_the_warmup(tmp_path):
     workspace = tmp_path / "both"
-    _write_round(workspace, "f6b7/warmup_round", 800.0)
     _write_round(workspace, "f6b7/measure_round", 1200.0)
-    assert TargetBaselineObjective(baseline_dir=str(workspace))._ref_tput == pytest.approx(1200.0)
+    _write_round(workspace, "f6b7/warmup_round", 800.0)
+    obj = TargetBaselineObjective(baseline_dir=str(workspace))
+    assert not obj.reached(SharedState(current_best={"tput": 1199.0}))
+    assert obj.reached(SharedState(current_best={"tput": 1200.0}))
 
 
 # TimeOnlyObjective
@@ -186,9 +184,17 @@ def test_build_objective_target_tput():
     assert isinstance(obj, TargetTputObjective)
 
 
-def test_build_objective_time_only_when_no_target():
-    obj = build_objective({"MAX_HOURS": "0.5"})
-    assert isinstance(obj, TimeOnlyObjective)
+@pytest.mark.parametrize(
+    "env",
+    [
+        pytest.param({"MAX_HOURS": "0.5"}, id="absent"),
+        pytest.param(
+            {"MAX_HOURS": "1", "TARGET_GAIN_PCT": "", "TARGET_TPUT_PER_GPU": None, "TARGET_DIR": ""}, id="empty"
+        ),
+    ],
+)
+def test_build_objective_is_time_only_without_a_target(env):
+    assert isinstance(build_objective(env), TimeOnlyObjective)
 
 
 def test_build_objective_rejects_multiple_targets():
@@ -212,18 +218,6 @@ def test_build_objective_rejects_zero_max_hours():
         build_objective({"MAX_HOURS": "0"})
 
 
-def test_build_objective_treats_empty_target_as_unset():
-    obj = build_objective(
-        {
-            "MAX_HOURS": "1",
-            "TARGET_GAIN_PCT": "",
-            "TARGET_TPUT_PER_GPU": None,
-            "TARGET_DIR": "",
-        }
-    )
-    assert isinstance(obj, TimeOnlyObjective)
-
-
 # Coordinator.run() long loop
 @pytest.mark.asyncio
 async def test_run_stops_on_max_ticks(session_dir):
@@ -237,8 +231,8 @@ async def test_run_stops_on_max_ticks(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_run_routes_a_met_objective_through_sweep(session_dir):
-    """A met target marks the session and leaves through SWEEP, not straight to CLOSE."""
+async def test_run_routes_a_met_objective_through_cycle_end(session_dir):
+    """A met target marks the session and leaves through CYCLE_END, not straight to CLOSE."""
     c = Coordinator(session_dir, backends=_backends_silent())
     try:
         c.shared_state.baseline_tput = 1000.0
@@ -246,10 +240,8 @@ async def test_run_routes_a_met_objective_through_sweep(session_dir):
         c.shared_state.save(session_dir)
         reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=10))
         assert c.shared_state.target_reached_at
-        assert [row.get("to_phase") for row in c.shared_state.phase_history].count("SWEEP") == 1
-        # The ladder never ran in this harness, so SWEEP names its own failure rather than borrowing the target's
-        # success.
-        assert reason == "sweep_failed"
+        assert [row.get("to_phase") for row in c.shared_state.phase_history].count("CYCLE_END") == 1
+        assert reason == "target_reached"
     finally:
         await c.stop()
 
@@ -347,11 +339,7 @@ async def test_run_closing_phase_skips_reactor(session_dir):
             return await super().run(prompt, **kwargs)
 
     spy = _SpyBackend(ScriptedPlan(turns=[], default_intent=_heartbeat()), name="o")
-    backends = {
-        "orchestration": spy,
-        "critic": MockBackend(ScriptedPlan(turns=[], default_intent=_heartbeat()), name="c"),
-    }
-    c = Coordinator(session_dir, backends=backends)
+    c = Coordinator(session_dir, backends={"orchestration": spy})
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 50.0
     c.shared_state.save(session_dir)
@@ -410,6 +398,7 @@ async def test_run_does_not_emergency_below_default_threshold(session_dir):
 @pytest.mark.asyncio
 async def test_run_records_tick_exception_and_continues(session_dir, monkeypatch):
     c = Coordinator(session_dir, backends=_backends_silent())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     calls = {"n": 0}
 
     async def flaky_dispatcher_once() -> None:
@@ -436,6 +425,7 @@ async def test_run_repeated_tick_exceptions_stop_as_emergency(
     monkeypatch,
 ):
     c = Coordinator(session_dir, backends=_backends_silent())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
 
     async def broken_dispatcher_once() -> None:
         raise RuntimeError("persistent dispatcher boom")
@@ -458,6 +448,7 @@ async def test_run_finally_labels_residual_escape_as_coordinator_exception(
     monkeypatch,
 ):
     c = Coordinator(session_dir, backends=_backends_silent())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
 
     async def broken_dispatcher_once() -> None:
         raise RuntimeError("recorded tick failure")

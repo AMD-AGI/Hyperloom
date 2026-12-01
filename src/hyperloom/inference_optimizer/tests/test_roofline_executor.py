@@ -12,14 +12,13 @@ from unittest.mock import patch
 import pytest
 
 from hyperloom.orchestrator.actions.executors import roofline as roofline_mod
+from hyperloom.orchestrator.actions.executors.profile import PROFILE_TRACE_NOT_SHARED, profile_trace_path
 from hyperloom.orchestrator.actions.executors.roofline import (
     RooflineExecutor,
-    _extract_trace_path,
-    _fail,
     _gpu_trace_unsupported_reason,
 )
 from hyperloom.inference_optimizer.trace.task_progress import progress_scope
-from hyperloom.orchestrator.state.shared_state import ActionAttempt, SharedState
+from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.task_registry import Task
 
@@ -125,7 +124,7 @@ async def test_happy_path_promotes_profile_and_caches_trace_analyze(tmp_path):
     cached = state.last_trace_analyze
     assert cached["analysis_md_path"] == str(md)
     assert cached["kernel_roofline_path"] == "/tmp/reports/kernel_roofline.json"
-    assert "Executive Summary" in cached["analysis_md_text"]
+    assert cached["has_analysis_md"] is True
     assert cached["roofline_snapshot_id"] == 1
     assert cached["roofline_baseline_gain_at_snapshot"] == 2.5
 
@@ -306,13 +305,14 @@ async def test_happy_path_increments_snapshot_id_on_re_run(tmp_path):
 async def test_profile_failed_does_not_mutate_shared_state(tmp_path):
     state = _state()
     state.last_profile_trace = "/old/trace.gz"
-    state.last_trace_analyze = {"analysis_md_text": "old", "roofline_snapshot_id": 5}
+    state.last_trace_analyze = {"has_analysis_md": True, "roofline_snapshot_id": 5}
     ctx = _ctx(tmp_path)
 
     profile_failed = {
         "status": "failed",
         "error": "round exited 1",
         "error_class": "subprocess_error",
+        "output_throughput": 0.0,
     }
     p1, p2 = _patch_subs(profile_failed, _trace_analyze_success())
     executor = RooflineExecutor(shared_state=state)
@@ -323,7 +323,8 @@ async def test_profile_failed_does_not_mutate_shared_state(tmp_path):
     assert result["error_class"] == "profile_failed"
     assert result["phase"] == "profile"
     assert "round exited 1" in result["error"]
-    assert result["sub_result"]["status"] == "failed"
+    assert "executed_at_iso" in result
+    assert result["sub_result"] == {"status": "failed", "error": "round exited 1", "error_class": "subprocess_error"}
 
     assert state.last_profile_trace == "/old/trace.gz"
     assert state.last_trace_analyze["roofline_snapshot_id"] == 5
@@ -359,6 +360,24 @@ async def test_profile_failed_with_trace_continues_to_trace_analyze(tmp_path):
     assert state.last_profile_status == "recovered"
     assert state.profile_trace_usable()
     assert state.last_trace_analyze["analysis_md_path"] == str(md)
+
+
+@pytest.mark.asyncio
+async def test_unshared_trace_dir_stops_later_automatic_profiles(tmp_path):
+    state = _state()
+    unshared = {
+        "status": "failed",
+        "error_class": PROFILE_TRACE_NOT_SHARED,
+        "error": "multi-node profile trace dir /t is not shared with the engine pods: decode pod 10.0.0.2: ssh failed",
+    }
+
+    p1, p2 = _patch_subs(unshared, AssertionError("trace_analyze must not run without trace"))
+    executor = RooflineExecutor(shared_state=state)
+    with p1, p2:
+        result = await executor(_ctx(tmp_path))
+
+    assert result["status"] == "failed"
+    assert state.gpu_trace_unsupported_reason == unshared["error"]
 
 
 @pytest.mark.asyncio
@@ -459,7 +478,7 @@ async def test_deterministic_capture_failures_are_not_retried(tmp_path, reason):
 
 @pytest.mark.asyncio
 async def test_profile_no_trace_path(tmp_path):
-    """Profile succeeded but result lacks main_trace_path / trace_files."""
+    """Profile succeeded but result has no main_trace_path."""
     state = _state()
     ctx = _ctx(tmp_path)
     profile_bad = {"status": "succeeded", "output_throughput": 110.0}
@@ -640,7 +659,7 @@ def _seed_profile_record(state: SharedState) -> None:
     state.last_profile_launch_evidence_path = "/prev/launch_evidence.json"
     state.last_profile_status = "succeeded"
     state.record_profile_workload({"base_extra_args": "--prev"}, arm="baseline")
-    state.last_trace_analyze = {"trace_input": "/prev/trace.gz", "analysis_md_text": "prev", "roofline_snapshot_id": 3}
+    state.last_trace_analyze = {"trace_input": "/prev/trace.gz", "has_analysis_md": True, "roofline_snapshot_id": 3}
 
 
 def _profile_record(state: SharedState) -> dict:
@@ -741,51 +760,31 @@ async def test_trace_analyze_returns_non_dict(tmp_path):
     assert "non-dict" in result["error"]
 
 
-def test_extract_trace_path_prefers_main_trace_path():
+def test_profile_trace_path_prefers_main_trace_path():
     r = {
         "main_trace_path": "/main.gz",
         "trace_files": ["/alt-0.gz", "/alt-1.gz"],
     }
-    assert _extract_trace_path(r) == "/main.gz"
+    assert profile_trace_path(r) == "/main.gz"
 
 
-def test_extract_trace_path_falls_back_to_first_trace_file():
-    r = {"trace_files": ["/first.gz", "/second.gz"]}
-    assert _extract_trace_path(r) == "/first.gz"
+@pytest.mark.parametrize(
+    "profile_result",
+    [
+        pytest.param(
+            {"trace_input_ready": False, "main_trace_path": "/merged.gz", "trace_files": ["/merged.gz"]},
+            id="explicitly-unready",
+        ),
+        pytest.param({}, id="nothing-named"),
+    ],
+)
+def test_profile_trace_path_is_empty_without_a_ready_trace(profile_result):
+    assert profile_trace_path(profile_result) == ""
 
 
-def test_extract_trace_path_refuses_explicitly_unready_trace():
-    r = {
-        "trace_input_ready": False,
-        "main_trace_path": "/merged.gz",
-        "trace_files": ["/merged.gz"],
-    }
-    assert _extract_trace_path(r) == ""
-
-
-def test_extract_trace_path_empty_when_both_missing():
-    assert _extract_trace_path({}) == ""
-    assert _extract_trace_path({"trace_files": []}) == ""
-    assert _extract_trace_path({"trace_files": [None]}) == ""
-
-
-def test_extract_trace_path_handles_non_dict():
-    assert _extract_trace_path(None) == ""  # type: ignore[arg-type]
-    assert _extract_trace_path("garbage") == ""  # type: ignore[arg-type]
-
-
-def test_fail_helper_constructs_canonical_shape():
-    f = _fail(None, "profile", "boom")
-    assert f["status"] == "failed"
-    assert f["error_class"] == "profile_failed"
-    assert f["error"] == "boom"
-    assert f["phase"] == "profile"
-    assert "executed_at_iso" in f
-    assert "sub_result" not in f
-
-    f2 = _fail(None, "trace_analyze", "x", {"status": "failed", "error": "y", "extra": "ignored"})
-    assert f2["sub_result"] == {"status": "failed", "error": "y"}
-    assert "extra" not in f2["sub_result"]
+def test_profile_trace_path_handles_non_dict():
+    assert profile_trace_path(None) == ""
+    assert profile_trace_path("garbage") == ""
 
 
 def test_roofline_executor_requires_shared_state():
@@ -793,35 +792,36 @@ def test_roofline_executor_requires_shared_state():
         RooflineExecutor(shared_state=None)
 
 
-def test_wrap_profile_ctx_creates_child_task():
-    state = SharedState()
-    exe = RooflineExecutor(shared_state=state)
-    parent = _ctx()
-    parent.extra["session_dir"] = "/sess"
-    child = exe._wrap_profile_ctx(parent)
+@pytest.mark.asyncio
+async def test_the_profile_runs_as_a_child_task_of_the_roofline(tmp_path):
+    """The profile sub-step runs as its own profile task under the roofline's lease, session and params."""
+    seen: list[RunnerContext] = []
+
+    async def fake_profile(ctx):
+        seen.append(ctx)
+        return {"status": "failed", "error": "stop after the profile"}
+
+    parent = _ctx(tmp_path)
+    parent.lease = object()
+    with patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=fake_profile):
+        await RooflineExecutor(shared_state=_state())(parent)
+
+    (child,) = seen
     assert child.task.kind == "profile"
     assert child.task.task_id == "t-roofline-1-profile"
     assert child.task.idempotency_key == "roofline:t-1-profile"
     assert child.task.state == "running"
     assert child.task.params == {"base_extra_args": "--mem-fraction-static=0.92"}
-    assert child.extra["session_dir"] == "/sess"
+    assert child.extra["session_dir"] == str(tmp_path)
     assert child.lease is parent.lease
 
 
 # N10: Coordinator persists roofline executor SharedState mutations to state.json.
 import json
 
-from hyperloom.orchestrator.roles import (
-    MockBackend,
-    MockCriticBackend,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.orchestrator.state._shared_state.attempt_audit import (
-    _AUDIT_ACTIONS as SHARED_STATE_AUDIT_ACTIONS,
-    _KEY_METRIC_MAP,
-)
 from hyperloom.inference_optimizer.session.paths import make_session_dir
 
 
@@ -841,7 +841,6 @@ def _silent_backends() -> dict[str, object]:
     )
     return {
         "orchestration": MockBackend(silent, name="orch"),
-        "critic": MockCriticBackend(),
     }
 
 
@@ -867,61 +866,6 @@ def _roofline_result(snapshot_id: int = 1) -> dict:
     }
 
 
-def test_shared_state_has_roofline_audit_fields_by_default():
-    """Both audit mirrors are declared fields, so both survive a save."""
-    s = SharedState()
-    assert s.roofline_attempts == []
-    assert s.last_roofline == {}
-    assert {"roofline_attempts", "last_roofline"} <= set(s.to_dict())
-
-
-def test_audit_actions_includes_roofline():
-    """One set gates both the recorder and writeback's failed-attempt row."""
-    from hyperloom.orchestrator.loop import writeback as wb
-
-    assert "roofline" in SHARED_STATE_AUDIT_ACTIONS
-    assert wb._AUDIT_ACTIONS is SHARED_STATE_AUDIT_ACTIONS
-
-
-def test_key_metric_map_has_roofline_snapshot_id():
-    assert "roofline" in _KEY_METRIC_MAP
-    key, label = _KEY_METRIC_MAP["roofline"]
-    assert key == "snapshot_id"
-    assert label == "snapshot_id"
-
-
-def test_record_action_attempt_populates_last_roofline_and_history():
-    s = SharedState()
-    s.record_action_attempt(
-        action="roofline",
-        attempt=ActionAttempt(
-            task_id="t-rf-1",
-            status="succeeded",
-            decision="promoted",
-            result={"snapshot_id": 3},
-            extras={"analysis_md_path": "/p/analysis.md"},
-        ),
-    )
-    assert s.last_roofline
-    assert s.last_roofline.get("status") == "succeeded"
-    assert s.last_roofline.get("decision") == "promoted"
-    assert s.last_roofline.get("key_metric") == 3
-    assert s.last_roofline.get("key_metric_kind") == "snapshot_id"
-    assert s.last_roofline.get("extras", {}).get("analysis_md_path") == "/p/analysis.md"
-    assert len(s.roofline_attempts) == 1
-
-
-def test_record_action_attempt_caps_roofline_history():
-    s = SharedState()
-    for i in range(25):
-        s.record_action_attempt(
-            action="roofline",
-            attempt=ActionAttempt(task_id=f"t-{i}", status="succeeded", decision="promoted", result={"snapshot_id": i}),
-        )
-    assert len(s.roofline_attempts) == 20
-    assert s.roofline_attempts[-1].get("task_id") == "t-24"
-
-
 @pytest.mark.asyncio
 async def test_promote_roofline_flips_changed_and_saves(session_dir):
     coord = Coordinator(session_dir, backends=_silent_backends())
@@ -933,7 +877,7 @@ async def test_promote_roofline_flips_changed_and_saves(session_dir):
     s.last_trace_analyze = {
         "trace_input": "/sessions/abc/runs/roofline/.../trace.json.gz",
         "analysis_md_path": "/sessions/abc/.../analysis.md",
-        "analysis_md_text": "# Executive Summary\nCompute 51%\n",
+        "has_analysis_md": True,
         "roofline_snapshot_id": 1,
         "roofline_baseline_gain_at_snapshot": 0.0,
     }
@@ -957,38 +901,12 @@ async def test_promote_roofline_flips_changed_and_saves(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_promote_roofline_records_audit_attempt(session_dir):
-    coord = Coordinator(session_dir, backends=_silent_backends())
-    s = coord.shared_state
-    s.last_trace_analyze = {
-        "analysis_md_path": "/p/analysis.md",
-        "roofline_snapshot_id": 1,
-    }
-    s.last_profile_trace = "/t/trace.gz"
-
-    assert s.roofline_attempts == []
-    await coord.writeback.promote_to_shared_state(
-        "roofline",
-        _roofline_result(snapshot_id=1),
-        task=_roofline_task(),
-    )
-    assert len(s.roofline_attempts) == 1, "roofline must enter _AUDIT_ACTIONS so record_action_attempt fires"
-    attempt = s.roofline_attempts[-1]
-    assert attempt.get("status") == "succeeded"
-    assert attempt.get("decision") == "promoted"
-    assert attempt.get("task_id") == "t-rf-1"
-    extras = attempt.get("extras") or {}
-    assert extras.get("snapshot_id") == 1
-    assert extras.get("analysis_md_path") == "/p/analysis.md"
-
-
-@pytest.mark.asyncio
 async def test_promote_roofline_does_not_remutate_state(session_dir):
     coord = Coordinator(session_dir, backends=_silent_backends())
     s = coord.shared_state
     s.last_profile_trace = "/before/trace.gz"
     s.last_trace_analyze = {
-        "analysis_md_text": "before report",
+        "has_analysis_md": True,
         "roofline_snapshot_id": 3,
     }
     s.last_profile_status = "succeeded"
@@ -999,23 +917,24 @@ async def test_promote_roofline_does_not_remutate_state(session_dir):
         task=_roofline_task(snapshot_id=3),
     )
     assert s.last_profile_trace == "/before/trace.gz"
-    assert s.last_trace_analyze["analysis_md_text"] == "before report"
+    assert s.last_trace_analyze["has_analysis_md"] is True
     assert s.last_trace_analyze["roofline_snapshot_id"] == 3
     assert s.last_profile_status == "succeeded"
 
 
-def test_format_analysis_md_pointer_points_at_the_tool_instead_of_inlining():
+def test_the_session_state_block_names_the_report_file_instead_of_inlining_it():
     s = SharedState()
     s.last_trace_analyze = {
         "roofline_snapshot_id": 7,
         "roofline_baseline_gain_at_snapshot": 3.0,
-        "analysis_md_text": "# Report\nverbatim body text\n",
+        "has_analysis_md": True,
         "analysis_md_path": "/p/analysis.md",
     }
-    rendered = s._format_analysis_md_pointer()
-    assert "verbatim body text" not in rendered
-    assert "show_analysis_md" in rendered
-    assert "snapshot #7" in rendered
+    [pointer] = [line for line in s.to_prompt_summary().splitlines() if line.startswith("analysis_md=")]
+    assert "verbatim body text" not in pointer
+    assert "Report file: /p/analysis.md" in pointer
+    assert "snapshot #7" in pointer
+    assert "mcp__" not in pointer
 
 
 # N26: RooflineExecutor auto-retries trace_analyze on steady_state_chunk_{empty,missing} with an alternate mode.
@@ -1179,39 +1098,6 @@ def test_watermark_roofline_tags_current_best_arm(tmp_path):
     assert payload.get("roofline_arm") == "current_best"
 
 
-def test_extract_picks_first_non_empty_mode():
-    res = _ta_empty_chunk_failure(non_empty=["prefilldecode"])
-    out = _extract_steady_state_retry_mode(res)
-    assert out is not None
-    mode, w = out
-    assert mode == "prefilldecode"
-    assert w["code"] == "steady_state_chunk_low_quality"
-
-
-def test_extract_handles_missing_chunk_warning():
-    res = _ta_missing_chunk_failure(available=["mixed", "prefilldecode"])
-    out = _extract_steady_state_retry_mode(res)
-    assert out is not None
-    mode, w = out
-    assert mode == "mixed"
-    assert w["code"] == "steady_state_chunk_missing"
-
-
-def test_extract_returns_none_when_no_alternate():
-    res = _ta_empty_chunk_failure(non_empty=[])
-    assert _extract_steady_state_retry_mode(res) is None
-
-
-def test_extract_returns_none_for_unrelated_warning():
-    res = {
-        "status": "failed",
-        "trace_health_warnings": [
-            {"code": "tracelens_analysis_failed", "severity": "warning"},
-        ],
-    }
-    assert _extract_steady_state_retry_mode(res) is None
-
-
 def test_extract_returns_none_for_empty_result():
     assert _extract_steady_state_retry_mode({}) is None
     assert _extract_steady_state_retry_mode({"status": "ok"}) is None
@@ -1221,13 +1107,6 @@ def test_extract_returns_none_for_empty_result():
         )
         is None
     )
-
-
-def test_extract_skips_blank_mode_entries():
-    res = _ta_empty_chunk_failure(non_empty=["", "   ", "prefilldecode"])
-    out = _extract_steady_state_retry_mode(res)
-    assert out is not None
-    assert out[0] == "prefilldecode"
 
 
 def _n26_patch_subs(profile_result, ta_results, *, on_ta_call=None):
@@ -1260,12 +1139,19 @@ def _n26_patch_subs(profile_result, ta_results, *, on_ta_call=None):
 
 
 @pytest.mark.asyncio
-async def test_auto_retry_succeeds_on_alternate_mode(tmp_path):
+@pytest.mark.parametrize(
+    "non_empty",
+    [
+        pytest.param(["prefilldecode"], id="one-alternate"),
+        pytest.param(["", "   ", "prefilldecode"], id="blank-entries-skipped"),
+    ],
+)
+async def test_auto_retry_succeeds_on_alternate_mode(tmp_path, non_empty):
     md = tmp_path / "analysis.md"
     md.write_text("# Executive Summary\nCompute 60%, Idle 40%\n", encoding="utf-8")
     fail = _ta_empty_chunk_failure(
         requested="mixed",
-        non_empty=["prefilldecode"],
+        non_empty=non_empty,
     )
     succ = _ta_ok(report_md=md)
     p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail, succ])
@@ -1607,6 +1493,26 @@ async def test_the_compute_bound_reprofile_reports_both_of_its_steps(tmp_path, m
         "profile_compute_bound",
         "trace_analyze_compute_bound",
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_pd_session_skips_the_compute_bound_reprofile_it_cannot_apply(tmp_path, monkeypatch):
+    """A node-list PD session keeps its frozen DP attention, so a host-bound trace is not re-profiled there."""
+    md = tmp_path / "analysis.md"
+    md.write_text("# Executive Summary\n", encoding="utf-8")
+    host_bound = _ta_ok(report_md=md)
+    host_bound["trace_health_warnings"] = [{"code": "high_gpu_idle_pct", "severity": "warning"}]
+    profile = _profile_ok("/tmp/decode.gz")
+    profile["role_traces"] = {"decode": "/tmp/decode.gz"}
+    p1, p2, calls = _n26_patch_subs(profile, [host_bound])
+    monkeypatch.setattr(roofline_mod, "is_multi_node", lambda: True)
+
+    executor = RooflineExecutor(shared_state=_state())
+    with p1, p2, progress_scope(_progress_sink([])):
+        result = await executor(_n26_ctx(tmp_path))
+
+    assert result["status"] == "succeeded"
+    assert len(calls["payloads"]) == 1
 
 
 @pytest.mark.asyncio

@@ -24,7 +24,8 @@ from hyperloom.inference_optimizer.breakdown.recorder.close_out import (
     record_close_settled,
     record_close_step,
 )
-from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import ROUTE_FORGE, make_kernel_recorder
+from hyperloom.inference_optimizer.breakdown.recorder.kernel_event import ROUTE_FORGE
+from hyperloom.inference_optimizer.breakdown.recorder.kernel_event_recorder import make_kernel_recorder
 from hyperloom.inference_optimizer.breakdown.recorder.phase_records import (
     ActionDispatch,
     ActionSettlement,
@@ -41,11 +42,8 @@ from hyperloom.inference_optimizer.breakdown.workflow_contract import (
 )
 from hyperloom.inference_optimizer.session.manifest import write_manifest
 from hyperloom.inference_optimizer.session.session_binding import session_scope
-from hyperloom.orchestrator.phases.machine_state import (
-    record_phase_transition,
-    workflow_predicate_inputs,
-    PhaseFlags,
-)
+from hyperloom.orchestrator.phases.machine_state import record_phase_transition
+from hyperloom.orchestrator.phases.phase_predicates import workflow_predicate_inputs, PhaseFlags
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
@@ -90,7 +88,6 @@ def _writer_fixture(tmp_path, *, denied: bool) -> dict:
                 PhaseDenial(
                     at=PhaseCycle("PRELUDE", 0),
                     actor="framework-agent",
-                    proposal_msg_id=None,
                     action="profile",
                     rule="phase_action_not_allowed",
                     hint="use an allowed PRELUDE action",
@@ -123,7 +120,7 @@ def test_real_writer_fixtures_cover_declared_consumer_paths(tmp_path, denied: bo
     assert fixture["schema_version"] == "hyperloom.session_breakdown.v6.1"
     assert workflow_contract()["sbd_schema_version"] == "hyperloom.session_breakdown.v6.1"
     workflow = fixture["metadata"]["workflow"]
-    assert workflow["workflow_contract_version"] == "hyperloom.workflow_evaluation.v3"
+    assert workflow["workflow_contract_version"] == "hyperloom.workflow_evaluation.v4"
     assert workflow["contract_digest"] == workflow_contract_digest()
     assert fixture["outcome"]["stop_reason"] == ("baseline_failed" if denied else "target_reached")
 

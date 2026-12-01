@@ -14,12 +14,17 @@ and routed to a registered Python handler. No LLM turn is consumed.
 ## Request dispatch
 
 Orchestration emits a `request{target_agent: "kernel_agent", kind: "<kind>"}` intent.
-`IntentRouter._handle_request` (`orchestrator/loop/intent_router.py`) intercepts it
-before any agent backend runs:
+PolicyGate admits it only when `kind` is a registered request kind (see
+[Registered request kinds](#registered-request-kinds)); any other kind is
+policy-denied with `rule="request_kind"` and a hint naming the registered
+kinds: one `policy_denied` observation, no request or response on the bus
+and no `last_action_failures` row.
+`IntentRouter._handle_request` (`orchestrator/loop/intent_router.py`) intercepts
+an admitted request before any agent backend runs:
 
 1. `admission_denial_for_request` checks the baseline prerequisite and the
    time budget, and a request that fails either is policy-denied immediately
-   (no bus record): any registered kind but `trace_analyze` while
+   (no bus record): any registered kind while
    `baseline_tput == 0`, or an `integrate` / `apply_patch` whose expected
    cost — the `integrate` action's estimate, or one measured baseline round
    when longer — does not fit the time left in the session
@@ -28,8 +33,7 @@ before any agent backend runs:
 2. Records the request on the message bus (`source: "orchestration"`).
 3. Checks `shared_state.kernel_enabled`; auto-rejects with `agent_disabled` when
    `False` (that is, `--no-kernel`).
-4. Looks up the handler in `KERNEL_REQUEST_HANDLERS`; auto-rejects with
-   `unknown_kernel_kind` (and a `valid_kinds` list) when none is found.
+4. Takes the handler from `KERNEL_REQUEST_HANDLERS`.
 5. Runs the handler inline: `result = await handler(payload, session_dir=...)`.
 6. Posts a `response{source: "programmatic_handler"}` directly to the bus.
 7. Appends any failure to `last_action_failures`.
@@ -43,19 +47,20 @@ No PolicyGate path runs for the RESPONSE because it's written directly through
 
 | Request kind | Handler | Entry point |
 |---|---|---|
-| `trace_analyze` | `trace_analyze_handler` | TraceLens `tracelens_analysis.py` |
 | `integrate` | `integrate_handler` | patch → re-baseline → KEEP/REVERT |
 | `apply_patch` | `integrate_handler` (alias) | same as `integrate` |
 
-Any kind outside this table, including the action-name `kernel_opt`, yields an
-immediate `unknown_kernel_kind` rejection.
+PolicyGate denies any kind outside this table, including the action-name
+`kernel_opt`, as `rule="request_kind"`. The table's kinds are
+`AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS` in
+`inference_optimizer/protocol/action_surfaces.py`, which the gate reads.
 
 `run_gemm_tuning_handler` and `run_fusion_handler` are absent from the table on
 purpose: `KernelPhase` awaits them directly. Both are Coordinator-owned lanes,
 and PolicyGate rejects an orchestration-issued REQUEST for either
 (`COORDINATOR_OWNED_KERNEL_REQUEST_KINDS` in
 `inference_optimizer/protocol/action_surfaces.py`, raised as
-`rule="phase_incompatible"`) because they run once at phase entry from a lane
+`rule="request_kind"`) because they run once at phase entry from a lane
 budget. PolicyGate validates the REQUEST payload from orchestration
 (path-sandbox) but never sees the RESPONSE.
 
@@ -77,7 +82,7 @@ lanes. Which calls it makes depends on the backend:
 
 ```python
 # 1. GEAK branch — the SGLang/vLLM default. One whole-pipeline e2e run, then
-#    the phase winds down to SWEEP. Nothing below this line executes.
+#    the phase winds down to CYCLE_END. Nothing below this line executes.
 if geak_enabled:                      # KernelPhase.geak_enabled(): kernel_optimizer == "geak"
     await self._run_geak_kernel_phase(from_phase=from_phase)
     return
@@ -113,12 +118,26 @@ alone.
 The controller runs last and unconditionally — no trace, candidate count or
 source-resolution verdict gates it, because choosing operators is its job rather
 than Hyperloom's. Hyperloom writes it a Markdown handoff (`workload.md`,
-`serving-context.md`, `trace-evidence.md`), runs
+`serving-context.md`, `trace-evidence.md`) and `repositories.json`, runs
 `python -m kernelforge.cli kernel-rewrite-controller` as a bounded subprocess,
 and integrates whatever patches it publishes through
-`integrate_controller_patches`. Communication operators ride this path like any
-other operator; a task declares its rank count and the controller passes
-`--nproc-per-node` down to forge-loop.
+`integrate_controller_patches`.
+
+The repositories are the trees the server imports (`served_source_trees`),
+each sealed at a base commit before the controller starts
+(`seal_campaign_baseline`). A served checkout is rewritten in place; an
+installed package is rewritten in a worktree of the session's snapshot of it,
+the history its specialists branch off. `repositories.json` names the installed
+package each such snapshot is served from (`served_trees`), and the controller
+creates its checkout of the snapshot under that package's name with the other
+served trees linked beside it, so what a campaign imports and times by the
+package's name is the checkout it edits; forge-loop's driver preflight refuses
+a driver that loaded a source file of the campaign from any other copy.
+Integration refuses a publication
+naming any other repository and deploys a validated patch onto the served tree,
+so the E2E measurement runs the patched code. Communication operators ride
+this path like any other operator; a task declares its rank count and the
+controller passes `--nproc-per-node` down to forge-loop.
 
 Results are synthesized as `kernel_agent → orchestration` response messages with
 `source="kernel_entry_auto"` so orchestration's inbox looks the same as if the
@@ -219,7 +238,7 @@ export USER_DATA_PATH="${USER_DATA_PATH:-$REPO_ROOT/session}"
 bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"
 ```
 
-`install.sh` is idempotent. It sets up TraceLens, GEAK, Ray, and writes the
+`install.sh` is idempotent. It sets up TraceLens and GEAK and writes the
 env file. Optimizer preflight loads that file in process; do not source it over
 the launching shell's selections. Re-run installation after a venv rebuild or
 when the prepared runtime is no longer valid.
@@ -264,7 +283,7 @@ Collective candidate extraction:
 ## Artifact layout
 
 All kernel tool output lands under
-`$USER_DATA_PATH/kernel-agent/runs/<session_id>/`:
+`$SESSION_DIR/kernel-agent/runs/<session_id>/`:
 
 ```
 runs/<session_id>/
@@ -293,9 +312,7 @@ GEAK and Forge attempt logs land under `runs/<session_id>/optimized/` as
 instead write `<attempt_id>_optimized<source_suffix>` as a placeholder.
 
 **Backward compatibility**: Prior to 2026-05 the real-backend file shared the
-`<attempt_id>_optimized<suffix>` name and contained subprocess stdout. That caused
-`_source_text_looks_complete` to false-positive match generic English in transcript
-lines and promote the log to `artifact_source = source_file`. The breakdown
+`<attempt_id>_optimized<suffix>` name and contained subprocess stdout. The breakdown
 collector uses `glob("<attempt_id>*")` so it discovers both naming schemes
 transparently.
 

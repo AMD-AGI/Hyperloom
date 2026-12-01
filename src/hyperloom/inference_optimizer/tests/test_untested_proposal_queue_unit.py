@@ -18,7 +18,8 @@ from hyperloom.orchestrator.phases.machine_state import (
     PHASE_NAMES,
 )
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.roles import Backend, MockBackend, ScriptedPlan
+from hyperloom.orchestrator.roles import Backend
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
@@ -29,7 +30,7 @@ def coord(session_dir) -> Coordinator:
         turns=[],
         default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
     )
-    backends: dict[str, Backend] = {name: MockBackend(plan, name=name) for name in ("orchestration", "critic")}
+    backends: dict[str, Backend] = {"orchestration": MockBackend(plan, name="orchestration")}
     return Coordinator(session_dir, backends=backends)
 
 
@@ -85,6 +86,19 @@ def test_only_the_current_cycle_is_rendered():
     assert "old" not in out
 
 
+def test_a_proposal_a_finished_automatic_grid_carried_is_named_not_listed_as_waiting():
+    state = _state([_round([{"name": "ended", "extra_args": "--a"}, {"name": "waits", "extra_args": "--b"}])])
+    ended = next(row for row in state.untested_proposal_rows() if row["name"] == "ended")
+
+    out = state.to_untested_proposals_summary(carried={ended["fingerprint"]})
+
+    assert [line.split()[1] for line in out.splitlines() if line.startswith("•")] == ["waits"]
+    assert out.splitlines()[-1] == (
+        "Specialist proposals an automatic explore grid carried to its end without a verdict; the Coordinator "
+        "does not bench them again: ended"
+    )
+
+
 def test_a_round_missing_its_cycle_field_reads_as_zero():
     entry = _round([{"name": "legacy", "extra_args": "--legacy"}])
     entry.pop("cycle")
@@ -114,13 +128,13 @@ def test_a_keep_that_changes_the_stack_does_not_resurrect_benched_proposals():
 
 
 def test_a_nameless_proposal_gets_a_stable_name_the_grid_parser_accepts():
-    from hyperloom.orchestrator.actions.executors.explore import _grid_variants_from_payload
+    from hyperloom.orchestrator.actions.executors.explore_prefilter.grid_payload import grid_variants_from_payload
 
     entry = _round([{"extra_args": "--z"}], domain="comm_specialist")
     entry["task_id"] = "deadbeef99"
     line = _state([entry]).to_untested_proposals_summary()
     assert "comm-deadbeef-0" in line
-    assert _grid_variants_from_payload([{"name": "comm-deadbeef-0", "extra_args": "--z"}])
+    assert grid_variants_from_payload([{"name": "comm-deadbeef-0", "extra_args": "--z"}])
 
 
 def test_a_non_numeric_cycle_does_not_break_prompt_assembly():
@@ -163,34 +177,18 @@ def test_a_removal_only_proposal_does_not_render_as_a_no_op():
     assert "+args=" not in line
 
 
-def test_ranking_is_gap_severity_then_recency():
+def test_ranking_is_most_recent_round_first_whether_or_not_the_ledger_holds_its_gap():
     state = _state(
         [
-            _round([{"name": "low-old", "extra_args": "--1"}], gap="gap.low"),
-            _round([{"name": "high", "extra_args": "--2"}], gap="gap.high"),
-            _round([{"name": "low-new", "extra_args": "--3"}], gap="gap.low"),
+            _round([{"name": "oldest", "extra_args": "--1"}], gap="gap.on.ledger"),
+            _round([{"name": "middle", "extra_args": "--2"}], gap="gap.on.ledger"),
+            _round([{"name": "newest", "extra_args": "--3"}], gap="gap.of.the.models.own"),
         ],
-        gaps=[
-            {"canonical_id": "gap.high", "severity": "high"},
-            {"canonical_id": "gap.low", "severity": "low"},
-        ],
+        gaps=[{"canonical_id": "gap.on.ledger"}],
     )
-    names = [line.split()[1] for line in state.to_untested_proposals_summary().splitlines() if line.startswith("•")]
-    assert names == ["high", "low-new", "low-old"]
-
-
-def test_a_pruned_gap_sorts_last_but_is_not_dropped():
-    state = _state(
-        [
-            _round([{"name": "orphan", "extra_args": "--1"}], gap="gap.gone"),
-            _round([{"name": "known", "extra_args": "--2"}], gap="gap.low"),
-        ],
-        gaps=[{"canonical_id": "gap.low", "severity": "low"}],
-    )
-    out = state.to_untested_proposals_summary()
-    names = [line.split()[1] for line in out.splitlines() if line.startswith("•")]
-    assert names == ["known", "orphan"]
-    assert "sev?" in out
+    rows = [line for line in state.to_untested_proposals_summary().splitlines() if line.startswith("•")]
+    assert [line.split()[1] for line in rows] == ["newest", "middle", "oldest"]
+    assert rows[0].startswith("• newest [serving] ")
 
 
 def test_overflow_is_truncated_and_counted():
@@ -208,7 +206,7 @@ async def test_the_block_is_injected_only_in_the_optimisation_phase(coord, phase
     coord.shared_state.phase = phase
     coord.shared_state.macro_cycle = 0
     coord.shared_state.specialist_rounds = [_round([{"name": "queued", "extra_args": "--a 1"}])]
-    out = (await coord.conversation.compose_prompt("orchestration")).text
+    out = (await coord.conversation.compose_prompt()).text
     assert ("=== Untested proposals (current cycle) ===" in out) is expected
 
 
@@ -219,8 +217,8 @@ async def test_the_block_is_repeated_on_every_turn(coord):
     coord.shared_state.macro_cycle = 0
     coord.shared_state.specialist_rounds = [_round([{"name": "queued", "extra_args": "--a 1"}])]
 
-    first = (await coord.conversation.compose_prompt("orchestration")).text
-    second = (await coord.conversation.compose_prompt("orchestration")).text
+    first = (await coord.conversation.compose_prompt()).text
+    second = (await coord.conversation.compose_prompt()).text
 
     for out in (first, second):
         assert "=== Shared session state ===" in out

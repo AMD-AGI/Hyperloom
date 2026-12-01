@@ -62,10 +62,15 @@ from hyperloom_multibranch.scheduling.judge import (
     system_prompt,
 )
 from hyperloom_multibranch.scheduling.judge_prompt import (
+    AGENTX_JUDGE_PROMPT_VERSION,
+    AGENTX_JUDGE_SYSTEM_PROMPT,
+    AGENTX_PLAYBOOK_JUDGE_PROMPT,
+    AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
     JUDGE_PROMPT_VERSION,
     JUDGE_SYSTEM_PROMPT,
     PLAYBOOK_JUDGE_PROMPT,
     PLAYBOOK_JUDGE_PROMPT_VERSION,
+    REPLY_FORMAT,
 )
 from hyperloom_multibranch.scheduling.forks import PendingBranch
 from hyperloom_multibranch.contracts.llm import CompletionFailed, CompletionReply
@@ -76,8 +81,9 @@ from hyperloom_multibranch.scheduling.roster import (
     BranchStop,
     RosterCaps,
     StopCause,
-    specialist_open,
+    open_specialists,
 )
+from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
 from hyperloom_multibranch.scheduling.similarity import SimilarBranch
 from hyperloom_multibranch.scheduling.widening import WideningSignals
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
@@ -116,7 +122,19 @@ ROSTER = (
 
 
 OPENING_ROSTER = (_entry(INTEGRATION_BRANCH, kind=BranchKind.INTEGRATION),)
-WIDENING = WideningSignals(min_useful_seconds=1350.0, cold_start_seconds=90.0, toolbox_headroom=3)
+CAPS = RosterCaps(max_branches=4, max_k_per_branch=2, max_parallel_tests=8)
+#: A session whose cards hold two tests at once, and one whose cards hold one.
+TWO_TESTS, ONE_TEST = replace(CAPS, max_parallel_tests=2), replace(CAPS, max_parallel_tests=1)
+WIDENING = WideningSignals(
+    min_useful_seconds=1350.0,
+    cold_start_seconds=90.0,
+    idle_test_slots=3,
+    queued_tests=4,
+    running_by_branch={"b01": 1},
+    queued_by_branch={"b01": 4},
+)
+AGENTX = Workload("org/model", "sglang", 4, 10, "fp4", "mi355x", KernelOptimizer.FORGE, None)
+INFERENCEX = replace(AGENTX, inferencex=InferenceXShape(1024, 1024))
 
 
 def _view(
@@ -141,12 +159,14 @@ def _view(
     building: dict[str, tuple[BuildStatus, ...]] | None = None,
     roofline_ceiling: dict[str, float] | None = None,
     focus: dict[str, str] | None = None,
+    caps: RosterCaps = CAPS,
+    workload: Workload = INFERENCEX,
 ) -> JudgeView:
     return JudgeView(
         now=NOW,
         explore_remaining_seconds=3600.0,
         session_remaining_seconds=4000.0,
-        caps=RosterCaps(max_branches=4, max_k_per_branch=2, max_parallel_tests=8),
+        caps=caps,
         roster=roster,
         progress=(
             BranchProgress(
@@ -186,6 +206,7 @@ def _view(
         queued=queued or {},
         focus=focus or {},
         building=building or {},
+        workload=workload,
     )
 
 
@@ -251,15 +272,15 @@ def test_the_prompt_shows_the_open_areas_and_the_playbook_before_the_reply_forma
     assert (system_prompt(played), system_prompt(_view())) == (PLAYBOOK_JUDGE_PROMPT, JUDGE_SYSTEM_PROMPT)
 
 
-def test_the_prompt_shows_arbor_s_map_after_the_open_areas_only_when_the_session_has_one() -> None:
+def test_the_prompt_shows_the_agent_map_after_the_open_areas_only_when_the_session_has_one() -> None:
     areas = "Open areas for a new branch, from the profile of c1:\n- gemm_a8w8 (gemm): 10.0% of GPU time"
-    held = "Arbor's map: the directions ...\n- m-gemm (held by b02): Dense GEMMs"
+    held = "The agent map: the directions ...\n- m-gemm (held by b02): Dense GEMMs"
     prompt = render_prompt(replace(_view(), open_areas=areas, agent_map=held, playbook=H0.render()))
 
     assert (
         prompt.index(areas) < prompt.index(held) < prompt.index("Scheduling playbook h0:") < prompt.index("Reply with")
     )
-    assert "Arbor's map" not in render_prompt(replace(_view(), open_areas=areas))
+    assert "The agent map" not in render_prompt(replace(_view(), open_areas=areas))
 
 
 def test_a_playbook_session_s_prompt_makes_its_stall_evidence_the_one_stop_rule_for_a_stall() -> None:
@@ -348,12 +369,6 @@ def test_a_branch_row_shows_what_is_known_of_its_specialist_and_a_gave_up_one_is
     assert "weigh a specialist's lost count against its progress" in prompt
 
 
-def test_the_prompt_says_unfocused_branches_spread_over_the_largest_ops_in_turn() -> None:
-    prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
-
-    assert "briefed on the largest ops of the integration head's latest profile in turn" in prose
-
-
 def test_the_prompt_says_a_free_slot_may_be_opened_without_a_stop() -> None:
     prose = " ".join(JUDGE_SYSTEM_PROMPT.split())
 
@@ -367,15 +382,39 @@ def test_the_prompt_says_unfocused_branches_spread_over_the_largest_ops_in_turn(
     assert "briefed on the largest ops of the integration head's latest profile in turn" in prose
 
 
-def test_a_playbook_session_s_prompt_leaves_a_free_slot_free_while_no_open_area_is_left() -> None:
+def test_a_playbook_session_s_prompt_leaves_a_free_slot_free_only_while_every_op_is_worked_on_or_spent() -> None:
     prose = " ".join(PLAYBOOK_JUDGE_PROMPT.split())
 
     assert "needs a reason; opening into it does not" not in prose
-    assert "When the open areas list no op, leave a free slot free" in prose
+    assert (
+        "When the open areas list no op because every op of the profile is worked on or spent, leave a free slot free"
+        in prose
+    )
     assert "the scheduler then opens only the branches you name a focus for" in prose
     assert "only for an angle its history has not tried" in prose
     assert "briefed on the open areas' ops in turn" in prose
     assert "so refill the free slots" not in prose
+
+
+def test_a_playbook_session_s_prompt_refills_unfocused_and_does_not_stop_while_no_op_is_known() -> None:
+    prose = " ".join(PLAYBOOK_JUDGE_PROMPT.split())
+
+    assert (
+        "or on none when no op shares of the integration head or a commit it builds on are known: it was not "
+        "profiled, or its trace was not analysed" in prose
+    )
+    assert (
+        "When they list no op because none is known, not profiled or its trace not analysed, no op is spent either: "
+        "fill the free slots with branches left to the default focus while time is left for them." in prose
+    )
+    assert "its slot refilled while an open area is left or no op is known, rather than stop the session" in prose
+
+
+def test_the_prompt_says_raising_k_starts_no_profile_and_a_profile_is_not_tried_again() -> None:
+    for system in (JUDGE_SYSTEM_PROMPT, PLAYBOOK_JUDGE_PROMPT):
+        prose = " ".join(system.split())
+        assert "A profile of the integration head starts only after a merge moved it as integration_moved says" in prose
+        assert "raising the integration branch's K starts none" in prose
 
 
 def test_every_specialist_row_shows_its_focus_a_stopped_one_included() -> None:
@@ -546,9 +585,31 @@ def _state(view: JudgeView) -> dict[str, object]:
 def test_prompt_shows_and_explains_whether_a_branch_opened_now_would_pay_off() -> None:
     state = _state(_view())
 
-    assert (state["min_useful_seconds"], state["cold_start"], state["toolbox_headroom"]) == (1350, 90, 3)
-    for field in ("min_useful_seconds", "cold_start", "toolbox_headroom"):
+    assert (state["min_useful_seconds"], state["cold_start"]) == (1350, 90)
+    for field in ("min_useful_seconds", "cold_start"):
         assert field in JUDGE_SYSTEM_PROMPT
+
+
+def test_prompt_shows_idle_slots_apart_from_queued_tests_and_each_branchs_own() -> None:
+    state = _state(_view())
+    rows = {row["branch"]: row for row in state["branches"]}
+
+    assert (state["idle_test_slots"], state["queued_tests"]) == (3, 4)
+    assert (rows["b01"]["tests_running"], rows["b01"]["tests_queued"]) == (1, 4)
+    assert (rows["b02"]["tests_running"], rows["b02"]["tests_queued"]) == (0, 0)
+    for field in ("idle_test_slots", "queued_tests", "tests_running", "tests_queued"):
+        assert field in JUDGE_SYSTEM_PROMPT and field in PLAYBOOK_JUDGE_PROMPT
+
+
+@pytest.mark.parametrize("system", [JUDGE_SYSTEM_PROMPT, PLAYBOOK_JUDGE_PROMPT])
+def test_prompt_names_k_as_the_judges_lever_and_when_to_raise_or_lower_a_branchs(system: str) -> None:
+    prose = " ".join(system.split())
+
+    assert "K is your lever on how the branches share the cards" in prose
+    assert "A specialist branch opens at max_k_per_branch, and you lower or raise it from there" in prose
+    assert "Raise the K of a branch whose tests_queued is above 0 while idle_test_slots is above 0" in prose
+    assert "Lower the K of a branch that floods the queue with tests of little value" in prose
+    assert "open_k" not in system and "open_k" not in REPLY_FORMAT
 
 
 def test_prompt_says_the_cold_start_is_unknown_before_the_first_one() -> None:
@@ -574,6 +635,14 @@ def test_the_prompt_version_is_derived_from_the_prompt_text() -> None:
     assert JUDGE_PROMPT_VERSION == hashlib.sha256(f"{JUDGE_SYSTEM_PROMPT}\n{reply}".encode()).hexdigest()[:12]
     assert (
         PLAYBOOK_JUDGE_PROMPT_VERSION == hashlib.sha256(f"{PLAYBOOK_JUDGE_PROMPT}\n{reply}".encode()).hexdigest()[:12]
+    )
+    assert (
+        AGENTX_JUDGE_PROMPT_VERSION
+        == hashlib.sha256(f"{AGENTX_JUDGE_SYSTEM_PROMPT}\n{reply}".encode()).hexdigest()[:12]
+    )
+    assert (
+        AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION
+        == hashlib.sha256(f"{AGENTX_PLAYBOOK_JUDGE_PROMPT}\n{reply}".encode()).hexdigest()[:12]
     )
 
 
@@ -630,7 +699,7 @@ def test_parse_reads_the_last_decision_object() -> None:
                 "stop": [{"branch": "b02", "reason": STOP_REASON}],
                 "stop_session": None,
             },
-            JudgeDecision(open_count=1, open_k=2, k=(KOrder("b01", 2),), stop=(StopOrder("b02", STOP_REASON),)),
+            JudgeDecision(open_count=1, k=(KOrder("b01", 2),), stop=(StopOrder("b02", STOP_REASON),)),
         ),
         ({"open": 0}, JudgeDecision()),
     ],
@@ -677,7 +746,7 @@ def test_cap_drops_unknown_stopped_and_integration_orders_and_clamps_k() -> None
         open_count=3,
         k=(
             KOrder("b01", 9),
-            KOrder(INTEGRATION_BRANCH, 0),
+            KOrder(INTEGRATION_BRANCH, 5),
             KOrder("b03", 2),
             KOrder("b99", 2),
             KOrder("b02", 2),
@@ -693,7 +762,7 @@ def test_cap_drops_unknown_stopped_and_integration_orders_and_clamps_k() -> None
 
     assert cap_decision(decision, _view()) == JudgeDecision(
         open_count=3,
-        k=(KOrder("b01", 2), KOrder(INTEGRATION_BRANCH, 1)),
+        k=(KOrder("b01", 2), KOrder(INTEGRATION_BRANCH, 5)),
         stop=(StopOrder("b02", "flat"),),
         session_stop="done",
     )
@@ -701,9 +770,38 @@ def test_cap_drops_unknown_stopped_and_integration_orders_and_clamps_k() -> None
 
 @pytest.mark.parametrize(("asked", "granted"), [(0, 1), (2, 2), (7, 4)])
 def test_opening_count_is_clamped_to_one_and_the_branch_cap(asked: int, granted: int) -> None:
-    view = _view(opening=True, roster=OPENING_ROSTER, free_slots=1)
+    view = _view(opening=True, roster=OPENING_ROSTER, free_slots=1, caps=ONE_TEST)
 
     assert cap_decision(JudgeDecision(open_count=asked), view).open_count == granted
+
+
+ONE_USER_ROSTER = (
+    _entry(INTEGRATION_BRANCH, kind=BranchKind.INTEGRATION),
+    _entry("b01", origin=BranchOrigin.USER),
+    _entry("b02", origin=BranchOrigin.AGENT),
+    _entry("b03", stopped=True),
+)
+
+
+@pytest.mark.parametrize(
+    ("roster", "caps", "asked", "granted"),
+    [
+        (OPENING_ROSTER, TWO_TESTS, 1, 2),
+        (ONE_USER_ROSTER, TWO_TESTS, 0, 1),
+    ],
+)
+def test_the_opening_batch_is_at_least_as_wide_as_the_tests_that_run_at_once_less_the_specialists_open(
+    roster: tuple[BranchEntry, ...], caps: RosterCaps, asked: int, granted: int
+) -> None:
+    """One branch opened on a session whose cards held two tests at once left a card to that branch's second test."""
+
+    view = _view(opening=True, roster=roster, free_slots=4, caps=caps)
+
+    capped = cap_decision(JudgeDecision(open_count=asked), view)
+
+    assert capped.open_count == granted
+    assert cap_decision(capped, view) == capped
+    assert cap_decision(JudgeDecision(open_count=asked), replace(view, opening=False)).open_count == asked
 
 
 @pytest.mark.parametrize(("asked", "granted"), [(0, 0), (1, 1), (7, 4)])
@@ -711,6 +809,51 @@ def test_a_later_call_opens_what_it_asks_up_to_the_branch_cap_and_never_one_by_d
     asked: int, granted: int
 ) -> None:
     assert cap_decision(JudgeDecision(open_count=asked), _view()).open_count == granted
+
+
+UNHELD = ("direction A", "direction B", "direction C", "direction D", "direction E")
+FIVE_SLOTS = replace(TWO_TESTS, max_branches=5)
+
+
+@pytest.mark.parametrize(
+    ("opening", "free_slots", "unheld", "asked", "granted", "unfocused"),
+    [
+        (True, 3, 5, 0, 3, 3),
+        (True, 5, 1, 0, 2, 1),
+        (False, 2, 5, 3, 3, 2),
+        (False, 0, 3, 0, 0, 0),
+    ],
+)
+def test_every_call_opens_a_branch_for_each_direction_no_branch_has_held_within_the_free_slots(
+    opening: bool, free_slots: int, unheld: int, asked: int, granted: int, unfocused: int
+) -> None:
+    """A judge that answered ``open: 0`` at every steering call left three of a session's five directions without a
+    branch while three slots stayed free."""
+
+    roster = OPENING_ROSTER if opening else ROSTER
+    view = _view(opening=opening, roster=roster, free_slots=free_slots, caps=FIVE_SLOTS)
+    view = replace(view, undealt=UNHELD[:unheld])
+
+    capped = cap_decision(JudgeDecision(open_count=asked), view)
+
+    assert (capped.open_count, capped.unfocused) == (granted, unfocused)
+    assert cap_decision(capped, view) == capped
+
+
+def test_no_branch_opens_for_an_unheld_direction_with_less_explore_time_left_than_a_new_branch_needs() -> None:
+    view = replace(_view(caps=FIVE_SLOTS), undealt=UNHELD)
+    short = replace(view, widening=replace(WIDENING, min_useful_seconds=view.explore_remaining_seconds + 1.0))
+
+    assert cap_decision(JudgeDecision(), short) == JudgeDecision()
+    assert cap_decision(JudgeDecision(), view) == JudgeDecision(open_count=2, unfocused=2)
+
+
+def test_the_focus_the_judge_names_is_for_the_branches_opened_after_those_of_the_unheld_directions() -> None:
+    view = replace(_view(caps=FIVE_SLOTS), undealt=UNHELD[:1])
+
+    capped = cap_decision(JudgeDecision(open_count=3, focus=("op a", "op b", "op c")), view)
+
+    assert (capped.open_count, capped.unfocused, capped.focus) == (3, 1, ("op a", "op b"))
 
 
 def test_a_full_roster_still_opens_the_branch_a_stop_in_the_same_answer_frees() -> None:
@@ -816,15 +959,20 @@ async def test_an_unexpected_error_is_not_swallowed(tmp_path: Path) -> None:
         await Judge(completion, tmp_path / "MB-judge.jsonl", Clock(now=lambda: NOW)).decide(_view())
 
 
-def test_the_opening_k_is_read_and_clamped() -> None:
-    view = _view(opening=True, roster=OPENING_ROSTER, free_slots=4)
+def test_an_agentx_session_s_judge_gets_the_agentx_system_prompt() -> None:
+    agentx = _view(workload=AGENTX)
 
-    parsed = parse_decision(_reply({"open": 2, "open_k": 9}))
+    assert (system_prompt(agentx), system_prompt(replace(agentx, playbook=H0.render()))) == (
+        AGENTX_JUDGE_SYSTEM_PROMPT,
+        AGENTX_PLAYBOOK_JUDGE_PROMPT,
+    )
 
-    assert parsed is not None and parsed.open_k == 9
-    assert cap_decision(parsed, view).open_k == 2
-    assert parse_decision(_reply({"open": 2})) == JudgeDecision(open_count=2)
-    assert parse_decision(_reply({"open": 2, "open_k": "two"})) is None
+
+def test_a_k_raise_holds_while_the_branches_k_already_sum_past_the_test_slots() -> None:
+    roster = (_entry(INTEGRATION_BRANCH, kind=BranchKind.INTEGRATION), _entry("b01"), _entry("b02"))
+    view = _view(roster=roster, caps=TWO_TESTS, workload=AGENTX)
+
+    assert cap_decision(JudgeDecision(k=(KOrder("b01", 2),)), view).k == (KOrder("b01", 2),)
 
 
 USER_ROSTER = (
@@ -860,19 +1008,21 @@ def test_a_branch_in_its_grace_takes_a_higher_k_and_the_last_order_for_it_counts
     assert hold_decision(lowered, held, USER_ROSTER).k == ()
 
 
-def test_the_opening_call_opens_none_by_default_once_user_branches_opened() -> None:
-    view = _view(opening=True, roster=USER_ROSTER, free_slots=2, held=dict.fromkeys(("b01", "b02"), HoldReason.GRACE))
+def test_the_opening_call_opens_none_by_default_once_user_branches_fill_the_tests_that_run_at_once() -> None:
+    held = dict.fromkeys(("b01", "b02"), HoldReason.GRACE)
+    view = _view(opening=True, roster=USER_ROSTER, free_slots=2, held=held, caps=TWO_TESTS)
 
     assert cap_decision(JudgeDecision(open_count=0), view).open_count == 0
     assert cap_decision(JudgeDecision(open_count=2), view).open_count == 2
+    assert cap_decision(JudgeDecision(open_count=0), replace(view, caps=CAPS)).open_count == 2
 
 
 def test_the_opening_call_opens_a_specialist_branch_when_only_an_agent_s_branch_opened() -> None:
     roster = (_entry("b01", origin=BranchOrigin.AGENT),)
-    view = _view(opening=True, roster=roster, free_slots=1, held={"b01": HoldReason.UNSTEERED})
+    view = _view(opening=True, roster=roster, free_slots=1, held={"b01": HoldReason.UNSTEERED}, caps=ONE_TEST)
 
     assert cap_decision(JudgeDecision(open_count=0), view).open_count == 1
-    assert not specialist_open(roster)
+    assert open_specialists(roster) == 0
     assert "an agent's branch does not count" in " ".join(JUDGE_SYSTEM_PROMPT.split())
 
 

@@ -24,7 +24,6 @@ the lock's header says how it was made.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -37,6 +36,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperloom_common.fs_utils import file_sha256
 from inference_suite import aiperf_patch
 from inference_suite.contracts.normalised import NormalisedManifest, PackageIdentity, canonical_name
 from inference_suite.pins import AGENTX_PYTHON_BUILD, INFERENCEX_CLIENT_COMMIT, PinnedArchive
@@ -49,6 +49,8 @@ CLIENT_PYTHON = f"{CLIENT_DIR}/bin/python3"
 BUILD_FILE = f"{CLIENT_DIR}/BUILD.json"
 STAGED_LOCK = f"{CLIENT_DIR}/{AGENTX_LOCK.name}"
 _SITE_PACKAGES = f"lib/python{'.'.join(AGENTX_PYTHON_BUILD.version.split('.')[:2])}/site-packages"
+#: The client environment's site-packages, below a staged root.
+CLIENT_SITE_PACKAGES = f"{CLIENT_DIR}/{_SITE_PACKAGES}"
 #: The client's files staging patches, below a staged root.
 PATCHED_FILES = tuple(f"{CLIENT_DIR}/{_SITE_PACKAGES}/{relative}" for relative in aiperf_patch.PATCHED_FILES)
 #: Inside an inputs directory: the interpreter build and the lock's wheels.
@@ -143,14 +145,6 @@ def _run(argv: Sequence[str], what: str) -> str:
     return done.stdout
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_CHUNK), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _download(url: str, destination: Path) -> None:
     # The build's mirror answers 403 to urllib's default User-Agent.
     request = urllib.request.Request(url, headers={"User-Agent": "inference-suite"})
@@ -159,7 +153,7 @@ def _download(url: str, destination: Path) -> None:
 
 
 def _checked_archive(archive: Path, build: PinnedArchive) -> None:
-    actual = _sha256(archive)
+    actual = file_sha256(archive)
     if actual != build.sha256:
         raise ClientEnvError(f"{archive} has sha256 {actual}; the interpreter build is pinned at {build.sha256}")
 
@@ -332,6 +326,7 @@ __all__ = [
     "BUILD_FILE",
     "CLIENT_DIR",
     "CLIENT_PYTHON",
+    "CLIENT_SITE_PACKAGES",
     "INPUT_ARCHIVE",
     "INPUT_WHEELS",
     "LOCK_PLATFORMS",

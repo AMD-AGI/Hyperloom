@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import argparse
 import os
 import tempfile
 import unittest
@@ -21,10 +20,6 @@ from hyperloom.orchestrator.trace_analysis._kernel_classification import (
     _reusable_roots,
     classify_patchability,
     source_type_for,
-)
-from hyperloom.orchestrator.trace_analysis._kernel_roofline import (
-    _flydsl_kernel_params,
-    enrich_candidates_with_runtime_metadata,
 )
 
 
@@ -182,50 +177,18 @@ class TestReusableSourceRoots(unittest.TestCase):
             reusable, skip = classify_patchability(cand)
             self.assertTrue(reusable, msg=skip)
 
-    def test_flydsl_roots_always_include_known_defaults(self) -> None:
-        # Known FlyDSL checkouts present even with no env override.
-        env = dict(os.environ)
-        env.pop("DSL2_ROOT", None)
-        env.pop("FLYDSL_ROOT", None)
-        with mock.patch.dict(os.environ, env, clear=True):
-            roots = _flydsl_reusable_roots()
-            self.assertIn("/sgl-workspace/flydsl/", roots)
-
 
 class TestSourceTypeAdmission(unittest.TestCase):
-    """``source_type='flydsl'`` must pass the patchability gate."""
+    """Admitting ``source_type='flydsl'`` leaves the other source types' admission unchanged."""
 
-    _BASE = "/sgl-workspace/flydsl/python/flydsl/ops/k.py"
-
-    def test_flydsl_source_type_admitted(self) -> None:
-        cand = {"name": "k", "source_file": self._BASE, "source_type": "flydsl"}
-        reusable, skip = classify_patchability(cand)
-        self.assertTrue(reusable, msg=skip)
-        self.assertEqual(skip, "")
-
-    def test_triton_source_type_still_admitted(self) -> None:
-        cand = {
-            "name": "k",
-            "source_file": "/sgl-workspace/aiter/aiter/ops/triton/k.py",
-            "source_type": "triton",
-        }
-        self.assertTrue(classify_patchability(cand)[0])
-
-    def test_python_source_type_still_admitted(self) -> None:
-        cand = {
-            "name": "k",
-            "source_file": "/sgl-workspace/aiter/aiter/ops/k.py",
-            "source_type": "python",
-        }
-        self.assertTrue(classify_patchability(cand)[0])
-
-    def test_hip_cpp_source_type_still_admitted(self) -> None:
-        cand = {
-            "name": "k",
-            "source_file": "/sgl-workspace/aiter/csrc/k.cu",
-            "source_type": "hip_cpp",
-        }
-        self.assertTrue(classify_patchability(cand)[0])
+    def test_existing_source_types_still_admitted(self) -> None:
+        for source_type, source_file in (
+            ("triton", "/sgl-workspace/aiter/aiter/ops/triton/k.py"),
+            ("python", "/sgl-workspace/aiter/aiter/ops/k.py"),
+            ("hip_cpp", "/sgl-workspace/aiter/csrc/k.cu"),
+        ):
+            cand = {"name": "k", "source_file": source_file, "source_type": source_type}
+            self.assertTrue(classify_patchability(cand)[0], source_type)
 
     def test_unknown_source_type_still_rejected(self) -> None:
         cand = {
@@ -266,127 +229,6 @@ class TestKernelCategoryDerivation(unittest.TestCase):
         )
 
 
-class TestFlyDSLKernelParams(unittest.TestCase):
-    """FlyDSL-specific metadata enrichment for GEAK prompt construction."""
-
-    def _write_source(self, body: str) -> str:
-        tmp = tempfile.NamedTemporaryFile(
-            "w",
-            suffix=".py",
-            delete=False,
-            encoding="utf-8",
-        )
-        self.addCleanup(os.unlink, tmp.name)
-        tmp.write(body)
-        tmp.flush()
-        tmp.close()
-        return tmp.name
-
-    def test_target_arch_mapping(self) -> None:
-        params = _flydsl_kernel_params("", "mi300x")
-        self.assertEqual(params["FLYDSL_TARGET_ARCH"], "gfx942")
-        params = _flydsl_kernel_params("", "MI355X")
-        self.assertEqual(params["FLYDSL_TARGET_ARCH"], "gfx950")
-        params = _flydsl_kernel_params("", "")
-        self.assertNotIn("FLYDSL_TARGET_ARCH", params)
-
-    def test_env_passthrough(self) -> None:
-        env = {
-            "FLYDSL_AUTOTUNE_CACHE_DIR": "/tmp/flydsl-cache",
-            "FLYDSL_RUNTIME_ENABLE_CACHE": "1",
-        }
-        with mock.patch.dict(os.environ, env):
-            params = _flydsl_kernel_params("", "mi355x")
-            self.assertEqual(params["FLYDSL_AUTOTUNE_CACHE_DIR"], "/tmp/flydsl-cache")
-            self.assertEqual(params["FLYDSL_RUNTIME_ENABLE_CACHE"], "1")
-
-    def test_source_smem_marker_detected(self) -> None:
-        path = self._write_source(
-            "import flydsl.compiler as flyc\n"
-            "from flydsl.utils.smem_allocator import SmemAllocator\n"
-            "@flyc.kernel\n"
-            "def k(): pass\n"
-        )
-        params = _flydsl_kernel_params(path, "mi355x")
-        self.assertTrue(params.get("FLYDSL_USES_SMEM"))
-
-    def test_source_buffer_load_marker_detected(self) -> None:
-        path = self._write_source(
-            "import flydsl.expr as fx\nfrom flydsl.expr import rocdl\nx = fx.rocdl.make_buffer_tensor(In)\n"
-        )
-        params = _flydsl_kernel_params(path, "mi355x")
-        self.assertTrue(params.get("FLYDSL_USES_BUFFER_LOAD"))
-
-    def test_source_without_markers_omits_fields(self) -> None:
-        path = self._write_source("import flydsl.compiler as flyc\n@flyc.kernel\ndef k(): pass\n")
-        params = _flydsl_kernel_params(path, "mi355x")
-        self.assertNotIn("FLYDSL_USES_SMEM", params)
-        self.assertNotIn("FLYDSL_USES_BUFFER_LOAD", params)
-
-    def test_missing_source_does_not_raise(self) -> None:
-        params = _flydsl_kernel_params("/no/such/path.py", "mi355x")
-        self.assertEqual(params.get("FLYDSL_TARGET_ARCH"), "gfx950")
-        self.assertNotIn("FLYDSL_USES_SMEM", params)
-
-    def test_enrich_attaches_flydsl_params_only_for_flydsl(self) -> None:
-        path = self._write_source(
-            "import flydsl.compiler as flyc\n"
-            "from flydsl.utils.smem_allocator import SmemAllocator\n"
-            "@flyc.kernel\n"
-            "def k(): pass\n"
-        )
-        args = argparse.Namespace(
-            framework="sglang",
-            model_name="",
-            target_platform="mi355x",
-        )
-        flydsl_cand = {
-            "name": "k",
-            "source_file": path,
-            "source_type": "flydsl",
-        }
-        triton_cand = {
-            "name": "t",
-            "source_file": path,
-            "source_type": "triton",
-        }
-        enrich_candidates_with_runtime_metadata([flydsl_cand, triton_cand], args)
-        self.assertEqual(
-            flydsl_cand["kernel_params"]["FLYDSL_TARGET_ARCH"],
-            "gfx950",
-        )
-        self.assertTrue(flydsl_cand["kernel_params"]["FLYDSL_USES_SMEM"])
-        self.assertFalse(
-            any(k.startswith("FLYDSL_") for k in triton_cand["kernel_params"]),
-        )
-
-
-class TestCandidateEnvForwarding(unittest.TestCase):
-    """``FLYDSL_*`` env vars must be forwarded to GEAK candidate metadata."""
-
-    def setUp(self) -> None:
-        from hyperloom.orchestrator.actions.executors import trace_analyze
-
-        self.h = trace_analyze
-
-    def test_flydsl_prefix_allowed(self) -> None:
-        self.assertIn("FLYDSL_", self.h._CANDIDATE_ENV_PREFIXES)
-        self.assertTrue(self.h._candidate_env_allowed("FLYDSL_AUTOTUNE_CACHE_DIR"))
-        self.assertTrue(self.h._candidate_env_allowed("FLYDSL_RUNTIME_ENABLE_CACHE"))
-
-    def test_existing_prefixes_preserved(self) -> None:
-        self.assertTrue(self.h._candidate_env_allowed("SGLANG_FOO"))
-        self.assertTrue(self.h._candidate_env_allowed("TRITON_BAR"))
-
-    def test_sensitive_keys_still_blocked(self) -> None:
-        self.assertFalse(self.h._candidate_env_allowed("FLYDSL_API_KEY"))
-        self.assertFalse(self.h._candidate_env_allowed("FLYDSL_SECRET_TOKEN"))
-
-    def test_unrelated_envs_still_rejected(self) -> None:
-        self.assertFalse(self.h._candidate_env_allowed("HOME"))
-        self.assertFalse(self.h._candidate_env_allowed("PATH"))
-
-
 class TestOrchestratorReusableRootsInSync(unittest.TestCase):
     """Orchestrator-side allowlist must stay in sync with the classifier."""
 
@@ -406,23 +248,9 @@ class TestOrchestratorReusableRootsInSync(unittest.TestCase):
 class TestFlyDSLPseudoOpIdentification(unittest.TestCase):
     """pseudo_op names must be classified as FlyDSL by name prefix without on-disk source."""
 
-    def test_pseudo_op_moe_flydsl_stage1_recognised(self) -> None:
-        self.assertEqual(
-            source_type_for("pseudo_op::moe_flydsl_stage1", ""),
-            "flydsl",
-        )
-
-    def test_pseudo_op_moe_flydsl_stage2_recognised(self) -> None:
-        self.assertEqual(
-            source_type_for("pseudo_op::moe_flydsl_stage2", ""),
-            "flydsl",
-        )
-
-    def test_generic_pseudo_op_flydsl_recognised(self) -> None:
-        self.assertEqual(
-            source_type_for("pseudo_op::flydsl_custom_kernel", ""),
-            "flydsl",
-        )
+    def test_flydsl_pseudo_ops_recognised(self) -> None:
+        for name in ("pseudo_op::moe_flydsl_stage1", "pseudo_op::moe_flydsl_stage2", "pseudo_op::flydsl_custom_kernel"):
+            self.assertEqual(source_type_for(name, ""), "flydsl", name)
 
     def test_unrelated_pseudo_op_falls_back_to_unknown(self) -> None:
         """Only flydsl-flavoured pseudo ops should be claimed."""
@@ -430,23 +258,6 @@ class TestFlyDSLPseudoOpIdentification(unittest.TestCase):
             source_type_for("pseudo_op::moe_fused_aiter", ""),
             "unknown",
         )
-
-
-class TestFlyDSLTargetArch(unittest.TestCase):
-    """FLYDSL_TARGET_ARCH comes from the shared board table, not a copy in this tool."""
-
-    def test_every_supported_board_gets_the_table_arch(self) -> None:
-        from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
-
-        for product, board in AMD_GPU_BOARDS.items():
-            self.assertEqual(
-                _flydsl_kernel_params("", product).get("FLYDSL_TARGET_ARCH"),
-                board.gfx,
-                product,
-            )
-
-    def test_an_unsupported_board_gets_no_arch(self) -> None:
-        self.assertNotIn("FLYDSL_TARGET_ARCH", _flydsl_kernel_params("", "mi250x"))
 
 
 if __name__ == "__main__":

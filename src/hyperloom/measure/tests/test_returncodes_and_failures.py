@@ -14,6 +14,7 @@ import pytest
 
 from hyperloom.common import failure_signature
 from hyperloom.measure import failures, returncodes
+from hyperloom.measure.tests import test_log_causes
 from hyperloom.measure.failures import (
     LOG_TAIL_CHARS,
     Disposition,
@@ -24,7 +25,7 @@ from hyperloom.measure.failures import (
     classify_test_failure,
     decides_test,
 )
-from inference_suite import framework_version
+from inference_suite import WARMUP_ERROR_PREFIX, framework_version
 from inference_suite.contracts import FailedStep
 from inference_suite.framework_probe import FrameworkProbeError, probe_install, run_probe
 from inference_suite.frameworks import Framework
@@ -42,10 +43,8 @@ IMPORT_ERROR_REASON = f"{failure_signature.IMPORT_ERROR}: ModuleNotFoundError: N
 def test_the_hosted_return_codes_are_distinct_negative_and_clear_of_the_local_sentinels() -> None:
     codes = sorted(returncodes.HOSTED_RETURNCODES)
     assert len(codes) == 5 and all(code < 0 for code in codes)
-    local = set()
-    for module in ("_subprocess_kill", "_ray_serving"):
-        mod = importlib.import_module(f"hyperloom.orchestrator.actions.executors.{module}")
-        local |= {v for k, v in vars(mod).items() if k.endswith(("_RC", "_RETURNCODE")) and isinstance(v, int)}
+    mod = importlib.import_module("hyperloom.orchestrator.actions.executors._subprocess_kill")
+    local = {v for k, v in vars(mod).items() if k.endswith(("_RC", "_RETURNCODE")) and isinstance(v, int)}
     assert local, "no local sentinel found: the collection is stale"
     assert not local & set(codes)
 
@@ -166,6 +165,56 @@ def test_a_client_log_is_not_read_for_a_candidates_signature_nor_a_retried_429()
         classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(tokenizer,))).failure_class
         is FailureClass.CANDIDATE
     ), "the same line, from the server"
+
+
+#: The staged client's warmup abort, as it logs a request the server refused for its length; the line that follows is
+#: the abort the client always logs.
+WARMUP_OVERFLOW_LINE = (
+    "04:15:03.501 WARNING  Terminal warmup failure for trace 03e110ac; aborting run early (broadcasting "
+    f'ProfileCancelCommand); {WARMUP_ERROR_PREFIX}code=400 type=\'Bad Request\' message=\'{{"error":{{"message":'
+    "\"This model's maximum context length is 262144 tokens. However, your prompt contains 757918 tokens.\"}}' "
+    "(callback_handler.py:310)"
+)
+WARMUP_ABORTED = "04:15:03.502 WARNING  Run aborted (warmup_failure): A root AgentX warmup request failed.\n"
+
+
+def _client_failed(client_log: str) -> FailureClassification:
+    return classify_test_failure(
+        returncode=1,
+        evidence=FailureEvidence(
+            logs=("AgentX benchmark client failed with exit code 1",),
+            client_logs=(client_log,),
+            step_failure=StepFailure(FailedStep.CLIENT_FAILED, "the AgentX client exited with code 1"),
+        ),
+    )
+
+
+def test_a_warmup_request_refused_for_its_length_is_the_candidates_and_decides_the_test() -> None:
+    verdict = _client_failed(f"{WARMUP_OVERFLOW_LINE}\n{WARMUP_ABORTED}")
+
+    assert verdict.failure_class is FailureClass.CANDIDATE
+    assert verdict.failure_reason.startswith(f"{failures.AGENTX_CONTEXT_OVERFLOW}: ")
+    assert "maximum context length is 262144" in verdict.failure_reason
+    assert decides_test(verdict)
+
+
+@pytest.mark.parametrize(
+    "client_log",
+    [
+        pytest.param(
+            WARMUP_OVERFLOW_LINE.replace("maximum context length", "upstream connect error"), id="another-refusal"
+        ),
+        pytest.param(
+            "Terminal warmup failure for trace 03e110ac; aborting run early (broadcasting ProfileCancelCommand).\n"
+            "--max-model-len 262144 caps the context length\n",
+            id="client-as-released",
+        ),
+    ],
+)
+def test_a_warmup_abort_the_server_did_not_refuse_for_its_length_stays_unclear(client_log: str) -> None:
+    verdict = _client_failed(f"{client_log}\n{WARMUP_ABORTED}")
+
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.UNCLEAR, failures.NO_KNOWN_SIGNATURE_REASON)
 
 
 def test_a_timeout_of_any_other_command_stays_unclear() -> None:
@@ -365,6 +414,7 @@ TRACEBACK_LOG = 'Traceback (most recent call last):\n  File "x.py", line 1\nRunt
         (FailedStep.GPUS_UNAVAILABLE, FailureClass.INFRA, "host_gpus_unavailable"),
         (FailedStep.SERVER_SILENT_BEFORE_READY, FailureClass.INFRA, "hung_before_ready"),
         (FailedStep.TEARDOWN_INCOMPLETE, FailureClass.INFRA, "teardown_incomplete"),
+        (FailedStep.PROFILE_REFUSED, FailureClass.INFRA, "profile_refused"),
         (FailedStep.SERVER_STALLED, FailureClass.UNCLEAR, "server_stalled"),
         (FailedStep.SERVER_BOOT_TIMEOUT, FailureClass.CANDIDATE, "server_boot_timeout"),
     ],
@@ -379,28 +429,36 @@ def test_the_step_a_round_failed_at_names_a_cause_its_log_does_not(step, failure
 
 
 @pytest.mark.parametrize(
-    "detail",
+    ("step", "detail"),
     [
-        "the user layer: unrecognized arguments: --foo-bar 1",
-        "the user layer: argument --attention-backend: invalid choice: 'nonexistent' (choose from 'fa3', 'triton')",
+        (FailedStep.FLAG_UNKNOWN, "the user layer: unrecognized arguments: --foo-bar 1"),
+        (
+            FailedStep.FLAG_UNKNOWN,
+            "the user layer: argument --attention-backend: invalid choice: 'nonexistent' (choose from 'fa3', 'triton')",
+        ),
+        (
+            FailedStep.GOLDEN_OWNED_TOUCHED,
+            "the user layer sets golden-owned --speculative-config.method, --speculative-config.num_speculative_tokens",
+        ),
     ],
-    ids=["bad_flag", "bad_choice"],
+    ids=["bad_flag", "bad_choice", "golden_owned"],
 )
 @pytest.mark.parametrize("logs", [[], [TRACEBACK_LOG]])
-def test_a_flag_the_suite_refused_before_boot_is_a_candidate_serve_flag_quoting_the_refusal(detail, logs) -> None:
-    """The suite parses the argv before the server starts, so no server log states the refusal; its report does."""
+def test_a_command_line_the_suite_refused_before_boot_is_a_candidate_serve_flag_quoting_the_refusal(
+    step, detail, logs
+) -> None:
+    """The suite checks the argv before the server starts, so no server log states the refusal; its report does."""
     verdict = classify_test_failure(
         returncode=1,
-        evidence=FailureEvidence(logs=tuple(logs), step_failure=StepFailure(FailedStep.FLAG_UNKNOWN, detail)),
+        evidence=FailureEvidence(logs=tuple(logs), step_failure=StepFailure(step, detail)),
     )
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, f"serve_flag: {detail}")
     assert decides_test(verdict)
 
 
-def test_a_flag_refusal_without_a_detail_is_still_a_candidate_serve_flag() -> None:
-    verdict = classify_test_failure(
-        returncode=1, evidence=FailureEvidence(step_failure=StepFailure(FailedStep.FLAG_UNKNOWN))
-    )
+@pytest.mark.parametrize("step", [FailedStep.FLAG_UNKNOWN, FailedStep.GOLDEN_OWNED_TOUCHED])
+def test_a_command_line_refusal_without_a_detail_is_still_a_candidate_serve_flag(step) -> None:
+    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(step_failure=StepFailure(step)))
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, "serve_flag")
 
 
@@ -512,6 +570,55 @@ def test_a_profile_stall_named_beside_another_step_does_not_turn_it_into_the_pro
     verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(step_failure=stall))
 
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.INFRA, "port_in_use")
+
+
+#: What vLLM's engine logs when a worker died under it: a Python exception, which alone reads as an unclear failure.
+_ENGINE_DIED_LOG = (
+    "ERROR [core.py:1586] EngineCore encountered a fatal error.\n"
+    "ERROR [core.py:1586] RuntimeError: cancelled\n"
+    "RuntimeError: Engine core process EngineCore died unexpectedly.\n"
+)
+_ENGINE_DIED_DETAIL = "EngineCore encountered a fatal error.\nRuntimeError: cancelled"
+
+
+@pytest.mark.parametrize(
+    ("detail", "reason"),
+    [
+        (_ENGINE_DIED_DETAIL, "profiler_died: EngineCore encountered a fatal error. RuntimeError: cancelled"),
+        ("", "profiler_died"),
+    ],
+    ids=["quotes_the_detail", "no_detail"],
+)
+def test_a_server_that_died_with_its_profile_window_open_is_an_infrastructure_failure(detail: str, reason: str) -> None:
+    death = StepFailure(FailedStep.SERVER_DIED, detail, profile_death=True)
+
+    verdict = classify_test_failure(
+        returncode=1, evidence=FailureEvidence(logs=(_ENGINE_DIED_LOG,), step_failure=death)
+    )
+
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.INFRA, reason)
+    assert not decides_test(verdict)
+
+
+def test_a_server_that_died_outside_its_profile_window_is_left_to_its_logs() -> None:
+    death = StepFailure(FailedStep.SERVER_DIED, _ENGINE_DIED_DETAIL)
+
+    verdict = classify_test_failure(
+        returncode=1, evidence=FailureEvidence(logs=(_ENGINE_DIED_LOG,), step_failure=death)
+    )
+
+    assert verdict.failure_class is FailureClass.UNCLEAR
+    assert verdict.failure_reason == "python_exception: RuntimeError: Engine core process EngineCore died unexpectedly."
+
+
+def test_a_known_candidate_failure_in_the_profile_window_stays_the_candidates() -> None:
+    death = StepFailure(FailedStep.SERVER_DIED, "worker died", profile_death=True)
+
+    verdict = classify_test_failure(
+        returncode=1, evidence=FailureEvidence(logs=(IMPORT_ERROR_LOG,), step_failure=death)
+    )
+
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, IMPORT_ERROR_REASON)
 
 
 def test_a_boot_timeout_step_yields_to_a_cause_its_log_names_as_its_return_code_does() -> None:
@@ -645,3 +752,98 @@ def test_a_candidate_crash_without_the_snapshot_dump_is_not_an_infrastructure_fa
 
     assert verdict.failure_class is FailureClass.UNCLEAR
     assert verdict.failure_reason == "python_exception: RuntimeError: shape mismatch in the candidate's fused kernel"
+
+
+#: A test's patch that lays a file the logs below are not about, and a frame of it under a library's.
+_PATCHED = frozenset({"vllm/model_executor/layers/rotary_embedding.py"})
+_PATCHED_FRAME = '  File "/work/farm/site/vllm/model_executor/layers/rotary_embedding.py", line 88, in forward_hip\n'
+_LIBRARY_FRAME = '  File "/opt/venv/lib/python3.12/site-packages/torch/_ops.py", line 1243, in __call__\n'
+
+
+def _traceback(*frames: str, raised: str) -> str:
+    return "".join(("Traceback (most recent call last):\n", *frames, f"{raised}\n"))
+
+
+@pytest.mark.parametrize(
+    ("log", "source", "raised"),
+    [
+        (
+            test_log_causes.IMPORT_NAME_ERROR_LOG,
+            test_log_causes.IMPORT_NAME_ERROR_SOURCE,
+            "NameError: name '_hl_triton' is not defined",
+        ),
+        (
+            test_log_causes.STATIC_ASSERT_LOG,
+            test_log_causes.STATIC_ASSERT_SOURCE,
+            "triton.compiler.errors.CompileTimeAssertionFailure: at 281:4:",
+        ),
+        (
+            test_log_causes.DYNAMO_LOG,
+            test_log_causes.DYNAMO_SOURCE,
+            "torch._dynamo.exc.Unsupported: logging.Logger method not supported for non-export cases",
+        ),
+        (test_log_causes.ASSERTION_LOG, test_log_causes.ASSERTION_SOURCE, "AssertionError"),
+    ],
+    ids=["name_at_import", "triton_static_assert", "dynamo_unsupported", "own_assertion"],
+)
+def test_an_error_the_candidates_code_raises_on_every_run_ends_its_test_as_the_candidates(
+    log: str, source: str, raised: str
+) -> None:
+    patched = frozenset({source, "vllm/envs.py"})
+
+    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(log,), patched_sources=patched))
+
+    assert (verdict.failure_class, verdict.failure_reason) == (
+        FailureClass.CANDIDATE,
+        f"candidate_code_error: {raised}",
+    )
+    assert decides_test(verdict), "the next round's server fails on the same code"
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        "TypeError: unhashable type: 'list'",
+        "AttributeError: 'RotaryEmbedding' object has no attribute 'cos_sin'",
+        "triton.compiler.errors.CompilationError: at 71:10:",
+    ],
+    ids=["type", "attribute", "triton_compile"],
+)
+def test_an_error_raised_beneath_the_candidates_code_is_the_candidates(raised: str) -> None:
+    log = _traceback(_PATCHED_FRAME, _LIBRARY_FRAME, raised=raised)
+
+    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(log,), patched_sources=_PATCHED))
+
+    assert (verdict.failure_class, verdict.failure_reason) == (
+        FailureClass.CANDIDATE,
+        f"candidate_code_error: {raised}",
+    )
+
+
+def test_the_same_error_from_a_test_that_laid_no_python_file_stays_unclear() -> None:
+    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(test_log_causes.STATIC_ASSERT_LOG,)))
+
+    assert verdict.failure_class is FailureClass.UNCLEAR
+    assert verdict.failure_reason == (
+        "python_exception: RuntimeError: Engine core initialization failed. See root cause above. "
+        "Failed core proc(s): {}"
+    )
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        test_log_causes.IMPORT_NAME_ERROR_LOG,
+        _traceback(
+            _PATCHED_FRAME, _LIBRARY_FRAME, raised="RuntimeError: shape mismatch in the candidate's fused kernel"
+        ),
+        _traceback(_PATCHED_FRAME, _LIBRARY_FRAME, raised="TimeoutError: [Errno 110] Connection timed out"),
+        _traceback(_PATCHED_FRAME, _LIBRARY_FRAME, raised="KeyError: 'rope'"),
+    ],
+    ids=["not_through_a_patched_file", "runtime_error", "timeout", "key_error"],
+)
+def test_an_error_a_rerun_may_not_repeat_or_not_raised_through_the_patch_stays_unclear(log: str) -> None:
+    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(log,), patched_sources=_PATCHED))
+
+    assert verdict.failure_class is FailureClass.UNCLEAR
+    assert (verdict.failure_reason or "").startswith("python_exception: ")

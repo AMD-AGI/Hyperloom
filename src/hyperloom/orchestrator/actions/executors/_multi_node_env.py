@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any
+from typing import Any, Iterable, Mapping
 
 from hyperloom_common.coerce import to_int
 from hyperloom_common.env import env_flag
+from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key, operator_extra_env
 from hyperloom.common.gpu_partition import published_shape
 from hyperloom.inference_optimizer.multi_node._internal.external_state import (
     external_service_url,
@@ -50,6 +51,32 @@ def is_multi_node() -> bool:
     except ValueError:
         return False
     return env_n >= 2
+
+
+def is_pd_session() -> bool:
+    """Whether this multi-node session serves a node-list cluster the suite launches."""
+    from hyperloom.inference_optimizer.multi_node.pd_session import is_pd_state
+
+    return is_multi_node() and is_pd_state(_read_state())
+
+
+def round_server_env(variant_envs: Mapping[str, Any] | None = None, unset_envs: Iterable[str] = ()) -> dict[str, str]:
+    """The env a multi-node restart forwards to every rank, layered as a single-node round's ``benchmark.envs`` is.
+
+    The session base's server env, the operator's ``--extra-env`` pins over it, and the round's own envs over both;
+    the round's unsets drop what the base and the pins set. The forwarded env overrides what the pods were created
+    with, so a layer left out here is lost on the server. The pins are held to the rule a single-node round's are, so
+    a credential among them never reaches a rank.
+    """
+    from hyperloom.orchestrator.state.base_launch import session_server_base
+
+    pins, dropped = filter_untrusted_env_mapping(operator_extra_env(), allow_predicate=is_allowed_variant_env_key)
+    for name in dropped:
+        log.warning("Dropping extra_envs key %s before the multi-node server restart", name)
+    unset = set(unset_envs)
+    merged = {k: v for k, v in {**session_server_base().env, **pins}.items() if k not in unset}
+    merged.update({str(k): str(v) for k, v in (variant_envs or {}).items()})
+    return merged
 
 
 def _compute_partition_mode(state: dict[str, Any]) -> str:
@@ -163,24 +190,13 @@ def pd_topology_from_state() -> dict[str, Any]:
     }
 
 
-def ray_gcs_address_from_state() -> str:
-    """Ray GCS address for ``ray.init`` (head pod IP + default GCS port)."""
-    state = _read_state()
-    addr = str(state.get("ray_address") or "").strip()
-    if addr:
-        return addr
-    head = str(state.get("head_pod_ip") or "").strip()
-    if head:
-        return f"{head}:6379"
-    return ""
-
-
 def infera_ssh_env_from_state() -> dict[str, str]:
     """Env that routes kernel-agent GEAK GPU work to a Infera pod over SSH."""
     from hyperloom.inference_optimizer.multi_node._internal import infera_support
+    from hyperloom.inference_optimizer.multi_node.pd_session import SSH_BACKENDS
 
     state = _read_state()
-    if state.get("backend") != "infera":
+    if state.get("backend") not in SSH_BACKENDS:
         return {}
     targets = infera_support.gpu_ssh_targets_from_state(state)
     key = str(state.get("ssh_key_path") or "").strip()
@@ -193,15 +209,6 @@ def infera_ssh_env_from_state() -> dict[str, str]:
         "MN_SSH_PORT": str(first.get("sshPort") or state.get("ssh_port") or 2233),
         "MN_SSH_KEY": key,
     }
-
-
-def export_ray_address_to_os() -> None:
-    """Set ``RAY_ADDRESS`` from multi_node state when running multi-node optimize."""
-    if not is_multi_node():
-        return
-    addr = ray_gcs_address_from_state()
-    if addr:
-        os.environ["RAY_ADDRESS"] = addr
 
 
 def _multi_node_service_url() -> str:
@@ -267,9 +274,7 @@ def log_mn_banner(
 
 __all__ = [
     "client_only_server_url",
-    "export_ray_address_to_os",
     "is_multi_node",
     "log_mn_banner",
-    "ray_gcs_address_from_state",
     "resolve_kb_topology",
 ]

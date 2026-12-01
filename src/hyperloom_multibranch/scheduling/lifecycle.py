@@ -7,10 +7,10 @@ PRELUDE roots the session and measures its baseline (:mod:`.prelude`); EXPLORE t
 test and one CLOSE grace are left before the deadline. EXPLORE and CLOSE score the branches with the frontier's
 defaults for the session's budget. Once the baseline is established, a session with an RSI archive plays the
 scheduling playbook ``--playbook`` asks for, the champion of the pool beside it or a playbook on trial, as the session's id draws under
-``auto``, recorded under ``playbook`` in ``policy_versions``. The FINAL candidates are fixed while every branch still stands,
-then exploration ends and FINAL validates them. With the review on, a session whose Arbor agents are given a map pauses before their branches open until a person approves it (:mod:`.review`); the pause moves the
+``auto``, recorded under ``playbook`` in ``policy_versions``. EXPLORE ends exploration itself, the specialist branches first
+(:meth:`Explorer.run <hyperloom_multibranch.scheduling.explore.Explorer.run>`); the FINAL candidates are read after that and FINAL validates them. With the review on, a session whose component agents are given a map pauses before their branches open until a person approves it (:mod:`.review`); the pause moves the
 deadline, and EXPLORE's end, by its length. A map a mapping branch makes is reviewed in EXPLORE, while the clock runs,
-and its shares open only with ``--agent-share-minutes`` left before their cutoff. A failed PRELUDE, a run asked to stop once its Arbor agents' directions are mapped,
+and its shares open only with ``--agent-share-minutes`` left before their cutoff. A failed PRELUDE, a run asked to stop once its component agents' directions are mapped,
 a map a person rejected, an EXPLORE that ran out of cards to measure on, a stop signal, the session deadline
 before FINAL starts or an unhandled error skip straight to CLOSE, which always runs and kills every process the session started. FINAL waits for the validation tests it started, past the deadline and the hard
 stop if need be, and moves the hard stop to no sooner than one CLOSE grace from its end. The deadline plus the CLOSE
@@ -19,10 +19,11 @@ unwinding of the cancelled phases and CLOSE share it. An unhandled error brings 
 starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
-A session that ended before FINAL, killed with its machine before CLOSE included, is read back by :func:`persisted_run`
-and taken up again by :meth:`Session.finish`, which runs FINAL and CLOSE alone on a budget that is already spent,
-carrying the stop reason that session ended with: the roster and the branches are the ones that session persisted,
-and only its report, dashboard and breakdown are written again. One that ended before PRELUDE recorded its baseline
+A session that ended before FINAL, killed with its machine before CLOSE included, is read back by
+:func:`~hyperloom_multibranch.scheduling.resumption.persisted_run` and taken up again by :meth:`Session.finish`, which
+runs FINAL and CLOSE alone on a budget that is already spent, carrying the stop reason that session ended with: the
+roster and the branches are the ones that session persisted, and only its report, dashboard, breakdown and manifest
+are written again. One that ended before PRELUDE recorded its baseline
 (:func:`recorded_baseline`) has no candidate: the finish withdraws its unfinished tests and CLOSE reports why nothing was
 chosen. One whose PRELUDE recorded its baseline can be continued instead, without PRELUDE, by :meth:`Session.resume`
 (:mod:`~hyperloom_multibranch.scheduling.resumption`).
@@ -34,21 +35,20 @@ import asyncio
 import contextlib
 import logging
 import math
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+import os
+from collections.abc import Awaitable
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from hyperloom.common.outside_facts.image_check import ImageCheckReport, run_image_check
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure.compile import LocalBlobStore
+from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
 from hyperloom.measure.versions import socket_versions
-from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
 from hyperloom_multibranch.contracts.fork import ShareRequest
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
-from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded, UsageSink
-from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, LineageEvent, ManifestFingerprint
+from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, ManifestFingerprint
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
 from hyperloom_multibranch.contracts.blackboard.vocab import LineageKind, UsageSource
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
@@ -68,8 +68,8 @@ from hyperloom_multibranch.blackboard.rsi.playbook import (
     drawn_challenger,
     session_playbook,
 )
+from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom_multibranch.blackboard.rsi.session import FRONTIER_LOG, archived_history
-from hyperloom_multibranch.rulegate.critic import FixReviewer
 from hyperloom_multibranch.scheduling.agent_map import SharedMap
 from hyperloom_multibranch.scheduling.agent_plans import (
     AGENT_SOURCES_UNREAD,
@@ -84,34 +84,43 @@ from hyperloom_multibranch.scheduling.agent_plans import (
     ROOT_SHARES_READ,
     SHARES_TOO_LATE,
     agent_plans,
-    arbor_agents,
+    component_agents,
     generated_map,
     keep_map,
 )
 from hyperloom_multibranch.scheduling.branches import BranchControl
 from hyperloom_multibranch.scheduling.budget import ExploreCap, HardStop, SessionBudget, budget_seconds
 from hyperloom_multibranch.scheduling.budget import explore_gpu_seconds
-from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.checkpoint_tally import CheckpointScope
-from hyperloom_multibranch.scheduling.close import CloseReport, Closer, ended_before_final
+from hyperloom_multibranch.scheduling.close import CloseReport, Closer
 from hyperloom_multibranch.scheduling.context import SchedulerContext
 from hyperloom_multibranch.scheduling.dashboard import SessionDashboard
 from hyperloom_multibranch.scheduling.decisions import Decision, DecisionKind, DecisionLog, downtime_until
 from hyperloom_multibranch.scheduling.events import IntegrationProfiler, SessionEvents
 from hyperloom_multibranch.scheduling.explore import Explorer, ExploreWindow, Steering
+from hyperloom_multibranch.blackboard.knowledge.breakdown import claw_session_id, leg_claw_session_id
 from hyperloom_multibranch.scheduling.exports import CloseAuthoring, ExportServices, ExportSources, SessionExports
-from hyperloom_multibranch.scheduling.final import FinalCandidates, FinalChoice, FinalSelector, session_candidates
+from hyperloom_multibranch.scheduling.final import (
+    ConcSweep,
+    FinalCandidates,
+    FinalSelector,
+    SweepPlan,
+    session_candidates,
+    sweep_tests_at_once,
+)
 from hyperloom_multibranch.scheduling.forks import ForkDesk
 from hyperloom_multibranch.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom_multibranch.scheduling.judge import GRACE_KEY, Judge, session_grace
-from hyperloom_multibranch.scheduling.judge_prompt import JUDGE_PROMPT_VERSION, PLAYBOOK_JUDGE_PROMPT_VERSION
+from hyperloom_multibranch.scheduling.judge_prompt import (
+    AGENTX_JUDGE_PROMPT_VERSION,
+    AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
+    JUDGE_PROMPT_VERSION,
+    PLAYBOOK_JUDGE_PROMPT_VERSION,
+)
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
-from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.contracts.llm import Completion
 from hyperloom_multibranch.scheduling.llm import recorded
 from hyperloom_multibranch.scheduling.manifest import (
     CodeVersion,
-    ImageCheckSummary,
     SessionManifest,
     code_version,
     read_manifest,
@@ -125,7 +134,6 @@ from hyperloom_multibranch.scheduling.prelude import (
     PreludeServices,
     WarmStartSource,
 )
-from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom_multibranch.scheduling.reference import copy_references
 from hyperloom_multibranch.scheduling.review import (
     MADE_BY_USER,
@@ -143,6 +151,7 @@ from hyperloom_multibranch.scheduling.review import (
 )
 from hyperloom_multibranch.scheduling.root_shares import RootShares, ShareSources, root_shares
 from hyperloom_multibranch.scheduling.requests import SessionChecks, SessionTests
+from hyperloom_multibranch.scheduling.resumption import recorded_baseline
 from hyperloom_multibranch.scheduling.roster import QUOTA_POLICY_VERSION, Roster, final_quota
 from hyperloom_multibranch.scheduling.settings import PlaybookMode, RunSettings
 from hyperloom_multibranch.scheduling.stops import (
@@ -152,10 +161,16 @@ from hyperloom_multibranch.scheduling.stops import (
     StopReport,
     StopSignals,
 )
+from hyperloom_multibranch.scheduling.session_types import (
+    COMPLETED_REASONS,
+    SessionHost,
+    SessionOutcome,
+    SessionServices,
+)
 from hyperloom_multibranch.scheduling.similarity import BranchSimilarity
 from hyperloom_multibranch.scheduling.widening import Widening
 from hyperloom_multibranch.specialist.agent_onboarding import ROOT_PROFILE_SOURCE, AttemptFailed
-from hyperloom_multibranch.specialist.arbor_adapter import REVIEW_HOST, REVIEW_OFF, SplitFailed
+from hyperloom_multibranch.specialist.component_agent import REVIEW_HOST, REVIEW_OFF, SplitFailed
 from hyperloom_multibranch.specialist.prompts import prompt_versions
 
 if TYPE_CHECKING:
@@ -166,7 +181,7 @@ logger = logging.getLogger(__name__)
 
 
 class AgentBranches(NamedTuple):
-    """The agents EXPLORE opens a branch for at once, each one's share of the directions, and the Arbor agents a
+    """The agents EXPLORE opens a branch for at once, each one's share of the directions, and the component agents a
     mapping branch maps for (empty for none)."""
 
     agents: tuple[str, ...]
@@ -181,95 +196,45 @@ POLICY_VERSIONS = {
     "scheduling": policy_version(SCHEDULING_POLICY),
 }
 #: The ``policy_versions`` key of the judge prompt's version: :data:`PLAYBOOK_JUDGE_PROMPT_VERSION` in a session that
-#: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none.
+#: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none, and their AgentX versions in an
+#: AgentX session.
 JUDGE_PROMPT_KEY = "judge_prompt"
+#: The judge prompt's version by whether the session plays a playbook and by its workload's kind.
+_JUDGE_PROMPT_VERSIONS = {
+    (False, WorkloadKind.INFERENCEX): JUDGE_PROMPT_VERSION,
+    (True, WorkloadKind.INFERENCEX): PLAYBOOK_JUDGE_PROMPT_VERSION,
+    (False, WorkloadKind.AGENTX): AGENTX_JUDGE_PROMPT_VERSION,
+    (True, WorkloadKind.AGENTX): AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
+}
 #: The ``policy_versions`` key of the RSI lesson pool's digest as the specialists' recall read it, empty for no pool:
 #: two sessions of one build that were shown different past lessons differ here.
 LESSONS_KEY = "lessons"
 #: Seconds in a minute, the unit of the agents' time options.
 MINUTE = 60.0
-#: Stop reasons a session ends with when it ran its course, a budget spent as set included; any other one, or an
-#: error, is a failed session.
-COMPLETED_REASONS = frozenset(
-    {
-        SessionStopReason.TIME_EXHAUSTED,
-        SessionStopReason.GPU_HOURS_EXHAUSTED,
-        SessionStopReason.LLM_BUDGET_EXHAUSTED,
-        SessionStopReason.JUDGE_STOPPED,
-        SessionStopReason.FINISHED_AFTER_RESTART,
-    }
-)
 CUT_SHORT = "CLOSE was cut short after a stop signal"
+CONC_SWEEP = "conc_sweep"
 NO_CARDS_LEFT = "the toolbox has fewer usable cards than one test needs, so FINAL could not run"
 #: Why FINAL over a session that ended before its baseline was recorded chose nothing.
 NO_BASELINE = "no candidate: the session ended before PRELUDE recorded its baseline, so FINAL had nothing to validate"
 #: Why a session that was to stop after its map kept none.
-NO_ARBOR_TO_MAP = "no map: no agent named is an Arbor whose directions could be mapped"
+NO_AGENT_TO_MAP = "no map: no agent named is a component agent whose directions could be mapped"
 NO_MAP = "no map: the dossier pass set none and none could be generated from the root's shares"
-
-
-@dataclass(frozen=True)
-class SessionOutcome:
-    """How the session ended; ``close`` is ``None`` only while CLOSE has not run.
-
-    The session completed (exit code 0) only when it ran its course without an error, FINAL chose a commit, and the
-    stop left no process and no test behind; or when, asked to stop after its map, it kept one without an error and the
-    stop left nothing behind; or when a person rejected its agent map at its review and the stop left nothing behind.
-    """
-
-    stop_reason: SessionStopReason
-    final: FinalChoice | None
-    close: CloseReport | None
-    error: str
-
-    @property
-    def completed(self) -> bool:
-        clean = not self.error and self.close is not None and self.close.stop.clean
-        if self.stop_reason in (SessionStopReason.MAPPED, SessionStopReason.REVIEW_REJECTED):
-            return clean
-        chose = self.final is not None and self.final.chosen is not None
-        return self.stop_reason in COMPLETED_REASONS and chose and clean
-
-    @property
-    def exit_code(self) -> int:
-        return 0 if self.completed else 1
-
-
-@dataclass(frozen=True)
-class SessionHost:
-    """Where and when the session runs: its directory, the registry of every process it starts itself (production
-    passes a registry on ``layout.pids``) and its clock."""
-
-    layout: SessionLayout
-    processes: ProcessRegistry
-    clock: Clock
-
-
-@dataclass(frozen=True)
-class SessionServices:
-    """What the session calls out to besides its peers: the completions the judge and the patch resolver ask, the
-    Recipe KB PRELUDE reads the warm-start leads from and CLOSE writes the final recipe back to (``None`` when none is
-    configured), what builds the critic the rule gate asks whether a proven correctness fix matters under the
-    workload, on the scheduler's blackboard handle its spend is recorded through, and the completion CLOSE asks to change
-    the scheduling playbook and to curate the RSI lesson pool, with ``author_model`` the model it runs on;
-    ``resolver_model`` is the model the patch resolver runs on, which every patch it writes names."""
-
-    judge_completion: Completion
-    resolver_completion: Completion
-    recipe_kb: RemoteRecipeClient | None
-    critic: Callable[[UsageSink], FixReviewer]
-    author_completion: Completion
-    author_model: str
-    resolver_model: str
 
 
 class Session:
     """Wires one session's scheduler, integrator and blackboard handles onto the peers ``peer_factory`` builds."""
 
     def __init__(
-        self, settings: RunSettings, peer_factory: PeerFactory, host: SessionHost, services: SessionServices
+        self,
+        settings: RunSettings,
+        peer_factory: PeerFactory,
+        host: SessionHost,
+        services: SessionServices,
+        *,
+        test_points: int = 1,
     ) -> None:
         self._settings = settings
+        self._test_points = test_points
         self._layout, self._processes, self._clock = host.layout, host.processes, host.clock
         self._open_records()
         desk = ForkDesk(self._roster, self._decisions, self._clock)
@@ -294,6 +259,7 @@ class Session:
         self._briefs = peers.briefs
         self._base_image_digest = peers.base_image_digest
         tests = SessionTests(peers.toolbox, self._clock)
+        self._tests = tests
         checks = SessionChecks(tests, peers.gate, peers.regression)
         self._metric = settings.workload.metric
         self._budget_seconds = budget_seconds(settings.max_hours)
@@ -313,7 +279,6 @@ class Session:
         self._selector = FinalSelector(checks, settings.workload, final_quota(settings.caps).global_concurrency)
         self._signals = StopSignals()
         self._in_final = False
-        self._image_check: ImageCheckReport | None = None
         self._agent_isolation: LaunchIsolation | None = peers.isolation
         # The budget and hard stop the session's deadline is read from, which a person's review moves by its length
         # (_extend); while the review is pending the deadline does not pass.
@@ -348,13 +313,13 @@ class Session:
             settings.agent_launch,
             settings.agent_port,
             settings.agent_dossier,
-            # The session's review stands in for each Arbor's own; without one, nobody's does.
+            # The session's review stands in for each component agent's own; without one, nobody's does.
             REVIEW_HOST if settings.review_gate else REVIEW_OFF,
             maps,
             settings.agent_share_minutes,
             settings.inferencex_commit,
             settings.agentx_early_stop,
-            make_before_break=settings.make_before_break,
+            test_points=self._test_points,
         )
 
     def _map_calls(self) -> MapCalls:
@@ -394,7 +359,8 @@ class Session:
 
     def _build_integrator(self, repo: ExperimentRepo, checks: SessionChecks, services: SessionServices) -> Integrator:
         """The integrator, writing as itself to the blackboard and the merge log, with the LLM patch resolver whose
-        spend the scheduler records."""
+        spend the scheduler records and the option inventory the peers laid in the toolbox directory, when they
+        laid one."""
 
         merger = LocalBlackboard(
             self._layout.blackboard, Writer(Role.INTEGRATOR, INTEGRATOR_WRITER), clock=self._clock.now
@@ -406,7 +372,11 @@ class Session:
         )
         records = MergeRecords(merger, DecisionLog(self._layout.merges, self._clock))
         integrator = BundlingIntegrator if self._settings.workload.bundles_merges else Integrator
-        return integrator(records, repo, checks, resolver, self._clock)
+        built = integrator(records, repo, checks, resolver, self._clock)
+        laid = inventory_path(self._layout.toolbox)
+        if laid is not None:
+            built.options = read_inventory(laid)
+        return built
 
     def _open_llm_roles(self, services: SessionServices) -> None:
         """The judge, and the playbook author and the curator CLOSE asks, each recording its spend on the blackboard."""
@@ -423,10 +393,7 @@ class Session:
         ``explore_cap`` (a :data:`~.budget.ExploreCap`, a hosted run's grant's) says, when it is given.
 
         The scheduler records itself before the first phase, so the directory says the session is running from the
-        start and a recovery over it is refused while it is. The image check then compares the rule pack's outside
-        facts with this environment, off the event loop; its summary goes into the manifest and CLOSE attaches the
-        whole report. Under ``HYPERLOOM_IMAGE_CHECK=strict`` a failing fact raises :class:`ImageCheckFailed` here,
-        before the manifest is written and before any phase or CLOSE runs. How the peers isolate the agents and tests
+        start and a recovery over it is refused while it is. How the peers isolate the agents and tests
         they launch goes into the manifest and the report. The reference material the run was given is copied in before
         the manifest, so the manifest the session writes describes a directory that already holds it.
         """
@@ -434,10 +401,8 @@ class Session:
         budget = SessionBudget.from_hours(self._settings.max_hours, self._clock.now())
         self._explore_cap = explore_cap
         self._processes.record_scheduler()
-        image_check = await asyncio.to_thread(run_image_check)
-        self._image_check = image_check
         await asyncio.to_thread(copy_references, self._settings.references, self._layout.reference)
-        self._write_manifest(budget, await asyncio.to_thread(code_version), image_check)
+        self._write_manifest(budget, await asyncio.to_thread(code_version))
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._phases(budget), aborted, budget, hard_stop)
@@ -445,7 +410,8 @@ class Session:
     async def finish(self, ended: SessionStopReason, *, restart: bool = False) -> SessionOutcome:
         """Run FINAL and CLOSE over the directory a session that ended for ``ended`` before FINAL left behind, and
         report as that session would have; the manifest and the blackboard that session wrote are this one's input, so
-        this opens no session of its own and only its report, dashboard and breakdown are written again. It ends for
+        this opens no session of its own and only its report, dashboard and breakdown are written again, and the
+        manifest, which names the Claw session this leg runs under (:meth:`_write_leg_manifest`). It ends for
         ``ended`` however FINAL goes: the session did not run its course, and a FINAL run after the fact does not
         make it so; except that for the ``restart`` of a hosted run, which its host starts again after a preemption, a
         FINAL that chose ends it for ``finished_after_restart`` when ``ended`` is not in :data:`COMPLETED_REASONS`.
@@ -460,7 +426,9 @@ class Session:
 
         landed = await recorded_baseline(self._blackboard) is not None
         candidates = await self._final_candidates() if landed else None
-        self._agent_isolation = read_manifest(self._layout.manifest).agent_isolation
+        manifest = read_manifest(self._layout.manifest)
+        self._agent_isolation = manifest.agent_isolation
+        self._write_leg_manifest(manifest)
         total = budget_seconds(self._settings.max_hours)
         budget = SessionBudget(self._clock.now() - total, total)
         self._in_final = True
@@ -468,6 +436,33 @@ class Session:
         ending = SessionOutcome(ended, None, None, "")
         work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended, restart)
         return await self._run_and_close(work, ending, budget, hard_stop)
+
+    async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
+        """Sweep the closed session's root and the commit FINAL chose over ``plan``'s points on this session's toolbox,
+        which takes up and withdraws what an earlier run left in its log first; a stop signal ends the sweep, and the
+        toolbox is released however it ends."""
+
+        baseline = await self._blackboard.baseline()
+        longest = longest_root_test_seconds(await self._blackboard.snapshot()) or 0.0
+        sweep = ConcSweep(
+            plan,
+            baseline.root_commit,
+            self._layout,
+            self._settings.workload,
+            self._tests,
+            sweep_tests_at_once(self._settings),
+            longest,
+            deadline_unix,
+        )
+        self._signals.install()
+        try:
+            await self._toolbox.start()
+            await self._toolbox.withdraw_all(CONC_SWEEP)
+            await self._toolbox.set_policy(final_quota(self._settings.caps))
+            return await sweep.run(self._signals.wait())
+        finally:
+            self._signals.uninstall()
+            await self._stopper.release(TOOLBOX_CLOSE_SECONDS)
 
     async def resume(
         self, ended: SessionStopReason, deadline: float, explore_cap: ExploreCap | None = None
@@ -483,7 +478,6 @@ class Session:
         budget = self._resumed_budget(ended, deadline)
         self._explore_cap = explore_cap
         self._processes.record_scheduler()
-        self._image_check = await asyncio.to_thread(run_image_check)
         hard_stop = HardStop(budget, self._clock)
         aborted = SessionOutcome(SessionStopReason.ABORTED, None, None, "")
         return await self._run_and_close(self._resumed_phases(budget, ended), aborted, budget, hard_stop)
@@ -494,9 +488,20 @@ class Session:
 
         manifest = read_manifest(self._layout.manifest)
         downtime = downtime_until(self._layout.decisions, self._clock.now())
-        replace(manifest, deadline=deadline).write(self._layout.manifest)
+        self._write_leg_manifest(replace(manifest, deadline=deadline))
         self._phase("resume", ended=ended.value, downtime_seconds=downtime, deadline=deadline)
         return SessionBudget(manifest.started_at, deadline - manifest.started_at)
+
+    def _write_leg_manifest(self, manifest: SessionManifest) -> None:
+        """Write ``manifest`` for the leg this process runs over the session, a ``run --resume`` or a ``final-only``,
+        naming the Claw session that leg runs under (:func:`leg_claw_session_id`), the recorded one when it is given
+        none. A leg that relabels the session, a ``final-only`` over a closed one included, logs the old and the new
+        id."""
+
+        claw = leg_claw_session_id(manifest.claw_session_id, os.environ)
+        if claw != manifest.claw_session_id:
+            logger.info("the session's Claw session id changes from %s to %s", manifest.claw_session_id, claw)
+        replace(manifest, claw_session_id=claw).write(self._layout.manifest)
 
     async def _run_and_close(
         self, work: Awaitable[SessionOutcome], ending: SessionOutcome, budget: SessionBudget, hard_stop: HardStop
@@ -634,6 +639,7 @@ class Session:
             prelude.start_commit,
             explore_end,
             budget.deadline,
+            prelude.longest_root_test,
             explore_gpu_seconds(self._settings.max_gpu_hours),
             self._settings.max_llm_usd or math.inf,
             self._settings.user_directions,
@@ -644,11 +650,8 @@ class Session:
         )
         reason = await self._explorer().run(window)
         if reason is SessionStopReason.NO_MEASUREMENT_CARDS:
-            await self._stopper.end_exploration(reason)
             return SessionOutcome(reason, None, None, NO_CARDS_LEFT)
-        candidates = await self._final_candidates()
-        await self._stopper.end_exploration(reason)
-        return await self._final(candidates, reason)
+        return await self._final(await self._final_candidates(), reason)
 
     async def _record_versions(self) -> None:
         """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the
@@ -668,33 +671,33 @@ class Session:
 
     async def _agent_branches(self, prelude: PreludeResult) -> AgentBranches:
         """The agents whose branches EXPLORE opens at once, each one's share of the directions (:mod:`agent_plans`),
-        and the Arbor agents a mapping branch maps for (:mod:`~hyperloom_multibranch.specialist.map_session`).
+        and the component agents a mapping branch maps for (:mod:`~hyperloom_multibranch.specialist.map_session`).
 
         With the user's map, every agent opens on its share of it, after a person reviewed it when the review is on.
-        Without one, two or more Arbors, or one under the review, wait for a mapping branch, which EXPLORE opens beside
-        the others: its map is the dossier pass's, else one generated from the root's shares, and is reviewed, split
-        and handed out as share branches (:meth:`_map_split`), so no other branch waits for it. Fewer Arbors map their
-        own directions and open at once. Raises :class:`~hyperloom_multibranch.scheduling.review.ReviewRejected` when
-        the person rejects the user's map."""
+        Without one, two or more component agents, or one under the review, wait for a mapping branch, which EXPLORE
+        opens beside the others: its map is the dossier pass's, else one generated from the root's shares, and is
+        reviewed, split and handed out as share branches (:meth:`_map_split`), so no other branch waits for it. Fewer
+        component agents map their own directions and open at once. Raises
+        :class:`~hyperloom_multibranch.scheduling.review.ReviewRejected` when the person rejects the user's map."""
 
         settings, work = self._settings, self._layout.agent_plans
         if settings.agents and not settings.review_gate:
             self._decisions.record(Decision(DecisionKind.PRELUDE, REVIEW_SKIPPED, INTEGRATION_BRANCH, {}))
         if not settings.agents or settings.agent_directions:
-            if settings.agent_directions and settings.review_gate and await self._arbors():
+            if settings.agent_directions and settings.review_gate and await self._component_agents():
                 dossier = Path(settings.agent_dossier) if settings.agent_dossier else None
                 await self._review(Path(settings.agent_directions), dossier, MADE_BY_USER)
             plans = await agent_plans(settings.agents, settings.agent_directions, work)
             await self._hand_map(settings.agent_directions, plans)
             return AgentBranches(settings.agents, plans)
-        arbors = await self._arbors()
-        if not arbors or (len(arbors) < GENERATED_FOR and not settings.review_gate):
+        adapted = await self._component_agents()
+        if not adapted or (len(adapted) < GENERATED_FOR and not settings.review_gate):
             return AgentBranches(settings.agents, await agent_plans(settings.agents, "", work))
-        others = tuple(agent for index, agent in enumerate(settings.agents) if index not in arbors)
-        return AgentBranches(others, ("",) * len(others), tuple(settings.agents[index] for index in sorted(arbors)))
+        others = tuple(agent for index, agent in enumerate(settings.agents) if index not in adapted)
+        return AgentBranches(others, ("",) * len(others), tuple(settings.agents[index] for index in sorted(adapted)))
 
     async def _map_start(self, source: str, start_commit: str, deadline: float) -> DossierStart | None:
-        """The dossier pass a mapping branch runs on the Arbor ``source`` at ``start_commit``, by ``deadline`` or
+        """The dossier pass a mapping branch runs on the agent ``source`` at ``start_commit``, by ``deadline`` or
         sooner by ``--agent-dossier-minutes``, with the root's shares as its profile; ``None`` with no minutes for it."""
 
         from hyperloom_multibranch.specialist.dossier_pass import DossierStart
@@ -722,11 +725,11 @@ class Session:
     async def _map_split(
         self, branch: str, start_commit: str, map_for: tuple[str, ...], outcome: DossierOutcome | None
     ) -> str:
-        """Hand the map of the mapping branch ``branch`` out to the Arbor agents ``map_for``: the pass's map, else one
-        generated from the root's shares, reviewed by a person when the session's review is on, while the other
-        branches go on; split into one share each; and asked of the fork desk as share branches cut at
-        ``start_commit``. A rejected map opens none, and neither does a split too late for the shares to run an Arbor
-        iteration (:meth:`_too_late`), checked before the review and after it. What was done, for the branch log."""
+        """Hand the map of the mapping branch ``branch`` out to the component agents ``map_for``: the pass's map, else
+        one generated from the root's shares, reviewed by a person when the session's review is on, while the other
+        branches go on; split into one share each; and asked of the fork desk as share branches cut at ``start_commit``.
+        A rejected map opens none, and neither does a split too late for the shares to run one iteration of a component
+        agent (:meth:`_too_late`), checked before the review and after it. What was done, for the branch log."""
 
         if outcome is not None:
             ended = {"reason": outcome.reason, "map": str(outcome.map or ""), "dossier": str(outcome.dossier or "")}
@@ -737,8 +740,8 @@ class Session:
         map_file = "" if outcome is None or outcome.map is None else str(outcome.map)
         if self._settings.review_gate:
             made_by = MADE_BY_PASS if map_file else MADE_BY_SHARES
-            arbors = await self._arbors()
-            map_file = map_file or (await self._generated(arbors, shares) if arbors else "")
+            adapted = await self._component_agents()
+            map_file = map_file or (await self._generated(adapted, shares) if adapted else "")
             dossier = None if outcome is None else outcome.dossier
             try:
                 await self._review(Path(map_file) if map_file else None, dossier, made_by, branch=branch)
@@ -754,7 +757,7 @@ class Session:
         for agent, plan in zip(map_for, plans):
             admission = await self._desk.admit_share(ShareRequest(branch, start_commit, agent, plan))
             answers.append(f"{admission.branch or admission.reason} ({admission.status.value})")
-        split = "split" if any(plans) else "not split, each Arbor maps its own"
+        split = "split" if any(plans) else "not split, each component agent maps its own"
         return f"{len(map_for)} share branches asked, the map {split}: {', '.join(answers)}"
 
     async def _hand_map(self, map_file: str, plans: tuple[str, ...]) -> None:
@@ -780,7 +783,7 @@ class Session:
         self._decisions.record(Decision(DecisionKind.SHARE, SHARES_TOO_LATE, branch, detail))
         return (
             f"no share branch opens ({step}): each would run {minutes:.0f} min before its cutoff, under the"
-            f" {need:g} an Arbor iteration needs (--agent-share-minutes)"
+            f" {need:g} one iteration of a component agent needs (--agent-share-minutes)"
         )
 
     async def _share_time(self) -> tuple[float, float]:
@@ -794,13 +797,13 @@ class Session:
         margin = collection_margin(records, CUTOFF_SECONDS)
         return runway, self._explore_end - margin - self._settings.agent_share_minutes * MINUTE
 
-    async def _generated(self, arbors: dict[int, Path], shares: RootShares | None) -> str:
-        """The map the first Arbor generates from the root's ``shares``, for a person to review before it is split;
-        ``""`` when there are none, or Arbor cannot."""
+    async def _generated(self, adapted: dict[int, Path], shares: RootShares | None) -> str:
+        """The map the first component agent generates from the root's ``shares``, for a person to review before it is
+        split; ``""`` when there are none, or the agent cannot."""
 
         given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
         try:
-            return str(await generated_map(arbors[min(arbors)], *given, self._layout.agent_plans))
+            return str(await generated_map(adapted[min(adapted)], *given, self._layout.agent_plans))
         except SplitFailed as exc:
             logger.warning("no map could be generated for the review: %s", exc)
             return ""
@@ -839,15 +842,15 @@ class Session:
             raise ReviewRejected(f"rejected by {decided.get('by') or 'a person'}: {decided.get('note') or ''}")
 
     async def _stop_after_map(self, prelude: PreludeResult) -> SessionOutcome:
-        """End the session before EXPLORE once its Arbor agents' directions are mapped, for one Arbor too: the map of
-        the dossier pass of the first Arbor, else one generated from the root's shares, kept with the pass's dossier in
-        ``MB-agent-map`` for a person to review (:func:`keep_map`). Without either, the session ends with why as its
-        error."""
+        """End the session before EXPLORE once its component agents' directions are mapped, for one component agent too:
+        the map of the dossier pass of the first, else one generated from the root's shares, kept with the pass's
+        dossier in ``MB-agent-map`` for a person to review (:func:`keep_map`). Without either, the session ends with why
+        as its error."""
 
-        arbors = await self._arbors()
-        if not arbors:
-            return SessionOutcome(SessionStopReason.MAPPED, None, None, NO_ARBOR_TO_MAP)
-        first = min(arbors)
+        adapted = await self._component_agents()
+        if not adapted:
+            return SessionOutcome(SessionStopReason.MAPPED, None, None, NO_AGENT_TO_MAP)
+        first = min(adapted)
         source, start_commit = self._settings.agents[first], prelude.start_commit
         shares = await self._root_shares(prelude)
         outcome = await self._dossier_map(source, start_commit, shares)
@@ -858,7 +861,7 @@ class Session:
         else:
             given = (None, ROOT_PROFILE_SOURCE) if shares is None else (shares.shares, shares.source)
             try:
-                generated = await generated_map(arbors[first], *given, self._layout.agent_plans)
+                generated = await generated_map(adapted[first], *given, self._layout.agent_plans)
             except SplitFailed as exc:
                 return SessionOutcome(SessionStopReason.MAPPED, None, None, f"{NO_MAP}: {passed}; {exc}")
             dossier = None if outcome is None else outcome.dossier
@@ -874,19 +877,19 @@ class Session:
         self._decisions.record(Decision(DecisionKind.PRELUDE, ROOT_SHARES_READ, INTEGRATION_BRANCH, read.detail))
         return read.shares
 
-    async def _arbors(self) -> dict[int, Path]:
-        """The Arbor agents of the run, by index; none, recorded, when a source cannot be fetched."""
+    async def _component_agents(self) -> dict[int, Path]:
+        """The component agents of the run, by index; none, recorded, when a source cannot be fetched."""
 
         try:
-            return await arbor_agents(self._settings.agents, self._layout.agent_plans)
+            return await component_agents(self._settings.agents, self._layout.agent_plans)
         except (AttemptFailed, OSError) as exc:
             detail = {"error": str(exc)}
             self._decisions.record(Decision(DecisionKind.PRELUDE, AGENT_SOURCES_UNREAD, INTEGRATION_BRANCH, detail))
             return {}
 
     async def _dossier_map(self, source: str, start_commit: str, shares: RootShares | None) -> DossierOutcome | None:
-        """How the dossier pass of the Arbor ``source`` on ``start_commit``, given ``shares`` as its profile, ended;
-        ``None`` when none ran (no runner, or no minutes for it). Each step is a ``PRELUDE`` decision."""
+        """How the dossier pass of the component agent ``source`` on ``start_commit``, given ``shares`` as its profile,
+        ended; ``None`` when none ran (no runner, or no minutes for it). Each step is a ``PRELUDE`` decision."""
 
         from hyperloom_multibranch.specialist.dossier_pass import DossierStart
 
@@ -965,7 +968,7 @@ class Session:
         learnings, play = self._briefs.learnings, self._play
         return {
             **POLICY_VERSIONS,
-            JUDGE_PROMPT_KEY: PLAYBOOK_JUDGE_PROMPT_VERSION if play is not None else JUDGE_PROMPT_VERSION,
+            JUDGE_PROMPT_KEY: _JUDGE_PROMPT_VERSIONS[play is not None, self._settings.workload.kind],
             GRACE_KEY: str(session_grace(play)),
             LESSONS_KEY: learnings.past_revision() if learnings is not None else "",
             **(play.versions() if play is not None else {}),
@@ -986,7 +989,7 @@ class Session:
             self._settings.judge_interval_seconds,
             scoring,
             self._dashboard(scoring),
-            Widening(self._toolbox, self._roster, scoring.policy, self._settings.workload.tp),
+            Widening(self._toolbox, scoring.policy),
             self._similarity,
             self._events,
             self._lifecycle,
@@ -994,8 +997,9 @@ class Session:
             self._dev_leases,
             self._play,
             self._layout.manifest,
+            self._settings.workload,
         )
-        return Explorer(self._context, self._branches, self._integrator, steering)
+        return Explorer(self._context, self._branches, self._integrator, steering, self._stopper)
 
     def _closer(self) -> Closer:
         dashboard = self._dashboard(self._scoring())
@@ -1004,7 +1008,6 @@ class Session:
             self._repo,
             self._blobs,
             dashboard,
-            self._image_check,
             self._briefs.warm,
             _checkpoint_scope(self._settings),
         )
@@ -1022,9 +1025,9 @@ class Session:
         return prelude
 
     async def _open_integration(self, root: str) -> None:
-        """Put the integration branch at ``root`` on the roster with its K, which the toolbox is then given."""
+        """Put the integration branch at ``root`` on the roster with its workload's K, which the toolbox is then given."""
 
-        self._roster.add_integration(root, k=1)
+        self._roster.add_integration(root, k=self._settings.workload.integration_k)
         await self._branches.push_quota()
 
     def _reference_dirs(self) -> dict[str, Path]:
@@ -1108,7 +1111,7 @@ class Session:
     def _phase(self, name: str, **detail: object) -> None:
         self._decisions.record(Decision(DecisionKind.PHASE, name, detail=detail))
 
-    def _write_manifest(self, budget: SessionBudget, version: CodeVersion, image_check: ImageCheckReport) -> None:
+    def _write_manifest(self, budget: SessionBudget, version: CodeVersion) -> None:
         SessionManifest(
             code_version=version,
             rule_pack=dict(rule_pack_identity()),
@@ -1118,8 +1121,8 @@ class Session:
             settings=self._settings,
             metric=self._settings.workload.metric,
             policy_versions=self._policy_versions(),
-            image_check=ImageCheckSummary(image_check.summary()),
             agent_isolation=self._agent_isolation,
+            claw_session_id=claw_session_id(os.environ),
         ).write(self._layout.manifest)
 
 
@@ -1130,26 +1133,6 @@ def _pooled_choice(challenger: bool) -> PlaybookChoice | None:
     return session_playbook(pool, challenger=challenger) if pool is not None else None
 
 
-@dataclass(frozen=True)
-class PersistedRun:
-    """A session directory that ended without FINAL, as :meth:`Session.finish` takes it again; ``ended`` is the stop
-    reason that session reported, or :data:`SessionStopReason.KILLED` when it was killed before it could report one,
-    and the second report carries it."""
-
-    layout: SessionLayout
-    settings: RunSettings
-    ended: SessionStopReason
-
-
-async def recorded_baseline(blackboard: LocalBlackboard) -> BaselineRecord | None:
-    """The baseline the rule gate wrote on ``blackboard``, ``None`` while it has written none."""
-
-    try:
-        return await blackboard.baseline()
-    except NotRecorded:
-        return None
-
-
 def _checkpoint_scope(settings: RunSettings) -> CheckpointScope | None:
     """The AgentX checkpoint the session ran under; an InferenceX session has none."""
     workload = settings.workload
@@ -1158,49 +1141,10 @@ def _checkpoint_scope(settings: RunSettings) -> CheckpointScope | None:
     return CheckpointScope(settings.agentx_early_stop, workload.agentx_objective)
 
 
-def persisted_run(root: Path) -> PersistedRun:
-    """The session in ``root``, read back from what :meth:`Session._write_manifest` and CLOSE left there, or from what
-    a session that was killed left without a CLOSE; raises ValueError naming what keeps FINAL from running over it.
-    Only the build it ran on may read back what it measured. Creates nothing. Blocks."""
-
-    persisted = persisted_session(root)
-    ran_on, here = read_manifest(persisted.layout.manifest).code_version, code_version()
-    if ran_on != here:
-        raise ValueError(
-            f"the session in {root} ran on {ran_on} and this build is {here}; FINAL and CLOSE read back what that "
-            "build persisted, so run them from it"
-        )
-    return persisted
-
-
-def persisted_session(root: Path) -> PersistedRun:
-    """:func:`persisted_run` on any build: for a session that recorded no baseline, which a restart only closes, so
-    nothing it measured is read back."""
-
-    if not root.is_dir():
-        raise ValueError(f"{root} is not a directory")
-    layout = SessionLayout(root)
-    try:
-        manifest = read_manifest(layout.manifest)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"{root} is no multi-branch session that ran: {exc}") from exc
-    if not layout.root_recipe.is_file():
-        raise ValueError(f"the session in {root} committed no root, so FINAL has nothing to validate")
-    return PersistedRun(layout, manifest.settings, ended_before_final(layout))
-
-
 __all__ = [
-    "COMPLETED_REASONS",
     "JUDGE_PROMPT_KEY",
     "LESSONS_KEY",
     "NO_BASELINE",
     "NO_CARDS_LEFT",
-    "PersistedRun",
     "Session",
-    "SessionHost",
-    "SessionOutcome",
-    "SessionServices",
-    "persisted_run",
-    "persisted_session",
-    "recorded_baseline",
 ]

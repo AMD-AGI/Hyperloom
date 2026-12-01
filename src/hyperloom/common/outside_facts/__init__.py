@@ -11,8 +11,7 @@ to the name the readers import, so a reader in ``hyperloom.measure``, ``hyperloo
 the readers build module-level patterns from these values; a pack that cannot be used stops that import, naming the
 entry. The package lives in ``hyperloom.common`` because that is the one layer all of those readers may import.
 
-Two kinds of copy cannot import it and are pinned to it by a test instead: a YAML data file (``profile_*.yaml``), and a
-file that is copied into a sandbox and runs there with the standard library only (``aiter_merge_hook``).
+A YAML data file (``profile_*.yaml``) cannot import it and is pinned to it by a test instead.
 """
 
 from __future__ import annotations
@@ -21,9 +20,11 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
+from hyperloom.common.outside_facts.kernel_knob import KernelKnobSpec
 from hyperloom.common.outside_facts.rule_pack import default_pack
 
 __all__ = [
+    "AIPERF_CONTEXT_OVERFLOW",
     "AIPERF_ERROR_CLASS_KEY",
     "AIPERF_ERROR_KEY",
     "AIPERF_EXPORT_DIR",
@@ -36,7 +37,6 @@ __all__ = [
     "AITER_DEVELOP_MODE",
     "AITER_INSTALL_MODE_FILE",
     "AITER_LOG_TUNED_CONFIG_ENV",
-    "AITER_MERGED_VIEW_DIR",
     "AITER_META_DIR_ENV",
     "AITER_META_MARKER_DIR",
     "AITER_META_WHEEL_DIR",
@@ -44,7 +44,6 @@ __all__ = [
     "AITER_TUNED_HIT_MARKER",
     "ARGPARSE_INVALID_CHOICE",
     "ARGPARSE_UNRECOGNIZED_ARGUMENTS_RE",
-    "ASM_LIBTYPE",
     "CONTEXT_LENGTH_FLAGS",
     "DRM_CLIENT_ID_KEY",
     "DRM_FDINFO_DIR",
@@ -65,7 +64,6 @@ __all__ = [
     "ENV_RANDOM_RANGE_RATIO",
     "ENV_RUN_EVAL",
     "ENV_TP",
-    "FORGE_REL_NORM_ERR_COLUMN",
     "HIP_ERROR_PREFIX",
     "HIP_GRAPH_PACKET_CAPTURE_ENV",
     "HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE",
@@ -84,12 +82,15 @@ __all__ = [
     "KFD_RENDER_MINOR_KEY",
     "KFD_ROOT",
     "KFD_VRAM_PREFIX",
+    "LLAMACPP_BACKEND_OPS",
+    "NATIVE_AUX_MODEL_FLAGS",
+    "NATIVE_SERVING",
+    "NATIVE_TIMING_LINES",
     "PID_NAMESPACE_LINK",
     "PY_IMPORT_ERROR",
     "PY_MODULE_NOT_FOUND_ERROR",
     "ROCR_VISIBLE_DEVICES_ENV",
     "SGLANG_CUDA_GRAPH_CAPTURE_END",
-    "SGLANG_CUDA_GRAPH_DECODE_BS",
     "SGLANG_IMAGE_AITER_CONFIGS",
     "SGLANG_IMAGE_WORKSPACE",
     "SHORT_PROMPT_CHECK",
@@ -103,9 +104,10 @@ __all__ = [
     "TUNABLEOP_TABLE_ENV",
     "TUNABLEOP_TUNING_ENV",
     "TUNED_LIBTYPE_COLUMN",
-    "TUNED_SPLITK_COLUMN",
     "UPSTREAM_PR_REPOS",
+    "UPSTREAM_PR_REPO_OF",
     "component_layouts",
+    "kernel_knobs",
     "spaced",
 ]
 
@@ -125,12 +127,67 @@ def component_layouts() -> Mapping[str, ComponentLayoutSpec]:
             "torch": _PACK.component_layout("component_layout_torch"),
             "sgl_kernel": _PACK.component_layout("component_layout_sgl_kernel"),
             "flydsl": _PACK.component_layout("component_layout_flydsl"),
+            "llamacpp": _PACK.component_layout("component_layout_llamacpp"),
         }
     )
 
 
-_aiter = _PACK.names("aiter_merged_view", "dir")
-AITER_MERGED_VIEW_DIR = _aiter["dir"]
+def kernel_knobs() -> Mapping[str, KernelKnobSpec]:
+    """Every kernel knob the pack describes, in its order, by the name a sweep is asked for it by."""
+    return MappingProxyType(_PACK.kernel_knobs())
+
+
+#: How llama.cpp's test-backend-ops is driven and read (the pack's ``llamacpp_backend_ops_bench``), by role.
+LLAMACPP_BACKEND_OPS: Mapping[str, str] = MappingProxyType(
+    _PACK.names(
+        "llamacpp_backend_ops_bench",
+        "executable",
+        "mode",
+        "backend",
+        "enum_header",
+        "op_enum",
+        "type_enum",
+        "op_prefix",
+        "type_prefix",
+        "activation_type",
+    )
+)
+
+#: What a server built from its checkout gives a specialist to read, by component and role: where its options are
+#: defined and how one entry starts, the command that prints them, the words of the log lines that time a request and
+#: count its accepted draft tokens, and the host side of its decode loop.
+NATIVE_SERVING: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "llamacpp": MappingProxyType(
+            _PACK.names(
+                "native_serving_llamacpp",
+                "option_table",
+                "option_entry",
+                "help_command",
+                "request_timing",
+                "speculative_stats",
+                "host_loop",
+            )
+        )
+    }
+)
+
+#: Every spelling of the launch flag that names an auxiliary model file (a draft model, a speculative head) of a
+#: server built from its checkout, the one its help leads with first, by component.
+NATIVE_AUX_MODEL_FLAGS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"llamacpp": tuple(_PACK.names("native_serving_llamacpp", "aux_model_flags")["aux_model_flags"].split())}
+)
+
+#: The log lines of ``NATIVE_SERVING``'s ``request_timing`` and ``speculative_stats``, in that order, as the patterns a
+#: reader takes them from a server log by, by component.
+NATIVE_TIMING_LINES: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "llamacpp": (
+            _PACK.pattern("native_request_timing_llamacpp"),
+            _PACK.pattern("native_speculative_stats_llamacpp"),
+        )
+    }
+)
 
 _meta = _PACK.names("aiter_meta_dir", "variable", "wheel_dir", "marker_dir", "install_mode_file", "develop_mode")
 AITER_META_DIR_ENV = _meta["variable"]
@@ -139,21 +196,20 @@ AITER_META_MARKER_DIR = _meta["marker_dir"]
 AITER_INSTALL_MODE_FILE = _meta["install_mode_file"]
 AITER_DEVELOP_MODE = _meta["develop_mode"]
 
-_tuned = _PACK.names("aiter_tuned_row_columns", "libtype_column", "splitk_column", "asm_libtype")
-TUNED_LIBTYPE_COLUMN = _tuned["libtype_column"]
-TUNED_SPLITK_COLUMN = _tuned["splitk_column"]
-ASM_LIBTYPE = _tuned["asm_libtype"]
+TUNED_LIBTYPE_COLUMN = _PACK.names("aiter_tuned_row_columns", "libtype_column")["libtype_column"]
 
-UPSTREAM_PR_REPOS = tuple(_PACK.names("upstream_pr_repos", "sglang", "vllm", "aiter", "pytorch").values())
-
-FORGE_REL_NORM_ERR_COLUMN = _PACK.names("forge_rel_norm_err", "column")["column"]
+#: The GitHub repository (``owner/name``) whose pull requests upstream_pr_search may search, by the project's key in the
+#: pack, which is the component's name for a component built from its checkout.
+UPSTREAM_PR_REPO_OF: Mapping[str, str] = MappingProxyType(
+    _PACK.names("upstream_pr_repos", "sglang", "vllm", "aiter", "pytorch", "llamacpp")
+)
+UPSTREAM_PR_REPOS = tuple(UPSTREAM_PR_REPO_OF.values())
 
 AITER_LOG_TUNED_CONFIG_ENV = _PACK.names("aiter_log_tuned_config", "env")["env"]
 AITER_TUNED_HIT = _PACK.pattern("aiter_tuned_hit")
 AITER_TUNED_HIT_MARKER = _PACK.pattern("aiter_tuned_hit_marker")
 
 SGLANG_CUDA_GRAPH_CAPTURE_END = _PACK.pattern("sglang_cuda_graph_capture_end")
-SGLANG_CUDA_GRAPH_DECODE_BS = _PACK.pattern("sglang_cuda_graph_decode_bs")
 
 SHORT_PROMPT_CHECK = _PACK.names("short_prompt_check", "max_new_tokens", "phase_cap_sec", "always_purposes")
 SHORT_PROMPT_TOUCH = _PACK.pattern("short_prompt_touch")
@@ -283,6 +339,7 @@ AIPERF_PROFILING_PHASE = _aiperf_export["profiling_phase"]
 AIPERF_INVALID_REPLY_ERROR = _PACK.names("aiperf_invalid_reply", "error_class")["error_class"]
 
 HUB_RATE_LIMITED = _PACK.pattern("hub_rate_limited")
+AIPERF_CONTEXT_OVERFLOW = _PACK.pattern("aiperf_context_overflow")
 
 
 def spaced(phrase: str) -> str:

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
+from unittest.mock import ANY
 
 from hyperloom.contracts.measurement import TestKind, TestRequest, TestResult, Validity
 from hyperloom.contracts.recipe import Recipe
@@ -100,6 +101,10 @@ class MemoryBlackboard:
     async def quarantined(self) -> list[QuarantineEvent]:
         return []
 
+    def of(self, kind: str) -> list:
+        """What was written of ``kind`` (``request``, ``result``, ``withdrawal``, ``build``, ``quarantine``), in order."""
+        return [item for name, item in self.log if name == kind]
+
 
 #: The root commit of a fake toolbox given no repository.
 _ROOT = "root"
@@ -110,9 +115,9 @@ class _Repo:
 
     With a ``repo`` the recipe is the one that repository holds for the commit, read as the real toolbox reads it, so a
     parent that pins a component takes a delta of patches only; a commit the repository does not know is an unknown
-    parent; the root is that repository's. Without one every parent exists and its recipe is the empty one on the
-    fake's image, which pins no component, and so is the root's. ``parent_exists`` narrows the parents either way: a
-    commit it refuses is unknown.
+    parent; the root is that repository's. Without one every parent exists and is its branch's head, and its recipe
+    is the empty one on the fake's image, which pins no component, and so is the root's. ``parent_exists`` narrows
+    the parents either way: a commit it refuses is unknown.
     """
 
     def __init__(
@@ -122,6 +127,9 @@ class _Repo:
 
     async def root(self) -> str:
         return await self._repo.root() if self._repo is not None else _ROOT
+
+    async def head(self, branch: str) -> str:
+        return await self._repo.head(branch) if self._repo is not None else ANY
 
     async def read_recipe(self, commit: str) -> Recipe:
         if commit != _ROOT and self._exists is not None and not self._exists(commit):
@@ -256,7 +264,8 @@ class FakeWiring:
     parent commit is known, ``log_path`` places the submit log, ``claims`` and ``records`` are the blackboard's claim and
     record ports and ``workload_kind`` is the campaign's workload. ``builds`` drives the native builds a test waits
     for (a :class:`~hyperloom_multibranch.toolbox.tests.fake_builds.FakeBuildDriver`); without one
-    no test needs any.
+    no test needs any. ``clock`` is the clock the toolbox reads, the session's when a session drives it, so the branch
+    deadlines it is given are on its base; without one it reads the executor's virtual clock.
     """
 
     parent_exists: Callable[[str], bool] | None = None
@@ -266,6 +275,7 @@ class FakeWiring:
     workload_kind: WorkloadKind = WorkloadKind.INFERENCEX
     repo: ExperimentRepo | None = None
     builds: BuildDriver | None = None
+    clock: Callable[[], float] | None = None
 
 
 class FakeToolbox(RealToolbox):
@@ -290,6 +300,7 @@ class FakeToolbox(RealToolbox):
         log_path = wiring.log_path
         self.config = config or FakeToolboxConfig()
         self.executor = FakeExecutor(self.config, autorun=autorun, workload=wiring.workload_kind)
+        self.clock = wiring.clock or (lambda: self.executor.now)
         self.blackboard = blackboard if blackboard is not None else MemoryBlackboard()
         scratch = required_scratch_root(type(self).__name__)
         self._scratch = None if log_path else tempfile.TemporaryDirectory(prefix="fake-toolbox-", dir=scratch)
@@ -315,8 +326,8 @@ class FakeToolbox(RealToolbox):
         tuning = ToolboxTuning(
             policy=self._policy(self.config.default_k),
             max_infra_retries=self.config.max_infra_retries,
-            claim_ttl_seconds=self.config.claim_ttl_seconds,
-            clock=lambda: self.executor.now,
+            tick_seconds=self.config.tick_seconds,
+            clock=self.clock,
             build_retry_seconds=0.0,
             infra_backoff_seconds=(),
         )

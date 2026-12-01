@@ -15,8 +15,9 @@ from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.orchestrator.actions.executors._proposal_identity import controls_of
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.phases.machine_state import PHASE_FRAMEWORK_AGENT
-from hyperloom.orchestrator.roles import Backend, MockBackend, ScriptedPlan
+from hyperloom.orchestrator.roles import Backend
 from hyperloom.orchestrator.state.task_registry import TaskSpec
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def coord(session_dir) -> Coordinator:
         turns=[],
         default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
     )
-    backends: dict[str, Backend] = {name: MockBackend(plan, name=name) for name in ("orchestration", "critic")}
+    backends: dict[str, Backend] = {"orchestration": MockBackend(plan, name="orchestration")}
     return Coordinator(session_dir, backends=backends)
 
 
@@ -71,12 +72,28 @@ async def test_a_proposal_in_a_running_round_is_named_not_offered_as_untested(co
     in_round = [row for row in coord.shared_state.untested_proposal_rows() if row["name"] == "in-round"]
     await _running_round(coord, _grid_of(in_round))
 
-    out = (await coord.conversation.compose_prompt("orchestration")).text
+    out = (await coord.conversation.compose_prompt()).text
     queue = out.split("=== Untested proposals (current cycle) ===", 1)[1]
 
     offered = [line.split()[1] for line in queue.splitlines() if line.startswith("• ")]
     assert offered == ["still-waiting"]
     assert "already in a queued or running explore grid" in queue and "in-round" in queue
+    assert "1 untested proposals" in coord.conversation._context_running_tasks_reader()
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_a_finished_automatic_round_carried_is_named_not_offered_or_counted(coord):
+    _queue_two_proposals(coord)
+    in_round = [row for row in coord.shared_state.untested_proposal_rows() if row["name"] == "in-round"]
+    task = await _running_round(coord, _grid_of(in_round))
+    await coord.tasks.transition(task.task_id, "failed")
+
+    out = (await coord.conversation.compose_prompt()).text
+    queue = out.split("=== Untested proposals (current cycle) ===", 1)[1]
+
+    offered = [line.split()[1] for line in queue.splitlines() if line.startswith("• ")]
+    assert offered == ["still-waiting"]
+    assert "carried to its end without a verdict" in queue and "in-round" in queue
     assert "1 untested proposals" in coord.conversation._context_running_tasks_reader()
 
 
@@ -129,7 +146,7 @@ async def test_every_turn_lists_a_queued_round_with_its_grid(coord):
         TaskSpec(kind="explore", params={"grid": [{"name": "mem_090"}]}, idempotency_key="explore:0123456789")
     )
 
-    out = (await coord.conversation.compose_prompt("orchestration")).text
+    out = (await coord.conversation.compose_prompt()).text
     in_flight = out.split("=== Tasks in flight ===", 1)[1]
     line = next(line for line in in_flight.splitlines() if task.task_id in line)
 

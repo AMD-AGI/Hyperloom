@@ -38,7 +38,9 @@ from hyperloom.contracts.measurement import (
     CARD_UNKNOWN,
     CARD_UNOBSERVABLE,
     AccuracyValue,
+    AgentxCheckpointRuling,
     FailureClass,
+    JitCacheState,
     PhaseTiming,
     RoundValue,
     SandboxFacts,
@@ -56,13 +58,13 @@ from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import read_ruling
 from hyperloom.measure.bundle import RecordedBundle, ResultRejected
 from hyperloom.measure.hosted import HostedMeasurementBackend, Reverified
+from hyperloom.inference_optimizer.framework_registry import native_component
 from hyperloom.measure.hosted_log import FAILURE_DETAIL_CHARS, STATE_FINISHED, STATE_SENT, STATE_SUBMITTED, Record
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.phases import RESULT_READ, account
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.profile_traces import PROFILE_DIR, has_step_traces, has_traces, is_trace_file
 from hyperloom.measure.repro import REPRO_DIR, VERDICT_FILE, ReproError, read_verdict
-from hyperloom.measure.consistency import SessionNotMeasurable, session_facts
 from hyperloom.measure.socket import (
     MeasurementTimeout,
     RoundOutcome,
@@ -72,9 +74,9 @@ from hyperloom.measure.socket import (
     TestMeta,
     TestOutcome,
 )
-from hyperloom.orchestrator.actions.executors import is_round_folder
+from hyperloom.orchestrator.actions.executors import is_round_folder, staged_tool_cache
 from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
-from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch
+from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox.acceptance import backend_kind
@@ -95,12 +97,16 @@ from hyperloom_multibranch.toolbox import long_context
 from hyperloom_multibranch.toolbox.merge_smoke import MERGE_SMOKE, SMOKE_NOT_RUN, MergeSmoke, SmokeNotRun
 from hyperloom_multibranch.toolbox.short_prompts import consistency_of, rederive
 from hyperloom_multibranch.toolbox.table_hits import read_table_hits, runtime_findings
+from hyperloom_multibranch.toolbox.timing_lines import read_test_timing_lines
+from inference_suite import StagingError, normalised_manifest
 
 __all__ = [
     "DEFAULT_TEST_TIMEOUT_SEC",
     "HostedExecutor",
     "OUTPUTS_DIR",
+    "SessionNotMeasurable",
     "TEST_SILENCE_TIMEOUT_SEC",
+    "session_facts",
 ]
 
 log = logging.getLogger(__name__)
@@ -134,6 +140,32 @@ PROFILE_WITHOUT_STEPS = (
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]+")
 
 
+class SessionNotMeasurable(ValueError):
+    """The session froze no base launch, or the application's tool cache holds no staging this interpreter can identify."""
+
+
+def session_facts(session: Path) -> SessionFacts:
+    """What every test of the session at ``session`` carries: its frozen base launch, and the normalised manifest of the
+    inference_suite staging the application's tool cache holds. A v2 sheet needs both, so a session missing either is
+    refused before any test.
+
+    Raises:
+        SessionNotMeasurable: The session froze no base, or the tool cache holds no staging this interpreter can
+            identify: none, one that is not what its lock pins, or this interpreter's lm-eval is off the pin.
+        BaseLaunchMismatch: The session's ``base_launch.json`` is not the base it recorded, or its client is off the
+            InferenceX pin.
+    """
+    frozen = frozen_base(session)
+    if frozen is None:
+        raise SessionNotMeasurable(f"the session {session} froze no base launch")
+    tool_cache = staged_tool_cache()
+    try:
+        staging = normalised_manifest(tool_cache)
+    except StagingError as exc:
+        raise SessionNotMeasurable(f"the inference_suite staging in {tool_cache} cannot be identified: {exc}") from exc
+    return SessionFacts(staging=staging, base_launch=frozen.launch)
+
+
 class _Span(NamedTuple):
     """The instants an attempt was started and its backend returned, on the executor's clock."""
 
@@ -149,6 +181,8 @@ class HostedExecutor:
         session_dir: The session directory; test output lands below ``<session_dir>/tests`` and a result's
             ``output_dir`` is relative to it.
         timeout_sec: The timeout of one attempt.
+        boot_budget_sec: How long, at least, the server of each round of an attempt may take to be ready
+            (``TestCall.boot_budget_sec``); ``None`` gives it the backend's default share of ``timeout_sec``.
         workload_kind: The campaign's workload; an AgentX baseline served with the prefix cache off does not end
             ``succeeded``.
 
@@ -166,11 +200,13 @@ class HostedExecutor:
         session_dir: Path,
         *,
         timeout_sec: int = DEFAULT_TEST_TIMEOUT_SEC,
+        boot_budget_sec: int | None = None,
         workload_kind: WorkloadKind = WorkloadKind.INFERENCEX,
     ) -> None:
         self._backend = backend
         self._session = Path(session_dir)
         self._timeout = timeout_sec
+        self._boot_budget = boot_budget_sec
         self._clock: Callable[[], float] = time.time
         self._workload = workload_kind
         #: The requests whose smoke passed: a retry in a fresh sandbox does not ask again.
@@ -194,8 +230,8 @@ class HostedExecutor:
         except subprocess.TimeoutExpired as expired:
             return self._timed_out(request_id, started, expired)
         result = self._result(request, accepted, call, outcome, _Span(started, self._clock()))
-        result = _with_checkpoint(result, call)
         result = await self._with_table_hits(result, accepted, call)
+        result = await self._with_timing_lines(result, call)
         result = await self._with_short_prompts(result, accepted, call)
         result = await self._with_long_context(result, accepted, call)
         return await self._with_request_classes(result, request, outcome, call)
@@ -268,6 +304,7 @@ class HostedExecutor:
                 or _unlike_consistency(result, landed)
                 or _unlike_long_context(result, landed)
                 or _unlike_checkpoint(result, landed)
+                or _unlike_jit_cache(result, derived)
             )
 
     async def reverify(self, result: TestResult) -> None:
@@ -304,6 +341,7 @@ class HostedExecutor:
             environment=accepted.environment,  # type: ignore[arg-type]  # the sheet reads its overlay
             output_dir=output_dir,
             timeout_sec=self._timeout,
+            boot_budget_sec=self._boot_budget,
             silence_timeout_sec=TEST_SILENCE_TIMEOUT_SEC,
             cwd=str(self._session),
             task_id=request.request_id or "",
@@ -347,6 +385,9 @@ class HostedExecutor:
         rounds, accuracy = _measured_values(request, accepted, outcome) if failure is None else ((), ())
         location = self._profile_location(call) if failure is None and request.kind is TestKind.PROFILE else ""
         verdict = _landed_verdict(call) if failure is None and request.kind is TestKind.REPRO else ""
+        # What the attempt's directory holds counts only when a verified bundle landed it: an attempt that ended without
+        # one holds at most the host's saved copy of its runner's files, which is never a sample, a ruling or a check.
+        landed = Path(call.output_dir) if audit else None
         started = span.started
         gpu_seconds = max(0.0, finished - started) * facts.gpu_count
         return TestResult(
@@ -370,7 +411,9 @@ class HostedExecutor:
             )
             if failure is None
             else (),
-            cold_start_seconds=boot_seconds(call.output_dir),
+            # A landed bundle's stamps are a sample whether the test succeeded or not.
+            cold_start_seconds=boot_seconds(landed) if landed is not None else None,
+            agentx_checkpoint=_ruling(request_id, call, landed),
             **_phase_fields(outcome.phases, span, finished, facts.gpu_count),
             **audit,
         )
@@ -384,6 +427,15 @@ class HostedExecutor:
             return result
         hits = await asyncio.to_thread(read_table_hits, accepted.environment, accepted.points, Path(call.output_dir))
         return replace(result, table_hits=hits, runtime_findings=runtime_findings(hits))
+
+    async def _with_timing_lines(self, result: TestResult, call: TestCall) -> TestResult:
+        """``result`` with the last lines the test's server logs time its requests with, which its specialist cannot
+        open the logs for; a failed test has none. Read in a worker thread, as the table hits are."""
+        if result.validity is not Validity.SUCCEEDED:
+            return result
+        component = native_component(self._session_facts.base_launch.framework)
+        lines = await asyncio.to_thread(read_test_timing_lines, component, Path(call.output_dir))
+        return replace(result, timing_lines=lines)
 
     async def _with_short_prompts(
         self, result: TestResult, accepted: AcceptedMeasurement, call: TestCall
@@ -487,6 +539,7 @@ class HostedExecutor:
         manifest = _archived_manifest(str(extra.get("archive") or ""), manifest_sha)
         if manifest is not None:
             fields.update(spec_fingerprint=manifest.spec_fingerprint, surface_sha256=manifest.surface_sha256)
+            fields["jit_cache"] = _jit_cache_states(manifest)
         return fields
 
 
@@ -544,18 +597,34 @@ def _unlike_checkpoint(result: TestResult, landed: Path) -> str | None:
     return None if held == recorded else f"agentx_checkpoint: recorded {recorded}, the bundle holds {held}"
 
 
-def _with_checkpoint(result: TestResult, call: TestCall) -> TestResult:
-    """``result`` with the ruling the AgentX checkpoint made on its measured round; a test that carried no checkpoint has
-    none, and one whose window never closed is logged, so the CLOSE report's count of unjudged tests can be traced."""
+def _unlike_jit_cache(result: TestResult, derived: Reverified) -> str | None:
+    """Why the compiled-code cache states ``result`` records are not the ones the verified bundle signs; a record that
+    holds none is not checked: it makes no claim."""
+    if not result.jit_cache:
+        return None
+    held = _jit_cache_states(derived.manifest)
+    return None if held == result.jit_cache else f"jit_cache: recorded {result.jit_cache}, the bundle signs {held}"
+
+
+def _jit_cache_states(manifest: ResultManifest) -> tuple[JitCacheState, ...]:
+    """The state of each kind of compiled-code cache the signed ``manifest`` states; none when it used none."""
+    signed = manifest.jit_cache
+    return tuple(JitCacheState(kind.kind, kind.state) for kind in signed.kinds) if signed is not None else ()
+
+
+def _ruling(request_id: str, call: TestCall, landed: Path | None) -> AgentxCheckpointRuling | None:
+    """The ruling the AgentX checkpoint made on the measured round, read from the verified bundle that ``landed``; a test
+    that carried no checkpoint has none, and one that holds none (its window never closed, or no bundle landed) is
+    logged, so the CLOSE report's count of unjudged tests can be traced."""
     if call.checkpoint is None:
-        return result
+        return None
     try:
-        ruling = read_ruling(Path(call.output_dir))
+        ruling = None if landed is None else read_ruling(landed)
     except (OSError, ValueError) as exc:
         raise MeasurementRefused(f"the AgentX checkpoint's ruling cannot be read: {exc}") from exc
     if ruling is None:
-        log.warning("agentx_checkpoint: %s ran under the checkpoint and it ruled on none", result.request_id)
-    return replace(result, agentx_checkpoint=ruling)
+        log.warning("agentx_checkpoint: %s ran under the checkpoint and it ruled on none", request_id)
+    return ruling
 
 
 def _unlike_consistency(result: TestResult, landed: Path) -> str | None:
@@ -825,7 +894,7 @@ def _round_measurement(round_dir: Path) -> dict[str, Any] | None:
     if not is_round_folder(round_dir):
         return None
     try:
-        return extract_benchmark_measurement(None, workspace=round_dir)
+        return extract_benchmark_measurement(round_dir)
     except (OSError, ValueError):
         return None
 

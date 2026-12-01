@@ -25,14 +25,10 @@ from hyperloom.inference_optimizer.breakdown.recorder.sections import PHASE_EVEN
 from hyperloom.inference_optimizer.protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
-from hyperloom.orchestrator.roles.mock_backend import (
-    MockBackend,
-    MockTurn,
-    ScriptedPlan,
-)
+from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases import machine_state
+from hyperloom.orchestrator.phases import phase_transitions
 from hyperloom.orchestrator.phases.machine import Transition
 from hyperloom.orchestrator.phases.close import (
     _CLOSE_STEP_WAIT_CEILING_SEC,
@@ -69,12 +65,11 @@ class _StubTaskRow:
 
 
 class _StubTaskRegistry:
-    """Task registry double; tracks insertion order to assert step 1 before step 2."""
+    """Task registry double: rows by idempotency key and by task id."""
 
     def __init__(self):
         self._by_key: dict[str, _StubTaskRow] = {}
         self._by_id: dict[str, _StubTaskRow] = {}
-        self.insertion_order: list[str] = []
 
     async def create_or_return_existing(self, spec):
         existing = self._by_key.get(spec.idempotency_key)
@@ -93,7 +88,6 @@ class _StubTaskRegistry:
         )
         self._by_key[spec.idempotency_key] = row
         self._by_id[tid] = row
-        self.insertion_order.append(spec.idempotency_key)
         return row, False
 
     async def get(self, task_id):
@@ -173,12 +167,11 @@ def coord(tmp_path: Path):
     c.sub = _StubSubAgentRunner()
     c.knowledge_plane = KnowledgePlane(recipe_kb=None)
     c.knowledge_plane = None
-    c.role_registry = {}
     return c
 
 
 def _close_phase_history_row() -> dict[str, Any]:
-    return {"to_phase": "CLOSE", "reason": "sweep_done", "evidence": {}}
+    return {"to_phase": "CLOSE", "reason": "cycle_end_done", "evidence": {}}
 
 
 @pytest.mark.asyncio
@@ -196,22 +189,10 @@ async def test_record_close_step_appends_to_evidence_close_steps(coord):
 
 
 @pytest.mark.asyncio
-async def test_record_close_step_optional_detail(coord):
-    coord.shared_state.phase_history = [_close_phase_history_row()]
-    await coord.phase_close._record_close_step(
-        "recipe_kb_commit",
-        status="failed",
-        detail="recipe kb unreachable",
-    )
-    row = coord.shared_state.phase_history[-1]["evidence"]["close_steps"][0]
-    assert row["detail"] == "recipe kb unreachable"
-
-
-@pytest.mark.asyncio
 async def test_record_close_step_creates_missing_evidence_dict(coord):
     """Phase_history row with no ``evidence`` key gets one installed."""
     coord.shared_state.phase_history = [
-        {"to_phase": "CLOSE", "reason": "sweep_done"},
+        {"to_phase": "CLOSE", "reason": "cycle_end_done"},
     ]
     await coord.phase_close._record_close_step("done", status="done")
     evidence = coord.shared_state.phase_history[-1]["evidence"]
@@ -235,34 +216,6 @@ async def test_record_close_step_replaces_non_list_close_steps(coord):
 async def test_record_close_step_no_op_when_history_empty(coord):
     coord.shared_state.phase_history = []
     await coord.phase_close._record_close_step("report", status="done")
-
-
-@pytest.mark.asyncio
-async def test_enqueue_internal_report_task_fresh(coord):
-    task = await coord.phase_close._enqueue_internal_report_task(reason="close_phase_entry")
-    assert task.kind == "report"
-    assert task.idempotency_key == "internal-report-close_phase_entry"
-    assert task.params["source"] == "coordinator_internal"
-    assert task.params["reason"] == "close_phase_entry"
-    assert coord.shared_state.closing_report_task_id == task.task_id
-
-
-@pytest.mark.asyncio
-async def test_enqueue_internal_report_task_reuses_existing(coord):
-    """When the wall-clock deadline already enqueued a report task, reuse it."""
-    existing = _StubTaskRow(
-        task_id="wallclock-report",
-        kind="report",
-        state="succeeded",
-        params={},
-        idempotency_key="closing-report-1234",
-    )
-    coord.tasks._by_id["wallclock-report"] = existing
-    coord.shared_state.closing_report_task_id = "wallclock-report"
-
-    task = await coord.phase_close._enqueue_internal_report_task(reason="close_phase_entry")
-    assert task is existing
-    assert "internal-report-close_phase_entry" not in coord.tasks._by_key
 
 
 @pytest.mark.asyncio
@@ -316,7 +269,9 @@ async def test_close_sequencer_still_reports_when_the_first_report_task_was_canc
     )
     coord.shared_state.closing_report_task_id = "wallclock-report"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     rows = coord.shared_state.phase_history[-1]["evidence"]["close_steps"]
     by_step = {r["step"]: r for r in rows}
@@ -425,12 +380,13 @@ async def test_a_fresh_report_that_never_lands_is_not_awaited_forever(coord):
     from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
     from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
     from hyperloom.orchestrator.loop.sub_agent_runner import SubAgentRunner
+    from hyperloom.orchestrator.state.round_store import RoundStore
     from hyperloom.orchestrator.state.task_registry import TaskRegistry
 
     db = SqliteConnection(coord.session_dir / "close-task.db")
     coord.tasks = TaskRegistry(db)
     coord.locks = SqliteLeaseBackend(db)
-    coord.sub = SubAgentRunner(coord.locks, coord.tasks)
+    coord.sub = SubAgentRunner(coord.locks, coord.tasks, RoundStore(db))
     coord.shared_state.max_minutes = 60
     coord.phase_close._close_step_wait_sec = lambda _task: 0.05  # type: ignore[method-assign]
     finish = asyncio.Event()
@@ -497,15 +453,16 @@ def test_the_wait_is_the_step_s_own_expected_runtime(coord):
     assert bound == pytest.approx(ACTION_CATALOGUE["report"].typical_runtime_min * 60.0)
 
 
-def test_a_step_the_catalogue_prices_at_almost_nothing_still_gets_the_floor(coord):
-    """``session_breakdown`` is priced at 12s; giving up on it after 12s is giving up on it."""
-    row = _running_report_row(coord, kind="session_breakdown")
-
-    assert coord.phase_close._close_step_wait_sec(row) == pytest.approx(_CLOSE_STEP_WAIT_FLOOR_SEC)
-
-
-def test_an_uncatalogued_step_gets_the_floor_too(coord):
-    row = _running_report_row(coord, kind="not_an_action")
+@pytest.mark.parametrize(
+    "kind",
+    [
+        pytest.param("session_breakdown", id="priced_at_12s"),
+        pytest.param("not_an_action", id="uncatalogued"),
+    ],
+)
+def test_a_step_the_catalogue_prices_at_almost_nothing_or_not_at_all_gets_the_floor(coord, kind):
+    """``session_breakdown`` is priced at 12s, an uncatalogued step at 0s; giving up that soon is giving up on it."""
+    row = _running_report_row(coord, kind=kind)
 
     assert coord.phase_close._close_step_wait_sec(row) == pytest.approx(_CLOSE_STEP_WAIT_FLOOR_SEC)
 
@@ -531,22 +488,14 @@ async def test_the_sequencer_records_the_state_a_running_report_ended_in(coord):
     _running_report_row(coord)
     coord.shared_state.closing_report_task_id = "wallclock-report"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     rows = coord.shared_state.phase_history[-1]["evidence"]["close_steps"]
     report = next(r for r in rows if r["step"] == "report")
     assert report["status"] == "done"
     assert "wallclock-report" not in [t.task_id for t in coord.sub.run_calls]
-
-
-@pytest.mark.asyncio
-async def test_enqueue_internal_session_breakdown_task(coord):
-    task = await coord.phase_close._enqueue_internal_session_breakdown_task(
-        reason="close_phase_entry",
-    )
-    assert task.kind == "session_breakdown"
-    assert task.idempotency_key == "internal-session_breakdown-close_phase_entry"
-    assert task.params["source"] == "coordinator_internal"
 
 
 @pytest.mark.asyncio
@@ -561,7 +510,9 @@ async def test_a_resumed_leg_writes_its_own_report_and_breakdown(coord, tmp_path
         coord.tasks._by_id[row.task_id] = row
     coord.shared_state.resumed_ts = "2026-09-25T09:46:24+00:00"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     ran = [(t.kind, t.idempotency_key) for t in coord.sub.run_calls if t.kind in {"report", "session_breakdown"}]
     assert ran == [
@@ -586,9 +537,11 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
     coord.shared_state.model_name = "model"
     coord.shared_state.gpu_type = "mi300x"
     # stop_reason is normally set by the phase machine before CLOSE is entered.
-    coord.shared_state.stop_reason = "sweep_done"
+    coord.shared_state.stop_reason = "cycle_end_done"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     rows = coord.shared_state.phase_history[-1]["evidence"]["close_steps"]
     steps = [r["step"] for r in rows]
@@ -618,8 +571,8 @@ async def test_close_sequencer_runs_all_steps_in_order_happy_path(
     assert by_step["langfuse_flush"]["status"] == "done"
     assert by_step["done"]["status"] == "done"
     assert coord.shared_state.close_sequence_done is True
-    # A normal SWEEP completion's sweep_done reason must be preserved.
-    assert coord.shared_state.stop_reason == "sweep_done"
+    # A normal CYCLE_END completion's cycle_end_done reason must be preserved.
+    assert coord.shared_state.stop_reason == "cycle_end_done"
 
 
 @pytest.mark.asyncio
@@ -643,9 +596,11 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
     coord.shared_state.model_name = "model"
     coord.shared_state.gpu_type = "mi300x"
     # stop_reason is normally set by the phase machine before CLOSE is entered.
-    coord.shared_state.stop_reason = "sweep_done"
+    coord.shared_state.stop_reason = "cycle_end_done"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     recorded = assemble_parts(tmp_path, warnings=[])["close"]
     assert recorded["status"] == "succeeded"
@@ -671,7 +626,7 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("pending", "expected", "warning_marker"),
+    ("pending", "expected"),
     [
         (
             {
@@ -689,7 +644,6 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
                 "self_reported_tput": 1125.0,
                 "self_reported_basis": "geak_harness",
             },
-            "AWAITING",
         ),
         (
             {
@@ -708,75 +662,29 @@ async def test_close_sequencer_records_its_own_verdict_and_artifacts(
                 "self_reported_tput": 1125.0,
                 "self_reported_basis": "geak_harness",
             },
-            "DROPPED",
-        ),
-        (
-            {
-                "status": "rebench_declined",
-                "revalidation_error": "no_slot_free",
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            {
-                "revalidation_pending": False,
-                "status": "rebench_declined",
-                "revalidation_error": "no_slot_free",
-                "revalidation_error_class": None,
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            "DROPPED",
-        ),
-        (
-            {
-                "status": "overlay_unloadable",
-                "revalidation_error": "geak_overlay_unloadable",
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            {
-                "revalidation_pending": False,
-                "status": "overlay_unloadable",
-                "revalidation_error": "geak_overlay_unloadable",
-                "revalidation_error_class": None,
-                "self_reported_gain_pct": 12.5,
-                "self_reported_tput": 1125.0,
-                "self_reported_basis": "geak_harness",
-            },
-            "DROPPED",
         ),
     ],
 )
-async def test_close_sequencer_records_the_unsettled_geak_candidate_the_final_report_flags(
-    coord, tmp_path, monkeypatch, pending, expected, warning_marker
-):
-    from hyperloom.inference_optimizer.breakdown.reporters._renderers.final import render
-
+async def test_close_sequencer_records_the_unsettled_geak_candidate(coord, tmp_path, monkeypatch, pending, expected):
     monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
-    coord.shared_state.stop_reason = "sweep_done"
+    coord.shared_state.stop_reason = "cycle_end_done"
     coord.shared_state.geak_pending = dict(pending)
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     close = collect_v6_close([], recorded=assemble_parts(tmp_path, warnings=[])["close"])
     assert close["geak_candidate"] == expected
-    section = render({"outcome": {"final": {}, "baseline": {}, "validation": {}}, "close": close, "timeline": []})
-    assert [warning_marker in fact for fact in section.key_facts] == [True]
-    assert len(section.warnings) == 1
 
 
 @pytest.mark.asyncio
 async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(coord, tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.breakdown.reporters._renderers.final import render
-
     monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
-    coord.shared_state.stop_reason = "sweep_done"
-    transition = Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={})
+    coord.shared_state.stop_reason = "cycle_end_done"
+    transition = Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
 
     coord.shared_state.geak_pending = {"status": "rebench_cancelled", "self_reported_gain_pct": 12.5}
     await coord.phase_close.on_enter_close(transition)
@@ -788,19 +696,18 @@ async def test_a_resumed_close_replaces_the_candidate_the_first_close_recorded(c
     second = collect_v6_close([], recorded=assemble_parts(tmp_path, warnings=[])["close"])
 
     assert "geak_candidate" not in second
-    section = render({"outcome": {"final": {}, "baseline": {}, "validation": {}}, "close": second, "timeline": []})
-    assert not any("GEAK candidate" in fact for fact in section.key_facts)
-    assert section.warnings == []
 
 
 @pytest.mark.asyncio
 async def test_close_sequencer_records_no_geak_candidate_when_none_is_pending(coord, tmp_path, monkeypatch):
     monkeypatch.setenv("HYPERLOOM_SESSION_PACKAGE_DEST", str(tmp_path / "session-packages"))
     coord.shared_state.phase_history = [_close_phase_history_row()]
-    coord.shared_state.stop_reason = "sweep_done"
+    coord.shared_state.stop_reason = "cycle_end_done"
     coord.shared_state.geak_pending = {}
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     assert "geak_candidate" not in collect_v6_close([], recorded=assemble_parts(tmp_path, warnings=[])["close"])
 
@@ -824,7 +731,9 @@ async def test_close_sequencer_records_the_recipe_publication_under_close(
     coord.shared_state.model_name = "model"
     coord.shared_state.gpu_type = "mi300x"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     write_back = assemble_parts(tmp_path, warnings=[])["close"]["kb_write_back"]
     assert write_back["status"] == "written"
@@ -857,7 +766,9 @@ async def test_close_sequencer_records_degraded_when_a_step_fails(
 
     coord.sub = _FailingRunner()
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     recorded = assemble_parts(tmp_path, warnings=[])["close"]
     assert recorded["status"] == "degraded"
@@ -877,7 +788,9 @@ async def _enqueue_report(coord) -> None:
 
 
 async def _enter_close(coord) -> None:
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
 
 _CLOSE_SAVE_SITES = {
@@ -995,7 +908,9 @@ async def test_close_sequencer_surfaces_remote_finalize_failure(
         },
     )
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     rows = coord.shared_state.phase_history[-1]["evidence"]["close_steps"]
     fact = next(row for row in rows if row["step"] == "fact_finalize")
@@ -1011,7 +926,9 @@ async def test_close_sequencer_does_not_overwrite_caller_set_stop_reason(
     coord.shared_state.phase_history = [_close_phase_history_row()]
     coord.shared_state.stop_reason = "signal"
 
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
+    await coord.phase_close.on_enter_close(
+        Transition(from_phase="CYCLE_END", to_phase="CLOSE", reason="test", evidence={})
+    )
 
     assert coord.shared_state.stop_reason == "signal"
 
@@ -1022,22 +939,12 @@ async def _advance_into_close(coord, monkeypatch, reason: str) -> None:
 
     monkeypatch.setattr(coord.phase_machine, "_on_phase_entered", _entered)
     monkeypatch.setattr(
-        machine_state,
+        phase_transitions,
         "compute_next_phase",
         lambda *_a, **_k: (machine_state.PHASE_CLOSE, reason, {"terminal": True}),
     )
-    coord.shared_state.phase = machine_state.PHASE_SWEEP
+    coord.shared_state.phase = machine_state.PHASE_CYCLE_END
     await coord.phase_machine.advance_phase_if_needed()
-
-
-@pytest.mark.asyncio
-async def test_a_sweep_budget_exit_closes_the_run_as_time_exhausted(tmp_path: Path, monkeypatch):
-    coord = make_coordinator(tmp_path)
-
-    await _advance_into_close(coord, monkeypatch, "sweep_budget_exhausted")
-
-    assert coord.shared_state.phase == machine_state.PHASE_CLOSE
-    assert coord.shared_state.stop_reason == "time_exhausted"
 
 
 @pytest.mark.asyncio
@@ -1047,7 +954,7 @@ async def test_a_close_reason_outside_the_stop_vocabulary_is_refused(tmp_path: P
     with pytest.raises(ValueError, match="not_a_real_vocab_reason"):
         await _advance_into_close(coord, monkeypatch, "not_a_real_vocab_reason")
 
-    assert coord.shared_state.phase == machine_state.PHASE_SWEEP
+    assert coord.shared_state.phase == machine_state.PHASE_CYCLE_END
 
 
 @pytest.mark.asyncio
@@ -1055,20 +962,9 @@ async def test_entering_close_keeps_the_stop_reason_already_set(tmp_path: Path, 
     coord = make_coordinator(tmp_path)
     coord.shared_state.set_stop_reason("signal")
 
-    await _advance_into_close(coord, monkeypatch, "sweep_done")
+    await _advance_into_close(coord, monkeypatch, "cycle_end_done")
 
     assert coord.shared_state.stop_reason == "signal"
-
-
-@pytest.mark.asyncio
-async def test_close_sequencer_report_before_session_breakdown(coord):
-    """Report task MUST be enqueued before session_breakdown."""
-    coord.shared_state.phase_history = [_close_phase_history_row()]
-    await coord.phase_close.on_enter_close(Transition(from_phase="SWEEP", to_phase="CLOSE", reason="test", evidence={}))
-    insertion = coord.tasks.insertion_order
-    report_idx = insertion.index("internal-report-close_phase_entry")
-    bd_idx = insertion.index("internal-session_breakdown-close_phase_entry")
-    assert report_idx < bd_idx
 
 
 @pytest.mark.asyncio
@@ -1077,29 +973,25 @@ async def test_phase_transition_into_close_runs_sequencer_e2e(tmp_path: Path):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
-    # Seed state at SWEEP boundary.
-    coord.shared_state.phase = "SWEEP"
+    # Seed state at CYCLE_END boundary.
+    coord.shared_state.phase = "CYCLE_END"
     coord.shared_state.phase_history = [
         {"to_phase": "EXPLORE", "evidence": {}, "reason": "prelude_done"},
-        {"to_phase": "SWEEP", "evidence": {}, "reason": "kernel_no_more_leverage"},
+        {"to_phase": "CYCLE_END", "evidence": {}, "reason": "kernel_no_more_leverage"},
     ]
     machine_state.record_phase_transition(
         coord.shared_state,
         to_phase="CLOSE",
-        reason="sweep_done",
+        reason="cycle_end_done",
         evidence={"trigger": "test_e2e"},
     )
-    await coord.phase_machine._on_phase_entered(from_phase="SWEEP", to_phase="CLOSE")
+    await coord.phase_machine._on_phase_entered(from_phase="CYCLE_END", to_phase="CLOSE")
 
     rows_report = await coord.tasks.db.fetchall(
         "SELECT * FROM tasks WHERE idempotency_key=?",
@@ -1135,8 +1027,7 @@ class TestEveryTerminalReachesAWrittenReport:
         idle = ScriptedPlan(turns=[MockTurn(intents=[])])
         return Coordinator(
             session_dir=session_dir,
-            backends={name: MockBackend(idle) for name in ("orchestration", "critic")},
-            role_registry=default_role_registry(),
+            backends={"orchestration": MockBackend(idle)},
             advisory=AdvisoryServices(knowledge_plane=None),
         )
 
@@ -1185,7 +1076,7 @@ class TestEveryTerminalReachesAWrittenReport:
                 "CLOSE",
                 transition_reason,
             )
-            replay = machine_state.replay_next_phase(transition["evidence"]["predicate_inputs"])
+            replay = phase_transitions.replay_next_phase(transition["evidence"]["predicate_inputs"])
             assert replay[:2] == ("CLOSE", transition_reason)
             assert transition["ts_unix"] == transition["evidence"]["predicate_inputs"]["now_unix"]
             assert state.pending_escalate_hint == ""
@@ -1264,7 +1155,7 @@ class TestEveryTerminalReachesAWrittenReport:
             assert state.stop_reason == "time_exhausted"
             transition = state.phase_history[-1]
             assert transition["reason"] == "time_exhausted"
-            assert machine_state.replay_next_phase(transition["evidence"]["predicate_inputs"])[:2] == (
+            assert phase_transitions.replay_next_phase(transition["evidence"]["predicate_inputs"])[:2] == (
                 "CLOSE",
                 "time_exhausted",
             )
@@ -1323,10 +1214,10 @@ class TestEveryTerminalReachesAWrittenReport:
         machine_state.record_phase_transition(
             coord.shared_state,
             to_phase="CLOSE",
-            reason="sweep_done",
+            reason="cycle_end_done",
             evidence={"trigger": "test"},
         )
-        await coord.phase_machine._on_phase_entered(from_phase="SWEEP", to_phase="CLOSE")
+        await coord.phase_machine._on_phase_entered(from_phase="CYCLE_END", to_phase="CLOSE")
         assert coord.shared_state.close_sequence_done is True
 
         assert await coord.phase_close.ensure_close_sequence(reason="terminal") is False
@@ -1368,18 +1259,14 @@ async def test_the_sequencer_delivers_the_finished_close_section_in_the_package(
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
     coord = Coordinator(
         session_dir=session_dir,
-        backends={
-            "orchestration": MockBackend(idle_plan),
-            "critic": MockBackend(idle_plan),
-        },
-        role_registry=default_role_registry(),
+        backends={"orchestration": MockBackend(idle_plan)},
         advisory=AdvisoryServices(knowledge_plane=None),
     )
-    coord.shared_state.phase = "SWEEP"
-    coord.shared_state.phase_history = [{"to_phase": "SWEEP", "evidence": {}, "reason": "kernel_no_more_leverage"}]
-    machine_state.record_phase_transition(coord.shared_state, to_phase="CLOSE", reason="sweep_done", evidence={})
+    coord.shared_state.phase = "CYCLE_END"
+    coord.shared_state.phase_history = [{"to_phase": "CYCLE_END", "evidence": {}, "reason": "kernel_no_more_leverage"}]
+    machine_state.record_phase_transition(coord.shared_state, to_phase="CLOSE", reason="cycle_end_done", evidence={})
 
-    await coord.phase_machine._on_phase_entered(from_phase="SWEEP", to_phase="CLOSE")
+    await coord.phase_machine._on_phase_entered(from_phase="CYCLE_END", to_phase="CLOSE")
 
     zips = sorted((dest_root / "hyperloom-session-packages").glob("*.zip"))
     assert len(zips) == 1
@@ -1406,14 +1293,10 @@ async def test_recipe_kb_t4_hook_short_circuits_when_sequencer_done(tmp_path: Pa
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(recipe_kb=_StubRecipeKB())),
     )
     coord.shared_state.recipe_kb_session_id = "sid-stop-skip"
@@ -1430,14 +1313,10 @@ async def test_recipe_kb_t4_hook_still_runs_when_sequencer_not_done(tmp_path: Pa
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(recipe_kb=_StubRecipeKB())),
     )
     coord.shared_state.recipe_kb_session_id = "sid-fallback"
@@ -1484,17 +1363,13 @@ def _remote_t4_coordinator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, save
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "remote")
     monkeypatch.setenv("KB_STORE_URL", "https://kb-store.example.test")
     monkeypatch.setenv("KB_STORE_TOKEN", "test-token")
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=None),
     )
     coord.shared_state.recipe_kb_session_id = ""
@@ -1554,10 +1429,7 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.REMOTE,
         local_root=str(tmp_path / "knowledge"),
@@ -1565,7 +1437,6 @@ def _remote_knowledge_plane_coordinator(tmp_path: Path) -> Coordinator:
     return Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
         advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(config=config)),
     )
 
@@ -1615,14 +1486,20 @@ async def test_recipe_kb_t4_hook_retries_failed_finalize_after_close(
 
 
 @pytest.mark.asyncio
-async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("recipe_kb", "recipe_kb_session_id"),
+    [
+        pytest.param(None, "local-session", id="no_recipe_kb"),
+        pytest.param(_StubRecipeKB(), "  ", id="blank_recipe_kb_session_id"),
+    ],
+)
+async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(
+    tmp_path: Path, recipe_kb: _StubRecipeKB | None, recipe_kb_session_id: str
+):
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
+    backends = {"orchestration": MockBackend(idle_plan)}
     config = KnowledgeConfig(
         mode=KnowledgeStoreMode.LOCAL,
         local_root=str(tmp_path / "knowledge"),
@@ -1630,10 +1507,9 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(tmp_path: Path):
     coord = Coordinator(
         session_dir=session_dir,
         backends=backends,
-        role_registry=default_role_registry(),
-        advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(config=config)),
+        advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(config=config, recipe_kb=recipe_kb)),
     )
-    coord.shared_state.recipe_kb_session_id = "local-session"
+    coord.shared_state.recipe_kb_session_id = recipe_kb_session_id
     coord.shared_state.close_sequence_done = False
 
     finalize_calls: list[str] = []
@@ -1650,27 +1526,9 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb_sid(tmp_path: Path):
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    idle_plan = ScriptedPlan(turns=[MockTurn(intents=[])])
-    backends = {
-        "orchestration": MockBackend(idle_plan),
-        "critic": MockBackend(idle_plan),
-    }
-    config = KnowledgeConfig(
-        mode=KnowledgeStoreMode.LOCAL,
-        local_root=str(tmp_path / "knowledge"),
-    )
-    coord = Coordinator(
-        session_dir=session_dir,
-        backends=backends,
-        role_registry=default_role_registry(),
-        advisory=AdvisoryServices(knowledge_plane=KnowledgePlane(config=config, recipe_kb=_StubRecipeKB())),
-    )
-    coord.shared_state.recipe_kb_session_id = "  "
-    coord.shared_state.close_sequence_done = False
-
+async def test_recipe_kb_t4_hook_degraded_is_complete_noop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    coord, save_calls = _remote_t4_coordinator(tmp_path, monkeypatch, {})
+    coord.knowledge_plane = KnowledgePlane(kb_disabled=True)
     finalize_calls: list[str] = []
 
     def _finalize(*, source: str) -> dict:
@@ -1682,15 +1540,7 @@ async def test_recipe_kb_t4_hook_local_skips_without_recipe_kb_sid(tmp_path: Pat
     await coord._recipe_kb_t4_hook()
 
     assert finalize_calls == []
-
-
-@pytest.mark.asyncio
-async def test_recipe_kb_t4_hook_degraded_is_complete_noop() -> None:
-    coordinator = SimpleNamespace(
-        knowledge_plane=SimpleNamespace(kb_disabled=True),
-    )
-
-    await Coordinator._recipe_kb_t4_hook(coordinator)
+    assert save_calls == []
 
 
 @pytest.mark.asyncio

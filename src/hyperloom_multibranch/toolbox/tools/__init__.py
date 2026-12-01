@@ -14,42 +14,18 @@ from hyperloom_multibranch.toolbox.tools.base import (
     ToolResultSink,
     UnknownTool,
 )
-from hyperloom_multibranch.toolbox.tools.accuracy import ACCURACY_TOOL, accuracy_tool
-from hyperloom_multibranch.toolbox.tools.build import BUILD_TOOL, build_tool
-from hyperloom_multibranch.toolbox.tools.kernel_tune import KERNEL_TUNE_TOOL, KernelTuneTool, kernel_tune_tool
-from hyperloom_multibranch.toolbox.tools.profile import PROFILE_TOOL, profile_tool
+from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL, knob_tune_tool
 from hyperloom_multibranch.toolbox.tools.roofline import ROOFLINE_TOOL, TRACELENS_TOOL, roofline_tool, tracelens_tool
 from hyperloom_multibranch.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, UpstreamPrSearch
 
-
-def all_tools() -> tuple[AsyncTool, ...]:
-    """Every tool of this package that needs nothing from the toolbox, for the runner that serves them.
-
-    ``kernel_tune`` is not among them: it leases a card from the toolbox's pool (:func:`kernel_tune_tool`). With no pool,
-    ``roofline`` and ``tracelens`` measure no board's arch spec and read vendor peaks for a board TraceLens has none for.
-    """
-    return (
-        profile_tool(),
-        UpstreamPrSearch(),
-        roofline_tool(),
-        tracelens_tool(),
-        build_tool(),
-        accuracy_tool(),
-    )
-
-
 __all__ = [
-    "ACCURACY_TOOL",
-    "BUILD_TOOL",
-    "KERNEL_TUNE_TOOL",
-    "PROFILE_TOOL",
+    "KNOB_TUNE_TOOL",
     "ROOFLINE_TOOL",
     "TRACELENS_TOOL",
     "UPSTREAM_PR_TOOL",
     "AsyncTool",
     "InvalidRequest",
     "JobStatus",
-    "KernelTuneTool",
     "ToolFailure",
     "ToolJobs",
     "ToolOutput",
@@ -57,11 +33,7 @@ __all__ = [
     "ToolResultSink",
     "UnknownTool",
     "UpstreamPrSearch",
-    "accuracy_tool",
-    "all_tools",
-    "build_tool",
-    "kernel_tune_tool",
-    "profile_tool",
+    "knob_tune_tool",
     "roofline_tool",
     "tracelens_tool",
 ]

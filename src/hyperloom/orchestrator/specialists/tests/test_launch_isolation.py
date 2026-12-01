@@ -15,7 +15,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -32,18 +31,14 @@ from hyperloom.common.agent_isolation import (
     NoIsolation,
     session_isolation_lines,
 )
-from hyperloom.common.deadline import Deadline
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.proctree import REAP_MARK_ENV, running
-from hyperloom.orchestrator.actions.executors._ray_serving import CreatedLog, ManagedServerProcess
 from hyperloom.orchestrator.specialists import launch_env
 from hyperloom.orchestrator.specialists import subprocess_ as ss
 from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
-from hyperloom.orchestrator.specialists.agent_runner import AgentConfigError
 from hyperloom.orchestrator.specialists.launch_env import (
     CLAUDE_LOGIN_REFUSAL,
     CLAUDE_LOGIN_UNCONFINED,
-    CLAUDE_TOKEN_VARIABLES,
     CODEX_BYPASS_FLAG,
     LaunchPlace,
     LaunchStatus,
@@ -57,7 +52,6 @@ from hyperloom.orchestrator.specialists.launch_env import (
     without_codex_sandbox,
 )
 from hyperloom.orchestrator.specialists.sandbox_network import RELAY
-from hyperloom.orchestrator.specialists.tests._agent_fixtures import make_runner, make_spec, wait_finished
 
 FAKE_BWRAP = "/opt/fake/bwrap"
 
@@ -76,16 +70,6 @@ def _place(tmp_path: Path, **overrides: Any) -> LaunchPlace:
 
 def _env(**extra: str) -> dict[str, str]:
     return {"PATH": "/usr/bin:/bin", REAP_MARK_ENV: "mark-1", **extra}
-
-
-def test_every_launch_is_isolated_as_the_chooser_says_and_a_ray_actor_never_as_an_account(monkeypatch):
-    asked: list[bool] = []
-    monkeypatch.setattr(launch_env, "choose_agent_isolation", lambda *, allow_account: asked.append(allow_account))
-
-    launch_env.resolve_launch_isolation(None)
-    launch_env.resolve_launch_isolation(object())
-
-    assert asked == [True, False]
 
 
 def test_an_unconfined_launch_runs_the_command_as_it_is(tmp_path):
@@ -163,7 +147,7 @@ def test_a_sandboxed_gpu_task_gets_its_jit_caches_in_its_workspace_not_in_the_re
     had them set (``apply_gpu_env``)."""
     place = _place(tmp_path, gpu=True)
     env = _env()
-    launch_env.apply_gpu_env(env, place.workspace, (0,), None)
+    launch_env.apply_gpu_env(env, place.workspace, (0,))
     prepare_launch(_bwrap(), place, ["claude"], env).release()
 
     cache = place.workspace / ".cache"
@@ -310,14 +294,14 @@ def test_a_launch_by_a_uid_that_cannot_search_its_home_goes_on_without_what_lies
     assert not any(path.startswith(str(home)) for path in seen["read_only"])
 
 
-def test_the_apps_state_directory_is_masked_where_a_bind_would_show_it(tmp_path, monkeypatch):
+def test_the_build_store_is_masked_where_a_bind_would_show_it(tmp_path, monkeypatch):
     shared = tmp_path / "shared"
-    (shared / "state").mkdir(parents=True)
-    monkeypatch.setenv("HYPERLOOM_STATE_DIR", str(shared / "state"))
+    (shared / "builds").mkdir(parents=True)
+    monkeypatch.setenv("HYPERLOOM_BUILD_STORE", str(shared / "builds"))
 
     confinement = specialist_confinement(_place(tmp_path, readable=(shared,)), sys.executable, _env())
 
-    assert shared in confinement.readable and shared / "state" in confinement.masked
+    assert shared in confinement.readable and shared / "builds" in confinement.masked
 
 
 def test_a_sandbox_launch_with_no_policy_is_refused_never_run_unconfined(tmp_path):
@@ -325,8 +309,6 @@ def test_a_sandbox_launch_with_no_policy_is_refused_never_run_unconfined(tmp_pat
 
     with pytest.raises(IsolationRefused, match="no sandbox policy"):
         prepared.local(["claude"], _env())
-    with pytest.raises(IsolationRefused, match="no sandbox policy"):
-        prepared.actor(["claude"], _env())
     assert prepared.status is None
 
 
@@ -528,115 +510,6 @@ def test_the_claude_login_reasons_say_why_and_how_to_run_it_confined():
     assert "must be isolated" in CLAUDE_LOGIN_REFUSAL
 
 
-#: The session report's line once two such launches ran unconfined.
-TWO_UNCONFINED_LOGINS = f"agent isolation: 2 agent launches ran unconfined: {CLAUDE_LOGIN_UNCONFINED}"
-#: A claude CLI whose one login is the file under the app's home: it notes whether it could read that file.
-_LOGIN_FILE_ONLY = """#!/bin/sh
-cat > /dev/null
-{{ cat {login} > /dev/null 2>&1 && echo read || echo unreadable; }} > login_seen
-echo '{{"summary": "ran", "proposal_set": []}}' > specialist_done.json
-"""
-
-
-@pytest.fixture
-def login_file_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The stand-in claude CLI of :data:`_LOGIN_FILE_ONLY`, launched where bubblewrap is chosen (a stand-in one: a
-    launch that tried to sandbox it would fail) and with no login in the environment."""
-    login = tmp_path / "home" / ".claude" / ".credentials.json"
-    login.parent.mkdir(parents=True)
-    login.write_text('{"claudeAiOauth": {}}', encoding="utf-8")
-    monkeypatch.setenv("HOME", str(login.parent.parent))
-    for name in (*CLAUDE_TOKEN_VARIABLES, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CONFIG_DIR", "HYPERLOOM_SPECIALIST_USER"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(launch_env, "choose_agent_isolation", lambda **_kwargs: _bwrap())
-    cli = tmp_path / "cli" / "bin" / "claude"
-    cli.parent.mkdir(parents=True)
-    cli.write_text(_LOGIN_FILE_ONLY.format(login=login), encoding="utf-8")
-    cli.chmod(0o755)
-    return cli
-
-
-def _login_dispatcher(cli: Path) -> ss.SpecialistSubprocessDispatcher:
-    return ss.SpecialistSubprocessDispatcher(
-        ss.SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
-    )
-
-
-def _login_spawn(workspace: Path) -> ss.SpecialistSpawn:
-    return ss.SpecialistSpawn(
-        task_id=workspace.name,
-        workspace=workspace,
-        worktree=None,
-        worktree_base=None,
-        system_prompt="system",
-        user_prompt="the task",
-        deadline=Deadline.after(60.0),
-    )
-
-
-def _unconfined_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
-
-
-async def test_the_dispatcher_runs_a_claude_cli_with_only_its_login_file_unconfined_and_says_so_once(
-    tmp_path, login_file_only, caplog
-):
-    with caplog.at_level(logging.WARNING):
-        results = [await _login_dispatcher(login_file_only).run(_login_spawn(tmp_path / f"ws{n}")) for n in range(2)]
-
-    ran = [(result.error, result.exit_code, (result.done_payload or {}).get("summary")) for result in results]
-    assert ran == [("", 0, "ran")] * 2
-    assert [(tmp_path / f"ws{n}" / "login_seen").read_text(encoding="utf-8") for n in range(2)] == ["read\n"] * 2
-    warnings = _unconfined_warnings(caplog)
-    assert len(warnings) == 1 and warnings[0].endswith(f"({CLAUDE_LOGIN_UNCONFINED})"), warnings
-    assert session_isolation_lines() == (TWO_UNCONFINED_LOGINS,)
-
-
-async def test_the_dispatcher_refuses_a_claude_cli_with_only_its_login_file_where_it_must_be_isolated(
-    tmp_path, login_file_only, monkeypatch
-):
-    monkeypatch.setattr(agent_isolation._STATE, "hosted", True)
-
-    result = await _login_dispatcher(login_file_only).run(_login_spawn(workspace := tmp_path / "ws"))
-
-    assert result.exit_code is None
-    assert result.error == f"specialist agent runtime unavailable (backend=claude): {CLAUDE_LOGIN_REFUSAL}"
-    assert not (workspace / "login_seen").exists() and session_isolation_lines() == ()
-
-
-async def test_the_agent_runner_runs_a_claude_cli_with_only_its_login_file_unconfined_and_says_so_once(
-    tmp_path, login_file_only, caplog
-):
-    runner = make_runner(tmp_path / "session")
-    statuses, procs = [], []
-    with caplog.at_level(logging.WARNING):
-        for n in range(2):
-            handle = await runner.launch(make_spec(tmp_path / f"w{n}", task_id=f"t{n}", argv=(str(login_file_only),)))
-            statuses.append(await wait_finished(runner, handle))
-            await runner.collect(handle)
-            procs.append(handle.session.proc)
-
-    assert [(status.returncode, status.error) for status in statuses] == [(0, "")] * 2
-    assert not any(isinstance(proc, SandboxedProcess) for proc in procs)
-    assert [(tmp_path / f"w{n}" / "login_seen").read_text(encoding="utf-8") for n in range(2)] == ["read\n"] * 2
-    warnings = _unconfined_warnings(caplog)
-    assert len(warnings) == 1 and warnings[0].endswith(f"({CLAUDE_LOGIN_UNCONFINED})"), warnings
-    assert session_isolation_lines() == (TWO_UNCONFINED_LOGINS,)
-
-
-async def test_the_agent_runner_refuses_a_claude_cli_with_only_its_login_file_where_it_must_be_isolated(
-    tmp_path, login_file_only, monkeypatch
-):
-    monkeypatch.setattr(agent_isolation._STATE, "hosted", True)
-    runner = make_runner(tmp_path / "session")
-
-    with pytest.raises(AgentConfigError) as refused:
-        await runner.launch(make_spec(workspace := tmp_path / "w", argv=(str(login_file_only),)))
-
-    assert str(refused.value) == CLAUDE_LOGIN_REFUSAL
-    assert not (workspace / "login_seen").exists() and session_isolation_lines() == ()
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -770,28 +643,6 @@ def test_a_sandbox_whose_agent_carries_no_mark_is_not_waited_on(tmp_path):
         child.wait(timeout=5)
 
 
-def test_a_ray_actor_launch_opens_its_status_file_in_a_shell_and_dies_with_the_actor(tmp_path):
-    """``--die-with-parent`` stays whatever thread here builds the launch: the actor's thread starts bubblewrap."""
-    place = _place(tmp_path)
-    env = _env()
-    prepared = prepare_launch(_bwrap(), place, ["claude"], env)
-    try:
-        built: list = []
-        worker = threading.Thread(target=lambda: built.append(prepared.actor(["claude"], env)))
-        worker.start()
-        worker.join()
-        [spawn] = built
-        status_path = Path(spawn.argv[3])
-        assert spawn.argv[:3] == ["/bin/sh", "-c", 'exec 3>>"$0" && exec "$@"'] and spawn.argv[4] == FAKE_BWRAP
-        assert spawn.argv[spawn.argv.index("--json-status-fd") + 1] == "3"
-        assert "--die-with-parent" in spawn.argv and spawn.kwargs == {} and REAP_MARK_ENV not in spawn.env
-        assert status_path.parent.stat().st_mode & 0o777 == 0o700 and not status_path.exists()
-        assert isinstance(prepared.started(object()), SandboxedProcess)
-    finally:
-        prepared.release()
-    assert not status_path.parent.exists()
-
-
 def test_the_reap_reads_each_tiers_marks_its_own_way(monkeypatch):
     seen: list[str] = []
     monkeypatch.setattr(launch_env, "marked_pids", lambda key, value: seen.append(f"app:{value}") or [])
@@ -802,79 +653,6 @@ def test_the_reap_reads_each_tiers_marks_its_own_way(monkeypatch):
     PreparedLaunch(AccountIsolation(RunAs("u", 1, 1, (1,), "/h"))).marked_pids("c")
 
     assert seen == ["app:a", "app:b", "as:c"]
-
-
-class _ActorHere:
-    """A Ray GPU lease whose actor is this process: the actor's process manager starts the launch it is given, after
-    ``before`` (given the log's path) has run."""
-
-    def __init__(self, before: Any = None) -> None:
-        self.manager = ManagedServerProcess()
-        self.before = before
-        self.pid: int | None = None
-
-    def start_async(self, launch: Any) -> None:
-        if self.before is not None:
-            self.before(Path(launch.log_path))
-        self.pid = self.manager.start(
-            launch.cmd,
-            env=launch.env,
-            cwd=launch.cwd,
-            log_path=CreatedLog(launch.log_path, launch.log_identity),
-            stdin_path=launch.stdin_path,
-        )
-
-    def poll_started(self) -> int | None:
-        return self.pid
-
-    def is_alive(self) -> bool:
-        return self.manager.is_alive()
-
-    def exit_code(self) -> int | None:
-        return self.manager.exit_code()
-
-    def stop(self) -> bool:
-        return self.manager.stop()
-
-    def close(self) -> bool:
-        return self.manager.stop()
-
-
-_SAYS = """#!/bin/sh
-cat > /dev/null
-echo agent-output
-echo '{"summary": "ran", "proposal_set": []}' > specialist_done.json
-"""
-
-
-async def test_a_ray_actor_writes_the_agents_output_to_a_log_made_fresh_and_never_through_a_link_left_there(
-    tmp_path: Path,
-) -> None:
-    """A retry of a task finds its workspace as the last agent left it: a link at ``process.log`` is replaced, not
-    followed, and one put there after the app made the log, before the actor opens it, is refused."""
-    victim = tmp_path / "victim.txt"
-    victim.write_text("the app's own\n", encoding="utf-8")
-    workspace = tmp_path / "ws"
-    workspace.mkdir()
-    (workspace / "process.log").symlink_to(victim)
-    cli = tmp_path / "cli" / "claude"
-    cli.parent.mkdir()
-    cli.write_text(_SAYS, encoding="utf-8")
-    cli.chmod(0o755)
-
-    ran = await _login_dispatcher(cli).run(replace(_login_spawn(workspace), gpu_lease=_ActorHere()))
-
-    def swap(log: Path) -> None:
-        log.unlink()
-        log.symlink_to(victim)
-
-    raced = await _login_dispatcher(cli).run(replace(_login_spawn(tmp_path / "ws2"), gpu_lease=_ActorHere(swap)))
-
-    assert ran.error == "" and ran.exit_code == 0 and ran.done_payload["summary"] == "ran"
-    log = workspace / "process.log"
-    assert not log.is_symlink() and "agent-output" in log.read_text(encoding="utf-8")
-    assert raced.error == "failed to submit specialist GPU actor: OSError(40, 'Too many levels of symbolic links')"
-    assert victim.read_text(encoding="utf-8") == "the app's own\n"
 
 
 def test_a_sandbox_gets_the_relay_of_its_own_network_and_never_the_apps_proxy_or_its_login(tmp_path):

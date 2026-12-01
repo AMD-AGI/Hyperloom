@@ -83,11 +83,7 @@ def test_empty_gateway_override_defers_to_the_environment(monkeypatch, override)
     monkeypatch.setenv("OPENAI_API_KEY", "openai")
 
     options = {} if override is None else {"gateway": override}
-    backend = CodexBackend(
-        codex_bin="/bin/true",
-        runtime=AgentRuntimeConfig(provider="codex", model="gpt-5.6", options=options),
-        bypass_sandbox=True,
-    )
+    backend = CodexBackend(runtime=AgentRuntimeConfig(provider="codex", model="gpt-5.6", options=options))
     gateway = backend._effective_gateway()
     assert gateway.base_url == "https://from-env/v1"
     assert gateway.key_env == "OPENAI_API_KEY"
@@ -100,13 +96,11 @@ def test_complete_gateway_override_wins(monkeypatch):
     monkeypatch.setenv("OPENAI_BASE_URL", "https://from-env/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "openai")
     backend = CodexBackend(
-        codex_bin="/bin/true",
         runtime=AgentRuntimeConfig(
             provider="codex",
             model="gpt-5.6",
             options={"gateway": {"base_url": "https://override/v1", "key_env": "OPENAI_API_KEY"}},
         ),
-        bypass_sandbox=True,
     )
     assert backend._effective_gateway().base_url == "https://override/v1"
 
@@ -159,6 +153,7 @@ def test_supervisor_backend_initialization_failure_reaches_the_runner(
     )
 
     supervisor_fn = make_supervisor_fn(
+        gpu_target="gfx942",
         program_md="Optimize the kernel.",
         backend="codex",
         config=config,
@@ -205,12 +200,13 @@ def test_supervisor_api_failure_is_not_parsed_or_repaired(
         fake_factory,
     )
     supervisor_fn = make_supervisor_fn(
+        gpu_target="gfx942",
         config=Config(
             workspace=str(tmp_path),
             agent_backend="codex",
             agent_model="gpt-codex-test",
             agent_precheck=False,
-        )
+        ),
     )
 
     with pytest.raises(SupervisorBackendFailure, match="^gateway unavailable$"):
@@ -270,7 +266,7 @@ def test_supervisor_provider_switch_clears_backend_specific_runtime(
         agent_options={"codex_only": True},
     )
 
-    supervisor_fn = make_supervisor_fn(backend="claude", config=config)
+    supervisor_fn = make_supervisor_fn(gpu_target="gfx942", backend="claude", config=config)
     asyncio.run(
         supervisor_fn(
             digest="iteration stalled",
@@ -338,6 +334,7 @@ def test_codex_supervisor_uses_shared_backend_config_and_usage(
     )
     usage = object()
     supervisor_fn = make_supervisor_fn(
+        gpu_target="gfx942",
         program_md="Optimize the kernel.",
         backend="codex",
         config=config,

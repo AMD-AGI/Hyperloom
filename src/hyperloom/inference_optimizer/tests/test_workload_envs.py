@@ -12,10 +12,13 @@ import pytest
 import yaml
 
 from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.inference_optimizer.framework_registry import server_args_env_name
 from hyperloom.inference_optimizer.recipe_snapshot_constants import KbTopology
 from hyperloom.orchestrator.actions.executors import _profile_setup as profile_setup
-from hyperloom.orchestrator.actions.executors import _workload_envs as we
+from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.orchestrator.state.base_launch import ServerBase
+from inference_suite.recipe.defaults import default_table
 
 from ._workload_envs_helpers import clear_env, materialize, write_config
 
@@ -73,15 +76,18 @@ def test_materialize_refuses_to_unset_pinned_workload_envs(tmp_path, monkeypatch
     """Unsetting TP/CONC would retarget the benchmark, not toggle a knob."""
     clear_env(monkeypatch)
     src = tmp_path / "base.yaml"
-    write_config(src, envs={"TP": 1, "CONC": 64, "SGLANG_TUNING_KNOB": "1"})
+    dataset = tmp_path / "prompts.jsonl"
+    dataset.write_text('{"prompt": "a"}\n', encoding="utf-8")
+    write_config(src, envs={"TP": 1, "CONC": 64, "DATASET_PATH": str(dataset), "SGLANG_TUNING_KNOB": "1"})
     bench = materialize(
         src,
         tmp_path / "out",
-        launch=we.LaunchLayer(unset_envs=["TP", "CONC", "RUN_EVAL", "SGLANG_TUNING_KNOB"]),
+        launch=we.LaunchLayer(unset_envs=["TP", "CONC", "RUN_EVAL", "DATASET_PATH", "SGLANG_TUNING_KNOB"]),
     )
     envs = bench["envs"]
 
     assert "TP" in envs
+    assert "DATASET_PATH" in envs
     assert "CONC" in envs
     assert "RUN_EVAL" in envs
     # A plain tuning knob is still removable; only the pins are protected.
@@ -169,6 +175,65 @@ def test_num_prompts_factor(monkeypatch, tmp_path, isl, osl, conc, factor):
     src = write_config(tmp_path / "cfg.yaml")
     bench = materialize(src, tmp_path / "out")
     assert bench["envs"]["NUM_PROMPTS"] == conc * factor
+
+
+def _export_dataset(monkeypatch, path):
+    """Export a dataset of 39 prompts at ``path``, a blank line among them, as a session's shell does."""
+    lines = [json.dumps({"prompt": f"question {index}"}) for index in range(39)]
+    path.write_text("\n".join([lines[0], "", *lines[1:]]) + "\n", encoding="utf-8")
+    clear_env(monkeypatch)
+    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
+    monkeypatch.setenv(DATASET_PATH_ENV, str(path))
+    return path
+
+
+@pytest.mark.parametrize("conc", [1, 64])
+def test_a_dataset_round_sends_every_prompt_of_the_file_once_at_any_concurrency(monkeypatch, tmp_path, conc):
+    _export_dataset(monkeypatch, tmp_path / "prompts.jsonl")
+    monkeypatch.setenv("CONC", str(conc))
+    # A count the shell exports is not an input of the round.
+    monkeypatch.setenv("NUM_PROMPTS", "7")
+
+    assert materialize(write_config(tmp_path / "cfg.yaml"), tmp_path / "out")["envs"]["NUM_PROMPTS"] == 39
+
+
+def test_a_count_the_point_or_the_caller_names_overrides_the_datasets(monkeypatch, tmp_path):
+    _export_dataset(monkeypatch, tmp_path / "prompts.jsonl")
+
+    own = materialize(write_config(tmp_path / "own.yaml", envs={"NUM_PROMPTS": 12}), tmp_path / "own")
+    # ``--extra-env NUM_PROMPTS=7`` serializes the pin and also exports it under its own name.
+    monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps({"NUM_PROMPTS": "7"}))
+    monkeypatch.setenv("NUM_PROMPTS", "7")
+    pinned = materialize(write_config(tmp_path / "pinned.yaml"), tmp_path / "pinned")
+
+    assert (own["envs"]["NUM_PROMPTS"], pinned["envs"]["NUM_PROMPTS"]) == (12, "7")
+
+
+def test_a_profile_round_keeps_its_capture_count_with_a_dataset(monkeypatch, tmp_path):
+    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
+    clear_env(monkeypatch)
+    monkeypatch.setenv("CONC", "32")
+    sized = materialize(src, tmp_path / "sized")["envs"]["NUM_PROMPTS"]
+    _export_dataset(monkeypatch, tmp_path / "prompts.jsonl")
+    monkeypatch.setenv("CONC", "32")
+
+    assert materialize(src, tmp_path / "dataset")["envs"]["NUM_PROMPTS"] == sized != 39
+
+
+def test_an_agentx_round_reads_no_dataset(monkeypatch, tmp_path):
+    """Its rounds replay traces whatever ``DATASET_PATH`` is set to, so a file that is not there fails nothing."""
+    _export_dataset(monkeypatch, tmp_path / "prompts.jsonl").unlink()
+    monkeypatch.setenv("HYPERLOOM_AGENTIC_BACKEND", "mlperf")
+    src = write_config(tmp_path / "cfg.yaml", framework="vllm")
+
+    bench = materialize(
+        src,
+        tmp_path / "out",
+        target=we.BenchmarkTarget(gpu_type="mi300x", model_path="/m"),
+        options=we.MaterializeOptions(agentx_mode=True),
+    )
+
+    assert bench["benchmark_script"] == "mlperf_agentic_client.sh"
 
 
 def test_server_args_merge_existing(monkeypatch, tmp_path):
@@ -259,6 +324,23 @@ def test_an_extra_env_ep_that_does_not_divide_tp_adds_no_flag(monkeypatch, tmp_p
     assert "EP=3 does not divide the launched TP=8" in caplog.text
 
 
+def test_an_operator_pin_wins_over_the_default_launch_tables_env(monkeypatch, tmp_path):
+    """``--extra-env VLLM_ROCM_USE_AITER=0`` reaches a vLLM round whose base is the default table's ``=1`` row."""
+    clear_env(monkeypatch)
+    row = default_table().row("vllm", "gfx950")
+    monkeypatch.setattr(we, "session_server_base", lambda: ServerBase(args=" ".join(row.args), env=row.env))
+    # ``--extra-env`` serializes the pin and also exports it under its own name.
+    monkeypatch.setenv(OPERATOR_EXTRA_ENV_VAR, json.dumps({"VLLM_ROCM_USE_AITER": "0"}))
+    monkeypatch.setenv("VLLM_ROCM_USE_AITER", "0")
+    src = write_config(tmp_path / "cfg.yaml", framework="vllm", envs={"EXTRA_VLLM_ARGS": "--max-num-seqs 256"})
+
+    envs = materialize(src, tmp_path / "out")["envs"]
+
+    assert row.env["VLLM_ROCM_USE_AITER"] == "1"
+    assert envs["VLLM_ROCM_USE_AITER"] == "0"
+    assert "--gpu-memory-utilization" in envs["EXTRA_VLLM_ARGS"].split()
+
+
 @pytest.mark.parametrize("operator_pin", [False, True])
 def test_materialize_leaves_multi_node_ep_to_the_launcher(monkeypatch, tmp_path, operator_pin):
     """The multi-node launcher passes EP itself; this pod's GPU count is not the cluster's TP."""
@@ -341,16 +423,7 @@ def test_profile_negative_delay_clamped(monkeypatch, tmp_path):
     # PROFILE triggers is_profile; bad RANDOM_RANGE_RATIO hits the except branch.
     src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1", "RANDOM_RANGE_RATIO": "not-a-float"})
     bench = materialize(src, tmp_path / "out")
-    assert "NUM_PROMPTS" in bench["envs"]
-
-
-def test_profile_max_iters_override(monkeypatch, tmp_path):
-    clear_env(monkeypatch)
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "8")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "4")
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out")
-    assert "NUM_PROMPTS" in bench["envs"]
+    assert json.loads(bench["envs"]["PROFILE_EXTRA_BODY"])["start_step"] == 0
 
 
 def test_a_synthetic_run_still_honors_the_delay_override(monkeypatch, tmp_path):
@@ -654,9 +727,6 @@ def test_quality_ref_zero_config_baseline_writes_session_ref(monkeypatch, tmp_pa
     assert bench["envs"]["XDIT_QUALITY_REF_WRITE"] == expected
 
 
-# Scriptable baseline sampling cost (measurement contract values)
-
-
 # ---- naming the client's tokenizer, only when HF cannot ----------------------
 
 
@@ -693,20 +763,20 @@ def _hf_mapping(monkeypatch):
 
 def test_a_model_type_transformers_cannot_map_names_its_tokenizer(tmp_path, _hf_mapping):
     """DeepSeek-V4 is the live case: HF raises KeyError before the first request."""
-    from hyperloom.orchestrator.actions.executors._workload_envs import _client_tokenizer_mode
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "deepseek_v4")) == "deepseek_v4"
 
 
 def test_a_model_type_transformers_knows_names_nothing(tmp_path, _hf_mapping):
     """The rule is model-agnostic: a resolvable model leaves the client argv alone."""
-    from hyperloom.orchestrator.actions.executors._workload_envs import _client_tokenizer_mode
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "llama")) == ""
 
 
 def test_an_unreadable_model_names_nothing(tmp_path):
-    from hyperloom.orchestrator.actions.executors._workload_envs import _client_tokenizer_mode
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(str(tmp_path / "absent")) == ""
     assert _client_tokenizer_mode("") == ""
@@ -720,7 +790,7 @@ def test_an_unknown_model_type_is_not_assumed_to_be_a_tokenizer_mode(tmp_path):
     exactly the way the unnamed tokenizer did. Those models are served by the
     trust-remote-code path instead.
     """
-    from hyperloom.orchestrator.actions.executors._workload_envs import _client_tokenizer_mode
+    from hyperloom.orchestrator.actions.executors.workload._workload_envs import _client_tokenizer_mode
 
     assert _client_tokenizer_mode(_write_model(tmp_path, "kimi_k25")) == ""
     assert _client_tokenizer_mode(_write_model(tmp_path, "some_future_model")) == ""

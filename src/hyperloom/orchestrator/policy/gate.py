@@ -3,82 +3,40 @@
 
 """PolicyGate — the single chokepoint every parsed Intent passes before any side effect.
 
-The gate decides synchronously from the intent, the role registry and static
-config, and makes no database call. Three rules need resources it cannot read
--- the bring-up round holding the machine, a specialist's GPU request and a
-lease extension -- and take their answer from ``policy/projection.py``. Those
-refusals are labelled advisory because they are read off a snapshot rather than
-off the resource, and they deny: the acquire at the side-effect boundary is the
-second gate, not the first one.
+The gate decides synchronously from the intent and static config, and makes no
+database call. A rule that needs a resource -- the bring-up round holding the
+machine, the pool a specialist leases its cards from -- is judged by the
+admission step that holds that resource.
 """
 
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from hyperloom.inference_optimizer import framework_registry
-from hyperloom.inference_optimizer.framework_paths import (
-    resolve_session_framework_root,
-    resolved_within,
-)
-from hyperloom_common.coerce import first_text
-from hyperloom.common.framework_arm import verdict_subject
+from hyperloom.inference_optimizer.framework_paths import resolved_within
 from hyperloom.common.visible_devices import detect_gpu_count
-from hyperloom.inference_optimizer.protocol.intent import ALLOWED_VERDICTS, EXTEND_LEASE_MAX_SEC, Intent, IntentType
+from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.protocol.action_surfaces import (
-    COORDINATOR_INTERNAL_ACTIONS,
+    AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS,
     COORDINATOR_OWNED_KERNEL_REQUEST_KINDS,
 )
-from ..mcp_tool_names import agent_tool_grant, qualified_context_tool_name
-from .projection import (
-    RULE_GPU_EXCEEDS_CAPACITY,
-    RULE_GPU_POOL_DISABLED,
-    RULE_LEASE_NOT_LIVE,
-    RULE_ROUND_IN_FLIGHT,
-    ResourceFacts,
-)
-from ..specialists.domains import (
-    KNOWLEDGE_DOMAIN_TAG_SET,
-    SPECIALIST_MAX_TURNS_HARD_CAP,
-    domain_for_tag,
-    get_domain,
-    normalize_dispatch_tags,
-)
-from .custom_specialist import deny_coordinator_dispatched_delegate, deny_search_under_custom_only
+from ..specialists.domains import normalize_dispatch_tags
+from .custom_specialist import deny_coordinator_dispatched_delegate
 from .denial import PolicyDenied
-from .send_message import deny_malformed_send_message
-from ..specialists.profile import (
-    SCOPE_DOMAIN as SPECIALIST_SCOPE_DOMAIN,
-    SCOPE_DOMAINS as SPECIALIST_SCOPE_DOMAINS,
-    SCOPE_FREEFORM as SPECIALIST_SCOPE_FREEFORM,
-    SCOPE_VALUES as SPECIALIST_SCOPE_VALUES,
+from ..specialists.profile import SCOPE_FREEFORM as SPECIALIST_SCOPE_FREEFORM
+from .validators import (
+    log_specialist_dispatch_coherence,
+    validate_freeform_task_description,
+    validate_gemm_tuning_request,
+    validate_prune_branch,
+    validate_specialist_framework,
 )
-from ..specialists.patch_safety import parse_patch_targets
-from ..state._shared_state.phase_state import gap_actionability_key
-
-if TYPE_CHECKING:  # pragma: no cover — type-only
-    from ..roles.agent_role import AgentRole
-
-
-log = logging.getLogger(__name__)
 
 
 # Specialist dispatch action name.
 SPECIALIST_ACTION_NAME: str = "specialist"
-
-# Orchestrator-side patch integration step (gated by a Critic verdict).
-INTEGRATE_PATCH_ACTION_NAME: str = "integrate_patch"
-
-# GEMM tuning action; the hook that guards it is called for every action, so it
-# needs its own name to answer only for itself.
-GEMM_TUNING_ACTION_NAME: str = "gemm_tuning"
-
-# Reference measurement action; the bring-up round guard is called for every
-# action too, and answers only for this one.
-BASELINE_ACTION_NAME: str = "baseline"
 
 
 # Specialist / Explore parallelism caps — single source of truth across layers.
@@ -99,30 +57,13 @@ def research_lane_ceiling() -> int:
     return RESEARCH_LANE_CEILING_FALLBACK
 
 
-# Verdicts that allow ``integrate_patch`` without an operator override (``advise`` = soft approval, ``approve`` = green light).
-INTEGRATE_PATCH_PERMISSIVE_VERDICTS: frozenset[str] = frozenset(
-    {
-        "approve",
-        "advise",
-    }
-)
-
-
-# Source roles allowed to dispatch a specialist via ``delegate{action='specialist'}``.
-SPECIALIST_DISPATCH_SOURCE_ALLOWLIST: frozenset[str] = frozenset({"orchestration"})
-
-# Free-form (``scope='freeform'``) sanity-gate limits; the real ceiling is the
-# research_lane capacity and the GPU specialist pool.
-SPECIALIST_FREEFORM_WAVE_MAX: int = 16
-SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS: int = 8000
-
 # Specialist task identity prefix: the dispatcher stamps ``specialist:<task_id>`` as the
 # source of a specialist result (explore parses the task_id back out), and a send_message
 # addressed to ``specialist:<task_id>`` is delivered to that specialist's inbox.
 SPECIALIST_FROM_AGENT_PREFIX: str = "specialist:"
 
 
-# R5 — external tool names no gated role may invoke as an action name.
+# R5 — external tool names a REQUEST may not carry as its kind.
 
 #: PR Monitor *readonly* surfaces.
 PR_MONITOR_TOOL_NAMES: frozenset[str] = frozenset(
@@ -142,31 +83,13 @@ PR_MONITOR_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
-#: Web tools. :meth:`PolicyGate.allowed_tools_for_agent` grants them to the
-#: orchestration agent as tools, never as action names.
+#: Web tools. The orchestration agent holds them as tools, never as action names.
 WEB_TOOL_NAMES: frozenset[str] = frozenset({"WebSearch", "WebFetch"})
 
 
-# REQUEST routing matrix: source role → allowed target_agents (only orchestration→kernel).
-REQUEST_ROUTING: dict[str, frozenset[str]] = {
-    "orchestration": frozenset({"kernel_agent"}),
-}
+# The agents a REQUEST may name as its ``target_agent``.
+REQUEST_TARGETS: frozenset[str] = frozenset({"kernel_agent"})
 
-
-# Critic-only: REVIEW_VERDICT
-REVIEW_VERDICT_SOURCE_ALLOWLIST: frozenset[str] = frozenset({"critic"})
-
-
-# prune_branch scopes. ``family`` retires the action for the rest of the run;
-# ``queued`` only drains the backlog and leaves the family usable.
-PRUNE_BRANCH_SCOPE_FAMILY: str = "family"
-PRUNE_BRANCH_SCOPE_QUEUED: str = "queued"
-PRUNE_BRANCH_ALLOWED_SCOPES: frozenset[str] = frozenset(
-    {
-        PRUNE_BRANCH_SCOPE_FAMILY,
-        PRUNE_BRANCH_SCOPE_QUEUED,
-    }
-)
 
 # SESSION_DIR path containment: PATH_LIKE_FIELDS must point inside session_dir
 # (checked recursively). SOURCE_LIKE_FIELDS are exempt -- they name framework
@@ -177,7 +100,6 @@ PATH_LIKE_FIELDS: frozenset[str] = frozenset(
         "candidates_path",
         "patch_path",
         "target_file",
-        "resolved_patch_targets",
         "config_path",
         "output_dir",
         "workspace",
@@ -195,14 +117,6 @@ PATH_LIKE_FIELDS: frozenset[str] = frozenset(
 # Exempt from path validation: where a patch may land is decided by the
 # integration step that applies it.
 SOURCE_LIKE_FIELDS: frozenset[str] = frozenset({"source_file", "framework_source_root"})
-
-# Coordinator-owned warm replay may deploy a KB patch into the active framework
-# checkout.  The exception is intentionally narrower than SOURCE_LIKE_FIELDS:
-# only target_file values paired with a patch downloaded into this session's
-# remote-recipe bundle are admitted, and only at dispatch-time for this action.
-_WARM_REPLAY_ACTION = "replay_warm_recipe"
-_REMOTE_RECIPE_FILES_PARTS = ("runtime", "remote_recipe", "files")
-_MAX_POLICY_PATCH_BYTES = 4 * 1024 * 1024
 
 
 # Multi-node profile trace dirs live outside session_dir but must be referenceable by trace_dir / main_trace_path / trace_input (runtime-resolved).
@@ -237,16 +151,11 @@ class PolicyGate:
     With a ``session_dir``, PATH_LIKE_FIELDS must resolve under it.
     """
 
-    role_registry: dict[str, "AgentRole"]
     session_dir: Path | None = None
-    shared_state: Any | None = None
-    # Default-constructed, the three resource rules refuse nothing and every
-    # attempt goes straight to its acquire.
-    resources: ResourceFacts = field(default_factory=ResourceFacts)
 
     # Public API
     def validate_intent(self, from_agent: str, intent: Intent) -> None:
-        """Raise :class:`PolicyDenied` if the intent is not allowed (cheapest checks first: role → allowed_intents → structural → cross-source).
+        """Raise :class:`PolicyDenied` if the intent is not allowed (structural checks first, then paths).
 
         Args:
             from_agent (str): the identity of the emitting agent.
@@ -256,253 +165,50 @@ class PolicyGate:
             PolicyDenied: when the intent is not permitted; the ``rule``
                 attribute identifies which guard fired.
         """
-        role = self.role_registry.get(from_agent)
-        if role is None:
-            raise PolicyDenied(f"unknown agent {from_agent!r}", rule="role")
-
-        if intent.type not in role.allowed_intents:
-            raise PolicyDenied(
-                f"role={role.name!r} cannot emit intent_type={intent.type.value!r}",
-                rule="role",
-                hint=f"role {role.name!r} may emit: {', '.join(t.value for t in IntentType if t in role.allowed_intents)}.",
-            )
-
         payload = intent.payload or {}
 
         # Per-intent structural validators
         if intent.type == IntentType.DELEGATE:
-            self._validate_delegate(role, payload)
-        elif intent.type == IntentType.PROPOSE_ACTION:
-            self._validate_propose_action(role, payload)
-        elif intent.type == IntentType.SEND_MESSAGE:
-            deny_malformed_send_message(payload)
+            self._validate_delegate(payload)
         elif intent.type == IntentType.REQUEST:
-            self._validate_request(role, payload)
-        elif intent.type == IntentType.REVIEW_VERDICT:
-            self._validate_review_verdict(role, payload)
-        elif intent.type == IntentType.EXTEND_LEASE:
-            self._validate_extend_lease(payload)
+            self._validate_request(from_agent, payload)
         elif intent.type == IntentType.PRUNE_BRANCH:
-            self._validate_prune_branch(payload)
-        # ALERT carries no extra checks beyond the role gate.
+            validate_prune_branch(payload)
+        # ALERT carries no structural check.
 
         # Path-containment guard for PATH_LIKE_FIELDS in the payload.
-        self._validate_payload_paths(role, intent.type, payload)
-
-    def validate_dispatched_task(
-        self,
-        action_name: str,
-        params: dict[str, Any] | None,
-        *,
-        task_id: str = "",
-    ) -> None:
-        """Re-validate a persisted queued task before executor dispatch.
-
-        Defense-in-depth for forged ``coordinator.db`` rows: replays path
-        containment and structural delegate action gates. The agent-channel
-        guards are skipped because the task row does not persist the
-        originating role; they are enforced at intent ingress.
-
-        Args:
-            action_name: The task ``kind`` / delegate action name.
-            params: Task params deserialized from the DB row.
-            task_id: The persisted row's id; a bring-up dispatched as the holder
-                of an open round is not refused by that round.
-
-        Raises:
-            PolicyDenied: When the task fails path-containment or structural
-                delegate action validation.
-        """
-        kind = str(action_name or "").strip()
-        if not kind:
-            raise PolicyDenied("dispatched task missing kind", rule="payload")
-        params_dict = dict(params or {}) if isinstance(params, dict) else {}
-        payload = {"action_name": kind, "params": params_dict}
-        role = self.role_registry.get("orchestration")
-        if role is None:
-            raise PolicyDenied("unknown agent 'orchestration'", rule="role")
-        trusted_framework_targets: frozenset[str] = frozenset()
-        if kind == _WARM_REPLAY_ACTION:
-            trusted_framework_targets = self._validate_warm_replay_targets(params_dict)
-        self._validate_payload_paths(
-            role,
-            IntentType.DELEGATE,
-            payload,
-            trusted_framework_targets=trusted_framework_targets,
-        )
-        # Coordinator-dispatched internal actions get path checks only.
-        if kind in COORDINATOR_INTERNAL_ACTIONS:
-            return
-        self._validate_delegate(role, payload, check_source=False, task_id=task_id)
-
-    def allowed_tools_for_agent(self, agent_name: str) -> list[str]:
-        """Return the Claude tool list a reactor may use (Codex → []; Claude → emit_intent; orchestration also gets context-pull tools + sandboxed Read + web search).
-
-        The names come from :func:`agent_tool_grant`, so MCP tools carry the
-        ``mcp__<server>__<tool>`` prefix the runtime registers them under (as
-        :data:`PR_MONITOR_TOOL_NAMES` already does).
-
-        Args:
-            agent_name (str): the name of the agent whose tool list is
-                requested.
-
-        Returns:
-            list[str]: the allowed tool names (empty for unknown or no-tool
-                roles).
-        """
-        role = self.role_registry.get(agent_name)
-        if role is None:
-            return []
-        if role.no_tools:
-            return []
-        return agent_tool_grant(agent_name)
+        self.validate_payload_paths(from_agent, intent.type, payload)
 
     # Per-intent validators
-    def _validate_delegate(
-        self,
-        role: "AgentRole",
-        payload: dict[str, Any],
-        *,
-        check_source: bool = True,
-        task_id: str = "",
-    ) -> None:
-        """Shared delegate validation for intents and dispatched task rows.
+    def _validate_delegate(self, payload: dict[str, Any]) -> None:
+        """Validate a ``DELEGATE`` intent: it names an action, and a specialist dispatch keeps its contract.
 
         Args:
-            role: The resolved role of the emitting agent.
-            payload: Delegate payload with ``action_name`` and optional
-                ``params``.
-            check_source: When True, enforce the guards that only apply to an
-                agent-emitted intent. Dispatch replay passes False because the
-                task row does not persist the originating role.
-            task_id: The dispatched row's id, when there is one; a bring-up
-                that holds the open round is not refused by that round.
+            payload: Delegate payload with ``action_name`` and optional ``params``.
         """
-        if not role.can_delegate_side_effects:
-            raise PolicyDenied(
-                f"role={role.name!r} cannot delegate side-effecting actions",
-                rule="role",
-            )
         action_name = str(payload.get("action_name", "")).strip()
         if not action_name:
             raise PolicyDenied("delegate intent missing action_name", rule="payload")
-        if check_source:
-            deny_search_under_custom_only(self.shared_state, action_name)
         # ``specialist`` bypasses the catalogue; ``_validate_specialist_dispatch`` owns its contract.
         if action_name == SPECIALIST_ACTION_NAME:
             params = payload.get("params")
-            # Ingress only: the Coordinator's own rows for these specialists are replayed here at dispatch.
-            if check_source and isinstance(params, dict):
+            if isinstance(params, dict):
                 deny_coordinator_dispatched_delegate(params)
-            self._validate_specialist_dispatch(role, payload)
-            return
-        # ``integrate_patch`` requires a non-reject Critic verdict.
-        if action_name == INTEGRATE_PATCH_ACTION_NAME:
-            self._validate_integrate_patch_critic_gate(payload)
-        # Outside ``check_source``: a forged row is exactly the second bring-up
-        # the round exists to keep off the machine, and the row that holds the
-        # round is admitted by its own id rather than by skipping the channel.
-        self._validate_baseline_not_mid_round(action_name, task_id=task_id)
-        self._validate_gemm_tuning_action(action_name, intent_kind="delegate")
-        if check_source:
-            self._validate_coordinator_managed_action(action_name, intent_kind="delegate")
-        # R5 — block a delegate whose action_name invokes an external tool.
-        self._validate_tool_whitelist_collision(role.name, action_name)
+            self._validate_specialist_dispatch(payload)
 
-    def _validate_propose_action(self, role: "AgentRole", payload: dict[str, Any]) -> None:
-        """Validate a ``PROPOSE_ACTION`` intent (the advisory channel).
+    def _validate_request(self, from_agent: str, payload: dict[str, Any]) -> None:
+        """Validate a ``REQUEST`` intent.
 
-        Requires ``action_name``, then mirrors the delegate channel's
-        per-action source, GEMM-tuning ownership and external-tool collision
-        gates so an LLM cannot sidestep them by proposing instead of
-        delegating.
+        Checks that ``target_agent`` is in :data:`REQUEST_TARGETS`, that
+        ``kind`` is present and is not a Coordinator-owned lane. GEMM-tuning
+        ownership and external-tool collision guards are applied to the kind
+        as well, and any kind left that the kernel agent has no handler for is
+        refused. Refused here, such a request is a denial; answered past the
+        gate with a failed reply, it would enter the failure ledger and the
+        recipe's ``what_failed``.
 
         Args:
-            role (AgentRole): the resolved role of the emitting agent.
-            payload (dict[str, Any]): the propose_action payload, expected
-                to carry ``action_name`` and optional ``params``.
-
-        Returns:
-            None: returns silently when the proposal is permitted.
-
-        Raises:
-            PolicyDenied: if ``action_name`` is missing or fails one of the
-                mirrored action gates.
-        """
-        action_name = str(payload.get("action_name", "")).strip()
-        if not action_name:
-            raise PolicyDenied("propose_action missing action_name", rule="payload")
-        deny_search_under_custom_only(self.shared_state, action_name)
-        self._validate_coordinator_managed_action(action_name, intent_kind="propose_action")
-        self._validate_baseline_not_mid_round(action_name)
-        self._validate_gemm_tuning_action(action_name, intent_kind="propose_action")
-        # R5 — defense in depth on propose_action.
-        self._validate_tool_whitelist_collision(role.name, action_name)
-
-    def _validate_coordinator_managed_action(self, action_name: str, *, intent_kind: str) -> None:
-        """Deny an agent-initiated copy of an action the Coordinator dispatches itself.
-
-        Phase-independent: these actions carry their own entry conditions and
-        SharedState accounting, which a second run would skip.
-
-        Args:
-            action_name: The proposed/delegated action name.
-            intent_kind: The channel it arrived on, for the message.
-
-        Raises:
-            PolicyDenied: when ``action_name`` is Coordinator-managed.
-        """
-        if action_name not in COORDINATOR_INTERNAL_ACTIONS:
-            return
-        raise PolicyDenied(
-            f"action {action_name!r} is Coordinator-managed and not LLM-proposable ({intent_kind})",
-            rule="coordinator_managed_action",
-            hint="read the outcome in SharedState rather than ordering a second run.",
-        )
-
-    def _validate_baseline_not_mid_round(self, action_name: str, *, task_id: str = "") -> None:
-        """Deny a baseline while a bring-up round holds the machine.
-
-        A second bring-up fights the first for the same cards and ports, and a
-        specialist rewriting the framework underneath the round leaves the
-        anchor describing neither the old stack nor the new one. The round's
-        own holder is admitted: it already won the acquire ``RoundStore.open``
-        decides.
-
-        Args:
-            action_name: The proposed, delegated or dispatched action name.
-            task_id: The dispatched row's id; empty on the agent channels,
-                where no row exists yet.
-
-        Raises:
-            PolicyDenied: When a round was holding the machine at the last
-                update and this attempt is not its holder.
-        """
-        if action_name != BASELINE_ACTION_NAME:
-            return
-        facts = self.resources
-        if not facts.round_excludes or (task_id and task_id == facts.excluding_round_holder):
-            return
-        raise PolicyDenied(
-            (
-                f"baseline: bring-up round {facts.excluding_round_id!r} "
-                f"(holder={facts.excluding_round_holder!r}) holds the machine while its lease is live"
-            ),
-            rule=RULE_ROUND_IN_FLIGHT,
-            hint="Let the round settle; a second bring-up would fight it for the same cards and ports.",
-        )
-
-    def _validate_request(self, role: "AgentRole", payload: dict[str, Any]) -> None:
-        """Validate a ``REQUEST`` intent against the routing matrix.
-
-        Checks that the role may emit a REQUEST at all (per
-        :data:`REQUEST_ROUTING`), that ``target_agent`` is in the role's
-        allowed-target set, that ``kind`` is present and is not a
-        Coordinator-owned lane. GEMM-tuning ownership and external-tool
-        collision guards are applied to the kind as defense in depth.
-
-        Args:
-            role (AgentRole): the resolved role of the emitting agent.
+            from_agent (str): the emitting agent, named in the denial.
             payload (dict[str, Any]): the request payload, expected to
                 carry ``target_agent`` and ``kind``.
 
@@ -510,25 +216,20 @@ class PolicyGate:
             None: returns silently when the request is permitted.
 
         Raises:
-            PolicyDenied: if the role cannot emit REQUEST, the target is
-                missing/disallowed, ``kind`` is missing, or one of the
-                applied action guards fires.
+            PolicyDenied: if the target is missing/disallowed, ``kind`` is
+                missing or has no handler, or one of the applied action guards
+                fires.
         """
-        targets = REQUEST_ROUTING.get(role.name)
-        if not targets:
-            raise PolicyDenied(
-                f"role={role.name!r} cannot emit REQUEST",
-                rule="request_role",
-            )
         target = str(payload.get("target_agent", "")).strip()
         if not target:
             raise PolicyDenied("request missing target_agent", rule="payload")
-        if target not in targets:
+        if target not in REQUEST_TARGETS:
             raise PolicyDenied(
-                f"role={role.name!r} cannot request target_agent={target!r} (allowed: {sorted(targets)!r})",
+                f"role={from_agent!r} cannot request target_agent={target!r} (allowed: {sorted(REQUEST_TARGETS)!r})",
                 rule="request_target",
             )
-        kind = str(payload.get("kind", "")).strip()
+        sent_kind = str(payload.get("kind", ""))
+        kind = sent_kind.strip()
         if not kind:
             raise PolicyDenied("request missing kind", rule="payload")
         if kind in COORDINATOR_OWNED_KERNEL_REQUEST_KINDS:
@@ -542,242 +243,55 @@ class PolicyGate:
                     "`integrate` the KEEPs it queues."
                 ),
             )
-        self._validate_gemm_tuning_action(kind, intent_kind="request")
-        # R5 — a REQUEST.kind cannot smuggle an external tool either.
-        self._validate_tool_whitelist_collision(role.name, kind)
-
-    def _validate_review_verdict(self, role: "AgentRole", payload: dict[str, Any]) -> None:
-        """Validate a ``REVIEW_VERDICT`` intent (Critic-only).
-
-        Enforces that the source role is on
-        :data:`REVIEW_VERDICT_SOURCE_ALLOWLIST`, that
-        ``target_proposal_msg_id`` is present, and that exactly one of the
-        single ``verdict`` field or the per-variant ``verdict_map`` is
-        supplied. Every verdict string (single or per-variant) must belong
-        to the closed :data:`ALLOWED_VERDICTS` vocabulary.
-
-        Args:
-            role (AgentRole): the resolved role of the emitting agent.
-            payload (dict[str, Any]): the review_verdict payload, carrying
-                ``target_proposal_msg_id`` and either ``verdict`` or
-                ``verdict_map``.
-
-        Returns:
-            None: returns silently when the verdict is well-formed.
-
-        Raises:
-            PolicyDenied: if the role is not a Critic, the target id is
-                missing, neither/both verdict forms are present, or a
-                verdict string is outside ``ALLOWED_VERDICTS``.
-        """
-        if role.name not in REVIEW_VERDICT_SOURCE_ALLOWLIST:
+        validate_gemm_tuning_request(kind)
+        self._validate_tool_whitelist_collision(from_agent, kind)
+        # Compared as sent: the router looks the handler up under the kind the request carries.
+        if sent_kind not in AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS:
+            valid_kinds = ", ".join(sorted(AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS))
             raise PolicyDenied(
-                f"role={role.name!r} cannot emit review_verdict (allowed: {sorted(REVIEW_VERDICT_SOURCE_ALLOWLIST)!r})",
-                rule="review_verdict_source",
+                f"request kind {sent_kind!r} has no kernel handler",
+                rule="request_kind",
+                hint=f"a kernel request's kind is exactly one of: {valid_kinds}.",
             )
-        target = str(payload.get("target_proposal_msg_id", "")).strip()
-        if not target:
-            raise PolicyDenied(
-                "review_verdict missing target_proposal_msg_id",
-                rule="payload",
-            )
-        # Accept the single ``verdict`` or the per-variant ``verdict_map``.
-        has_single = "verdict" in payload
-        verdict_map = payload.get("verdict_map")
-        has_map = isinstance(verdict_map, dict) and bool(verdict_map)
-        if has_single == has_map:
-            raise PolicyDenied(
-                "review_verdict: exactly one of 'verdict' or 'verdict_map' must be present",
-                rule="payload",
-                hint=(
-                    "single-proposal review: emit {target_proposal_msg_id, "
-                    "verdict, reasoning, failure_reason_code?}. Explore batch "
-                    "review: emit {target_proposal_msg_id, verdict_map: "
-                    "{variant_name: {verdict, rationale?, "
-                    "failure_reason_code?}}}"
-                ),
-            )
-        if has_single:
-            verdict = str(payload.get("verdict", "")).strip()
-            if verdict not in ALLOWED_VERDICTS:
-                raise PolicyDenied(
-                    f"review_verdict.verdict={verdict!r} not in allowed set {sorted(ALLOWED_VERDICTS)!r}",
-                    rule="payload",
-                    hint=f"use one of {'/'.join(sorted(ALLOWED_VERDICTS))}",
-                )
-            return
-        # verdict_map path — every entry's verdict must be in the closed vocab.
-        for vname, entry in verdict_map.items():
-            v = str((entry or {}).get("verdict") or "").strip()
-            if v not in ALLOWED_VERDICTS:
-                raise PolicyDenied(
-                    f"review_verdict.verdict_map[{vname!r}].verdict="
-                    f"{v!r} not in allowed set "
-                    f"{sorted(ALLOWED_VERDICTS)!r}",
-                    rule="payload",
-                    hint=f"every per-variant verdict must be one of {'/'.join(sorted(ALLOWED_VERDICTS))}",
-                )
-
-    # GEMM tuning ownership
-    def _validate_gemm_tuning_action(
-        self,
-        action_name: str,
-        *,
-        intent_kind: str,
-    ) -> None:
-        """Refuse a model-proposed GEMM tuning run; the Coordinator owns the lane.
-
-        Applicability is still not pre-filtered here -- the producer decides
-        internally whether tuning applies to the workload. What this now refuses
-        is the *channel*: the lane is dispatched once at phase entry from a lane
-        budget, so a per-tick re-issue would spend time the allocation never
-        granted. Mirrors how the fusion lane is already closed.
-
-        Args:
-            action_name (str): the action name being checked.
-            intent_kind (str): the channel the action arrived on, used in the
-                error hint.
-
-        Raises:
-            PolicyDenied: When ``action_name`` is the GEMM tuning action.
-        """
-        # Called unconditionally for every action, so it answers only for its own.
-        if action_name != GEMM_TUNING_ACTION_NAME:
-            return
-        raise PolicyDenied(
-            f"{action_name!r} is a Coordinator-owned kernel lane and not model-requestable ({intent_kind})",
-            rule="phase_incompatible",
-            hint=(
-                "GEMM tuning is dispatched by the Coordinator at KERNEL entry once its "
-                "deterministic gate passes; it draws on a lane budget rather than a "
-                "per-request one, so it cannot be re-issued per tick."
-            ),
-        )
 
     # R5 — tool_whitelist_role
-    def _validate_tool_whitelist_collision(self, role_name: str, action_name: str) -> None:
-        """Reject an action name that names an external tool; no gated role may invoke one as an action.
+    def _validate_tool_whitelist_collision(self, role_name: str, kind: str) -> None:
+        """Reject a REQUEST kind that names an external tool.
 
         Args:
             role_name (str): the name of the emitting role.
-            action_name (str): the action name (or REQUEST ``kind``) being
-                checked.
+            kind (str): the request kind being checked.
 
         Raises:
-            PolicyDenied: when the name is a PR Monitor or web tool.
+            PolicyDenied: when the kind is a PR Monitor or web tool.
         """
-        if action_name not in PR_MONITOR_TOOL_NAMES | WEB_TOOL_NAMES:
+        if kind not in PR_MONITOR_TOOL_NAMES | WEB_TOOL_NAMES:
             return
         raise PolicyDenied(
-            f"role={role_name!r} cannot invoke tool {action_name!r}",
+            f"role={role_name!r} cannot invoke tool {kind!r}",
             rule="tool_whitelist_role",
             hint=(
-                f"Tool {action_name!r} is restricted to "
+                f"Tool {kind!r} is restricted to "
                 f"specialist sub-agents as an action name. The "
-                f"primary agents (orchestration / critic) reach KB / PR Monitor through the "
-                f"Coordinator-mediated KnowledgePlane facade instead; "
-                f"orchestration additionally holds WebSearch / WebFetch "
-                f"directly via allowed_tools_for_agent."
+                f"orchestration agent reaches KB / PR Monitor through the "
+                f"Coordinator-mediated KnowledgePlane facade instead, and "
+                f"additionally holds WebSearch / WebFetch "
+                f"directly as tools."
             ),
         )
 
-    def _validate_integrate_patch_critic_gate(
-        self,
-        payload: dict[str, Any],
-    ) -> None:
-        """Enforce a permissive Critic verdict on the patch's review subject.
+    def _validate_specialist_dispatch(self, payload: dict[str, Any]) -> None:
+        """Enforce the specialist-delegate contract (Inv-11.2): a freeform dispatch names its task.
 
         Args:
-            payload (dict[str, Any]): the integrate_patch intent payload
-                carrying ``params``.
-
-        Raises:
-            PolicyDenied: when ``params`` is malformed, name no review
-                subject, no Critic verdict is on record for it, or the verdict
-                is not in :data:`INTEGRATE_PATCH_PERMISSIVE_VERDICTS`.
-        """
-        params = payload.get("params") or {}
-        if not isinstance(params, dict):
-            raise PolicyDenied(
-                "integrate_patch: params must be a dict",
-                rule="integrate_patch_requires_critic_verdict",
-                hint=("pass params={specialist_task_id: <id>, ...}; see actions/integrate_patch.md"),
-            )
-        # Enablement build launch probe: an ``enablement_launch_only`` integrate
-        # runs the (already artifact-verified) built runtime through the runnable
-        # gate WITHOUT applying any patch. There is no specialist patch to
-        # attribute and nothing for the Critic to review, so the
-        # specialist_task_id + verdict requirement does not apply. Without this
-        # exemption the probe is denied ("specialist_task_id is required") and
-        # cancelled, so a successful from-source build never reaches KEEP.
-        if params.get("enablement_launch_only"):
-            return
-        sid = verdict_subject(params)
-        if not sid:
-            raise PolicyDenied(
-                "integrate_patch.params names no Critic review subject",
-                rule="integrate_patch_requires_critic_verdict",
-                hint=(
-                    "set params.specialist_task_id to the task_id of "
-                    "the completed specialist whose worktree carries "
-                    "the patches you want to apply, or "
-                    "params.framework_agent_candidate_id to the "
-                    "pre-screened upstream-PR candidate."
-                ),
-            )
-        ss = self.shared_state
-        verdict = ss.get_specialist_patch_verdict(sid) if ss is not None else ""
-        if not verdict:
-            raise PolicyDenied(
-                f"integrate_patch: no Critic verdict on record for subject={sid!r}",
-                rule="integrate_patch_requires_critic_verdict",
-                hint=(
-                    "Wait for the Critic to emit a "
-                    "review_verdict{target_proposal_msg_id=<patch "
-                    "proposal>, verdict=approve|reject|...} for this "
-                    "specialist. The Critic verdict "
-                    "is recorded on SharedState.specialist_patch_verdicts."
-                ),
-            )
-        if verdict.lower() not in INTEGRATE_PATCH_PERMISSIVE_VERDICTS:
-            raise PolicyDenied(
-                f"integrate_patch: Critic verdict for subject "
-                f"{sid!r} is {verdict!r}; integrate_patch only "
-                f"runs on "
-                f"{sorted(INTEGRATE_PATCH_PERMISSIVE_VERDICTS)!r}",
-                rule="integrate_patch_requires_critic_verdict",
-                hint=(
-                    "Either ask the Critic to re-review (next "
-                    "review_verdict overwrites this one), or drop the "
-                    "patch (specialist_done.patches_written=[])."
-                ),
-            )
-
-    def _validate_specialist_dispatch(
-        self,
-        role: "AgentRole",
-        payload: dict[str, Any],
-    ) -> None:
-        """Enforce the specialist-delegate contract (Inv-11.2): orchestration-only, gap_canonical_id required, max_turns ≤ cap.
-
-        Args:
-            role (AgentRole): the resolved role of the emitting agent.
             payload (dict[str, Any]): the delegate intent payload carrying
-                ``params`` (tags, scope, gap_canonical_id, max_turns, ...).
+                ``params`` (tags, scope, gap_canonical_id, task_description, ...).
 
         Raises:
-            PolicyDenied: when the role may not dispatch, params are malformed
-                or name an unregistered framework, the gap id is missing, or
-                max_turns exceeds the hard cap. Tag /
-                scope incoherence is logged rather than denied.
+            PolicyDenied: when params are malformed or name an unregistered
+                framework, or a freeform dispatch has no task description.
+                Tag / scope incoherence is logged rather than denied.
         """
-        if role.name not in SPECIALIST_DISPATCH_SOURCE_ALLOWLIST:
-            raise PolicyDenied(
-                f"role={role.name!r} cannot dispatch specialists "
-                f"(allowed: {sorted(SPECIALIST_DISPATCH_SOURCE_ALLOWLIST)!r})",
-                rule="specialist_dispatch_source",
-                hint="Only the Orchestration role may dispatch specialists.",
-            )
         params = payload.get("params") or {}
         if not isinstance(params, dict):
             raise PolicyDenied(
@@ -785,321 +299,21 @@ class PolicyGate:
                 rule="specialist_dispatch_source",
                 hint="pass params={tags, gap_canonical_id, ...} per §3.5 §6",
             )
-        _validate_specialist_framework(params)
+        validate_specialist_framework(params)
 
         scope_raw = str(params.get("scope") or "").strip().lower()
         # ``params.tags`` is canonical; ``params.domain`` is accepted as a single-tag alias.
         tags = normalize_dispatch_tags(params)
         # scope='freeform' has no domain anchor, and a bare dispatch (no scope, no
         # anchor) defaults to that cheap lane: both skip the tag / gap vocabulary
-        # checks for a mechanical sanity gate that still requires a task_description.
+        # checks and still require a task_description.
         if scope_raw == SPECIALIST_SCOPE_FREEFORM or not (scope_raw or tags):
-            self._validate_freeform_specialist_dispatch(params)
+            validate_freeform_task_description(params)
             return
 
         # Observed, not enforced: resolve_specialist_profile re-infers the scope
         # and the runner synthesizes an empty result for an unresolvable anchor.
-        self._log_specialist_dispatch_coherence(scope_raw, tags)
-
-        gap = str(params.get("gap_canonical_id") or params.get("gap") or "").strip()
-        # Backfill the gap id from the gaps[] ledger by matching the dispatch
-        # anchor against each gap's ``domain_hint``; only mutates on a match.
-        if not gap and not self._autofill_gap_from_ledger(params, tags):
-            raise PolicyDenied(
-                "delegate{action='specialist'}: params.gap_canonical_id required",
-                rule="specialist_dispatch_source",
-                hint=(
-                    "Provide a canonical gap id (e.g. "
-                    "'gap.attention.fp8_kv_cache.session-<sid>') so the "
-                    "specialist can anchor its KB traversal."
-                ),
-            )
-        validate_specialist_max_turns_raw(params.get("max_turns"), where="params.max_turns")
-
-        self._validate_specialist_gpu_request(params)
-
-    @staticmethod
-    def _log_specialist_dispatch_coherence(scope_raw: str, tags: list[str]) -> None:
-        """Log a tag / scope combination the specialist profile will re-infer."""
-        if not tags:
-            log.info("specialist dispatch declares a scope but no tags; profile will re-infer")
-        unknown_tags = [t for t in tags if t not in KNOWLEDGE_DOMAIN_TAG_SET]
-        if unknown_tags:
-            log.info(
-                "specialist dispatch carries out-of-vocabulary tag(s)=%r (known: %r)",
-                unknown_tags,
-                sorted(KNOWLEDGE_DOMAIN_TAG_SET),
-            )
-
-        if scope_raw and scope_raw not in SPECIALIST_SCOPE_VALUES:
-            log.info(
-                "specialist dispatch scope=%r not in %r; re-inferred from tags",
-                scope_raw,
-                sorted(SPECIALIST_SCOPE_VALUES),
-            )
-        elif scope_raw == SPECIALIST_SCOPE_DOMAINS and len(tags) < 2:
-            log.info("specialist dispatch scope='domains' with %d tag(s)=%r; profile will re-infer", len(tags), tags)
-        elif scope_raw == SPECIALIST_SCOPE_DOMAIN and len(tags) > 1:
-            log.info("specialist dispatch scope='domain' with %d tags=%r", len(tags), tags)
-
-    def _validate_specialist_gpu_request(self, params: dict[str, Any]) -> None:
-        """Validate a specialist's optional GPU request.
-
-        The request's shape is judged here: whether the dispatch needs cards at
-        all (:func:`requires_gpu`, the rule the dispatcher leases by) and whether
-        the count it names is positive.
-        The pool-size arms come off the projection;
-        ``SpecialistGpuPool.try_acquire`` hands out the cards.
-
-        Args:
-            params: The specialist dispatch ``params`` carrying ``needs_gpu``
-                and an optional ``gpu_count``.
-
-        Raises:
-            PolicyDenied: When ``gpu_count`` is not positive, or the request
-                exceeds the pool the projection last saw.
-        """
-        from ..specialists.profile import (
-            requires_gpu,
-            resolve_specialist_profile,
-            uses_whole_machine_gpu_lane,
-        )
-
-        if not requires_gpu(params):
-            return
-        reserves_bench_lane = resolve_specialist_profile(params).reserves_benchmark_lane
-        facts = self.resources
-        serving_tp = facts.serving_tp
-        whole_machine = uses_whole_machine_gpu_lane(params)
-        # Whole-machine bench specialists lease from ``framework_gpu_pool``, so
-        # their default count matches the dispatcher.
-        if whole_machine and serving_tp == 0:
-            default_gpu_count = facts.whole_machine_pool or 1
-        else:
-            default_gpu_count = serving_tp or 1
-        gpu_count_raw = params.get("gpu_count", default_gpu_count)
-        if gpu_count_raw is None or (isinstance(gpu_count_raw, str) and not gpu_count_raw.strip()):
-            gpu_count_raw = default_gpu_count
-        try:
-            gpu_count = int(gpu_count_raw)
-        except (TypeError, ValueError):
-            # The dispatcher re-parses with the same default.
-            log.info("specialist dispatch gpu_count=%r not an integer; using %d", gpu_count_raw, default_gpu_count)
-            gpu_count = int(default_gpu_count)
-        if gpu_count <= 0:
-            raise PolicyDenied(
-                "delegate{action='specialist'}: gpu_count must be > 0 when needs_gpu=true",
-                rule="specialist_gpu_request_invalid",
-            )
-        # A bench specialist gets at least serving TP whatever it asked for:
-        # it takes the serving lane with it, so a smaller lease cannot run.
-        if reserves_bench_lane and serving_tp > gpu_count:
-            gpu_count = serving_tp
-        if not facts.read:
-            # Nothing has read the pool sizes, so there is no pool size to
-            # judge against; the acquire refuses if the pool cannot fund it.
-            return
-        if facts.gpu_specialist_capacity <= 0 and not (whole_machine and facts.whole_machine_pool > 0):
-            raise PolicyDenied(
-                "delegate{action='specialist'}: needs_gpu=true but the GPU specialist pool is disabled",
-                rule=RULE_GPU_POOL_DISABLED,
-                hint=("Start the session with --gpu-specialist-capacity > 0 before dispatching GPU specialists."),
-            )
-        pool_size = facts.whole_machine_pool if whole_machine else facts.gpu_specialist_pool
-        pool_desc = "whole-machine GPU pool" if whole_machine else "serving-disjoint GPU specialist pool"
-        if gpu_count > pool_size:
-            raise PolicyDenied(
-                (
-                    f"delegate{{action='specialist'}}: effective gpu_count={gpu_count} "
-                    f"exceeds {pool_desc} size={pool_size} (configured "
-                    f"capacity={facts.gpu_specialist_capacity}, serving_tp={facts.serving_tp})"
-                ),
-                rule=RULE_GPU_EXCEEDS_CAPACITY,
-                hint=(
-                    "Lower params.gpu_count for non-bench probes, omit it for bench "
-                    "specialists only when the pool has at least serving TP free "
-                    "cards, or start a session with a larger GPU pool."
-                ),
-            )
-
-    def _autofill_gap_from_ledger(
-        self,
-        params: dict[str, Any],
-        tags: list[str],
-    ) -> str:
-        """Backfill ``params.gap_canonical_id`` from the gaps[] ledger.
-
-        Matches the dispatch anchor (domain key, its kb_anchor, and the
-        knowledge-domain ``tags``) against each gap's ``domain_hint``. Among the
-        matches, prefers the most actionable: highest severity, then the
-        least-attempted, then the oldest (most-stalled) gap. Mutates ``params``
-        in place and returns the chosen canonical id (``""`` when nothing
-        matches, leaving the caller's required-gap rejection intact).
-
-        Args:
-            params (dict[str, Any]): the dispatch ``params``; mutated in place
-                with the chosen ``gap_canonical_id`` when a match is found.
-            tags (list[str]): the knowledge-domain tags used to build the anchor
-                candidate set.
-
-        Returns:
-            str: the chosen canonical gap id, or ``""`` when no gap matches.
-        """
-        state = self.shared_state
-        gaps = list(getattr(state, "gaps", None) or []) if state is not None else []
-        if not gaps:
-            return ""
-
-        # Build the anchor candidate set the gap's domain_hint may name.
-        candidates: set[str] = set()
-        domain_key = first_text(params.get("domain"))
-        if domain_key:
-            candidates.add(domain_key.lower())
-            d = get_domain(domain_key)
-            if d and d.kb_anchor:
-                candidates.add(d.kb_anchor.lower())
-        for t in tags:
-            t_l = str(t).strip().lower()
-            if t_l:
-                candidates.add(t_l)
-            dt = domain_for_tag(t)
-            if dt:
-                candidates.add(dt.key.lower())
-                if dt.kb_anchor:
-                    candidates.add(dt.kb_anchor.lower())
-        if not candidates:
-            return ""
-
-        matches = [
-            g
-            for g in gaps
-            if isinstance(g, dict)
-            and first_text(g.get("canonical_id"))
-            and first_text(g.get("domain_hint")).lower() in candidates
-        ]
-        if not matches:
-            return ""
-        matches.sort(key=gap_actionability_key)
-        # Every match carries a non-empty canonical id.
-        chosen = first_text(matches[0].get("canonical_id"))
-        params["gap_canonical_id"] = chosen
-        return chosen
-
-    def _validate_freeform_specialist_dispatch(
-        self,
-        params: dict[str, Any],
-    ) -> None:
-        """Lightweight mechanical sanity gate for ``scope='freeform'``
-        specialists. Free-form dispatches carry no domain/tag/gap anchor, so this
-        validates only structural shape: a single ``task_description`` or a
-        ``tasks=[...]`` wave (bounded by SPECIALIST_FREEFORM_WAVE_MAX), each
-        with a non-empty, length-bounded description.
-
-        Args:
-            params (dict[str, Any]): the freeform dispatch ``params`` carrying a
-                single ``task_description`` or a ``tasks`` wave.
-
-        Raises:
-            PolicyDenied: when the GPU request fails, the wave is too large, or
-                a task description is empty / too long.
-        """
-        # Freeform applies the same max_turns contract as domain dispatches.
-        # Per-task overrides in a wave are checked per entry below.
-        validate_specialist_max_turns_raw(params.get("max_turns"), where="params.max_turns")
-        self._validate_specialist_gpu_request(params)
-        wave = params.get("tasks")
-        # A malformed or empty wave falls through to the single-task path in the
-        # fan-out, which re-checks shape per entry.
-        if isinstance(wave, list) and wave:
-            if len(wave) > SPECIALIST_FREEFORM_WAVE_MAX:
-                raise PolicyDenied(
-                    f"delegate{{action='specialist',scope='freeform'}}: wave "
-                    f"size={len(wave)} exceeds cap "
-                    f"{SPECIALIST_FREEFORM_WAVE_MAX}",
-                    rule="specialist_freeform_wave_too_large",
-                    hint=(f"Split the wave into batches of at most {SPECIALIST_FREEFORM_WAVE_MAX} tasks."),
-                )
-            for i, task in enumerate(wave):
-                validate_freeform_wave_task(task, index=i)
-                if isinstance(task, dict):
-                    validate_specialist_max_turns_raw(
-                        task.get("max_turns"),
-                        where=f"tasks[{i}].max_turns",
-                    )
-            return
-        desc = str(params.get("task_description") or "").strip()
-        self._check_freeform_task_description(desc, where="params")
-
-    @staticmethod
-    def _check_freeform_task_description(desc: str, *, where: str) -> None:
-        """Per-task structural checks for a free-form ``task_description``: non-empty and length-bounded.
-
-        Args:
-            desc (str): the freeform task description to validate.
-            where (str): a label identifying the source location, used in error
-                messages.
-
-        Raises:
-            PolicyDenied: when ``desc`` is empty or exceeds the length cap.
-        """
-        if not desc:
-            raise PolicyDenied(
-                f"delegate{{action='specialist',scope='freeform'}}: {where} task_description must be non-empty",
-                rule="specialist_freeform_empty_description",
-                hint=("Each freeform task needs a natural-language task_description (the whole mandate)."),
-            )
-        if len(desc) > SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS:
-            raise PolicyDenied(
-                f"delegate{{action='specialist',scope='freeform'}}: "
-                f"{where} task_description is {len(desc)} chars > cap "
-                f"{SPECIALIST_FREEFORM_TASK_DESC_MAX_CHARS}",
-                rule="specialist_freeform_description_too_long",
-            )
-
-    def _validate_extend_lease(self, payload: dict[str, Any]) -> None:
-        """Validate an ``EXTEND_LEASE`` intent.
-
-        The per-step bound is static config; whether the task still holds a
-        lease comes off the projection, and ``TaskRegistry.extend_lease``
-        applies the extension.
-
-        Args:
-            payload: The payload carrying ``task_id``, ``extra_sec`` and an
-                optional ``reason``.
-
-        Raises:
-            PolicyDenied: When ``task_id`` is missing, ``extra_sec`` is not a
-                positive integer within :data:`EXTEND_LEASE_MAX_SEC`, or no
-                such task was running when the projection was taken.
-        """
-        running_tasks = qualified_context_tool_name("get_running_tasks")
-        task_id = str(payload.get("task_id", "")).strip()
-        if not task_id:
-            raise PolicyDenied("extend_lease missing task_id", rule="payload")
-        try:
-            extra_sec = int(payload.get("extra_sec") or 0)
-        except (TypeError, ValueError) as exc:
-            raise PolicyDenied(
-                f"extend_lease extra_sec must be an integer, got {payload.get('extra_sec')!r}",
-                rule="payload",
-            ) from exc
-        if extra_sec <= 0 or extra_sec > EXTEND_LEASE_MAX_SEC:
-            raise PolicyDenied(
-                f"extend_lease extra_sec={extra_sec} outside (0, {EXTEND_LEASE_MAX_SEC}]",
-                rule="extend_lease_bounds",
-                hint=(
-                    f"Extend at most {EXTEND_LEASE_MAX_SEC}s per call; call again while the task runs to extend "
-                    f"further. Re-check {running_tasks} between steps."
-                ),
-            )
-        live = self.resources.live_task_ids
-        if live is None or task_id in live:
-            return
-        raise PolicyDenied(
-            f"extend_lease: task {task_id!r} was not running when the resource facts were read",
-            rule=RULE_LEASE_NOT_LIVE,
-            hint=f"Re-read {running_tasks}; a finished task's lease cannot be extended.",
-        )
+        log_specialist_dispatch_coherence(scope_raw, tags)
 
     def _path_under_session(self, value: str) -> bool:
         """Return whether a path resolves inside the active session_dir.
@@ -1130,145 +344,16 @@ class PolicyGate:
         """
         return any(resolved_within(value, p) for p in _trace_path_allowlist())
 
-    def _remote_recipe_files_root(self) -> Path | None:
-        """Return the session-owned root containing downloaded KB artifacts."""
-        try:
-            return self.session_dir.resolve().joinpath(*_REMOTE_RECIPE_FILES_PARTS)
-        except (OSError, RuntimeError):
-            return None
-
-    @staticmethod
-    def _patch_declared_targets(patch_path: Path) -> frozenset[str]:
-        """Read safe relative targets from unified-diff headers."""
-        try:
-            if not patch_path.is_file() or patch_path.stat().st_size > _MAX_POLICY_PATCH_BYTES:
-                return frozenset()
-            text = patch_path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return frozenset()
-
-        try:
-            return frozenset(parse_patch_targets(text).all)
-        except ValueError:
-            return frozenset()
-
-    def _framework_relative_candidates(self, target_file: str) -> frozenset[str]:
-        """Return the target path relative to this Session's active root."""
-        raw_root = resolve_session_framework_root()
-        if not raw_root:
-            return frozenset()
-        try:
-            target = Path(target_file).resolve()
-            root = Path(raw_root).resolve()
-            relative = target.relative_to(root)
-        except (OSError, RuntimeError):
-            return frozenset()
-        except ValueError:
-            return frozenset()
-        relative_posix = relative.as_posix()
-        return frozenset({relative_posix}) if relative_posix and relative_posix != "." else frozenset()
-
-    def _warm_replay_patch_key(self, raw_patch: Any, raw_targets: list[str]) -> str:
-        """Return the realpath of a warm-replay patch, which must lie inside the session KB download root."""
-        if not isinstance(raw_patch, str) or not raw_patch.strip():
-            raise PolicyDenied(
-                f"replay_warm_recipe resolved_patch_targets={raw_targets!r} has no patch_path",
-                rule="warm_replay_patch_missing",
-            )
-        kb_root = self._remote_recipe_files_root()
-        if kb_root is None or not resolved_within(raw_patch, str(kb_root)):
-            raise PolicyDenied(
-                f"replay_warm_recipe patch_path={raw_patch!r} is outside the session KB download root={kb_root!s}",
-                rule="warm_replay_patch_outside_kb_download",
-            )
-        try:
-            return str(Path(raw_patch).resolve())
-        except (OSError, RuntimeError) as exc:
-            raise PolicyDenied(
-                f"replay_warm_recipe patch_path={raw_patch!r} cannot be resolved",
-                rule="warm_replay_patch_outside_kb_download",
-            ) from exc
-
-    def _validate_warm_replay_targets(
-        self,
-        params: dict[str, Any],
-    ) -> frozenset[str]:
-        """Validate the sole framework-target exception for warm replay.
-
-        Every admitted target must resolve under the Session's active framework
-        root, be paired with a patch inside the session's downloaded KB bundle,
-        and correspond to a target declared by that patch.  The returned
-        realpaths are the only out-of-session ``target_file`` values accepted by
-        the generic recursive path guard.
-        """
-        if self.session_dir is None:
-            return frozenset()
-        plan = params.get("warm_kernel_plan") or []
-        if not isinstance(plan, list):
-            raise PolicyDenied(
-                "replay_warm_recipe warm_kernel_plan must be a list",
-                rule="warm_replay_plan_invalid",
-            )
-
-        admitted: set[str] = set()
-        patch_coverage: dict[str, tuple[frozenset[str], set[str]]] = {}
-        for index, entry in enumerate(plan):
-            raw_targets = _warm_plan_entry_targets(entry, index)
-            if not raw_targets:
-                continue
-
-            patch_key = self._warm_replay_patch_key(entry.get("patch_path"), raw_targets)
-            if patch_key not in patch_coverage:
-                patch_coverage[patch_key] = (self._patch_declared_targets(Path(patch_key)), set())
-            declared_targets, covered_targets = patch_coverage[patch_key]
-            for raw_target in raw_targets:
-                active_root = resolve_session_framework_root()
-                if not active_root or not resolved_within(raw_target, active_root):
-                    raise PolicyDenied(
-                        f"replay_warm_recipe target_file={raw_target!r} is outside the Session active framework root",
-                        rule="warm_replay_target_outside_framework_roots",
-                    )
-                target_candidates = self._framework_relative_candidates(raw_target)
-                if declared_targets.isdisjoint(target_candidates):
-                    raise PolicyDenied(
-                        f"replay_warm_recipe target_file={raw_target!r} does not "
-                        f"match patch targets={sorted(declared_targets)!r}",
-                        rule="warm_replay_patch_target_mismatch",
-                    )
-                covered_targets.update(target_candidates)
-                try:
-                    admitted.add(str(Path(raw_target).resolve()))
-                except (OSError, RuntimeError) as exc:
-                    raise PolicyDenied(
-                        f"replay_warm_recipe target_file={raw_target!r} cannot be resolved",
-                        rule="warm_replay_target_outside_framework_roots",
-                    ) from exc
-        for patch_key, (declared_targets, covered_targets) in patch_coverage.items():
-            uncovered = declared_targets - covered_targets
-            if uncovered:
-                raise PolicyDenied(
-                    f"replay_warm_recipe patch_path={patch_key!r} declares "
-                    f"targets with no matching target_file={sorted(uncovered)!r}",
-                    rule="warm_replay_patch_target_mismatch",
-                )
-        return frozenset(admitted)
-
-    def _validate_payload_paths(
-        self,
-        role: "AgentRole",
-        intent_type: IntentType,
-        payload: dict[str, Any],
-        *,
-        trusted_framework_targets: frozenset[str] = frozenset(),
-    ) -> None:
+    def validate_payload_paths(self, from_agent: str, intent_type: IntentType, payload: dict[str, Any]) -> None:
         """Walk payload (recursively); reject path-like values escaping session_dir. No-op when session_dir is None.
 
+        Run on every intent, and on the task params the Coordinator builds from
+        what a specialist delivered.
+
         Args:
-            role (AgentRole): the resolved role of the emitting agent, used in
-                error messages.
+            from_agent (str): the author of the payload, used in error messages.
             intent_type (IntentType): the intent type, used in error messages.
-            payload (dict[str, Any]): the intent payload to walk for path-like
-                fields.
+            payload (dict[str, Any]): the payload to walk for path-like fields.
 
         Raises:
             PolicyDenied: when a path-like value escapes session_dir and the
@@ -1309,28 +394,19 @@ class PolicyGate:
                 return
             if key not in PATH_LIKE_FIELDS:
                 return
-            self._check_payload_path(role, intent_type, key, node, trusted_framework_targets)
+            self._check_payload_path(from_agent, intent_type, key, node)
 
         visit(payload, ())
 
-    def _check_payload_path(
-        self, role: "AgentRole", intent_type: IntentType, key: str, node: str, trusted_framework_targets: frozenset[str]
-    ) -> None:
+    def _check_payload_path(self, from_agent: str, intent_type: IntentType, key: str, node: str) -> None:
         """Reject one path-like payload value escaping session_dir and every allowlist its field may use."""
         if self._path_under_session(node):
             return
-        if key in {"target_file", "resolved_patch_targets"} and trusted_framework_targets:
-            try:
-                resolved = str(Path(node).resolve())
-            except (OSError, RuntimeError):
-                resolved = ""
-            if resolved in trusted_framework_targets:
-                return
         # Multi-node profile traces live outside session_dir; allow trace-input fields against the trace allowlist.
         if key in TRACE_PATH_LIKE_FIELDS and self._path_in_trace_allowlist(node):
             return
         raise PolicyDenied(
-            f"role={role.name!r} {intent_type.value} payload field "
+            f"role={from_agent!r} {intent_type.value} payload field "
             f"{key!r}={node!r} escapes session_dir={self.session_dir!s}",
             rule="path_outside_session_dir",
             hint=(
@@ -1341,155 +417,11 @@ class PolicyGate:
             ),
         )
 
-    def _validate_prune_branch(self, payload: dict[str, Any]) -> None:
-        """Validate the family and scope of an orchestration prune request."""
-        family = str(payload.get("family", "")).strip()
-        if not family:
-            raise PolicyDenied("prune_branch missing family", rule="payload")
-        scope = str(payload.get("scope") or PRUNE_BRANCH_SCOPE_FAMILY).strip()
-        if scope not in PRUNE_BRANCH_ALLOWED_SCOPES:
-            raise PolicyDenied(
-                f"prune_branch scope={scope!r} not allowed (allowed: {sorted(PRUNE_BRANCH_ALLOWED_SCOPES)!r})",
-                rule="prune_scope",
-                hint=(
-                    f"{PRUNE_BRANCH_SCOPE_FAMILY!r} retires the action for "
-                    f"the rest of the run; {PRUNE_BRANCH_SCOPE_QUEUED!r} "
-                    f"only cancels the queued backlog."
-                ),
-            )
-
-
-def _warm_plan_entry_targets(entry: Any, index: int) -> list[str]:
-    """The ``resolved_patch_targets`` of one warm-kernel plan entry, ``[]`` when it names none.
-
-    Raises:
-        PolicyDenied: When the entry is not an object or its targets are not a flat non-empty string list.
-    """
-    if not isinstance(entry, dict):
-        raise PolicyDenied(
-            f"replay_warm_recipe warm_kernel_plan[{index}] must be an object",
-            rule="warm_replay_plan_invalid",
-        )
-    raw_targets = entry.get("resolved_patch_targets")
-    if not raw_targets:
-        return []
-    if not isinstance(raw_targets, list) or not all(
-        isinstance(target, str) and target.strip() for target in raw_targets
-    ):
-        raise PolicyDenied(
-            f"replay_warm_recipe warm_kernel_plan[{index}].resolved_patch_targets must be a flat non-empty string list",
-            rule="warm_replay_plan_invalid",
-        )
-    return raw_targets
-
-
-def _validate_specialist_framework(params: dict[str, Any]) -> None:
-    """Refuse a specialist dispatch whose ``params.framework`` the registry does not know.
-
-    The specialist resolves the source tree it patches from that name, and a
-    dispatch that omits it inherits the session's.
-
-    Args:
-        params: The specialist dispatch ``params``.
-
-    Raises:
-        PolicyDenied: When ``params.framework`` is present and not registered.
-    """
-    if "framework" in params and not framework_registry.is_supported(params["framework"]):
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: params.framework={params['framework']!r} is not a registered framework",
-            rule="specialist_framework_unregistered",
-            hint=(
-                "Omit params.framework to dispatch against the session's framework, "
-                f"or pass one of {list(framework_registry.names())!r}."
-            ),
-        )
-
-
-def validate_specialist_max_turns_raw(
-    max_turns_raw: Any,
-    *,
-    where: str,
-) -> None:
-    """Validate an optional specialist ``max_turns`` dial.
-
-    Args:
-        max_turns_raw: Raw ``max_turns`` value from dispatch params, or ``None``.
-        where: Label used in error messages (e.g. ``params.max_turns``).
-
-    Raises:
-        PolicyDenied: When the value is not an int, is negative, or exceeds
-            :data:`SPECIALIST_MAX_TURNS_HARD_CAP`.
-    """
-    if max_turns_raw is None:
-        return
-    try:
-        max_turns = int(max_turns_raw)
-    except (TypeError, ValueError) as exc:
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: {where} max_turns must be int, got {max_turns_raw!r}",
-            rule="specialist_dispatch_source",
-        ) from exc
-    if max_turns < 0:
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: {where} max_turns={max_turns} must be >= 0",
-            rule="specialist_dispatch_source",
-            hint=(
-                "Use a non-negative integer. "
-                "0 = unbounded (bounded by the wall-clock budget); "
-                "omit max_turns to use the default turn cap."
-            ),
-        )
-    if max_turns > SPECIALIST_MAX_TURNS_HARD_CAP:
-        raise PolicyDenied(
-            f"delegate{{action='specialist'}}: {where} max_turns={max_turns} "
-            f"exceeds the hard cap {SPECIALIST_MAX_TURNS_HARD_CAP}",
-            rule="specialist_dispatch_source",
-            hint=(
-                f"max_turns must be <= {SPECIALIST_MAX_TURNS_HARD_CAP} "
-                "(0 = unbounded; depth is bounded by the wall-clock "
-                "budget, so omit max_turns unless capping a probe early)."
-            ),
-        )
-
-
-def validate_freeform_wave_task(task: Any, *, index: int) -> str:
-    """Validate one entry in a freeform specialist ``tasks`` wave.
-
-    Args:
-        task: One wave entry; must be a dict with a non-empty description.
-        index: Zero-based index used in error messages.
-
-    Returns:
-        The normalized task description.
-
-    Raises:
-        PolicyDenied: When the entry is malformed or the description is
-            empty / too long.
-    """
-    if not isinstance(task, dict):
-        raise PolicyDenied(
-            f"delegate{{action='specialist',scope='freeform'}}: tasks[{index}] must be a dict",
-            rule="specialist_freeform_wave_invalid_task",
-            hint="Each wave entry must be an object with task_description.",
-        )
-    desc = str(task.get("task_description") or task.get("task_summary") or "").strip()
-    PolicyGate._check_freeform_task_description(desc, where=f"tasks[{index}]")
-    return desc
-
 
 __all__ = [
-    "INTEGRATE_PATCH_PERMISSIVE_VERDICTS",
     "PATH_LIKE_FIELDS",
-    "PRUNE_BRANCH_ALLOWED_SCOPES",
-    "PRUNE_BRANCH_SCOPE_FAMILY",
-    "PRUNE_BRANCH_SCOPE_QUEUED",
     "PolicyDenied",
     "PolicyGate",
-    "validate_freeform_wave_task",
-    "validate_specialist_max_turns_raw",
-    "REQUEST_ROUTING",
-    "REVIEW_VERDICT_SOURCE_ALLOWLIST",
     "TRACE_PATH_LIKE_FIELDS",
     "SOURCE_LIKE_FIELDS",
 ]

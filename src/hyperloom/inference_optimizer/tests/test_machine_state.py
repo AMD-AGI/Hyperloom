@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Coverage for machine_state pure helpers: escalate hints, budget normalization, time/budget remaining math,
-post-prelude target, and history-row builder.
+"""Coverage for machine_state pure helpers: budget normalization, time/budget remaining math, post-prelude target,
+and history-row builder.
 """
 
 from __future__ import annotations
@@ -10,14 +10,8 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.orchestrator.phases import machine_state as ps
-from hyperloom.orchestrator.state.shared_state import ESCALATE_HINT_VOCAB, SharedState, is_valid_escalate_hint
-
-
-def test_is_valid_escalate_hint() -> None:
-    assert is_valid_escalate_hint("not-a-real-hint") is False
-    # at least one vocab member should validate
-    some_vocab = next(iter(ESCALATE_HINT_VOCAB))
-    assert is_valid_escalate_hint(some_vocab) is True
+from hyperloom.orchestrator.phases import phase_transitions
+from hyperloom.orchestrator.state.shared_state import SharedState
 
 
 def test_normalize_budget_pct_defaults_and_filters() -> None:
@@ -27,34 +21,27 @@ def test_normalize_budget_pct_defaults_and_filters() -> None:
             ps.PHASE_FRAMEWORK_AGENT: 0.4,
             "BOGUS_PHASE": 0.5,  # unknown phase dropped
             ps.PHASE_KERNEL_AGENT: "bad",  # non-numeric dropped
-            ps.PHASE_SWEEP: 2.0,  # out of (0,1] dropped
+            ps.PHASE_CLOSE: 2.0,  # out of (0,1] dropped
         }
     )
     assert out[ps.PHASE_FRAMEWORK_AGENT] == 0.4
     assert "BOGUS_PHASE" not in out
     # A dropped entry falls back to its default rather than vanishing: a capped phase with no share would run to
-    # whatever it costs. ENABLEMENT carries no default, so it stays absent and uncapped.
+    # whatever it costs. ENABLEMENT and CYCLE_END carry no default, so they stay absent and uncapped.
     assert set(out) == set(ps.DEFAULT_PHASE_BUDGET_PCT)
-    assert ps.PHASE_ENABLEMENT not in out
-    assert out[ps.PHASE_SWEEP] == ps.DEFAULT_PHASE_BUDGET_PCT[ps.PHASE_SWEEP]
+    assert ps.PHASE_ENABLEMENT not in out and ps.PHASE_CYCLE_END not in out
+    assert out[ps.PHASE_CLOSE] == ps.DEFAULT_PHASE_BUDGET_PCT[ps.PHASE_CLOSE]
 
 
 def test_now_unix_injected() -> None:
     state = SharedState()
     state._now_unix = lambda: 1234.0  # type: ignore[attr-defined]
-    assert ps._now_unix(state) == 1234.0
+    assert ps.state_now_unix(state) == 1234.0
 
 
 def test_phase_started_unix_bad_value() -> None:
-    assert ps._phase_started_unix(SharedState(phase_started_unix="bad")) == 0.0
-    assert ps._phase_started_unix(SharedState(phase_started_unix=10.0)) == 10.0
-
-
-def test_pending_escalate_hint() -> None:
-    valid = next(iter(ESCALATE_HINT_VOCAB))
-    assert ps._pending_escalate_hint(SharedState(pending_escalate_hint=valid)) == valid
-    assert ps._pending_escalate_hint(SharedState(pending_escalate_hint="garbage")) == ""
-    assert ps._pending_escalate_hint(SharedState(pending_escalate_hint="")) == ""
+    assert ps.phase_started_unix(SharedState(phase_started_unix="bad")) == 0.0
+    assert ps.phase_started_unix(SharedState(phase_started_unix=10.0)) == 10.0
 
 
 def test_max_minutes_coercion() -> None:
@@ -168,11 +155,11 @@ def test_an_unarmed_anchor_between_legs_is_not_charged_for_the_idle_gap() -> Non
         (True, False, ps.PHASE_FRAMEWORK_AGENT),
         # --no-framework-agent collapses past the optimisation phase.
         (False, True, ps.PHASE_KERNEL_AGENT),
-        (False, False, ps.PHASE_SWEEP),
+        (False, False, ps.PHASE_CYCLE_END),
     ],
 )
 def test_post_prelude_target(optimize: bool, kernel: bool, target: str) -> None:
-    assert ps._post_prelude_target(optimize_enabled=optimize, kernel_enabled=kernel) == target
+    assert phase_transitions._post_prelude_target(optimize_enabled=optimize, kernel_enabled=kernel) == target
 
 
 def test_make_history_row() -> None:

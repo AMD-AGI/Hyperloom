@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for the universal patch-safety contract (diff structural checks, git grounding, missing-target detection,
-and quantitative-claim guards).
-"""
+"""Unit tests for the universal patch-safety contract (diff structural checks, git grounding, missing-target detection)."""
 
 from __future__ import annotations
 
@@ -14,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.orchestrator.specialists import patch_safety as ps
-from hyperloom.orchestrator.specialists import runner
+from hyperloom.orchestrator.specialists import patch_claims
 
 
 _DIFF = "diff --git a/foo.py b/foo.py\nindex 111..222 100644\n--- a/foo.py\n+++ b/foo.py\n@@ -1,2 +1,2 @@\n-old\n+new\n"
@@ -82,14 +80,6 @@ def test_patch_targets_missing_dev_null_exempt(tmp_path):
 
 
 # ---- regex helpers --------------------------------------------------------
-def test_numeric_claims():
-    text = "this gives 12% and 3.5x speedup of 4, 100ms latency"
-    hits = ps.numeric_claims(text)
-    assert any("%" in h for h in hits)
-    assert any("x" in h.lower() for h in hits)
-    assert ps.numeric_claims("") == []
-
-
 def test_is_unified_diff():
     assert ps.is_unified_diff(_DIFF) is True
     assert ps.is_unified_diff("just text") is False
@@ -102,13 +92,6 @@ def test_patch_escapes_tree():
     assert ps.patch_escapes_tree(abs_diff) == "/etc/passwd"
     dotdot = "--- a/../../escape.py\n+++ b/ok.py\n"
     assert ps.patch_escapes_tree(dotdot) == "../../escape.py"
-
-
-# ---- cross-domain rule descriptors ----------------------------------------
-def test_cross_domain_rule_descriptors():
-    desc = ps.cross_domain_rule_descriptors()
-    assert len(desc) == len(ps.CROSS_DOMAIN_RULES)
-    assert {"rule_id", "description", "failure_verdict", "failure_reason_code"} <= set(desc[0])
 
 
 # ---- vet_patches grounding verdicts ---------------------------------------
@@ -176,20 +159,12 @@ def test_patch_safety_report_notes():
             {"path": "p2", "verdict": ps.GROUND_MISSING_TARGET, "detail": "miss"},
         ],
         grounding={"p3": ps.GROUND_STALE},
-        numeric_warnings=["12%"],
-        forbidden_fields=["confidence"],
     )
     notes = rep.notes()
     joined = "\n".join(notes)
     assert "patch_safety_ungrounded" in joined
     assert "patch_safety_missing_target" in joined
     assert "patch_safety_stale" in joined
-    assert "patch_safety_numeric" in joined
-    assert "patch_safety_forbidden_fields" in joined
-
-
-def test_patch_safety_report_notes_empty():
-    assert ps.PatchSafetyReport().notes() == []
 
 
 # ---- proposals whose env files are not on disk -------------------------------
@@ -235,7 +210,6 @@ def test_admit_payload_books_the_gate_and_reports_the_env_drops(tmp_path):
     missing = str(tmp_path / "never_written.csv")
     payload = {
         "summary": "s",
-        "expected_gain_pct": 12,
         "proposal_set": [{"name": "tuned-gemm", "extra_envs": {"AITER_CONFIG_GEMM_BF16": missing}}],
     }
     vetted = (
@@ -245,153 +219,12 @@ def test_admit_payload_books_the_gate_and_reports_the_env_drops(tmp_path):
         False,
     )
     report = ps.admit_payload(payload, vetted, {"a.patch": "/src/vllm", "b.patch": "/src/vllm"})
-    assert payload["proposal_set"] == [] and "expected_gain_pct" not in payload
+    assert payload["proposal_set"] == []
     assert payload["patches_written"] == ["a.patch"] and payload["patch_roots"] == {"a.patch": "/src/vllm"}
     assert payload["patches_ungrounded"] == ["missing_target: b"]
     assert len(payload["proposals_env_ungrounded"]) == 1 and "patches_span_multiple_roots" not in payload
-    assert any("expected_gain_pct" in f for f in report.forbidden_fields)
     assert report.env_ungrounded == payload["proposals_env_ungrounded"]
     assert any(n.startswith("proposal_env_file_missing:") for n in report.notes())
-
-
-# ---- scan_numeric_claims ---------------------------------------------------
-def test_scan_numeric_claims():
-    payload = {
-        "summary": "gives 20% boost",
-        "proposal_set": [
-            {"expected_qualitative_argument": "3x faster"},
-            "not-a-dict",
-        ],
-    }
-    warnings = ps.scan_numeric_claims(payload)
-    assert any("%" in w for w in warnings)
-    assert any("x" in w.lower() for w in warnings)
-
-
-def test_scan_numeric_claims_empty():
-    assert ps.scan_numeric_claims({}) == []
-
-
-def test_the_numeric_scan_answers_only_the_question_no_one_else_answers():
-    """It used to return the same ``keys & FORBIDDEN_*`` intersection ``strip_forbidden_proposal_fields`` computes, for a caller that discarded it: one question with two implementations, free to drift apart."""
-    payload = {
-        "expected_gain": 12.0,
-        "summary": "gives 20% boost",
-        "proposal_set": [{"score": 1, "confidence": 0.9}],
-    }
-
-    assert ps.scan_numeric_claims(payload) == ["20%"]
-
-
-# ---- strip_forbidden_proposal_fields --------------------------------------
-def test_round_level_confidence_is_not_a_per_proposal_gain_claim():
-    """The output schema asks for a round-level self-assessment and the round audit records it, so stripping it at the top level only made our own template a violation."""
-    payload = {"confidence": 0.6, "proposal_set": [{"confidence": 0.4}]}
-
-    assert ps.strip_forbidden_proposal_fields(payload) == ["confidence"]
-    assert payload["confidence"] == 0.6
-    assert payload["proposal_set"][0] == {}
-
-
-def test_forbidden_fields_are_stripped_so_the_critic_cannot_reject_on_format():
-    payload = {
-        "expected_gain": 9.0,
-        "confidence": 0.6,
-        "summary": "keep me",
-        "proposal_set": [
-            {"name": "v1", "confidence": 0.4, "score": 3, "reason": "keep me too"},
-            "not-a-dict",
-        ],
-    }
-
-    removed = ps.strip_forbidden_proposal_fields(payload)
-
-    assert set(removed) == {"expected_gain", "confidence", "score"}
-    assert "expected_gain" not in payload
-    assert payload["confidence"] == 0.6  # round-level self-assessment survives
-    assert payload["summary"] == "keep me"
-    assert payload["proposal_set"][0] == {"name": "v1", "reason": "keep me too"}
-    assert payload["proposal_set"][1] == "not-a-dict"
-
-
-def test_a_gain_claim_under_the_coordinators_own_field_name_is_stripped_too():
-    """``predicted_gain_pct`` is the Coordinator's estimate on a propose_action intent, which is exactly what made it a convenient place for a specialist to put a number the guard was meant to strip."""
-    payload = {"proposal_set": [{"name": "v1", "predicted_gain_pct": 12.0, "reason": "keep me"}]}
-
-    removed = ps.strip_forbidden_proposal_fields(payload)
-
-    assert removed == ["predicted_gain_pct"]
-    assert payload["proposal_set"][0] == {"name": "v1", "reason": "keep me"}
-
-
-def test_stripping_a_clean_payload_changes_nothing():
-    payload = {"proposal_set": [{"name": "v1", "reason": "why"}]}
-
-    assert ps.strip_forbidden_proposal_fields(payload) == []
-    assert payload == {"proposal_set": [{"name": "v1", "reason": "why"}]}
-
-
-@pytest.mark.parametrize("payload", [None, [], "", 0])
-def test_stripping_tolerates_a_payload_that_is_not_a_dict(payload):
-    assert ps.strip_forbidden_proposal_fields(payload) == []
-
-
-# ---- quantitative_claim_rule_descriptor ------------------------------------
-def test_the_rule_the_critic_gets_lists_exactly_what_the_runner_strips():
-    """A hand-copied field list in the prompt is how the Critic came to reject over a field the runner never enforced."""
-    rule = ps.quantitative_claim_rule_descriptor()
-
-    assert set(rule["forbidden_proposal_fields"]) == set(ps.FORBIDDEN_PROPOSAL_FIELDS)
-
-
-def test_a_format_slip_is_advisory_not_a_reject():
-    rule = ps.quantitative_claim_rule_descriptor()
-
-    assert rule["failure_verdict"] == "advise"
-    assert rule["failure_reason_code"] == ps.QUANTITATIVE_CLAIM_REASON_CODE
-
-
-# ---- advisory_only_reason_codes --------------------------------------------
-def test_every_rule_that_asked_for_advice_is_enforceable():
-    codes = ps.advisory_only_reason_codes()
-
-    assert ps.QUANTITATIVE_CLAIM_REASON_CODE in codes
-    for rule in ps.cross_domain_rule_descriptors():
-        if rule["failure_verdict"] == ps.ADVISE_VERDICT:
-            assert rule["failure_reason_code"] in codes
-
-
-def test_a_rule_asking_for_a_reject_is_left_alone(monkeypatch):
-    """The set is derived from the descriptors, so a rule keeping ``reject`` stays out of it."""
-    hard = ps.CrossDomainRule(
-        rule_id="hard_guard",
-        description="a violation here is grounds for refusal",
-        failure_verdict="reject",
-        failure_reason_code="cross_domain_hard_guard",
-    )
-    monkeypatch.setattr(ps, "CROSS_DOMAIN_RULES", ps.CROSS_DOMAIN_RULES + (hard,))
-
-    codes = ps.advisory_only_reason_codes()
-
-    assert "cross_domain_hard_guard" not in codes
-    assert ps.QUANTITATIVE_CLAIM_REASON_CODE in codes
-
-
-def test_the_codes_carry_no_blank_entry():
-    assert "" not in ps.advisory_only_reason_codes()
-
-
-# ---- advisory_rules_govern -------------------------------------------------
-@pytest.mark.parametrize("action_name", ["specialist", "explore"])
-def test_the_rules_govern_the_proposal_kinds_they_are_written_about(action_name):
-    """``proposal_set[*]`` reaches review as a specialist proposal or the explore grid it is materialised into; the framework candidate is the one the quantitative-claim rule names by exception."""
-    assert ps.advisory_rules_govern(action_name) is True
-
-
-@pytest.mark.parametrize("action_name", ["integrate_patch", "kernel_opt", "sweep", "baseline", "", None])
-def test_integrate_patch_is_never_governed_by_an_advisory_rule(action_name):
-    """None of these carries a specialist ``proposal_set``, and holding an ``integrate_patch`` reject to ``advise`` would land the refused patch."""
-    assert ps.advisory_rules_govern(action_name) is False
 
 
 # ---- vet_patches ----------------------------------------------------------
@@ -561,7 +394,7 @@ def test_vet_patches_grounds_on_the_worktree_base_when_a_copy_matches_too(tmp_pa
 
 # ---- grounding root selection ----------------------------------------------
 def test_grounding_root_uses_a_harvest_the_whole_set_agrees_on():
-    root = runner._grounding_explicit_root(
+    root = patch_claims.grounding_explicit_root(
         declared="",
         patches=["/wt/patches/_worktree_diff.patch"],
         patch_roots={"/wt/patches/_worktree_diff.patch": "/sgl-workspace/sglang"},
@@ -571,7 +404,7 @@ def test_grounding_root_uses_a_harvest_the_whole_set_agrees_on():
 
 def test_grounding_root_declines_when_a_hand_authored_patch_rides_along():
     """Its target tree is unknown; the harvest root would drop it as a mismatch."""
-    root = runner._grounding_explicit_root(
+    root = patch_claims.grounding_explicit_root(
         declared="",
         patches=["/wt/patches/_worktree_diff.patch", "/wt/patches/manual.patch"],
         patch_roots={"/wt/patches/_worktree_diff.patch": "/sgl-workspace/sglang"},
@@ -580,7 +413,7 @@ def test_grounding_root_declines_when_a_hand_authored_patch_rides_along():
 
 
 def test_grounding_root_declines_when_harvests_disagree():
-    root = runner._grounding_explicit_root(
+    root = patch_claims.grounding_explicit_root(
         declared="",
         patches=["/a.patch", "/b.patch"],
         patch_roots={"/a.patch": "/tree/one", "/b.patch": "/tree/two"},
@@ -589,16 +422,12 @@ def test_grounding_root_declines_when_harvests_disagree():
 
 
 def test_grounding_root_prefers_a_declared_source_root():
-    root = runner._grounding_explicit_root(
+    root = patch_claims.grounding_explicit_root(
         declared="/declared/tree",
         patches=["/a.patch"],
         patch_roots={"/a.patch": "/harvested/tree"},
     )
     assert root == Path("/declared/tree")
-
-
-def test_grounding_root_declines_for_an_empty_set():
-    assert runner._grounding_explicit_root(declared="", patches=[], patch_roots={}) is None
 
 
 def test_a_deleted_line_that_looks_like_a_header_is_not_a_path():

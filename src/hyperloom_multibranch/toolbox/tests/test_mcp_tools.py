@@ -12,15 +12,16 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from hyperloom.contracts.measurement import TestRequest
+from hyperloom.contracts.measurement import Purpose, TestRequest
+from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.hosted.mcp_server import (
-    HOST_KIND,
     SPECIALIST_KIND,
     CallContext,
     InvalidParamsError,
@@ -29,7 +30,7 @@ from hyperloom.hosted.mcp_server import (
     McpServerConfig,
     ReplyCall,
 )
-from hyperloom_multibranch.contracts.blackboard import Role, Writer
+from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
 from hyperloom_multibranch.contracts.blackboard.records import InboxItem, InboxPage, StartupBrief
 from hyperloom_multibranch.contracts.toolbox import (
@@ -41,11 +42,14 @@ from hyperloom_multibranch.contracts.toolbox import (
     QueueState,
     RequestRejected,
     TestProgress,
+    WorkloadKind,
 )
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, delta, intent, request, result
 from hyperloom_multibranch.blackboard.tests.sessions import Writers, scripted_session
+from hyperloom.common.tests.handed_names import knob_words_named, pull_requests_named, server_options_named
 from hyperloom_multibranch.toolbox import mcp_tools
+from hyperloom_multibranch.toolbox.analysis import ANALYSIS_TOOLS
 from hyperloom_multibranch.toolbox.mcp_tools import (
     REPLY_INBOX_HEADER,
     REPLY_INBOX_LINES,
@@ -60,7 +64,6 @@ from hyperloom_multibranch.toolbox.mcp_tools import (
     wait_budget,
 )
 
-HOST_TOKEN = "host-token-0123456789abcdef"
 CLAIM = {"parent_commit": "c1", "target": "attention", "mechanism": "flash decode", "layer": "source"}
 
 
@@ -70,6 +73,7 @@ class FakeToolbox:
         self.cancelled: list[str] = []
         self.refuse: Exception | None = None
         self.progress_of: dict[str, TestProgress] = {}
+        self.state = QueueState(queued_by_priority={0: 1, 1: 2, 2: 0, 3: 0, 4: 0}, running_by_branch={"s1": 1})
 
     async def submit_test(self, request: TestRequest) -> str:
         if self.refuse is not None:
@@ -82,7 +86,7 @@ class FakeToolbox:
         return CancelOutcome.WITHDRAWN
 
     async def queue_state(self) -> QueueState:
-        return QueueState(queued_by_priority={0: 1, 1: 2, 2: 0, 3: 0, 4: 0}, running_by_branch={"s1": 1})
+        return self.state
 
     async def progress(self, request_id: str) -> TestProgress | None:
         return self.progress_of.get(request_id)
@@ -135,7 +139,7 @@ async def seeded(tmp_path: Path) -> tuple[Path, FakeClock]:
 def _running(seeded: tuple[Path, FakeClock], options: SpecialistToolOptions) -> Iterator[Rig]:
     root, clock = seeded
     toolbox = FakeToolbox()
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
 
     def blackboards(branch: str) -> LocalBlackboard:
         return LocalBlackboard(root, Writer(Role.SPECIALIST_RUNTIME, branch, branch), clock=clock)
@@ -201,12 +205,6 @@ def test_a_specialist_sees_exactly_the_specialist_tools(rig: Rig) -> None:
             "blackboard_replay",
         ]
     )
-
-
-def test_the_host_token_cannot_call_any_specialist_tool(rig: Rig) -> None:
-    for tool in ("queue_state", "blackboard_search", "test_result"):
-        status, reply = rig.call(HOST_TOKEN, tool)
-        assert (status, reply["error"]["code"]) == (200, -32001)
 
 
 def test_submit_test_takes_the_branch_from_the_token(rig: Rig) -> None:
@@ -310,13 +308,19 @@ async def waiting(seeded: tuple[Path, FakeClock]) -> Writers:
     claim = await w.as_role(Role.SPECIALIST_RUNTIME, "s1").acquire(PAGED_KV, change.fingerprint(), ttl_seconds=TTL)
     toolbox = w.as_role(Role.TOOLBOX)
     await toolbox.write_request(request("r9", PAGED_KV, change))
-    await toolbox.attach_request(claim.key, "r9", ttl_seconds=TTL)
+    await toolbox.attach_request(claim.key, "r9")
     return w
 
 
 @pytest.fixture
 def wait_rig(seeded: tuple[Path, FakeClock], waiting: Writers) -> Iterator[Rig]:
     yield from _running(seeded, SpecialistToolOptions(claim_ttl_seconds=60.0, wait_poll_seconds=0.05))
+
+
+@pytest.fixture
+def agentx_wait_rig(seeded: tuple[Path, FakeClock], waiting: Writers) -> Iterator[Rig]:
+    options = SpecialistToolOptions(claim_ttl_seconds=60.0, wait_poll_seconds=0.05, workload=WorkloadKind.AGENTX)
+    yield from _running(seeded, options)
 
 
 def _wait(rig: Rig, branch: str = "s1", **arguments: Any) -> dict[str, Any]:
@@ -336,6 +340,84 @@ async def test_wait_test_returns_as_soon_as_the_result_lands(wait_rig: Rig, wait
     await waiting.as_role(Role.TOOLBOX).write_result(result("r9"))
     body = await asyncio.wait_for(call, 10)
     assert body["state"] == "measured" and body["result"]["request_id"] == "r9"
+
+
+BASELINE_TIMING = "round_1/server.log: eval time = 12621.18 ms / 512 tokens ( 24.70 ms per token)"
+
+
+@pytest.fixture
+async def baselined(seeded: tuple[Path, FakeClock]) -> Writers:
+    """The scripted session plus ``b1``, a measured baseline test of its root that carries its server's timing lines."""
+    w = Writers(*seeded)
+    toolbox = w.as_role(Role.TOOLBOX)
+    root = intent(INTEGRATION_BRANCH, "c0")
+    await toolbox.write_request(request("b1", root, RecipeDelta(), purpose=Purpose.BASELINE))
+    await toolbox.write_result(replace(result("b1"), timing_lines=(BASELINE_TIMING,)))
+    return w
+
+
+@pytest.fixture
+def baselined_rig(seeded: tuple[Path, FakeClock], baselined: Writers) -> Iterator[Rig]:
+    """A session whose server is built from its checkout."""
+    options = SpecialistToolOptions(claim_ttl_seconds=60.0, wait_poll_seconds=0.05, native_server=True)
+    yield from _running(seeded, options)
+
+
+@pytest.fixture
+def installed_baselined_rig(seeded: tuple[Path, FakeClock], baselined: Writers) -> Iterator[Rig]:
+    yield from _running(seeded, SpecialistToolOptions(claim_ttl_seconds=60.0, wait_poll_seconds=0.05))
+
+
+def _descriptions(rig: Rig) -> dict[str, str]:
+    _status, reply = rig.post(rig.token("s1"), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    return {tool["name"]: tool["description"] for tool in reply["result"]["tools"]}
+
+
+def test_a_session_of_an_installed_framework_shares_no_baseline_and_describes_its_tests_as_before(
+    installed_baselined_rig: Rig,
+) -> None:
+    forbidden = {"code": -32001, "message": "a specialist reads the tests of its own branch only"}
+    described = _descriptions(installed_baselined_rig)
+
+    for tool in ("test_result", "wait_test"):
+        assert (
+            installed_baselined_rig.call(installed_baselined_rig.token("s1"), tool, request_id="b1")[1]["error"]
+            == forbidden
+        )
+        assert "baseline test of the session" not in described[tool] and "timing_lines" not in described[tool]
+
+
+def test_only_a_checkout_built_session_s_tools_say_a_baseline_is_shared_and_what_timing_lines_are(
+    baselined_rig: Rig,
+) -> None:
+    described = _descriptions(baselined_rig)
+
+    assert (
+        "or of a baseline test of the session (blackboard_search for baseline names them). timing_lines are"
+        in (described["test_result"])
+    )
+    assert "for any branch's profile test or for a baseline test of the session: returns" in described["wait_test"]
+
+
+def test_any_branch_finds_the_session_s_baseline_tests_and_reads_their_results(baselined_rig: Rig) -> None:
+    for branch in ("s1", "s2"):
+        token = baselined_rig.token(branch)
+        assert "test b1 on integration at c0" in baselined_rig.ok(token, "blackboard_search", query="baseline")
+        for tool in ("test_result", "wait_test"):
+            body = json.loads(baselined_rig.ok(token, tool, request_id="b1"))
+            assert body["state"] == "measured" and body["result"]["timing_lines"] == [BASELINE_TIMING]
+
+
+def test_a_baseline_is_no_branch_s_to_take_back_and_the_integration_branch_s_other_tests_stay_its_own(
+    baselined_rig: Rig,
+) -> None:
+    token = baselined_rig.token("s1")
+    forbidden = {"code": -32001, "message": "a specialist reads the tests of its own branch only"}
+
+    assert baselined_rig.call(token, "cancel_test", request_id="b1")[1]["error"] == forbidden
+    assert baselined_rig.toolbox.cancelled == []
+    for tool in ("test_result", "wait_test"):
+        assert baselined_rig.call(token, tool, request_id="m1")[1]["error"] == forbidden
 
 
 PACED_POLL_SECONDS = 0.037
@@ -367,6 +449,53 @@ def test_wait_test_reports_how_many_tests_are_queued_ahead_of_a_waiting_one(wait
     body = _wait(wait_rig, request_id="r9", wait_seconds=1)
     assert time.monotonic() - started >= 1
     assert body == {"request_id": "r9", "state": "queued", "waited_seconds": 1, "progress": {"queued_ahead": 2}}
+
+
+def _slots(rig: Rig, free: int, free_test_slots: int = 1) -> None:
+    rig.toolbox.state = QueueState(
+        k_by_branch={"s1": 2, "s2": 4}, free_slots_by_branch={"s1": free, "s2": 4}, free_test_slots=free_test_slots
+    )
+
+
+def test_the_first_wait_on_a_test_returns_at_once_and_says_to_submit_while_a_test_would_start_now(
+    agentx_wait_rig: Rig,
+) -> None:
+    _slots(agentx_wait_rig, free=1)
+    agentx_wait_rig.toolbox.progress_of["r9"] = TestProgress("running", running_seconds=12.0)
+    started = time.monotonic()
+    body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=5)
+    assert time.monotonic() - started < 1
+    assert (body["state"], body["branch_k"], body["branch_free_slots"], body["free_test_slots"]) == ("running", 2, 1, 1)
+    assert body["hint"] == "1 free slot(s): prepare and submit your next candidate"
+
+
+def test_a_later_wait_on_the_same_test_blocks_though_a_slot_is_free(agentx_wait_rig: Rig) -> None:
+    _slots(agentx_wait_rig, free=1)
+    _wait(agentx_wait_rig, request_id="r9", wait_seconds=5)
+    started = time.monotonic()
+    body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=1)
+    assert time.monotonic() - started >= 1
+    assert (body["waited_seconds"], body["branch_free_slots"]) == (1, 1)
+
+
+@pytest.mark.parametrize(("free", "free_test_slots"), [(0, 1), (1, 0)])
+def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_it_would_wait_in_the_queue(
+    agentx_wait_rig: Rig, free: int, free_test_slots: int
+) -> None:
+    _slots(agentx_wait_rig, free, free_test_slots)
+    started = time.monotonic()
+    body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=1)
+    assert time.monotonic() - started >= 1
+    assert (body["branch_free_slots"], body["free_test_slots"]) == (free, free_test_slots)
+    assert body["hint"] == "no slot free: a test submitted now waits in the queue"
+
+
+def test_an_inferencex_wait_blocks_and_tells_nothing_of_the_slots(wait_rig: Rig) -> None:
+    _slots(wait_rig, free=1)
+    started = time.monotonic()
+    body = _wait(wait_rig, request_id="r9", wait_seconds=1)
+    assert time.monotonic() - started >= 1
+    assert body == {"request_id": "r9", "state": "in_flight", "waited_seconds": 1}
 
 
 def test_wait_test_reports_how_long_a_running_test_ran_and_what_it_wrote_last(wait_rig: Rig) -> None:
@@ -528,11 +657,15 @@ def test_jsonable_turns_contract_objects_into_json_data() -> None:
         "builds": [
             {"key": "k1", "component": "sgl_kernel", "state": "building", "eta_seconds": 34.0, "build_seconds": 0.0}
         ],
+        "k_by_branch": {},
+        "free_slots_by_branch": {},
+        "free_test_slots": 0,
+        "idle_test_slots": 0,
     }
 
 
 def test_the_grants_heartbeat_sink_beats_during_a_blocking_call_over_http(rig: Rig) -> None:
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp", heartbeat_seconds=0.1)
+    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.1)
     server.register(
         "block",
         schema={"type": "object"},
@@ -584,7 +717,7 @@ async def test_toolbox_calls_run_on_the_loop_the_toolbox_was_registered_from() -
             seen.append(asyncio.get_running_loop())
             return await super().queue_state()
 
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
     toolbox = LoopRecordingToolbox()
 
     class Blackboards:
@@ -760,18 +893,6 @@ async def test_a_poll_inbox_reply_carries_no_block_and_its_items_count_as_seen(w
     assert _news(wait_rig, token) == []
 
 
-async def test_the_host_token_gets_no_block_and_leaves_the_specialists_unread(wait_rig: Rig, waiting: Writers) -> None:
-    wait_rig.server.register(
-        "host_ping", schema={"type": "object"}, handler=lambda arguments, ctx: {"ok": True}, scopes={HOST_KIND}
-    )
-    token = wait_rig.token("s1")
-    _news(wait_rig, token)
-    await _land(waiting, 1)
-    _, reply = wait_rig.call(HOST_TOKEN, "host_ping")
-    assert len(_texts(reply)) == 1
-    assert _news(wait_rig, token)[1].startswith("result x1: ")
-
-
 def _pages(rig: Rig, token: str, cursor: str = "") -> list[dict[str, Any]]:
     """Every page ``poll_inbox`` gives from ``cursor`` until it says nothing remains, each page as the reply read."""
     pages: list[dict[str, Any]] = []
@@ -900,7 +1021,7 @@ class ScriptedInbox:
 
 
 def _scripted_rig(inbox: ScriptedInbox) -> Rig:
-    server = McpServer(McpServerConfig(host_token=HOST_TOKEN), campaign="camp")
+    server = McpServer(McpServerConfig(), campaign="camp")
     register_specialist_tools(server, toolbox=FakeToolbox(), blackboards=lambda branch: inbox)  # type: ignore[arg-type,return-value]
     server.start()
     return Rig(server, FakeToolbox(), Path(), FakeClock())
@@ -1026,3 +1147,12 @@ async def test_the_old_cursor_with_no_returned_item_was_one_the_feed_refuses() -
     with pytest.raises(InvalidParamsError, match="not an inbox cursor"):
         await _unread(inbox, _bad_cursor(feed, 0))
     assert feed.after(0) == "at-1" and await _unread(inbox, feed.after(0)) == tuple(inbox.items[1:])
+
+
+# --- what start_analysis tells a specialist about each tool ---------------------------------------------------------
+
+
+def test_the_analysis_guides_name_no_knob_no_kernel_constant_and_no_pull_request() -> None:
+    described = mcp_tools._start_analysis_description(ANALYSIS_TOOLS)
+    assert not knob_words_named(described) and not pull_requests_named(described)
+    assert not server_options_named(described) and "test-backend-ops" not in described

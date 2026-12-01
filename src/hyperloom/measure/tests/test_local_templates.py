@@ -10,7 +10,14 @@ import sys
 
 import pytest
 
-from hyperloom.measure.local_templates import host_hf_env, image_env, local_runner_command, local_runner_template
+from hyperloom.measure.local_templates import (
+    host_hf_env,
+    host_prefetch_env,
+    image_env,
+    local_runner_command,
+    local_runner_template,
+)
+from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 
 def _expanded(command: tuple[str, ...], root: str) -> str:
@@ -126,6 +133,7 @@ def test_the_host_hugging_face_settings_that_are_set_are_taken() -> None:
     environ = {
         "HF_HOME": "/data/hf",
         "HF_HUB_CACHE": "/data/hub",
+        "HF_DATASETS_CACHE": "/scratch/datasets",
         "HF_HUB_OFFLINE": "1",
         "HF_DATASETS_OFFLINE": "1",
         "HF_ENDPOINT": "https://mirror.example",
@@ -133,6 +141,16 @@ def test_the_host_hugging_face_settings_that_are_set_are_taken() -> None:
         "HF_XET_CACHE": "/elsewhere",
     }
     assert host_hf_env(environ) == {k: v for k, v in environ.items() if k not in {"HF_TOKEN", "HF_XET_CACHE"}}
+
+
+def test_a_runner_whose_host_holds_hf_home_read_only_prepares_datasets_where_the_host_says(monkeypatch) -> None:
+    # datasets takes its locks below HF_DATASETS_CACHE, else below HF_HOME, which this host mounts read-only
+    monkeypatch.setenv("HF_HOME", "/shared/hf_cache")
+    monkeypatch.setenv("HF_DATASETS_CACHE", "/scratch/hf_datasets")
+
+    envs = local_runner_template().envs
+
+    assert (envs["HF_HOME"], envs["HF_DATASETS_CACHE"]) == ("/shared/hf_cache", "/scratch/hf_datasets")
 
 
 def test_without_hf_home_the_host_default_location_is_named(tmp_path) -> None:
@@ -153,3 +171,15 @@ def test_a_template_without_envs_carries_the_host_hugging_face_settings(monkeypa
     template = local_runner_template()
     assert template.envs["HF_HOME"] == "/data/hf"
     assert template.envs["HF_HUB_OFFLINE"] == "1"
+
+
+def test_the_prefetch_switch_set_on_the_host_reaches_a_local_runner(monkeypatch) -> None:
+    assert host_prefetch_env({WEIGHT_PREFETCH_ENV: "1"}) == {WEIGHT_PREFETCH_ENV: "1"}
+    assert host_prefetch_env({WEIGHT_PREFETCH_ENV: "0"}) == {WEIGHT_PREFETCH_ENV: "0"}
+    assert host_prefetch_env({WEIGHT_PREFETCH_ENV: " "}) == {}
+    assert host_prefetch_env({}) == {}, "unset on the host: unset in the sandbox, so off"
+
+    monkeypatch.setenv(WEIGHT_PREFETCH_ENV, "1")
+    assert local_runner_template().envs[WEIGHT_PREFETCH_ENV] == "1"
+    monkeypatch.delenv(WEIGHT_PREFETCH_ENV)
+    assert WEIGHT_PREFETCH_ENV not in local_runner_template().envs

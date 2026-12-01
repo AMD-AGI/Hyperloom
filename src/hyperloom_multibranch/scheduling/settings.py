@@ -21,19 +21,25 @@ from hyperloom_multibranch.scheduling.roster import RosterCaps
 
 #: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is one of them.
 SWEEP_FACTORS = (0.5, 1.0, 2.0)
-#: How long the dossier pass that maps two or more Arbors' directions may run, unless the run says otherwise. Arbor
-#: starts its first iteration only with an hour and its 3 min margin left (its estimate with none measured), and ends
-#: the pass as soon as the map is set, which two iterations have reached in well under this bound.
+#: How long the dossier pass that maps two or more component agents' directions may run, unless the run says otherwise.
+#: A component agent starts its first iteration only with an hour and its 3 min margin left (its estimate with none
+#: measured), and ends the pass as soon as the map is set.
 DOSSIER_MINUTES = 90.0
-#: The least time each Arbor's share branch must have to its cutoff for the shares to open, unless the run says
-#: otherwise: with less, that first iteration never starts. Arbor measures the root's GSM8K before it, a few minutes on
-#: a small model and up to 30 on a large one, so a share given just this may still run nothing.
+#: The least time each component agent's share branch must have to its cutoff for the shares to open, unless the run
+#: says otherwise: with less, that first iteration never starts. An agent may measure the root's GSM8K before it, a few
+#: minutes on a small model and up to 30 on a large one, so a share given just this may still run nothing.
 SHARE_MINUTES = 63.0
-#: The first port of the blocks the Arbor agents' servers take, unless the run names another. Sessions that share a
-#: machine each name their own, since every agent serves on the host's network.
+#: The first port of the blocks the component agents' servers take, unless the run names another. Sessions that share
+#: a machine each name their own, since every agent serves on the host's network.
 AGENT_PORT = 31100
 #: The axis an AgentX session is graded on unless the run names another.
 DEFAULT_AGENTX_OBJECTIVE = AgentXObjective.P50_INTERACTIVITY
+#: The longest boot budget a run may give its tests' servers: six hours, past any checkpoint load a test would wait for.
+#: The round raises the serving framework's own ready timeout above the budget (``inference_suite.compose``), so the
+#: whole range buys the boot time it promises.
+MAX_BOOT_BUDGET_SEC = 6 * 3600
+#: The conc sweep's tests in flight by default: a concurrency's baseline and optimized point side by side.
+DEFAULT_CONC_SWEEP_PARALLEL = 2
 
 
 def sweep_concs(conc: int) -> tuple[int, ...]:
@@ -61,10 +67,17 @@ class PlaybookMode(str, Enum):
 
 @dataclass(frozen=True)
 class InferenceXShape:
-    """The synthetic requests an InferenceX workload sends: input and output sequence lengths."""
+    """The requests an InferenceX workload sends: random prompts of ``isl`` tokens answered to ``osl``, or, when
+    ``dataset`` names one, the prompts of that ``DATASET_PATH`` file, as given when the session started, answered to at
+    most ``osl``. ``max_model_len`` is the context its servers are given and its accuracy evaluation runs in, settled
+    when the session started as ``hyperloom optimize`` settles it
+    (:func:`~hyperloom.inference_optimizer.cli.launch_shape.resolve_run_max_model_len`); ``None`` in a manifest an
+    earlier build wrote, whose servers took the benchmark configuration's."""
 
     isl: int
     osl: int
+    dataset: str = ""
+    max_model_len: int | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +88,9 @@ class Workload:
     expert-parallel size either is served at.
     ``agentx_duration_sec`` is an AgentX workload's trace window, ``None`` for the measuring harness's default.
     ``agentx_objective`` is the axis an AgentX workload is graded on; an InferenceX one is graded on output throughput.
+    ``boot_budget_sec`` is at least how long the server of a test may take to be ready, which may also lengthen how
+    long an attempt of the test may run (:func:`~hyperloom_multibranch.scheduling.local_peers.attempt_timeout_sec`); it
+    never shortens either; ``None`` for the defaults of both.
 
     ``gpu_type`` is named, not detected: the toolbox writes it into every measurement spec, built before PRELUDE runs.
     """
@@ -90,6 +106,7 @@ class Workload:
     ep: int = DEFAULT_EP
     agentx_duration_sec: int | None = None
     agentx_objective: AgentXObjective = DEFAULT_AGENTX_OBJECTIVE
+    boot_budget_sec: int | None = None
 
     @property
     def model_basename(self) -> str:
@@ -116,6 +133,13 @@ class Workload:
         return self.inferencex is not None
 
     @property
+    def integration_k(self) -> int:
+        """The K the integration branch opens at: 2 for InferenceX, whose merge tests and profiles are short; 1 for
+        AgentX, whose merge test holds one of a few large slots for its whole trace window."""
+
+        return 1 if self.inferencex is None else 2
+
+    @property
     def bundles_merges(self) -> bool:
         """Whether a merge round tests the commits it is offered together, in one merge test, before it tests them one
         by one. An AgentX merge test holds one of a few large slots for its whole trace window, so one test per commit
@@ -139,22 +163,22 @@ class RunSettings:
     them. ``user_directions`` are the directions the user
     wrote, each opening one branch where EXPLORE starts, ahead of the opening batch, within the branch cap; ``agents``
     the third-party agents the user named, each opening one autonomous branch the same way, and ``agent_directions``
-    the directions map whose disjoint shares the Arbor agents among them work, one share each (``""`` for none; see
-    :mod:`~hyperloom_multibranch.scheduling.agent_plans`), ``agent_pack`` the pack those Arbors run (``""`` for
-    the adapter's default, Arbor's serving template), ``agent_launch`` the file of the launch their recipe's adds
-    to (``""`` for the session's frozen base), ``agent_dossier_minutes`` how long the dossier pass that
-    maps two or more Arbors' directions may run when no map is given (0: none, the map is generated from the root's
+    the directions map whose disjoint shares the component agents among them work, one share each (``""`` for none; see
+    :mod:`~hyperloom_multibranch.scheduling.agent_plans`), ``agent_pack`` the pack those component agents run (``""``
+    for the adapter's default), ``agent_launch`` the file of the launch their recipe's adds
+    to (``""`` for the session's frozen base), ``agent_dossier_minutes`` how long the dossier pass that maps
+    two or more component agents' directions may run when no map is given (0: none, the map is generated from the root's
     shares; :mod:`~hyperloom_multibranch.specialist.dossier_pass`), ``agent_share_minutes`` the least time to their
     cutoff the share branches of a split map must have to open, and the least an agent branch whose lease is refused
     for want of cards must still have to run to keep waiting for them (0: they always open, and wait while any time is
     left), and ``agent_port`` the first port of the blocks
     their servers take, one block per agent branch, a mapping branch's included, and one for a pass before EXPLORE. ``stop_after_map`` ends the session
-    once those Arbors' directions are mapped, one Arbor's too, before EXPLORE, and leaves the map and its dossier for a
-    person to review; the run after the review is given that map as ``agent_directions`` and that dossier as
-    ``agent_dossier``, which every agent branch gets in place of a dossier pass's (``""`` for none). ``review_gate``
-    has those Arbors wait, once their map is made, until a person approves or rejects it (:mod:`.review`): the mapping
-    branch waits in EXPLORE while the others go on, a given map pauses the session before EXPLORE. It tells each Arbor
-    the host reviewed; off, nothing waits and each Arbor is started with its own gate off.
+    once the component agents' directions are mapped, those of a single one too, before EXPLORE, and leaves the map and
+    its dossier for a person to review; the run after the review is given that map as ``agent_directions`` and that
+    dossier as ``agent_dossier``, which every agent branch gets in place of a dossier pass's (``""`` for none).
+    ``review_gate`` has the component agents wait, once their map is made, until a person approves or rejects it
+    (:mod:`.review`): the mapping branch waits in EXPLORE while the others go on, a given map pauses the session before
+    EXPLORE. It tells each of them the host reviewed; off, nothing waits and each is started with its own gate off.
     ``references`` are the
     directories of reference material the run copies in before its first phase, each with the commit it was taken at.
     ``reference_script`` is the operator's launch file the session freezes as its base (``""`` to resolve it from the
@@ -163,10 +187,10 @@ class RunSettings:
     which scheduling playbook the session plays. ``inferencex_commit`` is the commit a fresh session's base launch reads
     InferenceX at (``""`` for the head of its ``main``). ``agentx_early_stop`` is how the AgentX checkpoint treats an
     explore that trails its parent (``toolbox.agentx_checkpoint``): recorded only by default; the manifest keeps it,
-    so a resumed session judges as it began. ``make_before_break`` has a hosted session keep a finished test's
-    sandbox until the next test's runs, so that the cluster does not give its node to another job between two tests,
-    where the grant fits at least three tests at once; it runs one test fewer at once there. Off, every test the grant
-    fits runs at once and each sandbox is closed when its test ends. A session measured on this machine ignores it."""
+    so a resumed session judges as it began. ``conc_sweep`` runs the concurrency sweep of the closed session after CLOSE
+    (:class:`~hyperloom_multibranch.scheduling.final.ConcSweep`); ``conc_sweep_concs`` are the operator's points, in
+    place of the base's InferenceX arm's; ``conc_sweep_parallel`` is how many of the sweep's tests run at once, within
+    ``caps.max_parallel_tests``."""
 
     workload: Workload
     max_hours: float
@@ -191,7 +215,9 @@ class RunSettings:
     review_gate: bool = True
     inferencex_commit: str = ""
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
-    make_before_break: bool = True
+    conc_sweep: bool = False
+    conc_sweep_concs: tuple[int, ...] = ()
+    conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:
@@ -203,7 +229,9 @@ def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:
 __all__ = [
     "AGENT_PORT",
     "DEFAULT_AGENTX_OBJECTIVE",
+    "DEFAULT_CONC_SWEEP_PARALLEL",
     "DOSSIER_MINUTES",
+    "MAX_BOOT_BUDGET_SEC",
     "SHARE_MINUTES",
     "SWEEP_FACTORS",
     "InferenceXShape",

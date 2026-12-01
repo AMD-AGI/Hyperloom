@@ -2,17 +2,21 @@
 # SPDX-License-Identifier: MIT
 
 """What a specialist may start from the MCP service: ``tracelens`` and ``roofline`` on its own branch's commit,
-``kernel_tune`` on the landed output of a test, and ``upstream_pr_search`` on an upstream repository, those of them the
-toolbox's tool registry serves (:attr:`AnalysisStarter.analysis_tools`).
+``knob_tune`` on the pinned commit of a component the toolbox builds,
+and ``upstream_pr_search`` on an upstream repository, those of them the toolbox's tool registry serves
+(:attr:`AnalysisStarter.analysis_tools`).
 
 The caller names the tool and its own parameters. The commit the analysis is about is never the caller's: it is the
 head of the caller's branch in the experiment repository, read here. ``profile_request_id`` is kept only when the
-blackboard holds a PROFILE test of that id on that commit, whichever branch asked for it: a profile describes a commit,
-and ``submit_test`` refuses a second profile of a commit with the id of the first (``profile_exists``). The trace and
-the trace splitter's workload hints are that profile test's own: the caller names neither. A ``kernel_tune`` request names a test (``test_request_id``) and gets the
-directory its output landed in, resolved inside the session, from the blackboard's record of it, never from the caller.
+blackboard holds a PROFILE test of that id of that commit's recipe, whichever branch asked for it: a profile describes
+a recipe, and ``submit_test`` refuses a second profile of a recipe with the id of the first (``profile_exists``). The
+trace and the trace splitter's workload hints are that profile test's own: the caller names neither. A point that names no
+prompt and output length (an AgentX replay) has its phase windows weighted by the lengths the session's baseline
+measured (:mod:`~.tools.baseline_lengths`), which the caller names no more than the hints.
+A ``knob_tune`` request is about the pinned commit its builds start from, not the branch's: it names the knob, the
+keys, the values and the shapes, checked when it is asked for.
 An ``upstream_pr_search`` request is about no commit and no test: it names a repository (one the rule pack lists) and what to
-look for, and the service the search asks is the host's, never the caller's.
+look for.
 """
 
 from __future__ import annotations
@@ -22,20 +26,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from hyperloom_multibranch.contracts.blackboard.interfaces import RecordSearch, UnknownRequest
+import yaml
+
+from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
+from hyperloom_multibranch.contracts.blackboard.interfaces import NotRecorded, RecordSearch, UnknownRequest
 from hyperloom_multibranch.contracts.blackboard.records import TestRecord
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolRequest
-from hyperloom_multibranch.toolbox.tools.kernel_tune import KERNEL_TUNE_TOOL, LANDED_PARAM, TEST_PARAM, check_params
+from hyperloom_multibranch.toolbox.tools.baseline_lengths import baseline_lengths, prefix_cache_reading
+from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
+from hyperloom_multibranch.toolbox.tools.knob_tune import check_params as check_knob_params
 from hyperloom_multibranch.toolbox.tools.op_shares import COMMIT_PARAM, PROFILE_REQUEST_PARAM
+from hyperloom_multibranch.toolbox.tools.phase_mix import ISL_KEY, MEASURED_LENGTH_KEYS, OSL_KEY
 from hyperloom_multibranch.toolbox.tools.roofline import ROOFLINE_TOOL, TRACELENS_TOOL
 from hyperloom_multibranch.toolbox.tools.tracelens_report import WORKLOAD_HINTS, split_hint
-from hyperloom_multibranch.toolbox.tools.tune_inputs import POINT_CONFIG_GLOB, read_point
 from hyperloom_multibranch.toolbox.tools.upstream_pr import UPSTREAM_PR_TOOL, build_search
 
 #: The ceiling of what a specialist may start; the toolbox serves those of them its registry holds, never more.
-ANALYSIS_TOOLS = (TRACELENS_TOOL, ROOFLINE_TOOL, KERNEL_TUNE_TOOL, UPSTREAM_PR_TOOL)
+ANALYSIS_TOOLS = (TRACELENS_TOOL, ROOFLINE_TOOL, KNOB_TUNE_TOOL, UPSTREAM_PR_TOOL)
 CODE_TOOL_NOT_ALLOWED = "tool_not_allowed"
 CODE_SERVER_OWNED_PARAM = "server_owned_param"
 CODE_COMMIT_UNKNOWN = "commit_unknown"
@@ -44,13 +53,15 @@ CODE_PROFILE_REQUIRED = "profile_required"
 CODE_NO_EXECUTOR = "no_tool_executor"
 CODE_TOOL_UNAVAILABLE = "tool_unavailable_on_backend"
 CODE_PROFILE_WITHOUT_TRACE = "profile_without_trace"
-CODE_TEST_REQUIRED = "test_required"
-CODE_TEST_UNKNOWN = "test_unknown"
-CODE_TEST_WITHOUT_OUTPUT = "test_without_output"
 TRACE_INPUT_PARAM = "trace_input"
+#: The YAML the grid runner wrote for each point a test ran, in the test's landed directory.
+_POINT_CONFIG_GLOB = "variant_*/config.yaml"
+_POINT_CONFIG_MAX_BYTES = 1 << 20
 SPLIT_HINT_PARAMS = tuple(key for _, key, _ in WORKLOAD_HINTS)
-#: The monitor service an upstream PR search may also read: only the host names one.
-PR_MONITOR_PARAM = "pr_monitor_url"
+#: What the server sets from the branch's commit and the profile test a request names, never the caller.
+_SERVER_OWNED_PARAMS = frozenset(
+    {COMMIT_PARAM, PROFILE_REQUEST_PARAM, TRACE_INPUT_PARAM, *SPLIT_HINT_PARAMS, *MEASURED_LENGTH_KEYS}
+)
 
 
 class AnalysisStarter(Protocol):
@@ -64,6 +75,10 @@ class AnalysisStarter(Protocol):
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
         """Start ``tool`` for ``branch`` on the branch's head commit and return the job id; raises RequestRejected."""
+
+    async def analysis_result(self, branch: str, job_id: str) -> Mapping[str, Any]:
+        """The result record of the job ``job_id``, its tool's whole result once it ended; raises LookupError for an
+        id no job has and PermissionError for a job whose result does not go to ``branch``."""
 
 
 async def _head(repo: ExperimentRepo, branch: str) -> str:
@@ -83,9 +98,9 @@ async def _verified_profile(
 ) -> TestRecord | None:
     """The PROFILE record ``request_id`` of the head ``commit`` of ``branch``, or ``None`` when no id was given.
 
-    What a profile describes is a commit, so any branch's profile of ``commit`` qualifies (``records.profiles`` is the
-    same commit identity ``profile_exists`` keys on); the branch that ran it does not matter. A profile of another
-    commit, or an id the blackboard holds no profile for, is refused.
+    What a profile describes is a recipe, so any branch's profile of ``commit``'s recipe qualifies (``records.profiles``
+    is the recipe identity ``profile_exists`` keys on); the branch that ran it does not matter. A profile of another
+    recipe, or an id the blackboard holds no profile for, is refused.
     """
     if not request_id:
         return None
@@ -128,6 +143,16 @@ def _trace_input(record: TestRecord, root: Path | None) -> str:
     return str(resolved)
 
 
+def _read_point(path: Path) -> BenchmarkPoint | None:
+    """The point YAML at ``path``; ``None`` when it is too large, unreadable or not shaped as a point."""
+    try:
+        if path.stat().st_size > _POINT_CONFIG_MAX_BYTES:
+            return None
+        return read_benchmark_point(path)
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
 def _point_envs(path: Path, root: Path) -> Mapping[str, Any]:
     """``benchmark.envs`` of the point YAML at ``path``; empty when it is not a plain file inside ``root`` that parses."""
     try:
@@ -135,7 +160,7 @@ def _point_envs(path: Path, root: Path) -> Mapping[str, Any]:
             return {}
     except OSError:
         return {}
-    point = read_point(path)
+    point = _read_point(path)
     return point.envs if point is not None else {}
 
 
@@ -160,8 +185,33 @@ def _split_hints(record: TestRecord, root: Path | None) -> dict[str, str]:
     if root is None or record.result is None or not record.result.output_dir:
         return {}
     directory = _in_session(record.result.output_dir, root)
-    points = sorted(directory.glob(POINT_CONFIG_GLOB)) if directory is not None else []
+    points = sorted(directory.glob(_POINT_CONFIG_GLOB)) if directory is not None else []
     return point_split_hints(points[0], root) if len(points) == 1 else {}
+
+
+async def _landed(records: RecordSearch, request_id: str, root: Path) -> Path | None:
+    """The directory the test ``request_id`` landed in, inside the session ``root``; ``None`` when it landed none."""
+    try:
+        record = await records.record(request_id)
+    except UnknownRequest:
+        return None
+    output = record.result.output_dir if record.result is not None else ""
+    return _in_session(output, root) if output else None
+
+
+async def _workload_hints(records: RecordSearch, record: TestRecord, root: Path | None) -> dict[str, str]:
+    """The workload of the point the PROFILE ``record`` measured (:func:`_split_hints`) and, when it names no prompt and
+    output length, the lengths the session's baseline measured with their source; none of them before the rule gate wrote
+    the baseline, or when its reading lacks them."""
+    hints = _split_hints(record, root)
+    if ISL_KEY in hints and OSL_KEY in hints:
+        return hints
+    try:
+        baseline = await records.baseline()
+    except NotRecorded:
+        return hints
+    landed = [await _landed(records, request_id, root) for request_id in baseline.request_ids] if root else []
+    return {**hints, **baseline_lengths(baseline.values, prefix_cache_reading(d for d in landed if d is not None))}
 
 
 @dataclass(frozen=True)
@@ -182,24 +232,23 @@ async def analysis_request(
     With a verified ``profile_request_id`` the ``trace_input`` is the record's own trace (see :func:`_trace_input`,
     resolved against ``trace_root``); the caller never names one, because the trace must be that profile's. The same
     holds for the ``split_*`` hints tracelens' splitter takes: they are the workload of the point that profile measured
-    (see :func:`_split_hints`).
+    (see :func:`_split_hints`), and for the lengths measured on the baseline that weight a point naming none
+    (see :func:`_workload_hints`).
     """
     if ask.tool not in ANALYSIS_TOOLS:
         allowed = f"{', '.join(ANALYSIS_TOOLS[:-1])} and {ANALYSIS_TOOLS[-1]}"
         raise RequestRejected(f"a specialist starts only {allowed} here, not {ask.tool!r}", CODE_TOOL_NOT_ALLOWED)
-    owned = sorted(
-        {COMMIT_PARAM, PROFILE_REQUEST_PARAM, TRACE_INPUT_PARAM, LANDED_PARAM, *SPLIT_HINT_PARAMS} & set(ask.params)
-    )
+    owned = sorted(_SERVER_OWNED_PARAMS & set(ask.params))
     if owned:
         raise RequestRejected(
-            f"{', '.join(owned)} in params is set by the server (from the branch's own commit, or the test or profile "
-            "test it names), not by the caller",
+            f"{', '.join(owned)} in params is set by the server (from the branch's own commit, or the profile test it "
+            "names), not by the caller",
             CODE_SERVER_OWNED_PARAM,
         )
-    if ask.tool == KERNEL_TUNE_TOOL:
-        return await _tune_request(records, ask, trace_root)
     if ask.tool == UPSTREAM_PR_TOOL:
         return _pr_search_request(ask)
+    if ask.tool == KNOB_TUNE_TOOL:
+        return _knob_request(ask)
     if not ask.profile_request_id:
         raise RequestRejected(
             f"{ask.tool} reads the trace of a profile test: name the profile test with profile_request_id",
@@ -208,54 +257,33 @@ async def analysis_request(
     commit = await _head(repo, ask.branch)
     record = await _verified_profile(records, ask.branch, commit, ask.profile_request_id)
     params = {**ask.params, COMMIT_PARAM: commit, PROFILE_REQUEST_PARAM: ask.profile_request_id}
-    if record is not None:
+    if records is not None and record is not None:
         params[TRACE_INPUT_PARAM] = _trace_input(record, trace_root)
         if ask.tool == TRACELENS_TOOL:
-            params.update(_split_hints(record, trace_root))
+            params.update(await _workload_hints(records, record, trace_root))
     return ToolRequest(ask.tool, ask.branch, params)
+
+
+def _knob_request(ask: AnalysisAsk) -> ToolRequest:
+    """The ``knob_tune`` request: the caller's sweep, checked now so a sweep that can never run is refused."""
+    if ask.profile_request_id:
+        raise RequestRejected(f"{KNOB_TUNE_TOOL} reads no profile test: leave profile_request_id out")
+    try:
+        check_knob_params(ask.params)
+    except InvalidRequest as exc:
+        raise RequestRejected(str(exc)) from None
+    return ToolRequest(ask.tool, ask.branch, dict(ask.params))
 
 
 def _pr_search_request(ask: AnalysisAsk) -> ToolRequest:
     """The ``upstream_pr_search`` request: the caller's search, checked now so a search that can never run is refused."""
     if ask.profile_request_id:
         raise RequestRejected(f"{UPSTREAM_PR_TOOL} reads no profile test: leave profile_request_id out")
-    if PR_MONITOR_PARAM in ask.params:
-        raise RequestRejected(
-            f"{PR_MONITOR_PARAM} in params is not the caller's to name: the host does not ask a service a caller names",
-            CODE_SERVER_OWNED_PARAM,
-        )
     try:
         build_search(ask.params)
     except InvalidRequest as exc:
         raise RequestRejected(str(exc)) from None
     return ToolRequest(ask.tool, ask.branch, dict(ask.params))
-
-
-async def _tune_request(records: RecordSearch | None, ask: AnalysisAsk, root: Path | None) -> ToolRequest:
-    """The ``kernel_tune`` request: the caller's parameters and the directory the named test's output landed in.
-
-    The test must be one the blackboard holds a result for with an output directory inside the session ``root``; its server
-    logs are read by the tool when it runs, with no card held, and a test that landed none is a failure of that job.
-    """
-    try:
-        check_params(ask.params)
-    except InvalidRequest as exc:
-        raise RequestRejected(str(exc)) from None
-    test_id = str(ask.params.get(TEST_PARAM) or "")
-    if not test_id:
-        raise RequestRejected(
-            f"{KERNEL_TUNE_TOOL} reads the output of a test: name it with {TEST_PARAM}", CODE_TEST_REQUIRED
-        )
-    if records is None or root is None:
-        raise RequestRejected("this toolbox cannot read the landed output of a test", CODE_TEST_WITHOUT_OUTPUT)
-    try:
-        record = await records.record(test_id)
-    except UnknownRequest:
-        raise RequestRejected(f"the blackboard holds no test {test_id!r}", CODE_TEST_UNKNOWN) from None
-    landed = _in_session(record.result.output_dir, root) if record.result and record.result.output_dir else None
-    if landed is None or not landed.is_dir():
-        raise RequestRejected(f"test {test_id!r} has no landed output to read", CODE_TEST_WITHOUT_OUTPUT)
-    return ToolRequest(ask.tool, ask.branch, {**ask.params, LANDED_PARAM: str(landed)})
 
 
 __all__ = [

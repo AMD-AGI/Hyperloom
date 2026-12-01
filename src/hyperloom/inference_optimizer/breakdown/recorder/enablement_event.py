@@ -32,20 +32,10 @@ from hyperloom_common.coerce import (
     to_list as _as_list,
 )
 
-from .event_fields import clip as _clip, failure_row as _failure_row, now_iso_seconds as _now
+from .event_fields import failure_row as _failure_row, now_iso_seconds as _now
 from .event_ids import event_id
 from .event_rows import rows_for_event, sort_rows, wire_rows
 from .event_sink import EventSink, bound_sink
-from .enablement_keep_pairing import (
-    KEEP_REF_FIELD,
-    VALIDATING_KEEP_FIELD,
-    VERDICT_CLEARED,
-    VERDICT_PROMOTED,
-    VERDICT_REJECTED,
-    VERDICT_STOPPED,
-    keep_ref,
-    pair_keep_rounds,
-)
 from .event_timeline import EventHeader, finish_event, open_event
 from .recorder_warnings import RECORDING_ERRORS, note_failure
 
@@ -76,22 +66,14 @@ SECTION_EVENT = "enablement_event"
 #: between the two survives as a dispatch with no outcome.
 SECTION_ATTEMPT = "enablement_attempt"
 
-SECTION_BUILD = "enablement_build"
-
 #: One row per revalidation window, keyed by its generation. Eval-origin only:
 #: a KEEP there is provisional until a genuine baseline re-measures accuracy.
 SECTION_REVALIDATION = "enablement_revalidation"
 
-#: One row per unclassifiable launch failure, keyed by the log's digest --
-#: such a log dispatches nothing, so it would leave no other trace.
-SECTION_HUMAN_REVIEW = "enablement_human_review"
-
 #: The fields one event's rows are ordered by, per section.
 _ROW_ORDER: dict[str, tuple[str, ...]] = {
     SECTION_ATTEMPT: ("attempt", "dispatched_at"),
-    SECTION_BUILD: ("recorded_at", "task_id"),
     SECTION_REVALIDATION: ("generation",),
-    SECTION_HUMAN_REVIEW: ("recorded_at", "digest"),
 }
 
 #: The lane was opened by a baseline that could not launch at all.
@@ -113,6 +95,13 @@ OUTCOME_SUCCEEDED = "succeeded"
 OUTCOME_STALLED = "stalled"
 OUTCOME_PENDING = "pending"
 
+# How a revalidation window ended. ``stopped`` is a pause the run imposed, not
+# a verdict; ``cleared`` is a window a recovery pass closed with no result.
+VERDICT_PROMOTED = "promoted"
+VERDICT_REJECTED = "rejected"
+VERDICT_STOPPED = "stopped"
+VERDICT_CLEARED = "cleared"
+
 # A lane that ran rounds without landing one is degraded rather than failed:
 # the run continued and those rounds may still have moved the boot forward.
 STATUS_SUCCEEDED = "succeeded"
@@ -122,9 +111,6 @@ STATUS_SKIPPED = "skipped"
 
 #: Logs are clipped from the front: the tail is the part that names the gap.
 MAX_LOG_EXCERPT_CHARS = 2000
-
-#: Attempt runtimes are capped at five in state; the same bound applies here.
-MAX_RUNTIME_RECORDS = 5
 
 
 def enablement_event_id() -> str:
@@ -224,7 +210,6 @@ class AuthoringDispatch:
     attempt: int
     failure_kind: str = ""
     launch_log: Any = ""
-    candidate_refs: Any = None
     mode: str = ""
     origin: str = ""
 
@@ -236,7 +221,6 @@ class AuthoringDispatch:
             "failure_kind": str(self.failure_kind or ""),
             "dispatched_at": _now(),
             "launch_log_excerpt": _tail(self.launch_log),
-            "candidate_refs": [str(ref) for ref in _as_list(self.candidate_refs)],
         }
 
 
@@ -260,48 +244,14 @@ def record_dispatch(dispatch: AuthoringDispatch) -> None:
     )
 
 
-def record_archive(*, task_id: str, attempt: int, files: Sequence[Mapping[str, str]]) -> None:
-    """Record which of a round's deliverables the archive took. Never raises.
-
-    Its own entry point rather than a field of the settle: the copies exist
-    only once ``snapshot_round`` has run, and only the coordinator ever sees
-    them. Nothing in the round's own result can stand in -- ``patches_applied``
-    names workspace originals the package does not hold, and cannot say whether
-    the size ceiling kept a copy at all.
-
-    Upserts onto the row the dispatch opened, so it wants the same
-    ``(task_id, attempt)``.
-    """
-    sink = bound_sink(enablement_event_id(), producer=PRODUCER)
-    if sink is None:
-        return
-    _open()
-    sink.record(
-        SECTION_ATTEMPT,
-        {
-            "attempt": int(attempt or 0),
-            "task_id": str(task_id or ""),
-            "files": _archived_files(files),
-        },
-        row_type="attempt",
-        natural_ids=_row_id(task_id, attempt),
-    )
-
-
 @dataclass(frozen=True)
 class AuthoringRound:
-    """How an authoring round settled.
-
-    ``validation_pending`` means an eval-origin KEEP opened a revalidation
-    window instead of landing.
-    """
+    """How an authoring round settled."""
 
     task_id: str
     attempt: int
     result: Mapping[str, Any] | None
     stall_streak: int
-    succeeded: bool
-    validation_pending: bool = False
 
     def row(self) -> dict[str, Any]:
         """The attempt row fields this round settles."""
@@ -314,8 +264,6 @@ class AuthoringRound:
             "status": status,
             "advanced": status == ROUND_ADVANCED,
             "reason": str(res.get("reason") or ""),
-            "landed": bool(self.succeeded),
-            "validation_pending": bool(self.validation_pending),
             "stall_streak_after": int(self.stall_streak or 0),
             "patches_applied": [str(p) for p in _as_list(res.get("patches_applied")) if str(p)],
             "artifacts_applied": [
@@ -328,7 +276,6 @@ class AuthoringRound:
             "effective_config": _config_row(res.get("enablement_effective_config")),
             "stack_action": _stack_action_row(res.get("enablement_kept_stack_action")),
             "runtime": _runtime_row(res.get("enablement_active_runtime")),
-            "localization_manifest": _as_dict(res.get("enablement_localization_manifest")) or None,
             # The next round's gap, on the round that revealed it.
             "next_launch_log_excerpt": _tail(res.get("enablement_launch_log")),
         }
@@ -339,80 +286,12 @@ def record_round(round_: AuthoringRound) -> None:
 
     Merges onto the row :func:`record_dispatch` opened; a round nothing
     dispatched opens its own row here, being still a round the lane spent.
-
-    What the archive took is :func:`record_archive`'s to write, not a field of
-    the verdict.
     """
     sink = bound_sink(enablement_event_id(), producer=PRODUCER)
     if sink is None:
         return
     _open()
-    row = round_.row()
-    sink.record(SECTION_ATTEMPT, row, row_type="attempt", natural_ids=_row_id(round_.task_id, round_.attempt))
-    if row["status"] == ROUND_KEPT:
-        # The KEEP the next windows judge, named on the event so each window row can carry it.
-        sink.record(SECTION_EVENT, {VALIDATING_KEEP_FIELD: keep_ref(row)})
-
-
-def record_human_review(*, digest: str, failure_kind: str, reason: str = "", signature: Any = None) -> None:
-    """Record a launch failure the lane could not act on, keyed by ``digest``.
-
-    Such a log dispatches nothing, so it leaves no round behind.
-    """
-    sink = bound_sink(enablement_event_id(), producer=PRODUCER)
-    if sink is None or not str(digest or "").strip():
-        return
-    _open()
-    sink.record(
-        SECTION_HUMAN_REVIEW,
-        {
-            "digest": str(digest),
-            "failure_kind": str(failure_kind or ""),
-            "reason": _clip(reason, 400),
-            "signature": _as_dict(signature) or None,
-            "recorded_at": _now(),
-        },
-        row_type="human_review",
-        natural_ids=str(digest),
-    )
-
-
-def record_build(*, task_id: str, entry: Mapping[str, Any] | None = None, novelty_key: str = "") -> None:
-    """Record one ``BuildResult.to_state()`` entry, keyed by ``task_id``."""
-    sink = bound_sink(enablement_event_id(), producer=PRODUCER)
-    if sink is None or not str(task_id or "").strip():
-        return
-    _open()
-    manifest = _as_dict(entry)
-    action = _as_dict(manifest.get("action"))
-    installed = _as_dict(manifest.get("installed_versions"))
-    row: dict[str, Any] = {
-        "task_id": str(task_id),
-        "recorded_at": _now(),
-        "component": str(action.get("component") or manifest.get("component") or ""),
-        "ref": str(
-            installed.get("aiter_ref")
-            or installed.get("vllm_ref")
-            or installed.get("sgl_kernel_ref")
-            or action.get("ref")
-            or ""
-        ),
-        "gpu_arch": str(installed.get("arch") or action.get("gpu_arch") or ""),
-        "max_jobs": int(action.get("max_jobs") or 0),
-        "installed_versions": {str(k): str(v) for k, v in installed.items()},
-        "build_probes": [str(p) for p in _as_list(manifest.get("build_probes"))[:8]],
-        "build_log_path": _text_or_none(manifest.get("build_log_path")),
-        "attempt_root": _text_or_none(manifest.get("attempt_root")),
-    }
-    if novelty_key:
-        row["novelty_key"] = str(novelty_key)
-    # ``ok`` separates a build that ran from a verdict-less sentinel,
-    # whose row still belongs on the timeline.
-    if manifest.get("ok") is not None:
-        row["ok"] = bool(manifest.get("ok"))
-        row["failure_class"] = str(manifest.get("failure_class") or "ok")
-        row["failure_summary"] = _clip(manifest.get("failure_summary"), 1000)
-    sink.record(SECTION_BUILD, row, row_type="build", natural_ids=str(task_id))
+    sink.record(SECTION_ATTEMPT, round_.row(), row_type="attempt", natural_ids=_row_id(round_.task_id, round_.attempt))
 
 
 def record_revalidation(
@@ -511,10 +390,7 @@ def _record_window_end(generation: int, verdict: str, reason: str, task_id: str,
 
 
 def _record_window(sink: EventSink, row: dict[str, Any]) -> None:
-    """Write one window row under its generation, naming the KEEP being validated."""
-    ref = _validating_keep()
-    if ref:
-        row[KEEP_REF_FIELD] = ref
+    """Write one window row under its generation."""
     sink.record(SECTION_REVALIDATION, row, row_type="revalidation", natural_ids=str(row["generation"]))
 
 
@@ -558,24 +434,14 @@ def record_fault(
 
 @dataclass(frozen=True)
 class LaneTerminal:
-    """The terminal the lane reached and what it kept.
+    """The terminal the lane reached.
 
     ``outcome`` is :data:`OUTCOME_SUCCEEDED` or :data:`OUTCOME_STALLED`.
     """
 
     outcome: str
     reason: str = ""
-    kept_patches: Any = None
-    kept_artifacts: Any = None
-    setup_commands: Any = None
-    accepted_config: Any = None
-    accepted_config_path: str = ""
-    setting_script: str = ""
-    active_runtime: Any = None
-    attempt_runtimes: Any = None
-    framework_root: str = ""
     stall_streak: int = 0
-    recipe: dict[str, Any] | None = None
 
     def settled_outcome(self) -> str:
         """The outcome as the event reports it; an empty one is still pending."""
@@ -583,25 +449,10 @@ class LaneTerminal:
 
     def result(self) -> dict[str, Any]:
         """The ``result`` block this terminal persists as."""
-        active = _runtime_row(self.active_runtime)
-        active_root = str(active.get("venv_root") or "") if active else ""
         return {
             "outcome": self.settled_outcome(),
             "reason": str(self.reason or ""),
             "stall_streak": int(self.stall_streak or 0),
-            "kept_patches": [str(p) for p in _as_list(self.kept_patches) if str(p)],
-            "kept_artifacts": [_artifact_row(a) for a in _as_list(self.kept_artifacts) if isinstance(a, dict)],
-            "setup_commands": [str(c) for c in _as_list(self.setup_commands) if str(c)],
-            "accepted_config": _config_row(self.accepted_config),
-            "accepted_config_path": _text_or_none(self.accepted_config_path),
-            "setting_script": _text_or_none(self.setting_script),
-            "framework_root": _text_or_none(self.framework_root),
-            "active_runtime": active or None,
-            "attempt_runtimes": [
-                _runtime_row(runtime, promoted=str(_as_dict(runtime).get("venv_root") or "") == active_root)
-                for runtime in _as_list(self.attempt_runtimes)[-MAX_RUNTIME_RECORDS:]
-                if isinstance(runtime, Mapping)
-            ],
         }
 
 
@@ -625,12 +476,7 @@ def finish(terminal: LaneTerminal) -> None:
     end_time = _now()
     settled = terminal.settled_outcome()
     result = terminal.result()
-    # Recorded on the close, on every path that reaches a terminal: the close is
-    # the only writer of the verdict, so a path that skipped it would drop it.
-    fragment: dict[str, Any] = {"result": result, "end_time": end_time}
-    if terminal.recipe:
-        fragment["recipe"] = terminal.recipe
-    sink.record(SECTION_EVENT, fragment)
+    sink.record(SECTION_EVENT, {"result": result, "end_time": end_time})
 
     try:
         ext, derived = assemble_enablement_ext(
@@ -663,43 +509,17 @@ def assemble_enablement_ext(
         section: wire_rows(sort_rows(rows_for_event(parts.get(section) or [], event), keys=keys), drop=("event_id",))
         for section, keys in _ROW_ORDER.items()
     }
-    attempts, builds = rows[SECTION_ATTEMPT], rows[SECTION_BUILD]
-    revalidations, human_review = rows[SECTION_REVALIDATION], rows[SECTION_HUMAN_REVIEW]
-    paired = pair_keep_rounds(
-        attempts, revalidations, str(header.get(VALIDATING_KEEP_FIELD, "")), kept_status=ROUND_KEPT
-    )
+    attempts = rows[SECTION_ATTEMPT]
     result = _as_dict(header.get("result"))
     failure = _as_dict(header.get("failure")) or None
     ext: dict[str, Any] = {
         "mode": str(header.get("mode", "")),
         "origin": str(header.get("origin", "")),
-        # Recorded, not inferred: an event that exists at all was engaged.
-        "engaged": True,
         "trigger": _as_dict(header.get("trigger")) or None,
-        "attempts": {
-            "count": len(attempts),
-            # Rounds with a verdict; ``count`` includes one still in flight.
-            "settled": sum(1 for row in attempts if row.get("status")),
-            **_keep_counts(attempts, paired),
-            "advanced": sum(1 for row in attempts if row.get("advanced")),
-            "rows": paired or attempts,
-        },
-        "builds": {
-            "count": len(builds),
-            "failed": sum(1 for row in builds if row.get("ok") is False),
-            "rows": builds,
-        },
-        "revalidations": {
-            "count": len(revalidations),
-            "promoted": sum(1 for row in revalidations if row.get("promoted")),
-            "rows": revalidations,
-        },
-        "human_review": {"count": len(human_review), "rows": human_review},
+        "attempts": {"rows": attempts},
+        "revalidations": {"rows": rows[SECTION_REVALIDATION]},
         "result": result or None,
         "failure": failure,
-        # ``None`` only for a lane that never reached a terminal; a closed one
-        # always carries a verdict, including an explicitly insufficient one.
-        "recipe": _as_dict(header.get("recipe")) or None,
     }
     status = _status_for(result.get("outcome"), attempts=len(attempts)) if result else ""
     # A fault the lane survived outranks a clean terminal: the exception is
@@ -707,17 +527,6 @@ def assemble_enablement_ext(
     if failure:
         status = STATUS_FAILED
     return ext, status
-
-
-def _keep_counts(attempts: Sequence[Mapping[str, Any]], paired: Sequence[Mapping[str, Any]] | None) -> dict[str, int]:
-    """KEEP rounds that landed, and those still awaiting revalidation when rows name their windows."""
-    if paired is None:
-        return {"landed": sum(1 for row in attempts if str(row.get("status") or "") == ROUND_KEPT)}
-    kept = [row for row in paired if str(row.get("status") or "") == ROUND_KEPT]
-    return {
-        "landed": sum(1 for row in kept if row["landed"]),
-        "validation_pending": sum(1 for row in kept if row["validation_pending"]),
-    }
 
 
 def _status_for(outcome: str, *, attempts: int) -> str:
@@ -767,11 +576,6 @@ def _start_time() -> str:
     return ""
 
 
-def _validating_keep() -> str:
-    """The KEEP the lane is validating, as the latest KEEP round recorded."""
-    return str(_header(_event_rows()).get(VALIDATING_KEEP_FIELD) or "")
-
-
 def _row_id(task_id: Any, attempt: Any) -> str:
     """The natural id of an authoring round's row: the specialist task id the
     dispatch and rearm both name it by, or its ordinal for a synthesised round.
@@ -801,13 +605,6 @@ def _artifact_row(artifact: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _archived_files(files: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
-    """Project the copies a round's archive holds, path and role as recorded."""
-    return [
-        {"path": str(f.get("path") or ""), "role": str(f.get("role") or "")} for f in files if isinstance(f, Mapping)
-    ]
-
-
 def _config_row(config: Any) -> dict[str, Any] | None:
     """Project the env/arg layers a bench ran with."""
     row = _as_dict(config)
@@ -825,7 +622,6 @@ def _stack_action_row(action: Any) -> dict[str, Any] | None:
     if not row:
         return None
     return {
-        "kind": str(row.get("kind") or ""),
         "framework": str(row.get("framework") or ""),
         "capability": str(row.get("capability") or ""),
         "acquisition_method": str(row.get("acquisition_method") or ""),
@@ -836,7 +632,7 @@ def _stack_action_row(action: Any) -> dict[str, Any] | None:
     }
 
 
-def _runtime_row(runtime: Any, *, promoted: bool = True) -> dict[str, Any]:
+def _runtime_row(runtime: Any) -> dict[str, Any]:
     """Project one provisioned framework runtime."""
     row = _as_dict(runtime)
     if not row:
@@ -846,7 +642,7 @@ def _runtime_row(runtime: Any, *, promoted: bool = True) -> dict[str, Any]:
         "bin_path": str(row.get("bin_path") or ""),
         "python_path": str(row.get("python_path") or ""),
         "installed_versions": {str(k): str(v) for k, v in _as_dict(row.get("installed_versions")).items()},
-        "promoted": bool(promoted),
+        "promoted": True,
     }
 
 
@@ -861,7 +657,6 @@ __all__ = [
     "EVENT_PHASE",
     "EVENT_TYPE",
     "MAX_LOG_EXCERPT_CHARS",
-    "MAX_RUNTIME_RECORDS",
     "ORIGIN_BOOT",
     "ORIGIN_EVAL",
     "OUTCOME_PENDING",
@@ -872,9 +667,7 @@ __all__ = [
     "ROUND_KEPT",
     "ROUND_REVERTED",
     "SECTION_ATTEMPT",
-    "SECTION_BUILD",
     "SECTION_EVENT",
-    "SECTION_HUMAN_REVIEW",
     "SECTION_REVALIDATION",
     "STATUS_DEGRADED",
     "STATUS_FAILED",
@@ -883,11 +676,8 @@ __all__ = [
     "assemble_enablement_ext",
     "enablement_event_id",
     "finish",
-    "record_archive",
-    "record_build",
     "record_dispatch",
     "record_fault",
-    "record_human_review",
     "record_revalidation",
     "record_revalidation_outcome",
     "record_round",

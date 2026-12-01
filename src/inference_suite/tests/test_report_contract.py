@@ -12,8 +12,9 @@ from dataclasses import replace
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors._gpu_metrics import gpu_metrics_from_report
+from hyperloom.orchestrator.actions.executors.gpu._gpu_metrics import gpu_metrics_from_report
 from inference_suite.contracts import (
+    AGENTX_CONTEXT_OVERFLOW,
     FIXED_METRIC_KEYS,
     GPU_METRIC_KEYS,
     REPORT_KEYS,
@@ -183,6 +184,7 @@ def test_failed_step_is_a_closed_list() -> None:
         "client_failed",
         "client_output_missing",
         "eval_failed",
+        "profile_refused",
         "round_timeout",
         "deadline_exhausted",
         "cancelled",
@@ -249,14 +251,67 @@ def test_agentx_section_round_trips_with_its_error_rate_definition() -> None:
         stopped_by_threshold=False,
         fast_mode=False,
         request_export="client/aiperf_artifacts/profile_export.jsonl",
+        dataset_cache_hit=True,
     )
     report = _report(workload_kind=WorkloadKind.AGENTX, fixed=None, agentx=agentx)
     document = _document(report)
     assert document["agentx"]["error_rate_definition"] == "inferencex-agentx/1"
+    assert document["agentx"]["dataset_cache_hit"] is True
     assert Report.from_document(document) == report
     document["agentx"]["error_rate_definition"] = "elsewhere/1"
     with pytest.raises(ReportError, match="error rate definition"):
         Report.from_document(document)
+
+
+def _agentx_document(**counts: int | None) -> dict[str, object]:
+    agentx = AgentxResult(
+        counts={**dict.fromkeys(AGENTX_COUNT_KEYS, 1), **counts},
+        throughput=dict.fromkeys(AGENTX_THROUGHPUT_KEYS),
+        latency_seconds=dict.fromkeys(AGENTX_LATENCY_KEYS, 0.5),
+        e2e_norm_intvty={"p50": 30.0, "p90": None},
+        stopped_by_threshold=False,
+        fast_mode=False,
+        dataset_cache_hit=False,
+    )
+    return _document(_report(workload_kind=WorkloadKind.AGENTX, fixed=None, agentx=agentx))
+
+
+def test_a_report_of_the_first_schema_reads_with_its_overflow_count_unknown() -> None:
+    document = _agentx_document()
+    del document["agentx"]["counts"][AGENTX_CONTEXT_OVERFLOW]
+    del document["agentx"]["dataset_cache_hit"]
+    document["schema"] = "inference-suite-report/1"
+
+    assert Report.from_document(document).agentx.counts[AGENTX_CONTEXT_OVERFLOW] is None
+    assert Report.from_document({**_document(_report()), "schema": "inference-suite-report/1"}) == _report()
+
+
+def test_a_report_of_the_second_schema_reads_with_its_dataset_cache_hit_unknown() -> None:
+    document = _agentx_document()
+    del document["agentx"]["dataset_cache_hit"]
+    document["schema"] = "inference-suite-report/2"
+
+    assert Report.from_document(document).agentx.dataset_cache_hit is None
+    assert Report.from_document({**_document(_report()), "schema": "inference-suite-report/2"}) == _report()
+
+
+def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_dataset_from_the_cache() -> None:
+    document = _agentx_document()
+    assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/3"
+    assert Report.from_document(document).agentx.dataset_cache_hit is False
+    del document["agentx"]["dataset_cache_hit"]
+    with pytest.raises(ReportError, match="missing dataset_cache_hit"):
+        Report.from_document(document)
+
+
+def test_a_report_of_the_current_schema_states_its_overflow_count() -> None:
+    document = _agentx_document(context_overflow=3)
+    assert Report.from_document(document).agentx.counts[AGENTX_CONTEXT_OVERFLOW] == 3
+    del document["agentx"]["counts"][AGENTX_CONTEXT_OVERFLOW]
+    with pytest.raises(ReportError, match=f"missing {AGENTX_CONTEXT_OVERFLOW}"):
+        Report.from_document(document)
+    with pytest.raises(ReportError, match="always counted"):
+        _agentx_document(successful=None)
 
 
 _POWER_JSON = {
@@ -307,6 +362,7 @@ def test_a_report_without_its_power_section_or_agentx_token_counts_is_refused() 
         e2e_norm_intvty={"p50": 30.0, "p90": None},
         stopped_by_threshold=False,
         fast_mode=False,
+        dataset_cache_hit=False,
     )
     document = _document(_report(workload_kind=WorkloadKind.AGENTX, fixed=None, agentx=agentx))
     without_power = {key: value for key, value in document.items() if key != "power"}

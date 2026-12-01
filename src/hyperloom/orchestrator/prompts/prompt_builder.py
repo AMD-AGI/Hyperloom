@@ -4,7 +4,7 @@
 """Compose the Orchestration agent's system prompt from typed inputs.
 
 Wraps the ``orchestration.md`` rules fragment with generated sections
-(mission, session context, pipeline/budget, phase contract, action catalogue,
+(mission, session context, phase contract, action catalogue,
 decision framework, cycle directive, optional kernel-opt reference, rules).
 Deterministic for given inputs; the only IO is reading the rules fragment.
 
@@ -45,14 +45,6 @@ _PHASE_ORDER: tuple[str, ...] = (
     "deep",
     "finalize",
 )
-_PHASE_HEADERS: dict[str, str] = {
-    "prep": "Prep — initialise session metadata. Always finishes first.",
-    "measure": "Measure — establish baseline_tput. Gate for everything else.",
-    "analysis": "Analysis — read-only; produces traces / candidate kernels.",
-    "explore": "Explore — propose modifications; one round produces a candidate, not yet validated.",
-    "deep": "Deep — kernel_agent-owned. Emit via REQUEST(target_agent='kernel_agent', kind=...).",
-    "finalize": "Finalize — write the final report.",
-}
 
 
 # Phases each scoped prompt module belongs to.
@@ -149,17 +141,13 @@ class PromptCycle:
     Attributes:
         macro_cycle: Current macro-cycle counter; shown in the CYCLE DIRECTIVE section.
         cycle_directive: Optional LLM-authored focus text for this cycle (from
-            ``orchestration_memory.next_cycle_directive``); empty with no ``cycle_strategy`` renders the standing
-            breadth->depth default.
-        cycle_strategy: Optional dict from ``plan_cycle_focus`` with deterministic focus, rationale, saturated
-            directions, and prior-cycle history; rendered in the CYCLE DIRECTIVE section after the LLM directive.
+            ``orchestration_memory.next_cycle_directive``); empty renders the standing breadth->depth default.
         phase: Current pipeline phase; omits the modules whose behaviour it cannot reach. Empty renders every
             module. The Coordinator rebuilds the prompt at each phase seam.
     """
 
     macro_cycle: int = 0
     cycle_directive: str = ""
-    cycle_strategy: Mapping[str, Any] | None = None
     phase: str = ""
 
 
@@ -211,11 +199,12 @@ def _section_session_context(session: SessionContext, *, kernel_enabled: bool) -
         lines += agentx_session_lines(session.agentx_corpus_shape, session.agentx_grading, session.agentx_backend)
     lines += [
         "",
-        "The Coordinator supplies the session context (resource pools,",
-        "constraints, advisories) first, then the per-tick blocks (Phase,",
-        "Mission progress, Time budget, Tick, Shared session state, recent",
-        "policy denials, Untested proposals, KB hints, Plateau advisory,",
-        "inbox tail) every tick.",
+        "The Coordinator supplies the session context (constraints, resource",
+        "pools, warm start, current gaps, specialist findings, advisories)",
+        "first, then the per-tick blocks (Phase, Mission progress, Time budget,",
+        "Tick, Shared session state, Tasks in flight, Untested proposals,",
+        "Experience KB warm-start evidence, Plateau advisory, Trajectory",
+        "review, inbox tail) every tick.",
         "The Time-budget block carries `remaining=X.Xmin`.",
         "See PHASE CONTRACT below for the phase chain, per-phase allowed",
         "actions, and phase-transition rules.",
@@ -253,7 +242,7 @@ def _section_phase_semantics(
         disabled_suffix["KERNEL_AGENT"] = "--no-kernel"
 
     lines: list[str] = [
-        "## 3a. PHASE CONTRACT",
+        "## 3. PHASE CONTRACT",
         "",
         "The Coordinator runs the optimization as a linear pipeline.",
         "Each tick it injects a `=== Phase ===` block with the current",
@@ -274,7 +263,7 @@ def _section_phase_semantics(
             "",
             f"{', '.join(sorted(COORDINATOR_INTERNAL_ACTIONS))} are never in the",
             "sets above: the Coordinator dispatches them and PolicyGate denies",
-            "any attempt to propose them (`coordinator_managed_action`). Denial",
+            "any delegate that names them (`phase_incompatible`). Denial",
             "of any action lands in your inbox as a `policy_denied` event.",
             "",
             "Phase transitions are Coordinator-owned. The hard advance gates",
@@ -282,13 +271,14 @@ def _section_phase_semantics(
             "exits ENABLEMENT and `baseline_tput > 0` exits PRELUDE, each after",
             "the initial roofline it enqueued completes (the Phase block's `hold` line);",
             "the per-phase budget cap or a terminal stop_reason exits FRAMEWORK_AGENT",
-            "/ KERNEL_AGENT / SWEEP; the wall-clock deadline (closing phase) routes to CLOSE.",
+            "/ KERNEL_AGENT; CYCLE_END exits once its entry work settles the cycle, it has",
+            "no budget share; the wall-clock deadline (closing phase) routes to CLOSE.",
             "You may also emit `escalate_strategy_change{next_action_hint=",
             "'skip_to_kernel'}` in FRAMEWORK_AGENT when you judge",
             "the current phase exhausted; the Coordinator validates the hint",
             "vocab and routes the transition on the next tick. No hint ends the",
             "run: the Coordinator prices the remaining budget itself and exits",
-            "with an honest terminal stop_reason (`sweep_done` /",
+            "with an honest terminal stop_reason (`cycle_end_done` /",
             "`global_converged` / `time_exhausted`) once a further cycle cannot",
             "be funded.",
         ]
@@ -320,14 +310,14 @@ def _filter_actions(
     return out
 
 
-def _phase_eta_summary(actions: list[ActionMetadata]) -> list[tuple[str, float, list[str]]]:
-    """Group actions by phase in _PHASE_ORDER; return (phase, eta_min_sum, names).
+def _actions_by_phase(actions: list[ActionMetadata]) -> list[tuple[str, list[ActionMetadata]]]:
+    """Group actions by pipeline phase, phases in ``_PHASE_ORDER``.
 
     Args:
         actions: The enabled actions to group by pipeline phase.
 
     Returns:
-        A list of ``(phase, eta_min_sum, names)`` tuples ordered by ``_PHASE_ORDER``.
+        A list of ``(phase, actions)`` pairs ordered by ``_PHASE_ORDER``.
 
     Raises:
         ValueError: When an action's ``pipeline_phase`` is not in ``_PHASE_ORDER``.
@@ -335,52 +325,7 @@ def _phase_eta_summary(actions: list[ActionMetadata]) -> list[tuple[str, float, 
     bucket: dict[str, list[ActionMetadata]] = {}
     for a in actions:
         bucket.setdefault(a.pipeline_phase, []).append(a)
-    return [
-        (phase, sum(max(0.0, a.typical_runtime_min) for a in bucket[phase]), [a.name for a in bucket[phase]])
-        for phase in sorted(bucket, key=_PHASE_ORDER.index)
-    ]
-
-
-def _section_pipeline_and_budget(
-    actions: list[ActionMetadata],
-    *,
-    max_minutes: int,
-) -> list[str]:
-    """Build the PIPELINE & TIME BUDGET section lines.
-
-    Args:
-        actions (list[ActionMetadata]): The enabled actions, summarised by
-            phase ETA.
-        max_minutes (int): Wall-clock budget for the run, compared against the
-            summed phase ETAs.
-
-    Returns:
-        list[str]: Markdown lines describing per-phase ETAs and budget guidance.
-    """
-    lines: list[str] = [
-        "## 3. PIPELINE & TIME BUDGET",
-        "",
-        "Run roughly in phase order; you may revisit a phase, but never skip prep / measure.",
-        "Per-phase typical wall-clock (sum of typical_runtime_min over enabled actions):",
-        "",
-    ]
-    eta_total = 0.0
-    for phase, eta, names in _phase_eta_summary(actions):
-        header = _PHASE_HEADERS.get(phase, phase)
-        eta_total += eta
-        joined = ", ".join(names) or "(none enabled)"
-        lines.append(f"- **{phase}** (~{eta:.0f} min) — {header}")
-        lines.append(f"    actions: {joined}")
-    lines.extend(
-        [
-            "",
-            f"Sum of typical phase ETAs: ~{eta_total:.0f} min vs max_minutes={max_minutes}.",
-            "If sum >> budget, prefer high-gain/low-cost actions and skip optional",
-            "phases (analysis). If sum << budget, do an extra explore round",
-            "before report.",
-        ]
-    )
-    return lines
+    return [(phase, bucket[phase]) for phase in sorted(bucket, key=_PHASE_ORDER.index)]
 
 
 def _format_gain_pair(meta: ActionMetadata) -> str:
@@ -410,9 +355,9 @@ def _format_emit_hint(meta: ActionMetadata) -> str:
     """Build the per-action ``EMIT:`` hint showing the correct transport.
 
     Kernel-owned actions render a ``REQUEST{...}`` template; ``specialist`` /
-    ``integrate_patch`` render their closed ``delegate`` payload contracts;
-    ``report`` renders a fixed zero-gain propose_action; everything else
-    renders a ``propose_action`` template.
+    ``integrate_patch`` render their closed ``delegate`` payload contracts; an
+    action the Coordinator dispatches itself renders no template; everything
+    else renders a bare ``delegate`` template.
 
     Args:
         meta (ActionMetadata): The action to build an emit hint for.
@@ -429,16 +374,15 @@ def _format_emit_hint(meta: ActionMetadata) -> str:
             # gate then denies.
             return f"(no emit — Coordinator dispatches `{kind_hint}` at KERNEL entry)"
         return f"REQUEST{{target_agent='kernel_agent', kind='{kind_hint}', params={{...}}}}"
-    if meta.name == "report":
-        return "propose_action{action_name='report', predicted_gain_pct=0.0}"
+    if meta.name in COORDINATOR_INTERNAL_ACTIONS:
+        return "(no emit — the Coordinator dispatches it; a delegate is denied as `phase_incompatible`)"
     if meta.name == "specialist":
         return (
             "delegate{action_name='specialist', params={"
             f"domain=<one of {_llm_selectable_domains()}>, "
             "gap_canonical_id=<stable gap id>, "
             "gap_symptom?=<str>, gap_layer?=<str>, "
-            "gap_evidence?={profile_trace:..., ...}, "
-            "max_turns?=<int<=1000 or 0=unbounded>}}"
+            "gap_evidence?={profile_trace:..., ...}}}"
         )
     if meta.name == "integrate_patch":
         return (
@@ -449,7 +393,7 @@ def _format_emit_hint(meta: ActionMetadata) -> str:
             "keep_threshold_pct?=<raise only; floored at the session-cycle bar>, "
             "accuracy_baseline?=<float>}}"
         )
-    return f"propose_action{{action_name='{meta.name}', predicted_gain_pct=<your estimate>}}"
+    return f"delegate{{action_name='{meta.name}', params?={{...}}}}"
 
 
 def _format_grid_injection_hint(name: str) -> str | None:
@@ -471,22 +415,19 @@ def _format_grid_injection_hint(name: str) -> str | None:
             "pr_evidence?, source_evidence?, experience_citations?: [{id, stance: "
             "'adopt'|'adapt'|'avoid'|'contrast', claim}]}, ...], "
             "base_extra_args?, base_tput?, accuracy_baseline?, "
-            "keep_threshold_pct?: <raise only; floored at the session-cycle bar>}}`. "
+            "keep_threshold_pct?: <raise only; floored at the session-cycle bar>, "
+            "predicted_gain_pct?: <your estimate of the round's gain, journalled beside the measured one>}}`. "
             "Variants run serially; a KEEP is graded on its decision "
             "round. A row that starts the stack's own server (see "
             "`current_launch_flags`) is skipped, and rows starting the same server "
-            "are benched once; any prior fingerprint may be re-proposed. "
+            "are benched once; any prior fingerprint may be re-proposed, except one carrying a change the "
+            "framework refused at start on a configuration error (skipped as `known_dead_change`). "
             "Use remove_args/unset_envs to ablate harmful base flags; "
             "args_mode='replace' to drop inherited server args. "
-            "Every variant requires action-time reasoning that names the "
-            "evidence, mechanism, expected effect, and validation gate. "
             "provenance values: 'llm_direct', 'default_grid', "
             "'specialist:<domain-or-tag>' (audit/advisory, not a gate). "
-            "SIZE: target 4 variants, hard maximum 6. Variants run serially "
-            "on a single benchmark lane at ~13min each, so a 4-variant round "
-            "is about an hour of GPU. Submit a 5th or 6th only when it still "
-            "beats the median of the four you already have; a grid the round "
-            "cannot finish is truncated from the end, dropping whatever you "
+            "SIZE: target 4 variants, hard maximum 6. "
+            "A grid the round cannot finish is truncated from the end, dropping whatever you "
             "ranked last rather than whatever is worth least."
         )
     return None
@@ -513,13 +454,11 @@ def _section_action_catalogue(actions: list[ActionMetadata]) -> list[str]:
         "crash_risk / one-line description / how to emit it in its own phase.",
         "",
     ]
-    by_phase = _phase_eta_summary(actions)
-    name_to_meta = {a.name: a for a in actions}
-    for action_phase, _eta, names in by_phase:
+    for action_phase, phase_actions in _actions_by_phase(actions):
         lines.append(f"### {action_phase}")
         lines.append("")
-        for name in names:
-            meta = name_to_meta[name]
+        for meta in phase_actions:
+            name = meta.name
             tag_parts: list[str] = []
             if name in KERNEL_AGENT_OWNED_ACTIONS:
                 tag_parts.append("KERNEL_AGENT-OWNED")
@@ -545,8 +484,8 @@ def _stop_report_step(phase_key: str) -> str:
     from ..phases.machine_state import allowed_actions_for
 
     if not phase_key or "report" in allowed_actions_for(phase_key):
-        return "propose `report` once (if not already done)"
-    return "do not propose `report` (only CLOSE allows it, and the Coordinator routes the run there)"
+        return "delegate `report` once (if not already done)"
+    return "do not delegate `report` (only CLOSE allows it, and the Coordinator routes the run there)"
 
 
 #: Steps 5 and 6 of the DECISION FRAMEWORK and its never-stay-silent rule; the same in every phase.
@@ -554,24 +493,27 @@ _PHASE_AWARE_SELECTION_LINES: tuple[str, ...] = (
     "5. **Phase-aware action selection**. There is no system-side",
     "   priority list. Pick the next action by reading FACTS in this order:",
     "",
-    "   a. **Phase + allowed actions** (the `=== Phase ===` /",
-    "      `=== Phase-allowed actions ===` blocks). PolicyGate denies",
-    "      anything outside the allowed set.",
+    "   a. **Phase + allowed actions** (the `=== Phase ===` block and",
+    "      its `allowed` line). PolicyGate denies anything outside the",
+    "      allowed set.",
     "   b. **Current gaps** (the `=== Current gaps ===` block, sourced",
     "      from `SharedState.gaps[]`). Each row shows canonical_id /",
-    "      layer / severity / symptom / attempts count + last attempt.",
-    "      The LLM picks the next gap to tackle based on layer (which",
-    "      routes the specialist domain), severity (high vs medium),",
-    "      and whether the attempts history shows the gap is still",
-    "      worth pushing on. When the section is missing it means",
-    "      baseline hasn't completed yet — fall back to",
-    "      `last_action_failures` + `explore_search.winners_history`.",
+    "      layer / symptom / attempts count + last attempt.",
+    "      It lists what static recon, local exploration and explore",
+    "      rounds put on record; pick the next gap by its symptom and by",
+    "      whether its attempts history shows it is still worth pushing",
+    "      on. The shortfall against the run objective is the",
+    "      `target_gap_pct=` line, a failed action is a",
+    "      `last_action_failures` row and a research hint is a row of",
+    "      `=== Specialist findings ===`: none has a row here. When the",
+    "      section is missing nothing is on record yet — work from those",
+    "      three and the `tested:` rows of `explore_search`.",
     "   c. **KB sub-graphs + warm-start recipe** when present —",
     "      cross-session priors carry " + "*qualitative* hints (what worked / what failed last time).",
     "   d. **`=== Untested proposals (current cycle) ===`** — the",
     "      executable proposals this cycle that no explore round has",
     "      benched: predictor rows (`provenance: primatune`) first, then",
-    "      specialist proposals ranked by gap severity. The Coordinator",
+    "      specialist proposals, most recent round first. The Coordinator",
     "      benches this queue itself; your own grid adds only what it",
     "      does not already hold, except predictor rows, which you copy",
     "      verbatim unless the block names them as already in a grid.",
@@ -579,11 +521,11 @@ _PHASE_AWARE_SELECTION_LINES: tuple[str, ...] = (
     "      (invariant). ``analysis.md`` / ``last_profile_trace`` arrive",
     "      automatically from the Coordinator-owned analysis task at",
     "      PRELUDE and at every +10% watermark crossing — you do not",
-    "      need a manually-proposed profile before ``kernel_opt``.",
+    "      need a manually-proposed profile.",
     "6. **Phase budget awareness**. The `=== Phase ===` block's",
     "   ``budget`` line carries ``remaining_sec`` against the phase's",
     "   ``pct`` share; as it falls, prefer lower-cost / known-good",
-    "   actions (explore over kernel_opt).",
+    "   actions.",
     "   In OPTIMIZE the Plateau advisory reports each arm separately: BOTH arms",
     "   dry advances to KERNEL_AGENT (``reason=optimize_no_more_leverage``) at",
     "   the next phase-compute, while one arm dry means work the other.",
@@ -614,17 +556,17 @@ def _section_decision_framework(*, phase: str = "", transport: str = "") -> list
     """
     from ..phases.machine_state import allowed_actions_for
 
-    # An empty phase renders every phase-scoped block, so it keeps the proposal form.
+    # An empty phase renders every phase-scoped block, so it keeps the delegate form.
     phase_key = (phase or "").strip().upper()
     if not phase_key or "baseline" in allowed_actions_for(phase_key):
         measure_lines = [
-            "2. **Measure**: if `baseline_tput == 0`, propose `baseline`. Wait for",
+            "2. **Measure**: if `baseline_tput == 0`, delegate `baseline`. Wait for",
             "   delegated_result; do NOT re-baseline on a positive result with warnings.",
         ]
     else:
         measure_lines = [
             "2. **Measure**: `baseline` is Coordinator-dispatched in this phase, so do",
-            "   not propose it; `baseline_tput` is set when that run promotes.",
+            "   not delegate it; `baseline_tput` is set when that run promotes.",
         ]
     lines = [
         "## 5. DECISION FRAMEWORK (heuristics + facts — the next action is your call)",
@@ -642,10 +584,8 @@ def _section_decision_framework(*, phase: str = "", transport: str = "") -> list
     lines.append(
         "4. **Analysis is auto-managed**. Roofline/profile is enqueued by "
         "the Coordinator at PRELUDE and at every +10% validated-gain "
-        "watermark crossing. Never propose ``profile`` or ``roofline`` "
-        "(see Hard rules). While a refresh is in flight, specialist / "
-        "explore / kernel_agent-owned dispatches are deferred until "
-        "``analysis.md`` / ``last_profile_trace`` refreshes.",
+        "watermark crossing. Never delegate ``profile`` or ``roofline`` "
+        "(see Hard rules).",
     )
     lines.extend(_PHASE_AWARE_SELECTION_LINES)
     lines.extend(_failure_recovery_lines(phase=phase, transport=transport))
@@ -686,7 +626,7 @@ def _failure_recovery_lines(*, phase: str, transport: str = "") -> list[str]:
         "",
         "When the inbox carries a fresh `delegated_result{state!='succeeded'}`",
         "or `last_action_failures[-1].action == <X>`, do NOT re-propose the same",
-        "action with the same params. Consult `last_<action>` / `<action>_attempts`",
+        "action with the same params. Consult `last_baseline` (a baseline)",
         detail,
         "",
         "Rules (apply in order):",
@@ -704,8 +644,9 @@ def _failure_recovery_lines(*, phase: str, transport: str = "") -> list[str]:
             "* **RULE F2** — repeated `error_class='subprocess_nonzero'` or `'client_failed'`"
             " on `baseline` → stop retrying baseline;"
             " send observation 'blocked: …' quoting the failure excerpt."
-            " Explore variants may be re-proposed; read the failure log first.",
-            "* **RULE F3** — `policy_denial_streak` is information only."
+            " Explore variants may be re-proposed, except one carrying a change the framework refused at start"
+            " on a configuration error (`known_dead_change`); read the failure log first.",
+            "* **RULE F3** — a `policy_denied` event names the rule that refused the intent."
             " Change something substantive; re-emitting the identical intent wastes a tick.",
         ]
     )
@@ -721,21 +662,22 @@ def _idea_generation_lines() -> list[str]:
     """
     return [
         "",
-        "### IDEA GENERATION (apply after EVERY explore round)",
+        "### IDEA GENERATION",
         "",
-        "Compose the next `explore` grid from `explore_search` (winners +",
-        "rejected, each with `±x.xx% gain_pct`):",
+        "Compose the next `explore` grid from the `tested:` rows of",
+        "`explore_search` (each with its outcome and `±x.xx%` gain):",
         "",
         "1. **Sibling values** — if `--max-num-seqs 256` won, try 128 / 512;",
         "   sweep a winning boolean's related `*_AITER_*` family.",
         "2. **Synergy** — combine last round's winners into one variant. Check",
-        "   `explore_search.winners_history` / `.rejected` first: a combination",
-        "   already measured there carries its result, so re-running it buys a",
-        "   number you already have.",
-        "3. **Re-examine rejects** — per `explore_search.rejected` variant, judge",
+        "   the `tested:` rows first: a combination already measured there",
+        "   carries its result, so re-running it buys a number you already have.",
+        "3. **Re-examine rejects** — per `tested:` row that is not a KEEP, judge",
         "   whether the failure is stale, fixable, or ruled out; re-propose the",
         "   same config to revalidate or change the value (a `-2%` reject is a",
-        "   dead flag; `-0.3%` may clear the bar once patched).",
+        "   dead flag; `-0.3%` may clear the bar once patched). A config the",
+        "   framework refused at start on a configuration error is skipped as",
+        "   `known_dead_change`: change the dead setting instead of re-proposing it.",
         "4. **Ablate harmful base config** — when a user/base flag or env may",
         "   be slowing the workload, emit a variant with `remove_args` and/or",
         "   `unset_envs` instead of only adding more knobs.",
@@ -745,35 +687,24 @@ def _idea_generation_lines() -> list[str]:
         "/ EXTRA_VLLM_ARGS / EXTRA_ATOM_ARGS by `--framework`).",
         "",
         "The Coordinator benches `=== Untested proposals (current cycle) ===`",
-        "itself; build your own grid from the five moves above to a target of 4",
+        "itself; build your own grid from the moves above to a target of 4",
         "(hard maximum 6), leaving out anything that queue already holds except",
         "the predictor rows it asks you to carry verbatim.",
-        "",
-        "An explore round that produces zero new ideas is a bug — send an observation",
-        "with body_md='idea-pipeline-empty' and explain which search directions are exhausted.",
     ]
 
 
 _KERNEL_OPT_PIPELINE_BODY: str = """\
 ## 6. KERNEL-OPT REQUEST REFERENCE (payload templates — NOT a forced ordering)
 
-The request kinds you may emit here are `trace_analyze`, `integrate`, and
-`integrate`'s `apply_patch` alias; they are picked per the DECISION FRAMEWORK
+The request kinds you may emit here are `integrate` and its `apply_patch`
+alias; they are picked per the DECISION FRAMEWORK
 (phase allowed-set + gaps + KB priors), with no system-side priority ranking.
-Read the optimization lane's outcome before you act: a `state.gaps[]`
-`layer='kernel_agent'` gap names the target, `pending_keep_kernels` lists the
-KEEPs awaiting integrate, `rejected_kernel_ids` lists the ids already written
-off, and `last_action_failures` explains a request of your own that failed.
-KERNEL_AGENT → SWEEP advance is driven by the phase budget, idle-no-progress,
+Read the optimization lane's outcome before you act: `pending_keep_kernels`
+lists the KEEPs awaiting integrate, `rejected_kernel_ids` lists the ids already
+written off, and `last_action_failures` explains a request of your own that
+failed.
+KERNEL_AGENT → CYCLE_END advance is driven by the phase budget, idle-no-progress,
 agent settled with no pending kernel work, or a terminal stop_reason.
-
-### `trace_analyze` — read-only candidate analysis
-
-  request{target_agent: 'kernel_agent', kind: 'trace_analyze',
-          params: {trace_input: <verbatim last_profile_trace>, top_k: 10}}
-
-  Skip if `last_trace_analyze.trace_input` already equals
-  `last_profile_trace` (cached). Explore/sweep/report are NEVER gated on it.
 
 ### `gemm_tuning` — not yours to propose
 
@@ -785,10 +716,7 @@ controller selects and dispatches its own operators. Read
 `kernel_rewrite_controller_result` and `pending_keep_kernels` to see what the
 lanes did; do not try to drive them.
 
-### `integrate` — forced immediately after a KEEP
-
-On a lane response carrying `decision='KEEP'`, integrate is the only
-allowed action until the patch lands on `optimization_stack`:
+### `integrate` — lands a KEEP on `optimization_stack`
 
   request{target_agent: 'kernel_agent', kind: 'integrate',
           params: {kernel_id, patch_path, target_file, base_tput,
@@ -800,15 +728,8 @@ allowed action until the patch lands on `optimization_stack`:
   PARTIAL / REVERT → do NOT integrate; pick the next action normally.
 
   **Multi-KEEP queue:** `pending_keep_kernels` (sorted strongest-first)
-  lists queued KEEPs; integrate `[0]` each tick. Do NOT propose `report`
-  while it is non-empty. `untried_hot_reusable_kernels` may list kernels the
-  Coordinator's nomination pass declined; those are not yours to drain.
-
-### KERNEL TARGETING
-
-Only rewrite reusable native sources in the trace. NEVER optimize
-`/tmp/torchinductor*` / `triton_poi_*` / `triton_red_*` runtime-generated
-kernels — they're tied to one compile cache and not reusable."""
+  lists queued KEEPs. `untried_hot_kernels` may list kernels the
+  Coordinator's nomination pass declined; those are not yours to drain."""
 
 
 def _filter_rules_fragment(rules_md: str, *, phase: str = "", transport: str = "") -> str:
@@ -891,13 +812,11 @@ def _section_cycle_directive(
     *,
     macro_cycle: int = 0,
     cycle_directive: str = "",
-    cycle_strategy: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Build the CYCLE DIRECTIVE section.
 
-    Renders the LLM-authored ``cycle_directive`` when present, the deterministic
-    ``cycle_strategy`` focus/history when provided, or the breadth→depth default
-    when neither is set.
+    Renders the LLM-authored ``cycle_directive`` when present, else the
+    breadth→depth default.
 
     Returns:
         list[str]: Markdown lines for the section.
@@ -914,7 +833,7 @@ def _section_cycle_directive(
     if cycle_directive and cycle_directive.strip():
         lines.append("Focus for this cycle (LLM-authored at prior cycle boundary):")
         lines.append(cycle_directive.strip())
-    elif not cycle_strategy:
+    else:
         lines.extend(
             [
                 "Default arc (no per-cycle directive yet):",
@@ -925,26 +844,6 @@ def _section_cycle_directive(
                 "  work that needs a long measure→edit→measure loop.",
             ]
         )
-    if cycle_strategy:
-        focus = str(cycle_strategy.get("focus") or "").strip()
-        score = cycle_strategy.get("score")
-        rationale = str(cycle_strategy.get("rationale") or "").strip()
-        saturated = cycle_strategy.get("saturated_at_start") or []
-        prior_cycles: list[Any] = list(cycle_strategy.get("prior_cycles") or [])
-        lines.append("")
-        lines.append(f"Deterministic focus: focus={focus} score={score}")
-        if rationale:
-            lines.append(f"rationale: {rationale}")
-        if saturated:
-            lines.append(f"saturated_at_start={list(saturated)}")
-        if prior_cycles:
-            lines.append("previous cycles:")
-            for row in prior_cycles[-5:]:
-                lines.append(
-                    f"  - cycle={row.get('cycle')} focus={row.get('focus')} "
-                    f"gain_delta={row.get('gain_delta')} saturated={row.get('saturated_at_start') or []}"
-                )
-        lines.append("Advisory only: use this as a prior, not a dispatch gate.")
     return lines
 
 
@@ -1060,16 +959,13 @@ def build_orchestration_prompt(
     sections: list[list[str]] = [
         _section_mission(),
         _section_session_context(replace(session, framework=framework_norm), kernel_enabled=kernel_enabled),
-        _section_pipeline_and_budget(actions, max_minutes=session.max_minutes),
         _section_phase_semantics(
             kernel_enabled=kernel_enabled,
             framework_agent_phase_enabled=session.framework_agent_phase_enabled,
         ),
         _section_action_catalogue(actions),
         _section_decision_framework(phase=phase_norm, transport=transport),
-        _section_cycle_directive(
-            macro_cycle=cycle.macro_cycle, cycle_directive=cycle.cycle_directive, cycle_strategy=cycle.cycle_strategy
-        ),
+        _section_cycle_directive(macro_cycle=cycle.macro_cycle, cycle_directive=cycle.cycle_directive),
     ]
     if (
         kernel_enabled

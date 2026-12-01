@@ -7,24 +7,28 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Mapping
 
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy, latest_exhausted
-from hyperloom_multibranch.contracts.blackboard.peers import Intent, IntentLayer
+from hyperloom_multibranch.contracts.blackboard.peers import Intent, IntentLayer, TestKind, Validity
 from hyperloom_multibranch.contracts.blackboard.records import (
     BlackboardSnapshot,
     BranchLogRecord,
     BranchNode,
+    CommitNode,
     CommittedCommit,
     MapDirection,
     OpShares,
+    TestRecord,
 )
-from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus, LineageKind
+from hyperloom_multibranch.contracts.blackboard.vocab import ClaimStatus, CommitOrigin, LineageKind
 from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLogType
 from hyperloom_multibranch.blackboard.rsi.open_areas import FocusHistory, OpenOp, open_areas, stopped_on_focus
 from hyperloom_multibranch.blackboard.rsi.playbook import H0, replaced
 from hyperloom_multibranch.blackboard.rsi.session import judge_open_areas
 from hyperloom_multibranch.blackboard.rsi.tests.trees import branch, tree
+from hyperloom_multibranch.blackboard.tests.factories import intent, request, result
 from hyperloom_multibranch.blackboard.tests.sessions import METRIC
 
 HOUR = 3600.0
@@ -110,7 +114,7 @@ def test_a_running_branch_opened_without_a_focus_covers_the_ops_of_the_family_it
 
 
 def _mapped(snapshot: BlackboardSnapshot, *directions: MapDirection) -> BlackboardSnapshot:
-    """``snapshot`` with Arbor's map of ``directions``, its Arbor branch b7 running beside b3, focused on the
+    """``snapshot`` with the agent map of ``directions``, its agent branch b7 running beside b3, focused on the
     activation, and b8 stopped."""
 
     worked = _worked(
@@ -119,7 +123,7 @@ def _mapped(snapshot: BlackboardSnapshot, *directions: MapDirection) -> Blackboa
     return dataclasses.replace(worked, agent_map=directions)
 
 
-def test_an_op_a_direction_held_by_a_running_arbor_branch_names_is_left_out_as_worked_on_by_that_branch(
+def test_an_op_a_direction_held_by_a_running_agent_branch_names_is_left_out_as_worked_on_by_that_branch(
     snapshot: BlackboardSnapshot,
 ) -> None:
     mapped = _mapped(
@@ -131,13 +135,17 @@ def test_an_op_a_direction_held_by_a_running_arbor_branch_names_is_left_out_as_w
     found = open_areas(mapped, seconds_left=4 * HOUR, first_commit_minutes=42.0)
 
     assert [item.op for item in found.ops] == [ALLREDUCE, "paged_attention_ll4mi", "rmsnorm"]
-    assert dict(found.covered) == {ACT_MUL: ("b3", "b7 (Arbor, m-4)"), "gemm_a8w8_blockscale": ("b7 (Arbor, m-3)",)}
+    assert dict(found.covered) == {
+        ACT_MUL: ("b3", "b7 (agent map, m-4)"),
+        "gemm_a8w8_blockscale": ("b7 (agent map, m-3)",),
+    }
     assert found.render().splitlines()[-1] == (
-        f"Left out: {ACT_MUL}, worked on by b3, b7 (Arbor, m-4); gemm_a8w8_blockscale, worked on by b7 (Arbor, m-3)."
+        f"Left out: {ACT_MUL}, worked on by b3, b7 (agent map, m-4); "
+        "gemm_a8w8_blockscale, worked on by b7 (agent map, m-3)."
     )
 
 
-def test_the_ops_of_a_direction_whose_arbor_branch_stopped_or_that_the_map_set_aside_stay_open(
+def test_the_ops_of_a_direction_whose_agent_branch_stopped_or_that_the_map_set_aside_stay_open(
     snapshot: BlackboardSnapshot,
 ) -> None:
     mapped = _mapped(
@@ -180,6 +188,87 @@ def test_an_op_whose_focused_branches_on_the_head_ended_without_a_commit_is_spen
     ]
     assert not tolerant.spent and not moved.spent
     assert ALLREDUCE in [item.op for item in tolerant.ops] and ALLREDUCE in [item.op for item in moved.ops]
+
+
+CRASHED = "gave_up: its specialist gave up after 4 crashes"
+QUIET = "gave_up: its specialist gave up: its sessions in a row found nothing to test"
+#: The stop of a specialist that crashed once, was restarted and then found nothing to test twice: the writer states
+#: the idle give-up, whatever crashes came before it, so it reads as the quiet one.
+CRASHED_THEN_IDLE = QUIET
+
+
+def _ended(name: str, reason: str) -> BranchNode:
+    """A branch focused on the allreduce op on the head that stopped for ``reason``."""
+
+    return dataclasses.replace(_focused(name, ALLREDUCE), stop_reason=reason)
+
+
+def _judged_on(snapshot: BlackboardSnapshot, branch_name: str) -> BlackboardSnapshot:
+    """``snapshot`` with one more judged test, of ``branch_name``."""
+
+    judged = next(record for record in snapshot.records if record.judged)
+    moved = dataclasses.replace(
+        judged, request=dataclasses.replace(judged.request, request_id=f"j-{branch_name}", branch_id=branch_name)
+    )
+    return dataclasses.replace(snapshot, records=(*snapshot.records, moved))
+
+
+def _crashed_out(snapshot: BlackboardSnapshot, count: int) -> BlackboardSnapshot:
+    """The session with ``count`` branches focused on the allreduce op that crashed out before a judged test."""
+
+    return _worked(snapshot, *(_ended(f"b{8 + index}", CRASHED) for index in range(count)))
+
+
+def test_branches_whose_specialist_only_crashed_before_a_judged_test_count_toward_twice_the_limit(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    crashed = _worked(snapshot, _ended("b8", CRASHED), _ended("b9", f"{CRASHED}, 2 of them with a lost heartbeat"))
+    quiet = _worked(snapshot, _ended("b8", QUIET), _ended("b9", "judge: stalled"))
+    idle_after_crash = _worked(snapshot, _ended("b8", CRASHED_THEN_IDLE), _ended("b9", CRASHED_THEN_IDLE))
+    mixed = _worked(snapshot, _ended("b8", CRASHED), _ended("b9", QUIET))
+    tested = _judged_on(_worked(snapshot, _ended("b8", CRASHED), _ended("b9", QUIET)), "b8")
+
+    found = {
+        name: open_areas(worked, seconds_left=4 * HOUR, first_commit_minutes=42.0)
+        for name, worked in (
+            ("crashed", crashed),
+            ("quiet", quiet),
+            ("idle_after_crash", idle_after_crash),
+            ("mixed", mixed),
+            ("tested", tested),
+            ("three", _crashed_out(snapshot, 3)),
+            ("four", _crashed_out(snapshot, 4)),
+        )
+    }
+    one_bare = open_areas(
+        mixed, seconds_left=4 * HOUR, first_commit_minutes=42.0, playbook=replaced(H0, failed_op_limit=1)
+    )
+
+    assert ALLREDUCE in [item.op for item in found["crashed"].ops] and not found["crashed"].spent
+    assert dict(found["quiet"].spent) == {ALLREDUCE: FocusHistory(2, 2)}
+    assert dict(found["idle_after_crash"].spent) == {ALLREDUCE: FocusHistory(2, 2)}
+    assert ALLREDUCE in [item.op for item in found["mixed"].ops] and not found["mixed"].spent
+    assert dict(one_bare.spent) == {ALLREDUCE: FocusHistory(2, 1, crashed_out=1)}
+    assert dict(found["tested"].spent) == {ALLREDUCE: FocusHistory(2, 2)}
+    assert ALLREDUCE in [item.op for item in found["three"].ops] and not found["three"].spent
+    assert dict(found["four"].spent) == {ALLREDUCE: FocusHistory(4, 0, crashed_out=4)}
+    assert found["four"].render().splitlines()[-1] == (
+        f"- {ALLREDUCE}: opened 4, ended without a commit 0, crashed out before a judged test 4, no commit"
+    )
+
+
+def test_only_a_give_up_after_crashes_reads_as_a_branch_that_crashed_out() -> None:
+    reasons = {
+        CRASHED: True,
+        f"{CRASHED}, 1 of them with a lost heartbeat": True,
+        QUIET: False,
+        "gave_up: its specialist could not be started: no account": False,
+        "judge: its specialist gave up after 4 crashes": False,
+        "session_end: explore ended": False,
+    }
+
+    assert {reason: _ended("b8", reason).crashed_out for reason in reasons} == reasons
+    assert not _focused("b8", ALLREDUCE, running=True).crashed_out
 
 
 def _exhausted(
@@ -311,6 +400,51 @@ def test_an_op_exhausted_on_an_older_head_opens_again_once_the_integration_head_
     assert not moved.spent and ALLREDUCE in [item.op for item in moved.ops]
 
 
+def _recipes(snapshot: BlackboardSnapshot, digests: Mapping[str, str]) -> BlackboardSnapshot:
+    """``snapshot`` with each commit of ``digests`` holding that recipe digest, as a branch commit when it is new."""
+
+    commits = tuple(
+        dataclasses.replace(node, recipe_digest=digests.get(node.commit_id, node.recipe_digest))
+        for node in snapshot.lineage.commits
+    )
+    known = {node.commit_id for node in commits}
+    added = tuple(
+        CommitNode(commit, "c0", "b9", CommitOrigin.COMMIT, recipe_digest=digest)
+        for commit, digest in digests.items()
+        if commit not in known
+    )
+    return dataclasses.replace(snapshot, lineage=dataclasses.replace(snapshot.lineage, commits=(*commits, *added)))
+
+
+def test_an_op_given_up_on_a_commit_of_the_integration_heads_recipe_is_spent_as_on_the_head_itself(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    def gave_up_at(digest: str) -> BlackboardSnapshot:
+        worked = _recipes(_worked(snapshot, _focused("b9", ALLREDUCE)), {"i1": "sha256:head", "k9": digest})
+        return _gave_up(_exhausted(worked, "b9", ExhaustedWhy.ALL_TESTED_OR_CLAIMED, "k9"), "b9")
+
+    same = open_areas(gave_up_at("sha256:head"), seconds_left=4 * HOUR, first_commit_minutes=42.0)
+    other = open_areas(gave_up_at("sha256:other"), seconds_left=4 * HOUR, first_commit_minutes=42.0)
+
+    record = same.spent[ALLREDUCE].exhausted
+    assert record is not None and record.head == "k9" and ALLREDUCE not in [item.op for item in same.ops]
+    assert not other.spent and ALLREDUCE in [item.op for item in other.ops]
+
+
+def test_branches_opened_on_a_commit_of_the_integration_heads_recipe_spend_its_focus_as_on_the_head(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    def opened_on(digest: str) -> BlackboardSnapshot:
+        branches = (_focused("b5", ALLREDUCE, start="k8"), _focused("b6", ALLREDUCE, start="k8"))
+        return _recipes(_worked(snapshot, *branches), {"i1": "sha256:head", "k8": digest})
+
+    same = open_areas(opened_on("sha256:head"), seconds_left=4 * HOUR, first_commit_minutes=42.0)
+    other = open_areas(opened_on("sha256:other"), seconds_left=4 * HOUR, first_commit_minutes=42.0)
+
+    assert dict(same.spent) == {ALLREDUCE: FocusHistory(2, 2)}
+    assert not other.spent and ALLREDUCE in [item.op for item in other.ops]
+
+
 def test_too_little_time_left_for_a_first_commit_says_to_open_no_branch(snapshot: BlackboardSnapshot) -> None:
     worked = _worked(snapshot)
 
@@ -337,6 +471,69 @@ def test_without_a_profile_the_open_areas_say_so_and_the_judge_reads_them_once_t
         .render()
         .startswith("Open areas for a new branch, from the profile of i1:")
     )
+
+
+def _profile_measured(
+    snapshot: BlackboardSnapshot, commit: str, validity: Validity = Validity.SUCCEEDED
+) -> BlackboardSnapshot:
+    """``snapshot`` with a PROFILE test of the integration branch on ``commit`` that ended ``validity``."""
+
+    profiled = TestRecord(
+        request(f"p-{commit}", intent(INTEGRATION_BRANCH, commit, "profile", commit), kind=TestKind.PROFILE),
+        result(f"p-{commit}", validity=validity),
+    )
+    return dataclasses.replace(snapshot, records=(*snapshot.records, profiled))
+
+
+def test_a_profile_that_left_no_op_shares_reads_as_unknown_not_as_unprofiled_nor_as_out_of_ops(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    on_head = open_areas(_profile_measured(snapshot, "i1"), seconds_left=4 * HOUR, first_commit_minutes=None)
+    on_root = open_areas(_profile_measured(snapshot, "c0"), seconds_left=4 * HOUR, first_commit_minutes=None)
+    failed = open_areas(
+        _profile_measured(snapshot, "i1", Validity.CANDIDATE_FAILED), seconds_left=4 * HOUR, first_commit_minutes=None
+    )
+
+    assert (on_head.unanalysed, on_head.profiled, on_head.ops) == ("i1", "", ())
+    assert not on_head.exhausted and not on_root.exhausted
+    assert on_head.render() == (
+        "Open areas for a new branch: unknown. The integration head i1 is profiled, its trace not analysed: it left no "
+        "op shares, so no op is known."
+    )
+    assert on_root.render().startswith(
+        "Open areas for a new branch: unknown. A commit the integration head builds on c0"
+    )
+    assert failed.unanalysed == "" and failed.render().startswith(
+        "Open areas for a new branch: neither the integration head nor a commit"
+    )
+
+
+def test_a_profile_of_another_commit_of_the_heads_recipe_that_left_no_op_shares_reads_as_unknown(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    def measured_on(digest: str) -> BlackboardSnapshot:
+        return _recipes(_profile_measured(snapshot, "k7"), {"i1": "sha256:head", "k7": digest})
+
+    same = open_areas(measured_on("sha256:head"), seconds_left=4 * HOUR, first_commit_minutes=None)
+    other = open_areas(measured_on("sha256:other"), seconds_left=4 * HOUR, first_commit_minutes=None)
+
+    assert same.unanalysed == "i1" and other.unanalysed == ""
+
+
+def test_a_profile_with_every_op_worked_on_or_spent_is_out_of_ops_whatever_profile_test_measured_it(
+    snapshot: BlackboardSnapshot,
+) -> None:
+    every = [_focused(f"b{n}", op, running=True) for n, op in enumerate(SHARES)]
+
+    found = open_areas(
+        _profile_measured(_worked(snapshot, *every), "i1"), seconds_left=4 * HOUR, first_commit_minutes=None
+    )
+
+    assert found.exhausted and found.unanalysed == ""
+    assert found.render().splitlines()[:2] == [
+        "Open areas for a new branch, from the profile of i1:",
+        "- none: every large op is worked on or spent",
+    ]
 
 
 def test_without_archived_sessions_only_the_playbook_s_last_open_minutes_says_it_is_too_late(

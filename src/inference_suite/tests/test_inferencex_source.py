@@ -24,13 +24,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
 from inference_suite.contracts import LaunchQuery, SourceKind, Workload
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_REPO_URL
 from inference_suite.recipe import inferencex
 from inference_suite.recipe.inferencex import (
     MASTER,
     PROJECT,
+    RUNNERS,
     agentx_trace,
     InferencexPoint,
     inferencex_launches,
@@ -38,12 +38,14 @@ from inference_suite.recipe.inferencex import (
     srtctl_cli_args,
 )
 from inference_suite.recipe.model import (
+    ATOM_RUNNER_OWNED,
+    SGLANG_RUNNER_OWNED,
+    VLLM_RUNNER_OWNED,
     InferencexSnapshot,
     RepoBundle,
     RecipeSourceError,
     SourceLaunch,
     SourceMiss,
-    boards_interchangeable,
 )
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "inferencex"
@@ -78,11 +80,13 @@ def _agentx(model: str, *, concurrencies, framework: str = "sglang", board: str 
 
 
 def every_point(bundle: RepoBundle) -> tuple[InferencexPoint, ...]:
-    """Every point of ``bundle``, as the queries for each model, framework and board its master config names see them."""
+    """Every point of ``bundle``, as the queries for each model and framework its master config names see them on each
+    board its runner config labels."""
     master = yaml.safe_load(bundle.text(MASTER))
+    boards = [label for label in yaml.safe_load(bundle.text(RUNNERS))["labels"] if ":" not in label]
     served: dict[str, InferencexPoint] = {}
     for model, framework in sorted({(entry["model"], entry["framework"]) for entry in master.values()}):
-        for board in AMD_GPU_BOARDS:
+        for board in boards:
             query = _fixed(model, framework=framework, board=board)
             served.update((point.key, point) for point in served_points(query, bundle).points)
     return tuple(served.values())
@@ -104,9 +108,35 @@ def test_points_and_their_launcher_environment_match_inferencex_own_matrix():
     points = every_point(_main().bundle)
 
     assert len(points) == 321
-    assert sorted(_point_digest(point.recipe, point.environment()) for point in points) == sorted(
-        _recording("ce35bc935.json.gz")["upstream_points"]
+    # The launcher adds IS_MULTINODE only after ce35bc935, which predates it and ignores it.
+    environments = [
+        {key: value for key, value in point.environment().items() if key != "IS_MULTINODE"} for point in points
+    ]
+    assert sorted(_point_digest(point.recipe, environment) for point, environment in zip(points, environments)) == (
+        sorted(_recording("ce35bc935.json.gz")["upstream_points"])
     )
+
+
+def test_a_point_environment_names_one_single_node_worker_for_inferencex_worker_resources():
+    for point in every_point(_main().bundle):
+        environment = point.environment()
+
+        assert environment["IS_MULTINODE"] == "false", point.key
+        assert environment["GPU_COUNT"] == str(point.tp * point.pp * point.pcp), point.key
+
+
+def test_an_agentic_block_without_dram_utilization_leaves_the_offload_dram_to_inferencex_launch():
+    bundle = _main().bundle
+    master = yaml.safe_load(bundle.text(MASTER))
+    for entry in master.values():
+        for block in entry["scenarios"].get("agentic-coding") or ():
+            block.pop("dram-utilization", None)
+    stripped = replace(bundle, files={**bundle.files, MASTER: yaml.safe_dump(master)})
+    points = [point for point in every_point(stripped) if point.kv_offloading == "dram"]
+
+    assert points
+    assert all("TOTAL_CPU_DRAM_GB" not in point.environment() for point in points)
+    assert all(point.environment()["KV_OFFLOADING"] == "dram" for point in points)
 
 
 def test_every_point_binds_exactly_one_variant_as_recorded():
@@ -126,6 +156,22 @@ def test_argv_renders_role_args_as_srtctl_does():
         engine = engine["type"] if isinstance(engine, dict) else engine
 
         assert list(srtctl_cli_args(engine, selection.recipe["roles"]["agg"]["args"])) == recorded[key], key
+
+
+@pytest.mark.parametrize(
+    ("owned", "own"),
+    [
+        (
+            SGLANG_RUNNER_OWNED,
+            {"model-path", "port", "enable-metrics", "nccl-port", "grpc-http-sidecar-port", "smg-http-sidecar-port"},
+        ),
+        (VLLM_RUNNER_OWNED, {"model", "port", "headless", "master-addr", "nnodes", "node-rank"}),
+        (ATOM_RUNNER_OWNED, {"model", "server-port"}),
+    ],
+    ids=("sglang", "vllm", "atom"),
+)
+def test_a_recipe_keeps_none_of_the_flags_the_runner_sets_on_every_round(owned, own):
+    assert owned == {"host", "served-model-name", *own}
 
 
 def test_dsr1_fixed_launch_is_the_selected_variant_without_runner_owned_flags():
@@ -153,6 +199,13 @@ def test_dsr1_fixed_launch_is_the_selected_variant_without_runner_owned_flags():
     assert tp8.env == {"RCCL_MSCCL_ENABLE": "0", "ROCM_QUICK_REDUCE_QUANTIZATION": "INT4", "SGLANG_USE_AITER": "1"}
     assert tp8.golden is None
     assert tp8.warnings == ()
+
+
+def test_a_bare_repo_name_is_read_as_given_by_the_single_node_source():
+    bundle = _main().bundle
+
+    assert served_points(_fixed("DeepSeek-R1-0528", tp=8), bundle).points == ()
+    assert agentx_trace(bundle, ("DeepSeek-R1-0528",)) == _FULL_CORPUS
 
 
 def test_dsr1_c64_is_served_by_both_tp_arms():
@@ -220,15 +273,17 @@ def test_agentx_launch_carries_the_recorded_golden_acceptance():
     assert "CONC" not in c1.client_env
 
 
-def test_agentx_skips_atom_entries():
+def test_an_atom_agentic_entry_serves_agentx_and_its_replay_requires_atoms_metrics():
     points = [point for point in every_point(_main().bundle) if point.framework == "atom"]
     agentic = next(point for point in points if point.scenario.value == "agentic-coding")
     query = _agentx(agentic.model, concurrencies=(agentic.conc,), framework="atom", board=agentic.board)
 
-    miss = inferencex_launches(query, _main())
+    launches = inferencex_launches(query, _main())
 
-    assert isinstance(miss, SourceMiss)
-    assert "an AgentX launch runs ['sglang', 'vllm'], not atom" in miss.reason
+    assert not isinstance(launches, SourceMiss), launches
+    assert {launch.framework for launch in launches} == {"atom"}
+    assert all(launch.golden is not None and launch.golden.value for launch in launches)
+    assert all(launch.client_env["AIPERF_REQUIRED_SERVER_METRIC_PREFIX"] == "atom:" for launch in launches)
 
 
 def test_main_snapshot_does_not_see_an_unmerged_entry():
@@ -251,16 +306,16 @@ def test_pr4593_snapshot_serves_glm53_agentx_c8_with_golden_3_48():
     assert c8.env["SGLANG_SIMULATE_ACC_LEN"] == "3.48"
 
 
-def test_a_cluster_runner_stands_for_its_board_and_like_boards_share_launches():
+def test_a_cluster_runner_stands_for_its_board_and_a_point_serves_that_board_alone():
     points = {point.runner: point.board for point in every_point(_main().bundle)}
     assert points["cluster:mi355x-amds"] == "mi355x"
     assert points["cluster:mi325x-amd"] == "mi325x"
     assert points["cluster:mi300x-amd"] == "mi300x"
 
-    [mi350x] = _launches(_fixed(board="mi350x", tp=8))
-    assert mi350x.warnings == ("InferenceX tuned dsr1-fp8-mi355x-sglang on mi355x, not mi350x",)
-    assert boards_interchangeable("mi350x", "mi355x")
-    assert not boards_interchangeable("mi325x", "mi300x")
+    [mi355x] = _launches(_fixed(board="mi355x", tp=8))
+    assert mi355x.warnings == ()
+    twin = inferencex_launches(_fixed(board="mi350x", tp=8), _main())
+    assert twin == SourceMiss(SourceKind.INFERENCEX, f"no entry serves {_DSR1} with sglang on a mi350x")
 
 
 def test_a_snapshot_without_the_point_selection_is_refused():
@@ -346,6 +401,22 @@ def _with_entries(snapshot: InferencexSnapshot, **entries: dict) -> InferencexSn
     master.update({name: {**template, **changes} for name, changes in entries.items()})
     files = {**bundle.files, MASTER: yaml.safe_dump(master)}
     return replace(snapshot, bundle=RepoBundle(bundle.repo, bundle.commit, files))
+
+
+@pytest.mark.parametrize("directory", ["DeepSeek-V4.1-Flash", "deepseek-v4.1-flash"])
+def test_a_checkpoint_named_by_its_directory_takes_the_id_inferencex_names_it_by(directory):
+    assert inferencex.inferencex_model_id(directory, _main().bundle) == "deepseek-ai/DeepSeek-V4.1-Flash"
+
+
+@pytest.mark.parametrize("model", ["deepseek-ai/DeepSeek-V4.1-Flash", "a-checkpoint-inferencex-does-not-name"])
+def test_a_hugging_face_id_or_a_directory_inferencex_does_not_name_takes_no_id(model):
+    assert inferencex.inferencex_model_id(model, _main().bundle) is None
+
+
+def test_a_directory_two_organisations_name_a_model_by_takes_no_id():
+    snapshot = _with_entries(_main(), fork={"model": "someone/DeepSeek-R1-0528"})
+
+    assert inferencex.inferencex_model_id("DeepSeek-R1-0528", snapshot.bundle) is None
 
 
 def test_an_entry_of_another_model_that_cannot_be_placed_does_not_stop_this_one():

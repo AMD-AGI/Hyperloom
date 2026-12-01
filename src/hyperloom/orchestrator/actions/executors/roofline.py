@@ -7,26 +7,34 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import json
 import logging
 import os
-import shutil
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Sequence
+from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
+from hyperloom.common.tracelens_report import analysis_json_path
 from hyperloom_common.timeutil import now_iso
-from hyperloom_common.jsonio import read_json_strict
-from inference_suite.contracts import FailedStep, Report
-from inference_suite.contracts.layout import REPORT_FILE
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
-from ...state.analysis_failures import remember_roofline_failure, remember_trace_failure
+from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
+from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
+from .trace_analyze import PD_ROLE_TRACE_KEY
+from .profile import profile_trace_path
+from .serving._profile_evidence import (
+    drain_instrumentation,
+    marker_hit_context,
+    preflight_probe,
+    reap_session_orphans,
+    server_liveness_probe,
+    trace_dir_inventory,
+    write_capture_failure_diagnosis,
+)
 from ..stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
@@ -63,11 +71,6 @@ _CAPTURE_DIAGNOSIS_WORKLOAD_KEYS = (
 #: Per-source cap on the raw text kept in a capture-failure diagnosis. Generous on purpose: this file is the only
 #: record of the failure, since nothing downstream re-runs the arm to reproduce it.
 _CAPTURE_DIAGNOSIS_SOURCE_BYTES = 32768
-#: Suffixes trace discovery will consider. One of these already present in a task's own run directory is
-#: a leftover discovery can lead with instead of what this run produces.
-_TRACE_SUFFIXES = (".pt.trace.json.gz", ".pt.trace.json", ".trace.json.gz", ".trace.json")
-#: Enough leftovers to establish the pattern; the preflight record is context, not an inventory.
-_PREFLIGHT_STALE_TRACE_LIMIT = 20
 _TERMINAL_PROFILE_ERRORS = frozenset(
     {
         ORCHESTRATOR_CANCELLED_CLASS,
@@ -85,13 +88,6 @@ _TERMINAL_CAPTURE_REASONS = frozenset(
 
 # Env switch for the multi-node compute-bound auto re-profile (default on; set to "0" to disable).
 _AUTO_COMPUTE_BOUND_ENV = "HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND"
-
-
-async def _reap_session_orphans(session_dir: Path | str) -> list[int]:
-    """Reap this session's own orphaned serving processes."""
-    from ._server_lifecycle import reap_orphaned_servers
-
-    return await asyncio.to_thread(reap_orphaned_servers, Path(session_dir))
 
 
 def _gpu_trace_unsupported_reason(profile_result: dict[str, Any]) -> str:
@@ -181,25 +177,6 @@ def _extract_steady_state_retry_mode(
     return None
 
 
-def _extract_trace_path(profile_result: dict[str, Any]) -> str:
-    """Pick the trace path like Coordinator's ``promote_to_shared_state``: prefer ``main_trace_path``, else
-    ``trace_files[0]`` for legacy results.
-    """
-    if not isinstance(profile_result, dict):
-        return ""
-    if profile_result.get("trace_input_ready") is False:
-        return ""
-    direct = profile_result.get("main_trace_path")
-    if direct:
-        return str(direct)
-    files = profile_result.get("trace_files")
-    if isinstance(files, (list, tuple)) and files:
-        first = files[0]
-        if first:
-            return str(first)
-    return ""
-
-
 def _fail(
     recorder: Any,
     phase: str,
@@ -261,162 +238,8 @@ def _profile_server_log_tail(profile_result: Any, max_bytes: int = 16384) -> str
         if not logs:
             return ""
         return logs[0].read_bytes()[-max_bytes:].decode("utf-8", "replace")
-    except (OSError, ImportError):
+    except OSError:
         return ""
-
-
-def _marker_hit_context(sources: dict[str, str], marker: str, radius: int = 6) -> list[dict[str, Any]]:
-    """Return the lines around each source's first hit on ``marker``.
-
-    The classifier matches lowercased substrings, so it can be fooled; the excerpt is the original text, because
-    that is what a reader needs to overrule a classification they think is wrong.
-    """
-    needle = marker.split(" + ")[0].lower()
-    hits: list[dict[str, Any]] = []
-    for name, text in sources.items():
-        if not text:
-            continue
-        lines = text.splitlines()
-        for idx, line in enumerate(lines):
-            if needle in line.lower():
-                hits.append(
-                    {
-                        "source": name,
-                        "line_no": idx + 1,
-                        "excerpt": lines[max(0, idx - radius) : idx + radius + 1],
-                    }
-                )
-                break
-    return hits
-
-
-def _trace_dir_inventory(profile_result: Any, limit: int = 200) -> dict[str, Any]:
-    """List what a failed profile left on disk, so a truncated export reads differently from no export at all."""
-    if not isinstance(profile_result, dict):
-        return {}
-    base = profile_result.get("trace_dir") or profile_result.get("workspace")
-    if not base:
-        return {}
-    root = Path(str(base))
-    try:
-        entries = sorted(p for p in root.rglob("*") if p.is_file())
-    except OSError as exc:
-        # The inventory is evidence about a failure, so it reports its own trouble rather than raising over it.
-        return {"root": str(root), "error": repr(exc)}
-    files: list[dict[str, Any]] = []
-    for p in entries[:limit]:
-        try:
-            files.append({"path": str(p.relative_to(root)), "size_bytes": p.stat().st_size})
-        except OSError:
-            continue
-    out: dict[str, Any] = {"root": str(root), "file_count": len(entries), "files": files}
-    if len(entries) > limit:
-        out["truncated"] = True
-    return out
-
-
-def _iso_from_epoch(ts: float) -> str:
-    """Render a filesystem timestamp in the same UTC ISO form the rest of the event uses."""
-    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="seconds")
-
-
-def _preflight_probe(session_dir: Path, task_id: str, *, reaped: Sequence[int]) -> dict[str, Any]:
-    """Describe the conditions the action is about to profile under. Never raises.
-
-    Reported, not acted on: a leftover server, a nearly-full disk or a trace file already sitting in this task's
-    own output directory all change how the result should be read, but deciding what to do about them is not a
-    measurement stage's call.
-    """
-    out: dict[str, Any] = {
-        "orphans_reaped": list(reaped),
-        "orphans_reaped_count": len(reaped),
-    }
-    try:
-        usage = shutil.disk_usage(session_dir)
-        out["disk"] = {
-            "path": str(session_dir),
-            "free_bytes": usage.free,
-            "total_bytes": usage.total,
-            "free_pct": round(100.0 * usage.free / usage.total, 2) if usage.total else None,
-        }
-    except OSError as exc:
-        out["disk"] = {"path": str(session_dir), "error": repr(exc)}
-
-    # A trace already under this task's own run directory can lead trace discovery instead of what this run
-    # produces, and by then there is no way to tell which run the numbers came from.
-    stale: list[dict[str, Any]] = []
-    try:
-        for run_dir in sorted(session_dir.glob(f"runs/*/{task_id}")) if task_id else []:
-            for p in sorted(run_dir.rglob("*")):
-                if len(stale) >= _PREFLIGHT_STALE_TRACE_LIMIT:
-                    break
-                if p.is_file() and str(p).endswith(_TRACE_SUFFIXES):
-                    info = p.stat()
-                    stale.append(
-                        {
-                            "path": str(p.relative_to(session_dir)),
-                            "size_bytes": info.st_size,
-                            "mtime_iso": _iso_from_epoch(info.st_mtime),
-                        }
-                    )
-    except OSError as exc:
-        out["stale_traces_error"] = repr(exc)
-    out["stale_traces"] = stale
-    out["stale_trace_count"] = len(stale)
-    return out
-
-
-def _drain_instrumentation(executor: Any) -> dict[str, Any] | None:
-    """Take the profile executor's per-attempt instrumentation report, if it keeps one."""
-    drain = getattr(executor, "drain_instrumentation_report", None)
-    if not callable(drain):
-        return None
-    report = drain()
-    return report if isinstance(report, dict) else None
-
-
-_SERVER_DIED_STEPS = frozenset({FailedStep.SERVER_DIED, FailedStep.SERVER_EXITED_BEFORE_READY})
-
-
-def _server_liveness_probe(session_dir: Path, task_id: str) -> dict[str, Any]:
-    """Report, from this task's run_dir ``report.json`` files, whose server died and whose outlived its teardown.
-
-    A run whose engine died can still have exported a complete trace, which is exactly why the result dict alone
-    cannot show it.
-    """
-    runs_dir = session_dir / "runs"
-    if not runs_dir.is_dir():
-        return {}
-    reports = [path for path in sorted(runs_dir.rglob(REPORT_FILE)) if task_id in str(path)]
-    steps = {path.parent: Report.from_document(read_json_strict(path)).failed_step for path in reports}
-    entries = [
-        {"run_dir": str(run_dir.relative_to(session_dir)), "failed_step": step.value}
-        for run_dir, step in steps.items()
-        if step in _SERVER_DIED_STEPS or step is FailedStep.TEARDOWN_INCOMPLETE
-    ]
-    if not entries:
-        return {"reports": len(reports)}
-    return {
-        "reports": len(reports),
-        "server_died": sum(1 for step in steps.values() if step in _SERVER_DIED_STEPS),
-        "server_outlived_teardown": sum(1 for step in steps.values() if step is FailedStep.TEARDOWN_INCOMPLETE),
-        "entries": entries,
-    }
-
-
-def _write_capture_failure_diagnosis(path: Path, payload: dict[str, Any]) -> str:
-    """Write the capture-failure evidence file; return its path, or ``""`` when it could not be written.
-
-    A failure to write the evidence must not displace the capture failure it describes, so this degrades to an
-    empty path and lets the caller's message stand on its own.
-    """
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, indent=2, sort_keys=True, default=str), encoding="utf-8")
-    except (OSError, TypeError, ValueError) as exc:
-        log.warning("roofline: could not write capture-failure diagnosis to %s: %r", path, exc)
-        return ""
-    return str(path)
 
 
 async def _reported(label: str, start: Callable[[], Awaitable[Any]], **fields: Any) -> Any:
@@ -442,7 +265,7 @@ class _ProfileOutcome:
         """The outcome of adopting ``result``; a non-succeeded status that still produced a trace is recovered."""
         recovered = result.get("status") != "succeeded"
         warning = {key: result.get(key) for key in ("status", "error_class", "error")} if recovered else None
-        return cls(result=result, trace_path=_extract_trace_path(result), warning=warning, params=params)
+        return cls(result=result, trace_path=profile_trace_path(result), warning=warning, params=params)
 
 
 @dataclass(frozen=True)
@@ -528,7 +351,7 @@ _UNUSABLE_TRACES: tuple[tuple[Callable[[dict[str, Any], str], bool], str, str, s
         lambda result, trace: not trace,
         "profile_no_trace",
         "no_trace",
-        "profile succeeded but no trace_path in result (missing both main_trace_path and trace_files[0])",
+        "profile succeeded but no trace_path in result (no main_trace_path, or trace_input_ready is False)",
     ),
     (
         lambda result, trace: result.get("profile_trace_selection_reason") == "capture_only_fallback",
@@ -558,7 +381,7 @@ def _classify_profile(result: Any) -> _Unusable | None:
     if not isinstance(result, dict):
         message = f"profile_executor returned non-dict: {type(result).__name__}"
         return _Unusable("profile", "bad_return", message)
-    trace_path = _extract_trace_path(result)
+    trace_path = profile_trace_path(result)
     if result.get("status") != "succeeded":
         error = str(result.get("error") or "profile sub-step failed")
         capture_reason = str((result.get("trace_capture") or {}).get("reason") or "")
@@ -602,10 +425,10 @@ async def _end_profile_run(
             failure=end.failure,
             # Probed on every attempt, not only the failed ones: the run this is meant to catch is the one that reports
             # success.
-            server_liveness=await asyncio.to_thread(_server_liveness_probe, session_dir, recorder.task_id),
+            server_liveness=await asyncio.to_thread(server_liveness_probe, session_dir, recorder.task_id),
             # Drained per attempt, so every attempt carries which patchers ran and what they returned -- including the
             # attempts that raised, where no result dict exists to carry it.
-            instrumentation=_drain_instrumentation(profile_executor),
+            instrumentation=drain_instrumentation(profile_executor),
         ),
     )
 
@@ -659,7 +482,7 @@ async def _fail_on_capture(
         return None
     task_id = str(getattr(task, "task_id", "") or "") or "unknown"
     params = dict(task.params or {})
-    diagnosis = _write_capture_failure_diagnosis(
+    diagnosis = write_capture_failure_diagnosis(
         session_dir / "diagnostics" / f"roofline_cuda_graph_capture_{task_id}.json",
         {
             "category": category,
@@ -673,9 +496,9 @@ async def _fail_on_capture(
                 "extra_server_args": params.get("extra_server_args"),
                 "workload": {k: params.get(k) for k in _CAPTURE_DIAGNOSIS_WORKLOAD_KEYS if k in params},
             },
-            "marker_hits": _marker_hit_context(sources, marker),
+            "marker_hits": marker_hit_context(sources, marker),
             "sources": {k: v[-_CAPTURE_DIAGNOSIS_SOURCE_BYTES:] for k, v in sources.items() if v},
-            "trace_dir": await asyncio.to_thread(_trace_dir_inventory, unusable.result),
+            "trace_dir": await asyncio.to_thread(trace_dir_inventory, unusable.result),
         },
     )
     message = (
@@ -705,7 +528,7 @@ async def _compute_bound_profile(
         await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd("failed", failure=failure))
         raise
     result = cb_profile if isinstance(cb_profile, dict) else None
-    if _extract_trace_path(cb_profile):
+    if profile_trace_path(cb_profile):
         await _end_profile_run(recorder, run_index, session_dir, arm, _RunEnd("succeeded", result))
     else:
         message = "compute-bound re-profile produced no trace path"
@@ -766,12 +589,12 @@ async def _preflight(recorder: Any, session_dir: Path) -> None:
     An explore variant boots its server with ``cleanup=false`` to keep it hot and tears it down in a ``finally`` --
     which never runs if the driver process dies.
     """
-    reaped = await _reap_session_orphans(session_dir)
+    reaped = await reap_session_orphans(session_dir)
     if reaped:
         log.warning("roofline: preflight reaped %d orphaned server pid(s) before profiling: %s", len(reaped), reaped)
     if recorder is not None:
         recorder.record_preflight(
-            await asyncio.to_thread(_preflight_probe, session_dir, recorder.task_id, reaped=reaped)
+            await asyncio.to_thread(preflight_probe, session_dir, recorder.task_id, reaped=reaped)
         )
 
 
@@ -795,9 +618,56 @@ def _analysis_payload(task_params: dict[str, Any], *, trace_path: str, framework
     return payload
 
 
-def _hot_kernels(ta_result: dict[str, Any]) -> list[Any]:
-    """The hot kernels an analysis surfaced."""
-    return ta_result.get("hot_kernels_top15") or ta_result.get("hot_kernels") or []
+def _pd_main_role(profiled: _ProfileOutcome) -> str:
+    """The PD role whose trace the profile adopted as its main trace, or '' outside a PD cluster."""
+    role_traces = profiled.result.get("role_traces")
+    if not isinstance(role_traces, dict):
+        return ""
+    return next((role for role, path in role_traces.items() if path and path == profiled.trace_path), "")
+
+
+def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | None:
+    """The multi-trace analysis input of a PD profile with decode nodes and two or more nodes in all, else ``None``."""
+    node_traces = profile_result.get("role_node_traces")
+    if not isinstance(node_traces, dict) or not node_traces.get("decode"):
+        return None
+    if sum(len(paths or []) for paths in node_traces.values()) < 2:
+        return None
+    return {"role_node_traces": node_traces}
+
+
+def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:
+    """Each PD node's top kernels from the analysis's ``analysis.json``, the focus node carrying its warning codes.
+
+    A multi-trace analysis, one that built PD jobs, names its nodes ``<role>_<n>``; a single-trace analysis is
+    summarised under ``main_role``.
+    """
+    report = str(analysis.result.get("trace_report_path") or "")
+    if not report:
+        return {}
+    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
+    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
+    if pd_input:
+        node_traces = pd_node_traces(pd_input.get("role_node_traces") or {})
+    else:
+        node_traces = {main_role: str((profile_result.get("role_traces") or {}).get(main_role) or "")}
+    warnings = [
+        w
+        for w in analysis.result.get("trace_health_warnings") or []
+        if isinstance(w, dict) and w.get("code") and w.get("severity") != "info"
+    ]
+    return node_trace_summaries(analysis_json_path(report), node_traces, warnings)
+
+
+def _record_pd_compute_bound_skip(recorder: Any) -> None:
+    """Record that a node-list PD session skips the compute-bound re-profile, which cannot drop its frozen DP flags."""
+    log.info("roofline: node-list PD session; the compute-bound re-profile is skipped (frozen DP attention stays)")
+    if recorder is not None:
+        recorder.record_compute_bound_reprofile(
+            attempted=False,
+            adopted=False,
+            reason="node-list PD session: the frozen launch keeps its DP attention",
+        )
 
 
 def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[str, Any]) -> bool:
@@ -807,7 +677,7 @@ def _flag_attribution_degraded(ta_result: dict[str, Any], profile_result: dict[s
     per-kernel time into hipGraphLaunch wrappers.
     """
     trace_health = profile_result.get("trace_health") or {}
-    if _hot_kernels(ta_result) or not trace_health.get("per_kernel_attribution_degraded"):
+    if hot_kernels(ta_result) or not trace_health.get("per_kernel_attribution_degraded"):
         return False
     warning = {
         "code": "cuda_graph_attribution_degraded",
@@ -834,7 +704,7 @@ def _wants_compute_bound_reprofile(ta_result: dict[str, Any]) -> bool:
     batch is tiny.
     """
     return (
-        not _hot_kernels(ta_result)
+        not hot_kernels(ta_result)
         and is_multi_node()
         and os.environ.get(_AUTO_COMPUTE_BOUND_ENV, "1").strip() != "0"
         and _trace_is_high_idle(ta_result)
@@ -918,15 +788,26 @@ class RooflineExecutor:
             return profiled
         self._record_profile_findings(profiled)
         payload = _analysis_payload(ctx.task.params or {}, trace_path=profiled.trace_path, framework=arm.framework)
+        main_role = _pd_main_role(profiled)
+        if main_role:
+            payload.setdefault("steady_state_mode", ROLE_STEADY_STATE_MODE[main_role])
+            payload[PD_ROLE_TRACE_KEY] = True
+            pd_input = _pd_multi_trace_input(profiled.result)
+            if pd_input:
+                payload["pd_node_traces"] = pd_input
 
         analysis = await self._analyze(ctx, recorder, payload)
         if not isinstance(analysis, _AnalysisOutcome):
-            remember_trace_failure(self.shared_state, payload, analysis)
             return analysis
+        if main_role:
+            self.shared_state.last_trace_analyze_by_role = _pd_node_summaries(profiled.result, main_role, analysis)
         attribution_degraded = _flag_attribution_degraded(analysis.result, profiled.result)
         analysed = _AnalysedProfile(profiled, analysis)
         if _wants_compute_bound_reprofile(analysis.result):
-            analysed = await self._compute_bound_reprofile(ctx, recorder, arm, analysis) or analysed
+            if main_role:
+                _record_pd_compute_bound_skip(recorder)
+            else:
+                analysed = await self._compute_bound_reprofile(ctx, recorder, arm, analysis) or analysed
         return self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
 
     async def _profile_until_usable(
@@ -936,7 +817,7 @@ class RooflineExecutor:
 
         A failed profile is not re-run: the same configuration fails the same way, and the session degrades instead.
         """
-        from .profile import profile_executor
+        from .profile import PROFILE_TRACE_NOT_SHARED, profile_executor
 
         session_dir = Path(ctx.extra["session_dir"])
         run = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL) if recorder is not None else 0
@@ -954,6 +835,8 @@ class RooflineExecutor:
                 recorder, run, session_dir, arm, _ProfileOutcome.of(returned, dict(profile_ctx.task.params or {}))
             )
         log.warning("roofline profile failed (%s): %s", unusable.error_class, unusable.message)
+        if unusable.error_class == PROFILE_TRACE_NOT_SHARED and not self.shared_state.gpu_trace_unsupported_reason:
+            self.shared_state.gpu_trace_unsupported_reason = unusable.message
         await _end_profile_run(recorder, run, session_dir, arm, _RunEnd("failed", unusable.result, unusable.failure))
         captured = await _fail_on_capture(recorder, ctx.task, session_dir, arm, unusable)
         if captured is not None:
@@ -962,7 +845,7 @@ class RooflineExecutor:
 
     def _record_profile_findings(self, profiled: _ProfileOutcome) -> None:
         """Record what the profile shows regardless of its analysis: Kineto backend, stack verdict, rewrite evidence."""
-        from ._framework_rewrite_evidence import promote_evidence_path
+        from .framework_change._framework_rewrite_evidence import promote_evidence_path
 
         state = self.shared_state
         backend = detect_kineto_backend(profiled.trace_path)
@@ -1102,7 +985,7 @@ class RooflineExecutor:
         A re-profile or re-analysis that returns a failure leaves the original analysis standing; one that raises does
         not, and the action crashes with its attempt rows already written.
         """
-        from ._multi_node_server_lifecycle import _COMPUTE_BOUND_PROFILE_ENV, _scoped_env
+        from .serving._multi_node_server_lifecycle import _COMPUTE_BOUND_PROFILE_ENV, _scoped_env
 
         log.info(
             "roofline: host-bound trace (0 hot kernels + high GPU idle); "
@@ -1121,7 +1004,7 @@ class RooflineExecutor:
         session_dir = Path(ctx.extra["session_dir"])
         cb_ctx = self._wrap_profile_ctx(ctx, disable_cuda_graph=arm.disable_cuda_graph, framework=arm.framework)
         profile_run, cb_profile = await _compute_bound_profile(recorder, session_dir, arm, cb_ctx)
-        cb_trace = _extract_trace_path(cb_profile)
+        cb_trace = profile_trace_path(cb_profile)
         if not cb_trace:
             return None, "re-profile produced no usable trace"
         cb_payload = {
@@ -1132,7 +1015,7 @@ class RooflineExecutor:
         analysis = await _compute_bound_analysis(recorder, session_dir, cb_payload)
         if analysis is None:
             return None, "re-profile produced no usable trace"
-        cb_hot = _hot_kernels(analysis.result)
+        cb_hot = hot_kernels(analysis.result)
         if not cb_hot:
             log.info("roofline: compute-bound re-profile still host-bound / no hot kernels; keeping original result")
             return None, "still host-bound: re-analysis surfaced no hot kernels"
@@ -1159,7 +1042,7 @@ class RooflineExecutor:
         profile, analysis = analysed.profile, analysed.analysis
         status = "succeeded" if profile.warning is None else "recovered"
         trace_path = str(analysis.payload["trace_input"])
-        hot = _hot_kernels(analysis.result)
+        hot = hot_kernels(analysis.result)
         analysis_degraded = _analysis_degraded(analysis.result)
         self.shared_state.last_profile_trace = trace_path
         self.shared_state.last_profile_launch_evidence_path = str(profile.result.get("launch_evidence_path") or "")

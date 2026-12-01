@@ -12,101 +12,48 @@ import time
 from collections.abc import Awaitable, Callable, Collection
 from functools import partial
 from typing import Any, NamedTuple
-from hyperloom_common.coerce import to_int
 from hyperloom.common.deadline import Deadline
-from hyperloom_common.env import is_truthy
-from hyperloom.common.framework_arm import verdict_subject
 from hyperloom_common.llm.llm_attribution import current_action_scope
 from hyperloom_common.proctree import TERM_GRACE_SEC
-from hyperloom.inference_optimizer.protocol.action_surfaces import (
-    KERNEL_AGENT_OWNED_ACTIONS,
-    REQUEST_KIND_TO_OWNED_ACTION,
-)
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
 from ..actions.cancel_channel import CancelScope, use_cancel_scope
-from ..actions.executors._ray_serving import (
-    CANCEL_ROUND_GRACE_SEC,
-    CLOSE_STOP_TIMEOUT_SEC,
-)
 from ..actions.executors._subprocess_kill import (
     COOPERATIVE_REAP_BUDGET_SEC,
     STOP_GATE_POLL_SECONDS,
 )
-from ..phases import dispatch_order, machine_state as _phase_state
+from ..phases import dispatch_order
 from ..bus.message_bus import Message
-from ..kernel.request_handlers import KERNEL_REQUEST_HANDLERS
-from ..policy.denial import PolicyDenied
-from ..policy.gate import (
-    INTEGRATE_PATCH_PERMISSIVE_VERDICTS,
-    SPECIALIST_FROM_AGENT_PREFIX,
-)
-from ..policy.projection import serving_tp_for_policy
-from ..policy.specialist_in_flight import specialist_in_flight_denial
+from ..policy.gate import SPECIALIST_FROM_AGENT_PREFIX
 from ..bus.gpu_pool import GPU_LEASE_TTL_GRACE
-from ..bus.resource_lock import KNOWN_LANES, _expand_lanes
+from ..bus.resource_lock import KNOWN_LANES
 from ._dead_holder import DeadHolderAccountingMixin
-from ._explore_grid import explore_grid_denial
 from .sub_agent_runner import SubAgentResult
 from ..specialists.wall_budget import limit_wall_budget_extension
-from ..state.task_registry import IllegalTransition, Task, TaskNotFound, TaskSpec
+from ..state.task_registry import Task
 from .time_budget import (
     TIME_BUDGET_EXEMPT_ACTIONS,
-    expected_action_cost_minutes,
     gated_phase_remaining_sec,
     lease_ttl_sec,
     measured_baseline_runtime_sec,
     phase_deadline,
-    specialist_admission_minutes,
-    time_budget_denial,
 )
 
 from ..collaborator import CoordinatorCollaborator
 import logging as _logging
+from ._admission import AdmissionMixin
 
 log = _logging.getLogger(__name__)
 
 # How long a cancel waits for work that is listening on its cancel scope to stop
-# itself, composed from the two things an action still has to do after it is
-# asked:
-#
-# * stop the round in flight -- locally that is
-#   :data:`COOPERATIVE_REAP_BUDGET_SEC`, through a Ray actor it is
-#   :data:`CANCEL_ROUND_GRACE_SEC`, and whichever path this action took, only the
-#   longer of the two bounds it;
-# * release what the round held -- the driver-side teardown of the server it left
-#   behind (:data:`TERM_GRACE_SEC`) and then the release of the Ray lease it
-#   ran in (:data:`CLOSE_STOP_TIMEOUT_SEC`). A sequence, not alternatives: the
-#   server is reaped BEFORE the lease is dropped so that no GPU process outlives
-#   it (§4.2), and on the Ray path a single unwind pays both -- in the explore
-#   executor the per-variant ``finally`` tears the server down and the enclosing
-#   one then closes the round's lease; the baseline executor does the same two
-#   calls in one ``finally``.
-#
-# Derived rather than picked, because these three windows only mean anything
-# together. Each was plausible on its own at ten, eight and five seconds, and
-# composed they said the dispatcher gives up a good five seconds before the work
-# it is waiting for can finish -- so the honest sentinel the round was about to
-# return was discarded for a hard ``CancelledError`` every time, which is exactly
-# what the cooperative channel exists to avoid. Taking the longer of the two
-# release terms instead of both reproduced that shortfall exactly, on the path
-# that pays the most: the teardown a Ray round owes is not an alternative to
-# closing its lease, it is what it does first.
-#
-# The enumeration above has to stay exhaustive, so a serial step the unwind takes
-# and this sum does not name has to be removed from the unwind instead.
-#
-# Past this window the coroutine is cancelled anyway, and the window is only ever
-# spent when work is still unwinding: the wait ends the moment the last victim is
-# done, so covering the teardown term costs a round that stops promptly nothing.
-# What the budget case pays for it is five more seconds before the run crosses its
-# deadline, because this wait runs inside the reserve the admission gate holds
-# back. It does not come out of the closing phase, whose grace window is measured
-# from the moment it starts, and five seconds of overshoot is cheaper than the
-# attributed sentinel a hard cancel destroys.
-_COOPERATIVE_CANCEL_GRACE_SEC: float = (
-    max(COOPERATIVE_REAP_BUDGET_SEC, CANCEL_ROUND_GRACE_SEC) + TERM_GRACE_SEC + CLOSE_STOP_TIMEOUT_SEC
-)
+# itself: stopping the round in flight (:data:`COOPERATIVE_REAP_BUDGET_SEC`) and
+# then tearing down the server it left behind (:data:`TERM_GRACE_SEC`). A sequence,
+# not alternatives -- one unwind pays both, so a serial step the unwind takes and
+# this sum does not name has to be removed from the unwind instead. Falling short
+# discards the sentinel the round was about to return for a hard
+# ``CancelledError``; the wait ends the moment the last victim is done, so a round
+# that stops promptly pays nothing for it.
+_COOPERATIVE_CANCEL_GRACE_SEC: float = COOPERATIVE_REAP_BUDGET_SEC + TERM_GRACE_SEC
 
 # How long a cancel waits for anything to start listening before deciding
 # nothing will. Work that is already blocking is listening before the cancel is
@@ -126,13 +73,11 @@ _REPLAY_WARM_RECIPE = "replay_warm_recipe"
 class HeldLeases(NamedTuple):
     """Leases a caller already holds for a task, released when the task's run ends.
 
-    ``prebound_lease`` is the lanes; ``gpu_lease`` the SQLite GPU-specialist accounting lease; ``gpu_specialist_lease``
-    the Ray ``GpuSpecialistLease`` to close.
+    ``prebound_lease`` is the lanes; ``gpu_lease`` the SQLite GPU-specialist lease.
     """
 
     prebound_lease: Any = None
     gpu_lease: Any = None
-    gpu_specialist_lease: Any = None
 
 
 class _InflightAction(NamedTuple):
@@ -143,16 +88,13 @@ class _InflightAction(NamedTuple):
     scope: CancelScope
 
 
-class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator):
+class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, CoordinatorCollaborator):
     """Handles specialist dispatch: budget gating, action routing, and task enqueue."""
 
     def __init__(self, coordinator, *, refresh_admission_freeze: Callable[[], Awaitable[None]] | None = None) -> None:
         super().__init__(coordinator)
         # Re-derives :attr:`admission_frozen` once the pump has booked; unwired, the flag is left as set.
         self._refresh_admission_freeze = refresh_admission_freeze
-        # Task ids already charged a failure by the dead-holder reclaim path, so
-        # a late normal result for the same task cannot double-count it.
-        self._dead_holder_accounted: set[str] = set()
         # Handles on the actions currently running, ``task_id -> _InflightAction``:
         # the only reach into a dispatched action once the pump has returned.
         # Entries remove themselves in :meth:`run_task_registered`.
@@ -415,47 +357,21 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
             )
         return False
 
-    async def _reclaim_stale_dispatch_state(self) -> None:
-        """Free rows and leases a previous tick left stuck, before scanning the queue.
+    async def account_reconciled_failures(self) -> None:
+        """Charge, once each, the tasks the reconciler failed because their holder process is gone.
 
-        Runs every tick and is idempotent. Four independent claims a crashed or
-        vanished worker can leave behind, each reclaimed on its own so one
-        failure does not hide the next -- and every one of them absorbs its
-        store failures, because a self-heal that raises would stop the pump it
-        exists to keep running:
-
-        * a running row whose holder PID is dead, so its lanes free and the task
-          fails while it is still retry-eligible, this same tick;
-        * the failure that reclaim implies, charged once;
-        * the lane leases that holder still held;
-        * an ``integrate_patch`` row cancelled at dispatch whose critic verdict
-          was restored afterwards by a resume.
+        The reconciler reclaims those rows and sweeps their leases; what is left is the failure each reclaim implies.
+        The tick charges it before it admits a turn: such a task books no result, so the turn its disappearance
+        admits is the only one sure to read the failure. The accounting absorbs its store failures, because a tick
+        that raised here would neither take that turn nor book results.
         """
-        dead_tasks: list[str] = []
+        dead_tasks = self._coord.reconciler.take_failed_tasks()
+        if not dead_tasks:
+            return
         try:
-            dead_tasks = await self.tasks.reclaim_dead_running(reason="dead_holder_pump")
-            if dead_tasks:
-                log.warning(
-                    "dispatcher: reclaimed %d running task(s) with dead holders: %s",
-                    len(dead_tasks),
-                    ", ".join(t[:12] for t in dead_tasks),
-                )
-        except (sqlite3.Error, ValueError):
-            log.exception("dispatcher: dead-running task reclaim failed")
-        dead_tasks.extend(self._coord.reconciler.take_failed_tasks())
-        if dead_tasks:
-            try:
-                await self._account_dead_holder_failures(dead_tasks, reason="dead_holder_pump")
-            except (OSError, sqlite3.Error):
-                log.exception("dispatcher: dead-holder failure accounting failed")
-        try:
-            await self.locks.reap_dead_holders()
-        except sqlite3.Error:
-            log.exception("dispatcher: dead-holder lease reap failed")
-        try:
-            await self._reconcile_cancelled_policy_denied_integrate_tasks()
-        except sqlite3.Error:
-            log.exception("dispatcher: cancelled policy-denied integrate_patch reconcile failed")
+            await self._account_dead_holder_failures(dead_tasks)
+        except (OSError, sqlite3.Error):
+            log.exception("dispatcher: dead-holder failure accounting failed")
 
     async def pump_dispatcher_once(self) -> None:
         """Book finished executions and spawn the queued tasks that now fit; never waits on running work.
@@ -466,7 +382,6 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
         while the phase budget is spent or :attr:`admission_frozen` is set, which
         is re-derived after a drain that booked so a hold that booking settled is not read stale.
         """
-        await self._reclaim_stale_dispatch_state()
         while True:
             booked = await self._drain_completions()
             if booked and self._refresh_admission_freeze is not None:
@@ -483,86 +398,19 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
         if running:
             await asyncio.wait(running, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
 
-    async def _reconcile_cancelled_policy_denied_integrate_tasks(self) -> list[str]:
-        """Re-queue integrate_patch rows cancelled at dispatch when policy now passes.
-
-        Covers the resume gap where ``coordinator.db`` retained a cancelled task
-        but ``SharedState.specialist_patch_verdicts`` was restored later. The
-        row is re-keyed by its review subject, so a pre-screened upstream-PR
-        candidate reconciles the same way an authored patch does. Only
-        ``integrate_patch_requires_critic_verdict`` denials are retried; forged
-        params that still fail :meth:`PolicyGate.validate_dispatched_task` are
-        left terminal.
-
-        Returns:
-            list[str]: New queued task ids created by reconcile (may be empty).
-        """
-        gate = self.sub.policy
-        if gate is None:
-            return []
-        get_verdict = self.shared_state.get_specialist_patch_verdict
-
-        created: list[str] = []
-        for task in await self.tasks.by_state("cancelled"):
-            if task.kind != "integrate_patch":
-                continue
-            evidence = _dispatch_policy_denied_evidence(task)
-            if not evidence:
-                continue
-            if str(evidence.get("rule") or "") != "integrate_patch_requires_critic_verdict":
-                continue
-            params = dict(task.params or {})
-            sid = verdict_subject(params)
-            if not sid:
-                continue
-            verdict = str(get_verdict(sid) or "").strip().lower()
-            if verdict not in INTEGRATE_PATCH_PERMISSIVE_VERDICTS:
-                continue
-            try:
-                gate.validate_dispatched_task(task.kind, params)
-            except PolicyDenied:
-                continue
-            base_key = str(task.idempotency_key or f"integrate-{task.task_id}").strip()
-            child_key_prefix = f"{base_key}-reconcile"
-            if any(
-                child.state in ("succeeded", "queued", "running")
-                for child in await self.tasks.with_key_prefix(task.kind, child_key_prefix)
-            ):
-                continue
-            for attempt in range(1, 6):
-                new_key = f"{child_key_prefix}{attempt}"
-                new_task, was_existing = await self.tasks.create_or_return_existing(
-                    TaskSpec(
-                        kind=task.kind,
-                        params=params,
-                        idempotency_key=new_key,
-                        requires_lanes=list(task.requires_lanes or []),
-                        lease_ttl_sec=int(task.lease_ttl_sec or 0),
-                        dispatch_class="coordinator",
-                    )
-                )
-                if not was_existing:
-                    created.append(new_task.task_id)
-                    log.info(
-                        "dispatcher: reconciled cancelled integrate_patch %s -> %s (key=%s)",
-                        task.task_id,
-                        new_task.task_id,
-                        new_key,
-                    )
-                    break
-        return created
-
-    async def _admit_lanes(self, task: Task, holders: dict[str, int], capacities: dict[str, int]) -> Any:
-        """Take the lane lease a queued task needs, bumping ``holders`` for the rest of this pass.
-
-        Under single-node Ray execution the authoritative GPU mutex is Ray's custom resources, not
-        this SQLite gate, which is kept as a resume-safe view feeding the lane timeline.
-        """
+    async def _admit_lanes(self, task: Task) -> Any:
+        """Take the lane lease a queued task needs; ``None`` when it needs none or a lane it needs is at capacity."""
         lanes_needed = task.requires_lanes
         if not lanes_needed:
             return None
         try:
-            expanded = _expand_lanes(lanes_needed)
+            return await self.locks.acquire_many(
+                lanes_needed,
+                holder_id=task.task_id,
+                task_id=task.task_id,
+                action=task.kind,
+                ttl_sec=task.lease_ttl_sec or 60,
+            )
         except ValueError:
             log.warning(
                 "dispatcher: task %s has unknown lane in %r; skipping until resolved",
@@ -570,93 +418,21 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
                 lanes_needed,
             )
             return None
-        if not self._lanes_fit(expanded, holders, capacities):
-            return None
-        # ``None`` here is a race: another holder grabbed the lane; leave queued.
-        lease = await self.locks.acquire_many(
-            lanes_needed,
-            holder_id=task.task_id,
-            task_id=task.task_id,
-            action=task.kind,
-            ttl_sec=task.lease_ttl_sec or 60,
-        )
-        if lease is None:
-            return None
-        for lane in lease.lanes:
-            holders[lane] = holders.get(lane, 0) + 1
-        return lease
 
     async def _admit_gpu_specialist(self, task: Task, lease: Any, extra_context: dict[str, Any]) -> HeldLeases | None:
         """Take the GPU leases a specialist needs, recording the devices it may use in ``extra_context``."""
-        from ..actions.executors._ray_backend import (
-            ray_gpu_pending_limit,
-            ray_exec_enabled,
-            ray_serving_priority_enabled,
-            serving_slot_busy,
-        )
-        from ..actions.executors._ray_serving import maybe_gpu_specialist_lease
-        from ..specialists.profile import is_authoring_specialist, requires_gpu, resolve_specialist_profile
-        from ..specialists.profile import uses_whole_machine_gpu_lane
-
-        params = task.params
-        if not requires_gpu(params):
+        request = self.specialist_gpu_request(task.params)
+        if request is None:
             return HeldLeases(prebound_lease=lease)
-        # Probed immediately before admitting this GPU specialist, not once per pass, so a serving
-        # start that races the pass does not slip through.
-        if ray_serving_priority_enabled() and serving_slot_busy():
-            # Serving is active — keep the task queued rather than piling onto the contended GPU.
-            return None
-        serving_tp = serving_tp_for_policy(self.shared_state)
-        gpu_pool = self.framework_gpu_pool
-        if not uses_whole_machine_gpu_lane(params):
-            gpu_pool = self.gpu_specialist_pool
-            default_gpu_count = serving_tp or 1
-        elif is_authoring_specialist(params):
-            default_gpu_count = gpu_pool.capacity or 1
-        else:
-            # Bench specialist: size to the serving TP.
-            default_gpu_count = serving_tp or gpu_pool.capacity or 1
-        gpu_count = to_int(params.get("gpu_count")) or default_gpu_count
-        if is_truthy(params.get("bench")) and serving_tp > 0 and gpu_count < serving_tp:
-            log.info(
-                "specialist %s: bench=true with gpu_count=%d < serving TP=%d; flooring gpu_count to TP "
-                "(a bench specialist starts a real TP-sharded server and cannot run on fewer cards).",
-                task.task_id,
-                gpu_count,
-                serving_tp,
-            )
-            gpu_count = serving_tp
-        # Under single-node Ray the physical GPU mutex is Ray's ``num_gpus``, not this SQLite pool, so
-        # admission there is a count-based pending limit and several specialists may share one GPU.
-        if ray_exec := ray_exec_enabled():
-            gpu_lease = await gpu_pool.try_acquire_ray_observation(
-                holder_id=task.task_id,
-                task_id=task.task_id,
-                pending_limit=ray_gpu_pending_limit(),
-            )
-        else:
-            gpu_lease = await gpu_pool.try_acquire(
-                count=gpu_count,
-                holder_id=task.task_id,
-                task_id=task.task_id,
-            )
+        gpu_lease = await request.pool.try_acquire(
+            count=request.count,
+            holder_id=task.task_id,
+            task_id=task.task_id,
+        )
         if gpu_lease is None:
             return None
         extra_context["gpu_ids"] = list(gpu_lease.gpu_ids)
-        # Only bench-capable specialists that start their OWN serving loop hold the whole-machine serving_slot mutex;
-        # every other GPU specialist takes ``num_gpus`` only, which keeps it off serving's cards. The lease follows the
-        # route the ids were taken on: asked again after the ``await``, a failed re-probe would leave them leaseless.
-        gpu_specialist_lease = maybe_gpu_specialist_lease(
-            ray_exec=ray_exec,
-            num_gpus=gpu_count,
-            serving_slot=resolve_specialist_profile(params).reserves_benchmark_lane,
-        )
-        if gpu_specialist_lease is not None:
-            # Ray assigns and masks the physical cards, so the specialist sees a logical 0..N-1 view and the SQLite ids
-            # are capacity accounting only. ``None`` off the Ray path keeps the SQLite-gpu-id device path.
-            extra_context["gpu_ids"] = list(range(gpu_count))
-            extra_context["gpu_specialist_lease"] = gpu_specialist_lease
-        return HeldLeases(lease, gpu_lease, gpu_specialist_lease)
+        return HeldLeases(lease, gpu_lease)
 
     async def _spawn_fitting_queued(self) -> None:
         """Spawn every currently lane-fitting queued task not already in flight.
@@ -670,16 +446,13 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
         queued = dispatch_order.in_dispatch_order(await self.tasks.queued(), self.shared_state.phase)
         if not queued:
             return
-        holders = await self.locks.lane_holders()
-        capacities = await self.locks.lane_capacities()
-        execs = self.sub.executor_registry
         for task in queued:
             if task.task_id in self._inflight_actions:
                 continue
             if await self._cancel_queued_task_over_budget(task):
                 continue
             # No lease means refused, unless the task asked for no lanes in the first place.
-            lease = await self._admit_lanes(task, holders, capacities)
+            lease = await self._admit_lanes(task)
             if lease is None and task.requires_lanes:
                 continue
             extra_context = self._dispatch_context(task)
@@ -689,16 +462,7 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
             if held is None:
                 if lease is not None:
                     await self.locks.release(lease)
-                    for lane in lease.lanes:
-                        holders[lane] = max(0, holders.get(lane, 0) - 1)
                 continue
-            # Kernel-owned kinds are legitimately unregistered under ``--no-kernel``.
-            if execs and task.kind not in (*execs, "specialist", *KERNEL_AGENT_OWNED_ACTIONS):
-                log.warning(
-                    "dispatch audit: queued task_id=%s kind=%r has no registered executor (dispatch unchanged)",
-                    task.task_id,
-                    task.kind,
-                )
             cancel_scope = CancelScope()
             atask = asyncio.create_task(
                 self.run_task_registered(
@@ -711,8 +475,6 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
             )
             self._inflight_actions[task.task_id] = _InflightAction(task.kind, atask, cancel_scope)
             atask.add_done_callback(self._report_spawned_failure(task))
-            if task.kind == "specialist":
-                self.shared_state.note_specialist_dispatched(str(task.params.get("domain") or ""))
 
     @staticmethod
     def _report_spawned_failure(task: Task) -> "Callable[[asyncio.Task[Any]], None]":
@@ -736,15 +498,14 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
         return _report
 
     async def _record_dispatch_evidence(
-        self, task: Task, lease: Any, release_resources: Callable[[], Awaitable[bool]]
+        self, task: Task, lease: Any, release_resources: Callable[[], Awaitable[None]]
     ) -> None:
         """Record a task's dispatch evidence, or give back what it holds and refuse.
 
         Args:
             task: The task row about to run.
             lease: The lane lease the dispatch holds, if any.
-            release_resources: The execution's slot release, which reports
-                whether the worker confirmed its physical cleanup.
+            release_resources: The execution's GPU slot release.
 
         Raises:
             RuntimeError: The evidence was not durably recorded, in which case
@@ -758,8 +519,7 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
             # Nothing ran under this lease and the row stays queued, so its
             # lanes go back whatever cleanup says: holding them would make
             # the task's own next dispatch find them busy, for good.
-            if not await release_resources():
-                log.warning("dispatcher: task=%s refused with cleanup unconfirmed", task.task_id)
+            await release_resources()
             if lease is not None:
                 await self.locks.release(lease)
             self._inflight_actions.pop(task.task_id, None)
@@ -820,12 +580,9 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
             if handle is not None:
                 self._inflight_actions[task.task_id] = _InflightAction(task.kind, handle, cancel_scope)
 
-        async def release_resources() -> bool:
-            if held.gpu_lease is None and held.gpu_specialist_lease is None:
-                return True
-            return await self.gpu_specialist_pool.release_execution(
-                held.gpu_lease, held.gpu_specialist_lease, task.task_id
-            )
+        async def release_resources() -> None:
+            if held.gpu_lease is not None:
+                await self.gpu_specialist_pool.release(held.gpu_lease)
 
         await self._record_dispatch_evidence(task, lease, release_resources)
 
@@ -899,14 +656,10 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
                         "domain": str(params.get("domain") or ""),
                         "gap_canonical_id": str(params.get("gap_canonical_id") or ""),
                         "elapsed_sec": int(elapsed),
-                        "summary": str(payload.get("summary") or "")[:400],
+                        "summary": str(payload.get("summary") or ""),
                         "proposals_so_far": len(proposals) if isinstance(proposals, list) else 0,
-                        "new_findings": [str(f)[:200] for f in (findings or [])[:3]]
-                        if isinstance(findings, list)
-                        else [],
-                        "residual_questions": [str(q)[:200] for q in (questions or [])[:3]]
-                        if isinstance(questions, list)
-                        else [],
+                        "new_findings": [str(f) for f in findings] if isinstance(findings, list) else [],
+                        "residual_questions": [str(q) for q in questions] if isinstance(questions, list) else [],
                     },
                 )
             )
@@ -1006,7 +759,7 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
 
         Performs post-completion bookkeeping: specialist auto-retry,
         ``delegated_result`` emission, ledgers, shared-state promotion,
-        fact-write and explore-gap refresh. Execution owns resource cleanup.
+        fact-write and an explore round's gap attempts. Execution owns resource cleanup.
         A promoted result's verdict comes from its promoter; cancelled and
         unpromotable results settle FAILED (including cancelled tasks).
         """
@@ -1020,16 +773,8 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
         if task.kind == "specialist" and result.state != "cancelled":
             if await self._coord.specialist_dispatch.maybe_auto_retry_specialist(task, result):
                 return
-        reauthor_attempt = task.params.get("reauthor_attempt")
-        if reauthor_attempt not in (None, ""):
-            result.result.setdefault("reauthor_attempt", reauthor_attempt)
-        announcement = {
-            "task_id": task.task_id,
-            "kind": task.kind,
-            "state": result.state,
-            "result": result.result,
-            "error": result.error,
-        }
+        # What the task returned is on its row, written before this; the event says it was booked.
+        announcement = {"task_id": task.task_id, "kind": task.kind, "state": result.state}
         try:
             await self.bus.append_and_seq(Message.new("coordinator", "*", "delegated_result", announcement))
         except sqlite3.Error as exc:
@@ -1068,12 +813,11 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
                 log.exception("dispatcher: fact-write hook failed for task=%s", task.task_id)
                 self._coord.record_exception(stage="dispatcher_fact_write", exc=exc)
         if task.kind == "explore":
-            # Append this explore round's per-variant KEEP/REVERT, then re-run the global gap refresh.
-            workload_id = self._coord.recipe_journal.workload_canonical_id()
-            gap_refresh = self._coord.gap_refresh
-            gap_refresh.record_explore_round_gaps(task=task, result=result.result, workload_id=workload_id)
-            gap_refresh.record_explore_variant_failures(task=task, result=result.result)
-            await gap_refresh.refresh_gaps(reason="explore_round", workload_id=workload_id)
+            explore_outcomes = self._coord.explore_outcomes
+            explore_outcomes.record_explore_round_gaps(
+                task=task, result=result.result, workload_id=self._coord.recipe_journal.workload_canonical_id()
+            )
+            explore_outcomes.record_explore_variant_failures(task=task, result=result.result)
 
     async def _record_specialist_settlement(self, task: Task, result: SubAgentResult) -> None:
         """Record an ended specialist round once; the FRAMEWORK pump keys its next discovery round on this settle."""
@@ -1108,277 +852,15 @@ class DispatcherCollaborator(DeadHolderAccountingMixin, CoordinatorCollaborator)
             if promotable and writeback.is_promotable_result(task.kind, payload):
                 promoted = await writeback.promote_to_shared_state(task.kind, payload, task=task)
                 return promoted.verdict, promoted.adopted_variants
-            if task.task_id not in self._dead_holder_accounted:
-                unpromotable = dict(result.result)
-                if result.error_class and not unpromotable.get("error_class"):
-                    unpromotable["error_class"] = result.error_class
-                await writeback.handle_unpromotable_result(task, unpromotable)
+            unpromotable = dict(result.result)
+            if result.error_class and not unpromotable.get("error_class"):
+                unpromotable["error_class"] = result.error_class
+            await writeback.handle_unpromotable_result(task, unpromotable)
         except Exception as exc:  # isolation boundary: one settled task's promotion
             log.exception("dispatcher: promotion/unpromotable handling failed for task=%s", task.task_id)
             self._coord.record_exception(stage="dispatcher_promote", exc=exc)
             return None
         return Verdict.FAILED, ()
-
-    @staticmethod
-    def _lanes_fit(
-        expanded_lanes: list[str],
-        holders: dict[str, int],
-        capacities: dict[str, int],
-    ) -> bool:
-        """Local-view headroom hint for the concurrent dispatcher (authoritative gate is acquire_many).
-
-        Args:
-            expanded_lanes: The fully-expanded lanes the task requires.
-            holders: Current per-lane holder counts (local view).
-            capacities: Per-lane capacities.
-
-        Returns:
-            ``True`` when every requested lane has local headroom, else
-            ``False``.
-        """
-        for lane in expanded_lanes:
-            cap = int(capacities.get(lane, 1))
-            used = int(holders.get(lane, 0))
-            if cap <= 0 or used >= cap:
-                return False
-        return True
-
-    def _phase_denial_for_action(self, action_name: str) -> PolicyDenied | None:
-        """Refuse an action the current phase does not let an agent propose.
-
-        Before the phase machine has entered its first phase there is no
-        contract to hold the action to, so the gate abstains.
-
-        Args:
-            action_name: The proposed/delegated action name.
-
-        Returns:
-            A :class:`PolicyDenied` when the phase does not offer the action, else ``None``.
-        """
-        action = str(action_name or "").strip()
-        phase = str(self.shared_state.phase or "").strip().upper()
-        proposable = _phase_state.allowed_actions_for(phase)
-        if not phase or action in proposable:
-            return None
-        return PolicyDenied(
-            f"action={action!r} is not proposable while the phase is {phase!r}",
-            rule="phase_incompatible",
-            hint=f"{phase} proposes: {', '.join(proposable) or '(none)'}",
-        )
-
-    def _sequence_denial_for_action(
-        self,
-        action_name: str,
-    ) -> PolicyDenied | None:
-        """Reject orchestration action/delegate attempts before baseline. Only invariant: nothing runs until baseline_tput > 0 (a data-dependency).
-
-        Args:
-            action_name: The proposed/delegated action name.
-
-        Returns:
-            A :class:`PolicyDenied` when the action must wait for baseline, else
-            ``None``.
-        """
-        action = str(action_name or "").strip()
-        sequence_actions = {
-            "target_analysis",
-            "baseline",
-            "report",
-            "integrate",
-            "explore",
-        }
-        if action not in sequence_actions:
-            return None
-        if self.shared_state.stop_reason:
-            return None
-        if self.shared_state.baseline_tput <= 0 and action not in {"baseline", "target_analysis"}:
-            return PolicyDenied(
-                f"action={action!r} denied: baseline must run first",
-                rule="execution_order",
-                hint="propose/delegate `baseline` until baseline_tput > 0",
-            )
-        return None
-
-    def admission_cost_minutes(self, action_name: str) -> float:
-        """What a catalogued action is admitted at, priced on this session's measured baseline round once one exists."""
-        measured_sec = measured_baseline_runtime_sec(self.shared_state)
-        return expected_action_cost_minutes(self.action_registry.get(action_name), measured_baseline_sec=measured_sec)
-
-    def time_budget_denial_for_action(
-        self,
-        action_name: str,
-        *,
-        fallback_cost_minutes: float | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> PolicyDenied | None:
-        """Refuse an action whose expected cost cannot fit the remaining session budget or gated phase budget.
-
-        The first of the wall-clock defences: cheaper to never start a 60-minute
-        action with 20 minutes left than to reap it half-done, because a reaped
-        action spends the budget and yields no measurement. Denying here also
-        keeps the refusal out of the failure ledgers — no task row is created, so
-        nothing teaches the KB that the action failed.
-
-        What the action costs is :meth:`admission_cost_minutes`.
-
-        Args:
-            action_name: The proposed/delegated action name.
-            fallback_cost_minutes: What to price the action at when the
-                catalogue does not carry it. Without it, a kind deliberately
-                kept out of the catalogue is admitted at any remaining budget.
-            params: The action's parameters; a specialist is priced at no less than the shortest run worth starting.
-
-        Returns:
-            A :class:`PolicyDenied` when the budget cannot fit the action, else
-            ``None`` (unbounded budget, exempt action, or no cost on record).
-        """
-        action = str(action_name or "").strip()
-        if not action or action in TIME_BUDGET_EXEMPT_ACTIONS:
-            return None
-        if self.shared_state.stop_reason:
-            return None
-        if self.action_registry.get(action) is not None:
-            expected_min = self.admission_cost_minutes(action)
-        elif fallback_cost_minutes is not None:
-            expected_min = float(fallback_cost_minutes)
-        else:
-            return None
-        if action == "specialist":
-            expected_min = max(expected_min, specialist_admission_minutes(self.shared_state, params))
-        return time_budget_denial(action, expected_min, self.shared_state)
-
-    def admission_denial_for_action(
-        self, action_name: str, *, params: dict[str, Any] | None = None
-    ) -> PolicyDenied | None:
-        """Run every pre-dispatch gate for an action name, first denial wins.
-
-        The single entry point the intent handlers share, so a new gate
-        reaches all paths at once.
-
-        Args:
-            action_name: The proposed/delegated action name.
-            params: The proposal's parameters: a specialist's price, an explore's grid.
-
-        Returns:
-            The first :class:`PolicyDenied` that fires, else ``None``.
-        """
-        return (
-            self._phase_denial_for_action(action_name)
-            or self._sequence_denial_for_action(action_name)
-            or specialist_in_flight_denial(action_name, params, self.tasks, self.shared_state.find_gap)
-            or self.time_budget_denial_for_action(action_name, params=params)
-            # Last: a session out of time is told so before an explore is told its grid is missing.
-            or explore_grid_denial(action_name, params, self.shared_state)
-        )
-
-    async def _cancel_queued_task_over_budget(self, task: Task) -> bool:
-        """Drop a queued task the budget can no longer fit, before it takes a lane.
-
-        The admission gate runs when the action is proposed, but a task can wait
-        for a busy lane long enough for the budget to drain underneath it. This
-        is the same gate re-applied at the last moment it is still free to say
-        no. The row is cancelled rather than left queued so the pump does not
-        re-examine it every tick, and it stays out of the failure ledgers: a task
-        that never ran is not evidence about the action.
-
-        Args:
-            task: The queued task about to be considered for dispatch.
-
-        Returns:
-            ``True`` when the task was cancelled and must be skipped this pass.
-        """
-        # An uncatalogued kind is priced by the lease its enqueue sized, the
-        # only cost estimate it has.
-        ttl_sec = int(getattr(task, "lease_ttl_sec", 0) or 0)
-        denied = self.time_budget_denial_for_action(
-            task.kind,
-            fallback_cost_minutes=(ttl_sec / 60.0) if ttl_sec > 0 else None,
-            params=task.params,
-        )
-        if denied is None:
-            return False
-        try:
-            await self.tasks.transition(
-                task.task_id,
-                "cancelled",
-                evidence={"reason": denied.rule, "error": str(denied)},
-            )
-        except (sqlite3.Error, TaskNotFound, IllegalTransition):
-            log.exception(
-                "dispatcher: could not cancel over-budget task=%s kind=%s",
-                task.task_id,
-                task.kind,
-            )
-            return True
-        log.warning(
-            "dispatcher: dropped queued task=%s kind=%s before dispatch: %s",
-            task.task_id,
-            task.kind,
-            denied,
-        )
-        await self.bus.record_observation(
-            "coordinator",
-            "observation",
-            {
-                "kind": "dispatch_denied_time_budget",
-                "task_id": task.task_id,
-                "action": task.kind,
-                "error": str(denied),
-                "hint": getattr(denied, "hint", ""),
-            },
-        )
-        # A cancelled conc_sweep never writes last_conc_sweep on its own, so SWEEP
-        # would idle. Stamp the skip here so SWEEP can exit.
-        if str(task.kind or "") == "conc_sweep":
-            self._coord.phase_sweep.record_session_budget_conc_sweep_skip(denied=denied)
-        return True
-
-    def admission_denial_for_request(
-        self,
-        target_agent: str,
-        kind: str,
-    ) -> PolicyDenied | None:
-        """Reject kernel requests that skip the baseline prerequisite or that the wall-clock budget cannot fit.
-
-        Nothing kernel-side runs before baseline_tput > 0, and a request runs its handler inline, so the time gate of
-        the action it gates as is its only chance to be refused.
-
-        Args:
-            target_agent: The request's target agent; only ``"kernel_agent"`` is
-                gated.
-            kind: The kernel request kind; ``trace_analyze`` and unknown kinds
-                are exempt.
-
-        Returns:
-            A :class:`PolicyDenied` when the kernel request must wait for
-            baseline or does not fit the time left, else ``None``.
-        """
-        target = str(target_agent or "").strip()
-        req_kind = str(kind or "").strip()
-        if target != "kernel_agent" or self.shared_state.stop_reason:
-            return None
-        if req_kind == "trace_analyze":
-            return None
-        if req_kind not in KERNEL_REQUEST_HANDLERS:
-            return None
-        if self.shared_state.baseline_tput <= 0:
-            return PolicyDenied(
-                f"request kind={req_kind!r} denied: baseline must run first",
-                rule="execution_order",
-                hint="propose/delegate `baseline` before kernel requests",
-            )
-        return self.time_budget_denial_for_action(REQUEST_KIND_TO_OWNED_ACTION.get(req_kind, req_kind))
-
-
-def _dispatch_policy_denied_evidence(task: Task) -> dict[str, Any]:
-    """Return policy-denied evidence from a queued→cancelled dispatch transition."""
-    for entry in reversed(task.history or []):
-        if entry.get("from") != "queued" or entry.get("to") != "cancelled":
-            continue
-        evidence = entry.get("evidence") or {}
-        if evidence.get("reason") == "policy_denied":
-            return dict(evidence)
-    return {}
 
 
 def _promotion_payload(task: Task, result: SubAgentResult) -> dict[str, Any]:

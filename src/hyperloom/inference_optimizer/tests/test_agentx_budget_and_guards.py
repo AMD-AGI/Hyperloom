@@ -9,16 +9,13 @@ import argparse
 
 import pytest
 
-from hyperloom.inference_optimizer import cli
-from hyperloom.inference_optimizer.cli import (
-    _apply_default_budget,
-    _preflight_agentx_backend,
-)
+from hyperloom.inference_optimizer.cli import _preflight_agentx_backend, session_resume
 from hyperloom.inference_optimizer.cli.bootstrap import (
     MEASUREMENT_EPOCH,
     measurement_state_is_stale,
 )
 from hyperloom.inference_optimizer.cli.parser import DEFAULT_MAX_HOURS
+from hyperloom.inference_optimizer.cli.session_setup import _SessionStart, _apply_default_budget
 
 
 def _budget_args(**over) -> argparse.Namespace:
@@ -26,7 +23,6 @@ def _budget_args(**over) -> argparse.Namespace:
         # What the parser produces when ``--max-hours`` is absent: the flag
         # carries no argparse default, so the budget is unsettled, not 2.0.
         max_hours=None,
-        conc_sweep_total_budget_sec=9000,
     )
     base.update(over)
     return argparse.Namespace(**base)
@@ -57,7 +53,6 @@ def test_agentx_does_not_expand_benchmark_caps(native_benchmark, monkeypatch):
     _on(monkeypatch, native_benchmark)
     args = _budget_args()
     _apply_default_budget(args)
-    assert args.conc_sweep_total_budget_sec == 9000
     from hyperloom.orchestrator.actions.executors._subprocess_kill import resolve_benchmark_timeouts
 
     monkeypatch.delenv("INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC", raising=False)
@@ -99,14 +94,14 @@ def test_a_bare_resume_notes_the_default_only_when_the_leg_runs_on_it(
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     _on(monkeypatch, native_benchmark)
-    monkeypatch.setattr(cli, "_record_resumed_model_gate", lambda *a, **k: None)
+    monkeypatch.setattr(session_resume, "_record_resumed_model_gate", lambda *a, **k: None)
     state = SharedState()
     state.max_minutes = persisted_minutes
     args = _budget_args(
         extend_hours=0.0, target_gain=None, target_tput=None, target_baseline_dir=None, target_roofline=None
     )
 
-    cli._open_next_leg(args, state, cli._SessionStart(session_dir=tmp_path, session_lock=None, manifest={}))
+    session_resume._open_next_leg(args, state, _SessionStart(session_dir=tmp_path, session_lock=None, manifest={}))
 
     assert args.max_hours == hours
     assert ("NOTE: AgentX replay is configured" in capsys.readouterr().err) is noted

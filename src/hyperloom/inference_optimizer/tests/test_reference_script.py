@@ -40,12 +40,34 @@ def test_render_round_trip():
         ("sglang", "python3 -m sglang.launch_server --model-path=$MODEL --tp 8"),
         ("vllm", "vllm serve $MODEL --tp 8"),
         ("atom", "python3 -m atom.entrypoints.openai_server --tp 8"),
+        ("llamacpp", 'llama-server --model "$MODEL" --tp 8'),
     ],
 )
 def test_render_launches_the_frameworks_entrypoint(framework, command):
     text = render_reference_script(framework=framework, launch=LaunchSettings(server_args="--tp 8"))
     assert text.endswith(command + "\n")
     assert _refeed(text, framework=framework).args == ("--tp", "8")
+
+
+def test_a_rendered_llamacpp_script_refeeds_as_reference_script():
+    args = "-ngl 99 -fa on -np 1 -c 32768 --jinja"
+    text = render_reference_script(
+        framework="llamacpp",
+        launch=LaunchSettings(server_args=args, envs={"GGML_VK_VISIBLE_DEVICES": "0"}),
+        target=ServingTarget(model="/models/M/weights.gguf"),
+    )
+    launch = _refeed(text, framework="llamacpp")
+    assert launch.args == tuple(args.split())
+    assert launch.env == {"MODEL": "/models/M/weights.gguf", "GGML_VK_VISIBLE_DEVICES": "0"}
+
+
+def test_render_names_the_model_file_a_native_server_loads(tmp_path):
+    (tmp_path / "weights.gguf").write_bytes(b"")
+    (tmp_path / "README.md").write_text("")
+    text = render_reference_script(
+        framework="llamacpp", launch=LaunchSettings(server_args=""), target=ServingTarget(model=str(tmp_path))
+    )
+    assert f"export MODEL={shlex.quote(str(tmp_path / 'weights.gguf'))}" in text.splitlines()
 
 
 def test_render_carries_validated_rocm_envs():
@@ -147,52 +169,15 @@ def test_render_no_model_no_export():
     assert "export MODEL=" not in text
 
 
-def test_render_enablement_runs_its_setup_script_under_strict_mode():
-    text = render_reference_script(
-        framework="sglang", launch=LaunchSettings(server_args=""), setup_script="enablement_setup.sh"
-    )
-    assert "set -euo pipefail" in text
-    assert 'bash "$SCRIPT_DIR"/enablement_setup.sh' in text
-
-
-def test_render_enablement_script_is_valid_bash(tmp_path):
-    text = render_reference_script(
-        framework="sglang",
-        launch=LaunchSettings(server_args="--tp 8", envs={"VLLM_ROCM_USE_AITER": "1"}),
-        target=ServingTarget(model="/models/M"),
-        setup_script="enablement_setup.sh",
-    )
-    sh = tmp_path / "enablement_setting.sh"
-    sh.write_text(text, encoding="utf-8")
-    proc = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
-
-
-def test_render_base_params_unchanged_without_enablement():
-    """No setup_commands/patches/framework_root → output identical to original."""
+def test_render_base_params():
     text = render_reference_script(
         framework="vllm",
         launch=LaunchSettings(server_args="--block-size 128", envs={"VLLM_ROCM_USE_AITER": "1"}),
         target=ServingTarget(tp=8, gpu_type="mi300x"),
     )
-    assert "set -euo pipefail" not in text
-    assert "enablement_setup.sh" not in text
     assert "export TP=8" in text
     assert "vllm serve $MODEL" in text
     assert "VLLM_ROCM_USE_AITER" in text
-
-
-def test_render_round_trip_with_enablement_params():
-    """The setup call does not confuse the launch file parser, so the script still re-feeds."""
-    text = render_reference_script(
-        framework="sglang",
-        launch=LaunchSettings(server_args="--tp 8", envs={"VLLM_ROCM_USE_AITER": "1"}),
-        target=ServingTarget(model="/models/M"),
-        setup_script="enablement_setup.sh",
-    )
-    launch = _refeed(text, framework="sglang")
-    assert launch.args == ("--tp", "8")
-    assert launch.env.get("VLLM_ROCM_USE_AITER") == "1"
 
 
 @pytest.mark.parametrize("invalid", ["missing", "empty_manifest", "bad_manifest", "path_list"])
@@ -229,3 +214,21 @@ def test_launch_controls_are_recorded_and_refuse_a_refeed():
     assert "unset SGLANG_USE_AITER" in text.splitlines()
     with pytest.raises(UserFileError, match="hyperloom-launch-controls"):
         _refeed(text, framework="sglang")
+
+
+def test_the_serve_line_hands_the_shell_one_argument_per_token():
+    """A JSON operand interpolated raw is brace-expanded and unquoted by the shell that runs the script."""
+    script = render_reference_script(
+        framework="vllm",
+        launch=LaunchSettings(
+            server_args='--kv-cache-dtype fp8 --compilation-config {"max_cudagraph_capture_size":8,"cudagraph_mode":"NONE"}'
+        ),
+        target=ServingTarget(model="/m"),
+    )
+    serve = [ln for ln in script.splitlines() if ln.startswith("vllm serve")]
+    assert serve, script
+    argv = shlex.split(serve[0])
+    assert argv[-2:] == [
+        "--compilation-config",
+        '{"max_cudagraph_capture_size":8,"cudagraph_mode":"NONE"}',
+    ], argv

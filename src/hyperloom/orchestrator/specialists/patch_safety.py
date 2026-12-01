@@ -9,14 +9,11 @@ freeform). It provides:
 
 * unified-diff structural validation (a patch must carry at least one hunk),
 * git-grounding (``git apply --check`` against a clean checkout so a fabricated
-  patch that does not apply to real source is flagged),
-* quantitative-claim guards (forbidden numeric fields, stripped rather than
-  merely reported, + numeric-claim regex on the qualitative argument),
-* the cross-domain Critic rule descriptors, surfaced when ``scope == 'domains'``.
+  patch that does not apply to real source is flagged).
 
 Pure / dependency-light: imports only stdlib, git via subprocess, and the
 stdlib-only ``hyperloom_common.unified_diff`` so it can be imported from the
-runner, the Critic backend, and tests without cycles.
+runner and tests without cycles.
 """
 
 from __future__ import annotations
@@ -37,47 +34,6 @@ from hyperloom.common.env_safety import ungrounded_env_file_reason
 from hyperloom_common.unified_diff import strip_diff_path, strip_path_components
 
 
-# Quantitative / priority fields rejected outright on any patch proposal:
-# throughput / gain numbers are the Coordinator's measured truth, never a
-# self-reported claim from the worker.
-#
-# The ban is scoped to specialist-authored output by where it is applied, not
-# by what it lists: ``strip_forbidden_proposal_fields`` runs on the specialist
-# exit payload alone. ``predicted_gain_pct`` therefore belongs here even though
-# it is a *required* field of a ``propose_action`` intent -- there the number
-# is the Coordinator's estimate, in a specialist's ``proposal_set`` it is the
-# same self-reported claim as ``expected_gain_pct`` under a different name.
-FORBIDDEN_PROPOSAL_FIELDS: frozenset[str] = frozenset(
-    {
-        "expected_gain",
-        "expected_gain_pct",
-        "predicted_gain_pct",
-        "bench_evidence",
-        "confidence",
-        "score",
-        "rank",
-        "force_provenance",
-    }
-)
-
-# The same guard at the payload's top level, where ``confidence`` means
-# something else: the output schema asks for a round-level self-assessment and
-# the specialist-round audit rows record it. That is not a per-proposal gain
-# claim and cannot bias which variant gets benched, so banning it here only
-# made the schema contradict itself -- the guard's own scope, per the Critic
-# rules, is ``proposal_set[*]``.
-FORBIDDEN_PAYLOAD_FIELDS: frozenset[str] = FORBIDDEN_PROPOSAL_FIELDS - {"confidence"}
-
-
-# Numeric speedup claims smuggled into a qualitative argument / summary.
-_NUMERIC_CLAIM_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b\d+(?:\.\d+)?\s*%"),
-    re.compile(r"\b\d+(?:\.\d+)?\s*x\b", re.I),
-    re.compile(r"\b\d+(?:\.\d+)?\s*(?:ms|us|tok/s|qps|tps)\b", re.I),
-    re.compile(r"\bspeedup\s*(?:of|=)?\s*\d", re.I),
-)
-
-# Unified diff sanity: must contain at least one @@ hunk header.
 _UNIFIED_DIFF_HUNK_RE: re.Pattern[str] = re.compile(
     r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@",
     re.M,
@@ -424,182 +380,6 @@ def _match_candidate_root(
     return PatchRootResolution(matches[0], matches=matches)
 
 
-# The verdict a rule declares when its violation is advisory: the proposal still
-# reaches the Coordinator, carrying the reason code as a note. Spelled once so a
-# typo in one rule cannot quietly drop it from
-# :func:`advisory_only_reason_codes` and re-arm the reject it asked to avoid.
-ADVISE_VERDICT: str = "advise"
-
-
-@dataclass(frozen=True)
-class CrossDomainRule:
-    """One review rule injected into the Critic prompt when a proposal is
-    cross-domain (``scope == 'domains'``)."""
-
-    rule_id: str
-    description: str
-    failure_verdict: str
-    failure_reason_code: str
-
-
-CROSS_DOMAIN_RULES: tuple[CrossDomainRule, ...] = (
-    CrossDomainRule(
-        rule_id="rationale_per_domain",
-        description=(
-            "Proposal SHOULD give an independent rationale for each "
-            "domain in scope — why this change is necessary within that "
-            "domain's boundary."
-        ),
-        failure_verdict=ADVISE_VERDICT,
-        failure_reason_code="cross_domain_rationale_incomplete",
-    ),
-    CrossDomainRule(
-        rule_id="coupling_and_side_effects",
-        description=(
-            "Proposal SHOULD name the cross-domain coupling points "
-            "(why these changes must happen together) AND at least "
-            "one potential side effect of the combination."
-        ),
-        failure_verdict=ADVISE_VERDICT,
-        failure_reason_code="cross_domain_coupling_unspecified",
-    ),
-    CrossDomainRule(
-        rule_id="motivation_gap_valid",
-        description=(
-            "Proposal SHOULD show that no single-domain specialist could "
-            "surface this combination within its own-domain prompt. A "
-            "simple specialist-A + specialist-B concatenation is a grid "
-            "combo (explore grid), not a cross-domain change; advise when "
-            "the motivation degenerates so the KEEP threshold can "
-            "adjudicate."
-        ),
-        failure_verdict=ADVISE_VERDICT,
-        failure_reason_code="cross_domain_motivation_invalid",
-    ),
-)
-
-
-def cross_domain_rule_descriptors() -> list[dict[str, str]]:
-    """Return the cross-domain rules as the dict shape the Critic bundle uses.
-
-    Returns:
-        One dict per cross-domain rule with ``rule_id`` / ``description`` /
-        ``failure_verdict`` / ``failure_reason_code`` keys.
-    """
-    return [
-        {
-            "rule_id": r.rule_id,
-            "description": r.description,
-            "failure_verdict": r.failure_verdict,
-            "failure_reason_code": r.failure_reason_code,
-        }
-        for r in CROSS_DOMAIN_RULES
-    ]
-
-
-# Audit code the Critic cites when a self-reported gain field reaches review.
-QUANTITATIVE_CLAIM_REASON_CODE: str = "specialist_quantitative_claim_violation"
-
-
-def quantitative_claim_rule_descriptor() -> dict[str, Any]:
-    """Return the self-reported-gain rule in the shape the Critic bundle uses.
-
-    Single-sources the field list from :data:`FORBIDDEN_PROPOSAL_FIELDS` so the
-    Critic's copy cannot drift from the one the runner enforces, and carries
-    ``advise`` as the verdict: the fields are stripped before review, so one
-    arriving anyway is a format problem, and rejecting over format costs the
-    round every proposal in the set.
-
-    Returns:
-        A ``rule_id`` / ``description`` / ``forbidden_proposal_fields`` /
-        ``failure_verdict`` / ``failure_reason_code`` dict.
-    """
-    return {
-        "rule_id": "no_self_reported_gain",
-        "description": (
-            "proposal_set[*] must not carry a self-reported gain, priority or "
-            "confidence field: measured gain is the Coordinator's, never the "
-            "worker's claim. These fields are stripped from specialist output "
-            "before review, so treat any that still reach you -- including an "
-            "equivalent smuggled under another name -- as advisory: ignore the "
-            "field and judge the proposal on its merits."
-        ),
-        "forbidden_proposal_fields": sorted(FORBIDDEN_PROPOSAL_FIELDS),
-        "failure_verdict": ADVISE_VERDICT,
-        "failure_reason_code": QUANTITATIVE_CLAIM_REASON_CODE,
-    }
-
-
-def advisory_only_reason_codes() -> frozenset[str]:
-    """Return the reason codes whose owning rule asked for ``advise``, not ``reject``.
-
-    Derived from the descriptors the Critic is actually handed rather than
-    restated, so a rule that changes its ``failure_verdict`` cannot leave a
-    stale entry behind. Lets the verdict path hold a ``reject`` citing one of
-    these to the verdict its own rule declared: every rule here is a format or
-    strategy hint, and a reject costs the round every proposal in the set.
-
-    Returns:
-        The ``failure_reason_code`` of every rule declaring
-        ``failure_verdict == "advise"``.
-    """
-    descriptors: list[dict[str, Any]] = [quantitative_claim_rule_descriptor()]
-    descriptors.extend(cross_domain_rule_descriptors())
-    codes = {
-        str(d.get("failure_reason_code") or "").strip()
-        for d in descriptors
-        if str(d.get("failure_verdict") or "").strip() == ADVISE_VERDICT
-    }
-    codes.discard("")
-    return frozenset(codes)
-
-
-# The proposal kinds the advisory rules speak about. Both rule families are
-# about a specialist-authored payload -- ``proposal_set[*]`` for the
-# quantitative-claim rule, ``scope=domains`` for the cross-domain ones -- which
-# reaches review as a ``specialist`` proposal or as the ``explore`` grid that
-# ``proposal_set`` is materialised into.
-#
-# Spelled out rather than derived: no ACTION_CATALOGUE field separates these
-# from ``integrate_patch``, which shares their ``exploration`` verdict class,
-# ``shallow`` family and ``workspace_write`` side effect while being the one
-# action whose materialisation lands the patch under review.
-ADVISORY_RULE_PROPOSAL_KINDS: frozenset[str] = frozenset(
-    {
-        "explore",
-        "specialist",
-    }
-)
-
-
-def advisory_rules_govern(action_name: str) -> bool:
-    """Return whether the advisory review rules speak about ``action_name``.
-
-    Args:
-        action_name: The proposed action's name.
-
-    Returns:
-        True when the action is one of :data:`ADVISORY_RULE_PROPOSAL_KINDS`.
-    """
-    return str(action_name or "").strip() in ADVISORY_RULE_PROPOSAL_KINDS
-
-
-def numeric_claims(text: str) -> list[str]:
-    """Return numeric-speedup claim substrings found in ``text``.
-
-    Args:
-        text: The free-text argument/summary to scan.
-
-    Returns:
-        The matched numeric-claim substrings (may be empty).
-    """
-    hits: list[str] = []
-    for pattern in _NUMERIC_CLAIM_PATTERNS:
-        for match in pattern.finditer(text or ""):
-            hits.append(match.group(0))
-    return hits
-
-
 def is_unified_diff(text: str) -> bool:
     """True iff ``text`` carries at least one unified-diff hunk header.
 
@@ -659,8 +439,6 @@ class PatchSafetyReport:
 
     ungrounded: list[dict[str, str]] = field(default_factory=list)
     grounding: dict[str, str] = field(default_factory=dict)
-    numeric_warnings: list[str] = field(default_factory=list)
-    forbidden_fields: list[str] = field(default_factory=list)
     env_ungrounded: list[str] = field(default_factory=list)
 
     def notes(self) -> list[str]:
@@ -695,78 +473,9 @@ class PatchSafetyReport:
         stale = [p for p, v in self.grounding.items() if v == GROUND_STALE]
         if stale:
             out.append("patch_safety_stale:" + ",".join(stale[:8]))
-        if self.numeric_warnings:
-            out.append("patch_safety_numeric:" + ",".join(self.numeric_warnings[:8]))
-        if self.forbidden_fields:
-            out.append("patch_safety_forbidden_fields:" + ",".join(self.forbidden_fields[:8]))
         if self.env_ungrounded:
             out.append("proposal_env_file_missing:" + "; ".join(self.env_ungrounded[:4]))
         return out
-
-
-def scan_numeric_claims(payload: dict[str, Any]) -> list[str]:
-    """Return the numeric speedup claims smuggled into ``payload``'s prose.
-
-    A number in a summary or qualitative argument is advisory: the Coordinator's
-    measured gain is the truth, not the claim, and the audit note this feeds is
-    how a smuggled one stays visible.
-
-    The forbidden *fields* are a different question, and
-    :func:`strip_forbidden_proposal_fields` is the one place that answers it: it
-    removes them and returns what it took. Answering it a second time here would
-    be a copy of that same ``keys & FORBIDDEN_*`` intersection with nothing
-    holding the two in step.
-
-    Args:
-        payload: The specialist_done payload to scan.
-
-    Returns:
-        The matched numeric-claim substrings, de-duped with order preserved.
-    """
-    warnings: list[str] = []
-    for key in ("summary", "expected_qualitative_argument", "cross_domain_rationale"):
-        warnings.extend(numeric_claims(str((payload or {}).get(key) or "")))
-    for proposal in (payload or {}).get("proposal_set") or []:
-        if not isinstance(proposal, dict):
-            continue
-        warnings.extend(numeric_claims(str(proposal.get("expected_qualitative_argument") or "")))
-    return list(dict.fromkeys(warnings))
-
-
-def strip_forbidden_proposal_fields(payload: dict[str, Any]) -> list[str]:
-    """Remove the forbidden quantitative keys from ``payload`` in place.
-
-    Uses :data:`FORBIDDEN_PAYLOAD_FIELDS` at the top level and
-    :data:`FORBIDDEN_PROPOSAL_FIELDS` on each ``proposal_set`` entry.
-
-    Detecting a self-reported gain number and then forwarding it is what turns a
-    format slip into a lost round: the Critic is told to reject the whole
-    ``proposal_set`` over it, so the specialist's ideas never reach a benchmark
-    and there is rarely budget to resubmit. The claim is worthless either way —
-    measured gain is the Coordinator's — so dropping it costs nothing and makes
-    the violation unreachable rather than merely audited. The names returned are
-    what the caller's audit note records.
-
-    Args:
-        payload: The ``specialist_done`` payload, mutated in place. Both the
-            top level and each ``proposal_set`` entry are cleaned.
-
-    Returns:
-        The removed field names, de-duped with first-seen order preserved.
-    """
-    if not isinstance(payload, dict):
-        return []
-    removed: list[str] = []
-    for key in sorted(set(payload.keys()) & FORBIDDEN_PAYLOAD_FIELDS):
-        payload.pop(key, None)
-        removed.append(key)
-    for proposal in payload.get("proposal_set") or []:
-        if not isinstance(proposal, dict):
-            continue
-        for key in sorted(set(proposal.keys()) & FORBIDDEN_PROPOSAL_FIELDS):
-            proposal.pop(key, None)
-            removed.append(key)
-    return list(dict.fromkeys(removed))
 
 
 _SPECIALIST_WORK_ARTIFACT_ROOTS = (
@@ -933,7 +642,7 @@ def vet_patches(
     Structural rejects, task-owned work artifacts and grounded Python
     comment-only patches are dropped. Each survivor resolves its own root.
     Unresolved or ambiguous roots and stale-but-valid patches are kept with
-    their verdict recorded for integrate_patch and the Critic to adjudicate.
+    their verdict recorded for integrate_patch to adjudicate.
 
     Args:
         patch_paths: File paths of the candidate patches to vet.
@@ -1028,15 +737,9 @@ def admit_payload(
 ) -> PatchSafetyReport:
     """Apply the patch-safety gate to a specialist_done ``payload`` in place; the report of what it found.
 
-    It books what :func:`vet_patches` kept, scans the numeric claims, strips the forbidden fields and drops the
-    proposals whose env files are missing.
+    It books what :func:`vet_patches` kept and drops the proposals whose env files are missing.
     """
     kept, ungrounded, grounding, spans_roots = vetted
-    numeric_warnings = scan_numeric_claims(payload)
-    # Strip, do not forward: the Critic is instructed to reject the whole
-    # proposal_set over these fields, which costs the round every idea the
-    # specialist produced. The audit note records what the strip took.
-    forbidden_fields = strip_forbidden_proposal_fields(payload)
     env_ungrounded = drop_env_ungrounded_proposals(payload)
     payload["patches_written"] = kept
     if patch_roots:
@@ -1050,19 +753,11 @@ def admit_payload(
     return PatchSafetyReport(
         ungrounded=ungrounded,
         grounding=grounding,
-        numeric_warnings=numeric_warnings,
-        forbidden_fields=forbidden_fields,
         env_ungrounded=env_ungrounded,
     )
 
 
 __all__ = [
-    "ADVISE_VERDICT",
-    "ADVISORY_RULE_PROPOSAL_KINDS",
-    "CROSS_DOMAIN_RULES",
-    "CrossDomainRule",
-    "FORBIDDEN_PAYLOAD_FIELDS",
-    "FORBIDDEN_PROPOSAL_FIELDS",
     "GROUND_AMBIGUOUS_ROOT",
     "GROUND_APPLIES",
     "GROUND_MISSING_TARGET",
@@ -1072,24 +767,16 @@ __all__ = [
     "GROUND_UNCHECKED",
     "PatchRootResolution",
     "PatchSafetyReport",
-    "QUANTITATIVE_CLAIM_REASON_CODE",
     "SPECIALIST_WORK_ARTIFACT_PATHSPECS",
     "admit_payload",
-    "advisory_only_reason_codes",
-    "advisory_rules_govern",
-    "cross_domain_rule_descriptors",
     "drop_env_ungrounded_proposals",
     "is_unified_diff",
-    "numeric_claims",
     "patch_escapes_tree",
     "patch_file_targets",
     "patch_is_annotation_only",
     "patch_targets_missing",
     "patch_work_artifact_targets",
     "path_resolves_at",
-    "quantitative_claim_rule_descriptor",
     "resolve_patch_apply_root",
-    "scan_numeric_claims",
-    "strip_forbidden_proposal_fields",
     "vet_patches",
 ]

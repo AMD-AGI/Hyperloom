@@ -26,6 +26,7 @@ from collections.abc import Mapping, Sequence
 from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import CommitOrigin, LineageKind
+from hyperloom_multibranch.contracts.llm import CompletionFailed
 from hyperloom_multibranch.blackboard.rsi.archive import NO_ARCHIVE, SKIPPED, SearchTree, TreeArchive
 from hyperloom_multibranch.blackboard.rsi.history import stall_odds
 from hyperloom_multibranch.blackboard.rsi.ladder import WORSE, Complete, measured, r1_reading, session_task, trials
@@ -284,7 +285,7 @@ async def author_playbook(
         return asked
     try:
         answer = await complete(PLAYBOOK_SYSTEM_PROMPT, asked.prompt)
-    except Exception as exc:
+    except CompletionFailed as exc:
         log.warning("CLOSE could not ask the LLM for a playbook change: %s", exc, exc_info=True)
         return CloseStep(FAILED, f"{type(exc).__name__}: {exc}")
     who = {"model": model, "session_id": profile.session_id}

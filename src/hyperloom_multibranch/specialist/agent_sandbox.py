@@ -11,9 +11,9 @@ its environment (a Claude CLI runs each of its shell commands in a session of it
 servers through one), and so does the session's watch (:mod:`agent_watch`) once the session's process is gone.
 :meth:`LocalProcess.kill` ends one command's alone, selected by
 :data:`~hyperloom_multibranch.specialist.agent_watch.PROCESS_MARKER` and its launcher's tree. The pod
-forbids a PID namespace, so an agent's ``pkill``, ``pgrep`` and ``killall`` would otherwise reach the whole host; Arbor
-stops its server with ``docker exec C pkill -TERM -f sglang.launch_server``, which through the docker shim would stop
-MB's measurement servers too. The sandbox puts wrappers for them first on ``PATH`` that match only the processes
+forbids a PID namespace, so an agent's ``pkill``, ``pgrep`` and ``killall`` would otherwise reach the whole host; an
+agent that stops its server with ``docker exec C pkill -TERM -f sglang.launch_server`` would, through the docker shim,
+stop MB's measurement servers too. The sandbox puts wrappers for them first on ``PATH`` that match only the processes
 carrying the caller's marker and never the caller or its ancestors, as a ``docker exec`` from outside a container would
 not: a shell that waits with ``until ! pgrep -f X`` carries ``X`` in its own command line. Nor do they match a launcher,
 which would leave what it holds to init. ``killall NAME`` is ``pkill -x`` on the name's first 15 characters, all the
@@ -86,9 +86,11 @@ from hyperloom_common.proctree import descendants, running
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_installed_package
 from hyperloom.measure.local_templates import image_env
-from hyperloom.sandbox.launcher import LAUNCHER_SOURCE, StatusPipe, launcher_argv
+from hyperloom.sandbox.launcher import LAUNCHER_SOURCE, StatusPipe, launcher_argv, runs_launcher
+from hyperloom.sandbox.local_sandbox import SGLANG_JIT_CACHE_ENV
 from hyperloom_common.bwrap import BwrapPolicy, BwrapPolicyError, Holder, Scratch
 from hyperloom_common.shared_storage import make_shared_dirs
+from hyperloom_multibranch.repo.isolated_git import AGENT_IDENTITY
 from hyperloom_multibranch.specialist.agent_onboarding import CommandResult
 from hyperloom_multibranch.specialist.agent_session import Processes
 from hyperloom_multibranch.specialist.agent_watch import (
@@ -130,6 +132,8 @@ LOG_DIR = "logs"
 #: Where in a sandbox's temporary directory its JIT and kernel caches go, and the same name in a confined home's tool
 #: directories.
 CACHE_DIR = "cache"
+#: SGLang's JIT kernel cache, below :attr:`LocalAgentSandbox.cache_root`.
+SGLANG_JIT_DIR = "sglang-jit"
 #: Where a sandbox's temporary files go, under the host's local temporary directory: HIP unbundles its code objects
 #: there and fails on a network file system, where the branch's directory usually is.
 TMP_PREFIX = "hyperloom-agent-"
@@ -155,8 +159,8 @@ CLAUDE_DIR = ".claude"
 USER_BASE = ".local"
 #: Where in a confined home pip installs (``PIP_TARGET``), with every dependency an install brings: on no import path,
 #: so no inference server a command starts imports those ahead of the image's and runs other packages than the
-#: baseline it is measured against. Arbor imports from it on its own commands alone (``ARBOR_SITE``,
-#: :mod:`~hyperloom_multibranch.specialist.arbor_adapter`).
+#: baseline it is measured against. An agent's adapter may put it on the path of the agent's own commands alone
+#: (:mod:`~hyperloom_multibranch.specialist.component_agent`).
 SITE_DIR = "site-packages"
 #: The programs a confined command may run besides those of its toolchain's trees: its shell and the agent CLIs.
 AGENT_PROGRAMS = ("bash", "claude", "codex")
@@ -169,8 +173,6 @@ BASIC_NAMES = frozenset(
     {"PATH", "PYTHONPATH", "LANG", "LANGUAGE", "TZ", "TERM", "HF_HOME", "HF_HUB_CACHE", "MODEL_PATH", "INFERENCEX_PATH"}
 )
 BASIC_PREFIXES = ("LC_",)
-#: The variable naming the app's state directory, which no bind of a sandbox may show.
-STATE_DIR_ENV = "HYPERLOOM_STATE_DIR"
 #: The registry that adopted each launcher still uncollected, told when it is collected (:func:`_collected`).
 _adopted: dict[subprocess.Popen[bytes], Processes] = {}
 GUARDED_NOTE = (
@@ -520,7 +522,7 @@ class LocalProcess:
         if self.returncode is None:
             return
         left = [pid for pid, _ in descendants(self.popen.pid) if running(pid)]
-        launchers = [pid for pid in left if _runs_launcher(pid)]
+        launchers = [pid for pid in left if runs_launcher(pid)]
         if len(launchers) < len(left):
             return
         for pid in launchers:
@@ -632,6 +634,9 @@ class LocalAgentSandbox:
         if confined is None:
             self.tmp.mkdir(exist_ok=True)
         merged["TMPDIR"] = str(self.tmp)
+        # SGLang publishes a JIT build by renaming a directory, which a network file system refuses while it holds an
+        # open file, as it does below the home in the branch's directory.
+        merged[SGLANG_JIT_CACHE_ENV] = str(self.cache_root / SGLANG_JIT_DIR)
         merged.update(env)
         merged = {name: value for name, value in merged.items() if name not in GPU_MASK_ENV_NAMES}
         merged[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, self.cards))
@@ -851,9 +856,9 @@ class LocalAgentSandbox:
         frameworks writable; the toolchain of :data:`AGENT_PROGRAMS`, its import path, the paths it names and the
         image's other installed frameworks read-only, but none in a tree it writes, which shows it already; the
         credential locations they show absent (a read-only tree bound entry by entry without them, so a login the app
-        replaces or makes while a command runs never shows, :meth:`Confinement.policy`); the cards' devices; the
-        app's state never bound. No command dies with the thread that started it: the session's watch ends what is
-        left of a sandbox, with its grace."""
+        replaces or makes while a command runs never shows, :meth:`Confinement.policy`); the cards' devices. No
+        command dies with the thread that started it: the session's watch ends what is left of a sandbox, with its
+        grace."""
         installed = installed_frameworks()
         writable = (self.root, home, *self.paths.writable, *installed.writable)
         trees = (*writable, Path(scratch.tmp), Path(scratch.shm))
@@ -861,14 +866,7 @@ class LocalAgentSandbox:
         named = (*toolchain, *self.python_path, *self.paths.readable, *installed.read_only)
         readable = tuple(path for path in dict.fromkeys(named) if not _within(path, writable))
         masked = credential_paths(env, allowed=(*readable, *writable), writable=trees)
-        state = os.environ.get(STATE_DIR_ENV, "")
-        confinement = Confinement(
-            writable=writable,
-            readable=readable,
-            masked=masked,
-            devices=GPU_DEVICES,
-            app_only=(Path(state),) if os.path.isabs(state) else (),
-        )
+        confinement = Confinement(writable=writable, readable=readable, masked=masked, devices=GPU_DEVICES)
         return dataclasses.replace(confinement.policy(scratch=scratch), die_with_parent=False)
 
     def _confined_popen(self, confined: _Confined, launch: _Launch) -> subprocess.Popen[bytes]:
@@ -956,7 +954,8 @@ def confined_env(environ: Mapping[str, str], home: Path, forwarded: Mapping[str,
     image's own settings (:func:`~hyperloom.measure.local_templates.image_env`), and ``forwarded`` (the LLM gateway,
     its credentials and models, proxies and CA bundle); with ``home`` as the home, Claude config, cache, Python's user
     base, pip's install target (:data:`SITE_DIR`) and Triton's cache, which the image's settings may name in the app's
-    home. aiter's JIT directory and FlyDSL's cache are left to aiter: its own tree, which a confined command writes,
+    home; and the agent's git identity (:data:`~hyperloom_multibranch.repo.isolated_git.AGENT_IDENTITY`), which
+    a commit of the agent's own needs in a home with no git config. aiter's JIT directory and FlyDSL's cache are left to aiter: its own tree, which a confined command writes,
     where the image's prebuilt modules and FlyDSL kernels are, which a directory of the home would hide. No other
     variable of the app's: not its other credentials, nor its home or tools' configuration. Without a Hugging Face
     location of its own, the hub cache is the app's, which a model id resolves in."""
@@ -976,6 +975,7 @@ def confined_env(environ: Mapping[str, str], home: Path, forwarded: Mapping[str,
             "TRITON_CACHE_DIR": str(home / ".triton" / CACHE_DIR),
             # The inner user is the app's, root in a container, which the Claude CLI accepts only in a sandbox.
             "IS_SANDBOX": "1",
+            **AGENT_IDENTITY,
         }
     )
     return kept
@@ -1019,14 +1019,6 @@ def _within(path: Path, trees: tuple[Path, ...]) -> bool:
     given = Path(os.path.normpath(path))
     normalized = [Path(os.path.normpath(tree)) for tree in trees]
     return any(given == tree or tree in given.parents for tree in normalized)
-
-
-def _runs_launcher(pid: int) -> bool:
-    """Whether process ``pid`` runs a sandbox's launcher."""
-    try:
-        return LAUNCHER_SOURCE.encode() in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return False
 
 
 def _kill(pid: int) -> None:

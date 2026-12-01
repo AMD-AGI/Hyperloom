@@ -11,15 +11,16 @@ reads it back share these names from here, so a class is spelled once.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections.abc import Mapping
 from typing import Any
 
 from inference_suite.contracts import FailedStep
+from inference_suite.server_log import cause_line
 
 from hyperloom.common.env_safety import redact_secret_values
-from hyperloom.common.failure_signature import SERVE_FLAG, framework_unimportable_line
+from hyperloom.common.prompt_safety import flatten_for_prompt
+from hyperloom.common.failure_signature import SERVE_FLAG, framework_unimportable_line, is_engine_capacity_error
 from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID, HOST_GPUS_UNAVAILABLE
 
 FAILURE_STAGE_WARMUP: str = "warmup"
@@ -47,9 +48,21 @@ SUBPROCESS_NONZERO: str = "subprocess_nonzero"
 # The error class of a round that exited nonzero and left no usable measurement behind.
 ROUND_NONZERO_INVALID_MEASUREMENT: str = "round_nonzero_invalid_measurement"
 SERVER_INIT_DEAD: str = "server_init_dead"
+SERVER_DIED: str = FailedStep.SERVER_DIED.value
+# A server that was serving until vLLM's engine gave up waiting on one model step (``RPC call to <method> timed out``
+# from its multiproc executor); a worker stalled mid-step rather than the boot failing.
+ENGINE_EXECUTE_TIMEOUT: str = "engine_execute_timeout"
+ENGINE_EXECUTE_TIMEOUT_HINT: str = (
+    "hint: the server was serving when one model step outran VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS (300s unless the "
+    "launch sets it) and vLLM shut the engine down; the 'No available shared memory broadcast block' lines before it "
+    "are the workers stalling. The same launch stalls the same way: raise VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS only when "
+    "the step is genuinely that slow, otherwise find what the step waits on."
+)
 DETOKENIZER_STALL: str = "detokenizer_stall"
 BENCHMARK_REPORT_MISSING: str = "benchmark_report_missing"
 YAML_BUILD_ERROR: str = "yaml_build_error"
+# The error class of a server that died at start because the card holds less than the launch settings ask for.
+ENGINE_CAPACITY: str = "engine_capacity"
 
 # The class each inference_suite failed step is recorded under. A step that replaces a
 # failure Hyperloom names independently of the runner keeps that class, so readers of the
@@ -73,10 +86,11 @@ FAILED_STEP_ERROR_CLASSES: Mapping[FailedStep, str] = {
     FailedStep.SERVER_SILENT_BEFORE_READY: FailedStep.SERVER_SILENT_BEFORE_READY.value,
     FailedStep.SERVER_BOOT_TIMEOUT: FailedStep.SERVER_BOOT_TIMEOUT.value,
     FailedStep.SERVER_STALLED: DETOKENIZER_STALL,
-    FailedStep.SERVER_DIED: FailedStep.SERVER_DIED.value,
+    FailedStep.SERVER_DIED: SERVER_DIED,
     FailedStep.CLIENT_FAILED: FailedStep.CLIENT_FAILED.value,
     FailedStep.CLIENT_OUTPUT_MISSING: BENCHMARK_REPORT_MISSING,
     FailedStep.EVAL_FAILED: FailedStep.EVAL_FAILED.value,
+    FailedStep.PROFILE_REFUSED: FailedStep.PROFILE_REFUSED.value,
     FailedStep.ROUND_TIMEOUT: FailedStep.ROUND_TIMEOUT.value,
     FailedStep.TEARDOWN_INCOMPLETE: FailedStep.TEARDOWN_INCOMPLETE.value,
 }
@@ -107,11 +121,9 @@ _ENVIRONMENT_ERROR_CLASSES = frozenset(
 _HARNESS_ERROR_CLASSES = frozenset(
     {
         "benchmark_cap_error",
-        "benchmark_report_invalid_metric",
         BENCHMARK_REPORT_MISSING,
         "round_nonzero_after_valid_measurement",
         ROUND_NONZERO_INVALID_MEASUREMENT,
-        "no_benchmark_workspace",
         "warmup_round_failed",
         "warmup_yaml_build_error",
         YAML_BUILD_ERROR,
@@ -132,11 +144,13 @@ _ENVIRONMENT_EVIDENCE_RE = re.compile(
     r"|temporary\s+failure\s+in\s+name\s+resolution",
     re.IGNORECASE,
 )
-# A server or its actor that died before serving: a health-wait error and the serving lease's actor death.
+# A server that died before serving: the health wait's error.
 _SERVER_DEATH_EVIDENCE_RE = re.compile(
-    r"exited\s+(?:before\s+becoming\s+healthy|during\s+its\s+health\s+check)|ray_actor_error",
+    r"exited\s+(?:before\s+becoming\s+healthy|during\s+its\s+health\s+check)",
     re.IGNORECASE,
 )
+# What vLLM's multiproc executor raises when its workers return nothing for one call within the timeout.
+_EXECUTE_RPC_TIMEOUT_RE = re.compile(r"RPC call to \w+ timed out")
 _CANDIDATE_EVIDENCE_RE = re.compile(
     r"unrecogni[sz]ed\s+(?:argument|option)"
     r"|unknown\s+(?:argument|option)"
@@ -185,13 +199,20 @@ WORKER_DEATH_MARKERS: tuple[str, ...] = (
 # (torchrun prints ``exitcode: -6`` for SIGABRT), whichever signal it was.
 _SIGNAL_EXIT_RE = re.compile(r"exit\s*code\s*[:=]\s*-\d+")
 
-_SIGNATURE_VOLATILE_RE = re.compile(r"0x[0-9a-f]+|[0-9a-f]{8,}|\d+")
-# The classes whose failures are told apart by their output. Each is given to a process
-# whose exit Hyperloom cannot explain, so the output is all there is to compare; the other
-# classes carry a fixed sentence that two unrelated failures share.
-_SIGNED_FAILURE_CLASSES = frozenset(
-    {SUBPROCESS_NONZERO, ROUND_NONZERO_INVALID_MEASUREMENT, FailedStep.CLIENT_FAILED.value}
-)
+
+def server_death_class(detail: str) -> str:
+    """The class of a server that died after it was ready, as the death excerpt in ``detail`` names it."""
+    return ENGINE_EXECUTE_TIMEOUT if _EXECUTE_RPC_TIMEOUT_RE.search(detail) else SERVER_DIED
+
+
+def with_failure_hint(error_class: str, error: str) -> str:
+    """``error``, followed by what a failure of ``error_class`` needs said that its excerpt does not say."""
+    return f"{error}\n{ENGINE_EXECUTE_TIMEOUT_HINT}" if error_class == ENGINE_EXECUTE_TIMEOUT else error
+
+
+def failure_text(row: Mapping[str, Any]) -> str:
+    """The log text a failed row carries: a warmup failure's ``error_excerpt``, else a decision failure's ``reason``."""
+    return str(row.get("error_excerpt") or row.get("reason") or "")
 
 
 def tail_excerpt(value: Any, *, limit: int = 1200) -> str | None:
@@ -260,6 +281,11 @@ def _server_died(evidence: str) -> bool:
     )
 
 
+def _is_engine_capacity(error_class: str, error_text: str) -> bool:
+    """Whether the failure names a start-time engine-capacity limit."""
+    return error_class == ENGINE_CAPACITY or is_engine_capacity_error(error_text)
+
+
 def classify_root_cause_type(error_class: str, error_text: str) -> str:
     """Map a baseline attempt's ``error_class`` + message to a coarse enum.
 
@@ -268,15 +294,22 @@ def classify_root_cause_type(error_class: str, error_text: str) -> str:
     merely mentions a worker or NCCL is startup chatter, so neither is a crash:
     without evidence of a process dying the answer is ``unknown``, which leaves
     the excerpt as the headline rather than replacing it with a diagnosis the
-    run then acts on.
+    run then acts on. A server that died after it was ready died serving, however
+    its log names the engine core, so it is never ``engine_core_init``.
     """
     blob = f"{error_class} {error_text}".lower()
     if error_class == "kv_cache_oom" or any(m in blob for m in KV_CACHE_OOM_MARKERS):
         return "kv_cache_oom"
+    if _is_engine_capacity(error_class, error_text):
+        return "engine_capacity"
     if "out of memory" in blob or "hip oom" in blob:
         return "oom"
     if error_class == "timeout" or "benchmark exceeded" in blob:
         return "benchmark_timeout"
+    if error_class == ENGINE_EXECUTE_TIMEOUT:
+        return ENGINE_EXECUTE_TIMEOUT
+    if error_class == SERVER_DIED:
+        return "engine_runtime_death"
     if (
         error_class == SERVER_INIT_DEAD
         or "engine core" in blob
@@ -290,36 +323,6 @@ def classify_root_cause_type(error_class: str, error_text: str) -> str:
     if classify_failure_attribution(error_class=error_class, framework_changed=False) == FAILURE_ATTRIBUTION_HARNESS:
         return "benchmark_harness"
     return "unknown"
-
-
-def nonzero_output_signature(err_class: str, proc_stdout: str | None, proc_stderr: str | None) -> str:
-    """Identify an unexplained nonzero exit by the process's whole output, ignoring numbers.
-
-    The result's ``error`` is only the last 2000 characters of one stream, and two
-    different causes (a HIP OOM, an NCCL timeout) can end in the same engine-death
-    traceback that long, or differ only in the stream ``error`` leaves out, so the
-    signature is taken from both full, redacted streams instead. Numbers (pids,
-    ports, timestamps, durations) and hex ids differ between two attempts that failed
-    for the same reason, so they are folded away.
-
-    Args:
-        err_class: The class the failure was given; only a class in
-            :data:`_SIGNED_FAILURE_CLASSES` gets a signature, because other classes carry
-            a fixed sentence that unrelated failures share.
-        proc_stdout: The process's whole stdout.
-        proc_stderr: The process's whole stderr.
-
-    Returns:
-        ``"<class>|<sha256>"``, or ``""`` when there is no signature (another class, or
-        no output: two failures that said nothing are not known to be the same failure).
-    """
-    if err_class not in _SIGNED_FAILURE_CLASSES:
-        return ""
-    text = redact_secret_values(f"{proc_stderr or ''}\n{proc_stdout or ''}").strip().lower()
-    if not text:
-        return ""
-    text = " ".join(_SIGNATURE_VOLATILE_RE.sub("#", text).split())
-    return f"{err_class}|{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
 
 
 def failure_from_variant_outcome(
@@ -356,10 +359,15 @@ def failure_from_variant_outcome(
     }
 
 
-def render_failure_line(fe: dict[str, Any], *, excerpt_chars: int = 160) -> str:
-    """Format one failure evidence packet as a compact single line."""
+def render_failure_line(fe: Mapping[str, Any], *, excerpt_chars: int = 160) -> str:
+    """Format one failure evidence packet as a compact single line, flattened against prompt-structure injection.
+
+    The message is the cause line cut from its head when the text names one, else the text's tail.
+    """
     error_class = str(fe.get("error_class") or "")
-    body = str(fe.get("error_excerpt") or fe.get("reason") or "")
+    text = failure_text(fe)
+    cause = cause_line(text)
+    body = flatten_for_prompt(cause)[:excerpt_chars] if cause else flatten_for_prompt(text)[-excerpt_chars:]
     parts = [
         f"fid={fe.get('failure_id') or ''}",
         f"variant={str(fe.get('variant_name') or '')!r}",
@@ -368,5 +376,5 @@ def render_failure_line(fe: dict[str, Any], *, excerpt_chars: int = 160) -> str:
     if error_class:
         parts.append(f"err={error_class}")
     if body:
-        parts.append(f"msg={body[-excerpt_chars:]!r}")
+        parts.append(f"msg={body!r}")
     return " ".join(parts)

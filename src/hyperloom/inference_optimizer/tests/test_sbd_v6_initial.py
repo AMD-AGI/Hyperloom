@@ -14,7 +14,6 @@ import pytest
 
 from hyperloom.inference_optimizer.breakdown import exporter
 from hyperloom.inference_optimizer.breakdown.collectors.v6 import collect_v6_timeline
-from hyperloom.inference_optimizer.breakdown.critic_reviews import normalize_framework_reviews
 from hyperloom.inference_optimizer.session.sbd_v6 import (
     SCHEMA_VERSION_V6,
     read_timeline_events,
@@ -237,13 +236,17 @@ def test_an_invalid_v6_event_is_reported_without_disturbing_the_rest(tmp_path):
 
 
 def test_an_install_step_that_reports_no_status_is_recorded_applied():
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
 
-    event = preflight._begin_install_event(argparse.Namespace(resume_from=None, no_kernel=True, enable_roofline=False))
-    preflight._run_install_step(
+    event = install_event._begin_install_event(
+        argparse.Namespace(resume_from=None, no_kernel=True, enable_roofline=False)
+    )
+    install_event._run_install_step(
         event, step_id="validate_credentials", category="check", action=lambda: None, detail={"exit_code": 0}
     )
-    preflight._run_install_step(event, step_id="check_gpu_visibility", category="check", action=lambda: {"status": ""})
+    install_event._run_install_step(
+        event, step_id="check_gpu_visibility", category="check", action=lambda: {"status": ""}
+    )
 
     assert event["ext"]["steps"] == [
         {
@@ -259,10 +262,11 @@ def test_an_install_step_that_reports_no_status_is_recorded_applied():
 
 def test_install_event_stays_pending_until_session_creation(tmp_path):
     from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
 
     args = argparse.Namespace(resume_from=None, no_kernel=True, enable_roofline=False)
-    event = preflight._begin_install_event(args)
-    preflight._run_install_step(
+    event = install_event._begin_install_event(args)
+    install_event._run_install_step(
         event,
         step_id="load_dotenv",
         category="normalize",
@@ -272,7 +276,7 @@ def test_install_event_stays_pending_until_session_creation(tmp_path):
             "detail": {"vars_loaded": 0, "source": "/repo/.env"},
         },
     )
-    preflight._run_install_step(
+    install_event._run_install_step(
         event,
         step_id="check_shm_disk",
         category="check",
@@ -292,7 +296,7 @@ def test_install_event_stays_pending_until_session_creation(tmp_path):
     )
 
     assert not (tmp_path / "reports" / "sbd_v6" / "timeline").exists()
-    preflight._persist_install_event(args, tmp_path)
+    install_event._persist_install_event(args, tmp_path)
 
     persisted = read_timeline_event(tmp_path, "install")
     assert persisted is not None
@@ -307,7 +311,7 @@ def test_install_event_stays_pending_until_session_creation(tmp_path):
 @pytest.mark.parametrize("failure", [SystemExit(2), KeyboardInterrupt()])
 def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, failure):
     import hyperloom.inference_optimizer.cli as optimizer_cli
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
     from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
@@ -321,12 +325,12 @@ def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, 
     )
 
     def fail_preflight(args):
-        event = preflight._begin_install_event(args)
+        event = install_event._begin_install_event(args)
 
         def reject_credentials():
             raise failure
 
-        preflight._run_install_step(
+        install_event._run_install_step(
             event,
             step_id="validate_credentials",
             category="check",
@@ -348,7 +352,7 @@ def test_expected_preflight_exit_does_not_create_session(tmp_path, monkeypatch, 
 @pytest.mark.parametrize("failure", [SystemExit(2), KeyboardInterrupt()])
 def test_expected_resume_preflight_exit_does_not_mutate_session(tmp_path, monkeypatch, failure):
     import hyperloom.inference_optimizer.cli as optimizer_cli
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
     from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
@@ -366,12 +370,12 @@ def test_expected_resume_preflight_exit_does_not_mutate_session(tmp_path, monkey
     )
 
     def fail_preflight(args):
-        event = preflight._begin_install_event(args)
+        event = install_event._begin_install_event(args)
 
         def reject_environment():
             raise failure
 
-        preflight._run_install_step(
+        install_event._run_install_step(
             event,
             step_id="validate_environment",
             category="check",
@@ -436,7 +440,7 @@ def test_unwrapped_preflight_failure_is_persisted_as_failed(tmp_path, monkeypatc
 def _resume_into_a_failing_preflight(monkeypatch, resume_dir: Path) -> None:
     """Resume ``resume_dir`` through ``optimize`` with a preflight that opens its install event, then raises."""
     import hyperloom.inference_optimizer.cli as optimizer_cli
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
 
     monkeypatch.setattr(
         optimizer_cli,
@@ -445,7 +449,7 @@ def _resume_into_a_failing_preflight(monkeypatch, resume_dir: Path) -> None:
     )
 
     def fail_preflight(args):
-        preflight._begin_install_event(args)
+        install_event._begin_install_event(args)
         raise RuntimeError("resume preflight failed")
 
     monkeypatch.setattr(optimizer_cli, "_preflight", fail_preflight)
@@ -538,7 +542,7 @@ def test_invalid_resume_preflight_failure_does_not_mutate_requested_directory(
     invalid_artifact,
 ):
     import hyperloom.inference_optimizer.cli as optimizer_cli
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
     from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 
     workspace = tmp_path / "sessions"
@@ -568,7 +572,7 @@ def test_invalid_resume_preflight_failure_does_not_mutate_requested_directory(
     )
 
     def fail_preflight(args):
-        preflight._begin_install_event(args)
+        install_event._begin_install_event(args)
         raise RuntimeError("invalid resume preflight failed")
 
     monkeypatch.setattr(optimizer_cli, "_preflight", fail_preflight)
@@ -744,7 +748,6 @@ def _stub_preflight_steps(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "_check_gpu_visibility", lambda: None)
     monkeypatch.setattr(preflight, "_check_shm_disk", lambda: None)
     monkeypatch.setattr(preflight, "_check_platform_tuning", lambda: None)
-    monkeypatch.setattr(preflight, "_ensure_ray", lambda *_args: None)
     monkeypatch.setattr(preflight, "_ensure_bench_serving_deps", lambda *_args: None)
     monkeypatch.setattr(preflight, "_check_serving_framework", lambda *_args: None)
     monkeypatch.setattr(preflight, "_check_agent_cli", lambda: None)
@@ -788,7 +791,6 @@ def test_preflight_records_install_steps_in_execution_order(tmp_path, monkeypatc
         "check_gpu_visibility",
         "check_shm_disk",
         "check_platform_tuning",
-        "ensure_ray",
         "ensure_bench_serving_deps",
         "check_serving_framework",
         "check_kernel_tuning_clis",
@@ -817,7 +819,7 @@ def test_preflight_propagates_install_event_finalize_failure(tmp_path, monkeypat
 
 
 def test_begin_install_event_propagates_pending_event_failure(monkeypatch):
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
     from hyperloom.inference_optimizer.session import sbd_v6
 
     def attach_fails(*_args, **_kwargs):
@@ -826,11 +828,11 @@ def test_begin_install_event_propagates_pending_event_failure(monkeypatch):
     monkeypatch.setattr(sbd_v6, "set_pending_install_event", attach_fails)
 
     with pytest.raises(RuntimeError):
-        preflight._begin_install_event(argparse.Namespace(resume_from=None))
+        install_event._begin_install_event(argparse.Namespace(resume_from=None))
 
 
 def test_mark_pending_install_event_failed_propagates_lookup_failure(monkeypatch):
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
     from hyperloom.inference_optimizer.session import sbd_v6
 
     def lookup_fails(*_args, **_kwargs):
@@ -839,7 +841,7 @@ def test_mark_pending_install_event_failed_propagates_lookup_failure(monkeypatch
     monkeypatch.setattr(sbd_v6, "pending_install_event", lookup_fails)
 
     with pytest.raises(RuntimeError):
-        preflight._mark_pending_install_event_failed(argparse.Namespace(resume_from=None), ValueError("boom"))
+        install_event._mark_pending_install_event_failed(argparse.Namespace(resume_from=None), ValueError("boom"))
 
 
 def test_ir3_unreachable_uses_v6_reason_without_changing_v5_state_reason(tmp_path, monkeypatch):
@@ -888,12 +890,12 @@ def test_each_model_gate_failure_is_written_to_final_sbd(
             },
         )
     elif scenario == "config":
-        _write_model_config(
-            model,
+        _write_json(
+            model / "config.json",
             {
                 "architectures": ["LlamaForCausalLM"],
                 "model_type": "llama",
-                "rope_scaling": {"factor": 2.0},
+                "max_position_embeddings": 2048,
             },
         )
     else:
@@ -1096,27 +1098,27 @@ def test_model_gate_projection_failure_does_not_change_gate_result(tmp_path, mon
 
 
 def test_install_event_write_failure_is_exported_as_v6_warning(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
     from hyperloom.inference_optimizer.session import sbd_v6
 
     args = argparse.Namespace(resume_from=None, no_kernel=True, enable_roofline=False)
-    preflight._begin_install_event(args)
+    install_event._begin_install_event(args)
     monkeypatch.setattr(
         sbd_v6,
         "write_timeline_event_at",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("install disk unavailable")),
     )
 
-    preflight._persist_install_event(args, tmp_path)
+    install_event._persist_install_event(args, tmp_path)
 
     breakdown = exporter.build(tmp_path)
     assert any("sbd_v6.write.install.event" in warning for warning in breakdown["metadata"]["warnings"])
 
 
 def test_missing_pending_install_event_is_exported_as_v6_warning(tmp_path):
-    from hyperloom.inference_optimizer.cli import preflight
+    from hyperloom.inference_optimizer.cli import install_event
 
-    preflight._persist_install_event(argparse.Namespace(), tmp_path)
+    install_event._persist_install_event(argparse.Namespace(), tmp_path)
 
     breakdown = exporter.build(tmp_path)
     assert any("pending install event is unavailable" in warning for warning in breakdown["metadata"]["warnings"])
@@ -1147,37 +1149,6 @@ def test_fresh_model_gate_with_only_soft_skips_succeeds(tmp_path):
     assert event["ext"]["skip_reason"] is None
 
 
-def test_framework_review_does_not_parse_macro_cycle_from_prompt():
-    reviews = normalize_framework_reviews(
-        request={
-            "context": {"phase": "FRAMEWORK_AGENT"},
-            "raw_prompt": "=== Shared session state ===\nmacro_cycle=7\n",
-        },
-        judge_bundle={
-            "phase": "FRAMEWORK_AGENT",
-            "proposals": [
-                {
-                    "msg_id": "proposal-1",
-                    "action_name": "integrate_patch",
-                    "payload": {"framework_agent_candidate_id": "candidate-1"},
-                }
-            ],
-        },
-        review={
-            "review_verdicts": [
-                {
-                    "target_proposal_msg_id": "proposal-1",
-                    "verdict": "approve",
-                }
-            ]
-        },
-        emit={"intent_envelope": {"intents": []}},
-        review_path=None,
-    )
-
-    assert reviews[0]["macro_cycle"] is None
-
-
 def test_preflight_failure_session_dir_error_reaches_the_caller(monkeypatch, tmp_path):
     import hyperloom.inference_optimizer.cli as optimizer_cli
 
@@ -1204,3 +1175,22 @@ def test_preflight_failure_breakdown_error_reaches_the_caller(monkeypatch, tmp_p
 
     with pytest.raises(RuntimeError, match="breakdown writer bug"):
         optimizer_cli._persist_preflight_failure_artifacts(argparse.Namespace(), RuntimeError("preflight"))
+
+
+@pytest.mark.parametrize(
+    ("left_in_state", "stage"),
+    [
+        ({"roofline_snapshots": [{"snapshot_id": 1}], "last_baseline": {"status": "succeeded"}}, "roofline"),
+        ({"last_profile_trace": "/runs/profile/trace.json.gz", "baseline_tput": 100.0}, "profile"),
+        ({"roofline_failure_streak": 1, "last_baseline": {"status": "succeeded"}}, "roofline"),
+        ({"last_profile_status": "failed", "baseline_tput": 100.0}, "profile"),
+        ({"last_baseline": {"status": "failed"}}, "baseline"),
+        ({"warm_start_ts": "2026-01-01T00:00:00Z"}, "warm_start"),
+        ({}, "install"),
+    ],
+)
+def test_a_prelude_session_with_no_typed_event_names_the_last_stage_that_left_something_in_state(left_in_state, stage):
+    """A stage counts by its product or by the record of its failure: a failed roofline's streak, a profile's status."""
+    from hyperloom.inference_optimizer.breakdown.collectors.v6 import _stage_reached
+
+    assert _stage_reached({"phase": "PRELUDE", **left_in_state}, "", []) == stage

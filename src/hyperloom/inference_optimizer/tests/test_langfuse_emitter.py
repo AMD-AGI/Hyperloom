@@ -218,19 +218,6 @@ def test_sdk_availability_lets_an_unexpected_error_propagate(monkeypatch):
         lfe._sdk_available()
 
 
-def test_all_gates_pass_enables(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = tmp_path / "SID"
-    _write_manifest(sd, claw_session_id="claw-XYZ")
-    em = lfe.LangfuseEmitter(sd)
-    assert em.enabled is True
-    # trace_id derives from claw_session_id so live + backfill collapse onto one trace.
-    assert em._trace_id == lfmap.derive_trace_id("claw-XYZ")
-    assert em._session_label == "claw-XYZ"
-
-
 def test_enabling_seeds_default_flush_interval(tmp_path, monkeypatch):
     # With no pinned flush cadence, building the client tightens the SDK auto-flush interval so a killed run still
     # lands its latest observations.
@@ -417,15 +404,26 @@ def test_session_start_noop_when_disabled(tmp_path, monkeypatch):
     assert client.span_named("session_start") is None
 
 
-def test_trace_id_falls_back_to_internal_id_without_claw(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("manifest", "seed"),
+    [
+        pytest.param({"claw_session_id": "claw-XYZ"}, "claw-XYZ", id="claw_session"),
+        pytest.param(
+            {"claw_session_id": "", "session_id": "internal-99"}, "internal-99", id="internal_id_without_claw"
+        ),
+    ],
+)
+def test_the_trace_is_keyed_on_the_correlation_seed(tmp_path, monkeypatch, manifest, seed):
+    """The backfill derives the trace id from the same seed, so live and backfilled rows land on one trace."""
     _enable_env(monkeypatch)
     client = _FakeClient()
     _install_fake_sdk(monkeypatch, client)
     sd = tmp_path / "SID"
-    _write_manifest(sd, claw_session_id="", session_id="internal-99")
-    em = lfe.LangfuseEmitter(sd)
-    assert em._trace_id == lfmap.derive_trace_id("internal-99")
-    assert em._session_label == "internal-99"
+    _write_manifest(sd, **manifest)
+    lfe.LangfuseEmitter(sd).record_session_start()
+    marker = client.span_named("session_start")
+    assert marker.kwargs["trace_context"] == {"trace_id": lfmap.derive_trace_id(seed)}
+    assert marker.trace_update["session_id"] == seed
 
 
 def test_trace_session_id_set_from_claw_on_first_generation(tmp_path, monkeypatch):
@@ -1037,13 +1035,6 @@ def test_record_session_breakdown_cross_process_idempotent(tmp_path, monkeypatch
     assert em2._counts["breakdown_recorded"] == 1
 
 
-def test_record_session_breakdown_disabled_is_noop(tmp_path, monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_LANGFUSE_ENABLE", raising=False)
-    em = lfe.LangfuseEmitter(tmp_path)
-    em.record_session_breakdown({"schema_version": "v3.0"})
-    assert em._counts["breakdown_recorded"] == 0
-
-
 def test_module_record_session_breakdown_reads_file(tmp_path, monkeypatch):
     _enable_env(monkeypatch)
     client = _FakeClient()
@@ -1192,50 +1183,6 @@ def test_flush_creates_decision_scores(tmp_path, monkeypatch):
     assert gain["metadata"]["operation_kind"] == "kernel_opt"
 
 
-def test_flush_emits_proposal_score_calibration(tmp_path, monkeypatch):
-    _enable_env(monkeypatch)
-    client = _FakeClient()
-    _install_fake_sdk(monkeypatch, client)
-    sd = _seed_trace_dir(tmp_path)
-    dtrace = sd / "reports" / "trace" / "decision_trace.jsonl"
-    dtrace.write_text(
-        json.dumps(
-            {
-                "decision_id": "d4",
-                "decision": {
-                    "change": "tp_sweep",
-                    "component": "specialist:perf",
-                    "operation_kind": "param",
-                    "outcome": "KEEP",
-                    "gain_pct": 8.0,
-                    "task_id": "spec-1",
-                    "variant_name": "v1",
-                    "proposal_scores": [
-                        {"rater": "gpt-5.5", "score": 7.0, "reason": "ok"},
-                        {"rater": "claude", "score": 9.0, "reason": "good"},
-                    ],
-                },
-                "phase": "EXPLORE",
-                "tick": 5,
-                "ts": "2026-06-09T16:00:00Z",
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    em = lfe.LangfuseEmitter(sd)
-    # Seed a specialist agent span so the decision step span has a parent.
-    em.record_llm_call(_llm_row(phase="EXPLORE", component="specialist", role="specialist"))
-    em.flush_session()
-    names = sorted(s["name"] for s in client.observation_scores)
-    assert "proposal_score" in names
-    pscore = [s for s in client.observation_scores if s["name"] == "proposal_score"][0]
-    assert pscore["value"] == 8.0  # mean(7, 9)
-    assert pscore["data_type"] == "NUMERIC"
-    # Realized gain emitted alongside for calibration error.
-    assert "gain_pct" in names
-
-
 def test_flush_emits_predicted_gain_calibration(tmp_path, monkeypatch):
     _enable_env(monkeypatch)
     client = _FakeClient()
@@ -1273,13 +1220,6 @@ def test_flush_emits_predicted_gain_calibration(tmp_path, monkeypatch):
     assert by_name["gain_pct"]["value"] == 6.0
 
 
-def test_record_kb_span_disabled_is_noop(tmp_path, monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_LANGFUSE_ENABLE", raising=False)
-    em = lfe.LangfuseEmitter(tmp_path)
-    em.record_kb_span(name="kb_assess:iter_0", agent="critic", output={"x": 1})
-    assert em._counts["kb_spans_sent"] == 0
-
-
 def test_record_kb_span_nests_under_agent(tmp_path, monkeypatch):
     _enable_env(monkeypatch)
     client = _FakeClient()
@@ -1289,16 +1229,16 @@ def test_record_kb_span_nests_under_agent(tmp_path, monkeypatch):
     em = lfe.LangfuseEmitter(sd)
     em.record_kb_span(
         name="kb_assess:iter_2",
-        agent="critic",
-        output={"mode": "dry_run", "verdict_count": 1},
+        agent="specialist",
+        output={"mode": "dry_run", "hit_count": 1},
         metadata={"kind": "kb_assess", "iter": 2},
         ts="2026-06-09T15:14:54.100000+00:00",
     )
     span = client.span_named("kb_assess:iter_2")
     assert span is not None
-    assert span.kwargs["output"] == {"mode": "dry_run", "verdict_count": 1}
+    assert span.kwargs["output"] == {"mode": "dry_run", "hit_count": 1}
     assert span.kwargs["metadata"]["kind"] == "kb_assess"
-    assert client.span_named("agent:critic") is not None
+    assert client.span_named("agent:specialist") is not None
     assert span.ended is True
     assert em._counts["kb_spans_sent"] == 1
 
@@ -1679,13 +1619,6 @@ def test_send_exception_is_swallowed(tmp_path, monkeypatch):
     em.flush_session()
 
 
-def test_get_emitter_is_cached_per_session(tmp_path, monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_LANGFUSE_ENABLE", raising=False)
-    a = lfe.get_emitter(tmp_path)
-    b = lfe.get_emitter(tmp_path)
-    assert a is b
-
-
 def test_receipt_disabled_records_reason_and_redacts(tmp_path, monkeypatch):
     monkeypatch.delenv("HYPERLOOM_LANGFUSE_ENABLE", raising=False)
     em = lfe.LangfuseEmitter(tmp_path)
@@ -1806,7 +1739,7 @@ def test_pair_key_matches_token_and_text_halves_of_one_call():
     second => equal key.
     """
     token = {
-        "component": "critic",
+        "component": "specialist",
         "tick": 5,
         "role": "assistant",
         "turn": 2,
@@ -1820,9 +1753,9 @@ def test_pair_key_matches_token_and_text_halves_of_one_call():
 def test_pair_key_distinguishes_concurrent_models_same_second():
     """Concurrent models land in the same UTC second with identical keys except model -> must not collide (usage of model A pairing with model B's text)."""
     base = {
-        "component": "proposal_scorer",
+        "component": "specialist",
         "tick": None,
-        "role": "proposal_scorer",
+        "role": "specialist",
         "task_id": None,
         "turn": None,
         "ts": "2026-06-11T10:00:00.300Z",
@@ -1832,11 +1765,11 @@ def test_pair_key_distinguishes_concurrent_models_same_second():
     assert lfmap.pair_key(a) != lfmap.pair_key(b)
 
 
-def test_pair_key_scorer_token_and_text_pair_when_roles_match():
-    """The scorer's token row and conversation row must share role+model so their pair_key matches."""
+def test_pair_key_token_and_text_pair_when_roles_match():
+    """A call's token row and conversation row must share role+model so their pair_key matches."""
     token = {
-        "component": "proposal_scorer",
-        "role": "proposal_scorer",
+        "component": "specialist",
+        "role": "specialist",
         "model": "qwen-32b",
         "ts": "2026-06-11T10:00:00.100Z",
     }
@@ -1855,14 +1788,6 @@ def _status(**over) -> dict:
     base = {"phase": "EXPLORE", "stop_reason": "", "cumulative_gain_validated": 12.5}
     base.update(over)
     return base
-
-
-def test_record_status_disabled_is_noop(tmp_path, monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_LANGFUSE_ENABLE", raising=False)
-    em = lfe.LangfuseEmitter(tmp_path)
-    assert em.enabled is False
-    em.record_status(_status())  # must not raise / must not build a client
-    assert em._client is None
 
 
 def test_record_status_emits_observation_and_trace_metadata(tmp_path, monkeypatch):
@@ -1897,7 +1822,7 @@ def test_record_status_throttles_unchanged_snapshots(tmp_path, monkeypatch):
     em.record_status(_status(phase="EXPLORE"))  # throttled
     assert em._counts["status_updates_sent"] == 1
 
-    em.record_status(_status(phase="SWEEP"))  # changed -> sent
+    em.record_status(_status(phase="CYCLE_END"))  # changed -> sent
     assert em._counts["status_updates_sent"] == 2
 
 
@@ -1968,18 +1893,39 @@ def test_record_status_send_failure_is_swallowed(tmp_path, monkeypatch):
     assert em._counts["status_updates_sent"] == 0
 
 
-def test_a_failed_span_end_is_counted_as_an_error(tmp_path):
-    em = lfe.LangfuseEmitter(tmp_path / "SID")
+def test_the_module_api_keeps_one_emitter_per_session(tmp_path, monkeypatch):
+    """Module-level calls for one session share an emitter, so its per-session state (here the status throttle) carries over."""
+    _enable_env(monkeypatch)
+    client = _FakeClient()
+    _install_fake_sdk(monkeypatch, client)
+    sd = tmp_path / "SID"
+    _write_manifest(sd)
+    lfe.record_status(sd, _status())
+    lfe.record_status(sd, _status())
+    assert len([s for s in client.spans if s.kwargs.get("name") == "session_status"]) == 1
 
-    class _UnendableSpan:
-        def end(self):
-            raise RuntimeError("span already exported")
 
-    em._unended_spans.append(_UnendableSpan())
-    em._close_spans()
+def test_a_failed_span_end_is_counted_as_an_error(tmp_path, monkeypatch):
+    """A span the SDK refuses to end is counted once, and the next flush does not retry it."""
+    _enable_env(monkeypatch)
+    client = _FakeClient()
+    _install_fake_sdk(monkeypatch, client)
+    sd = tmp_path / "SID"
+    _write_manifest(sd)
+    em = lfe.LangfuseEmitter(sd)
+    em.record_llm_call(_llm_row())
+    em.record_conversation(_conv_row())
+    hierarchy = list(client.spans)
 
-    assert em._counts["errors"] == 1
-    assert em._unended_spans == []
+    def _refuse(self, **kwargs):
+        raise RuntimeError("span already exported")
+
+    monkeypatch.setattr(_FakeObservation, "end", _refuse)
+    em.flush_session()
+    em.flush_session()
+
+    assert hierarchy
+    assert lfe.read_receipt(sd)["counts"]["errors"] == len(hierarchy)
 
 
 def test_a_score_the_sdk_refused_is_logged_at_warning_with_its_traceback(tmp_path, monkeypatch, caplog):

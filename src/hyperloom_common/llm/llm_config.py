@@ -126,6 +126,34 @@ def with_synthesized_anthropic_keys(env: Mapping[str, str]) -> dict[str, str]:
     return source
 
 
+#: What a custom header may reference. Every child inherits the expanded header, so expanding any other name would
+#: hand a child the value of a secret its environment allowlist strips, such as ``${GITHUB_TOKEN}``.
+HEADER_REF_ALLOWLIST = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"})
+
+
+def expand_custom_header_env_refs() -> None:
+    """Resolve the credential ``${VAR}`` references in the ``*_CUSTOM_HEADERS`` settings in place.
+
+    Child processes (specialists, GEAK) forward these verbatim, and an agent CLI sends them
+    verbatim, so an unexpanded ``${ANTHROPIC_API_KEY}`` reaches the gateway as literal text and is rejected.
+    References resolve against the same view ``claude_sdk_env_options`` uses, so a key it would fill in from the
+    other Anthropic credential is not erased here. A reference outside :data:`HEADER_REF_ALLOWLIST` is left as
+    written, which is what children received before this expansion existed.
+    """
+    source = with_synthesized_anthropic_keys(os.environ)
+    for key in ("ANTHROPIC_CUSTOM_HEADERS", "OPENAI_CUSTOM_HEADERS"):
+        raw = os.environ.get(key)
+        if not raw or "${" not in raw:
+            continue
+        os.environ[key] = expand_env_refs(raw, source, only=HEADER_REF_ALLOWLIST)
+        if "${" in os.environ[key]:
+            log.warning(
+                "%s references a variable outside %s; child processes receive that reference unexpanded",
+                key,
+                ", ".join(sorted(HEADER_REF_ALLOWLIST)),
+            )
+
+
 CLAUDE_GATEWAY_SIGNAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_API_KEY",
@@ -181,8 +209,8 @@ AGENT_BACKEND_CHOICES: tuple[str, ...] = (AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CO
 # every model ladder in both packages, so it lives beside the backend names it is keyed by.
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 DEFAULT_CODEX_MODEL = "gpt-6-astra"
-# The harness route mounts DeepSeek's own models only, so this names one of
-# those rather than a gateway deployment.
+# The harness reaches whatever model the gateway serves under this id;
+# ``DSH_MODEL`` names another.
 DEFAULT_DEEPSEEK_HARNESS_MODEL = "deepseek-v4-flash"
 
 
@@ -292,7 +320,7 @@ def explicit_agent_backend(env: Mapping[str, str] | None = None, *, env_name: st
 
 
 def resolve_agent_backend(env: Mapping[str, str] | None = None) -> str:
-    """Return the harness backend every non-critic agent role should run.
+    """Return the harness backend every agent role should run.
 
     An explicit :data:`AGENT_BACKEND_ENV` wins over the credential-ranked rule
     between Claude and Codex. DeepSeek is reachable only through that explicit
@@ -512,7 +540,7 @@ def build_http_timeout(
 def _openai_sdk_client_class(class_name: str) -> object:
     """Resolve one OpenAI SDK client class, importing the SDK on demand."""
     try:
-        import openai  # type: ignore[import-not-found]
+        import openai
     except ImportError as exc:
         raise LLMConfigError(_OPENAI_SDK_MISSING) from exc
     return getattr(openai, class_name)
@@ -757,7 +785,7 @@ def chat_completion(
     with observed_request(
         protocol=PROTOCOL_OPENAI_CHAT, component=component, operation=operation, model=params.get("model")
     ) as observation:
-        resp = client.chat.completions.create(**_tag_request(params, component, operation))  # type: ignore[union-attr]
+        resp = client.chat.completions.create(**_tag_request(params, component, operation))
         return _observe_chat(observation, resp)
 
 
@@ -772,7 +800,7 @@ async def achat_completion(
     with observed_request(
         protocol=PROTOCOL_OPENAI_CHAT, component=component, operation=operation, model=params.get("model")
     ) as observation:
-        resp = await client.chat.completions.create(**_tag_request(params, component, operation))  # type: ignore[union-attr]
+        resp = await client.chat.completions.create(**_tag_request(params, component, operation))
         return _observe_chat(observation, resp)
 
 
@@ -873,7 +901,7 @@ def _dial_anthropic_messages(
     for _ in range(ANTHROPIC_CONNECT_RETRIES):
         try:
             return dial.enter_context(
-                client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)  # type: ignore[union-attr]
+                client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)
             )
         except connect_failures:
             # A dial begun at or past the deadline would send a POST the reader is already bound to drop.
@@ -882,9 +910,7 @@ def _dial_anthropic_messages(
             time.sleep(delay)
             delay *= 2
     # The last dial speaks for itself: its failure reaches the caller.
-    return dial.enter_context(
-        client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)  # type: ignore[union-attr]
-    )
+    return dial.enter_context(client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag))
 
 
 async def _adial_anthropic_messages(
@@ -897,13 +923,13 @@ async def _adial_anthropic_messages(
     for _ in range(ANTHROPIC_CONNECT_RETRIES):
         try:
             return await dial.enter_async_context(
-                client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)  # type: ignore[union-attr]
+                client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)
             )
         except connect_failures:
             await asyncio.sleep(delay)
             delay *= 2
     return await dial.enter_async_context(
-        client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)  # type: ignore[union-attr]
+        client.stream(_ANTHROPIC_MESSAGES_METHOD, _ANTHROPIC_MESSAGES_PATH, json=body, **tag)
     )
 
 
@@ -1075,52 +1101,6 @@ async def aanthropic_completion(
         )
 
 
-async def astream_chat_completion_text(
-    client: object,
-    *,
-    component: str = "",
-    operation: str = "",
-    **params: object,
-) -> "tuple[str, object | None]":
-    """Async streamed chat completion; returns ``(text, usage)``."""
-    params["stream"] = True
-    params["stream_options"] = {"include_usage": True}
-    parts: list[str] = []
-    usage_obj: object | None = None
-    with observed_request(
-        protocol=PROTOCOL_OPENAI_CHAT,
-        component=component,
-        operation=operation,
-        model=params.get("model"),
-        streamed=True,
-    ) as observation:
-        stream = await client.chat.completions.create(**_tag_request(params, component, operation))  # type: ignore[union-attr]
-        async for chunk in stream:
-            _observe_stream_chunk(observation, chunk)
-            if getattr(chunk, "usage", None) is not None:
-                usage_obj = chunk.usage
-            if chunk.choices:
-                delta = chunk.choices[0].delta
-                if delta is not None and delta.content:
-                    parts.append(delta.content)
-        observation.update(usage=openai_usage_counts(usage_obj))
-    return "".join(parts), usage_obj
-
-
-def _observe_stream_chunk(observation: RequestObservation, chunk: object) -> None:
-    """Fold one streamed chunk's id, model, first content token and finish reason onto ``observation``."""
-    choices = sdk_field(chunk, "choices") or []
-    choice = choices[0] if isinstance(choices, list) and choices else None
-    delta = sdk_field(choice, "delta") if choice is not None else None
-    if delta is not None and sdk_field(delta, "content"):
-        observation.mark_first_token()
-    observation.update(
-        response_id=sdk_field(chunk, "id"),
-        model=sdk_field(chunk, "model"),
-        stop_reason=sdk_field(choice, "finish_reason") if choice is not None else None,
-    )
-
-
 __all__ = [
     "AGENT_BACKEND_CHOICES",
     "AGENT_BACKEND_CLAUDE",
@@ -1136,6 +1116,7 @@ __all__ = [
     "AnthropicMessageResult",
     "CLAUDE_GATEWAY_SIGNAL_KEYS",
     "CLAUDE_OAUTH_TOKEN_ENV",
+    "HEADER_REF_ALLOWLIST",
     "ChatCompletionResult",
     "DEFAULT_ANTHROPIC_BASE_URL",
     "DEFAULT_ANTHROPIC_VERSION",
@@ -1157,7 +1138,6 @@ __all__ = [
     "anthropic_transport",
     "anthropic_transport_ready",
     "apply_reasoning_effort",
-    "astream_chat_completion_text",
     "build_http_timeout",
     "chat_completion",
     "claude_agent_sdk_installed",
@@ -1168,6 +1148,7 @@ __all__ = [
     "derive_openai_base_url",
     "dual_protocol_endpoint_pair",
     "endpoint_default_model",
+    "expand_custom_header_env_refs",
     "get_anthropic_client",
     "get_async_anthropic_client",
     "get_async_openai_client",

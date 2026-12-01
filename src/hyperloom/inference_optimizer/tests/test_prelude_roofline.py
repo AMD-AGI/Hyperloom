@@ -12,11 +12,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from kernelforge.workflows.rewrite_controller import read_handoff
 
 import hyperloom.orchestrator.kernel.campaign_baseline as campaign_baseline
 
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.orchestrator.phases import phase_transitions
 
 
 # Minimal SharedState + TaskRegistry doubles.
@@ -41,6 +43,9 @@ class _StubTaskRegistry:
     def __init__(self) -> None:
         self._tasks: dict[str, Any] = {}
         self._by_idem: dict[str, Any] = {}
+
+    async def find_by_idempotency_key(self, idempotency_key: str):
+        return self._by_idem.get(idempotency_key)
 
     async def create_or_return_existing(self, spec):
         existing = self._by_idem.get(spec.idempotency_key)
@@ -76,7 +81,6 @@ def coord(tmp_path: Path, monkeypatch) -> Coordinator:
     c.tasks = _StubTaskRegistry()
     c.knowledge_plane = None
     c._run_deadline = None
-    c._run_started_monotonic = None
 
     # KERNEL entry ends by handing rewrite control to a controller subprocess.
     async def _skip_controller(
@@ -204,8 +208,7 @@ def test_prelude_initial_roofline_boots_the_configuration_enablement_established
         {
             "extra_envs": {"SGLANG_DSA_KPOOL_HIP_RECENCY_FALLBACK": "1"},
             "extra_server_args": "--dsa-decode-backend triton",
-        },
-        source="kept_bench",
+        }
     )
     coord.shared_state.current_best = {"extra_envs": {"SGLANG_LATER_KEEP": "1"}}
 
@@ -519,7 +522,7 @@ async def test_kernel_entry_does_not_launch_the_controller_without_a_handoff(
     def _unwritable(*_args: Any, **_kwargs: Any) -> Path:
         raise OSError("No space left on device")
 
-    monkeypatch.setattr(campaign_baseline, "seal_campaign_baseline", lambda _state, **_kwargs: {})
+    monkeypatch.setattr(campaign_baseline, "seal_campaign_baseline", lambda _framework, **_kwargs: {})
     monkeypatch.setattr(forge_handoff, "write_forge_handoff", _unwritable)
     monkeypatch.setattr(coord.phase_kernel, "_maybe_reprofile_for_kernel", _skip)
     monkeypatch.setattr(coord.phase_kernel, "_maybe_run_forge_fusion_before_kernel_opt", _skip)
@@ -553,11 +556,11 @@ async def test_kernel_entry_always_hands_rewrite_control_to_controller(
 
     # Sealing commits, and it finds its repositories from the interpreter, so it
     # would reach whatever framework this host has installed.
-    sealed = campaign_baseline.RepoBaseline(commit="a" * 40)
+    sealed = campaign_baseline.RepoBaseline(commit="a" * 40, deploy_root=Path("/repo"))
     monkeypatch.setattr(
         campaign_baseline,
         "seal_campaign_baseline",
-        lambda _state, **_kwargs: {"/repo": sealed},
+        lambda _framework, **_kwargs: {"/repo": sealed},
     )
     monkeypatch.setattr(coord.phase_kernel, "_maybe_reprofile_for_kernel", _skip)
     monkeypatch.setattr(coord.phase_kernel, "_maybe_run_forge_fusion_before_kernel_opt", _skip)
@@ -580,6 +583,7 @@ async def test_kernel_entry_always_hands_rewrite_control_to_controller(
         assert (handoff_dir / "workload.md").is_file()
         assert (handoff_dir / "serving-context.md").is_file()
         assert (handoff_dir / "trace-evidence.md").is_file()
+        assert read_handoff(handoff_dir).repositories == (Path("/repo"),)
 
 
 def test_a_trace_recorded_with_task_params_is_not_stale(coord: Coordinator):
@@ -774,12 +778,20 @@ async def test_kernel_entry_reprofile_the_phase_cannot_fit_does_not_start(coord:
 
 
 @pytest.mark.asyncio
-async def test_kernel_entry_reprofile_swallows_failure(coord: Coordinator):
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("profile crashed"),
+        # A preflight that reads a server.pid it cannot parse raises inference_suite.PidfileError, a ValueError.
+        ValueError("the pidfile must be an object, got 373047"),
+    ],
+)
+async def test_kernel_entry_reprofile_swallows_failure(coord: Coordinator, error: Exception):
     """A reprofile failure is best-effort: it never propagates and the anchor is left untouched."""
 
     class _RaisingSub:
         async def execute_covered(self, _task: Any) -> dict[str, Any]:
-            raise RuntimeError("profile crashed")
+            raise error
 
     coord.shared_state.roofline_snapshots = [{"achieved_tok_per_sec": 100.0}]
     coord.sub = _RaisingSub()
@@ -1028,9 +1040,9 @@ async def test_a_cancelled_initial_analysis_is_asked_for_again_until_its_keys_ru
     from hyperloom.orchestrator.state import task_registry
     from hyperloom.orchestrator.state.task_registry import TaskSpec
 
-    from .conftest import make_mock_critic_coordinator
+    from .conftest import make_idle_coordinator
 
-    c = make_mock_critic_coordinator(session_dir)
+    c = make_idle_coordinator(session_dir)
     state = c.shared_state
     now = datetime.now(timezone.utc)
     state.phase = ps.PHASE_PRELUDE
@@ -1052,13 +1064,29 @@ async def test_a_cancelled_initial_analysis_is_asked_for_again_until_its_keys_ru
                 break
             assert state.auto_roofline_pending_task_id not in requested
             assert (await c.tasks.get(state.auto_roofline_pending_task_id)).state == "queued"
-            assert ps.compute_next_phase(state) is None
+            assert phase_transitions.compute_next_phase(state) is None
             requested.append(state.auto_roofline_pending_task_id)
             assert len(requested) <= task_registry.RETRY_KEY_ATTEMPTS
 
         assert len(requested) > 1, "the cancelled initial analysis was not asked for again"
         assert len(requested) == task_registry.RETRY_KEY_ATTEMPTS
         assert [t for t in await c.tasks.queued() if t.kind == kind] == []
-        assert ps.compute_next_phase(state) is not None
+        assert phase_transitions.compute_next_phase(state) is not None
     finally:
         await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_a_framework_with_no_profiler_enqueues_no_analysis(coord: Coordinator, caplog):
+    """A framework that runs under no torch profiler ships no profile configuration, so a roofline or profile of it
+    can only fail; none is enqueued, and the log says why."""
+    coord.shared_state.framework = "llamacpp"
+
+    with caplog.at_level("ERROR"):
+        assert await coord.phase_prelude.enqueue_internal_analysis_task(reason="prelude_initial") is None
+
+    assert coord.tasks._tasks == {}
+    assert "llamacpp" in caplog.text and "no torch profiler" in caplog.text
+    coord.shared_state.cumulative_gain_validated = 50.0
+    coord.shared_state.roofline_failure_streak = 1
+    assert coord.phase_kernel._needs_roofline_for_watermark() is False

@@ -3,7 +3,8 @@
 
 """Which processes a round owns, and ending them.
 
-Every child starts in a session of its own with a fresh run mark in its env. What a reap reaches is the child's tree
+Every child starts in a session of its own with a fresh run mark in its env, and can write no core dump (a GPU fault
+would otherwise leave one as large as the GPU memory each process held). What a reap reaches is the child's tree
 and every process still carrying its mark, however it detached; it never scans the host by port or command line, and
 never signals the caller's own process group. ``server.pid`` names a server across rounds: the incarnation it was
 (pid and start time), its mark, and the launch it runs.
@@ -16,12 +17,13 @@ import logging
 import os
 import subprocess
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom_common.contract_fields import ContractFields, field_names
+from hyperloom_common.core_dumps import NO_GPU_COREDUMP_ENV, forbid_core_dumps
 from hyperloom_common.proctree import (
     REAP_MARK_ENV,
     collect_tree,
@@ -99,13 +101,27 @@ class Spawned:
         return outcome
 
 
-def spawn(
-    argv: Sequence[str], env: Mapping[str, str], stdout: Path, stderr: Path | None = None, cwd: Path | None = None
-) -> Spawned:
-    """Start ``argv`` in its own session with exactly ``env`` and a fresh mark, appending its output to ``stdout``.
+@dataclass(frozen=True)
+class ChildPlace:
+    """Where a child starts: its directory (``cwd``, this process's own when ``None``) and the CPUs it may run on
+    (``cpus``, this process's own when empty)."""
 
-    ``stderr`` defaults to the same file. Appending keeps what an earlier server wrote to a shared log. ``cwd`` is where
-    the child starts, this process's own directory when ``None``.
+    cwd: Path | None = None
+    cpus: tuple[int, ...] = ()
+
+
+def spawn(
+    argv: Sequence[str],
+    env: Mapping[str, str],
+    stdout: Path,
+    stderr: Path | None = None,
+    place: ChildPlace = ChildPlace(),
+) -> Spawned:
+    """Start ``argv`` in its own session with ``env`` and a fresh mark, appending its output to ``stdout``.
+
+    The child and everything it starts can write no core dump. ``stderr`` defaults to the same file. Appending keeps
+    what an earlier server wrote to a shared log. ``place`` is where the child starts and the CPUs it may run on; they
+    are set before it runs, so every thread it starts inherits them.
     """
 
     mark = uuid.uuid4().hex
@@ -117,14 +133,22 @@ def spawn(
                 files.append(stack.enter_context(path.open("ab")))
         proc = subprocess.Popen(
             list(argv),
-            env={**env, REAP_MARK_ENV: mark},
+            env={**env, **NO_GPU_COREDUMP_ENV, REAP_MARK_ENV: mark},
             stdin=subprocess.DEVNULL,
             stdout=files[0],
             stderr=files[1] if len(files) > 1 else subprocess.STDOUT,
             start_new_session=True,
-            cwd=cwd,
+            cwd=place.cwd,
+            preexec_fn=_pinned_to(place.cpus) if place.cpus else None,
         )
+    # Set from here, not in a preexec_fn, which can deadlock a child forked from a threaded process. ROCr also honours
+    # the env flag from load, and workers fork long after this, so they inherit the limit.
+    forbid_core_dumps(proc.pid)
     return Spawned(proc, mark)
+
+
+def _pinned_to(cpus: tuple[int, ...]) -> Callable[[], None]:
+    return lambda: os.sched_setaffinity(0, cpus)
 
 
 def listening_inodes(port: int) -> frozenset[int]:

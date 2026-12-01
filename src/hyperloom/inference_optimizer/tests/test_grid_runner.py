@@ -1,13 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Consolidated tests for ``orchestrator.actions.executors._grid_runner``."""
+"""Consolidated tests for ``orchestrator.actions.executors.grid._grid_runner``."""
 
 from __future__ import annotations
 
-import inspect
 import json
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -15,27 +13,29 @@ from unittest.mock import MagicMock, patch
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _grid_runner
-from hyperloom.orchestrator.actions.executors import _grid_runner as gr
+from hyperloom.orchestrator.actions.executors.grid import _grid_runner
+from hyperloom.orchestrator.actions.executors.grid import _grid_inputs, _variant_rows
 from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     dedup_vllm_server_args,
 )
-from hyperloom.orchestrator.actions.executors._benchmark_runtime import apply_runtime_benchmark_overrides
-from hyperloom.orchestrator.actions.executors._grid_variant_filter import (
-    _parse_skip_spec,
+from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
+from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import (
     apply_user_skip_list,
     reorder_grid_for_multi_node,
     resolve_skip_spec,
 )
-from hyperloom.orchestrator.actions.executors._grid_runner import (
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import (
     GridVariant,
     VariantResult,
     _build_variant_yaml,
     GridRecipe,
+    run_grid,
 )
 
-from hyperloom.orchestrator.actions.executors._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
+
+from .conftest import write_benchmark_yaml
 
 
 # Section 1: _write_variant_abort_marker
@@ -50,7 +50,7 @@ def _read_marker(slot):
 
 def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
     slot = tmp_path / "variant_00_max_num_seqs_128"
-    _grid_runner._write_variant_abort_marker(
+    _variant_rows._write_variant_abort_marker(
         slot,
         variant_name="max_num_seqs_128",
         error_class="mn_server_restart_failed",
@@ -71,7 +71,7 @@ def test_write_variant_abort_marker_creates_file_with_expected_fields(tmp_path):
 def test_write_variant_abort_marker_truncates_huge_error_summary(tmp_path):
     slot = tmp_path / "variant"
     huge = "x" * 5000
-    _grid_runner._write_variant_abort_marker(
+    _variant_rows._write_variant_abort_marker(
         slot,
         variant_name="big",
         error_class="round_timeout",
@@ -83,7 +83,7 @@ def test_write_variant_abort_marker_truncates_huge_error_summary(tmp_path):
 
 def test_write_variant_abort_marker_creates_parent_dirs(tmp_path):
     slot = tmp_path / "deeper" / "than" / "expected" / "variant"
-    _grid_runner._write_variant_abort_marker(
+    _variant_rows._write_variant_abort_marker(
         slot,
         variant_name="x",
         error_class="yaml_build_error",
@@ -99,50 +99,15 @@ def test_write_variant_abort_marker_swallows_oserror(monkeypatch, tmp_path, capl
     def boom(*_args, **_kwargs):
         raise OSError("read-only fs")
 
-    monkeypatch.setattr(_grid_runner.Path, "write_text", boom)
+    monkeypatch.setattr(_variant_rows.Path, "write_text", boom)
     with caplog.at_level("WARNING"):
-        _grid_runner._write_variant_abort_marker(
+        _variant_rows._write_variant_abort_marker(
             slot,
             variant_name="x",
             error_class="mn_server_restart_failed",
             error_summary="oops",
         )
     assert any("failed to write abort_reason.json" in r.message for r in caplog.records)
-
-
-def test_write_variant_abort_marker_json_is_stable_sorted(tmp_path):
-    slot = tmp_path / "variant"
-    _grid_runner._write_variant_abort_marker(
-        slot,
-        variant_name="v",
-        error_class="ec",
-        error_summary="msg",
-    )
-    raw = (slot / "abort_reason.json").read_text(encoding="utf-8")
-    assert (
-        raw.index('"aborted_at_utc"')
-        < raw.index('"error"')
-        < raw.index('"error_class"')
-        < raw.index('"extra_args"')
-        < raw.index('"variant"')
-    )
-
-
-def test_grid_runner_emits_expected_error_class_labels():
-    from hyperloom.orchestrator.state import failure_evidence
-
-    src = inspect.getsource(_grid_runner) + inspect.getsource(failure_evidence)
-    expected = {
-        "yaml_build_error",
-        "mn_server_restart_failed",
-        "no_benchmark_workspace",
-        "round_nonzero_invalid_measurement",
-        "benchmark_report_missing",
-        "benchmark_report_invalid_metric",
-        "round_nonzero_after_valid_measurement",
-    }
-    missing = [label for label in expected if f'"{label}"' not in src]
-    assert not missing, f"missing error_class labels in run_grid: {missing}"
 
 
 def test_grid_evidence_skips_prelaunch_failure(tmp_path: Path) -> None:
@@ -220,35 +185,46 @@ def test_variant_result_carries_error_class_field():
     assert vr_ok.to_dict()["error_class"] == ""
 
 
+@pytest.mark.asyncio
+async def test_a_variant_whose_config_cannot_be_built_fails_as_yaml_build_error(tmp_path, monkeypatch):
+    from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
+
+    monkeypatch.setattr(mne, "is_multi_node", lambda: False)
+    base = tmp_path / "base.yaml"
+    write_benchmark_yaml(base)
+
+    def _boom(*_a, **_k):
+        raise ValueError("bad yaml render")
+
+    monkeypatch.setattr(_grid_runner, "_build_variant_yaml", _boom)
+    results = await run_grid(
+        grid=[GridVariant("vA")],
+        output_root=tmp_path / "out",
+        recipe=GridRecipe(base_yaml_path=base),
+    )
+    assert len(results) == 1
+    assert results[0].status == "failed"
+    assert results[0].error_class == "yaml_build_error"
+
+
 # Section 2: helper-level units
 
 
 class TestResolveSkipSpec:
-    def test_returns_empty_when_no_params_and_no_env(self, monkeypatch):
-        monkeypatch.delenv("SKIP_VARIANTS", raising=False)
-        assert resolve_skip_spec(None) == ""
-
-    def test_env_used_when_params_absent(self, monkeypatch):
-        monkeypatch.setenv("SKIP_VARIANTS", "foo,bar")
-        assert resolve_skip_spec(None) == "foo,bar"
-
-    def test_params_list_flattened(self):
-        assert resolve_skip_spec({"skip_variants": ["a", "b", None]}) == "a,b"
-
-    def test_params_str_passthrough(self):
-        assert resolve_skip_spec({"skip_variants": "x"}) == "x"
-
-    def test_params_override_env(self, monkeypatch):
-        monkeypatch.setenv("SKIP_VARIANTS", "env-default")
-        assert resolve_skip_spec({"skip_variants": "explicit"}) == "explicit"
-
-
-class TestParseSkipSpec:
-    def test_splits_on_commas_and_whitespace(self):
-        assert _parse_skip_spec("a, b\nc d") == ["a", "b", "c", "d"]
-
-    def test_empty_input_returns_empty_list(self):
-        assert _parse_skip_spec("") == []
+    @pytest.mark.parametrize(
+        ("env", "params", "expected"),
+        [
+            ("", None, ""),
+            ("foo,bar", None, "foo,bar"),
+            ("", {"skip_variants": ["a", "b", None]}, "a,b"),
+            ("", {"skip_variants": "x"}, "x"),
+            ("env-default", {"skip_variants": "explicit"}, "explicit"),
+        ],
+        ids=["nothing-set", "env-when-params-absent", "params-list-flattened", "params-str", "params-override-env"],
+    )
+    def test_params_win_over_the_env(self, monkeypatch, env, params, expected):
+        monkeypatch.setenv("SKIP_VARIANTS", env)
+        assert resolve_skip_spec(params) == expected
 
 
 class TestReorderGridForMultiNode:
@@ -317,6 +293,12 @@ class TestApplyUserSkipList:
             "cuda_graph_max_bs_32",
         }
 
+    def test_spec_splits_on_commas_and_whitespace(self):
+        grid = [GridVariant(name=name) for name in ("a", "b", "c", "d", "e")]
+        kept, dropped = apply_user_skip_list(grid, skip_spec="a, b\nc d")
+        assert [k.name for k in kept] == ["e"]
+        assert [d["name"] for d in dropped] == ["a", "b", "c", "d"]
+
 
 class TestVariantResultToDict:
     def test_preserves_measurement_fields(self):
@@ -359,17 +341,6 @@ class TestVariantResultToDict:
             assert key in encoded
             assert encoded[key] is None
 
-    def test_succeeded_default_shape(self):
-        vr = VariantResult(
-            name="v",
-            extra_server_args="--foo 1",
-            extra_envs={"A": "1"},
-            status="succeeded",
-        )
-        out = vr.to_dict()
-        assert out["status"] == "succeeded"
-        assert out["error_class"] == ""
-
     def test_failed_round_trip_carries_error_class(self):
         vr = VariantResult(
             name="v",
@@ -396,7 +367,7 @@ class TestSanitizeScriptName:
         ],
     )
     def test_accepts_safe_names(self, raw, expected):
-        assert gr.sanitize_script_name(raw) == expected
+        assert _grid_inputs.sanitize_script_name(raw) == expected
 
     @pytest.mark.parametrize(
         "raw",
@@ -404,26 +375,7 @@ class TestSanitizeScriptName:
     )
     def test_rejects_unsafe(self, raw):
         with pytest.raises(ValueError):
-            gr.sanitize_script_name(raw)
-
-
-class TestSanitizeResultDir:
-    def test_accepts_relative_and_absolute(self):
-        assert gr.sanitize_result_dir("runs/x") == "runs/x"
-        assert gr.sanitize_result_dir("/workspace/out") == "/workspace/out"
-
-    def test_blank_returns_none(self):
-        assert gr.sanitize_result_dir(None) is None
-        assert gr.sanitize_result_dir("") is None
-        assert gr.sanitize_result_dir("   ") is None
-
-    @pytest.mark.parametrize(
-        "raw",
-        ["/tmp/with space", "/tmp/leak`whoami`", "/tmp/leak;rm"],
-    )
-    def test_rejects_unsafe(self, raw):
-        with pytest.raises(ValueError):
-            gr.sanitize_result_dir(raw)
+            _grid_inputs.sanitize_script_name(raw)
 
 
 class TestGridVariantEnvSafety:
@@ -452,14 +404,7 @@ class TestGridVariantEnvSafety:
         }
 
 
-# Section 3: per-variant mtime gating + param overrides
-
-
-@pytest.fixture(autouse=True)
-def _isolate_leak_root(request, tmp_path_factory, monkeypatch):
-    """Pin ``INFERENCE_OPTIMIZER_LEAK_ROOTS`` to an empty sandbox for the grid-runner subprocess tests."""
-    sandbox = tmp_path_factory.mktemp("isolated_leak_root")
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(sandbox))
+# Section 3: param overrides
 
 
 def _write_baseline_yaml_overrides(path: Path) -> None:
@@ -482,32 +427,6 @@ def _write_baseline_yaml_overrides(path: Path) -> None:
     }
     with path.open("w") as f:
         yaml.safe_dump(cfg, f)
-
-
-def _fake_workspace(slot: Path, *, tput: float = 800.0) -> Path:
-    workspace = slot / "benchmark_sglang_20260513_001122"
-    workspace.mkdir(parents=True)
-    (workspace / "benchmark_report.json").write_text(
-        json.dumps(
-            {
-                "success": True,
-                "framework": "sglang",
-                "model": "/path/models/Qwen-Qwen3-8B",
-                "throughput": {
-                    "request_throughput": tput / 256,
-                    "output_throughput": tput,
-                    "total_token_throughput": tput * 2,
-                    "completed_requests": 80,
-                    "duration_seconds": 25.0,
-                },
-                "latency": {
-                    "ttft": {"mean_ms": 140.0, "p99_ms": 160.0},
-                    "e2el": {"mean_ms": 2500.0, "p99_ms": 2800.0},
-                },
-            }
-        )
-    )
-    return workspace
 
 
 def test_apply_runtime_overrides_pins_the_explicit_benchmark_script():
@@ -647,18 +566,20 @@ def test_agentx_removals_reach_the_launch_as_bare_names_without_losing_the_re_ad
 
 
 def test_build_variant_yaml_refuses_to_unset_pinned_envs(tmp_path):
-    """A variant that unsets TP would silently shrink the Ray lease to one GPU."""
+    """A variant that unsets TP would silently shrink the server to one GPU."""
     base = tmp_path / "base.yaml"
     _write_baseline_yaml_overrides(base)
     cfg = yaml.safe_load(base.read_text())
-    cfg["benchmark"]["envs"].update({"TP": 8, "CONC": 64, "SGLANG_ENABLE_FOO": "1"})
+    cfg["benchmark"]["envs"].update(
+        {"TP": 8, "CONC": 64, "DATASET_PATH": "/data/prompts.jsonl", "SGLANG_ENABLE_FOO": "1"}
+    )
     base.write_text(yaml.safe_dump(cfg), encoding="utf-8")
 
     out = _build_variant_yaml(
         GridRecipe(base_yaml_path=base),
         GridVariant(
             "unset_the_world",
-            unset_envs=["TP", "CONC", "ROCR_VISIBLE_DEVICES", "SGLANG_ENABLE_FOO"],
+            unset_envs=["TP", "CONC", "DATASET_PATH", "ROCR_VISIBLE_DEVICES", "SGLANG_ENABLE_FOO"],
         ),
         output_subdir=tmp_path / "unset_the_world",
     )
@@ -666,6 +587,7 @@ def test_build_variant_yaml_refuses_to_unset_pinned_envs(tmp_path):
     envs = yaml.safe_load(out.read_text())["benchmark"]["envs"]
     assert envs["TP"] == 8
     assert envs["CONC"] == 64
+    assert envs["DATASET_PATH"] == "/data/prompts.jsonl", "a variant on random prompts is not the baseline's workload"
     # A plain tuning knob is still removable; only the pins are protected.
     assert "SGLANG_ENABLE_FOO" not in envs
 
@@ -693,21 +615,94 @@ def test_an_exported_setting_with_an_overlay_cannot_be_reimported(tmp_path):
 class TestDedupVllmServerArgs:
     """``dedup_vllm_server_args`` collapses repeated vLLM single-value flags."""
 
-    def test_duplicate_attention_backend_keeps_last(self):
-        # YAML base + variant both inject the flag.
-        out = dedup_vllm_server_args(
-            "--attention-backend ROCM_AITER_FA --attention-backend ROCM_FLASH",
-            "vllm",
-        )
-        assert out == "--attention-backend ROCM_FLASH"
-        assert out.count("--attention-backend") == 1
-
-    def test_identical_duplicate_collapses_to_single(self):
-        out = dedup_vllm_server_args(
-            "--attention-backend ROCM_AITER_FA --attention-backend ROCM_AITER_FA",
-            "vllm",
-        )
-        assert out == "--attention-backend ROCM_AITER_FA"
+    @pytest.mark.parametrize(
+        ("raw", "framework", "expected"),
+        [
+            pytest.param(
+                "--attention-backend ROCM_AITER_FA --attention-backend ROCM_FLASH",
+                "vllm",
+                "--attention-backend ROCM_FLASH",
+                id="base-and-variant-both-inject",
+            ),
+            pytest.param(
+                "--attention-backend ROCM_AITER_FA --attention-backend ROCM_AITER_FA",
+                "vllm",
+                "--attention-backend ROCM_AITER_FA",
+                id="identical-duplicate",
+            ),
+            pytest.param(
+                "--attention-backend A --attention-backend B --attention-backend C",
+                "vllm",
+                "--attention-backend C",
+                id="three-occurrences",
+            ),
+            pytest.param(
+                "--gpu-memory-utilization=0.9 --gpu-memory-utilization=0.85",
+                "vllm",
+                "--gpu-memory-utilization=0.85",
+                id="equals-form",
+            ),
+            pytest.param(
+                "--attention-backend ROCM_AITER_FA --attention-backend=ROCM_FLASH",
+                "vllm",
+                "--attention-backend=ROCM_FLASH",
+                id="space-then-equals-form",
+            ),
+            pytest.param(
+                "--attention-backend=ROCM_AITER_FA --attention-backend ROCM_FLASH",
+                "vllm",
+                "--attention-backend ROCM_FLASH",
+                id="equals-then-space-form",
+            ),
+            pytest.param("--attention-backend A --attention-backend B", "atom", "--attention-backend B", id="atom"),
+            pytest.param(
+                "--attention-backend aiter --attention-backend triton",
+                "sglang",
+                "--attention-backend aiter --attention-backend triton",
+                id="sglang-tolerates-repeats",
+            ),
+            pytest.param(
+                "--attention-backend ROCM_AITER_FA --max-model-len 8192",
+                "vllm",
+                "--attention-backend ROCM_AITER_FA --max-model-len 8192",
+                id="no-duplicates",
+            ),
+            pytest.param(
+                "--max-num-seqs 256 --block-size 16 --kv-cache-dtype fp8",
+                "vllm",
+                "--max-num-seqs 256 --block-size 16 --kv-cache-dtype fp8",
+                id="distinct-single-value-flags",
+            ),
+            pytest.param("", "vllm", "", id="empty"),
+            pytest.param(None, "vllm", "", id="none"),
+            pytest.param(
+                "--attention-backend 'unterminated",
+                "vllm",
+                "--attention-backend 'unterminated",
+                id="unbalanced-quote-left-for-vllm-to-report",
+            ),
+            pytest.param(
+                '--attention-backend A --attention-backend B --speculative-config \'{"model":"draft model"}\'',
+                "vllm",
+                '--attention-backend A --attention-backend B --speculative-config \'{"model":"draft model"}\'',
+                id="json-with-internal-space-fails-closed",
+            ),
+            pytest.param(
+                '--tool-call-parser "my parser" --max-num-seqs 512 --max-num-seqs 1024',
+                "vllm",
+                '--tool-call-parser "my parser" --max-num-seqs 512 --max-num-seqs 1024',
+                id="quoted-non-json-operand-fails-closed",
+            ),
+            pytest.param(
+                "--attention-backend A --cuda-graph-bs 1 2 4 8 --attention-backend B",
+                "vllm",
+                "--attention-backend A --cuda-graph-bs 1 2 4 8 --attention-backend B",
+                id="list-valued-flag-left-untouched",
+            ),
+        ],
+    )
+    def test_repeated_single_value_flags_keep_only_the_last(self, raw, framework, expected):
+        assert dedup_vllm_server_args(raw, framework) == expected
 
     def test_preserves_surrounding_and_unknown_flags_in_order(self):
         out = dedup_vllm_server_args(
@@ -737,82 +732,10 @@ class TestDedupVllmServerArgs:
         assert '{"method":"eagle"}' in out
         assert out.count("--max-num-seqs") == 1
 
-    def test_equals_form_is_deduped(self):
-        out = dedup_vllm_server_args(
-            "--gpu-memory-utilization=0.9 --gpu-memory-utilization=0.85",
-            "vllm",
-        )
-        assert out == "--gpu-memory-utilization=0.85"
-
-    def test_atom_framework_also_deduped(self):
-        out = dedup_vllm_server_args(
-            "--attention-backend A --attention-backend B",
-            "atom",
-        )
-        assert out == "--attention-backend B"
-
-    def test_sglang_is_noop_repeats_preserved(self):
-        # sglang tolerates repeats (last-wins at the server); do not mangle.
-        raw = "--attention-backend aiter --attention-backend triton"
-        assert dedup_vllm_server_args(raw, "sglang") == raw
-
-    def test_no_duplicates_returns_unchanged(self):
-        raw = "--attention-backend ROCM_AITER_FA --max-model-len 8192"
-        assert dedup_vllm_server_args(raw, "vllm") == raw
-
-    def test_empty_and_none_safe(self):
-        assert dedup_vllm_server_args("", "vllm") == ""
-        assert dedup_vllm_server_args(None, "vllm") == ""
-
-    def test_unparseable_string_returned_as_is(self):
-        # Unbalanced quote: leave it for vLLM to report rather than mangling.
-        raw = "--attention-backend 'unterminated"
-        assert dedup_vllm_server_args(raw, "vllm") == raw.strip()
-
-    def test_distinct_single_value_flags_untouched(self):
-        raw = "--max-num-seqs 256 --block-size 16 --kv-cache-dtype fp8"
-        assert dedup_vllm_server_args(raw, "vllm") == raw
-
-    def test_mixed_equals_and_space_forms_dedup_last_wins(self):
-        # `--flag value` (YAML base) then `--flag=value` (variant): last wins.
-        out = dedup_vllm_server_args(
-            "--attention-backend ROCM_AITER_FA --attention-backend=ROCM_FLASH",
-            "vllm",
-        )
-        assert out == "--attention-backend=ROCM_FLASH"
-
-    def test_mixed_equals_then_space_form_dedup_last_wins(self):
-        # Reverse order: `--flag=value` then `--flag value`.
-        out = dedup_vllm_server_args(
-            "--attention-backend=ROCM_AITER_FA --attention-backend ROCM_FLASH",
-            "vllm",
-        )
-        assert out == "--attention-backend ROCM_FLASH"
-
-    def test_three_occurrences_keep_only_last(self):
-        out = dedup_vllm_server_args(
-            "--attention-backend A --attention-backend B --attention-backend C",
-            "vllm",
-        )
-        assert out == "--attention-backend C"
-
     def test_json_flag_does_not_disable_other_flag_dedup(self):
         raw = "--attention-backend A --attention-backend B --override-generation-config '{\"temperature\": 0.7}'"
         out = dedup_vllm_server_args(raw, "vllm")
         assert out == '--attention-backend B --override-generation-config {"temperature":0.7}'
-
-    def test_json_string_with_internal_space_fails_closed(self):
-        raw = '--attention-backend A --attention-backend B --speculative-config \'{"model":"draft model"}\''
-        assert dedup_vllm_server_args(raw, "vllm") == raw
-
-    def test_quoted_non_json_operand_fragments_fail_closed(self):
-        raw = '--tool-call-parser "my parser" --max-num-seqs 512 --max-num-seqs 1024'
-        assert dedup_vllm_server_args(raw, "vllm") == raw
-
-    def test_multi_value_flag_left_untouched(self):
-        # cuda-graph-bs takes a list; never collapse a string that carries one.
-        raw = "--attention-backend A --cuda-graph-bs 1 2 4 8 --attention-backend B"
-        assert dedup_vllm_server_args(raw, "vllm") == raw
 
 
 # Every output slot one variant launches a benchmark process into, in launch order: the discarded warmup, the
@@ -823,30 +746,30 @@ class TestSessionGridBounds:
     """One definition of the two numbers every benching arm needs."""
 
     def test_no_session_means_no_bounds(self):
-        assert _grid_runner.session_grid_bounds(None) == (None, None)
+        assert _grid_inputs.session_grid_bounds(None) == (None, None)
 
     def test_reads_the_deadline_and_the_measured_baseline(self):
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = 4242.0
         state.baseline_runtime_sec = 600.0
-        assert _grid_runner.session_grid_bounds(state) == (4242.0, 600.0)
+        assert _grid_inputs.session_grid_bounds(state) == (4242.0, 600.0)
 
     def test_unmeasured_baseline_yields_no_estimate(self):
         """Zero is "not measured yet", which must not read as "needs 0 seconds"."""
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = 4242.0
         state.baseline_runtime_sec = 0.0
-        assert _grid_runner.session_grid_bounds(state) == (4242.0, None)
+        assert _grid_inputs.session_grid_bounds(state) == (4242.0, None)
 
     def test_unparseable_baseline_yields_no_estimate(self):
         state = MagicMock()
         state.grid_session_deadline_sec.return_value = None
         state.baseline_runtime_sec = "not-a-number"
-        assert _grid_runner.session_grid_bounds(state) == (None, None)
+        assert _grid_inputs.session_grid_bounds(state) == (None, None)
 
     def test_state_without_the_deadline_accessor_is_tolerated(self):
         state = SimpleNamespace(baseline_runtime_sec=600.0)
-        assert _grid_runner.session_grid_bounds(state) == (None, 600.0)
+        assert _grid_inputs.session_grid_bounds(state) == (None, 600.0)
 
     def test_a_variant_is_priced_as_a_boot_and_a_benchmark(self):
         """What a variant actually spends, rather than what the baseline spent."""
@@ -857,7 +780,7 @@ class TestSessionGridBounds:
             baseline_warm_runtime_sec=400.0,
         )
 
-        deadline, variant_sec = _grid_runner.session_grid_bounds(state)
+        deadline, variant_sec = _grid_inputs.session_grid_bounds(state)
 
         assert deadline == 4242.0
         assert variant_sec == pytest.approx(750.0)
@@ -870,7 +793,7 @@ class TestSessionGridBounds:
             baseline_post_ready_runtime_sec=550.0,
         )
 
-        assert _grid_runner.session_grid_bounds(state)[1] == pytest.approx(900.0)
+        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
     def test_a_baseline_that_never_reported_its_boot_falls_back_to_the_whole_round(self):
         """A scriptable workload runs no server, so there is no split to read."""
@@ -880,7 +803,7 @@ class TestSessionGridBounds:
             baseline_warm_runtime_sec=400.0,
         )
 
-        assert _grid_runner.session_grid_bounds(state)[1] == pytest.approx(900.0)
+        assert _grid_inputs.session_grid_bounds(state)[1] == pytest.approx(900.0)
 
 
 def test_compose_preserves_json_for_every_args_mode():
@@ -911,87 +834,6 @@ def test_compose_preserves_json_for_every_args_mode():
     assert out.count("--compilation-config") == 1
     assert _blob(out, "--compilation-config") == json.loads(repl)
     assert _blob(out, "--speculative-config") == json.loads(sc)
-
-
-# benchmark_report settling (real-run race)
-
-
-@pytest.mark.asyncio
-async def test_report_read_waits_for_a_report_still_being_written(tmp_path):
-    """A report that lands a moment after the process exits must not abort the variant."""
-    workspace = tmp_path / "benchmark_ws"
-    workspace.mkdir()
-    report_path = workspace / "benchmark_report.json"
-    # First read sees a truncated file, exactly as a partial flush leaves it.
-    report_path.write_text('{"throughput": {"output_th', encoding="utf-8")
-
-    reads = {"n": 0}
-    real_parse = _grid_runner._parse_report
-
-    def _parse_then_complete(ws):
-        reads["n"] += 1
-        result = real_parse(ws)
-        if reads["n"] == 1:
-            report_path.write_text(
-                json.dumps({"throughput": {"output_throughput": 0.351, "completed_requests": 3}}),
-                encoding="utf-8",
-            )
-        return result
-
-    with patch.object(_grid_runner, "_parse_report", _parse_then_complete):
-        report, measurement = await _grid_runner._settled_measurement(
-            workspace,
-            subprocess_started_unix=None,
-            settle_seconds=5.0,
-            poll_seconds=0.01,
-        )
-
-    assert reads["n"] >= 2, "a truncated report must be re-read, not accepted as final"
-    assert measurement.get("valid_measurement") is True
-    assert report is not None
-
-
-@pytest.mark.asyncio
-async def test_report_read_gives_up_on_a_genuinely_invalid_report(tmp_path):
-    """Settling must be bounded: a report that never becomes valid still aborts."""
-    workspace = tmp_path / "benchmark_ws"
-    workspace.mkdir()
-    (workspace / "benchmark_report.json").write_text(
-        json.dumps({"throughput": {"output_throughput": 0.0, "completed_requests": 0}}),
-        encoding="utf-8",
-    )
-    started = time.monotonic()
-    _report, measurement = await _grid_runner._settled_measurement(
-        workspace,
-        subprocess_started_unix=None,
-        settle_seconds=0.05,
-        poll_seconds=0.01,
-    )
-    assert not measurement.get("valid_measurement")
-    assert time.monotonic() - started < 3.0, "a dead report must not stall the grid"
-
-
-@pytest.mark.asyncio
-async def test_report_read_does_not_wait_when_the_process_already_failed(tmp_path):
-    """With settling disabled the reader takes one look, so a crashed run fails fast."""
-    workspace = tmp_path / "benchmark_ws"
-    workspace.mkdir()
-    reads = {"n": 0}
-    real_parse = _grid_runner._parse_report
-
-    def _counting_parse(ws):
-        reads["n"] += 1
-        return real_parse(ws)
-
-    with patch.object(_grid_runner, "_parse_report", _counting_parse):
-        _report, measurement = await _grid_runner._settled_measurement(
-            workspace,
-            subprocess_started_unix=None,
-            settle_seconds=0.0,
-            poll_seconds=0.01,
-        )
-    assert reads["n"] == 1
-    assert not measurement.get("valid_measurement")
 
 
 # --- the JSON-preserving tokenizer is on the DEFAULT path, not just AgentX -----
@@ -1038,34 +880,3 @@ def test_the_json_tripwire_sees_damage_from_the_removal_pass(caplog):
         with caplog.at_level("ERROR"):
             gsa.compose_server_args(base_extra_args=args, remove_args=["--max-num-seqs"])
     assert any("CORRUPTED" in r.getMessage() for r in caplog.records), [r.getMessage() for r in caplog.records]
-
-
-# --- graded_objective field in VariantResult and explore decision records ---
-
-
-def test_variant_result_has_intvty_and_total_fields():
-    """VariantResult must carry both graded axes so the explore executor can stamp them."""
-    r = VariantResult(
-        name="v",
-        extra_server_args="",
-        extra_envs={},
-        status="succeeded",
-        output_throughput=183.0,
-        input_throughput=25800.0,
-        total_token_throughput=25983.0,
-        intvty_p90=447.2,
-    )
-    assert r.total_token_throughput == 25983.0
-    assert r.intvty_p90 == 447.2
-
-
-def test_variant_result_graded_axes_default_to_none():
-    r = VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded", output_throughput=100.0)
-    assert r.total_token_throughput is None
-    assert r.intvty_p90 is None
-
-
-def test_the_total_axis_has_exactly_one_attribute():
-    """One measured quantity, one name: `total_throughput` was a second alias for it."""
-    r = VariantResult(name="v", extra_server_args="", extra_envs={}, status="succeeded")
-    assert not hasattr(r, "total_throughput")

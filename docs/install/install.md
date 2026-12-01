@@ -43,7 +43,7 @@ Before installing Hyperloom, ensure the following requirements are met.
 From the agent terminal in that workspace, install the published release wheel:
 
 ```bash
-pip install hyperloom-inference-optimizer==1.1.5 --target .
+pip install hyperloom-inference-optimizer==1.2.0 --target .
 ```
 
 It is normal for the current directory to contain many Python package directories
@@ -66,28 +66,27 @@ workspace, records the selected run scenario, and stops before launching an
 optimization. Run `/hyperloom-setup` once per workspace; demo skills reuse the
 values already written to `.env`.
 
-It asks for these values with a fixed option order:
+Setup first asks which backend to configure: `Claude (Anthropic)`,
+`Codex (OpenAI)`, or `Both`. It collects the selected backend's endpoint,
+credentials and model; Codex configuration does not require an Anthropic key.
 
-1. Anthropic URL:
-   - `Use default (https://api.anthropic.com)`
-   - `Use AMD gateway (https://llm-api.amd.com/anthropic)`
-   - `Custom`
-2. Model:
-   - `Use default (claude-opus-5-5)`
-   - `Custom`
-3. Secrets:
-   - Setup writes placeholders in `.env`.
-   - Edit secrets directly in `.env`; never paste API keys into chat.
-   - If `.env` already exists, setup preserves unrelated keys but updates the
-     Hyperloom setup keys selected in this run.
-4. `USER_DATA_PATH`:
-   - Default: `<workspace>/session`
-   - Custom path
-5. Run mode, recorded in `.env` as `HYPERLOOM_RUN_MODE`:
-   - `docker`
-   - `baremetal`
+For Claude, choose `Anthropic API key` or `Claude subscription (Pro/Max)`.
+The subscription path uses `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`
+against the official Anthropic endpoint. An existing `ANTHROPIC_API_KEY` or
+`ANTHROPIC_AUTH_TOKEN` takes precedence over that token; review the selected
+authentication method before launching.
 
-```note
+Setup writes placeholders for missing secrets and preserves existing
+non-placeholder credentials. Fill in secrets directly in `.env`, never in chat.
+It also asks for `USER_DATA_PATH` (recommended: `<workspace>/session`), reuses a
+valid run mode from the shell or workspace `.env`, or asks you to choose
+`docker` or `baremetal`. It records the Docker target host when applicable.
+Demo skills reuse these settings.
+
+See [Authentication and credentials](../reference/authentication.md) for
+credential details.
+
+```{note}
 If you are performing the Hyperloom setup inside of a Docker container, select
 the "baremetal" option as the run mode during setup.
 ```
@@ -109,7 +108,9 @@ Requirements:
   ``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723``) or use Docker mode instead.
 - ROCm runtime and ROCm torch are already installed. ROCm 7.2.x and ROCm 10.0
   are the validated stacks; on ROCm 10.0, bare-metal vLLM is built from source.
-  See {doc}`Compatibility </compatibility>` for the combination the release is
+  vLLM 0.34.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
+  stops before any change: use Docker mode or a ROCm 10.0 host, or install 0.33.0
+  with ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``. See {doc}`Compatibility </compatibility>` for the combination the release is
   tested against. Other ROCm versions are not validated.
 - `git` is available for dependency checkouts.
 - A serving framework is either already installed, or setup might install one.
@@ -205,18 +206,15 @@ runs inside the container.
 
 ### Environment written by setup
 
-LLM defaults:
+Setup writes the selected provider configuration to `.env`. Claude API-key
+authentication uses `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and `CLAUDE_MODEL`;
+Claude subscription authentication uses `CLAUDE_CODE_OAUTH_TOKEN` and the
+official Anthropic endpoint, with the model selected through `CLAUDE_MODEL`.
+Codex uses `OPENAI_BASE_URL`, `OPENAI_API_KEY` and `CODEX_MODEL`. Selecting
+`Both` configures each side with its own endpoint and credentials.
 
-| Mode | Required secret | Default base URL | Default model |
-|------|-----------------|------------------|---------------|
-| Anthropic | `ANTHROPIC_API_KEY` | `https://api.anthropic.com` | `CLAUDE_MODEL=claude-opus-5-5` |
-
-Setup creates or updates `.env` in the current workspace and writes the resolved
-values there. Setup asks for the Anthropic side only; to run on Codex, add
-`OPENAI_BASE_URL`, `OPENAI_API_KEY` and, optionally, `CODEX_MODEL` to `.env`
-yourself. With only the OpenAI side configured, orchestration, TraceLens and
-Forge run on Codex, while GEAK needs the Anthropic side. See
-[Authentication](../reference/authentication.md) for every provider layout.
+See [Authentication and credentials](../reference/authentication.md) for
+credential details.
 
 Common keys:
 
@@ -416,6 +414,29 @@ of this by hand. See
 [Authentication and credentials](../reference/authentication.md) for the full
 set of accepted shapes, including split entrypoints and self-hosted gateways.
 
+### Use the DeepSeek Harness
+
+The DeepSeek Harness (`dsh`) is a third agent backend beside Claude and Codex.
+The 1.2.0 wheel has the `deepseek` extra, but its harness route rejects the
+`redacted_thinking` blocks a gateway such as the AMD one returns, so a turn that
+receives one fails; the route that keeps them is on `main` and not yet in a
+release, so use a source checkout. Hyperloom never picks the harness
+automatically, and the setup skill does not configure it. To run on it:
+
+1. From the repository root, install the `deepseek` extra:
+   `pip install -e '.[deepseek]'`.
+2. Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` to the gateway that serves the
+   model. The harness speaks the Anthropic Messages protocol to it: it drops a
+   trailing `/v1` from `OPENAI_BASE_URL` and posts to `<root>/v1/messages`, so
+   the gateway must answer Anthropic Messages requests there.
+3. Set `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`, and `DSH_MODEL` to the model
+   id the gateway serves.
+
+The backend then runs orchestration, specialists, Forge, TraceLens and
+quantization. Specialists run on the `dsh` CLI without a sandbox of their own.
+See [environment variables](../reference/environment-variables.md) for
+`INFERENCE_OPTIMIZER_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
+
 ### Bare metal (source)
 
 Make sure the host already provides the required base environment:
@@ -452,15 +473,15 @@ It is recommended that you use a ROCm image that already ships the serving
 framework, so nothing needs to be installed inside the container beyond
 Hyperloom's runtime deps. The following images are recommended:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.33.0-rocm100`
-- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261102`
-- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261102`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100`
+- `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi30x-20261111`
+- `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v0.5.23-rocm10-mi35x-20261111`
 
 Start a long-running container from the repo root, mounting it at the same path
 so `.env`, logs, and session artifacts stay valid:
 
 ```bash
-export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.33.0-rocm100
+export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.34.0-rocm100
 export REPO_ROOT="$(pwd -P)"
 docker run -d \
   --name "${HYPERLOOM_CONTAINER_NAME:-hyperloom-local}" \

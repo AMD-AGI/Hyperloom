@@ -16,7 +16,7 @@ from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.sandbox.card_occupancy import CardGuard, Holder
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import QuarantineAction
-from hyperloom_multibranch.contracts.toolbox import MeasurementCapacity, WorkloadKind
+from hyperloom_multibranch.contracts.toolbox import MeasurementCapacity, ToolboxError, WorkloadKind
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox
 from hyperloom_multibranch.toolbox.tests.fake_model import Fate, FakeToolboxConfig
@@ -137,7 +137,6 @@ async def test_a_local_toolbox_is_one_node_and_never_quarantines_it(tmp_path: Pa
         await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
         await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
         assert toolbox.quarantined == frozenset() and await blackboard.quarantined() == ()
-        assert toolbox.node_failures == {NODE: 3}
     finally:
         await toolbox.close()
 
@@ -197,35 +196,43 @@ async def test_a_failure_to_record_leaked_cards_that_is_not_the_blackboards_is_r
         await toolbox.close()
 
 
-async def test_the_renewal_loop_logs_an_unexpected_failure_to_record_leaked_cards_and_records_them_next_round(
+async def test_an_unexpected_error_in_a_tick_ends_the_loop_and_the_toolbox_refuses_every_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The renewal loop's round also records leaked cards: an error there must not end the loop that renews claims."""
+    """A bug in a tick ends the tick loop; the toolbox then raises it rather than run on without ticks, and still tears
+    down its sandboxes when it is closed."""
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     toolbox = _local_toolbox(tmp_path, blackboard)
-    monkeypatch.setattr(toolbox, "_ttl", 0.03)  # the loop runs a round every third of the claim TTL: every 10 ms
-    real, calls = toolbox._quarantine.add_cards, []
+    monkeypatch.setattr(toolbox, "_tick_seconds", 0.01)
+
+    real_add, calls = toolbox._quarantine.add_cards, []
 
     async def broken_once(*args: Any, **kwargs: Any) -> Any:
         calls.append(args)
         if len(calls) == 1:
             raise TypeError("add_cards() takes 3 positional arguments")
-        return await real(*args, **kwargs)
+        return await real_add(*args, **kwargs)
 
     monkeypatch.setattr(toolbox._quarantine, "add_cards", broken_once)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.add(4)
-        for _ in range(500):
-            if await _gpu_events(blackboard):
-                break
-            await asyncio.sleep(0.01)
-        assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(4,)]
-    finally:
-        await toolbox.close()
+    await toolbox.start()
+    toolbox.provider.quarantined.add(4)
+    for _ in range(500):
+        try:
+            await toolbox.queue_state()
+        except ToolboxError as refused:
+            assert "positional arguments" in str(refused)
+            break
+        await asyncio.sleep(0.01)
+    else:
+        pytest.fail("the toolbox went on after its tick loop ended")
+    closed: list[str] = []
+    real_close = toolbox.provider.close
+    monkeypatch.setattr(toolbox.provider, "close", lambda: closed.append("provider") or real_close())
+    await toolbox.close()
+    assert closed == ["provider"]
 
     (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is TypeError]
-    assert logged.levelname == "ERROR" and "positional arguments" in str(logged.exc_info[1])  # type: ignore[index]
+    assert logged.levelname == "ERROR"
 
 
 async def test_cards_leaked_during_a_test_are_reported_when_it_settles(tmp_path: Path) -> None:
@@ -310,21 +317,6 @@ async def test_restoring_lost_cards_works_while_a_process_holds_a_card_that_is_n
         assert await asyncio.to_thread(second.provider.pool.acquire, 5, 0.0) == (1, 2, 4, 5, 7), "but is not handed out"
     finally:
         await second.close()
-
-
-async def test_lifting_a_node_keeps_the_cards_lost_for_good(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.add(2)
-        await toolbox.tick()
-        await toolbox._quarantine.add(NODE, "infra failure")
-        assert await toolbox._quarantine.lift(NODE, "operator") is True
-        assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(2,)]
-        assert toolbox.quarantined == frozenset()
-    finally:
-        await toolbox.close()
 
 
 async def test_cards_leaked_while_shutting_down_are_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

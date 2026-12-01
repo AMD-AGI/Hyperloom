@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,143 +13,45 @@ from typing import Any, Mapping, NamedTuple
 
 import yaml
 
-from hyperloom_common.checkpoint_quant import WeightDeclaration, weight_declarations
-from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
+from hyperloom_common.gpu_card import GpuCard, session_card
+from hyperloom_common.jsonio import read_json
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.grid_server_args import server_arg_value
-from hyperloom.inference_optimizer.model_config_utils import load_model_config_dict, _merge_config_scopes
+from hyperloom.inference_optimizer.session import paths
+from hyperloom.inference_optimizer.roofline_model_meta import (
+    HIDDEN_SIZE_KEY,
+    NUM_HIDDEN_LAYERS_KEY,
+    QUANT_WEIGHT_BYTES,
+    ModelMeta,
+    active_bytes,
+    config_int,
+    load_model_meta,
+    resolve_dtype_bytes,
+)
 
-log = logging.getLogger(__name__)
 
-
-#: Precision tags this module reads, by the precision ``GpuBoard.vendor_peak_tflops`` is keyed on.
-_PRECISION_TAGS: dict[str, tuple[str, ...]] = {
-    "bf16": ("bf16", "bfloat16"),
-    "fp16": ("fp16", "float16"),
-    "fp8": ("fp8", "float8_e4m3fn", "float8_e5m2"),
-    "fp4": ("mxfp4", "fp4", "float4"),
-    "fp32": ("fp32", "float32"),
+#: The other tags a run's config or server args spell each precision as.
+_PRECISION_SPELLINGS: dict[str, tuple[str, ...]] = {
+    "bf16": ("bfloat16",),
+    "fp16": ("float16",),
+    "fp8": ("float8_e4m3fn", "float8_e5m2"),
+    "fp4": ("mxfp4", "float4"),
+    "fp32": ("float32",),
 }
-
-
-def _with_precision_aliases(peaks: Mapping[str, float]) -> dict[str, float]:
-    """*peaks*, keyed by precision, under every tag :data:`_PRECISION_TAGS` reads that precision as."""
-    return {alias: tflops for tag, tflops in peaks.items() for alias in _PRECISION_TAGS[tag]}
-
-
-#: GPU per-chip peak specs (keys match ``SharedState.gpu_type``, lowercase).
-#: ``hbm_bw_gbps`` is vendor peak; ``peak_tflops`` is DENSE peak (missing key
-#: ⇒ 0.0 falls back to T_mem).
-HW_SPECS: dict[str, dict[str, Any]] = {
-    product: {
-        "hbm_gb": board.hbm_gb,
-        "hbm_bw_gbps": board.hbm_bw_gbps,
-        "peak_tflops": _with_precision_aliases(board.vendor_peak_tflops),
-    }
-    for product, board in AMD_GPU_BOARDS.items()
-    if board.hbm_bw_gbps is not None
+_PRECISION_TAGS: dict[str, str] = {
+    tag: precision for precision, spellings in _PRECISION_SPELLINGS.items() for tag in (precision, *spellings)
 }
-
-
-#: HF ``torch_dtype`` / precision tag → bytes per element (fallback when safetensors index absent).
-_DTYPE_BYTES: dict[str, float] = {
-    "float32": 4.0,
-    "fp32": 4.0,
-    "bfloat16": 2.0,
-    "bf16": 2.0,
-    "float16": 2.0,
-    "fp16": 2.0,
-    "float8_e4m3fn": 1.0,
-    "float8_e5m2": 1.0,
-    "fp8": 1.0,
-    "mxfp8": 1.0,
-    # 4-bit (block-scaled).
-    "float4": 0.5,
-    "fp4": 0.5,
-    "mxfp4": 0.5,
-}
-
-
-def _resolve_dtype_bytes(tag: str | None) -> float:
-    """HF/precision tag → bytes per element; bf16 (2.0) on miss."""
-    if not tag:
-        return 2.0
-    return _DTYPE_BYTES.get(str(tag).strip().lower(), 2.0)
-
-
-#: Map a server-arg ``--quantization`` value to weight bytes-per-element.
-#: Only weight-quantization methods are listed; activation/KV dtype is
-#: tracked separately and stays >= bf16.
-_QUANT_WEIGHT_BYTES: dict[str, float] = {
-    "fp8": 1.0,
-    "fp8_e4m3": 1.0,
-    "fp8_e5m2": 1.0,
-    "mxfp8": 1.0,
-    "fp4": 0.5,
-    "mxfp4": 0.5,
-    "nvfp4": 0.5,
-    "int8": 1.0,
-    "w8a8_int8": 1.0,
-    "int4": 0.5,
-    "awq": 0.5,
-    "gptq": 0.5,
-}
-
-
-def _resolve_quant_config_weight_bytes(quant_cfg: Any) -> float:
-    """On-disk weight bytes-per-element declared by an HF ``quantization_config``."""
-    if not isinstance(quant_cfg, dict):
-        return 0.0
-    method = str(quant_cfg.get("quant_method", "")).strip().lower()
-    if method in _DTYPE_BYTES:
-        return _DTYPE_BYTES[method]
-    if method in _QUANT_WEIGHT_BYTES:
-        return _QUANT_WEIGHT_BYTES[method]
-
-    def _bits_to_bytes(bits: Any) -> float:
-        """``num_bits`` → bytes-per-element, ``0.0`` when unusable."""
-        try:
-            b = float(bits)
-        except (TypeError, ValueError):
-            return 0.0
-        return b / 8.0 if b > 0 else 0.0
-
-    def _declared_bytes(decl: WeightDeclaration) -> float:
-        """Weight bytes-per-element one nested declaration names, ``0.0`` if none."""
-        # Both tables, exactly as the flat ``quant_method`` path above does.
-        if decl.dtype in _DTYPE_BYTES:
-            return _DTYPE_BYTES[decl.dtype]
-        if decl.dtype in _QUANT_WEIGHT_BYTES:
-            return _QUANT_WEIGHT_BYTES[decl.dtype]
-        return decl.bits / 8.0
-
-    whole, per_layer = weight_declarations(quant_cfg)
-    for decl in whole:
-        by = _declared_bytes(decl)
-        if by > 0:
-            return by
-
-    # The per-group containers are different: one entry per layer pattern, and they need not agree -- a Quark MoE
-    # checkpoint routinely stores the routed experts at fp4 and the attention projections at fp8.
-    tallies: dict[float, int] = {}
-    for decl in per_layer:
-        by = _declared_bytes(decl)
-        if by > 0:
-            tallies[by] = tallies.get(by, 0) + 1
-    if tallies:
-        return max(tallies.items(), key=lambda kv: (kv[1], kv[0]))[0]
-    return _bits_to_bytes(quant_cfg.get("bits") or quant_cfg.get("w_bit"))
 
 
 #: Point ``benchmark.envs`` keys that carry the runtime server args for the
 #: text-serving frameworks. The baseline yaml only ever sets the one matching
 #: its framework, so reading these and concatenating is safe.
-_RUNTIME_SERVER_ARG_ENV_KEYS = (
-    "EXTRA_SGLANG_ARGS",
-    "EXTRA_VLLM_ARGS",
-    "EXTRA_ATOM_ARGS",
+_RUNTIME_SERVER_ARG_ENV_KEYS = tuple(
+    spec.extra_args_env
+    for name, spec in framework_registry.FRAMEWORKS.items()
+    if not framework_registry.is_scriptable(name)
 )
 
 
@@ -160,6 +61,7 @@ class RuntimeWorkload:
 
     model_path: str
     gpu_type: str
+    card: GpuCard | None
     precision: str
     framework: str
     tp: int
@@ -280,6 +182,7 @@ def resolve_runtime_workload(
     return RuntimeWorkload(
         model_path=str(point.model or getattr(state, "model_path", "") or ""),
         gpu_type=_runtime_gpu_type(state),
+        card=session_card(),
         precision=str(point.precision or getattr(state, "precision", "") or ""),
         framework=str(point.framework or getattr(state, "framework", "") or ""),
         tp=_env_int(envs, "TP") or _state_int("tp"),
@@ -314,10 +217,10 @@ def resolve_runtime_dtype(
     quant = server_arg_value(args, "--quantization").lower()
     dtype_arg = server_arg_value(args, "--dtype").lower()
 
-    act_bytes = max(_resolve_dtype_bytes(dtype_arg) if dtype_arg else 2.0, 2.0)
+    act_bytes = max(resolve_dtype_bytes(dtype_arg) if dtype_arg else 2.0, 2.0)
 
-    if quant and quant in _QUANT_WEIGHT_BYTES:
-        wb = _QUANT_WEIGHT_BYTES[quant]
+    if quant and quant in QUANT_WEIGHT_BYTES:
+        wb = QUANT_WEIGHT_BYTES[quant]
         return RuntimeDtype(
             weight_dtype_bytes=wb,
             activation_dtype_bytes=act_bytes,
@@ -339,7 +242,7 @@ def resolve_runtime_dtype(
             compute_precision_tag=_compute_tag_for_bytes(wb),
         )
     if dtype_arg:
-        b = _resolve_dtype_bytes(dtype_arg)
+        b = resolve_dtype_bytes(dtype_arg)
         return RuntimeDtype(
             weight_dtype_bytes=b,
             activation_dtype_bytes=act_bytes,
@@ -361,7 +264,7 @@ def resolve_runtime_dtype(
 
 
 def _compute_tag_for_bytes(weight_bytes: float) -> str:
-    """Map weight bytes-per-element to a HW_SPECS compute precision key."""
+    """Map weight bytes-per-element to the precision the compute ceiling is resolved at."""
     if weight_bytes <= 0.5:
         return "fp4"
     if weight_bytes <= 1.0:
@@ -369,11 +272,6 @@ def _compute_tag_for_bytes(weight_bytes: float) -> str:
     if weight_bytes <= 2.0:
         return "bf16"
     return "fp32"
-
-
-def _active_bytes(non_expert_bytes: int, expert_bytes: int, num_experts: int, experts_per_tok: int) -> int:
-    """Weight bytes one token reads: every non-expert weight plus its share of the routed experts."""
-    return non_expert_bytes + (int(expert_bytes * experts_per_tok / num_experts) if num_experts else 0)
 
 
 def apply_runtime_dtype(meta: "ModelMeta", rt: RuntimeDtype) -> "ModelMeta":
@@ -394,276 +292,34 @@ def apply_runtime_dtype(meta: "ModelMeta", rt: RuntimeDtype) -> "ModelMeta":
         weight_dtype_bytes=rt_b,
         expert_weight_dtype_bytes=rt_b if experts_follow else meta.expert_weight_dtype_bytes,
         weight_bytes=non_expert_bytes + expert_bytes,
-        active_weight_bytes=_active_bytes(non_expert_bytes, expert_bytes, meta.num_experts, meta.experts_per_tok),
+        active_weight_bytes=active_bytes(non_expert_bytes, expert_bytes, meta.num_experts, meta.experts_per_tok),
         expert_weight_bytes=expert_bytes,
     )
 
 
-def _resolve_tflops(specs: dict[str, dict[str, Any]], gpu_type: str | None, precision_tag: str | None) -> float:
-    """``(gpu, precision)`` → TFLOPS from *specs*' ``peak_tflops`` table (case-insensitive); 0.0 on any miss."""
-    spec = specs.get((gpu_type or "").strip().lower())
-    if spec is None:
-        return 0.0
-    table = spec.get("peak_tflops")
-    if not isinstance(table, dict) or not precision_tag:
-        return 0.0
-    return float(table.get(str(precision_tag).strip().lower(), 0.0))
+def _measured_peak_tflops(platform: str, precision: str) -> float | None:
+    """The peak TraceLens measured for ``platform`` at ``precision``; ``None`` when its checkout holds none."""
+    spec = read_json(paths.tracelens_arch_json(paths.tracelens_root(), platform), default={}, require_dict=True)
+    peak = (spec.get("max_achievable_tflops") or {}).get(f"matrix_{precision}")
+    return float(peak) if peak else None
 
 
-def _compute_peak(gpu_type: str | None, precision_tag: str | None) -> tuple[float, str]:
-    """``(gpu, precision)`` → ``(TFLOPS, convention)``: max-achievable, else vendor dense peak, else ``(0.0, "unknown")``."""
-    achievable = _resolve_tflops(HW_SPECS_ACHIEVABLE, gpu_type, precision_tag)
-    if achievable > 0:
+def _compute_peak(target: ComputeTarget) -> tuple[float, str]:
+    """Per-GPU ``(TFLOPS, convention)``: TraceLens' measured peak, else the card's vendor peak, else ``(0.0, "unknown")``."""
+    precision = _PRECISION_TAGS.get(target.precision_tag.strip().lower())
+    if precision is None:
+        return 0.0, "unknown"
+    achievable = _measured_peak_tflops(target.platform, precision)
+    if achievable is not None:
         return achievable, "achievable"
-    vendor = _resolve_tflops(HW_SPECS, gpu_type, precision_tag)
-    return (vendor, "vendor") if vendor > 0 else (0.0, "unknown")
+    vendor = target.card.peak_tflops(precision) if target.card is not None else None
+    return (vendor, "vendor") if vendor else (0.0, "unknown")
 
 
-@dataclass(frozen=True)
-class ModelMeta:
-    """HF subset needed for the decode roofline ceiling."""
-
-    weight_bytes: int
-    num_layers: int
-    num_kv_heads: int
-    head_dim: int
-    weight_dtype_bytes: float
-    # Bytes per element of the routed-expert (FFN) weights: the checkpoint's precision, or the runtime one once
-    # apply_runtime_dtype has carried experts that share the general precision along with it.
-    expert_weight_dtype_bytes: float
-    active_weight_bytes: int = 0
-    # MoE expert decomposition (0 for dense).
-    num_experts: int = 0
-    experts_per_tok: int = 0
-    expert_weight_bytes: int = 0
-    # Extra HF config fields for per-op PerfModel breakdown (0 = unavailable).
-    hidden_size: int = 0
-    intermediate_size: int = 0
-    # Per-expert FFN dim for MoE models (0 = dense/unknown; falls back to intermediate_size).
-    moe_intermediate_size: int = 0
-    # Routed-expert input dim.
-    moe_hidden_size: int = 0
-    vocab_size: int = 0
-    num_attention_heads: int = 0
-    # How the decoder stack splits between routed-expert FFN layers and plain dense FFN layers.
-    moe_layers: int = 0
-    dense_ffn_layers: int = 0
-
-
-def _read_total_size(model_path: Path) -> int | None:
-    """Read ``metadata.total_size`` (bytes) from the safetensors index (byte-exact)."""
-    idx = model_path / "model.safetensors.index.json"
-    if idx.is_file():
-        try:
-            meta = json.loads(idx.read_text(encoding="utf-8")).get("metadata") or {}
-            size = meta.get("total_size")
-            if size:
-                return int(size)
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            # Malformed size metadata; fall back to the file-size scan.
-            pass
-    return _sum_weight_file_sizes(model_path, "*.safetensors") or _sum_weight_file_sizes(model_path, "*.bin")
-
-
-def _sum_weight_file_sizes(model_path: Path, pattern: str) -> int | None:
-    """Fallback weight size from local weight shards matching ``pattern``."""
-    try:
-        total = sum(p.stat().st_size for p in model_path.glob(pattern) if p.is_file())
-    except OSError:
-        return None
-    return int(total) if total > 0 else None
-
-
-_HIDDEN_SIZE_KEY = "hidden_size"
-_NUM_HIDDEN_LAYERS_KEY = "num_hidden_layers"
-
-
-def _config_int(cfg: dict[str, Any], *keys: str) -> int:
-    """The first set value among the alias ``keys``, as an ``int``; ``0`` when none is set."""
-    for key in keys:
-        value = cfg.get(key)
-        if value:
-            return int(value)
-    return 0
-
-
-def _derive_experts_per_tok(cfg: dict[str, Any]) -> int:
-    """Routed experts activated per token, across the naming variants in use."""
-    return _config_int(cfg, "num_experts_per_tok", "num_experts_per_token", "top_k_experts", "moe_topk")
-
-
-def _derive_moe_hidden_size(cfg: dict[str, Any]) -> int:
-    """The routed experts' input dimension, which need not be ``hidden_size``."""
-    return _config_int(cfg, "routed_expert_hidden_size", "moe_hidden_size", _HIDDEN_SIZE_KEY)
-
-
-def _derive_kv_heads(cfg: dict[str, Any]) -> int:
-    """GQA-aware: ``num_key_value_heads`` if present, else ``num_attention_heads``."""
-    kv = cfg.get("num_key_value_heads")
-    if kv is None:
-        kv = cfg.get("num_attention_heads")
-    return int(kv or 0)
-
-
-def _derive_head_dim(cfg: dict[str, Any]) -> int:
-    """``head_dim`` directly, or ``hidden_size / num_attention_heads``."""
-    head_dim = cfg.get("head_dim")
-    if head_dim:
-        return int(head_dim)
-    hidden = cfg.get(_HIDDEN_SIZE_KEY)
-    heads = cfg.get("num_attention_heads")
-    if hidden and heads:
-        return int(hidden) // int(heads)
-    return 0
-
-
-def _derive_moe_layer_counts(cfg: dict[str, Any], num_layers: int, num_experts: int) -> tuple[int, int]:
-    """Split the decoder stack into ``(moe_layers, dense_ffn_layers)``."""
-    if num_layers <= 0:
-        return 0, 0
-    if num_experts <= 0:
-        return 0, num_layers
-
-    freq = cfg.get("moe_layer_freq")
-    if isinstance(freq, (list, tuple)) and len(freq) == num_layers:
-        moe = sum(1 for v in freq if v)
-        return moe, num_layers - moe
-
-    first_dense = _config_int(cfg, "first_k_dense_replace")
-    first_dense = max(0, min(first_dense, num_layers))
-
-    # The stride is phased differently by the two upstream implementations, and both phase it on the ABSOLUTE layer
-    # index -- not on the offset from the dense prefix.
-    stride, phase = 1, "deepseek"
-    for raw, kind in ((freq, "deepseek"), (cfg.get("decoder_sparse_step"), "qwen")):
-        if isinstance(raw, bool):
-            continue
-        if isinstance(raw, int) and raw > 0:
-            stride, phase = raw, kind
-            break
-
-    dense_only = {int(i) for i in (cfg.get("mlp_only_layers") or []) if isinstance(i, int)}
-    offset = 1 if phase == "qwen" else 0
-    moe = sum(1 for i in range(first_dense, num_layers) if (i + offset) % stride == 0 and i not in dense_only)
-    return moe, num_layers - moe
-
-
-def _compute_expert_decomposition(
-    cfg: dict[str, Any],
-    *,
-    weight_bytes: int,
-    expert_bpe: float,
-) -> tuple[int, int, int, int]:
-    """MoE decomposition for the batch-aware roofline; returns ``(active_weight_bytes, total_expert_bytes, num_experts, experts_per_tok)``. Safe-degrades to ``(weight_bytes, 0, 0, 0)``. Handles num_experts / n_routed_experts / num_local_experts aliases, the per-token aliases in :func:`_derive_experts_per_tok`, and the latent-MoE expert width in :func:`_derive_moe_hidden_size`."""
-    num_experts = _config_int(cfg, "num_experts", "n_routed_experts", "num_local_experts")
-    experts_per_tok = _derive_experts_per_tok(cfg)
-    if num_experts <= 0 or experts_per_tok <= 0:
-        return int(weight_bytes), 0, 0, 0
-    hidden_size = _derive_moe_hidden_size(cfg)
-    num_layers = _config_int(cfg, _NUM_HIDDEN_LAYERS_KEY)
-    moe_inter = _config_int(cfg, "moe_intermediate_size", "intermediate_size")
-    if hidden_size <= 0 or num_layers <= 0 or moe_inter <= 0 or expert_bpe <= 0:
-        return int(weight_bytes), 0, 0, 0
-    # Only the MoE layers hold expert weights.
-    moe_layers, _dense_ffn_layers = _derive_moe_layer_counts(cfg, num_layers, num_experts)
-    if moe_layers <= 0:
-        return int(weight_bytes), 0, 0, 0
-    expert_bytes_per_layer = num_experts * 3 * hidden_size * moe_inter * expert_bpe
-    total_expert_bytes = int(moe_layers * expert_bytes_per_layer)
-    if total_expert_bytes <= 0 or total_expert_bytes >= int(weight_bytes):
-        # Degrading a MoE model to dense drops the largest op from the breakdown entirely, so say so: the usual cause
-        # is an over-large ``expert_bpe`` (a quantized checkpoint misread as bf16), not a genuinely dense model.
-        log.warning(
-            "MoE decomposition degraded to dense: computed expert bytes %.4g >= checkpoint bytes %.4g "
-            "(num_experts=%d, moe_intermediate_size=%d, expert_bytes_per_element=%.4g)",
-            total_expert_bytes,
-            float(weight_bytes),
-            num_experts,
-            moe_inter,
-            expert_bpe,
-        )
-        return int(weight_bytes), 0, 0, 0
-    return (
-        _active_bytes(int(weight_bytes) - total_expert_bytes, total_expert_bytes, num_experts, experts_per_tok),
-        total_expert_bytes,
-        num_experts,
-        experts_per_tok,
-    )
-
-
-def load_model_meta(
-    model_path: str | Path,
-    *,
-    precision_hint: str = "",
-) -> ModelMeta | None:
-    """Read ``weight_bytes`` + KV-cache shape from a local HF model dir (``None`` when unreadable). Weight-dtype priority: quantization_config.quant_method > torch_dtype > dtype > precision_hint."""
-    if not model_path:
-        return None
-    p = Path(model_path).expanduser()
-    if not p.is_dir():
-        # ``model_path`` may be an HF repo id (the CLI ``--model`` is persisted verbatim); resolve it to the engine's
-        # local HF cache dir via the shared resolver so the decode ceiling isn't null for repo-id launches.
-        resolved = resolve_local_model_dir(model_path)
-        if resolved is None:
-            return None
-        p = resolved
-    data = load_model_config_dict(str(p))
-    if data is None:
-        return None
-    # Multimodal wrappers (e.g. Kimi-K2 kimi_k25) nest the real decoder shape / MoE config under
-    # text_config/llm_config/language_config; flatten it (nested wins) so num_experts / hidden_size /
-    # moe_intermediate_size / kv-heads reach the ceiling readers instead of degrading to a dense full-weight roofline
-    # (num_experts=0 -> active_weight_bytes = full weight_bytes; PerfModel falls back to the legacy top-down formula).
-    cfg = _merge_config_scopes(data)
-    weight_bytes = _read_total_size(p)
-    if not weight_bytes:
-        return None
-    quant_tag = ""
-    quant_cfg = cfg.get("quantization_config")
-    if isinstance(quant_cfg, dict):
-        quant_tag = str(quant_cfg.get("quant_method", "")).strip().lower()
-    # A declared quantization wins outright: ``quant_method`` alone is not enough (Quark says ``"quark"``, precision
-    # lives on the nested weight spec), and falling through to the checkpoint ``dtype`` would report bf16 for a 4-bit
-    # checkpoint.
-    quant_bytes = _resolve_quant_config_weight_bytes(quant_cfg)
-    if quant_bytes > 0:
-        dtype_bytes = quant_bytes
-    else:
-        dtype_bytes = _resolve_dtype_bytes(quant_tag or cfg.get("torch_dtype") or cfg.get("dtype") or precision_hint)
-    # Routed experts may be stored at a distinct precision (DeepSeek-V4 ``expert_dtype: fp4`` under fp8 attention).
-    expert_dtype_raw = str(cfg.get("expert_dtype") or "").strip()
-    expert_dtype_bytes = _resolve_dtype_bytes(expert_dtype_raw) if expert_dtype_raw else dtype_bytes
-    active_weight_bytes, total_expert_bytes, num_experts, experts_per_tok = _compute_expert_decomposition(
-        cfg,
-        weight_bytes=weight_bytes,
-        expert_bpe=expert_dtype_bytes,
-    )
-    num_layers = _config_int(cfg, _NUM_HIDDEN_LAYERS_KEY)
-    n_moe_layers, n_dense_ffn_layers = _derive_moe_layer_counts(cfg, num_layers, num_experts)
-    intermediate_size = _config_int(cfg, "intermediate_size")
-    moe_intermediate_size = _config_int(cfg, "moe_intermediate_size")
-    if num_experts > 0 and moe_intermediate_size <= 0:
-        moe_intermediate_size = intermediate_size
-    return ModelMeta(
-        weight_bytes=weight_bytes,
-        num_layers=num_layers,
-        num_kv_heads=_derive_kv_heads(cfg),
-        head_dim=_derive_head_dim(cfg),
-        weight_dtype_bytes=dtype_bytes,
-        expert_weight_dtype_bytes=expert_dtype_bytes,
-        active_weight_bytes=active_weight_bytes,
-        num_experts=num_experts,
-        experts_per_tok=experts_per_tok,
-        expert_weight_bytes=total_expert_bytes,
-        hidden_size=_config_int(cfg, _HIDDEN_SIZE_KEY),
-        intermediate_size=intermediate_size,
-        moe_intermediate_size=moe_intermediate_size,
-        moe_hidden_size=(_derive_moe_hidden_size(cfg) if num_experts > 0 else 0),
-        vocab_size=_config_int(cfg, "vocab_size"),
-        num_attention_heads=_config_int(cfg, "num_attention_heads"),
-        moe_layers=n_moe_layers,
-        dense_ffn_layers=n_dense_ffn_layers,
-    )
+def _bandwidth_bytes_per_sec(card: GpuCard | None, num_gpus: int) -> float:
+    """The memory bandwidth of ``num_gpus`` of ``card``; ``0.0`` when unknown."""
+    per_gpu = card.memory_bandwidth_gbps if card is not None else None
+    return (per_gpu or 0.0) * 1e9 * max(num_gpus, 1)
 
 
 def compute_kv_bytes_per_token(
@@ -688,21 +344,22 @@ class DecodeShape:
 
 @dataclass(frozen=True)
 class ComputeTarget:
-    """The GPUs a compute ceiling is resolved for: the spec key, how many serve the model, and the TFLOPS precision."""
+    """The GPUs a ceiling is resolved for: the card, the label that names its TraceLens arch JSON, how many serve the
+    model, and the TFLOPS precision."""
 
-    gpu_type: str
+    card: GpuCard | None
+    platform: str
     num_gpus: int
     precision_tag: str
 
 
 def compute_theoretical_peak_output_tok_per_sec(
-    meta: ModelMeta, shape: DecodeShape, *, gpu_type: str, num_gpus: int, kv_dtype_bytes: float
+    meta: ModelMeta, shape: DecodeShape, *, card: GpuCard | None, num_gpus: int, kv_dtype_bytes: float
 ) -> float:
-    """Decode-only memory-bound ceiling for ``output_throughput`` (returns 0.0, never raises, on unknown gpu_type / degenerate divisor). ``meta.active_weight_bytes`` shrinks per-token IO for MoE."""
-    spec = HW_SPECS.get((gpu_type or "").strip().lower())
-    if spec is None:
+    """Decode-only memory-bound ceiling for ``output_throughput`` (returns 0.0, never raises, without a card bandwidth / on a degenerate divisor). ``meta.active_weight_bytes`` shrinks per-token IO for MoE."""
+    bw_total_bytes_per_sec = _bandwidth_bytes_per_sec(card, num_gpus)
+    if bw_total_bytes_per_sec <= 0:
         return 0.0
-    bw_total_bytes_per_sec = spec["hbm_bw_gbps"] * 1e9 * max(num_gpus, 1)
     batch = max(shape.concurrency, 1)
     kv_bytes = compute_kv_bytes_per_token(
         num_layers=meta.num_layers,
@@ -734,7 +391,7 @@ def compute_compute_bound_ceiling_tok_per_sec(
     target: ComputeTarget, *, active_weight_bytes: int, weight_bytes: int, weight_dtype_bytes: float
 ) -> float:
     """Decode-only compute-bound ceiling for ``output_throughput``."""
-    peak_tflops, _ = _compute_peak(target.gpu_type, target.precision_tag)
+    peak_tflops, _ = _compute_peak(target)
     if peak_tflops <= 0 or weight_dtype_bytes <= 0:
         return 0.0
     # B=1 per-token figure; fall back to dense weight_bytes when active is missing.
@@ -803,16 +460,15 @@ def _read_vae_geometry(model_path: str) -> tuple[int, int]:
         return 8, 0
     boc = cfg.get("block_out_channels")
     vae_scale = 2 ** (len(boc) - 1) if isinstance(boc, list) and boc else 8
-    latent_channels = _config_int(cfg, "latent_channels")
+    latent_channels = config_int(cfg, "latent_channels")
     return vae_scale, latent_channels
 
 
-def compute_diffusion_mem_img_per_sec(*, gpu_type: str, num_gpus: int, weight_bytes: int, num_steps: int) -> float:
+def compute_diffusion_mem_img_per_sec(
+    *, card: GpuCard | None, num_gpus: int, weight_bytes: int, num_steps: int
+) -> float:
     """Memory-roofline ceiling for diffusion image throughput (images/sec)."""
-    spec = HW_SPECS.get((gpu_type or "").strip().lower())
-    if spec is None:
-        return 0.0
-    bw = spec["hbm_bw_gbps"] * 1e9 * max(num_gpus, 1)
+    bw = _bandwidth_bytes_per_sec(card, num_gpus)
     if weight_bytes <= 0 or num_steps <= 0 or bw <= 0:
         return 0.0
     per_step_s = weight_bytes / bw
@@ -840,11 +496,11 @@ def _read_diffusion_dit_meta(model_path: str, *, height: int = 0, width: int = 0
     # Every field below is attacker-shaped JSON, so a non-numeric value must degrade to "unreadable" rather than
     # escape as TypeError past the caller.
     try:
-        num_layers = _config_int(cfg, "num_layers", _NUM_HIDDEN_LAYERS_KEY)
-        num_single_layers = _config_int(cfg, "num_single_layers")
-        hidden = _config_int(cfg, _HIDDEN_SIZE_KEY, "inner_dim")
+        num_layers = config_int(cfg, "num_layers", NUM_HIDDEN_LAYERS_KEY)
+        num_single_layers = config_int(cfg, "num_single_layers")
+        hidden = config_int(cfg, HIDDEN_SIZE_KEY, "inner_dim")
         if hidden <= 0:
-            hidden = _config_int(cfg, "num_attention_heads") * _config_int(cfg, "attention_head_dim", "head_dim")
+            hidden = config_int(cfg, "num_attention_heads") * config_int(cfg, "attention_head_dim", "head_dim")
         _ps = cfg.get("patch_size")
         patch = (_ps if isinstance(_ps, (list, tuple)) else [_ps]) or [1]
         # A 3-element patch is (temporal, h, w): a video denoiser, whose token count needs the frame axis nothing in
@@ -853,7 +509,7 @@ def _read_diffusion_dit_meta(model_path: str, *, height: int = 0, width: int = 0
         # A 2-element patch is (h, w) and need not be square, so keep both.
         patch_h = int(patch[0] or 1) or 1
         patch_w = int(patch[-1] or 1) or 1
-        sample = _config_int(cfg, "sample_size")
+        sample = config_int(cfg, "sample_size")
     except (TypeError, ValueError):
         return None
     if num_layers <= 0 or hidden <= 0:
@@ -882,7 +538,7 @@ def _diffusion_latent_tokens_from_resolution(
     if height <= 0 or width <= 0:
         return 0
     vae_scale, latent_channels = _read_vae_geometry(model_path)
-    in_ch = _config_int(transformer_cfg, "in_channels")
+    in_ch = config_int(transformer_cfg, "in_channels")
     pack = 2
     if in_ch > 0 and latent_channels > 0 and in_ch % latent_channels == 0:
         ratio = in_ch // latent_channels
@@ -897,7 +553,7 @@ def _diffusion_latent_tokens_from_resolution(
 
 def compute_diffusion_compute_img_per_sec(target: ComputeTarget, dit: DitGeometry, *, num_steps: int) -> float:
     """Compute-roofline ceiling for diffusion image throughput (images/sec)."""
-    peak_tflops, _ = _compute_peak(target.gpu_type, target.precision_tag)
+    peak_tflops, _ = _compute_peak(target)
     latent_tokens = dit.latent_tokens
     if peak_tflops <= 0 or dit.params <= 0 or latent_tokens <= 0 or num_steps <= 0:
         return 0.0
@@ -934,7 +590,7 @@ def _compute_diffusion_breakdown_from_state(state: Any, runtime: RuntimeWorkload
     cmp_img_s = 0.0
     mem_bytes = meta_bytes
     if dit is not None:
-        dit_weight_bytes = int(dit.params * _resolve_dtype_bytes(runtime.precision or "bf16"))
+        dit_weight_bytes = int(dit.params * resolve_dtype_bytes(runtime.precision or "bf16"))
         if dit_weight_bytes > 0:
             mem_bytes = dit_weight_bytes
         # ``latent_tokens == 0`` means the geometry read resolved the weights but not the sequence length, so the
@@ -942,13 +598,16 @@ def _compute_diffusion_breakdown_from_state(state: Any, runtime: RuntimeWorkload
         if dit.latent_tokens > 0:
             cmp_img_s = compute_diffusion_compute_img_per_sec(
                 ComputeTarget(
-                    gpu_type=runtime.gpu_type, num_gpus=runtime.tp, precision_tag=runtime.precision or "bf16"
+                    card=runtime.card,
+                    platform=runtime.gpu_type,
+                    num_gpus=runtime.tp,
+                    precision_tag=runtime.precision or "bf16",
                 ),
                 dit,
                 num_steps=num_steps,
             )
     mem_img_s = compute_diffusion_mem_img_per_sec(
-        gpu_type=runtime.gpu_type,
+        card=runtime.card,
         num_gpus=runtime.tp,
         weight_bytes=mem_bytes,
         num_steps=num_steps,
@@ -967,6 +626,9 @@ def compute_roofline_breakdown_from_state(
     """The run's ceiling: img/s for xDiT, none for other scriptable workloads, else the decode ceiling + T_mem/T_cmp sides."""
     runtime = resolve_runtime_workload(state, arm=arm)
     # Diffusion (xDiT) uses a distinct images/sec ceiling; other scriptable workloads have none.
+    # Without the memory side, the compute side alone would pass a memory-bound run off as compute-bound.
+    if runtime.card is None or not runtime.card.memory_bandwidth_gbps:
+        return _EMPTY_BREAKDOWN
     if (runtime.framework or "").strip().lower() == "xdit":
         return _compute_diffusion_breakdown_from_state(state, runtime)
     if framework_registry.is_scriptable(runtime.framework):
@@ -981,7 +643,8 @@ def compute_roofline_breakdown_from_state(
     rt = resolve_runtime_dtype(state, meta, arm=arm)
     meta = apply_runtime_dtype(meta, rt)
     target = ComputeTarget(
-        gpu_type=runtime.gpu_type,
+        card=runtime.card,
+        platform=runtime.gpu_type,
         num_gpus=runtime.tp,
         precision_tag=rt.compute_precision_tag or runtime.precision or "bf16",
     )
@@ -989,7 +652,7 @@ def compute_roofline_breakdown_from_state(
     mem = compute_theoretical_peak_output_tok_per_sec(
         meta,
         shape,
-        gpu_type=target.gpu_type,
+        card=target.card,
         num_gpus=target.num_gpus,
         kv_dtype_bytes=_activation_kv_dtype_bytes(meta),
     )
@@ -1019,24 +682,16 @@ def compute_roofline_breakdown_from_state(
 
 # TraceLens PerfModel per-op (bottom-up) roofline breakdown.
 
-#: Max-achievable (sustained) TFLOPS from TraceLens arch JSON files: measured max throughput instead of vendor dense
-#: TFLOPS. Only the peaks; bandwidth and capacity always come from HW_SPECS, the board rows.
-HW_SPECS_ACHIEVABLE: dict[str, dict[str, Any]] = {
-    "mi300x": {"peak_tflops": _with_precision_aliases({"bf16": 708.0, "fp16": 654.0, "fp8": 1273.0, "fp32": 163.0})},
-    "mi325x": {"peak_tflops": _with_precision_aliases({"bf16": 843.0, "fp16": 794.0, "fp8": 1519.0, "fp32": 194.0})},
-}
-
-
 _COMPUTE_PEAK_SOURCES = {
     "achievable": "TraceLens arch JSON (max-achievable sustained)",
-    "vendor": "vendor dense peak (achievable-table miss fallback)",
+    "vendor": "the card's vendor dense peak (no TraceLens arch JSON peak for the label)",
     "unknown": "unavailable",
 }
 
 
-def resolve_compute_peak_provenance(gpu_type: str | None, precision_tag: str | None) -> dict[str, Any]:
+def resolve_compute_peak_provenance(target: ComputeTarget) -> dict[str, Any]:
     """Provenance for the compute-peak TFLOPS used by every compute ceiling."""
-    tflops, convention = _compute_peak(gpu_type, precision_tag)
+    tflops, convention = _compute_peak(target)
     return {
         "compute_peak_convention": convention,
         "compute_peak_tflops": tflops,
@@ -1177,16 +832,10 @@ def compute_roofline_from_perfmodel(
     *, meta: "ModelMeta", target: ComputeTarget, shape: DecodeShape
 ) -> "PerfModelBreakdown | None":
     """Bottom-up decode + prefill roofline using inlined GEMM/SDPA formulas."""
-    gpu_key = (target.gpu_type or "").strip().lower()
-    spec = HW_SPECS.get(gpu_key)
-    if spec is None:
-        return None
-
     n_gpus = max(target.num_gpus, 1)
-    bw_gbps = spec["hbm_bw_gbps"] * n_gpus
-    tag = (target.precision_tag or "bf16").strip().lower()
-    f_peak_tflops = _compute_peak(gpu_key, tag)[0] * n_gpus
-    if f_peak_tflops <= 0:
+    bw_gbps = _bandwidth_bytes_per_sec(target.card, n_gpus) / 1e9
+    f_peak_tflops = _compute_peak(target)[0] * n_gpus
+    if bw_gbps <= 0 or f_peak_tflops <= 0:
         return None
     bpe = float(meta.weight_dtype_bytes or 2.0)
     # Routed-expert weights may be a distinct precision (e.g. DeepSeek-V4 fp4 experts under fp8 attention); size the

@@ -13,7 +13,9 @@ snapshot, a name becomes visible in one rename, and two publishers of the same n
 its hash). A stored blob is never rewritten, except that bytes which verify against the hash of a stored blob that does
 not are put in its place: a damaged blob would otherwise stay damaged for every later test, and the name of the blob is
 the hash of what it must hold, so the replacement can only repair. The one removal is of a blob a reader found damaged:
-its bytes can never be read, and a rebuild seldom makes the same bytes again to repair it (:func:`_drop_damaged`). Publishers that extend the same snapshot concurrently
+its bytes can never be read, and a rebuild seldom makes the same bytes again to repair it (:func:`_drop_damaged`). The
+publishing host alone also retires keys unused for long and later removes them and the blobs nothing lists any more
+(:mod:`hyperloom.measure.jit.prune`), never one a test may still be reading. Publishers that extend the same snapshot concurrently
 make two snapshots, both valid; a reader takes the one with the most files.
 
 Reading proves every byte: the snapshot's own name is the hash of its bytes, it names the kind and key that were asked
@@ -37,16 +39,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common.io import fsync_directory
 from hyperloom.measure import fsafe
-from hyperloom.measure.archive import fsync_dir
 from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader, canonical_json, parse_json_object, relative_path
 from hyperloom.measure.jit.locations import MAX_LOCATED_BYTES, NotPortable, localised
 from hyperloom.measure.jit_kinds import KINDS, CacheKind, kind_named
 
 __all__ = [
     "BLOBS_DIR",
+    "INCOMING_PREFIX",
     "MANIFEST_NAME",
+    "MAX_MANIFEST_BYTES",
     "MAX_SNAPSHOT_BYTES",
+    "SNAPSHOTS_DIR",
     "DirJitStore",
     "Fetched",
     "JitStoreError",
@@ -68,8 +73,12 @@ MANIFEST_NAME = "manifest.json"
 BLOBS_DIR = "blobs"
 SNAPSHOTS_DIR = "snapshots"
 _MAX_MANIFEST_BYTES = 32 * 1024**2
+#: The most bytes a snapshot list may have.
+MAX_MANIFEST_BYTES = _MAX_MANIFEST_BYTES
 _GENERATIONS_TRIED = 3
 _INCOMING = ".incoming-"
+#: The prefix of what a publication writes before it renames it into place; a leftover is a publisher that died.
+INCOMING_PREFIX = _INCOMING
 _DAMAGED = ".damaged-"
 _FILE_MODE = 0o600
 #: A stored blob or snapshot is readable by its owner only and writable by none: the store is content-addressed and never
@@ -238,6 +247,13 @@ class DirJitStore:
             return Fetched(snapshot, len(snapshot.files), size, tuple(problems))
         return Fetched(None, 0, 0, tuple(problems))
 
+    def generations(self, kind: CacheKind, key: str) -> list[Snapshot]:
+        """The snapshots of ``kind`` under ``key`` a reader tries, in the order it tries them; lists that do not verify
+        are left out. A host that serves a sandbox the cache packs from these (:mod:`hyperloom.measure.jit.serve`)."""
+        if kind not in KINDS or not SHA256_RE.fullmatch(key):
+            return []
+        return self._generations(kind, key)[0][:_GENERATIONS_TRIED]
+
     def _generations(self, kind: CacheKind, key: str) -> tuple[list[Snapshot], list[str]]:
         directory = self._root / SNAPSHOTS_DIR / kind.name / key
         try:
@@ -249,13 +265,18 @@ class DirJitStore:
         found, problems = [], []
         for name in names:
             try:
-                found.append(self._read_snapshot(directory / name, kind, key))
+                found.append(self.read_snapshot(directory / name, kind, key))
             except SnapshotInvalid as exc:
                 problems.append(f"{kind.name} snapshot {name[:12]}: {exc}")
         return sorted(found, key=lambda s: (-len(s.files), s.sha256())), problems
 
     @staticmethod
-    def _read_snapshot(path: Path, kind: CacheKind, key: str) -> Snapshot:
+    def read_snapshot(path: Path, kind: CacheKind, key: str) -> Snapshot:
+        """The snapshot list at ``path``, which must be of ``kind`` under ``key``, read and proved as a reader proves it.
+
+        Raises:
+            SnapshotInvalid: The list does not hash to its name, is not canonical, or is of another kind or key.
+        """
         stem = path.name.removesuffix(".json")
         if path.name == stem or not SHA256_RE.fullmatch(stem):
             raise SnapshotInvalid("the name is not a snapshot hash")
@@ -307,7 +328,7 @@ class DirJitStore:
         if kind not in KINDS or not SHA256_RE.fullmatch(key) or not SHA256_RE.fullmatch(sha256):
             return None
         try:
-            return self._read_snapshot(self._root / SNAPSHOTS_DIR / kind.name / key / f"{sha256}.json", kind, key).files
+            return self.read_snapshot(self._root / SNAPSHOTS_DIR / kind.name / key / f"{sha256}.json", kind, key).files
         except SnapshotInvalid:
             return None
 
@@ -381,7 +402,7 @@ class DirJitStore:
         except OSError:
             if not final.is_file():  # another publisher stored the same hash first: its bytes are these
                 raise
-        fsync_dir(final.parent)
+        fsync_directory(final.parent)
 
     def _store_snapshot(self, snapshot: Snapshot, name: str) -> bool:
         directory = self._root / SNAPSHOTS_DIR / snapshot.kind / snapshot.key
@@ -399,7 +420,7 @@ class DirJitStore:
             os.rename(pending, final)
         finally:
             pending.unlink(missing_ok=True)
-        fsync_dir(directory)
+        fsync_directory(directory)
         return False
 
 

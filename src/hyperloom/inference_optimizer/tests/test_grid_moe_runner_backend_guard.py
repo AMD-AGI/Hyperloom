@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors._grid_base import GridVariant
-from hyperloom.orchestrator.actions.executors._grid_runner import _build_variant_yaml, GridRecipe
-from hyperloom.orchestrator.actions.executors._workload_envs import BenchmarkTarget, LaunchLayer
+from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
+from hyperloom.orchestrator.actions.executors.grid._grid_runner import _build_variant_yaml, GridRecipe
+from hyperloom.orchestrator.actions.executors.workload._workload_envs import BenchmarkTarget, LaunchLayer
 
 from ._baseline_fakes import write_sglang_yaml
 
@@ -87,26 +87,16 @@ def test_variant_authored_backend_dropped_for_aiter_only_model(tmp_path, quark_m
     assert "--moe-runner-backend" not in args
 
 
-def test_inherited_backend_dropped_for_online_int4fp8_variant(tmp_path, plain_moe_model):
+@pytest.mark.parametrize("quantization", ["quark_int4fp8_moe", "mxfp4"], ids=["int4fp8", "dynamic-mxfp4"])
+def test_inherited_backend_dropped_for_online_quant_variant(tmp_path, plain_moe_model, quantization):
     args = _variant_args(
         tmp_path,
         model=plain_moe_model,
         base_extra_args="--moe-runner-backend triton",
-        variant_args="--quantization quark_int4fp8_moe",
+        variant_args=f"--quantization {quantization}",
     )
     assert "--moe-runner-backend" not in args
-    assert "--quantization quark_int4fp8_moe" in args
-
-
-def test_inherited_backend_dropped_for_online_dynamic_mxfp4_variant(tmp_path, plain_moe_model):
-    args = _variant_args(
-        tmp_path,
-        model=plain_moe_model,
-        base_extra_args="--moe-runner-backend triton",
-        variant_args="--quantization mxfp4",
-    )
-    assert "--moe-runner-backend" not in args
-    assert "--quantization mxfp4" in args
+    assert f"--quantization {quantization}" in args
 
 
 def test_backend_kept_for_ordinary_moe_model(tmp_path, plain_moe_model):

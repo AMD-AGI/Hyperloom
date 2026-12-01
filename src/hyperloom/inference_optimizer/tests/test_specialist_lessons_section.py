@@ -17,11 +17,8 @@ from hyperloom.orchestrator.specialists.domains import (
     get_domain,
 )
 from hyperloom.orchestrator.specialists.prompt_inputs import SpecialistPromptInputs
-from hyperloom.orchestrator.prompts.specialist_prompt_builder import (
-    _section_lessons,
-    _section_pitfalls,
-    build_specialist_prompts,
-)
+from hyperloom.orchestrator.prompts.specialist_prompt_builder import build_specialist_prompts
+from hyperloom.orchestrator.prompts.specialist_context_sections import _section_lessons, _section_pitfalls
 
 
 def _make_coord(tmp_path: Path, *, state: SharedState) -> Coordinator:
@@ -243,7 +240,6 @@ def test_section_pitfalls_empty_falls_back_to_placeholder():
     rows = _section_pitfalls(_make_inp())
     text = "\n".join(rows)
     assert "## 5c. KNOWN PITFALLS" in text
-    assert "do NOT repeat" in text  # negative framing is critical
     assert "(none" in text
 
 

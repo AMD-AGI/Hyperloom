@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 import textwrap
@@ -15,14 +16,16 @@ from pathlib import Path
 
 import pytest
 
-from inference_suite.contracts import FailedStep, RunLayout, SuiteConfig, WorkloadKind
+from inference_suite.contracts import FailedStep, Lifecycle, LifecycleMode, RunLayout, SuiteConfig, WorkloadKind
 from inference_suite.load import agentx
 from inference_suite.load.agentx import (
     AgentxRound,
     AgentxTool,
+    DatasetPrep,
     ProgressFollower,
     client_argv,
     export_counts,
+    measured_invocation,
     progress_api_port,
     refusal,
     run_agentx,
@@ -35,17 +38,36 @@ from inference_suite.tests.test_config_contract import _AGENTX
 from inference_suite.tests.test_load import _DEADLINES, _flag, _round_config
 
 _WORKLOAD = replace(_AGENTX, warmup_seed=_AGENTX.seed)
-_FAKE_ENV = ("FAKE_CALLS", "FAKE_EXIT", "FAKE_EXPORT", "FAKE_AGGREGATE", "FAKE_LOG", "FAKE_PACE")
+_FAKE_ENV = (
+    *("FAKE_CALLS", "FAKE_EXIT", "FAKE_EXPORT", "FAKE_SUMMARY", "FAKE_AGGREGATE", "FAKE_LOG", "FAKE_PACE"),
+    "FAKE_PREP",
+)
 _FAKE_HARNESS = textwrap.dedent(
     """
     import json, os, shutil, sys, time
     argv = sys.argv[1:]
+    cache = os.environ.get("AIPERF_DATASET_MMAP_CACHE_DIR")
+    if "--no-server-metrics" in argv:
+        with open(os.environ["FAKE_CALLS"] + ".prep", "w") as prep:
+            prep.write(json.dumps({"argv": argv, "pid": os.getpid(), "cache": cache}))
+        os.makedirs(os.path.join(cache, ".key.tmp.1"))
+        open(os.path.join(cache, "key.lock"), "w").close()
+        os.makedirs(os.environ["AIPERF_DATASET_MMAP_BASE_PATH"])
+        os.makedirs(argv[argv.index("--output-artifact-dir") + 1])
+        if os.environ.get("FAKE_PREP") == "fails":
+            sys.exit(1)
+        if os.environ.get("FAKE_PREP") == "builds":
+            os.makedirs(os.path.join(cache, "key"))
+            open(os.path.join(cache, "key", "manifest.json"), "w").close()
+        time.sleep(600)
     with open(os.environ["FAKE_CALLS"], "a") as calls:
         calls.write(json.dumps(argv) + "\\n")
     if "agentx_cli" in argv:
         artifacts = argv[argv.index("--output-artifact-dir") + 1]
         os.makedirs(artifacts, exist_ok=True)
         shutil.copy(os.environ["FAKE_EXPORT"], os.path.join(artifacts, "profile_export.jsonl"))
+        if os.environ.get("FAKE_SUMMARY"):
+            shutil.copy(os.environ["FAKE_SUMMARY"], os.path.join(artifacts, "profile_export_aiperf.json"))
         for pause in os.environ.get("FAKE_PACE", "").split():
             time.sleep(float(pause))
             print("progress", flush=True)
@@ -124,8 +146,11 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AgentxTool:
     export.write_text("".join(json.dumps(record) + "\n" for record in _EXPORT))
     aggregate = tmp_path / "aggregate.json"
     aggregate.write_text(json.dumps(_aggregate()))
+    summary = tmp_path / "summary.json"
+    summary.write_text(json.dumps({"request_count": {"unit": "requests", "avg": 3.0}}))
     monkeypatch.setenv("FAKE_CALLS", str(tmp_path / "calls.jsonl"))
     monkeypatch.setenv("FAKE_EXPORT", str(export))
+    monkeypatch.setenv("FAKE_SUMMARY", str(summary))
     monkeypatch.setenv("FAKE_AGGREGATE", str(aggregate))
     return AgentxTool.staged(root)
 
@@ -211,6 +236,13 @@ def test_export_counts_refuse_a_line_that_is_not_a_record(tmp_path: Path):
         export_counts(export)
 
 
+@pytest.mark.parametrize("mode", [LifecycleMode.EXTERNAL, LifecycleMode.REUSE])
+def test_a_round_that_finds_its_server_replays_on_aiperfs_own_dataset_cache(tmp_path, harness, mode):
+    config = replace(_config(tmp_path), lifecycle=Lifecycle(mode, None if mode is LifecycleMode.EXTERNAL else "pids"))
+    assert not agentx.preps_dataset(config)
+    assert "AIPERF_DATASET_MMAP_CACHE_DIR" not in measured_invocation(config, harness).env
+
+
 def test_run_replays_then_aggregates_and_keeps_counts_that_agree(tmp_path, harness):
     outcome = run_agentx(_round(tmp_path, harness))
     assert outcome.stop is None and outcome.returncode == 0
@@ -218,9 +250,10 @@ def test_run_replays_then_aggregates_and_keeps_counts_that_agree(tmp_path, harne
     assert tuple(replay) == outcome.invocation.argv[1:]
     assert aggregator == ["-s", "-P", "-m", "infx.results.agentic.process_agentic_result"]
     assert outcome.invocation.seed == outcome.invocation.warmup_seed == 42
-    assert outcome.invocation.env == {"AIPERF_EXPERIMENTAL_FAST": "0"}
+    cache = str(RunLayout(tmp_path / "run").aiperf_dataset_cache)
+    assert outcome.invocation.env == {"AIPERF_EXPERIMENTAL_FAST": "0", "AIPERF_DATASET_MMAP_CACHE_DIR": cache}
     result = outcome.result
-    assert dict(result.counts) == _COUNTS
+    assert dict(result.counts) == {**_COUNTS, "context_overflow": 0}, "aiperf writes no overflow count when none was"
     assert result.throughput["request_throughput"] == 1.5 and result.throughput["input_tokens_per_second"] is None
     assert result.latency_seconds["ttft_p99"] == 2.0 and result.e2e_norm_intvty["p50"] == 0.1
     assert not result.stopped_by_threshold and not result.fast_mode
@@ -248,6 +281,107 @@ def test_a_threshold_stop_keeps_the_aggregated_result_and_fails_the_round(tmp_pa
     outcome = run_agentx(_round(tmp_path, harness))
     assert outcome.returncode == 1 and outcome.stop.step is FailedStep.CLIENT_FAILED
     assert outcome.result is not None and outcome.result.stopped_by_threshold
+
+
+def test_the_requests_aiperf_skipped_as_a_context_overflow_are_counted_from_its_summary(tmp_path, harness):
+    summary = {"skipped_context_overflow_count": {"unit": "requests", "avg": 7.0}}
+    (tmp_path / "summary.json").write_text(json.dumps(summary))
+    outcome = run_agentx(_round(tmp_path, harness))
+    assert outcome.stop is None
+    assert outcome.result.counts["context_overflow"] == 7
+    assert outcome.result.counts["records_total"] == _COUNTS["records_total"], "the skipped requests are in no export"
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        pytest.param(None, id="absent"),
+        pytest.param("[]", id="not-an-object"),
+        pytest.param(json.dumps({"skipped_context_overflow_count": {"avg": 1.5}}), id="not-a-count"),
+    ],
+)
+def test_a_summary_that_gives_no_overflow_count_fails_the_output(tmp_path, harness, monkeypatch, summary):
+    if summary is None:
+        monkeypatch.setenv("FAKE_SUMMARY", "")
+    else:
+        (tmp_path / "summary.json").write_text(summary)
+    outcome = run_agentx(_round(tmp_path, harness))
+    assert outcome.result is None and outcome.stop.step is FailedStep.CLIENT_OUTPUT_MISSING
+    assert "the AgentX summary cannot be read" in outcome.stop.detail
+
+
+def _prep_seen(tmp_path: Path) -> dict[str, object]:
+    """What the fake prep recorded of itself once it started: its argv, pid and cache dir."""
+    path = tmp_path / "calls.jsonl.prep"
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return json.loads(path.read_text())
+        except (OSError, ValueError):
+            assert time.monotonic() < deadline, "the dataset prep never started"
+            time.sleep(0.05)
+
+
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_the_dataset_prep_builds_the_replays_dataset_into_its_cache_without_a_server(tmp_path, harness):
+    config = _config(tmp_path)
+    prep = DatasetPrep.start(config, harness)
+    seen = _prep_seen(tmp_path)
+    prep.stop()
+    replay = client_argv(harness, config)
+    dataset = ("--scenario", "--model", "--tokenizer", "--public-dataset", "--concurrency", "--benchmark-duration")
+    dataset += ("--random-seed", "--warmup-requests-per-lane", "--failed-request-threshold")
+    assert {flag: _flag(seen["argv"], flag) for flag in dataset} == {flag: _flag(replay, flag) for flag in dataset}
+    assert "--tokenizer-trust-remote-code" in seen["argv"]
+    assert _flag(seen["argv"], "--url") != _flag(replay, "--url")
+    assert not {"--server-metrics", "--api-host", "--api-port"} & set(seen["argv"])
+    cache = str(RunLayout(tmp_path / "run").aiperf_dataset_cache)
+    assert seen["cache"] == measured_invocation(config, harness).env["AIPERF_DATASET_MMAP_CACHE_DIR"] == cache
+
+
+def test_the_prep_stops_once_the_cache_holds_the_dataset_and_leaves_it_for_the_replay(tmp_path, harness, monkeypatch):
+    monkeypatch.setenv("FAKE_PREP", "builds")
+    layout = RunLayout(tmp_path / "run")
+    prep = DatasetPrep.start(_config(tmp_path), harness)
+    pid = _prep_seen(tmp_path)["pid"]
+    deadline = time.monotonic() + 30
+    while not _gone(pid):
+        assert time.monotonic() < deadline, "the prep outlived the manifest"
+        time.sleep(0.1)
+    prep.stop()
+    assert (layout.aiperf_dataset_cache / "key" / "manifest.json").is_file()
+    assert not layout.agentx_prep_scratch.exists()
+
+
+@pytest.mark.parametrize("prep", ["fails", "outrun"])
+def test_a_prep_that_built_no_dataset_leaves_no_cache_and_the_replay_runs_cold(tmp_path, harness, monkeypatch, prep):
+    monkeypatch.setenv("FAKE_PREP", prep)
+    layout = RunLayout(tmp_path / "run")
+    dataset_prep = DatasetPrep.start(_config(tmp_path), harness)
+    pid = _prep_seen(tmp_path)["pid"]
+    dataset_prep.stop()
+    assert _gone(pid)
+    assert not layout.aiperf_dataset_cache.exists(), "no half-built entry or populate lock is left to the replay"
+    assert not layout.agentx_prep_scratch.exists()
+    outcome = run_agentx(_round(tmp_path, harness))
+    assert outcome.stop is None and outcome.result.dataset_cache_hit is False
+
+
+@pytest.mark.parametrize(
+    ("log", "hit"),
+    [("Memory-mapped dataset cache HIT (key=key); skipping tokenizer + composer.", True), ("replayed", False)],
+)
+def test_the_result_records_whether_the_replay_read_the_cached_dataset(tmp_path, harness, monkeypatch, log, hit):
+    monkeypatch.setenv("FAKE_LOG", log)
+    outcome = run_agentx(_round(tmp_path, harness))
+    assert outcome.result.dataset_cache_hit is hit
 
 
 def test_a_missing_aggregate_fails_the_output(tmp_path, harness, monkeypatch):

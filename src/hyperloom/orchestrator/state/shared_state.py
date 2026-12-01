@@ -6,21 +6,14 @@
 from __future__ import annotations
 
 import logging
-import os
-import time
-import traceback
-from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
-from hyperloom_common.coerce import first_text, to_float, to_int, to_str_list
-from hyperloom_common.env import env_bool
-from hyperloom.common.env_safety import redact_secret_values
+from hyperloom_common.coerce import to_float
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero
-from hyperloom_common.io import atomic_write_json
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
@@ -39,54 +32,22 @@ from hyperloom.common.perf_metric import (
     total_tput_of,
 )
 from hyperloom_common.timeutil import now_iso
-from hyperloom.plugs import progress as _progress
 from hyperloom_common.jsonio import read_json_strict
-from hyperloom.common.profile_args import sanitize_profile_server_args
 from hyperloom.inference_optimizer.grading import resolved_grading
 from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
 
-from .kernel_decision_settings import _DEFAULT_ATTEMPTS_HISTORY
-from .failure_evidence import tail_excerpt
-from .retest_view import write_retest_view
-from .state_file import write_state
-from ._shared_state.attempt_audit import _AUDIT_ACTIONS, _KEY_METRIC_MAP
 from ._shared_state.budget import _BudgetStateMixin
 from ._shared_state.enablement_round import EnablementRound
-from ._shared_state.phase_state import _control_fields
 from ._shared_state.roofline import _RooflineStateMixin, first_positive_tput
 
 log = logging.getLogger(__name__)
 
-# Upper bound on retained crash timestamps (trailing-window rate needs only the recent tail).
-_CRASH_TIMESTAMP_CAP: int = 200
 
-# escalate_strategy_change hint vocabulary (closed enum; unknown hints are denied). ``skip_to_kernel`` is the
-# "exhausted the current lever" signal from FRAMEWORK_AGENT; it advances to KERNEL.
-# KERNEL exits automatically when settled with no pending work — the LLM does not self-set a sweep hint.
+# The two hints the FRAMEWORK_AGENT exit reads. ``skip_to_kernel`` is the model's "this lever is exhausted", sent as
+# ``escalate_strategy_change``; ``skip_to_sweep`` is the Coordinator's own, set when a custom-specialist-only cycle
+# has run all its work.
 ESCALATE_HINT_SKIP_TO_KERNEL: str = "skip_to_kernel"
 ESCALATE_HINT_SKIP_TO_SWEEP: str = "skip_to_sweep"
-ESCALATE_HINT_VOCAB: frozenset[str] = frozenset(
-    {
-        ESCALATE_HINT_SKIP_TO_KERNEL,
-        ESCALATE_HINT_SKIP_TO_SWEEP,
-    }
-)
-
-
-def is_valid_escalate_hint(hint: str) -> bool:
-    """Return True for any hint Coordinator should act on (closed vocab)."""
-    return (hint or "").strip() in ESCALATE_HINT_VOCAB
-
-
-def _merged_profile_envs(current_best: Mapping[str, Any], incoming: Mapping[str, Any]) -> dict[str, Any]:
-    """The current best's env overrides, with the caller's base and variant envs layered on top."""
-    raw_current_envs = current_best.get("extra_envs")
-    merged_envs = dict(raw_current_envs) if isinstance(raw_current_envs, dict) else {}
-    if isinstance(incoming.get("base_extra_envs"), dict):
-        merged_envs.update(incoming["base_extra_envs"])
-    if isinstance(incoming.get("extra_envs"), dict):
-        merged_envs.update(incoming["extra_envs"])
-    return merged_envs
 
 
 def resolve_anchor_with_drift(snapshot_tput: float, state: Any) -> tuple[float, bool]:
@@ -183,33 +144,6 @@ def resolve_graded_comparison(
     )
 
 
-def _normalize_envs(value: Any) -> dict[str, str]:
-    """Coerce an env mapping to ``str -> str``; a resumed non-dict reads as empty."""
-    return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
-
-
-# Workload fields a profile task may override; the rest of the profile identity is read off the session.
-PROFILE_OVERRIDABLE_KEYS: tuple[str, ...] = (
-    "framework",
-    "precision",
-    "model_path",
-    "tp",
-    "conc",
-    "isl",
-    "osl",
-    "max_model_len",
-)
-
-# ``base_*`` task param -> the ``current_best`` field it mirrors and its normalizer.
-_STACK_BASE_FIELDS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
-    ("base_extra_args", "extra_server_args", lambda v: str(v or "").strip()),
-    ("base_extra_envs", "extra_envs", _normalize_envs),
-    ("base_remove_args", "remove_args", to_str_list),
-    ("base_unset_envs", "unset_envs", to_str_list),
-    ("base_args_mode", "args_mode", lambda v: "replace" if str(v or "").strip().lower() == "replace" else ""),
-)
-
-
 def stack_base_params(current_best: dict[str, Any] | None) -> dict[str, Any]:
     """``base_*`` params projected from the fields ``current_best`` carries."""
     cb = current_best or {}
@@ -241,29 +175,6 @@ def inject_stack_base_params(
             _put(key, value)
 
 
-# Integration faults (environment / apply / bench crashes) are distinct from a genuine gate REVERT; a fault means the
-# patch was never fairly measured, so it gets its own small retry budget instead of burning the REVERT quota.
-_INTEGRATE_FAULT_ERROR_CLASSES = frozenset(
-    {
-        "missing_integration_inputs",
-        "patch_not_applied",
-        "apply_failed",
-        # The served context cannot host an eval request, so the accuracy gate can never return a verdict under this
-        # configuration.
-        "eval_context_too_small",
-        "mn_server_restart_failed_post_patch",
-        "rebaseline_exception",
-        "cpp_itfs_rebuild_not_verified",
-        "framework_script_mismatch",
-        "bench_exception",
-        "subtask_exception",
-        "handler_exception",
-        "subprocess_timeout",
-    }
-)
-# Global ``last_action_failures`` rolling-log cap.
-_DEFAULT_LAST_FAILURES = 30
-
 # Lifecycle-event log cap (fires at every step boundary, so generous but bounded).
 _LIFECYCLE_CAP = 500
 
@@ -285,14 +196,14 @@ class KbInjection:
 
 
 @dataclass(frozen=True)
-class ActionAttempt:
-    """One settled attempt of an audited action, as ``record_action_attempt`` ledgers it."""
+class BaselineAttempt:
+    """One settled baseline and what the write-back decided about it, as ``record_baseline_attempt`` keeps it."""
 
     task_id: str
     status: str
     decision: str
-    result: dict[str, Any] | None
-    extras: dict[str, Any] | None = None
+    result: dict[str, Any]
+    extras: dict[str, Any]
 
 
 #: top-level state.json schema version, stamped on every save.
@@ -314,10 +225,24 @@ from ._shared_state.render import _RenderMixin
 
 from ._shared_state.phase_state import _PhaseStateMixin
 from .gaps import GapsStateMixin
+from ._shared_state.profile_workload import _STACK_BASE_FIELDS, _ProfileWorkloadMixin
+from ._shared_state.action_records import _ActionRecordsMixin
+from ._shared_state.run_signals import _RunSignalsMixin
+from ._shared_state.persistence import _PersistenceMixin
 
 
 @dataclass
-class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineStateMixin, _BudgetStateMixin):
+class SharedState(
+    _ProfileWorkloadMixin,
+    _ActionRecordsMixin,
+    _RunSignalsMixin,
+    _PersistenceMixin,
+    _RenderMixin,
+    GapsStateMixin,
+    _PhaseStateMixin,
+    _RooflineStateMixin,
+    _BudgetStateMixin,
+):
     # versioned state.json schema; bumped by from_dict migration. Fresh sessions born at latest.
     schema_version: int = LATEST_STATE_SCHEMA_VERSION
     session_id: str = ""
@@ -357,15 +282,19 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     kernel_enabled: bool = True
     # KERNEL-phase backend, recorded once when the session is created: "geak" (default) or "forge".
     kernel_optimizer: str = "geak"
-    # Snapshot of the last GEAK e2e run (result.json + final_launch.sh / bench_e2e.sh handles the SWEEP phase reuses).
+    # The last GEAK e2e run's result.json, with the verdict the rebench settled on it.
     geak_result: dict[str, Any] = field(default_factory=dict)
     # Terminal result of the phase-level KernelForge rewrite controller.
     kernel_rewrite_controller_result: dict[str, Any] = field(default_factory=dict)
-    # SWEEP-phase concurrency sweep; ``_seed_shared_state`` resolves it at seed time from ``--enable-conc-sweep`` and the
-    # benchmark mode.
-    conc_sweep_enabled: bool = True
+    # Whether the session runs its concurrency sweep once it closes (``--enable-conc-sweep``, ``hyperloom.orchestrator.conc_sweep``).
+    conc_sweep_enabled: bool = False
     # Which benchmark workload this session measures: "agentx" (agentic trace replay) or "synthetic" (ISL/OSL).
     benchmark_mode: str = ""
+    # The DATASET_PATH file the session's fixed rounds send in place of random prompts, as given; empty when none.
+    # The path and not a digest of the file: its prompts are counted where a point is rendered and sent where the round
+    # runs, which need not be this host.
+    # Compared on resume, and no store keyed on ISL/OSL files a session that records one.
+    prompt_dataset: str = ""
     # Generation of the measurement path this session was measured on; resume refuses one below the build's epoch.
     measurement_epoch: int = 0
     # Which AgentX client measured this session: "inferencex" or "mlperf"; empty outside AgentX. Compared on resume so
@@ -381,10 +310,8 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     grading: dict[str, Any] = field(default_factory=dict)
     # Stamped once when the run objective is first met.
     target_reached_at: str = ""
-    # CONC ladder for conc_sweep, seeded from the workload's own ladder by ``_parse_conc_sweep_concs``.
+    # The operator's conc-sweep points (``--conc-sweep-concs``), read only for a base no InferenceX recipe gave.
     conc_sweep_concs: list[int] = field(default_factory=list)
-    # Total wall-clock budget (s) for conc_sweep. 0 disables the gate.
-    conc_sweep_total_budget_sec: int = 9000
     baseline_tput: float = 0.0
     # Ceiling on mean end-to-end latency (ms) from ``--max-latency-ms``; 0.0 leaves KEEP behaviour unchanged. The
     # only copy of the budget: it is written once at launch and archived with the session, so a resume restores it.
@@ -406,14 +333,10 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     baseline_failure_streak: int = 0
     # The live leg's share of ``baseline_failure_streak``; ``begin_leg`` and every reset of the streak zero it.
     baseline_failures_this_leg: int = 0
-    baseline_arg_error_streak: int = 0
-    # Signature of the last failure counted in ``baseline_failure_streak``; two in a row that match end the run.
-    baseline_last_failure_signature: str = ""
+    baseline_arg_error_streak: int = 0  # Nothing advances it; old sessions' state.json and close-out records carry it.
     # Combined backstop counting ANY baseline failure regardless of error_class, catching mixed classes that never
     # trip a per-class streak (anti time-exhaustion).
     baseline_total_failures: int = 0
-    # One-shot: a cuda-graph capture failure asks the next baseline to retry with cuda-graph capture disabled.
-    baseline_eager_fallback: bool = False
     # Admission for both enablement lanes, from ``--enablement``: ``launch``, ``eval``, ``all`` (default) or ``off`` —
     # with ``off`` a broken baseline fast-fails instead of opening an authoring loop.
     enablement_mode: str = "all"
@@ -431,8 +354,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     baseline_workload_extra: dict = field(default_factory=dict)
     # One-shot guard for PRELUDE warm-recipe replay (resume can't re-enqueue).
     warm_replay_attempted: bool = False
-    # One-shot guard for injecting warm-recipe history into explore ledger.
-    warm_history_injected: bool = False
     # Structured warm-replay outcome for reports/prompts (status reproduced|drift|failed|skipped, etc.).
     warm_replay_outcome: dict = field(default_factory=dict)
     # Crash-safe rollback/bookkeeping state for the combined Recipe + Kernel PRELUDE validation.
@@ -487,8 +408,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     compute_partition: dict[str, Any] = field(default_factory=dict)
     # ``--nodes``, feeding the IR-8 check.
     nodes: int = 1
-    # Per-agent Unix timestamp of the most recent completed reactor pass.
-    agent_last_active: dict[str, float] = field(default_factory=dict)
     # Warm-recipe replay gates (``--no-warm-replay`` / ``--warm-replay-min-confidence``).
     warm_replay_enabled: bool = True
     warm_replay_min_confidence: float = 0.7
@@ -554,10 +473,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     # ``current_best.action`` in effect when ``last_profile_workload`` was recorded, so the backfill in
     # ``current_profile_workload_context`` can tell a same-arm reuse from a stale one.
     last_profile_workload_action: str = ""
-    # Rolling log of PolicyGate denials (newest last, cap 50).
-    policy_denial_history: list[dict[str, Any]] = field(default_factory=list)
-    # Per-(action_name, rule) consecutive denial counter.
-    policy_denial_streak: dict[str, int] = field(default_factory=dict)
     # Server EXTRA_SGLANG_ARGS in effect when last_profile_trace was captured; identical args means the same trace.
     last_profile_args: str = ""
     # Merged host-side rewrite evidence document from the most recent profile (see ``_framework_rewrite_evidence``).
@@ -572,6 +487,8 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     # Roofline-v2 trace-analyze cache written by record_trace_analyze. roofline_snapshot_id is a property derived from
     # this dict.
     last_trace_analyze: dict[str, Any] = field(default_factory=dict)
+    # PD cluster only: compact TraceLens summary per role ("prefill" / "decode") from the latest roofline.
+    last_trace_analyze_by_role: dict[str, Any] = field(default_factory=dict)
     # Append-only compact roofline snapshots for report.py; capped at ``_ROOFLINE_SNAPSHOTS_CAP`` (snapshot #1 always retained as the report's baseline anchor).
     roofline_snapshots: list[dict[str, Any]] = field(default_factory=list)
     # Outer roofline failure counter; bumped on fail, reset on success.
@@ -613,15 +530,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     framework_agent_specialist_candidate_map: dict[str, str] = field(
         default_factory=dict,
     )
-    # Re-author rounds per candidate id (capped); needs_review verdicts increment.
-    specialist_reauthor_attempts: dict[str, int] = field(
-        default_factory=dict,
-    )
-    # Backstop: per-candidate-key count of Critic-review submissions; past the abort threshold the pump force-stamps
-    # ``repeated_review_abort`` and stops re-selecting it, bounding one candidate's share of the phase budget.
-    framework_agent_review_counts: dict[str, int] = field(
-        default_factory=dict,
-    )
     # Apply-failure re-author attempts per candidate id, capped by ``_AUTHORED_LANE_MAX_ATTEMPTS``.
     apply_fail_reauthor_attempts: dict[str, int] = field(
         default_factory=dict,
@@ -632,14 +540,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     )
     # Default True: Coordinator auto-analysis is ``roofline`` (profile+trace_analyze+analysis.md); False enqueues plain ``profile``.
     enable_roofline: bool = True
-    # The concurrency ladder's terminal state; SWEEP→CLOSE exits on it.
-    last_conc_sweep: dict[str, Any] = field(default_factory=dict)
-    # Durable watermark from the last real conc_sweep measurement; survives the macro-cycle reloop clearing
-    # ``last_conc_sweep`` so redundant closeout is skipped when no validated gain landed since the prior conc_sweep.
-    last_conc_sweep_watermark: dict[str, Any] = field(default_factory=dict)
-    # Wall-clock instant (unix seconds) until which the ``conc_sweep`` SWEEP enqueued is entitled to run: its granted
-    # budget plus the lease grace. SWEEP's own budget exits defer to it while no result has landed; 0 means no grant.
-    conc_sweep_granted_until_unix: float = 0.0
     # Most recent forge-fusion run result and its e2e integrate result; persisted so resume does not rerun a completed
     # fusion loop or lose the adoption audit.
     last_fusion: dict[str, Any] = field(default_factory=dict)
@@ -650,50 +550,28 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     # How many times a fusion round left targets its lane ceiling never funded, counted here for the same reason as
     # the aborts above.
     fusion_withheld_retries: int = 0
-    # Per-action audit (kernel parity): each ``last_<action>`` is the most recent attempt snapshot; ``<action>_attempts`` is a capped list.
+    # The latest baseline attempt, failed or measured, with the write-back's decision on it. A result is announced
+    # before it is promoted, so this is the only record of a re-baseline the anchor was held against.
     last_baseline: dict[str, Any] = field(default_factory=dict)
-    last_profile: dict[str, Any] = field(default_factory=dict)
     # GEAK FP8 GEMM tuning snapshot (kernel_agent-owned): aiter A8W8 tuned CSV + SGLang dispatch patch before kernel_opt.
     last_gemm_tuning: dict[str, Any] = field(default_factory=dict)
-    # merged explore action snapshot (same schema as other ``last_<action>`` mirrors).
-    last_explore: dict[str, Any] = field(default_factory=dict)
-    last_roofline: dict[str, Any] = field(default_factory=dict)
-    baseline_attempts: list[dict[str, Any]] = field(default_factory=list)
-    profile_attempts: list[dict[str, Any]] = field(default_factory=list)
-    gemm_tuning_attempts: list[dict[str, Any]] = field(default_factory=list)
-    # explore audit log (capped per _DEFAULT_ATTEMPTS_HISTORY).
-    explore_attempts: list[dict[str, Any]] = field(default_factory=list)
-    # Capped roofline audit log with snapshot ids and analysis paths.
-    roofline_attempts: list[dict[str, Any]] = field(default_factory=list)
     # Global rolling log of unpromotable task results (cap _DEFAULT_LAST_FAILURES); rich failure context for self-correction. Covers every task kind.
     last_action_failures: list[dict[str, Any]] = field(default_factory=list)
-    # Structured per-variant failure evidence, capped and keyed by failure_id (last-wins).
-    failures: list[dict[str, Any]] = field(default_factory=list)
     # Immutable KEEP snapshots awaiting E2E integration, keyed by integration_id.
     pending_kernel_integrations: dict[str, Any] = field(default_factory=dict)
-    # Consecutive grid-runner tasks with no new current_best; Robustness nudges Orch off the plateau. Reset on advance.
-    params_no_promote_streak: int = 0
-    # Cumulative count of explore/integrate_patch rounds that produced at least one valid throughput measurement.
-    gain_gated_action_count: int = 0
-    # Unified persistent explore-search ledger; ``tested`` keyed by canonical_fingerprint, ``accepted`` holds the round's KEEPs, everything graded down moves to rejected.
+    # Unified persistent explore-search ledger; ``tested`` holds every variant a round judged, keyed by canonical_fingerprint.
     explore_search: dict[str, Any] = field(default_factory=dict)
     # specialist sub-agent rolling state; one entry per config-arm round (round_id, tasks, proposals_total/kept/rejected/skipped, etc.).
     specialist_rounds: list[dict[str, Any]] = field(default_factory=list)
-    # Per-kb_anchor coverage counters: config-arm rounds since a specialist was dispatched / since a KEEP landed.
-    rounds_since_last_specialist: dict[str, int] = field(default_factory=dict)
-    rounds_since_last_keep: dict[str, int] = field(default_factory=dict)
-    # Patch verdict ledger keyed by review subject (a specialist task_id, or a candidate id for a PR pre-screen); Critic must approve/advise before PolicyGate allows the integrate_patch delegate.
-    specialist_patch_verdicts: dict[str, str] = field(default_factory=dict)
     # Intervention-mix ledger ({change_type∈{config,code_patch,config_attempt,code_patch_attempt}}); Robustness detects config-only loops.
     intervention_mix: list[dict[str, Any]] = field(default_factory=list)
-    # Research scout bookkeeping; master switch ``--no-research-scout``; seen_pr_ids shared with FRAMEWORK to avoid re-mining.
+    # Research scout bookkeeping; master switch ``--no-research-scout``.
     research_scout_enabled: bool = True
     research_scout_interval: int = 3
     # Master switch for advisory "External target gap" prompt block (``--no-target-advisory``); never gates Objective.
     target_advisory_enabled: bool = True
     # Master switch for sedimenting KEEP/REVERT provenance into the persistent recipe; off => recipe stays ephemeral.
     recipe_sediment_enabled: bool = True
-    research_scout_seen_pr_ids: list[str] = field(default_factory=list)
     # Round id of last scout dispatch so K-round re-dispatch fires once per qualifying round.
     research_scout_last_round: int = -1
     # Static-recon specialist bookkeeping (explore-opt-5 capability A); master switch ``--no-static-recon``.
@@ -702,19 +580,15 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     research_lane_capacity: int = 1
     # GPU pool capacity for needs_gpu specialists (0 disables); locked at session start.
     gpu_specialist_capacity: int = 0
-    # escalate_strategy_change carry-over: Coordinator writes validated next_action_hint here for compute_next_phase, then clears it either by consuming it (drove a transition) or discarding it (an unrelated transition fired while it was pending).
+    # The hint the FRAMEWORK_AGENT exit reads on the next phase decision; every phase transition clears it.
     pending_escalate_hint: str = ""
-    # last hint thrown away by an unrelated transition, never acted on (audit only) for the breakdown.
-    last_discarded_escalate_hint: str = ""
-    last_discarded_escalate_hint_ts: str = ""
     # per-phase plateau threshold overrides locked at session start (CLI flags); empty => library defaults.
     plateau_overrides: dict[str, Any] = field(default_factory=dict)
     # E2E integrate bookkeeping keyed by kernel_id+patch_path+args; prevents re-validating the same patch after NEEDS_REVIEW/REVERT.
     kernel_integrate_attempts: dict[str, Any] = field(default_factory=dict)
-    # Crash-safe stack-validation checkpoints (SWEEP-entry combo E2E).
+    # Crash-safe stack-validation checkpoints (CYCLE_END-entry combo E2E).
     pending_stack_validation_result: dict[str, Any] = field(default_factory=dict)
     pending_stack_validation_apply_results: list[dict[str, Any]] = field(default_factory=list)
-    rejected_kernel_patches: list[dict[str, Any]] = field(default_factory=list)
     # Kernel ids with no remaining automated path (from REVERTs + exhausted integrate attempts).
     rejected_kernel_ids: list[str] = field(default_factory=list)
     # Consecutive KERNEL_AGENT ticks that observed no forward motion AND no kernel-lane task in flight.
@@ -731,7 +605,7 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     tick: int = 0
 
     # Phase state machine fields ``phase`` — run-level pipeline phase
-    # (PRELUDE/FRAMEWORK_AGENT/KERNEL_AGENT/SWEEP/CLOSE); Coordinator-only writer.
+    # (PRELUDE/FRAMEWORK_AGENT/KERNEL_AGENT/CYCLE_END/CLOSE); Coordinator-only writer.
     phase: str = ""
     # Unix epoch the current phase was entered (budget judge + the prompt's ``entered`` line).
     phase_started_unix: float = 0.0
@@ -747,9 +621,11 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     # Wall-clock budget share per phase: seeded once at phase init from CLI flags/defaults with disabled phases' shares
     # redistributed, kept on resume unless a --*-pct flag is given.
     phase_budget_pct: dict[str, float] = field(default_factory=dict)
-    # Cyclic phase machine macro-cycle counter (cycle 0 is the first pass; each SWEEP→FRAMEWORK_AGENT loopback
+    # Cyclic phase machine macro-cycle counter (cycle 0 is the first pass; each CYCLE_END→FRAMEWORK_AGENT loopback
     # increments it).
     macro_cycle: int = 0
+    # The macro_cycle whose CYCLE_END entry work finished; CYCLE_END exits only once it names the current cycle.
+    cycle_end_settled_cycle: int = -1
     # Per-cycle budget: wall-clock minutes for ONE macro-cycle.
     cycle_minutes: float = 0.0
     # Global-convergence tracking: validated cumulative gain at the current macro-cycle's start, and the consecutive
@@ -765,8 +641,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     # Latest roofline saturation per specialist-domain family and prev->current cycle bottleneck movement.
     saturated_directions: dict[str, dict[str, Any]] = field(default_factory=dict)
     bottleneck_shift: dict[str, Any] = field(default_factory=dict)
-    # Per-cycle advisory focus log; persisted so cycle strategy survives resume.
-    cycle_strategy_log: list[dict[str, Any]] = field(default_factory=list)
 
     # Recipe KB integration fields — Coordinator-only writers.
     recipe_kb_session_id: str = ""
@@ -781,185 +655,14 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
     # Model-facing advisory context built by ``recipe_kb_t0``.
     warm_start_context: dict[str, Any] = field(default_factory=dict)
 
-    # structured gaps ledger: dedup'd unresolved bottlenecks (Coordinator-only refresh_gaps); dedup keyed by canonical_id, attempts capped 20/gap, list capped _GAPS_MAX_ENTRIES.
+    # structured gaps ledger: dedup'd unresolved bottlenecks (Coordinator-only writer); dedup keyed by canonical_id, attempts capped 20/gap, list capped _GAPS_MAX_ENTRIES.
     gaps: list[dict[str, Any]] = field(default_factory=list)
 
-    # The SWEEP handoff turn's result: ``next_cycle_directive``, its ``for_cycle``, and ``parse_error``. Coordinator-only writer.
+    # The CYCLE_END handoff turn's result: ``next_cycle_directive``, its ``for_cycle``, and ``parse_error``. Coordinator-only writer.
     orchestration_memory: dict[str, Any] = field(default_factory=dict)
 
     # Non-field instance attr (set in load_or_init / save): session dir for breakdown instrumentation.
     _session_dir = None
-
-    #: Fields of :meth:`profile_workload_context` that say *what was profiled*.
-    #: The rest -- ``server_args``, ``extra_envs``, ``remove_args``,
-    #: ``unset_envs``, ``args_mode`` -- say how the profile task was
-    #: parameterized, and are only populated when the recorder had those params
-    #: to hand. Two call sites record the same trace differently for that reason
-    #: alone, so comparing them makes a perfectly fresh trace read as stale.
-    #: ``serving_config`` is excluded here too: it has its own comparison, which
-    #: comes from ``current_best`` on both sides and is therefore symmetric.
-    #:
-    #: ClassVar so it never serialises into state.json.
-    PROFILE_WORKLOAD_IDENTITY_KEYS: ClassVar[tuple[str, ...]] = ("benchmark_mode", *PROFILE_OVERRIDABLE_KEYS)
-
-    @classmethod
-    def profile_workload_identity(cls, context: Any) -> dict[str, Any]:
-        """Project a workload context down to what identifies the profiled run."""
-        if not isinstance(context, Mapping):
-            return {}
-        return {key: context.get(key) for key in cls.PROFILE_WORKLOAD_IDENTITY_KEYS}
-
-    def profile_workload_context(
-        self,
-        overrides: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Return the normalized workload and runtime identity for a profile trace."""
-        from hyperloom.inference_optimizer.grid_server_args import normalize_server_args
-
-        params = overrides if isinstance(overrides, dict) else {}
-        workload = {
-            name: params[name] if params.get(name) not in (None, "") else getattr(self, name, "")
-            for name in PROFILE_OVERRIDABLE_KEYS
-        }
-        text = {name: str(workload[name] or "").strip() for name in ("framework", "precision", "model_path")}
-        model_path = text["model_path"]
-        if model_path:
-            path = Path(model_path).expanduser()
-            if path.exists():
-                try:
-                    model_path = str(path.resolve())
-                except OSError:
-                    log.debug(
-                        "profile workload path resolution failed for %s; keeping the unresolved path",
-                        path,
-                        exc_info=True,
-                    )
-        runtime = {name: params[name] if name in params else params.get(base) for base, name, _ in _STACK_BASE_FIELDS}
-        server_args = sanitize_profile_server_args(str(runtime["extra_server_args"] or "").strip())
-        joined_args = normalize_server_args(server_args)
-        serving_args = str(self.current_best.get("extra_server_args") or "").strip()
-        serving_envs = {
-            key: value
-            for key, value in sorted(_normalize_envs(self.current_best.get("extra_envs")).items())
-            if key.strip()
-        }
-        # benchmark_mode distinguishes AgentX from synthetic traces with the
-        # same CONC/TP so a synthetic trace is never reused for an AgentX session.
-        context: dict[str, Any] = {
-            "benchmark_mode": str(self.benchmark_mode).strip().lower(),
-            "framework": text["framework"].lower(),
-            "precision": text["precision"].lower(),
-            "model_path": model_path,
-            **{name: to_int(workload[name], 0) for name in ("tp", "conc", "isl", "osl", "max_model_len")},
-            "server_args": joined_args,
-            "extra_envs": dict(sorted(_normalize_envs(runtime["extra_envs"]).items())),
-            "remove_args": sorted(set(to_str_list(runtime["remove_args"]))),
-            "unset_envs": sorted(set(to_str_list(runtime["unset_envs"]))),
-            "args_mode": str(runtime["args_mode"] or "append").strip().lower(),
-        }
-        if any((serving_args, serving_envs)):
-            context["serving_config"] = {"extra_server_args": serving_args, "extra_envs": serving_envs}
-        return context
-
-    def profile_trace_usable(self) -> bool:
-        """Whether the latest profile left a trace; ``recovered`` was salvaged from a run that reported failure."""
-        return self.last_profile_status in {"succeeded", "recovered"}
-
-    def profile_trace_matches_workload(self) -> bool:
-        """Whether the recorded profile trace is fresh for the current-best workload."""
-        recorded = self.last_profile_workload
-        if not self.profile_trace_usable() or not isinstance(recorded, dict) or not recorded:
-            return False
-        # Compare against the *current-best* runtime identity, not the bare context: last_profile_workload is recorded
-        # with the real profile params (actual server_args / extra_envs), while profile_workload_context() with no
-        # overrides reports server_args="" and skips the current_best runtime backfill, so any workload with server
-        # args/extra envs would compare unequal and every fresh profile would be discarded as stale.
-        return recorded == self.current_profile_workload_context()
-
-    def record_profile_workload(
-        self,
-        params: dict[str, Any] | None = None,
-        *,
-        arm: str = "",
-    ) -> dict[str, Any]:
-        """Record the workload identity and originating arm for a profile trace."""
-        self.last_profile_workload = self.profile_workload_context(params or {})
-        if arm == "baseline":
-            self.last_profile_workload_action = "baseline"
-        else:
-            self.last_profile_workload_action = str(self.current_best.get("action") or "")
-        self.last_profile_args = str(self.last_profile_workload.get("server_args") or "")
-        return self.last_profile_workload
-
-    def current_profile_workload_context(
-        self,
-        overrides: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Return the profile identity for the active current-best runtime."""
-        current_best = self.current_best
-        incoming = overrides if isinstance(overrides, dict) else {}
-        params: dict[str, Any] = {}
-        runtime_keys = {
-            "extra_server_args",
-            "extra_envs",
-            "remove_args",
-            "unset_envs",
-            "args_mode",
-            "base_extra_args",
-            "base_extra_envs",
-            "base_remove_args",
-            "base_unset_envs",
-            "base_args_mode",
-        }
-        has_runtime_override = any(key in current_best or key in incoming for key in runtime_keys)
-        recorded = self.last_profile_workload if isinstance(self.last_profile_workload, dict) else {}
-        # A bare baseline/profile ``current_best`` carries no runtime fields, so the only record of what the server
-        # actually ran with is the last profile.
-        recorded_action = first_text(self.last_profile_workload_action)
-        if (
-            not has_runtime_override
-            and current_best.get("action") in {"baseline", "profile"}
-            and recorded
-            # Legacy sessions predate the recorded action; keep reusing them rather than forcing a reprofile on every
-            # run.
-            and recorded_action in {"", "baseline", "profile"}
-        ):
-            params.update(
-                {
-                    "base_extra_args": recorded.get("server_args", ""),
-                    "base_extra_envs": dict(recorded.get("extra_envs") or {}),
-                    "base_remove_args": list(recorded.get("remove_args") or []),
-                    "base_unset_envs": list(recorded.get("unset_envs") or []),
-                    "base_args_mode": recorded.get("args_mode", "append"),
-                }
-            )
-        for source, target in (
-            ("extra_server_args", "base_extra_args"),
-            ("remove_args", "base_remove_args"),
-            ("unset_envs", "base_unset_envs"),
-            ("args_mode", "base_args_mode"),
-        ):
-            if source in current_best:
-                params[target] = current_best[source]
-            if source in incoming:
-                params[target] = incoming[source]
-            if target in incoming:
-                params[target] = incoming[target]
-
-        merged_envs = _merged_profile_envs(current_best, incoming)
-        if merged_envs:
-            params["base_extra_envs"] = merged_envs
-
-        for name in PROFILE_OVERRIDABLE_KEYS:
-            if name in incoming:
-                params[name] = incoming[name]
-        return self.profile_workload_context(params)
-
-    # Persistence
-    @classmethod
-    def state_path(cls, session_dir: Path) -> Path:
-        """Return the canonical ``state.json`` path for a session directory."""
-        return Path(session_dir) / "state.json"
 
     @classmethod
     def load_or_init(cls, session_dir: Path) -> "SharedState":
@@ -974,23 +677,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
         return inst
 
     @classmethod
-    def _validate_resume_fields(cls, raw: Mapping[str, Any]) -> None:
-        """Reject damaged crash evidence."""
-        if "crash_count" in raw:
-            count = raw["crash_count"]
-            if not isinstance(count, int) or isinstance(count, bool):
-                raise ValueError(f"state.json.crash_count must be int, got {type(count).__name__}")
-        if "crash_timestamps" in raw:
-            timestamps = raw["crash_timestamps"]
-            if not isinstance(timestamps, list):
-                raise ValueError(f"state.json.crash_timestamps must be list, got {type(timestamps).__name__}")
-            for index, timestamp in enumerate(timestamps):
-                if not isinstance(timestamp, (int, float)) or isinstance(timestamp, bool):
-                    raise ValueError(
-                        f"state.json.crash_timestamps[{index}] must be a number, got {type(timestamp).__name__}"
-                    )
-
-    @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "SharedState":
         """Construct state from a mapping, refusing invalid crash evidence with ``ValueError``."""
         cls._validate_resume_fields(raw)
@@ -1000,8 +686,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
         # The charge anchor belongs to a live leg, not to the file: only
         # ``begin_leg`` arms it, so ``elapsed_charged_sec`` alone survives a load.
         filtered["leg_anchor_unix"] = 0.0
-        if not isinstance(filtered.get("specialist_patch_verdicts"), dict):
-            filtered["specialist_patch_verdicts"] = {}
         if not isinstance(filtered.get("pending_kernel_integrations"), dict):
             filtered["pending_kernel_integrations"] = {}
         if not isinstance(filtered.get("current_best"), dict):
@@ -1020,56 +704,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
 
         return cls(**filtered)
 
-    @staticmethod
-    def _build_explore_search(
-        *,
-        existing: Any,
-    ) -> dict[str, Any]:
-        """Shape the unified ``explore_search`` ledger at load time."""
-        from hyperloom.inference_optimizer.canonical_fingerprint import canonical_fingerprint as _fp
-
-        existing = existing if isinstance(existing, dict) else {}
-        out: dict[str, Any] = dict(existing)
-        out.setdefault("tested", {})
-        out.setdefault("accepted", [])
-        out.setdefault("rejected", [])
-        out.setdefault("cursor", len(out.get("tested") or {}))
-        out.setdefault("last_round", {})
-
-        # winners_history: normalize persisted rows, sorted by (round_id, ts).
-        wh: list[dict[str, Any]] = []
-        persisted = existing.get("winners_history")
-        for entry in persisted if isinstance(persisted, list) else []:
-            if not isinstance(entry, dict):
-                continue
-            controls = _control_fields(entry)
-            fp_val = entry.get("fingerprint") or _fp(
-                str(entry.get("extra_server_args") or ""),
-                dict(entry.get("extra_envs") or {}),
-                **controls,
-            )
-            wh.append(
-                {
-                    "round_id": str(entry.get("round_id") or ""),
-                    "variant_name": str(entry.get("variant_name") or entry.get("name") or ""),
-                    "fingerprint": str(fp_val),
-                    "gain_pct": entry.get("gain_pct"),
-                    "extra_args": str(entry.get("extra_args") or entry.get("extra_server_args") or ""),
-                    "extra_envs": dict(entry.get("extra_envs") or {}),
-                    **controls,
-                    "provenance": str(entry.get("provenance") or ""),
-                    "ts": str(entry.get("ts") or ""),
-                }
-            )
-        wh.sort(key=lambda r: (str(r.get("round_id") or ""), str(r.get("ts") or "")))
-        out["winners_history"] = wh
-
-        return out
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize this state to a plain JSON-compatible dict."""
-        return asdict(self)
-
     @property
     def current_best_launch_args(self) -> str | None:
         """The complete server args the current best was launched with, as a serving recipe.
@@ -1081,131 +715,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
         evidence = ((self.current_best or {}).get("measurement") or {}).get("launch_evidence") or {}
         launched = evidence.get("requested_server_args")
         return None if launched is None else strip_benchmark_harness_flags(launched)
-
-    def save(self, session_dir: Path) -> None:
-        """Atomically write ``state.json`` (tmp file + ``os.replace``).
-
-        Serializes via :meth:`to_dict` and writes to a temp file in the same directory before an atomic rename, so
-        concurrent readers never observe a partial blob; also writes the group-readable ``retest_view.json``.
-
-        Charges the elapsed budget first, so every save is a durable record of
-        spend and a leg that dies abruptly loses only the time since the last.
-
-        Args:
-            session_dir (Path): The session root directory; created if it does not already exist.
-        """
-        self.charge_elapsed()
-        # Backfill scriptable/diffusion (xDiT) ``e2el_mean_ms`` from ``tput`` so current_best has the latency metric.
-        self._backfill_scriptable_latency()
-        write_state(self.state_path(session_dir), self.to_dict())
-        write_retest_view(session_dir, self)
-        # Author-time breakdown capture: snapshot state-owned sections into the recorder spool right after persisting.
-        self._session_dir = Path(session_dir)
-        from hyperloom.inference_optimizer.breakdown.recorder import instrument
-
-        instrument.snapshot_state_sections(session_dir, self)
-        _progress.emit_budget(self)
-        # Derived artifact: the current best route as a current_setting.sh that --reference-script takes back.
-        try:
-            cb = self.current_best or {}
-            if cb:
-                from hyperloom.inference_optimizer import reference_script
-
-                launched = self.current_best_launch_args
-                text = reference_script.render_reference_script(
-                    framework=str(self.framework or os.environ.get("FRAMEWORK", "sglang")),
-                    launch=reference_script.LaunchSettings(
-                        server_args=str(cb.get("extra_server_args") or "") if launched is None else launched,
-                        envs=dict(cb.get("extra_envs") or {}),
-                        overlay_pythonpath=str(cb.get("final_overlay") or ""),
-                        unset_envs=to_str_list(cb.get("unset_envs")),
-                        remove_args=to_str_list(cb.get("remove_args")),
-                        args_mode=str(cb.get("args_mode") or "append"),
-                    ),
-                    target=reference_script.ServingTarget(
-                        model=os.environ.get("MODEL_PATH"),
-                        tp=int(self.tp or 0) or None,
-                        max_model_len=int(self.max_model_len or 0) or None,
-                        gpu_type=str(self.gpu_type or os.environ.get("GPU_TYPE", "")) or None,
-                    ),
-                )
-                (Path(session_dir) / "current_setting.sh").write_text(text, encoding="utf-8")
-        except (OSError, ValueError):
-            # Never leave a stale launcher or export a subset of the retained
-            # configuration. The complete settings remain in durable state.
-            try:
-                (Path(session_dir) / "current_setting.sh").unlink(missing_ok=True)
-            except OSError:
-                log.warning("Could not remove stale current_setting.sh", exc_info=True)
-            log.warning("current_setting.sh render failed", exc_info=True)
-        # Live status mirror: reflect the persisted snapshot into Langfuse for real-time status.
-        try:
-            from hyperloom.inference_optimizer.trace.langfuse_emitter import record_status as _lf_record_status
-
-            _lf_record_status(session_dir, self._langfuse_status_summary())
-        except (TypeError, ValueError):
-            log.debug("langfuse status mirror failed", exc_info=True)
-
-    def _backfill_scriptable_latency(self) -> None:
-        """Derive ``current_best.e2el_mean_ms`` from ``tput`` for scriptable runs."""
-        from hyperloom.inference_optimizer import framework_registry
-
-        fw = str(getattr(self, "framework", "") or "")
-        if not framework_registry.is_scriptable(fw):
-            return
-        cb = self.current_best
-        if cb.get("e2el_mean_ms") is not None:
-            return
-        tput = cb.get("tput")
-        if not isinstance(tput, (int, float)) or tput <= 0:
-            return
-        e2el = framework_registry.primary_metric_value(fw, float(tput))
-        if e2el is not None and e2el > 0:
-            cb["e2el_mean_ms"] = round(float(e2el), 4)
-
-    def _langfuse_status_summary(self) -> dict[str, Any]:
-        """Flatten the state into an OTEL-friendly scalar status snapshot."""
-        summary: dict[str, Any] = {
-            "phase": self.phase or "",
-            "stop_reason": self.stop_reason or "",
-            "closing_phase": bool(self.closing_phase),
-            "degraded_mode": bool(self.degraded_mode),
-            "cumulative_gain_validated": round(
-                float(self.cumulative_gain_validated or 0.0),
-                2,
-            ),
-            "baseline_failure_streak": int(self.baseline_failure_streak or 0),
-            "macro_cycle": int(self.macro_cycle or 0),
-            "session_id": self.session_id or "",
-            "model_name": self.model_name or "",
-            "framework": self.framework or os.environ.get("FRAMEWORK", ""),
-            "kb_hit": str((self.warm_start_context or {}).get("status") or ""),
-        }
-        from ..phases.machine_state import PHASE_FRAMEWORK_AGENT, phase_cumulative_seconds
-
-        session_elapsed_s = max(0.0, self.elapsed_minutes() * 60.0)
-        summary["session_elapsed_s"] = int(round(session_elapsed_s))
-        explore_elapsed_s = phase_cumulative_seconds(self, phase=PHASE_FRAMEWORK_AGENT)
-        summary["explore_elapsed_s"] = int(round(explore_elapsed_s))
-        summary["explore_ratio"] = round(explore_elapsed_s / session_elapsed_s, 4) if session_elapsed_s > 0.0 else 0.0
-        tput = self.current_best.get("tput")
-        if isinstance(tput, (int, float)) and not isinstance(tput, bool):
-            summary["current_best_tput"] = round(float(tput), 1)
-        summary.update(self._last_lifecycle_summary())
-        return {k: v for k, v in summary.items() if isinstance(v, (str, bool, int, float))}
-
-    def _last_lifecycle_summary(self) -> dict[str, Any]:
-        """The newest lifecycle row's sequence, status and phase, for whichever of them it recorded."""
-        last = self.lifecycle[-1] if self.lifecycle else {}
-        summary: dict[str, Any] = {}
-        if isinstance(last, dict):
-            if last.get("seq") is not None:
-                summary["last_seq"] = last.get("seq")
-            if last.get("status"):
-                summary["last_lifecycle_status"] = str(last.get("status"))
-            if last.get("phase"):
-                summary["last_lifecycle_phase"] = str(last.get("phase"))
-        return summary
 
     # Mutators (Coordinator only — LLM agents go via intents)
     def add_pruned_family(self, family: str) -> bool:
@@ -1219,140 +728,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
         """Report whether an action family has been pruned."""
         return family in self.pruned_families
 
-    _POLICY_DENIAL_HISTORY_CAP = 50
-
-    def record_policy_denial(
-        self,
-        *,
-        action_name: str,
-        rule: str,
-        hint: str,
-        intent_type: str,
-        intent_payload: dict[str, Any] | None = None,
-    ) -> int:
-        """Append a PolicyGate denial row, stamped with the current tick, and bump the per-(action, rule) streak.
-
-        Records a capped rolling history entry and increments the
-        consecutive-denial counter keyed by ``"<action_name>:<rule>"``.
-
-        Args:
-            action_name (str): The action the denied intent targeted (empty
-                is normalized to ``"*"`` in the streak key).
-            rule (str): The PolicyGate rule id that fired.
-            hint (str): Human-readable remediation hint surfaced to the LLM.
-            intent_type (str): The denied intent's type.
-            intent_payload (dict[str, Any] | None): Optional intent payload;
-                when present, its sorted keys are recorded for context.
-
-        Returns:
-            int: The new consecutive-denial streak value for this
-                (action, rule) pair.
-        """
-        key = f"{action_name or '*'}:{rule}"
-        streak = int(self.policy_denial_streak.get(key, 0)) + 1
-        self.policy_denial_streak[key] = streak
-        entry = {
-            "tick": int(self.tick or 0),
-            "action_name": action_name or "",
-            "rule": rule,
-            "hint": hint or "",
-            "intent_type": intent_type,
-            "streak": streak,
-            "ts": now_iso(),
-        }
-        if intent_payload:
-            entry["intent_payload_keys"] = sorted(intent_payload.keys())
-        history = list(self.policy_denial_history or [])
-        history.append(entry)
-        if len(history) > self._POLICY_DENIAL_HISTORY_CAP:
-            history = history[-self._POLICY_DENIAL_HISTORY_CAP :]
-        self.policy_denial_history = history
-        return streak
-
-    def reset_policy_denial_streak(self, action_name: str) -> None:
-        """Clear all consecutive-denial streaks for a given action.
-
-        Drops every ``policy_denial_streak`` entry whose key begins with
-        ``"<action_name>:"`` — called when the action finally succeeds so a
-        later denial starts a fresh streak.
-
-        Args:
-            action_name (str): The action whose streaks should be reset; a
-                falsy value is a no-op.
-        """
-        if not action_name:
-            return
-        prefix = f"{action_name}:"
-        self.policy_denial_streak = {
-            k: v for k, v in (self.policy_denial_streak or {}).items() if not k.startswith(prefix)
-        }
-
-    # stop_reason ENUM validator
-    def set_stop_reason(
-        self,
-        value: str,
-        *,
-        strict: bool | None = None,
-    ) -> str:
-        """Validated writer for :attr:`stop_reason` (Inv-8.3 closed vocab): values outside ``STOP_REASON_VOCAB`` map to ``\"unknown\"`` (lenient) or raise (``strict=True``, default env ``INFERENCE_OPTIMIZER_STRICT_STOP_REASON``). Returns value written."""
-        from hyperloom.inference_optimizer.breakdown.stop_reasons import STOP_REASON_VOCAB, is_valid_stop_reason
-
-        text = str(value or "").strip()
-        if not text:
-            self.stop_reason = ""
-            self.stop_ts = ""
-            return ""
-        if is_valid_stop_reason(text):
-            return self._commit_stop_reason(text)
-        if strict is None:
-            strict = env_bool("INFERENCE_OPTIMIZER_STRICT_STOP_REASON")
-        if strict:
-            raise ValueError(f"stop_reason={text!r} not in STOP_REASON_VOCAB ({sorted(STOP_REASON_VOCAB)!r})")
-        # Lenient: map to "unknown" and warn.
-        import logging as _logging
-
-        _logging.getLogger(__name__).warning(
-            "stop_reason=%r not in STOP_REASON_VOCAB; mapped to 'unknown' "
-            ". Set "
-            "INFERENCE_OPTIMIZER_STRICT_STOP_REASON=1 to fail-fast.",
-            text,
-        )
-        return self._commit_stop_reason("unknown")
-
-    def _commit_stop_reason(self, reason: str) -> str:
-        """Write a validated stop reason, stamping the end time on the first one."""
-        self.stop_reason = reason
-        if not self.stop_ts:
-            self.stop_ts = now_iso()
-        return reason
-
-    # escalate hint plumbing
-    def set_pending_escalate_hint(self, hint: str) -> str:
-        """Stash the LLM-supplied hint for the next phase compute pass; unknown hints dropped (Inv-8.2: closed vocab). Returns value written."""
-        text = str(hint or "").strip()
-        if text and not is_valid_escalate_hint(text):
-            return ""
-        self.pending_escalate_hint = text
-        return text
-
-    def consume_pending_escalate_hint(self) -> str:
-        """Pop the pending hint because it drove a phase transition; returns cleared hint."""
-        hint = (self.pending_escalate_hint or "").strip()
-        if not hint:
-            return ""
-        self.pending_escalate_hint = ""
-        return hint
-
-    def discard_pending_escalate_hint(self) -> str:
-        """Pop the pending hint because an unrelated transition fired without acting on it; returns cleared hint."""
-        hint = (self.pending_escalate_hint or "").strip()
-        if not hint:
-            return ""
-        self.pending_escalate_hint = ""
-        self.last_discarded_escalate_hint = hint
-        self.last_discarded_escalate_hint_ts = now_iso()
-        return hint
-
     def accepted_baseline_script(self) -> str | None:
         """Benchmark script belonging to the accepted baseline anchor, or None."""
         if self.baseline_benchmark_script is not None:
@@ -1361,51 +736,6 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
             return None
         fingerprint = (self.last_baseline.get("extras") or {}).get("fingerprint") or {}
         return str(fingerprint.get("benchmark_script") or "").strip() or None
-
-    def current_top_bottleneck(self) -> str:
-        """Return the latest roofline snapshot's ``top_bottleneck`` (\"\" when none)."""
-        snaps = self.roofline_snapshots if isinstance(self.roofline_snapshots, list) else []
-        if not snaps:
-            return ""
-        latest = snaps[-1]
-        if isinstance(latest, dict):
-            return str(latest.get("top_bottleneck") or "")
-        return ""
-
-    def current_within_roofline_pct(self) -> float | None:
-        """Return the latest snapshot's achieved share of its roofline ceiling."""
-        snaps = self.roofline_snapshots if isinstance(self.roofline_snapshots, list) else []
-        if not snaps:
-            return None
-        latest = snaps[-1]
-        if not isinstance(latest, dict):
-            return None
-        value = latest.get("within_roofline_pct")
-        if not isinstance(value, (int, float)):
-            return None
-        return float(value)
-
-    def mark_bottleneck_switch(self, prev_bottleneck: str = "") -> None:
-        """Flag that the next macro-cycle should redirect off ``prev_bottleneck`` (R3)."""
-        self.pending_bottleneck_switch = True
-        pb = (prev_bottleneck or "").strip() or self.current_top_bottleneck()
-        if pb:
-            self.last_cycle_bottleneck = pb
-
-    def clear_bottleneck_switch(self) -> None:
-        """Clear the pending bottleneck-switch handoff (R3)."""
-        self.pending_bottleneck_switch = False
-        self.last_cycle_bottleneck = ""
-
-    def maybe_clear_bottleneck_switch_on_drift(self, new_top_bottleneck: str) -> bool:
-        """Retire a pending switch once the live top bottleneck has drifted (R3)."""
-        if not bool(getattr(self, "pending_bottleneck_switch", False)):
-            return False
-        nt = (new_top_bottleneck or "").strip()
-        if nt and nt != (self.last_cycle_bottleneck or ""):
-            self.clear_bottleneck_switch()
-            return True
-        return False
 
     def record_experience_kb_injection(self, injection: KbInjection) -> bool:
         """Record an injected Experience KB block.
@@ -1462,248 +792,27 @@ class SharedState(_RenderMixin, GapsStateMixin, _PhaseStateMixin, _RooflineState
             row["seq"] = index
         self.lifecycle = merged
 
-    def increment_crash_count(self, by: int = 1) -> int:
-        """Increment the cumulative crash counter and record crash times."""
-        self.crash_count += by
-        now = time.time()
-        for _ in range(max(1, int(by))):
-            self.crash_timestamps.append(now)
-        if len(self.crash_timestamps) > _CRASH_TIMESTAMP_CAP:
-            del self.crash_timestamps[:-_CRASH_TIMESTAMP_CAP]
-        return self.crash_count
-
-    def recent_crash_count(self, *, window_sec: float, now: float | None = None) -> int:
-        """Count crashes recorded within the trailing ``window_sec`` seconds."""
-        ref = time.time() if now is None else now
-        cutoff = ref - float(window_sec)
-        return sum(1 for t in self.crash_timestamps if t >= cutoff)
-
-    def record_tick_exception(
-        self,
-        *,
-        tick: int,
-        stage: str,
-        exc: BaseException,
-        agent: str = "",
-    ) -> dict[str, Any]:
-        """Persist a compact Coordinator exception summary for postmortems."""
-        entry = {
-            "tick": int(tick or 0),
+    def record_baseline_attempt(self, attempt: BaselineAttempt) -> None:
+        """Replace ``last_baseline`` with ``attempt`` and tell the breakdown its decision. Does NOT call :meth:`save`."""
+        measured = attempt.result.get("output_throughput")
+        self.last_baseline = {
             "ts": now_iso(),
-            "stage": str(stage or ""),
-            "agent": str(agent or ""),
-            "type": type(exc).__name__,
-            "message": str(exc)[:1000],
-            "traceback": "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[:12000],
+            "task_id": attempt.task_id,
+            "status": attempt.status,
+            "decision": attempt.decision,
+            "key_metric": float(measured) if isinstance(measured, (int, float)) else None,
+            "key_metric_kind": "output_throughput",
+            **self._common_result_fields(attempt.result),
+            "extras": dict(attempt.extras),
         }
-        self.last_tick_exception = entry
-        return entry
+        from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import record_action_decision
 
-    @staticmethod
-    def _is_integrate_fault(result: dict[str, Any]) -> bool:
-        """True when an integrate result is an integration *fault*, not a verdict."""
-        status = str(result.get("status") or "").strip().lower()
-        if status == "failed":
-            return True
-        err_class = str(result.get("error_class") or "").strip()
-        return err_class in _INTEGRATE_FAULT_ERROR_CLASSES
-
-    def record_kernel_integrate_result(self, result: dict[str, Any]) -> dict[str, Any] | None:
-        """Record an integrate result and capture the gate's verdict on the KERNEL timeline.
-
-        Every integrate settlement passes through here, so the verdict is captured once rather than at each caller.
-        """
-        from ..kernel import kernel_decisions as _m
-
-        entry = _m.record_kernel_integrate_result(self, result)
-        self._record_integrate_verdict_on_timeline(entry)
-        return entry
-
-    def _record_integrate_verdict_on_timeline(self, entry: dict[str, Any] | None) -> None:
-        """Mirror one settled integrate verdict onto the KERNEL timeline."""
-        if not isinstance(entry, dict):
-            return
-        from hyperloom.inference_optimizer.breakdown.recorder import kernel_event
-        from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import IntegrateVerdict
-
-        last = (entry.get("attempts") or [{}])[-1]
-        last = last if isinstance(last, dict) else {}
-        rejected = entry.get("rejected")
-        cycle = int(getattr(self, "macro_cycle", 0) or 0)
-        integration_id = str(entry.get("integration_id") or "")
-        kernel_event.record_integrate_verdict(
-            macro_cycle=cycle,
-            verdict=IntegrateVerdict(
-                integration_id=integration_id,
-                kernel_id=str(entry.get("kernel_id") or ""),
-                decision=str(entry.get("last_decision") or ""),
-                status=str(entry.get("last_status") or ""),
-                attempt_count=entry.get("attempt_count"),
-                fault_count=entry.get("fault_count"),
-                gain_pct=entry.get("best_gain_pct"),
-                accuracy_pass=last.get("accuracy_pass"),
-                validation_tier=str(last.get("validation_tier") or ""),
-                patch_path=str(entry.get("patch_path") or ""),
-                target_file=str(entry.get("target_file") or ""),
-                error_class=str(entry.get("last_error_class") or ""),
-                rejected_reason=str(rejected.get("reason") or "") if isinstance(rejected, dict) else "",
-                retryable=bool(entry.get("retryable")),
-                settled_at=str(entry.get("updated_at") or ""),
-                extra_server_args=str(entry.get("extra_server_args") or ""),
-                basis=str(entry.get("basis") or ""),
-                alignment_status=str(entry.get("alignment_status") or ""),
-                # Absent means attributable; a writer that cannot pin the gain on this kernel says so.
-                gain_attributed=bool(entry.get("validated", True)),
-            ),
+        record_action_decision(
+            phase=str(getattr(self, "phase", "") or "unphased"),
+            macro_cycle=int(getattr(self, "macro_cycle", 0) or 0),
+            task_id=attempt.task_id,
+            decision=attempt.decision,
         )
-        kernel_event.record_integrate_axis(
-            macro_cycle=cycle, integration_id=integration_id, graded_objective=str(last.get("graded_objective") or "")
-        )
-
-    @property
-    def roofline_snapshot_id(self) -> int:
-        """Counter of the newest roofline snapshot, or 0 before the first one."""
-        raw = (self.last_trace_analyze or {}).get("roofline_snapshot_id")
-        return int(raw) if isinstance(raw, int) else 0
-
-    # Per-action audit (kernel parity for non-kernel actions)
-    @staticmethod
-    def _truncate_excerpt(value: Any, *, limit: int = 1200) -> str | None:
-        """Coerce ``value`` to str and trim to ``limit`` chars; None for falsy inputs (renderer shows ``err=(none)``)."""
-        if value is None:
-            return None
-        text = redact_secret_values(str(value))
-        if not text:
-            return None
-        if len(text) <= limit:
-            return text
-        return text[:limit]
-
-    def _common_result_fields(self, result: dict[str, Any]) -> dict[str, Any]:
-        """Build the failure/diagnostic fields shared by the attempt + failure logs."""
-        return {
-            "error_class": (str(result.get("error_class")) if result.get("error_class") else None),
-            "error_excerpt": self._truncate_excerpt(result.get("error")),
-            "stderr_tail": tail_excerpt(result.get("error"), limit=1000),
-            "stderr_log_path": (str(result.get("stderr_log_path")) if result.get("stderr_log_path") else None),
-            "workspace": (str(result.get("workspace")) if result.get("workspace") else None),
-            "raw_result_path": (str(result.get("raw_result_path")) if result.get("raw_result_path") else None),
-            "reported_success": result.get("reported_success"),
-            "variant_name": (str(result.get("variant_name")) if result.get("variant_name") else None),
-            "failure_id": result.get("failure_id"),
-        }
-
-    def record_action_attempt(self, action: str, attempt: ActionAttempt) -> dict[str, Any] | None:
-        """Append one attempt to ``<action>_attempts`` and refresh ``last_<action>``. Entry schema {ts, task_id, status, decision, key_metric, key_metric_kind, workspace, error_class, error_excerpt, stderr_tail, stderr_log_path, raw_result_path, reported_success, variant_name, extras}. Returns the entry, or None when ``action`` not in the audit set (kernel_agent-owned actions use bespoke recorders). Does NOT call :meth:`save`."""
-        if action not in _AUDIT_ACTIONS:
-            return None
-        attempts_attr = f"{action}_attempts"
-        last_attr = f"last_{action}"
-        result = attempt.result or {}
-        metric_key, metric_kind = _KEY_METRIC_MAP[action]
-        raw_metric = result.get(metric_key)
-        try:
-            key_metric: float | None = float(raw_metric) if isinstance(raw_metric, (int, float)) else None
-        except (TypeError, ValueError):
-            key_metric = None
-        entry: dict[str, Any] = {
-            "ts": now_iso(),
-            "task_id": str(attempt.task_id or ""),
-            "status": str(attempt.status or ""),
-            "decision": str(attempt.decision or ""),
-            "key_metric": key_metric,
-            "key_metric_kind": metric_kind,
-            **self._common_result_fields(result),
-            "extras": dict(attempt.extras or {}),
-        }
-        history: list[dict[str, Any]] = list(getattr(self, attempts_attr) or [])
-        history.append(entry)
-        if len(history) > _DEFAULT_ATTEMPTS_HISTORY:
-            history = history[-_DEFAULT_ATTEMPTS_HISTORY:]
-        setattr(self, attempts_attr, history)
-        setattr(self, last_attr, dict(entry))
-        if action == "baseline":
-            from hyperloom.inference_optimizer.breakdown.recorder.baseline_event import record_action_decision
-
-            record_action_decision(
-                phase=str(getattr(self, "phase", "") or "unphased"),
-                macro_cycle=int(getattr(self, "macro_cycle", 0) or 0),
-                task_id=str(entry.get("task_id") or ""),
-                decision=str(entry.get("decision") or ""),
-            )
-        return entry
-
-    def record_action_failure(
-        self,
-        *,
-        action: str,
-        task_id: str,
-        result: dict[str, Any] | None,
-        max_history: int = _DEFAULT_LAST_FAILURES,
-    ) -> dict[str, Any]:
-        """Append one rich failure record to :attr:`last_action_failures` for self-correction; invoked for EVERY unpromotable task kind, unlike :meth:`record_action_attempt`."""
-        result = result or {}
-        entry: dict[str, Any] = {
-            "ts": now_iso(),
-            "action": str(action or ""),
-            "task_id": str(task_id or ""),
-            **self._common_result_fields(result),
-        }
-        history = list(self.last_action_failures or [])
-        history.append(entry)
-        if len(history) > max_history:
-            history = history[-max_history:]
-        self.last_action_failures = history
-        return entry
-
-    def record_failure_evidence(self, fe: "dict[str, Any]") -> None:
-        """Append one structured failure packet to :attr:`failures` (last-wins on ``failure_id``); mirrored to ``<session_dir>/reports/failures/`` so it survives the bounded list."""
-        fid = str(fe.get("failure_id") or "")
-        history = [e for e in (self.failures or []) if e.get("failure_id") != fid]
-        history.append(fe)
-        self.failures = history[-_DEFAULT_LAST_FAILURES:]
-
-        session_dir = getattr(self, "_session_dir", None)
-        if session_dir:
-            from hyperloom.inference_optimizer.session.session_paths import failure_evidence_path
-
-            try:
-                atomic_write_json(failure_evidence_path(session_dir, fid), fe)
-            except OSError:
-                log.debug("failure evidence mirror failed for %s", fid, exc_info=True)
-
-    def find_failure(self, failure_id: str) -> "dict[str, Any] | None":
-        """Return the :attr:`failures` entry for ``failure_id``, else ``None``."""
-        fid = str(failure_id or "").strip()
-        for entry in reversed(self.failures or []):
-            if entry.get("failure_id") == fid:
-                return entry
-        return None
-
-    def failures_for_task(self, task_id: str) -> "list[dict[str, Any]]":
-        """Return the ``task_id`` entries from :attr:`failures`, newest first."""
-        tid = str(task_id or "").strip()
-        return [e for e in reversed(self.failures or []) if e.get("task_id") == tid]
-
-    def record_conc_sweep(self, result: dict[str, Any]) -> None:
-        """Record the concurrency sweep's completion into ``last_conc_sweep``."""
-        if not isinstance(result, dict):
-            return
-        self.last_conc_sweep = {
-            "ts": now_iso(),
-            "status": str(result.get("status") or "succeeded"),
-            "skip_reason": str(result.get("skip_reason") or ""),
-            "was_skipped": bool(result.get("was_skipped", False)),
-            "budget_exhausted": bool(result.get("budget_exhausted", False)),
-            "summary": dict(result.get("summary") or {}),
-            "workspace": str(result.get("workspace") or ""),
-        }
-        status = str(self.last_conc_sweep.get("status") or "").lower()
-        if status in ("succeeded", "partial", "completed") and not self.last_conc_sweep.get("was_skipped"):
-            self.last_conc_sweep_watermark = {
-                **self.last_conc_sweep,
-                "cumulative_gain_validated_at_record": float(getattr(self, "cumulative_gain_validated", 0.0) or 0.0),
-            }
 
     # No action-score API; ``increment_tick`` is a pure monotonic counter for plateau/phase budget math.
     def increment_tick(self) -> int:
