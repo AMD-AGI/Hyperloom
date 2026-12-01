@@ -470,7 +470,7 @@ class RealToolbox:
         return tuple([entry.request_id for entry in pending if await self._withdraw(entry, reason)])
 
     def cancel_tool_jobs(self, branch_id: str) -> int:
-        """Cancel the tool jobs (profile, roofline, build, kernel_tune, ...) ``branch_id`` started or joined and that have
+        """Cancel the tool jobs (profile, roofline, build, knob_tune, ...) ``branch_id`` started or joined and that have
         not ended; its queued and running tests are left as they are. A shared analysis other branches still wait on runs
         on for them, without ``branch_id``. Returns how many were cancelled."""
 
@@ -516,13 +516,12 @@ class RealToolbox:
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
     ) -> str:
-        """Start ``tracelens``, ``roofline`` or ``kernel_tune`` (those of :attr:`analysis_tools`) for ``branch``; returns the job id at once.
+        """Start ``tracelens``, ``roofline`` or another tool of :attr:`analysis_tools` for ``branch``; returns the job id at once.
 
         The commit of ``tracelens`` and ``roofline`` is the head of the branch in the experiment repository, read here at
         submission; it is never taken from ``params``. ``profile_request_id`` is kept only for a PROFILE test of that
-        commit's recipe, whichever branch ran it. ``kernel_tune`` reads the landed output of the test ``params`` names (the blackboard's record
-        of it) and leases a card of the toolbox for the job, which ``lease_leaves_no_measurement`` refuses when the card
-        cannot be spared.
+        commit's recipe, whichever branch ran it. ``knob_tune`` leases a card of the toolbox for each timed round, which
+        ``lease_leaves_no_measurement`` refuses when the card cannot be spared.
 
         An analysis of a profile test is one job per profile test and tool, whichever branch asks: a
         job of that pair that is running is joined (its result goes to every branch that asked) and one that succeeded is
