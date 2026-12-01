@@ -13,7 +13,13 @@ from dataclasses import dataclass
 from hyperloom.common.gain_math import finite_score
 from hyperloom.common.gain_math import gain_pct
 from hyperloom.common.perf_metric import GRADED_OUTPUT
-from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, AccuracyVerdict, Judgement, Verdict
+from hyperloom_multibranch.contracts.judgement import (
+    ACCURACY_SCORE,
+    WARMUP_OUTPUT,
+    AccuracyVerdict,
+    Judgement,
+    Verdict,
+)
 from hyperloom_multibranch.rulegate.accuracy import inferencex_accuracy_ok
 
 # With the retest, at a 1% spread and three baselines (simulated): about 6% of no-op candidates get committed and about
@@ -43,6 +49,14 @@ SPEED_GATES = frozenset({GAIN_BELOW_THRESHOLD, GAIN_NOT_CONFIRMED})
 DROPPED_REQUESTS = "dropped_requests"
 #: The long-context check dropped beyond its own sampling noise below the root's reading.
 LONG_CONTEXT_DROPPED = "long_context_dropped"
+# The measured round sends the warmup round's prompts again to the same server, so a change that keeps state across
+# requests (an n-gram table, a prefix cache) reads faster in it than in the warmup only for having seen them. In a 12h
+# session the measured/warmup throughput ratios of tests without such state stayed within 0.98-1.04, about 6% apart,
+# while a change keeping an n-gram table across requests raised its ratio 22% over its parent's. The ratio is held to
+# the parent's, never to 1, so a parent that already keeps such state condemns none of its children.
+REPLAY_RISE = 0.10
+#: A gain that held while the measured/warmup throughput ratio rose more than ``REPLAY_RISE`` over the parent's.
+REPLAYED_WARMUP = "replayed_warmup"
 _ACCURACY = "accuracy"
 
 
@@ -99,16 +113,19 @@ class DispersionThreshold:
 @dataclass(frozen=True)
 class InferenceXReading:
     """One bench-eval-bench test: its graded throughput, the eval score measured in the same sandbox (``None`` for an
-    explore that skipped the eval), the requests its graded rounds sent but did not complete, and whether its
-    long-context check dropped below the root's."""
+    explore that skipped the eval), the requests its graded rounds sent but did not complete, whether its
+    long-context check dropped below the root's, and its warmup round's throughput (``None`` without one)."""
 
     throughput: float
     accuracy: float | None
     dropped: int = 0
     long_context_dropped: bool = False
+    warmup: float | None = None
 
     def __post_init__(self) -> None:
         _checked(self.throughput)
+        if self.warmup is not None:
+            _checked(self.warmup)
         if self.accuracy is not None and finite_score(self.accuracy) is None:
             raise ValueError(f"an eval score must be a finite number, got {self.accuracy!r}")
         if self.dropped < 0:
@@ -134,8 +151,23 @@ class InferenceXBaseline:
             raise ValueError(f"a baseline needs a positive bar and a finite eval score, got {self!r}")
 
 
-def _recorded(throughput: float, accuracy: float | None) -> dict[str, float]:
-    return {GRADED_OUTPUT: throughput} if accuracy is None else {GRADED_OUTPUT: throughput, ACCURACY_SCORE: accuracy}
+def _recorded(throughput: float, accuracy: float | None, warmup: float | None) -> dict[str, float]:
+    recorded = {GRADED_OUTPUT: throughput}
+    if accuracy is not None:
+        recorded[ACCURACY_SCORE] = accuracy
+    if warmup is not None:
+        recorded[WARMUP_OUTPUT] = warmup
+    return recorded
+
+
+def replayed_warmup(candidate: Mapping[str, float], parent: Mapping[str, float]) -> bool:
+    """Whether ``candidate``'s measured/warmup throughput ratio rose more than ``REPLAY_RISE`` over ``parent``'s; never
+    when either records no warmup throughput (no warmup round, a record kept before it was)."""
+    if not (candidate.get(WARMUP_OUTPUT, 0.0) > 0 and parent.get(WARMUP_OUTPUT, 0.0) > 0):
+        return False
+    ratio = candidate[GRADED_OUTPUT] / candidate[WARMUP_OUTPUT]
+    parent_ratio = parent[GRADED_OUTPUT] / parent[WARMUP_OUTPUT]
+    return ratio / parent_ratio - 1.0 > REPLAY_RISE
 
 
 def compare(
@@ -151,7 +183,7 @@ def compare(
         accuracy = AccuracyVerdict.NOT_MEASURED
     else:
         accuracy = AccuracyVerdict.measured(inferencex_accuracy_ok(baseline.accuracy, reading.accuracy))
-    recorded = _recorded(reading.throughput, reading.accuracy)
+    recorded = _recorded(reading.throughput, reading.accuracy, reading.warmup)
     if gain > bar:
         return Judgement(Verdict.NEEDS_CONFIRM, gain, bar, (request_id,), recorded, accuracy, reading.defects)
     verdict = Verdict.REGRESSED if gain < -bar or reading.defects else Verdict.FLAT
@@ -173,6 +205,10 @@ def confirm(
     improved when neither showed a defect (a failed accuracy gate, dropped requests, a long-context drop), blocked when both showed the same one, and inconclusive otherwise. After a first
     measurement that skipped its eval, the retest's eval is the only one, so its failure blocks the gain. A blocked judgement names the performance defects both showed; the accuracy gate is
     in ``accuracy``.
+
+    A gain that holds while its measured/warmup throughput ratio rose past the parent's (:func:`replayed_warmup`) is
+    inconclusive whatever its defects, refused by ``REPLAYED_WARMUP``: its measured rounds read it for replaying the
+    warmup's prompts, and no repair of a defect makes that a gain.
     """
     if first.verdict is not Verdict.NEEDS_CONFIRM:
         raise ValueError(f"only a provisional judgement is retested, not a {first.verdict.value} one")
@@ -183,7 +219,10 @@ def confirm(
     scores = (reading.accuracy,)
     if not unmeasured:
         scores = (first.recorded_value[ACCURACY_SCORE], *scores)
-    recorded = _recorded((first.recorded_value[GRADED_OUTPUT] + reading.throughput) / 2.0, sum(scores) / len(scores))
+    warmup = first.recorded_value.get(WARMUP_OUTPUT)
+    warmup = None if warmup is None or reading.warmup is None else (warmup + reading.warmup) / 2.0
+    throughput = (first.recorded_value[GRADED_OUTPUT] + reading.throughput) / 2.0
+    recorded = _recorded(throughput, sum(scores) / len(scores), warmup)
     gain = _gain(recorded[GRADED_OUTPUT], parent)
     request_ids = (*first.request_ids, request_id)
     accuracy_ok = inferencex_accuracy_ok(baseline.accuracy, reading.accuracy)
@@ -191,6 +230,9 @@ def confirm(
     accuracy = AccuracyVerdict.measured(accuracy_ok and first_ok)
     seen = tuple(dict.fromkeys((*first.refused_by, *reading.defects)))
     if gain > bar and _gain(reading.throughput, parent) > 0:
+        if replayed_warmup(recorded, parent):
+            refused_by = (*seen, REPLAYED_WARMUP)
+            return Judgement(Verdict.INCONCLUSIVE, gain, bar, request_ids, recorded, accuracy, refused_by)
         before = {*first.refused_by, *(() if first_ok else (_ACCURACY,))}
         after = {*reading.defects, *(() if accuracy_ok else (_ACCURACY,))}
         if before & after:
@@ -210,10 +252,13 @@ __all__ = [
     "GAIN_NOT_CONFIRMED",
     "MIN_BASELINES",
     "NOISE_MULTIPLE",
+    "REPLAYED_WARMUP",
+    "REPLAY_RISE",
     "SPEED_GATES",
     "DispersionThreshold",
     "InferenceXBaseline",
     "InferenceXReading",
     "compare",
     "confirm",
+    "replayed_warmup",
 ]

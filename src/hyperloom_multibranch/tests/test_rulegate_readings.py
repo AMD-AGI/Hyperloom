@@ -20,6 +20,7 @@ from hyperloom_multibranch.rulegate.readings import (
     agentx_reading,
     dropped_requests,
     inferencex_reading,
+    unscored_reading,
 )
 
 STRICT, FLEXIBLE, _, ACC = ACCURACY_METRICS
@@ -52,7 +53,27 @@ def test_inferencex_reads_the_measure_rounds_at_the_graded_concurrency_and_the_s
         RoundValue(MEASURE, CONC, {GRADED_OUTPUT: 1020.0}),
         RoundValue(MEASURE, 128, {GRADED_OUTPUT: 1800.0}),
     )
-    assert inferencex_reading(result, CONC) == InferenceXReading(1010.0, 0.61)
+    assert inferencex_reading(result, CONC) == InferenceXReading(1010.0, 0.61, warmup=500.0)
+
+
+@pytest.mark.parametrize(
+    ("warmups", "warmup"),
+    [
+        ((), None),
+        ((RoundValue("warmup", 128, {GRADED_OUTPUT: 900.0}),), None),
+        ((RoundValue("warmup", CONC, {GRADED_INTVTY_P50: 40.0}),), None),
+        ((RoundValue("warmup", CONC, {GRADED_OUTPUT: 0.0}),), None),
+        (
+            (RoundValue("warmup", CONC, {GRADED_OUTPUT: 500.0}), RoundValue("warmup", 128, {GRADED_OUTPUT: 900.0})),
+            500.0,
+        ),
+    ],
+    ids=["no-warmup", "other-concurrency", "no-throughput", "zero-throughput", "graded-concurrency"],
+)
+def test_the_warmup_throughput_is_read_at_the_graded_concurrency_and_left_out_when_unusable(warmups, warmup):
+    result = _result(*warmups, RoundValue(MEASURE, CONC, {GRADED_OUTPUT: 1000.0}))
+    assert inferencex_reading(result, CONC) == InferenceXReading(1000.0, 0.61, warmup=warmup)
+    assert unscored_reading(result, CONC) == InferenceXReading(1000.0, None, warmup=warmup)
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ from hyperloom.contracts.measurement import (
 from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom_multibranch.contracts.fork import AdmissionStatus
-from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, AccuracyVerdict, Verdict
+from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, WARMUP_OUTPUT, AccuracyVerdict, Verdict
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, RetractionRef
 from hyperloom_multibranch.contracts.blackboard.vocab import (
@@ -200,7 +200,7 @@ async def test_a_gain_is_retested_on_another_node_and_lands_on_its_branch(sessio
 
     record = await session.runtime.record(first)
     assert record.judgement.verdict is Verdict.IMPROVED
-    assert set(record.judgement.recorded_value) == {GRADED_OUTPUT, ACCURACY_SCORE}
+    assert set(record.judgement.recorded_value) == {GRADED_OUTPUT, ACCURACY_SCORE, WARMUP_OUTPUT}
     assert (record.conclusion, record.commit_id) == (Conclusion.COMMITTED, await session.repo.head(BRANCH))
     assert (await session.runtime.record(retest.request_id)).result.sandbox.node_name != first_node
     (notice,) = await session.notices()
@@ -814,7 +814,7 @@ async def test_a_candidate_measured_without_an_eval_below_the_bar_is_recorded_wi
     record = await skipping.runtime.record(first)
     assert record.conclusion is Conclusion.RECORDED_ONLY
     assert record.judgement.accuracy is AccuracyVerdict.NOT_MEASURED
-    assert set(record.judgement.recorded_value) == {GRADED_OUTPUT}
+    assert set(record.judgement.recorded_value) == {GRADED_OUTPUT, WARMUP_OUTPUT}
     assert skipping.retests() == []
 
 

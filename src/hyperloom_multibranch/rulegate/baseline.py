@@ -20,12 +20,12 @@ from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
 )
 from hyperloom.contracts.measurement import Purpose, TestResult
-from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE
+from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, WARMUP_OUTPUT
 from hyperloom_multibranch.contracts.blackboard.interfaces import CommitQuery, GateRecords
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom_multibranch.rulegate.accuracy import baseline_accuracy
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
-from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold, InferenceXBaseline
+from hyperloom_multibranch.rulegate.inferencex import DispersionThreshold, InferenceXBaseline, InferenceXReading
 from hyperloom_multibranch.rulegate.readings import UnreadableResult, agentx_reading, inferencex_reading
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,8 @@ async def write_inferencex_baseline(
     store: GateRecords, root_commit: str, baselines: Sequence[TestRecord], concurrency: int
 ) -> BaselineRecord:
     """Fewer than two baselines, or a mean eval score below the floor, fails PRELUDE. The root's value and the bar are read
-    from the baselines :attr:`DispersionThreshold.kept` keeps, all but one far off the others."""
+    from the baselines :attr:`DispersionThreshold.kept` keeps, all but one far off the others; so is the warmup round's
+    throughput, recorded when every one of them ran a warmup round."""
     results = [_root_result(record, root_commit) for record in baselines]
     readings = [inferencex_reading(result, concurrency) for result in results]
     throughputs = tuple(reading.throughput for reading in readings)
@@ -49,9 +50,13 @@ async def write_inferencex_baseline(
             "the root's baselines %s leave out one far off the others: the bar reads %s", throughputs, threshold.kept
         )
     accuracy = baseline_accuracy([reading.accuracy for reading in readings])
+    values = {GRADED_OUTPUT: statistics.fmean(threshold.kept), ACCURACY_SCORE: accuracy}
+    warmups = [reading.warmup for reading in _kept(readings, threshold.kept)]
+    if all(warmup is not None for warmup in warmups):
+        values[WARMUP_OUTPUT] = statistics.fmean(warmups)
     record = BaselineRecord(
         root_commit,
-        values={GRADED_OUTPUT: statistics.fmean(threshold.kept), ACCURACY_SCORE: accuracy},
+        values=values,
         dispersion_pct={GRADED_OUTPUT: threshold.spread_pct},
         threshold_pct={GRADED_OUTPUT: threshold.threshold_pct},
         request_ids=tuple(record.request_id for record in baselines),
@@ -90,6 +95,17 @@ def _agentx_record(root_commit: str, reading: Mapping[str, float], objective: Ag
         threshold_pct={objective.metric: objective.bar_pct},
         request_ids=(),
     )
+
+
+def _kept(readings: Sequence[InferenceXReading], kept: tuple[float, ...]) -> list[InferenceXReading]:
+    """The readings whose throughputs are ``kept``."""
+    left = list(kept)
+    found = []
+    for reading in readings:
+        if reading.throughput in left:
+            left.remove(reading.throughput)
+            found.append(reading)
+    return found
 
 
 def _root_result(record: TestRecord, root_commit: str) -> TestResult:
