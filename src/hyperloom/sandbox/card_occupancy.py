@@ -54,13 +54,13 @@ a card that does not pair in full, the foreign holder is within 1 GiB (twice the
 nearest it, and the tolerance re-pairing may add) of what a process left free reports there, however many are left free
 on the card; on a card that pairs in full, no re-pairing bound applies and it is within the tolerance for each holder of
 the card of what the process it stands in for reports. Ranks whose files say as much on every card (a loading server)
-can pass it on from card to card, up to 512 MiB further for each card it passes through, as the bound is per card. Where
-the test's own holders drift from their files no fixed distance holds: a re-pairing through such a holder can carry the
-foreign holder up to twice that holder's drift further; what holds then is that each holder is within the tolerance of
-the figure it pairs with. A foreign holder that no process of the test left free comes near is counted at any size on a
-card with several holders. None of this bounds the lone holder of a card while the test runs: it is the one resident
-allowed there and passes at any size up to what the test's files report on that card plus the tolerance, beyond which
-its memory is unaccounted for (below).
+can pass it on from card to card, up to 512 MiB further for each holder of each card it passes through, as a card that
+pairs in full has no re-pairing bound of its own. Where the test's own holders drift from their files no fixed distance
+holds: a re-pairing through such a holder can carry the foreign holder up to twice that holder's drift further; what
+holds then is that each holder is within the tolerance of the figure it pairs with. A foreign holder that no process of
+the test left free comes near is counted at any size on a card with several holders. None of this bounds the lone holder
+of a card while the test runs: it is the one resident allowed there and passes at any size up to what the processes of
+this container report on that card plus the tolerance, beyond which its memory is unaccounted for (below).
 Beyond that pairing, what the test's processes report on a card's render node does not count as holders of that card: a
 rank of a server with several reports its whole memory on every render node of the server, while the kernel lists it on
 its own card only. A holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only
@@ -344,13 +344,13 @@ class CardReading:
         holder is within 1 GiB (twice the tolerance) of what a process left free reports there, however many are left
         free on the card, where the card does not pair in full; where it does, it is within the tolerance for each
         holder of the card of what the process it stands in for reports. Ranks whose files say as much on every card can
-        pass it on from card to card, up to the tolerance further for each card it passes through. Where the test's own
-        holders drift from their files no fixed distance holds: a re-pairing through such a holder can carry it up to
-        twice that holder's drift further. The bound refuses a card of the test only where it does not pair in full, its
-        own holders sit nearer another process's figure than their own and pairing them back adds more than the
-        tolerance, unless the card passes by a launcher's place. A card with one holder is not looked at here: its lone
-        holder passes at any size up to what the test's files report on the card plus the tolerance
-        (:meth:`_excess_on`).
+        pass it on from card to card, up to the tolerance further for each holder of each card it passes through. Where
+        the test's own holders drift from their files no fixed distance holds: a re-pairing through such a holder can
+        carry it up to twice that holder's drift further. The bound refuses a card of the test only where it does not
+        pair in full, its own holders sit nearer another process's figure than their own and pairing them back adds more
+        than the tolerance, unless the card passes by a launcher's place. A card with one holder is not looked at here:
+        its lone holder passes at any size up to what the processes of this container report on the card plus the
+        tolerance (:meth:`_excess_on`).
 
         The test's open DRM files on a card's render node do not raise what is allowed there: each rank of a server with
         several reports its whole memory on every render node of the server, while the kernel lists it on its own card
@@ -538,10 +538,11 @@ def _pairs(holders: Sequence[Holder], memory: Mapping[int, Mapping[int, int]]) -
     the test's own holders at their files, a foreign holder stays within twice the tolerance of a process left free on
     its card, however many are left free there, where the card does not pair in full, and within the tolerance for each
     holder of the card of the process it stands in for where it does; a rank whose files say as much on every card
-    passes it on up to the tolerance further for each card it passes through; where the test's own holders drift from
-    their files no fixed distance holds. A card's lone holder is not bounded by this (:meth:`CardReading._crowded` does
-    not look at it). The count is exact: each card's pairings are tried in full and the cards are joined over the sets
-    of several-card processes they use (the holders and processes of a round are few)."""
+    passes it on up to the tolerance further for each holder of each card it passes through; where the test's own
+    holders drift from their files no fixed distance holds. A card's lone holder is not bounded by this
+    (:meth:`CardReading._crowded` does not look at it). The count is exact: each card's pairings are tried in full and
+    the cards are joined over the sets of several-card processes they use (the holders and processes of a round are
+    few)."""
     expected = {process: _own_cards(on) for process, on in memory.items()}
     states: dict[frozenset[int], int] = {frozenset(): 0}
     for card in sorted({holder.card for holder in holders}):
