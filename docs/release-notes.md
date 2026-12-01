@@ -72,13 +72,18 @@ it.
   sandbox service directly is not a supported hosted deployment. See
   [Upgrade](reference/upgrade.md) and
   [Environment variables](reference/environment-variables.md).
-- **`E2BSandboxProvider` no longer takes `workspace=`, and
-  `hyperloom.sandbox.socket.WORKSPACE_KEY` is removed.** The provider no
-  longer adds `agent-sandbox.io/workspace` to a create's metadata, and a
-  `workspace_required` refusal is raised as the service's own `SandboxDenied`
-  instead of one naming `HYPERLOOM_SANDBOX_WORKSPACE`. A caller whose key
-  must name a workspace puts the metadata key on its creates itself; a Claw
-  grant's key names its own. See [Upgrade](reference/upgrade.md).
+- **Python names removed from public packages.** `E2BSandboxProvider` no
+  longer takes `workspace=` and `hyperloom.sandbox.socket.WORKSPACE_KEY` is
+  gone (the provider no longer adds `agent-sandbox.io/workspace` to a create's
+  metadata; a caller whose key must name a workspace puts it there itself);
+  the root of `hyperloom.contracts` re-exports nothing (import from
+  `hyperloom.contracts.measurement`); `append_nofollow` and `file_identity`
+  leave `hyperloom_common.fs_utils`; `compile_environment` gives way to
+  `EnvironmentCompiler(...).compile(...)`; `HostedConfig` drops
+  `allow_unsigned`, `nodes`, `runner_version` and `should_stop`, and
+  `HostedMeasurementBackend` its `events=`; `McpServerConfig` drops
+  `host_token=`. Each has its replacement in
+  [Upgrade](reference/upgrade.md).
 - **The sandbox socket's `Role` is `measurement` or `dev`.** The `subrun`
   role is gone from `hyperloom.sandbox.socket.Role`, so a local template
   declared with it is refused. No Hyperloom code ever created a sub-run

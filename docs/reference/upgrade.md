@@ -364,15 +364,36 @@ the run a SaFE key that reaches the sandbox service directly is not a supported
 hosted deployment: such a key's creates now fail with `workspace_required`.
 Hand the run a Claw grant instead, and drop the variable.
 
-### Required: `E2BSandboxProvider` drops `workspace=` and `socket.WORKSPACE_KEY`
+### Required: Python names removed from public packages
 
-`hyperloom.sandbox.e2b.E2BSandboxProvider` no longer takes `workspace=`, and
-`hyperloom.sandbox.socket.WORKSPACE_KEY` no longer exists: passing the keyword
-fails with `TypeError`, and importing the name fails with `ImportError`. The
-provider no longer adds `agent-sandbox.io/workspace` to a create's metadata,
-and a `workspace_required` refusal is raised as the service's own
-`SandboxDenied`. A caller whose key must name a workspace puts
-`agent-sandbox.io/workspace` in its own create metadata.
+Each name below is gone. Passing a removed keyword fails with `TypeError`;
+importing a removed name fails with `ImportError`. Nothing inside Hyperloom
+uses any of them any more.
+
+- `hyperloom.sandbox.e2b.E2BSandboxProvider(workspace=)` and
+  `hyperloom.sandbox.socket.WORKSPACE_KEY`: the provider no longer adds
+  `agent-sandbox.io/workspace` to a create's metadata, and a
+  `workspace_required` refusal is raised as the service's own
+  `SandboxDenied`. A caller whose key must name a workspace puts
+  `agent-sandbox.io/workspace` in its own create metadata.
+- The re-exports at the root of `hyperloom.contracts` (`AccuracyValue`,
+  `AttachmentRef`, `Attempt`, `FailureClass`, `MeasurementError`, `Purpose`,
+  `RoundValue`, `SandboxFacts`, `TestKind`, `TestRequest`, `TestResult`,
+  `Validity`): import them from `hyperloom.contracts.measurement`.
+- `hyperloom_common.fs_utils.append_nofollow` and `file_identity`: no
+  replacement; keep writing to the handle `create_nofollow` returned instead
+  of reopening the file.
+- `hyperloom.measure.compile.compile_environment(recipe, delta, blobs=...,
+  active_image_digest=..., locator=...)`: use
+  `EnvironmentCompiler(blobs, active_image_digest, locator=...).compile(recipe, delta)`.
+- `hyperloom.measure.hosted.HostedConfig` options `allow_unsigned`, `nodes`,
+  `runner_version` and `should_stop`, and `HostedMeasurementBackend(events=)`:
+  drop them. A result is never accepted without a verified signature (the
+  option only ever refused `True`); the other options and the events sink
+  were read by nothing.
+- `hyperloom.hosted.mcp_server.McpServerConfig(host_token=)`: there is no host
+  token any more; issue a token per specialist with
+  `McpServer.issue_token(specialist, branch)`.
 
 ### Required: the sandbox socket's `Role` drops `subrun`
 
