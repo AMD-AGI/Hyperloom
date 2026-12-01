@@ -17,8 +17,8 @@ introduces or changes a context-copying draft is refused before it runs:
   ``model`` of ``ngram`` / ``[ngram]`` with no method, which vLLM resolves to ``ngram``; the JSON object and its dotted
   ``--speculative-config.<key>`` flags alike;
 * SGLang ``--speculative-algorithm NGRAM``;
-* llama-server ``--spec-type`` with an ``ngram-*`` entry in its list, or ``LLAMA_ARG_SPEC_TYPE`` where the argv
-  names no type.
+* llama-server ``--spec-type`` with an ``ngram-*`` entry in its list, ``--spec-default`` (``ngram-mod``), or
+  ``LLAMA_ARG_SPEC_TYPE``, whose entries add to the argv's as every setting does.
 
 Model-based drafts (MTP, EAGLE, a draft model, DFlash/DSpark) are not affected. Neither is a base that already copies:
 the operator chose it, and a candidate that leaves its speculative settings as they are is graded against a base that
@@ -59,7 +59,13 @@ _LLAMACPP_COPY_PREFIX = "ngram"
 _VLLM_CONFIG_FLAG = "--speculative-config"
 _SGLANG_ALGORITHM_FLAG = "--speculative-algorithm"
 _LLAMACPP_TYPE_FLAG = "--spec-type"
-#: The variable llama-server reads ``--spec-type`` from when its argv does not give it.
+_LLAMACPP_DEFAULT_FLAG = "--spec-default"
+#: The type ``--spec-default`` turns on (``ngram-mod`` with n_match 24, n_min 48, n_max 64 in llama.cpp's
+#: ``common/arg.cpp``).
+_LLAMACPP_DEFAULT_TYPE = "ngram-mod"
+#: llama-server speculative flags that take no value.
+_LLAMACPP_BARE_FLAGS = frozenset({_LLAMACPP_DEFAULT_FLAG})
+#: The variable llama-server reads ``--spec-type`` from, ahead of its argv, whose types add to the variable's.
 _LLAMACPP_TYPE_ENV = "LLAMA_ARG_SPEC_TYPE"
 #: A ``key: value`` pair inside a ``--speculative-config`` value that is not valid JSON (a shell split strips the quotes).
 _LOOSE_PAIR = re.compile(r"""(?<![\w])["']?(method|model)["']?\s*:\s*["']?([\w\[\]-]+)""")
@@ -108,10 +114,11 @@ def _config_keys(value: str) -> dict[str, str]:
 
 
 def _method_in(text: str) -> str:
-    """The context-copying method one launch argv configures, the last setting of each flag winning like the engine."""
+    """The context-copying method one launch argv configures, read like the engine: vLLM and SGLang take the last
+    setting of each flag; llama-server adds up the types every flag and env gives."""
     vllm: dict[str, str] = {}
     sglang = ""
-    llamacpp = ""
+    llamacpp: list[str] = []
     for flag, value in _flag_values(_tokens(text)):
         name = flag.replace("_", "-").lower()
         if name == _VLLM_CONFIG_FLAG:
@@ -123,7 +130,9 @@ def _method_in(text: str) -> str:
         elif name == _SGLANG_ALGORITHM_FLAG:
             sglang = value
         elif name == _LLAMACPP_TYPE_FLAG:
-            llamacpp = value
+            llamacpp.extend(value.split(","))
+        elif name == _LLAMACPP_DEFAULT_FLAG:
+            llamacpp.append(_LLAMACPP_DEFAULT_TYPE)
     method = vllm.get("method", "").strip().lower()
     if method in _VLLM_COPY_METHODS:
         return method
@@ -131,7 +140,7 @@ def _method_in(text: str) -> str:
         return _NGRAM
     if sglang.strip().upper() in _SGLANG_COPY_ALGORITHMS:
         return sglang.strip().upper()
-    entries = (entry.strip().lower() for entry in llamacpp.split(","))
+    entries = (entry.strip().lower() for entry in llamacpp)
     return next((entry for entry in entries if entry.startswith(_LLAMACPP_COPY_PREFIX)), "")
 
 
@@ -139,7 +148,7 @@ def context_copy_method(argv: str, envs: Mapping[str, Any]) -> str:
     """The context-copying speculative-decoding method a launch configures, or ``""`` when it configures none.
 
     Read from the server argv and from every env value, since a server-args env (``EXTRA_VLLM_ARGS``) carries argv too.
-    llama-server's ``LLAMA_ARG_SPEC_TYPE`` is read as the flag it stands for, ahead of the argv, whose own wins.
+    llama-server's ``LLAMA_ARG_SPEC_TYPE`` is read as the flag it stands for, ahead of the argv, whose types add to it.
     """
     typed = envs.get(_LLAMACPP_TYPE_ENV)
     if typed:
@@ -157,8 +166,11 @@ def _speculative_settings(argv: str, envs: Mapping[str, Any]) -> frozenset[str]:
     for text in (argv, *(str(value) for value in envs.values())):
         tokens = str(text or "").split()
         for i, token in enumerate(tokens):
-            if _FLAG.fullmatch(token.split("=", 1)[0]) and _SPEC_FLAG.search(token):
-                following = tokens[i + 1] if i + 1 < len(tokens) and not tokens[i + 1].startswith("--") else ""
+            name = token.split("=", 1)[0]
+            if _FLAG.fullmatch(name) and _SPEC_FLAG.search(token):
+                bare = name.replace("_", "-").lower() in _LLAMACPP_BARE_FLAGS
+                takes_value = not bare and i + 1 < len(tokens) and not tokens[i + 1].startswith("--")
+                following = tokens[i + 1] if takes_value else ""
                 found.add(f"{token} {following}".strip())
     found.update(f"{name}={value}" for name, value in envs.items() if _SPEC_ENV.search(str(name)))
     return frozenset(found)
