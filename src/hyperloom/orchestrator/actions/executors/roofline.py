@@ -15,14 +15,15 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from hyperloom.common.provenance import detect_kineto_backend
+from hyperloom.common.tracelens_report import analysis_json_path
 from hyperloom_common.timeutil import now_iso
 from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
-from ._pd_combined_report import report_pd_profile
-from ._pd_role_trace import ROLE_STEADY_STATE_MODE, analyze_role_traces, hot_kernels
+from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
 from .trace_analyze import PD_ROLE_TRACE_KEY
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
@@ -625,6 +626,39 @@ def _pd_main_role(profiled: _ProfileOutcome) -> str:
     return next((role for role, path in role_traces.items() if path and path == profiled.trace_path), "")
 
 
+def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | None:
+    """The multi-trace analysis input of a PD profile with decode nodes and two or more nodes in all, else ``None``."""
+    node_traces = profile_result.get("role_node_traces")
+    if not isinstance(node_traces, dict) or not node_traces.get("decode"):
+        return None
+    if sum(len(paths or []) for paths in node_traces.values()) < 2:
+        return None
+    return {"role_node_traces": node_traces}
+
+
+def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:
+    """Each PD node's top kernels from the analysis's ``analysis.json``, the focus node carrying its warning codes.
+
+    A multi-trace analysis, one that built PD jobs, names its nodes ``<role>_<n>``; a single-trace analysis is
+    summarised under ``main_role``.
+    """
+    report = str(analysis.result.get("trace_report_path") or "")
+    if not report:
+        return {}
+    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
+    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
+    if pd_input:
+        node_traces = pd_node_traces(pd_input.get("role_node_traces") or {})
+    else:
+        node_traces = {main_role: str((profile_result.get("role_traces") or {}).get(main_role) or "")}
+    warnings = [
+        w
+        for w in analysis.result.get("trace_health_warnings") or []
+        if isinstance(w, dict) and w.get("code") and w.get("severity") != "info"
+    ]
+    return node_trace_summaries(analysis_json_path(report), node_traces, warnings)
+
+
 def _record_pd_compute_bound_skip(recorder: Any) -> None:
     """Record that a node-list PD session skips the compute-bound re-profile, which cannot drop its frozen DP flags."""
     log.info("roofline: node-list PD session; the compute-bound re-profile is skipped (frozen DP attention stays)")
@@ -758,12 +792,15 @@ class RooflineExecutor:
         if main_role:
             payload.setdefault("steady_state_mode", ROLE_STEADY_STATE_MODE[main_role])
             payload[PD_ROLE_TRACE_KEY] = True
+            pd_input = _pd_multi_trace_input(profiled.result)
+            if pd_input:
+                payload["pd_node_traces"] = pd_input
 
         analysis = await self._analyze(ctx, recorder, payload)
         if not isinstance(analysis, _AnalysisOutcome):
             return analysis
         if main_role:
-            await self._record_role_analyses(ctx, profiled, main_role, analysis, framework=arm.framework)
+            self.shared_state.last_trace_analyze_by_role = _pd_node_summaries(profiled.result, main_role, analysis)
         attribution_degraded = _flag_attribution_degraded(analysis.result, profiled.result)
         analysed = _AnalysedProfile(profiled, analysis)
         if _wants_compute_bound_reprofile(analysis.result):
@@ -772,25 +809,6 @@ class RooflineExecutor:
             else:
                 analysed = await self._compute_bound_reprofile(ctx, recorder, arm, analysis) or analysed
         return self._conclude(ctx, recorder, analysed, attribution_degraded=attribution_degraded, started=started)
-
-    async def _record_role_analyses(
-        self,
-        ctx: RunnerContext,
-        profiled: _ProfileOutcome,
-        main_role: str,
-        analysis: _AnalysisOutcome,
-        *,
-        framework: str,
-    ) -> None:
-        """Analyse the PD roles other than ``main_role``, record every role's summary on ``last_trace_analyze_by_role``,
-        then run the combined per-node TraceLens report."""
-        self.shared_state.last_trace_analyze_by_role = await analyze_role_traces(
-            profiled.result["role_traces"],
-            session_dir=Path(ctx.extra["session_dir"]),
-            framework=framework,
-            known={main_role: analysis.result},
-        )
-        await report_pd_profile(profiled.result, framework=framework, platform=self.shared_state.gpu_type)
 
     async def _profile_until_usable(
         self, ctx: RunnerContext, recorder: Any, arm: _ProfileArm

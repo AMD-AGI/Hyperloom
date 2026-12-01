@@ -6,20 +6,23 @@
 A server that maps its safetensors files and reads them by page faults reads a network file system one fault at a time,
 tens of MB/s per rank, where a few sequential streams read the same files at gigabytes per second.
 :class:`WeightPrefetch` reads the files the loader reads with a few streams in background threads, from the moment the
-server is spawned until it is ready, so that its faults find the pages cached. It reads them in the loader's order
+server is spawned until its caller stops it (when the server's log says every rank has ended its weight loads, a
+draft's included where the caller knows how many the launch runs, else when it is ready), so that its faults find the
+pages cached. It reads them in the loader's order
 (:func:`checkpoint_files`), the order the loader consumes them in.
 
 It runs alongside the server rather than before it. The server's own start (process start, distributed and device
 set-up, shard loading) overlaps the reads instead of waiting for them. A loader may drop the checkpoint's page cache
 while it starts (SGLang's engram host table calls ``POSIX_FADV_DONTNEED`` on every checkpoint file before it pre-faults
-its shard, and may again in ``finish_load``), which discards what was read before. So until the server is ready it
+its shard, and may again in ``finish_load``), which discards what was read before. So until it is stopped it
 samples, every ``_POLL_INTERVAL_SEC``, how much of the checkpoint is cached (``mincore`` on a few pages spread over each
 file), and when the cached total collapses, at least ``_COLLAPSE_SHARE`` of the most it held in the last
-``_COLLAPSE_WINDOW_SEC`` gone, it ends the pass in progress, waits ``_COLLAPSE_PAUSE_SEC`` (every rank drops, each a
-moment after the other) and reads the whole checkpoint once more in the loader's order; at most ``_MAX_REFILLS`` times.
-A gradual loss is not a drop: the kernel reclaiming the oldest pages, when the server's own memory and the reads meet
-the cgroup limit, takes a few GB a second, never most of a checkpoint at once, and reading those pages again would only
-evict others.
+``_COLLAPSE_WINDOW_SEC`` gone, it ends the pass in progress, waits for the drop to end and reads the whole checkpoint
+once more in the loader's order; at most ``_MAX_REFILLS`` times.
+A gradual loss is not a collapse: the kernel reclaiming the oldest pages, when the server's own memory and the reads
+meet the cgroup limit, takes a few GB a second, never most of a checkpoint at once. While it goes on no headroom is
+left, so neither the level rule nor the gap pass below reads those pages; once the cgroup has room again they are read back like any other loss, by the
+level rule when it applies, else by the gap pass.
 
 The page cache is the host's, so servers on one host share the checkpoint's: a drop by one server takes only what no
 other server has mapped, while the others' loaders and reads keep the rest, and the cached total of a later server then
@@ -28,6 +31,27 @@ drop). So after its first pass, until it has read again once, it also reads agai
 below ``_LEVEL_SHARE`` of the most it ever held while this cgroup has at least ``_MIN_COLLAPSE`` of headroom left. The
 headroom tells the two losses apart: reclaim in this cgroup happens only at its limit, where no headroom is left, while
 a drop frees the pages this cgroup was charged for.
+
+A drop may also come while a pass that reads again is still reading: it takes what the pass has read so far, the pass
+reads on past it, and the cached total neither collapses nor stays below half, yet a stretch of the checkpoint is gone
+(measured: two servers on one host, the engram drop 40 s into a 209 s pass). So between passes, never while one reads,
+it also looks at the gap: the sampled bytes no longer cached of the files a pass has read. When the gap has been at
+least ``_MIN_GAP`` while the cached total did not fall for ``_GAP_STEADY_SEC``, and this cgroup's memory limit leaves at
+least ``_MIN_COLLAPSE`` of headroom, it reads what is not cached of those files (``mincore`` over each file), in the
+loader's order and bounded by the live headroom like the first pass; once per server. It reads whatever is not cached,
+whatever took it: a drop during a pass, pages the kernel reclaimed at the cgroup limit, or a fall after a pass ended. It looks after every sample between passes
+until it is stopped, so any such stretch will do, and records why a look did not read the gap. This read is not a
+refill: the refills stay for a collapse. Without a cgroup limit the gap is not filled: ``MemAvailable`` counts the cache
+itself, so the headroom there does not tell a drop from reclaim.
+
+A drop is not over when it is found. SGLang's engram host table calls ``POSIX_FADV_DONTNEED`` on its 48 files one after
+the other, every rank, for tens of seconds, and two servers on one host overlap their loops; the collapse or level rule
+finds the drop well before the loop ends (measured: 11-32 s before the loader logs the end of its drop on 29 of 30
+servers, 45-48 s before on the two that timed out). A pass that starts then skips the files the loop has not reached
+yet, which are still cached, and the rest of the loop drops them, and it reads behind the loop while the loop drops
+pages again. So before a refill it waits, sampling every ``_POLL_INTERVAL_SEC``, until the cached total has not fallen
+for ``_GAP_STEADY_SEC``, as the gap rule does, at most ``_SETTLE_MAX_SEC`` (falls a neighbour keeps causing may never
+stop); the pass log records how long it waited and whether it gave up waiting.
 
 The pass after a drop is not bounded by the headroom. The server allocates most of its memory right after the drop (the
 engram host tables, ~200 GiB of anonymous huge pages for DeepSeek V4), after which what is left does not hold the
@@ -103,18 +127,32 @@ _POLL_INTERVAL_SEC = 1.0
 #: second (measured on DeepSeek V4: half of one 94.6 GiB file of 230 GiB read, over about a minute), never most of it.
 _COLLAPSE_SHARE = 0.75
 _COLLAPSE_WINDOW_SEC = 10.0
-#: How long after a drop the next pass starts: every rank drops the cache, each a moment after the other.
-_COLLAPSE_PAUSE_SEC = 5.0
+#: The longest wait, after a drop is found, for the cached total to stop falling before the refill starts; after it the
+#: refill starts anyway (a neighbour's recurring falls may never leave ``_GAP_STEADY_SEC`` without one). A loader's
+#: ``POSIX_FADV_DONTNEED`` loop over the files takes tens of seconds (measured: up to ~50 s for two loops overlapping).
+_SETTLE_MAX_SEC = 120.0
 #: How many times the checkpoint is read again after a drop. SGLang's engram host table drops it once before it
 #: pre-faults its shard and once more in ``finish_load`` when the shard lacks huge pages.
 _MAX_REFILLS = 2
 #: A drop other servers on the host hide: the cached total below this share of the most it ever held, after the first
-#: pass and before any pass that read again, with at least ``_MIN_COLLAPSE`` of this cgroup's headroom free.
+#: pass and before any refill, with at least ``_MIN_COLLAPSE`` of this cgroup's headroom free.
 _LEVEL_SHARE = 0.5
 #: What a pass was read for (the run_dir record names it): the first pass, or the rule that found the drop before it.
 _FIRST = "first"
 _COLLAPSE = "collapse"
 _LEVEL = "level"
+_GAP = "gap"
+#: How long the cached total must not have fallen (by more than ``_PIECE`` between two samples) before a refill starts,
+#: and before the gap between passes is read once ``_MIN_GAP`` of the files a pass has read is no longer cached (a drop
+#: in progress is left to the collapse and level rules).
+_GAP_STEADY_SEC = _COLLAPSE_WINDOW_SEC
+#: Why a look between passes did not read the gap, as the run_dir record names it.
+_ALREADY_USED = "already_used"
+_NO_CGROUP_LIMIT = "no_cgroup_limit"
+_GAP_BELOW_THRESHOLD = "gap_below_threshold"
+_CACHE_FALLING = "cache_falling"
+_HEADROOM_LOW = "headroom_low"
+_GAP_REASONS = (_ALREADY_USED, _NO_CGROUP_LIMIT, _GAP_BELOW_THRESHOLD, _CACHE_FALLING, _HEADROOM_LOW)
 #: How often a sample of the cache is kept for the run_dir record, and how many of the last are kept (30 minutes).
 _HISTORY_EVERY_SEC = 10.0
 _HISTORY_SAMPLES = 180
@@ -134,6 +172,8 @@ _MARGIN_SHARE = 10
 _MIN_BUDGET = _MARGIN_FLOOR // 2  # 8 GiB
 #: Below this much cached, a loss is not looked at: too little for a drop to matter, or to tell it from reclaim.
 _MIN_COLLAPSE = _MARGIN_FLOOR  # 16 GiB
+#: The least gap (bytes of the files a pass has read no longer cached) read between passes.
+_MIN_GAP = _MARGIN_FLOOR  # 16 GiB
 #: How much of a file one ``mincore`` call maps, so its page vector stays small.
 _RESIDENCY_WINDOW = _GIB
 #: How long :meth:`WeightPrefetch.stop` waits for the reads to end.
@@ -160,6 +200,8 @@ class Memory:
 
     limit: int
     used: int
+    #: Whether ``limit`` is a cgroup memory limit; ``False`` when ``MemTotal`` and ``MemAvailable`` stand in.
+    cgroup_limit: bool = True
 
     def headroom(self) -> int:
         """What can still be cached before the margin the server keeps."""
@@ -195,12 +237,22 @@ class PrefetchOutcome:
     files it read with their sizes (``residency_known`` false for a file read whole by size), ``unreadable`` how many
     file reads failed, ``out_of_room`` whether the headroom ran out, ``error`` what ended it early.
 
-    ``pass_log`` has one entry per pass (at most ``1 + _MAX_REFILLS``): its UTC start and end, ``reason`` (``first``, or
-    the rule that found the drop before it: ``collapse`` or ``level``), the bytes and files it read, whether the
-    headroom ran out and whether a drop ended it. ``drops`` has one entry per drop found: when, by which rule, and the
-    sampled cache of the checkpoint before (the most of the window, or the most ever for ``level``) and after.
+    ``pass_log`` has one entry per pass (at most ``2 + _MAX_REFILLS``): its UTC start and end, ``reason`` (``first``;
+    the rule that found the drop before it, ``collapse`` or ``level``, with ``settle_sec`` the seconds it waited after
+    the drop was found for the cache to stop falling and ``settle_capped`` whether that wait reached
+    ``_SETTLE_MAX_SEC``; or ``gap``, with ``gap_bytes`` the sampled gap it was read for), the bytes and files it read,
+    whether the headroom ran out and whether a drop ended it. ``drops``
+    has one entry per drop found: when, by which rule, and the sampled cache of the checkpoint before (the most of the
+    window, or the most ever for ``level``) and after; a gap is no drop and has none.
     ``cache_peak_bytes`` is the most the sampled cache held and when; while no drop was found, ``cache_samples_gib``
-    keeps the last samples, one every ``_HISTORY_EVERY_SEC``, as ``[seconds since start, cached GiB, headroom GiB]``."""
+    keeps the last samples, one every ``_HISTORY_EVERY_SEC``, as ``[seconds since start, cached GiB, headroom GiB]``.
+    ``gap`` is the gap rule's last look between passes, one a second: whether it ``fired``, ``last_check_at``,
+    ``last_reason`` (why that look did not read the gap: ``already_used``, ``no_cgroup_limit``, ``gap_below_threshold``,
+    ``cache_falling`` or ``headroom_low``; ``None`` for the look that read it, or before any look), the ``gap_bytes``
+    and ``headroom_bytes`` it saw, and ``counts``, how many looks ended for each reason.
+
+    ``stopped_by`` is why :meth:`WeightPrefetch.stop` was first called (the caller names it, e.g. ``weights_loaded``,
+    ``ready`` or ``boot_stopped``) and ``stopped_at`` when, in UTC; both ``None`` while it was not."""
 
     model_dir: str
     fs_type: str | None = None
@@ -222,6 +274,37 @@ class PrefetchOutcome:
     cache_peak_bytes: int = 0
     cache_peak_at: str | None = None
     cache_samples_gib: list[list[float | None]] = field(default_factory=list)
+    stopped_by: str | None = None
+    stopped_at: str | None = None
+    gap: dict[str, object] = field(default_factory=lambda: _gap_record(None, 0, None, dict.fromkeys(_GAP_REASONS, 0)))
+
+
+def _gap_record(
+    last_check_at: str | None, gap_bytes: int, headroom_bytes: int | None, counts: dict[str, int]
+) -> dict[str, object]:
+    """The ``gap`` entry of :class:`PrefetchOutcome` before a look; :meth:`WeightPrefetch._gap_due` fills it in."""
+    return {
+        "fired": False,
+        "last_check_at": last_check_at,
+        "last_reason": None,
+        "gap_bytes": gap_bytes,
+        "headroom_bytes": headroom_bytes,
+        "counts": counts,
+    }
+
+
+def _gap_blocked(memory: Memory | None, missing: int, steady: bool) -> str | None:
+    """Why a gap of ``missing`` bytes not yet read is not read now, ``None`` when it is: no cgroup limit to tell a drop
+    from reclaim, too small, the cached total fell within ``_GAP_STEADY_SEC``, or too little headroom."""
+    if memory is None or not memory.cgroup_limit:
+        return _NO_CGROUP_LIMIT
+    if missing < _MIN_GAP:
+        return _GAP_BELOW_THRESHOLD
+    if not steady:
+        return _CACHE_FALLING
+    if memory.headroom() < _MIN_COLLAPSE:
+        return _HEADROOM_LOW
+    return None
 
 
 @dataclass(frozen=True)
@@ -306,19 +389,27 @@ class _Watch:
         self._started = self._next_history = clock()
         self.peak = self.last = 0
         self.peak_at: str | None = None
+        #: The sampled bytes of each watched file not in the page cache at the last sample.
+        self._missing: dict[Path, int] = {}
         self.history: deque[list[float | None]] = deque(maxlen=_HISTORY_SAMPLES)
 
     def cached(self) -> int:
         """The watched files' bytes in the page cache now, sampled."""
         total = 0.0
+        missing: dict[Path, int] = {}
         for item in self._watched:
             share = self._host.cached_share(item.path, item.size)
             total += (share or 0.0) * item.size
+            missing[item.path] = int((1.0 - (share or 0.0)) * item.size)
+        self._missing = missing
         return int(total)
 
-    def collapsed(self) -> int:
-        """Sample the cache; the bytes a drop took, ``0`` when there was none. A drop found starts the window again,
-        so the same drop is not found twice."""
+    def gap(self, files: Iterable[_Chosen]) -> int:
+        """The sampled bytes of ``files`` not in the page cache at the last sample."""
+        return sum(self._missing.get(item.path, 0) for item in files)
+
+    def sample(self) -> int:
+        """Sample the cache: ``last``, ``peak`` and ``history`` take it in; the cached bytes."""
         now, total = self._clock(), self.cached()
         self.last = total
         if total > self.peak:
@@ -328,6 +419,13 @@ class _Watch:
             memory = self._host.memory()
             headroom = None if memory is None else _gib(memory.headroom())
             self.history.append([round(now - self._started), _gib(total), headroom])
+        return total
+
+    def collapsed(self) -> int:
+        """Sample the cache; the bytes a drop took, ``0`` when there was none. A drop found starts the window again,
+        so the same drop is not found twice."""
+        total = self.sample()
+        now = self._clock()
         while self._recent and now - self._recent[0][0] > _COLLAPSE_WINDOW_SEC:
             self._recent.popleft()
         peak = max([total, *(cached for _, cached in self._recent)])
@@ -348,6 +446,38 @@ class _Watch:
         self._recent.clear()
 
 
+class _Steady:
+    """Whether the cached total has not fallen (by more than a piece between two samples) for ``_GAP_STEADY_SEC`` since
+    :meth:`restart`: :meth:`steady` is asked after each sample."""
+
+    def __init__(self, watch: _Watch, clock: Callable[[], float] = time.monotonic) -> None:
+        self._watch = watch
+        self._clock = clock
+        self.restart()
+
+    def restart(self) -> None:
+        """The time without a fall starts again (a pass has ended, or a drop was found)."""
+        self._since, self._previous = self._clock(), self._watch.last
+
+    def steady(self) -> bool:
+        """After a sample: whether the cached total has not fallen for ``_GAP_STEADY_SEC``."""
+        now, last = self._clock(), self._watch.last
+        if last + _PIECE < self._previous:
+            self._since = now
+        self._previous = last
+        return now - self._since >= _GAP_STEADY_SEC
+
+
+class _GapWatch(_Steady):
+    """When the gap may be read, between passes: ``pending`` until it was read once, and :meth:`steady` since the last
+    pass ended. It is looked at after every sample between passes, so any such stretch before it is stopped will
+    do."""
+
+    def __init__(self, watch: _Watch, clock: Callable[[], float] = time.monotonic) -> None:
+        self.pending = True
+        super().__init__(watch, clock)
+
+
 class WeightPrefetch:
     """Reads one checkpoint into the page cache in background threads from :meth:`start` until :meth:`stop`."""
 
@@ -360,14 +490,23 @@ class WeightPrefetch:
         self._thread: threading.Thread | None = None
         #: Every checkpoint file in the loader's order, as :meth:`_choose` found it.
         self._files: list[_Chosen] = []
+        #: The clock the cache watch runs on and the wait between looks, until :meth:`stop` (``True`` once stopped).
+        self._clock: Callable[[], float] = time.monotonic
+        self._wait: Callable[[float], bool] = self._stop.wait
+        #: How many looks between passes did not read the gap, for each reason.
+        self._gap_counts = dict.fromkeys(_GAP_REASONS, 0)
         self.outcome = PrefetchOutcome(str(model_dir), streams=_STREAMS)
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="weight-prefetch", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
-        """Ask the reads to stop and wait a few seconds for them; a read still blocked is left to finish alone."""
+    def stop(self, reason: str) -> None:
+        """Ask the reads to stop and wait a few seconds for them; a read still blocked is left to finish alone. The
+        first call's ``reason`` and time are recorded in :attr:`outcome`; a later call only waits again."""
+        if self.outcome.stopped_by is None:
+            self.outcome.stopped_by = reason
+            self.outcome.stopped_at = _stamp()
         self._stop.set()
         self._interrupt.set()
         self.join(_STOP_WAIT_SEC)
@@ -407,32 +546,88 @@ class WeightPrefetch:
 
     def _prefetch(self) -> None:
         """The first pass over the chosen files, then, until :meth:`stop`, a look at the cache every
-        ``_POLL_INTERVAL_SEC``; after a drop, seen while a pass reads (which ends it) or after, a pause and a pass over
-        the whole checkpoint, at most ``_MAX_REFILLS`` of them."""
+        ``_POLL_INTERVAL_SEC``; after a drop, seen while a pass reads (which ends it) or after, a wait for the drop to
+        end (:meth:`_settle`) and a pass over the whole checkpoint, at most ``_MAX_REFILLS`` of them; between passes,
+        once, a pass over the gap."""
         chosen = self._choose()
         if not chosen:
             return
         watched = [item for item in self._files if item.residency_known]
-        watch = _Watch(self._host, watched)
+        watch = _Watch(self._host, watched, clock=self._clock)
         rule = self._read_pass(chosen, watch, bounded=True, reason=_FIRST)
         if not watched:
             return
         refills = 0
+        #: The files a pass has read: what the first pass chose, then, after a refill, the whole checkpoint.
+        covered = [item for item in chosen if item.residency_known]
+        gap = _GapWatch(watch, clock=self._clock)
         while not self._stop.is_set():
             if rule is None:
-                if self._stop.wait(_POLL_INTERVAL_SEC):
+                if self._wait(_POLL_INTERVAL_SEC):
                     return
                 rule = self._look(watch, level=refills == 0)
+                if rule is None:
+                    missing = self._gap_due(watch, gap, covered)
+                    if missing:
+                        gap.pending = False
+                        log.info(
+                            "weight prefetch: %.1f GiB of the checkpoint is no longer cached; reading it",
+                            missing / _GIB,
+                        )
+                        rule = self._read_pass(
+                            covered, watch, bounded=True, reason=_GAP, details={"gap_bytes": missing}
+                        )
                 continue
             if refills >= _MAX_REFILLS:
                 log.info("weight prefetch: the checkpoint's page cache was dropped again; no refill is left")
                 return
             refills += 1
-            log.info("weight prefetch: reading the whole checkpoint again in %.0f s", _COLLAPSE_PAUSE_SEC)
-            if self._stop.wait(_COLLAPSE_PAUSE_SEC):
+            settled = self._settle(watch)
+            if settled is None:
                 return
             watch.reset()
-            rule = self._read_pass(self._files, watch, bounded=False, reason=rule)
+            rule = self._read_pass(self._files, watch, bounded=False, reason=rule, details=settled)
+            covered = watched
+            gap.restart()
+
+    def _settle(self, watch: _Watch) -> dict[str, object] | None:
+        """After a drop was found: sample the cache every ``_POLL_INTERVAL_SEC`` until it has not fallen for
+        ``_GAP_STEADY_SEC``, so that the refill starts once the loader's drop has ended, or until ``_SETTLE_MAX_SEC``
+        have passed; the seconds waited (``settle_sec``) and whether the wait reached ``_SETTLE_MAX_SEC``
+        (``settle_capped``), as the refill's ``pass_log`` entry records them, ``None`` once stopped. A
+        sample here looks for no drop: the one found is still under way."""
+        started = self._clock()
+        steady = _Steady(watch, clock=self._clock)
+        while True:
+            if self._wait(_POLL_INTERVAL_SEC):
+                return None
+            watch.sample()
+            waited = self._clock() - started
+            capped = not steady.steady()
+            if not capped or waited >= _SETTLE_MAX_SEC:
+                break
+        log.info(
+            "weight prefetch: reading the whole checkpoint again after %.0f s, %s",
+            waited,
+            "the cache still falling" if capped else f"the cache steady for {_GAP_STEADY_SEC:.0f} s",
+        )
+        return {"settle_sec": round(waited, 1), "settle_capped": capped}
+
+    def _gap_due(self, watch: _Watch, gap: _GapWatch, covered: Sequence[_Chosen]) -> int:
+        """After a sample between passes: the gap of ``covered``, as ``watch`` last sampled it, when it is to be read
+        now, else ``0``. The look, and why it did not read the gap, are recorded in :attr:`outcome`."""
+        steady = gap.steady()
+        missing = watch.gap(covered)
+        memory = self._host.memory()
+        reason = _gap_blocked(memory, missing, steady) if gap.pending else _ALREADY_USED
+        if reason is not None:
+            self._gap_counts[reason] += 1
+        # A new entry in place of the old, never the old one changed: write_outcome may copy the record meanwhile.
+        record = _gap_record(_stamp(), missing, None if memory is None else memory.headroom(), dict(self._gap_counts))
+        record["fired"] = reason is None or not gap.pending
+        record["last_reason"] = reason
+        self.outcome.gap = record
+        return 0 if reason else missing
 
     def _look(self, watch: _Watch, *, level: bool) -> str | None:
         """Sample the cache; the rule that found a drop (``collapse``, or ``level`` when ``level`` allows it), else
@@ -512,13 +707,27 @@ class WeightPrefetch:
         )
         return chosen
 
-    def _read_pass(self, chosen: Sequence[_Chosen], watch: _Watch, *, bounded: bool, reason: str) -> str | None:
+    def _read_pass(
+        self,
+        chosen: Sequence[_Chosen],
+        watch: _Watch,
+        *,
+        bounded: bool,
+        reason: str,
+        details: Mapping[str, object] | None = None,
+    ) -> str | None:
         """Read what of ``chosen`` is not cached, in pieces in that order, ``streams`` pieces at a time (each within the
         live headroom when ``bounded``), looking at the cache every ``_POLL_INTERVAL_SEC`` meanwhile for a collapse;
         the rule that found a drop meanwhile (the pass then ends early), else ``None``. ``reason`` is what the pass is
-        read for, as :attr:`outcome` records it."""
+        read for, as :attr:`outcome` records it, with ``details`` added to its entry (``gap_bytes`` for a pass over the
+        gap, what :meth:`_settle` returned for a refill)."""
         self.outcome.passes += 1
-        record: dict[str, object] = {"pass": self.outcome.passes, "reason": reason, "start": _stamp()}
+        record: dict[str, object] = {
+            "pass": self.outcome.passes,
+            "reason": reason,
+            "start": _stamp(),
+            **(details or {}),
+        }
         self.outcome.pass_log.append(record)
         self._interrupt.clear()
         if self._stop.is_set():
@@ -706,7 +915,7 @@ def _meminfo_memory(meminfo: str) -> Memory | None:
         if parts and parts[0].isdigit():
             values[name] = int(parts[0]) * _KIB
     total, available = values.get("MemTotal"), values.get("MemAvailable")
-    return None if total is None or available is None else Memory(total, total - available)
+    return None if total is None or available is None else Memory(total, total - available, cgroup_limit=False)
 
 
 def _uncached_runs(flags: bytes, offset: int, end: int) -> Iterable[Span]:
