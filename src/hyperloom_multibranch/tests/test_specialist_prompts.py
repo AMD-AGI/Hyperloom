@@ -116,6 +116,13 @@ def test_the_role_reads_the_briefs_two_direction_lists_before_claiming_and_choos
     assert "A brief without those lists: choose as you would without them." in prompt
 
 
+def test_the_role_says_a_granted_claim_lists_other_branches_work_to_release_a_duplicate_or_replay_a_gain():
+    prompt = " ".join(role_prompt(WORKLOAD).split())
+
+    assert "A granted claim also lists other branches' work" in prompt
+    assert "give the claim up with blackboard_release" in prompt
+
+
 def test_the_role_names_the_config_delta_keys_that_recipe_delta_reads():
     prompt = role_prompt(WORKLOAD)
     example = prompt.split("with these keys, each optional: ", 1)[1].split(". extra_server_args", 1)[0]
