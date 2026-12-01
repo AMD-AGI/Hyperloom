@@ -21,13 +21,13 @@ into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
 - **Limits on the agents that had no outside reason are removed.** PolicyGate
-  no longer refuses a second specialist of a domain, a specialist while
-  proposals wait for a bench, a dispatch without `gap_canonical_id`, or an
-  `extend_lease` over 3,600 s; `--specialist-max-turns` is removed. EXPLORE no
-  longer skips a variant for the model's class, for most xDiT knobs, or
-  because the change failed to start earlier in the session
-  (`known_dead_change`). A specialist's own estimates, the next cycle's
-  directive and the lists handed to an agent are passed whole. See
+  no longer refuses a second specialist of a domain, a dispatch without
+  `gap_canonical_id`, or an `extend_lease` over 3,600 s;
+  `--specialist-max-turns` is removed. EXPLORE no longer skips a variant for
+  the model's class, or for the xDiT knobs measured as regressions (those
+  measured to crash are still skipped). A specialist's own estimates, the next
+  cycle's directive and the lists handed to an agent are passed whole, so
+  prompts grow with them. See
   [Upgrade](reference/upgrade.md).
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`

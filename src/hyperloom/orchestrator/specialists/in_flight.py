@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Which catalogue domain a specialist dispatch works in.
-
-Orchestration names a fresh gap for each dispatch, so the domain, not the gap, is what identifies repeated work.
-"""
+"""Which catalogue domain a specialist dispatch works in, for the in-flight block Orchestration reads."""
 
 from __future__ import annotations
 

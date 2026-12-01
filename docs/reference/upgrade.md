@@ -494,11 +494,10 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 
-A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`,
-`specialist_untested_backlog_full` or `extend_lease_bounds`; an explore result
-no longer skips a variant as `known_dead_change`, nor as `compatibility_filter`
-for a model-class flag; and a specialist result no longer carries the note
-`patch_safety_forbidden_fields`. Stop matching on them.
+A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
+or `extend_lease_bounds`; an explore result no longer skips a variant as
+`compatibility_filter` for a model-class flag; and a specialist result no
+longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 
 ### Required: finish sessions started by 1.2.x before upgrading
 
