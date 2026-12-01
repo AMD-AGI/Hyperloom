@@ -375,7 +375,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             config["config_source"] = str(replay.get("config_source") or "")
             config["config_tier"] = str(replay.get("config_tier") or "self")
             config["donor_expected_gain"] = to_float(replay.get("expected_gain_pct"), 0.0)
-            config["recorded_tput"] = to_float(replay.get("best_throughput"), 0.0)
+            config["recorded_tput"] = self._exact_match_tput(warm, replay.get("best_throughput"))
         else:
             best_config = recipe_attrs.get("best_config")
             if not isinstance(best_config, dict):
@@ -383,11 +383,15 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             bc_envs = best_config.get("extra_envs")
             config["extra_server_args"] = str(best_config.get("extra_server_args") or "").strip()
             config["extra_envs"] = bc_envs if isinstance(bc_envs, dict) else {}
-            config["recorded_tput"] = to_float(recipe_attrs.get("best_throughput"), 0.0)
-        if str(warm.get("tier") or "").strip() != "exact":
-            # Only an exact match is the same model, board and framework release, so only its throughput is comparable.
-            config["recorded_tput"] = 0.0
+            config["recorded_tput"] = self._exact_match_tput(warm, recipe_attrs.get("best_throughput"))
         return config
+
+    @staticmethod
+    def _exact_match_tput(warm: Mapping[str, Any], recorded: Any) -> float:
+        # Only an exact match is the same model, board and framework release, so only its throughput is comparable.
+        if str(warm.get("tier") or "").strip() != "exact":
+            return 0.0
+        return to_float(recorded, 0.0)
 
     def _warm_expected_gain(self, recipe_attrs: Mapping[str, Any], donor_expected_gain: float) -> float:
         gain = donor_expected_gain
