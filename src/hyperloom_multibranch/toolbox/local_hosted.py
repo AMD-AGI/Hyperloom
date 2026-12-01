@@ -68,7 +68,6 @@ from hyperloom.measure.framework.base import (
     SNAPSHOT_ENV,
     FrameworkBaseError,
     framework_envs,
-    image_configs,
     load_snapshot,
 )
 from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
@@ -126,7 +125,6 @@ from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup, staged
 from hyperloom_multibranch.toolbox.tools import (
     AsyncTool,
     UpstreamPrSearch,
-    kernel_tune_tool,
     knob_tune_tool,
     roofline_tool,
     tracelens_tool,
@@ -370,10 +368,9 @@ class LocalOptions:
     may reach; ``None``
     is the local set: TraceLens, the roofline of a profile test's trace (``non-llm`` analysis, no model, and a leased card
     only to measure a board TraceLens has no arch spec for), the
-    upstream PR search (GitHub is asked from this process, never from a sandbox) and ``kernel_tune`` when the pool can spare a
-    card for it without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease
-    from), as is ``knob_tune`` where the native builds pin a component with a kernel knob compiled for the session's GPU
-    architecture. The orchestrator's own
+    upstream PR search (GitHub is asked from this process, never from a sandbox) and ``knob_tune`` where the native builds
+    pin a component with a kernel knob compiled for the session's GPU architecture and the pool can spare a card for it
+    without leaving fewer than one test needs (it leases the card from the pool the branches' sandboxes lease from). The orchestrator's own
     roofline profiles on a host card outside the card leases, so it is not offered.
     ``framework_configs`` is the directory of aiter's tuned tables that every test reads private
     copies of, snapshotted below ``session_dir/framework`` as the toolbox is built: the image's when omitted, ``""`` for
@@ -701,17 +698,15 @@ def _provider(
 def _local_tools(
     leases: BranchLeases, options: LocalOptions, native: NativeBuilds | None, directory: Path
 ) -> Sequence[AsyncTool]:
-    """What ``options`` serves: its own tools, or TraceLens, the roofline, the upstream PR search, the tuner and, where
-    the native builds pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds
-    laid below ``directory``); the last
-    two are served only where a card can be spared for them. The first three read a trace that is already there, or
+    """What ``options`` serves: its own tools, or TraceLens, the roofline, the upstream PR search and, where the native
+    builds pin a component with a kernel knob compiled for their GPU architecture, the knob sweep (its builds laid below
+    ``directory``); the last is served only where a card can be spared for it. The first three read a trace that is already there, or
     ask GitHub from this process; the roofline leases a card from ``leases`` only to measure a board's arch spec."""
     if options.tools is not None:
         return options.tools
     tuners: list[AsyncTool] = []
-    if leases.can_lease(1):
-        tuners.append(kernel_tune_tool(leases, Path(options.framework_configs or image_configs())))
-        sweep = knob_tune_tool(leases, native.session, directory / _KNOB_TUNE) if native is not None else None
+    if leases.can_lease(1) and native is not None:
+        sweep = knob_tune_tool(leases, native.session, directory / _KNOB_TUNE)
         tuners.extend([sweep] if sweep is not None else [])
     if token_configured():
         logger.info("upstream PR search asks GitHub with this host's token")
