@@ -264,7 +264,7 @@ def test_a_checkpoint_probe_that_always_raises_is_reported_once(
     )
 
     def _always_raises() -> None:
-        raise RuntimeError("recovery is broken")
+        raise OSError("recovery is broken")
 
     with caplog.at_level(logging.WARNING, logger="kernelforge.workflows.rewrite_controller.forge_runner"):
         outcome = run_forge_loop(invocation, on_checkpoint=_always_raises)
@@ -273,7 +273,7 @@ def test_a_checkpoint_probe_that_always_raises_is_reported_once(
     probe_warnings = [record for record in caplog.records if "checkpoint recovery probe failed" in record.message]
     assert len(probe_warnings) == 1
     assert probe_warnings[0].args[0] >= 2
-    assert repr(probe_warnings[0].exc_info[1]) == "RuntimeError('recovery is broken')"
+    assert repr(probe_warnings[0].exc_info[1]) == "OSError('recovery is broken')"
 
 
 @pytest.mark.parametrize(

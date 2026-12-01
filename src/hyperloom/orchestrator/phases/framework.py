@@ -790,29 +790,21 @@ class FrameworkPhase(
         return True
 
     async def pump(self) -> None:
-        """Best-effort FRAMEWORK pump wrapper run once per Coordinator tick.
+        """FRAMEWORK pump run once per Coordinator tick.
 
-        A pump that raises must not take the tick down -- the phase is driven
-        again on the next one -- but it is filed like any other coordinator-side
-        exception, because a pump that raises on every tick otherwise leaves a
-        phase that never dispatched anything closing clean.
+        A pump that raises fails the tick, which the run loop files as a coordinator-side exception; the phase is
+        driven again on the next tick.
         """
-        stage = "framework_pump"
-        try:
-            if self.shared_state.custom_specialist_only:
-                await self._coord.specialist_dispatch.ensure_custom_specialist()
-                await self._maybe_bench_untested_proposals()
-                await self._maybe_finish_custom_only_cycle()
-                return
-            await self._pump_framework_agent_phase()
-            await self._maybe_bench_untested_proposals()
-            await self._coord.phase_internal.maybe_enqueue_explore_research_scout()
-            await self._coord.phase_internal.maybe_enqueue_config_plateau_static_recon()
+        if self.shared_state.custom_specialist_only:
             await self._coord.specialist_dispatch.ensure_custom_specialist()
-            self._record_advisory_plateau()
-            # Last, as at entry, so a predictor fault is filed here after the phase's own work has run.
-            stage = "framework_predictor"
-            await self._predictor_pump().step(self.shared_state)
-        except Exception as exc:  # isolation boundary: the FRAMEWORK pump within one tick
-            log.exception("FRAMEWORK pump failed at %s", stage)
-            self._coord.record_exception(stage=stage, exc=exc)
+            await self._maybe_bench_untested_proposals()
+            await self._maybe_finish_custom_only_cycle()
+            return
+        await self._pump_framework_agent_phase()
+        await self._maybe_bench_untested_proposals()
+        await self._coord.phase_internal.maybe_enqueue_explore_research_scout()
+        await self._coord.phase_internal.maybe_enqueue_config_plateau_static_recon()
+        await self._coord.specialist_dispatch.ensure_custom_specialist()
+        self._record_advisory_plateau()
+        # Last, as at entry, so a predictor fault surfaces after the phase's own work has run.
+        await self._predictor_pump().step(self.shared_state)

@@ -47,7 +47,6 @@ def queue_block(
     *,
     in_grids: Collection[str] = frozenset(),
     carried: Collection[str] = frozenset(),
-    max_entries: int = 12,
 ) -> str:
     """The predictor's rows still waiting for a bench, the ones a grid holds or carried, and its open mandate.
 
@@ -56,7 +55,6 @@ def queue_block(
             them is named rather than offered, since orchestration copies offered rows.
         carried: Content fingerprints of the variants finished automatic explore grids carried. A row among
             them ended without a verdict and is named rather than offered.
-        max_entries: Rows rendered in full; the rest are counted.
     """
     rows = [row for row in state.untested_proposal_rows() if row["provenance"] == PROVENANCE]
     offered = [row for row in rows if row["fingerprint"] not in in_grids and row["fingerprint"] not in carried]
@@ -67,9 +65,7 @@ def queue_block(
     if offered:
         out.extend((*_HEADER, *_accuracy_gate(state), ""))
         # The row was cut to its rationale budget when it was filed, so its reason is shown whole.
-        out.extend(untested_proposal_line(row, why_chars=None) for row in offered[:max_entries])
-        if len(offered) > max_entries:
-            out.append(f"(+{len(offered) - max_entries} more not shown)")
+        out.extend(untested_proposal_line(row, why_chars=None) for row in offered)
     if held:
         if out:
             out.append("")

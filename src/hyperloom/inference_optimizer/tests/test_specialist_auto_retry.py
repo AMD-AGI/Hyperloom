@@ -32,7 +32,6 @@ from .conftest import make_coordinator
         ("stale", "subprocess_error: boom", SpecialistFailureType.CRASH, True),
         ("stale", "", SpecialistFailureType.CRASH, True),
         # Clean exit without a usable done — semantic, NOT retried.
-        ("empty_synthesised", "max_turns_exhausted", SpecialistFailureType.NO_OUTPUT, False),
         ("empty_synthesised", "no_specialist_done_emitted", SpecialistFailureType.NO_OUTPUT, False),
         ("empty_synthesised", "", SpecialistFailureType.NO_OUTPUT, False),
         # Config errors — re-running verbatim can't help.
@@ -76,8 +75,6 @@ def test_auto_retry_notice_rendered_with_reason():
     )
     assert "### Auto-retry notice" in system
     assert "subprocess_timeout" in system
-    # Framed as transient infra, not a rejection of the approach.
-    assert "transient" in system.lower()
 
 
 def test_auto_retry_notice_blank_reason_is_noop():

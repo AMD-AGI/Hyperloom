@@ -166,7 +166,7 @@ def run(machine):
         prefetch = WeightPrefetch(model)
         prefetch.start()
         if not prefetch.join(watch_sec):
-            prefetch.stop()
+            prefetch.stop("ready")
         assert prefetch.join(10.0), "the prefetch ends once stopped"
         return prefetch
 
@@ -485,7 +485,7 @@ def _after_each_pass(tmp_path, machine, host: FakeHost, after_pass, *, passes: i
         if done == passes or prefetch.join(0.02):
             break
     threading.Event().wait(0.3)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(10.0)
     return prefetch
 
@@ -582,7 +582,7 @@ def _drop_inside_the_level_pass(
             break
         threading.Event().wait(0.02)
     threading.Event().wait(0.3)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(10.0)
     assert names and seen.get("dropped"), "the engram drop came during the level pass"
     return prefetch, host, seen
@@ -798,7 +798,7 @@ def test_a_cache_that_stays_warm_is_not_read_again(tmp_path, machine) -> None:
     prefetch = WeightPrefetch(_model(tmp_path, sizes))
     prefetch.start()
     assert not prefetch.join(0.2), "it keeps watching the cache until it is stopped"
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(5.0)
     assert prefetch.outcome.passes == 1 and host.read_bytes() == {next(iter(sizes)): 4 * GIB}
     outcome = prefetch.outcome
@@ -822,7 +822,7 @@ def test_stop_ends_a_read_in_progress(tmp_path, machine) -> None:
     prefetch = WeightPrefetch(_model(tmp_path, sizes))
     prefetch.start()
     assert reading.wait(10.0)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert prefetch.join(5.0)
 
 
@@ -846,7 +846,7 @@ def test_a_pass_that_ends_after_a_stop_gave_up_waiting_leaves_the_written_entry_
     prefetch = WeightPrefetch(_model(tmp_path, sizes))
     prefetch.start()
     assert reading.wait(10.0)
-    prefetch.stop()
+    prefetch.stop("ready")
     open_entry = prefetch.outcome.pass_log[0]
     record = tmp_path / "weight_prefetch.json"
     prefetch.write_outcome(record)
@@ -973,7 +973,7 @@ def test_it_is_off_unless_the_environment_turns_it_on(tmp_path, machine) -> None
     prefetch = start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "1"})
     assert prefetch is not None
     assert host.read_seen.wait(10.0)
-    prefetch.stop()
+    prefetch.stop("ready")
     assert host.reads == [(next(iter(sizes)), (0, GIB))]
 
 
@@ -1569,3 +1569,17 @@ def test_a_neighbours_recurring_falls_start_the_refill_at_the_cap(tmp_path, mach
     entry = prefetch.outcome.pass_log[1]
     assert entry["settle_capped"] is True and entry["settle_sec"] == 120.0
     assert replay.passes[1][1] < falls[-1], "started while the falls go on"
+
+
+def test_an_unexpected_error_in_the_prefetch_is_in_its_outcome_and_raised(monkeypatch) -> None:
+    prefetch = WeightPrefetch(Path("/nonexistent"))
+
+    def broken() -> None:
+        raise AttributeError("'list' object has no attribute 'get'")
+
+    monkeypatch.setattr(prefetch, "_prefetch", broken)
+
+    with pytest.raises(AttributeError):
+        prefetch._run()
+    assert prefetch.outcome.error == "AttributeError: 'list' object has no attribute 'get'"
+    assert not prefetch.outcome.ended

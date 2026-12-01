@@ -145,9 +145,6 @@ MAX_STRICT_REPEAT_FOR_PURE_ENABLER = 0.25
 # Minimum distinct enclosing call sites sharing a shape signature before a collective is called fusable.
 MIN_FUSION_SITES = 2
 
-# Candidates emitted, worst-first truncated.
-MAX_CANDIDATES = 40
-
 # A site is set-up work when it stopped being called before the hot loop started.
 HOT_LOOP_DOMINANCE_RATIO = 20.0
 
@@ -615,7 +612,6 @@ def _evidence_notes(
     reports: list[dict[str, Any]],
     *,
     deep_ran: bool,
-    truncated: bool,
     timestamped: bool,
     hot_loop_start: float | None,
 ) -> list[str]:
@@ -638,8 +634,6 @@ def _evidence_notes(
         notes.append("host-call site table hit its cap on at least one rank; raise HYPERLOOM_HOST_PROBE_MAX_SITES")
     if any((r.get("truncated") or {}).get("framework_calls") for r in reports):
         notes.append("framework-call table hit its cap on at least one rank; raise HYPERLOOM_HOST_PROBE_MAX_SITES")
-    if truncated:
-        notes.append(f"candidate list truncated to the {MAX_CANDIDATES} costliest")
     if timestamped and hot_loop_start is None:
         notes.append(
             "no dominant call site, so the hot loop's start could not be located and "
@@ -704,8 +698,6 @@ def build_evidence(reports: list[dict[str, Any]]) -> dict[str, Any]:
         ),
         reverse=True,
     )
-    truncated = len(candidates) > MAX_CANDIDATES
-    candidates = candidates[:MAX_CANDIDATES]
     for index, row in enumerate(candidates, start=1):
         row["rank"] = index
 
@@ -721,7 +713,6 @@ def build_evidence(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "notes": _evidence_notes(
             reports,
             deep_ran=deep_ran,
-            truncated=truncated,
             timestamped=timestamped,
             hot_loop_start=hot_loop_start,
         ),
@@ -740,8 +731,8 @@ def aggregate_probe_dir(probe_dir: Path | str, out_path: Path | str) -> dict[str
     return evidence
 
 
-def summarize_for_prompt(evidence: dict[str, Any], *, limit: int = 12) -> str:
-    """Render the top candidates as a compact block for a specialist prompt."""
+def summarize_for_prompt(evidence: dict[str, Any]) -> str:
+    """Render the candidates as a compact block for a specialist prompt."""
     candidates = evidence.get("candidates") if isinstance(evidence, dict) else None
     if not isinstance(candidates, list) or not candidates:
         return ""
@@ -751,7 +742,7 @@ def summarize_for_prompt(evidence: dict[str, Any], *, limit: int = 12) -> str:
         "kernel breakdown. `taxonomy` names the rewrite pattern it instantiates.",
         "",
     ]
-    for row in candidates[:limit]:
+    for row in candidates:
         if not isinstance(row, dict):
             continue
         lines.append(f"[{row.get('rank')}] {row.get('category')} (taxonomy {row.get('taxonomy')}) at {row.get('site')}")
@@ -777,7 +768,6 @@ __all__ = [
     "CATEGORY_HOST_ROUND_TRIP",
     "CATEGORY_HOST_SYNC",
     "CATEGORY_MEMOIZE",
-    "MAX_CANDIDATES",
     "PROBE_FILE_GLOB",
     "SCHEMA",
     "aggregate_probe_dir",

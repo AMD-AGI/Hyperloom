@@ -52,7 +52,7 @@ HOT_KERNELS_KEY = "hot_kernels"
 FAILED = "failed"
 #: The error class of a roofline asked for a GPU neither TraceLens nor Hyperloom has peaks for.
 UNKNOWN_GPU_ARCH = "unknown_gpu_arch"
-#: The holder prefix of a tool job's lease, as ``kernel_tune``'s.
+#: The holder prefix of a tool job's lease, as ``knob_tune``'s.
 _HOLDER_PREFIX = "tool:"
 _ARCH_CARDS = 1
 

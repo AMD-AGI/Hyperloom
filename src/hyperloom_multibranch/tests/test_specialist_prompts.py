@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import json
-from dataclasses import astuple, replace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -100,12 +100,23 @@ def test_the_role_names_the_workload_every_step_s_tool_and_the_rules():
         role_prompt(RoleWorkload(" \n"))
 
 
-def test_an_agentx_role_paces_its_tests_by_the_agentx_rules_and_an_inferencex_one_by_its_own():
-    agentx = RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)
+def test_an_agentx_role_tests_as_a_batch_too_and_alone_reads_the_slots_wait_test_replies_with():
+    agentx = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+    inferencex = " ".join(role_prompt(WORKLOAD).split())
 
-    assert (agentx.pace, WORKLOAD.pace) == (prompts._AGENTX_PACE, prompts._INFERENCEX_PACE)
-    assert all(text in role_prompt(agentx) for text in astuple(agentx.pace))
-    assert all(text in role_prompt(WORKLOAD) for text in astuple(WORKLOAD.pace))
+    assert "submit every independent candidate you have for your head as soon as it is ready" in agentx
+    assert "one submitted otherwise waits in the queue" in agentx and "rather than queue it" not in agentx
+    assert ("branch_free_slots" in agentx, "branch_free_slots" in inferencex) == (True, False)
+
+
+def test_the_role_tests_independent_candidates_as_a_batch_and_never_to_fill_a_slot():
+    prompt = " ".join(role_prompt(WORKLOAD).split())
+
+    assert "submit every independent candidate you have for your head as soon as it is ready" in prompt
+    assert "do not wait for its result before you submit another independent candidate" in prompt
+    assert "Up to K of your tests run at once and the rest wait in the queue" in prompt
+    assert "never a test just to fill a slot" in prompt
+    assert "you submit that one again on the new head" in prompt
 
 
 def test_the_role_reads_the_briefs_two_direction_lists_before_claiming_and_chooses_as_before_without_them():

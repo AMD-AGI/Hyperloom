@@ -224,10 +224,7 @@ import sys, torch
 if not getattr(torch.version, "hip", None):
     print("torch is not a ROCm build", file=sys.stderr); raise SystemExit(1)
 import vllm
-try:
-    from vllm.platforms import current_platform
-except Exception as exc:
-    print(f"cannot import vllm platform: {exc}", file=sys.stderr); raise SystemExit(1)
+from vllm.platforms import current_platform
 is_rocm = False
 checker = getattr(current_platform, "is_rocm", None)
 if callable(checker):

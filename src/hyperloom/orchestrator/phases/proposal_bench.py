@@ -155,5 +155,6 @@ class ProposalBench(CoordinatorCollaborator):
         log.info("custom-specialist-only: cycle %s done; leaving FRAMEWORK_AGENT", state.macro_cycle)
 
 
-#: Proposals waiting for a bench at which a new specialist dispatch is refused: two automatic grids.
+#: Proposals waiting for a bench at which a new specialist dispatch is refused: two automatic grids. Every specialist
+#: costs a full agent run, and proposals still unmeasured when the macro cycle ends are dropped.
 UNTESTED_BACKLOG_CAP: int = 2 * ProposalBench._AUTO_EXPLORE_GRID_CAP

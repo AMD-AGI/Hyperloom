@@ -362,10 +362,6 @@ def gap_for_state(target: dict[str, Any] | None, state: Any) -> dict[str, Any] |
     )
 
 
-# TPOT ratio (ours/target) above which TPOT is called out as the dominant gap.
-_TPOT_PRIORITY_RATIO = 1.3
-
-
 def full_gap_summary(gap: dict[str, Any] | None) -> str:
     """Render an advisory \"External target gap\" block (empty when no gap; advisory only, never gates)."""
     if not gap:
@@ -393,12 +389,6 @@ def full_gap_summary(gap: dict[str, Any] | None) -> str:
             lines.append(f"- TPOT ratio (ours/target): {tr:.2f}x")
     if gap.get("source"):
         lines.append(f"- target source: {gap['source']}")
-    if tr is not None and tr > _TPOT_PRIORITY_RATIO:
-        lines.append(
-            "- Priority: TPOT is the dominant gap — favor decode-kernel, "
-            "comm-overlap, MTP, and quantized-allreduce directions to cut "
-            "per-output-token latency."
-        )
     return "\n".join(lines)
 
 
@@ -499,7 +489,6 @@ def match_variants_to_priors(
     return out
 
 
-_PRIORS_MAX_ROWS = 12
 _PRIORS_MAX_HINTS_PER_ROW = 3
 
 
@@ -525,7 +514,7 @@ def priors_match_summary(
         + "dominant external gap. Treat as a reason to TRY THESE EARLIER — "
         + "advisory ordering only, NOT a score, NOT a gate.",
     ]
-    for name in sorted(matches)[:_PRIORS_MAX_ROWS]:
+    for name in sorted(matches):
         info = matches[name]
         tags: list[str] = []
         if info.get("latency_aligned"):
@@ -540,9 +529,6 @@ def priors_match_summary(
     return "\n".join(lines)
 
 
-_PROMPT_MAX_HINTS = 8
-
-
 def summarise_for_prompt(session_dir: Path) -> str:
     """Compact advisory block of proven priors for the orchestration prompt (empty when none; advisory only)."""
     hints = load_hints(session_dir)
@@ -552,13 +538,10 @@ def summarise_for_prompt(session_dir: Path) -> str:
         "Proven priors collected by the research scout. Treat as advisory "
         + "hints to try earlier — each carries a source.",
     ]
-    for h in hints[:_PROMPT_MAX_HINTS]:
+    for h in hints:
         impact = h["expected_impact"] or "?"
         risk = h["accuracy_risk"] or "?"
         lines.append(f"- {h['what']} (impact={impact}, accuracy_risk={risk}, source={h['source']})")
-    extra = len(hints) - _PROMPT_MAX_HINTS
-    if extra > 0:
-        lines.append(f"... and {extra} more in research_hints.md.")
     return "\n".join(lines)
 
 
