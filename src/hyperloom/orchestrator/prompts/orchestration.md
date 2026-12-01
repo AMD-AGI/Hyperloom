@@ -248,7 +248,7 @@ queue** — except predictor rows, which that block asks you to copy into your
 own grid verbatim, keeping each row's name, fields and `provenance: primatune`.
 A proposal that a queued or running grid already holds is listed by name only;
 do not copy it again.
-Grid variants run serially on one
+Target **4 variants per grid, hard maximum 6**: they run serially on one
 benchmark lane, each costing about one measured baseline round, and a variant
 starts only if that estimate fits before the session deadline (session close
 minus the closing reserve), so a grid the round cannot finish is cut from the

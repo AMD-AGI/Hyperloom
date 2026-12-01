@@ -426,6 +426,7 @@ def _format_grid_injection_hint(name: str) -> str | None:
             "args_mode='replace' to drop inherited server args. "
             "provenance values: 'llm_direct', 'default_grid', "
             "'specialist:<domain-or-tag>' (audit/advisory, not a gate). "
+            "SIZE: target 4 variants, hard maximum 6. "
             "A grid the round cannot finish is truncated from the end, dropping whatever you "
             "ranked last rather than whatever is worth least."
         )
@@ -686,8 +687,8 @@ def _idea_generation_lines() -> list[str]:
         "/ EXTRA_VLLM_ARGS / EXTRA_ATOM_ARGS by `--framework`).",
         "",
         "The Coordinator benches `=== Untested proposals (current cycle) ===`",
-        "itself; build your own grid from the moves above,",
-        "leaving out anything that queue already holds except",
+        "itself; build your own grid from the moves above to a target of 4",
+        "(hard maximum 6), leaving out anything that queue already holds except",
         "the predictor rows it asks you to carry verbatim.",
     ]
 
