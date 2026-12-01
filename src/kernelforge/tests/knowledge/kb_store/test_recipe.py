@@ -649,15 +649,6 @@ def test_local_materialization_rejects_symlink_artifacts(tmp_path):
     assert outside.read_text(encoding="utf-8") == "do not copy\n"
 
 
-def test_a_knowledge_payload_that_is_not_a_mapping_is_refused(tmp_path, monkeypatch):
-    kb, _store, _spec_ = _kb(tmp_path, monkeypatch)
-
-    assert kb.write_candidate(["not", "a", "mapping"]) == {
-        "written": False,
-        "reason": "knowledge_not_a_mapping",
-    }
-
-
 def test_an_unreadable_artifact_fails_the_write_instead_of_recording_half_a_port(
     tmp_path,
     monkeypatch,

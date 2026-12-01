@@ -159,7 +159,10 @@ class _FakeProc:
         self.stdout = iter(lines)
         self.returncode = returncode
 
-    def wait(self):
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
         return self.returncode
 
 
@@ -604,7 +607,7 @@ def test_optimize_cutoff_terminates_loop_and_restores_port_kernel(
     kernel.write_text("verified port\n")
 
     class RunningProc:
-        pid = None
+        pid = 4242
 
         def __init__(self):
             self.stdout = iter(())
@@ -613,21 +616,22 @@ def test_optimize_cutoff_terminates_loop_and_restores_port_kernel(
         def poll(self):
             return self.returncode
 
-        def terminate(self):
-            self.returncode = -15
-
-        def kill(self):
-            self.returncode = -9
-
         def wait(self, timeout=None):
             if self.returncode is None:
                 raise subprocess.TimeoutExpired("forge-loop", timeout or 0)
             return self.returncode
 
+    proc = RunningProc()
+
+    def fake_killpg(pgid, sig):
+        assert pgid == proc.pid
+        proc.returncode = -sig
+
     def fake_popen(command, **_kwargs):
         kernel.write_text("unverified in-flight candidate\n")
-        return RunningProc()
+        return proc
 
+    monkeypatch.setattr(optimize.os, "killpg", fake_killpg)
     monkeypatch.setattr(optimize.subprocess, "Popen", fake_popen)
     out = optimize.run_optimize(
         s,

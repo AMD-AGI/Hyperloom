@@ -153,7 +153,7 @@ def layout_for(mode: str, *, cu_per_partition: int, gib_per_partition: float | N
     return PartitionLayout(
         mode=canonical,
         partitions=MODE_PARTITION_COUNTS[canonical],
-        cu_per_partition=int(cu_per_partition),
+        cu_per_partition=cu_per_partition,
         gib_per_partition=gib_per_partition,
     )
 
@@ -214,7 +214,7 @@ def partition_device_predicate(cu_per_partition: int):
     """Return the partition CU predicate; No caller in this repository uses it directly."""
 
     def _is_partition(device_cu: int) -> bool:
-        return int(device_cu) == int(cu_per_partition)
+        return device_cu == cu_per_partition
 
     return _is_partition
 
@@ -230,7 +230,7 @@ def fits_in_partition(
     # ``capacity_known`` has already established this is a positive float; the coercion is only so the shared
     # predicate can carry the decision without the arithmetic having to re-assert the type.
     capacity_gib = float(layout.gib_per_partition or 0.0)
-    return required_gib * max(1, int(streams_per_partition)) <= capacity_gib
+    return required_gib * max(1, streams_per_partition) <= capacity_gib
 
 
 # The probe helpers behind observe_partition -- read_partition_mode(s) -- are

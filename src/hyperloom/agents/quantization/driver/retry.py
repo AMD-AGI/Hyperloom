@@ -122,7 +122,7 @@ def _ask_operator(message: str) -> bool:
     print(message, file=sys.stderr, flush=True)
     try:
         line = sys.stdin.readline()
-    except (EOFError, KeyboardInterrupt):
+    except KeyboardInterrupt:
         return False
     return line.strip().lower() in ("y", "yes")
 

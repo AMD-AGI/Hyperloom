@@ -54,7 +54,7 @@ _SERVER_READY_MARKERS = (
 
 def _contains_marker(text: str, markers: Sequence[str]) -> bool:
     """Match runtime log markers without depending on producer capitalization."""
-    folded = (text or "").casefold()
+    folded = text.casefold()
     return any(marker.casefold() in folded for marker in markers)
 
 
@@ -117,7 +117,7 @@ def _explicit_fatal_error(server_log_text: str) -> str:
 
 
 def _is_vllm_framework(framework: str) -> bool:
-    return (framework or "").strip().lower() in ("vllm", "vllm-aiter")
+    return framework.strip().lower() in ("vllm", "vllm-aiter")
 
 
 KERNEL_KEEP_CHECKPOINT = "kernel_keep_checkpoint.json"
@@ -178,7 +178,7 @@ class SmokeVerdict:
 
 def _looks_resource_exhausted(text: str) -> bool:
     """Whether the failure is memory/resource exhaustion rather than a fault."""
-    return _contains_marker(text or "", _RESOURCE_EXHAUSTION_MARKERS)
+    return _contains_marker(text, _RESOURCE_EXHAUSTION_MARKERS)
 
 
 def _is_hard_gpu_fault(text: str) -> bool:
@@ -189,7 +189,7 @@ def _is_hard_gpu_fault(text: str) -> bool:
     """
     if _looks_resource_exhausted(text):
         return False
-    return _contains_marker(text or "", _HARD_GPU_FAULT_MARKERS)
+    return _contains_marker(text, _HARD_GPU_FAULT_MARKERS)
 
 
 def _hip_visible_devices(gpu: str, tp: int) -> str:
@@ -199,8 +199,8 @@ def _hip_visible_devices(gpu: str, tp: int) -> str:
     session-sized model; expand a scalar GPU id into a contiguous list of ``tp``
     devices. An already-comma-separated ``gpu`` is left as-is.
     """
-    raw = str(gpu or "0").strip() or "0"
-    n = max(1, int(tp or 1))
+    raw = gpu.strip() or "0"
+    n = max(1, tp)
     if "," in raw:
         return raw
     try:
@@ -220,7 +220,7 @@ class SmokeServer:
     """
 
     model_path: str
-    env_flags: dict
+    env_flags: dict[str, str]
     framework: str = "sglang"
     gpu: str = "0"
     port: int = 8977
@@ -263,9 +263,9 @@ def _serving_smoke_launch_cmd(server: SmokeServer) -> list[str]:
     ``tp`` / ``block_size`` / ``max_model_len`` must match the session serving
     command (sparse vLLM dies on the default block size 16).
     """
-    extra = [p for p in (server.server_extra or "").split() if p]
-    tp_n = max(1, int(server.tp or 1))
-    mml = int(server.max_model_len) if server.max_model_len else 4096
+    extra = server.server_extra.split()
+    tp_n = max(1, server.tp)
+    mml = server.max_model_len or 4096
     if _is_vllm_framework(server.framework):
         cmd = [
             server.launcher_exe or "vllm",
@@ -282,7 +282,7 @@ def _serving_smoke_launch_cmd(server: SmokeServer) -> list[str]:
             str(mml),
         ]
         if server.block_size:
-            cmd.extend(["--block-size", str(int(server.block_size))])
+            cmd.extend(["--block-size", str(server.block_size)])
         cmd.extend(extra)
         return cmd
     return [
@@ -322,7 +322,7 @@ def pass_activation_evidence(log_text: str) -> tuple[Optional[bool], list[str]]:
     verbose enough) -- that is unknown, not proof of failure. ``False`` means the
     pass ran and matched NOTHING, which is proof the edit bought nothing.
     """
-    lines = [ln.strip() for ln in (log_text or "").splitlines() if _SITES_RE.search(ln) or "FusionPass completed" in ln]
+    lines = [ln.strip() for ln in log_text.splitlines() if _SITES_RE.search(ln) or "FusionPass completed" in ln]
     counts = [int(m.group(1)) for ln in lines for m in [_SITES_RE.search(ln)] if m]
     if not counts:
         return None, lines[:20]
@@ -522,12 +522,12 @@ def _serving_smoke_env(server: SmokeServer) -> dict[str, str]:
     """
     env = dict(os.environ)
     env["HIP_VISIBLE_DEVICES"] = _hip_visible_devices(server.gpu, server.tp)
-    fw = (server.framework or "").strip().lower()
+    fw = server.framework.strip().lower()
     if fw == "vllm-aiter":
         env.setdefault("VLLM_ROCM_USE_AITER", "1")
     elif not _is_vllm_framework(server.framework):
         env.setdefault("SGLANG_USE_AITER", "1")
-    env.update({str(key): str(value) for key, value in (server.env_flags or {}).items()})
+    env.update(server.env_flags)
     return env
 
 
@@ -700,7 +700,7 @@ def serving_smoke_verdict(
     if not same_tree:
         return SmokeVerdict(False, mismatch, SMOKE_STAGE_FRAMEWORK_MISMATCH)
 
-    roomy, busy = gpu_is_free_enough(str(server.gpu))
+    roomy, busy = gpu_is_free_enough(server.gpu)
     if not roomy:
         return SmokeVerdict(False, busy, SMOKE_STAGE_GPU_BUSY)
 

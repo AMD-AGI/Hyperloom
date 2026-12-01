@@ -31,7 +31,7 @@ class AuthorSafetyError(RuntimeError):
     ) -> None:
         super().__init__(message)
         self.paths = list(paths or [])
-        self.transient = bool(transient)
+        self.transient = transient
 
 
 @dataclass(frozen=True)

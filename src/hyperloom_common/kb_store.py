@@ -244,9 +244,9 @@ def _upload_entries(uploads: Iterable[Upload]) -> list[dict[str, Any]]:
         checked.append(upload)
     entries: list[dict[str, Any]] = []
     for upload in checked:
-        if not Path(upload.source).is_file():
+        if not upload.source.is_file():
             raise KBStoreError(f"not a file: {upload.source}")
-        digest, size = _sha256_of(Path(upload.source))
+        digest, size = _sha256_of(upload.source)
         entries.append(
             {"path": upload.path, "sha256": digest, "size": size, "kind": upload.kind, "meta": dict(upload.meta)}
         )
@@ -260,7 +260,7 @@ class KBStoreClient:
         if not base_url:
             raise KBStoreError("base_url is required")
         self._base = base_url.rstrip("/")
-        self._token = token or ""
+        self._token = token
 
     # -- transport ----------------------------------------------------------
 
@@ -323,13 +323,13 @@ class KBStoreClient:
     ) -> dict[str, Any]:
         """Discover indexed identities matching exact named dimensions, without fuzzy matching."""
         payload: dict[str, Any] = {
-            "scheme": str(scheme),
+            "scheme": scheme,
             "match": dict(match or {}),
-            "offset": int(offset),
-            "limit": int(limit),
+            "offset": offset,
+            "limit": limit,
         }
         if hardware_in is not None:
-            payload["hardware_in"] = [str(value) for value in hardware_in]
+            payload["hardware_in"] = hardware_in
         return dict(self._post("/v1/kb/search", payload) or {})
 
     def get_rollup(self, canonical_id: str, *, scope: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
@@ -345,7 +345,7 @@ class KBStoreClient:
         offset: int = 0,
     ) -> dict[str, Any]:
         """Rank the scored sessions the identity's rollup index retains."""
-        query = urllib.parse.urlencode({"metric": metric, "limit": int(limit), "offset": int(offset)})
+        query = urllib.parse.urlencode({"metric": metric, "limit": limit, "offset": offset})
         return self._get(f"{self._identity(canonical_id)}/sessions/top?{query}") or {}
 
     def get_hyperloom_recipe_view(
@@ -409,7 +409,7 @@ class KBStoreClient:
         entries = _upload_entries(uploads)
         if not entries:
             return {}
-        sources = {upload.path: Path(upload.source) for upload in uploads}
+        sources = {upload.path: upload.source for upload in uploads}
         digests = {entry["path"]: entry["sha256"] for entry in entries}
         base = self._session_base(canonical_id, session_id)
         grant = self._post(f"{base}/files:grant", {"files": entries}) or {}

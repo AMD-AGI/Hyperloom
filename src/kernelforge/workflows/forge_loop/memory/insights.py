@@ -79,7 +79,7 @@ def split_insights(reply: str) -> tuple[str, list[str]]:
     """A record turn's reply as the record without its insight lines, and the entries those lines carried."""
     kept: list[str] = []
     entries: list[str] = []
-    for line in (reply or "").splitlines():
+    for line in reply.splitlines():
         entry = _entry_of(line)
         if entry is None:
             kept.append(line)

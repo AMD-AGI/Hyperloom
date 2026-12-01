@@ -428,23 +428,23 @@ def holds_within_band(
     noise_pct: float | None = None,
 ) -> bool:
     """Whether candidate *key* holds within the noise band below *anchor*."""
-    band = float(noise_pct if noise_pct is not None else parse_intvty_noise_pct())
+    band = noise_pct if noise_pct is not None else parse_intvty_noise_pct()
     return _within_band(axis_of(candidate, key), axis_of(anchor, key), band)
 
 
-def _ceiling_veto(observed: Any, ceiling: float | None, *, exceeded: str, unmeasured: str) -> str:
+def _ceiling_veto(observed: Any, ceiling: float, *, exceeded: str, unmeasured: str) -> str:
     """``exceeded`` over the ceiling, ``unmeasured`` without a usable reading, else ""; "" when no ceiling is set.
 
     Fails closed on an unmeasured candidate: a constraint nobody measured is not one anybody satisfied.
     """
-    if not ceiling or ceiling <= 0:
+    if ceiling <= 0:
         return ""
     if isinstance(observed, bool) or not isinstance(observed, (int, float)):
         return unmeasured
     value = float(observed)
     if not isfinite(value) or value <= 0:
         return unmeasured
-    return exceeded if value > float(ceiling) else ""
+    return exceeded if value > ceiling else ""
 
 
 def latency_veto_reason(observed_ms: Any, budget_ms: float) -> str:
@@ -480,8 +480,7 @@ def power_veto_reason(
     constraint nobody measured is not one anybody satisfied.
     """
     limits = {str(gpu): float(watts) for gpu, watts in (per_gpu_budget_w or {}).items() if watts and watts > 0}
-    total = float(total_budget_w or 0.0)
-    if total <= 0 and not limits:
+    if total_budget_w <= 0 and not limits:
         return ""
     if not isinstance(by_gpu_w, Mapping) or not by_gpu_w:
         return _POWER_UNMEASURED
@@ -492,7 +491,7 @@ def power_veto_reason(
         readings[str(gpu)] = float(watts)
     if any(gpu in readings and readings[gpu] > limit for gpu, limit in limits.items()):
         return _GPU_POWER_BUDGET_EXCEEDED
-    if total > 0 and sum(readings.values()) > total:
+    if total_budget_w > 0 and sum(readings.values()) > total_budget_w:
         return _POWER_BUDGET_EXCEEDED
     return ""
 

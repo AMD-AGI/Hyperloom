@@ -88,7 +88,7 @@ class TaskStateStore:
             raise TaskStateError(f"cannot transition task from {current.status!r} to {TASK_STATUS_SKIPPED!r}")
         state = TaskState(
             status=TASK_STATUS_SKIPPED,
-            reason=str(reason or ""),
+            reason=reason,
             started_at=current.started_at if current is not None else "",
             finished_at=_now_iso(),
             workspace_dir=current.workspace_dir if current is not None else "",
@@ -118,11 +118,11 @@ class TaskStateStore:
         finished_at = _now_iso() if status in TERMINAL_TASK_STATUSES else ""
         state = TaskState(
             status=status,
-            reason=str(reason or ""),
+            reason=reason,
             started_at=started_at,
             finished_at=finished_at,
-            workspace_dir=current.workspace_dir if workspace_dir is None else str(workspace_dir),
-            result_patch_dir=(current.result_patch_dir if result_patch_dir is None else str(result_patch_dir)),
+            workspace_dir=current.workspace_dir if workspace_dir is None else workspace_dir,
+            result_patch_dir=current.result_patch_dir if result_patch_dir is None else result_patch_dir,
         )
         self.save(state)
         return state
@@ -137,11 +137,11 @@ class TaskStateStore:
         current = self.load()
         state = TaskState(
             status=TASK_STATUS_SUCCEEDED,
-            reason=str(reason or ""),
+            reason=reason,
             started_at=current.started_at if current is not None else "",
             finished_at=_now_iso(),
             workspace_dir=current.workspace_dir if current is not None else "",
-            result_patch_dir=str(result_patch_dir),
+            result_patch_dir=result_patch_dir,
         )
         self.save(state)
         return state

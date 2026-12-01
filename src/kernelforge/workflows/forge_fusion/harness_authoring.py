@@ -140,7 +140,7 @@ def _probe_eager_alignment(
     )
     report = runner.report(recipe)
     observed = [str(k) for k in (report.get("eager_kernels") or []) if str(k).strip()]
-    aligned, reason = eager_trace_alignment(observed, getattr(recipe, "trace_kernels", {}))
+    aligned, reason = eager_trace_alignment(observed, recipe.trace_kernels)
     if aligned is None and report.get("eager_matches_trace") is False:
         # The harness could not name the kernels but knows it did not match. Its own
         # verdict is worth more than our inability to check it.
@@ -152,7 +152,7 @@ def _group_axis_feedback(recipe, harness_path: str, attempt: int, attempts: int)
     """Return the fix request for a harness built on the wrong group axis, or "" when its axis is right."""
     shape_why = harness_group_dim_mismatch(
         Path(harness_path).read_text(encoding="utf-8", errors="replace"),
-        getattr(recipe, "shapes", {}) or {},
+        recipe.shapes,
     )
     if not shape_why:
         return ""
@@ -246,7 +246,7 @@ def _author_baseline_harness(
 
 def _alignment_feedback(recipe, why: str, observed: list[str]) -> str:
     """Tell the next harness attempt exactly which code path it actually hit."""
-    evidence = getattr(recipe, "trace_kernels", {}) or {}
+    evidence = recipe.trace_kernels
     expected = [str(evidence.get("anchor") or "")]
     for key in ("before", "after"):
         expected += [str(n) for n in (evidence.get(key) or [])]

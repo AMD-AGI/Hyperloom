@@ -147,16 +147,16 @@ class FusionExperienceLedger:
     ) -> None:
         """Record one attempt and refresh the distilled constraints."""
         self.memory.distill(error_text, outcome)
-        lesson = (lesson or "").strip()
+        lesson = lesson.strip()
         if lesson and any(w in lesson.lower() for w in _RULE_WORDS):
             self.memory.add(f"(agent) {lesson[:_SIGNATURE_CHARS]}")
         self.entries.append(
             ExperienceEntry(
                 label=label,
-                outcome=(outcome or "").strip(),
+                outcome=outcome.strip(),
                 error_sig=_extract_signature(error_text),
                 lesson=lesson,
-                best_so_far=(best_so_far or "").strip(),
+                best_so_far=best_so_far.strip(),
             )
         )
         self.flush()
@@ -301,7 +301,7 @@ OnKeepFn = Callable[[Recipe, ValidationResult], Optional[RecipePatch]]
 def _outcome_label(vr: ValidationResult) -> str:
     """Compact, objective outcome tag for the ledger (ground truth)."""
     if not vr.correctness_passed:
-        return (vr.note or "").split(":", 1)[0].strip() or "CORRECTNESS FAILED"
+        return vr.note.split(":", 1)[0].strip() or "CORRECTNESS FAILED"
     if vr.kept:
         return f"KEPT (speedup={vr.kernel_speedup}x)"
     if vr.kernel_speedup is None:
@@ -311,8 +311,7 @@ def _outcome_label(vr: ValidationResult) -> str:
 
 def _default_lesson(vr: ValidationResult) -> str:
     """Synthesize a one-line LESSON from a failed/weak validation result."""
-    note = vr.note or ""
-    marker = note.split("LESSON:", 1)
+    marker = vr.note.split("LESSON:", 1)
     if len(marker) == 2:
         return marker[1].strip()[:200]
     if not vr.correctness_measured:

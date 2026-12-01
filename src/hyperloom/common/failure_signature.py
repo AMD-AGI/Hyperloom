@@ -401,9 +401,8 @@ def _collect_hits(text: str) -> list[_RuleHit]:
     return hits
 
 
-def classify_failure(log_text: str) -> FailureSignature:
+def classify_failure(text: str) -> FailureSignature:
     """Classify a launch/import/build failure into a :class:`FailureSignature`."""
-    text = log_text or ""
     if not text.strip():
         return FailureSignature(kind=UNKNOWN)
 

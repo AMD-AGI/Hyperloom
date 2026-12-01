@@ -277,7 +277,7 @@ def _amd_smi_json(args: Sequence[str], timeout_s: float = _READ_TIMEOUT_S, *, su
 
 def _is_busy(detail: str) -> bool:
     """Whether a failed set was refused because the card was still occupied."""
-    low = (detail or "").lower()
+    low = detail.lower()
     return any(marker in low for marker in _BUSY_MARKERS)
 
 
@@ -537,10 +537,8 @@ def read_device_gib(gpu_id: int) -> float:
     return gpu_card.cards_of(_amd_smi_json(["static"]))[gpu_id].memory_mib / 1024
 
 
-def card_total_gib(device_gib: float | None, device_mode: str) -> float | None:
+def card_total_gib(device_gib: float, device_mode: str) -> float:
     """Scale one device's HBM back up to the whole card's."""
-    if not device_gib or device_gib <= 0:
-        return None
     return device_gib * MODE_PARTITION_COUNTS.get(parse_mode(device_mode), 1)
 
 
@@ -863,9 +861,9 @@ def summary_json(results: Sequence[ModeResult], *, entry_mode: str, gpu_id: int)
 # ------------------------------------------------------------------- main
 
 
-def resolve_modes(requested: str | None, available: Sequence[str]) -> tuple[str, ...]:
+def resolve_modes(requested: str, available: Sequence[str]) -> tuple[str, ...]:
     """Parse the requested mode list, defaulting to what the card reports."""
-    if not (requested or "").strip():
+    if not requested.strip():
         if available:
             return tuple(available)
         raise SweepError(
@@ -874,7 +872,7 @@ def resolve_modes(requested: str | None, available: Sequence[str]) -> tuple[str,
             "profile query needs privilege)"
         )
     modes: list[str] = []
-    for raw in str(requested).replace(",", " ").split():
+    for raw in requested.replace(",", " ").split():
         # parse_mode refuses an unknown spelling with PartitionError.
         try:
             mode = parse_mode(raw)
@@ -976,7 +974,7 @@ class _Card(NamedTuple):
 
     entry_mode: str
     bus: int
-    total_gib: float | None
+    total_gib: float
     modes: tuple[str, ...]
 
 
@@ -1071,7 +1069,7 @@ def _benchmark_mode(args: argparse.Namespace, card: _Card, result: ModeResult, *
     set_mode(args.gpu, result.mode, sudo=args.sudo)
     agents = read_hsa_agents()
     cu = partition_cu_on_bus(agents, card.bus)
-    gib = None if card.total_gib is None else card.total_gib / MODE_PARTITION_COUNTS[result.mode]
+    gib = card.total_gib / MODE_PARTITION_COUNTS[result.mode]
     layout = layout_for(result.mode, cu_per_partition=cu, gib_per_partition=gib)
     result.layout = layout
     if args.per_stream_gib > 0 and not fits_in_partition(args.per_stream_gib, layout, args.streams_per_partition):

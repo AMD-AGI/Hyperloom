@@ -241,7 +241,7 @@ def _probe_pkg_version(component: str, venv_path: list[str] | None = None) -> st
         return ""
     if venv_path is not None:
         try:
-            for found in _im.distributions(path=list(venv_path)):
+            for found in _im.distributions(path=venv_path):
                 name = (found.metadata["Name"] or "").strip().lower().replace("_", "-")
                 if name == dist:
                     return (found.version or "").strip()
@@ -267,7 +267,7 @@ def detect_code_revision(env: Mapping[str, str], *, probe: bool = True) -> str:
             )
             if out.returncode == 0 and out.stdout.strip():
                 return out.stdout.strip()
-        except (FileNotFoundError, PermissionError, OSError, subprocess.TimeoutExpired):
+        except (OSError, subprocess.TimeoutExpired):
             pass
     return _env_first(env, *_CODE_REV_ENVS) or ""
 
@@ -316,8 +316,7 @@ def server_args_hash(server_args: list[str]) -> str:
     """Stable sha256 over the ordered server-arg tokens (``""`` when empty)."""
     if not server_args:
         return ""
-    joined = "\n".join(str(x) for x in server_args)
-    return hashlib.sha256(joined.encode("utf-8")).hexdigest()
+    return hashlib.sha256("\n".join(server_args).encode("utf-8")).hexdigest()
 
 
 def build_provenance(

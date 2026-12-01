@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, shape_manifest as _sm
-from .tuners.base import published_metric
+from .report import TuneReport
+from .tuners.base import TuneResult, published_metric
 from .utils import sha256_file
 
 TUNING_ARTIFACT_SCHEMA_VERSION = 1
@@ -39,7 +40,7 @@ def _source_manifest_block(shape_manifest_path: str | Path | None) -> tuple[dict
     return block, m
 
 
-def _coverage_block(manifest: dict | None, results: list) -> dict[str, Any]:
+def _coverage_block(manifest: dict | None, results: list[TuneResult]) -> dict[str, Any]:
     """Weighted ShapeCoverageFactor = improved-target GEMM weight / total target GEMM weight, using the source manifest's per-(M,N,K) steady-state weights."""
     if manifest is None:
         return {"shape_coverage_factor": None, "note": "no source manifest supplied"}
@@ -48,7 +49,7 @@ def _coverage_block(manifest: dict | None, results: list) -> dict[str, Any]:
     total_weight = sum(weight_by_key.values())
     improved_keys: set[tuple[int, int, int]] = set()
     for r in results:
-        for sr in getattr(r, "shape_results", None) or []:
+        for sr in r.shape_results:
             if sr.get("improved"):
                 improved_keys.add((sr.get("M"), sr.get("N"), sr.get("K")))
     covered = sum(w for k, w in weight_by_key.items() if k in improved_keys)
@@ -62,8 +63,8 @@ def _coverage_block(manifest: dict | None, results: list) -> dict[str, Any]:
 
 
 def build_artifact_manifest(
-    report: Any,
-    results: list,
+    report: TuneReport,
+    results: list[TuneResult],
     *,
     shape_manifest_path: str | Path | None = None,
     tuner_lib_version: str = "",
@@ -95,8 +96,8 @@ def build_artifact_manifest(
         "tool": "forge-gemm-tune",
         "version": __version__,
         "generated_at": report.finished_at,
-        "micro_decision": getattr(report, "micro_decision", ""),
-        "requires_e2e_validation": getattr(report, "requires_e2e_validation", True),
+        "micro_decision": report.micro_decision,
+        "requires_e2e_validation": report.requires_e2e_validation,
         "provenance": {
             "gpu_type": report.gpu_type or None,
             "framework": report.framework or None,
@@ -105,7 +106,7 @@ def build_artifact_manifest(
             "tp": report.tp,
             "tuner_lib_version": tuner_lib_version or None,
         },
-        "recommended_env": dict(getattr(report, "recommended_env", {}) or {}),
+        "recommended_env": report.recommended_env,
         "source_manifest": source_block,
         "coverage": _coverage_block(manifest, results),
         "tuners": tuners,
@@ -124,8 +125,8 @@ def build_artifact_manifest(
 
 
 def write_artifact_manifest(
-    report: Any,
-    results: list,
+    report: TuneReport,
+    results: list[TuneResult],
     output_dir: str | Path,
     **kwargs: Any,
 ) -> Path:

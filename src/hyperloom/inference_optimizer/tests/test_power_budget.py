@@ -61,7 +61,7 @@ class TestPredicate:
     def test_a_zero_watt_card_does_not_escape_its_own_limit(self):
         assert power_veto_reason({"4": 0.0}, per_gpu_budget_w={"4": 300.0}) == "power_unmeasured"
 
-    @pytest.mark.parametrize("off", [0.0, None])
+    @pytest.mark.parametrize("off", [0.0])
     def test_no_budget_vetoes_nothing(self, off):
         assert power_veto_reason(None, total_budget_w=off) == ""
         assert power_veto_reason(None, total_budget_w=off, per_gpu_budget_w={}) == ""

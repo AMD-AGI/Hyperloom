@@ -76,7 +76,7 @@ def normalise_kernel_name(name: str) -> str:
     """Lowercase and underscore-delimit a name so token tests are stable."""
     if not name:
         return ""
-    text = _CAMEL_BOUNDARY.sub("_", str(name))
+    text = _CAMEL_BOUNDARY.sub("_", name)
     text = _NORMALISE_DELIMS.sub("_", text)
     text = _DIGIT_LETTER_BOUNDARY.sub("_", text.lower())
     return text.strip("_")

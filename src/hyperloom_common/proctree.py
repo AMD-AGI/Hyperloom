@@ -253,7 +253,7 @@ def descendants(root_pid: int) -> list[ProcessId]:
     return collected
 
 
-def signal_processes(processes: list[ProcessId], sig: int) -> list[ProcessId]:
+def signal_processes(processes: Iterable[ProcessId], sig: int) -> list[ProcessId]:
     """Signal each enumerated process, skipping any whose identity changed.
 
     Args:
@@ -484,7 +484,7 @@ def collect_tree(pids: Iterable[int]) -> Tree:
     Raises:
         OSError: When ``/proc`` cannot be listed.
     """
-    roots = {int(pid) for pid in pids if int(pid) > 0}
+    roots = {pid for pid in pids if pid > 0}
     roots.discard(os.getpid())
     posix = os.name == "posix"
     own_group = os.getpgid(0) if posix else -1
@@ -515,7 +515,7 @@ def signal_tree(tree: Tree, sig: int) -> None:
         tree: The enumeration to signal.
         sig: The signal number to send.
     """
-    signal_processes(list(tree.members), sig)
+    signal_processes(tree.members, sig)
     for pgid in tree.groups:
         signal_group(pgid, sig, what="reap")
 
@@ -558,7 +558,7 @@ def kill_tree(
 
 def _wait_gone(tree: Tree, window_sec: float) -> bool:
     """Poll until nothing enumerated is running, or ``window_sec`` runs out."""
-    deadline = time.monotonic() + max(0.0, window_sec)
+    deadline = time.monotonic() + window_sec
     while True:
         if not tree_alive(tree):
             return True

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from kernelforge.workflows.gemm_tune import utils
+from kernelforge.workflows.gemm_tune.model_analyzer import ModelProfile
 from kernelforge.workflows.gemm_tune.tier3 import gate, ledger, sandbox
 from kernelforge.workflows.gemm_tune.tier3 import runner as runner_mod
 from kernelforge.workflows.gemm_tune.tier3.coverage import CoverageGap
@@ -529,7 +530,11 @@ class TestShapesComeFromTheDemandDocument:
             cli._attempt_tier3(
                 [_gap(table="a8w8_blockscale_tuned_gemm.csv")],
                 SimpleNamespace(
-                    profile=None, output_dir=tmp_path, demand_json=path, gpu_type="MI355X", framework="sglang"
+                    profile=ModelProfile(model_path="/fake"),
+                    output_dir=tmp_path,
+                    demand_json=path,
+                    gpu_type="MI355X",
+                    framework="sglang",
                 ),
             )
         finally:
@@ -551,7 +556,13 @@ def test_a_crashed_tier3_attempt_is_reported_as_a_failed_tuner(tmp_path, monkeyp
 
     result = cli._attempt_tier3(
         [_gap(table="a8w8_blockscale_tuned_gemm.csv")],
-        SimpleNamespace(profile=None, output_dir=tmp_path, demand_json="", gpu_type="MI355X", framework="sglang"),
+        SimpleNamespace(
+            profile=ModelProfile(model_path="/fake"),
+            output_dir=tmp_path,
+            demand_json="",
+            gpu_type="MI355X",
+            framework="sglang",
+        ),
     )
 
     assert result == TuneResult(
@@ -832,7 +843,11 @@ class TestTheDeployedBf16TableIsAnAiterTable:
         result = pipeline._attempt_tier3(
             [gap],
             SimpleNamespace(
-                profile=None, output_dir=tmp_path, demand_json=demand_json, gpu_type="MI355X", framework="sglang"
+                profile=ModelProfile(model_path="/fake"),
+                output_dir=tmp_path,
+                demand_json=demand_json,
+                gpu_type="MI355X",
+                framework="sglang",
             ),
         )
 

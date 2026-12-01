@@ -28,7 +28,7 @@ def _strip_quotes(token: str) -> str:
 
 def sanitize_profile_server_args(args: str) -> str:
     """Drop server flags known to conflict with profiler/shape discovery."""
-    raw = str(args or "").strip()
+    raw = args.strip()
     if not raw:
         return ""
     try:

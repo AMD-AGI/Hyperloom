@@ -16,7 +16,7 @@ def _forge_session_timeout_sec(max_hours: float, override_sec: int | None) -> in
     """Wall-clock budget for one implementer session, in seconds."""
     if override_sec is not None:
         return int(override_sec)
-    total_min = float(max_hours) * 60.0
+    total_min = max_hours * 60.0
     session_min = min(
         FORGE_SESSION_BUDGET_MAX_MINUTES,
         max(
@@ -29,4 +29,4 @@ def _forge_session_timeout_sec(max_hours: float, override_sec: int | None) -> in
 
 def _is_long_horizon(max_hours: float) -> bool:
     """Whether one campaign session enables expensive long-horizon agents."""
-    return float(max_hours) > LONG_HORIZON_THRESHOLD_HOURS
+    return max_hours > LONG_HORIZON_THRESHOLD_HOURS

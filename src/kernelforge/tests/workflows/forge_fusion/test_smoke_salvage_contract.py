@@ -58,6 +58,7 @@ def _kept_result(source_file: str):
             env_flag="MINIMAX_FUSED",
             pattern_id="llm:rmsnorm",
             source_file=str(source_file),
+            extra_files=[],
         ),
         termination_reason="",
     )

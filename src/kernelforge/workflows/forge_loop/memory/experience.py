@@ -155,8 +155,8 @@ class ExperienceLedger:
         """Record one iteration's objective outcome and error evidence."""
         entry = ExperienceEntry(
             iteration=iteration,
-            outcome=(outcome or "").strip(),
-            diff_summary=(diff_summary or "").strip(),
+            outcome=outcome.strip(),
+            diff_summary=diff_summary.strip(),
             error_sig=_extract_signature(error_text),
         )
         self._learn_from_entry(entry)

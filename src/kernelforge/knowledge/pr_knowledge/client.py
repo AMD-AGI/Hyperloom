@@ -77,7 +77,7 @@ def normalize_base_url(raw: str = "") -> str:
 
 def clamp_limit(limit: int) -> int:
     """Clamp a caller's limit to the bounded first page this client allows."""
-    return max(1, min(int(limit), BOUNDED_PAGE_LIMIT))
+    return max(1, min(limit, BOUNDED_PAGE_LIMIT))
 
 
 def extract_items(payload: Any) -> list[dict]:

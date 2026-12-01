@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -408,7 +409,7 @@ def test_bpreshuffle_asm_cap_uses_the_per_shape_trial(tmp_path, monkeypatch, asm
     _write(art, [_asm_row(asm_splitk, 24.4, "asm_win")])
     _write(prof, [_asm_row(asm_splitk, 24.4, "asm_win"), _asm_row(2, 30.0, "asm_sk2")])
 
-    limit = ac._serve_safe_limit("a8w8_blockscale_bpreshuffle", object())
+    limit = ac._serve_safe_limit("a8w8_blockscale_bpreshuffle", SimpleNamespace(gpu_ids=""))
     has = ac._apply_splitk_cap(str(art), prof, limit, script_key="a8w8_blockscale_bpreshuffle")
 
     assert has is True
@@ -418,7 +419,7 @@ def test_bpreshuffle_asm_cap_uses_the_per_shape_trial(tmp_path, monkeypatch, asm
 def test_unregistered_op_keeps_the_static_cap(tmp_path, monkeypatch):
     monkeypatch.delenv("FORGE_SPLITK_TRIAL", raising=False)
     calls = fake_aiter(monkeypatch, k=17408)
-    assert ac._splitk_support_fn("a4w4_blockscale", object())(64, 5120, 17408) is None
+    assert ac._splitk_support_fn("a4w4_blockscale", SimpleNamespace(gpu_ids=""))(64, 5120, 17408) is None
     assert not calls
 
 

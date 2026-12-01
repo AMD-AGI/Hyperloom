@@ -15,6 +15,8 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from .coverage import CoverageGap
+
 # Columns every generated tuner must produce, whatever it searches.
 REQUIRED_OUTPUT_COLUMNS = ("default_us", "tuned_us", "improved")
 
@@ -210,7 +212,7 @@ default.
 
 
 def build_mandate(
-    gap: Any,
+    gap: CoverageGap,
     demand_shapes: list[dict[str, Any]],
     *,
     gpu: str = "",
@@ -222,7 +224,7 @@ def build_mandate(
     Candidate format and correctness defaults come from the same adapter the
     referee uses, preventing un-dispatchable or unpromotable proposals.
     """
-    table = str(getattr(gap, "table", "") or "")
+    table = gap.table
     if candidate_protocol is None:
         from .dispatch import describe_candidate_protocol
 
@@ -232,9 +234,9 @@ def build_mandate(
     rule = describe_correctness_rule(table) or {}
     return TunerMandate(
         table=table,
-        key_schema=list(getattr(gap, "key_schema", []) or []),
-        demand_shapes=list(demand_shapes),
-        why_existing_tiers_failed=str(getattr(gap, "reason", "") or ""),
+        key_schema=gap.key_schema,
+        demand_shapes=demand_shapes,
+        why_existing_tiers_failed=gap.reason,
         gpu=gpu,
         framework=framework,
         candidate_protocol=candidate_protocol,

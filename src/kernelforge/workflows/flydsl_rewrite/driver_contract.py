@@ -129,7 +129,7 @@ def _failed(failure_class: str, detail: str) -> PreflightReport:
 def read_driver_output(text: str) -> DriverReading:
     """Parse the canonical timing, case ids, and correctness verdict."""
     reading = DriverReading()
-    for metric, raw in _TIMING_RE.findall(text or ""):
+    for metric, raw in _TIMING_RE.findall(text):
         try:
             value = float(raw)
         except ValueError:
@@ -142,25 +142,25 @@ def read_driver_output(text: str) -> DriverReading:
             reading.timing_metric = metric
 
     case_ids: list[str] = []
-    for case_id, raw in _CASE_MS_RE.findall(text or ""):
+    for case_id, raw in _CASE_MS_RE.findall(text):
         if case_id not in case_ids:
             case_ids.append(case_id)
         try:
             reading.case_ms[case_id] = float(raw)
         except ValueError:
             continue
-    for case_id in _CASE_COMMENT_RE.findall(text or ""):
+    for case_id in _CASE_COMMENT_RE.findall(text):
         if case_id not in case_ids:
             case_ids.append(case_id)
     reading.case_ids = tuple(case_ids)
 
-    snr = _SNR_RE.search(text or "")
+    snr = _SNR_RE.search(text)
     if snr:
         try:
             reading.snr_db = float(snr.group(1))
         except ValueError:
             reading.snr_db = None
-    allclose = _ALLCLOSE_RE.search(text or "")
+    allclose = _ALLCLOSE_RE.search(text)
     if allclose:
         reading.allclose = allclose.group(1).lower() == "true"
     return reading
@@ -202,7 +202,7 @@ def run_driver(
     timeout_sec: int,
 ) -> DriverRun:
     """Invoke the driver once with the producer-owned environment."""
-    cmd = [sys.executable, str(driver_path), *mode.args]
+    cmd = [sys.executable, driver_path, *mode.args]
     if mode.warmup is not None:
         cmd += ["--warmup", str(mode.warmup)]
     if mode.iters is not None:
@@ -225,15 +225,15 @@ def run_driver(
         start_new_session=True,
     )
     try:
-        output, _ = proc.communicate(timeout=max(1, int(timeout_sec)))
+        output, _ = proc.communicate(timeout=max(1, timeout_sec))
     except subprocess.TimeoutExpired:
         _terminate(proc)
         try:
             output, _ = proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
             output = ""
-        return DriverRun(returncode=None, output=output or "", timed_out=True)
-    return DriverRun(returncode=proc.returncode, output=output or "", timed_out=False)
+        return DriverRun(returncode=None, output=output, timed_out=True)
+    return DriverRun(returncode=proc.returncode, output=output, timed_out=False)
 
 
 def check_driver_independence(spec: RewriteSpec, driver_path: str) -> PreflightReport:

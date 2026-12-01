@@ -18,7 +18,8 @@ from typing import Any, Iterator, Mapping, Protocol
 
 from kernelforge.knowledge.kb_store.identity.kernel_recipe import KernelRecipeIdentity
 from hyperloom_common.io import DURABLE, atomic_write_bytes, fsync_directory, fsync_tree_directories
-from hyperloom_common.kb_store import KBStoreClient, KBStoreError, Upload
+from hyperloom_common.kb_store import KBStoreClient, Upload
+from hyperloom_common.kb_store import KBStoreError as KBStoreError
 
 CHAMPION_METRIC = "speedup"
 MEASURED_SPEEDUP_KEY = "measured_speedup"
@@ -146,7 +147,7 @@ def _with_preserved_measurement(
 
 def validate_session_id(session_id: str) -> str:
     """Reject ids that cannot be both a URL segment and a directory name."""
-    raw = str(session_id or "").strip()
+    raw = session_id.strip()
     if not _SESSION_ID_RE.fullmatch(raw):
         raise RewriteRecordError(f"unusable session id: {session_id!r}")
     return raw
@@ -172,7 +173,7 @@ def safe_rel_path(rel_path: str) -> str:
 
 def canonical_relpath(canonical_id: str) -> Path:
     """Render an identity as nested directories, scheme first."""
-    parts = str(canonical_id or "").split(":")
+    parts = canonical_id.split(":")
     if len(parts) < 2 or any(not _SEGMENT_RE.fullmatch(part) for part in parts):
         raise RewriteRecordError(f"unusable canonical id: {canonical_id!r}")
     return Path(*parts)
@@ -189,7 +190,7 @@ def _ranking_key(candidate: RewriteCandidate) -> tuple[int, float, str]:
 
 def _rank(candidates: list[RewriteCandidate], limit: int) -> list[RewriteCandidate]:
     ordered = sorted(candidates, key=_ranking_key)
-    return ordered[: max(0, int(limit))]
+    return ordered[: max(0, limit)]
 
 
 def _knowledge_of(document: Any) -> dict[str, Any] | None:
@@ -405,7 +406,7 @@ class KBStoreRewriteRecords:
         return True
 
     def candidates(self, canonical_id: str, *, limit: int) -> list[RewriteCandidate]:
-        requested = max(0, int(limit))
+        requested = max(0, limit)
         if requested == 0:
             return []
         raw_sessions: list[Any] = []
@@ -460,7 +461,7 @@ class KBStoreRewriteRecords:
         limit: int,
     ) -> list[dict[str, Any]]:
         """Search while retaining exact ownership and implementation dimensions."""
-        requested = max(0, int(limit))
+        requested = max(0, limit)
         if requested == 0:
             return []
         rows: list[dict[str, Any]] = []
@@ -834,8 +835,4 @@ def create_rewrite_record_store(config: Any) -> RewriteRecordStore | None:
         return LocalRewriteRecords(knowledge.rewrite_root)
     if not knowledge.kb_store_url:
         return None
-    try:
-        client = KBStoreClient(knowledge.kb_store_url, knowledge.kb_store_token)
-    except KBStoreError:
-        return None
-    return KBStoreRewriteRecords(client)
+    return KBStoreRewriteRecords(KBStoreClient(knowledge.kb_store_url, knowledge.kb_store_token))

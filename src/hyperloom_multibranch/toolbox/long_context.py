@@ -221,7 +221,7 @@ def launch_served_context(point: Path) -> int | None:
     """The tokens of context the launch of the rendered point at ``point`` serves, read as the runner reads it (its context
     flag, else its ``MAX_MODEL_LEN``); ``None`` when it states neither or the point cannot be read."""
     try:
-        carriers = launch_carriers(yaml.safe_load(Path(point).read_text(encoding="utf-8")))
+        carriers = launch_carriers(yaml.safe_load(point.read_text(encoding="utf-8")))
     except (OSError, yaml.YAMLError, BenchmarkPointError):
         return None
     return served_by(*carriers)

@@ -73,7 +73,7 @@ def capabilities() -> dict:
 
 def operator_slug(logical_op_name: str) -> str:
     """Derive a stable, legal identifier fragment from a logical operator name."""
-    raw = str(logical_op_name or "").strip()
+    raw = logical_op_name.strip()
     if not raw:
         raise ValueError("logical operator name must not be empty")
     if len(raw) <= _MAX_SLUG_CHARS and _PLAIN_IDENTIFIER.fullmatch(raw) and not keyword.iskeyword(raw):
@@ -99,10 +99,10 @@ def driver_environment(
 ) -> dict[str, str]:
     """Producer-owned variables every measurement driver invocation receives."""
     return {
-        ENV_SOURCE_KERNEL: str(source_kernel),
-        ENV_CANDIDATE_KERNEL: str(candidate_kernel),
+        ENV_SOURCE_KERNEL: source_kernel,
+        ENV_CANDIDATE_KERNEL: candidate_kernel,
         ENV_BUILDER_SYMBOL: builder_symbol(logical_op_name),
-        ENV_LOGICAL_OP: str(logical_op_name),
+        ENV_LOGICAL_OP: logical_op_name,
     }
 
 

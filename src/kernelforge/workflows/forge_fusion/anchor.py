@@ -106,7 +106,7 @@ def collapse_whitespace(name: str) -> str:
     wraps. Only whitespace is touched: template parameters and mangling decide which
     kernel this is, so nothing else may be normalized away.
     """
-    return re.sub(r"\s+", " ", str(name or "")).strip()
+    return re.sub(r"\s+", " ", name).strip()
 
 
 def _slot_from(events: list[dict[str, Any]]) -> Optional[Slot]:

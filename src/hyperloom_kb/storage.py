@@ -89,14 +89,12 @@ class ExperienceStore(Protocol):
 
 
 def _experience_id(value: str) -> str:
-    if not isinstance(value, str) or not _EXPERIENCE_ID_RE.fullmatch(value):
+    if not _EXPERIENCE_ID_RE.fullmatch(value):
         raise StorageContractError("experience_id is invalid")
     return value
 
 
 def _schema_digest(schema_ref: str) -> str:
-    if not isinstance(schema_ref, str):
-        raise StorageContractError("schema_ref is invalid")
     match = _SCHEMA_REF_RE.fullmatch(schema_ref)
     if match is None:
         raise StorageContractError("schema_ref is invalid")

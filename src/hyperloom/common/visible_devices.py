@@ -113,7 +113,7 @@ def is_rocr_level(var: str) -> bool:
         ``True`` for the ROCr-level masks, whose member ids are logical
         positions from the child's point of view.
     """
-    return str(var or "") in ROCR_LEVEL_VARS
+    return var in ROCR_LEVEL_VARS
 
 
 def mask_tokens(raw: Any) -> list[str]:

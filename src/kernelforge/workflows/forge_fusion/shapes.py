@@ -64,15 +64,12 @@ def resolve_decode_shapes(
     o_groups = _first(cfg, "o_groups", "n_groups")
     qk_rope = _first(cfg, "qk_rope_head_dim", "rope_head_dim")
     o_lora = _first(cfg, "o_lora_rank")
-    try:
-        tp = max(1, int(attn_tp_size))
-    except (TypeError, ValueError):
-        tp = 1
+    tp = max(1, attn_tp_size)
 
     shapes: dict[str, Any] = {
         "model_type": str(cfg.get("model_type") or ""),
-        "decode_batch": int(decode_batch),
-        "T": int(decode_batch),
+        "decode_batch": decode_batch,
+        "T": decode_batch,
         "attn_tp_size": tp,
     }
     for key, val in (
@@ -142,17 +139,13 @@ def harness_group_dim_mismatch(harness_text: str, shapes: dict[str, Any]) -> str
     except (TypeError, ValueError):
         return ""
 
-    text = harness_text or ""
-    if _ASSIGN_G_FROM_SHAPES.search(text):
+    if _ASSIGN_G_FROM_SHAPES.search(harness_text):
         return (
             f"harness derives G from gqa_groups/num_attention_heads; "
             f"use n_local_groups={want_i} (from o_groups) instead"
         )
 
-    assigned: list[int] = []
-    for match in _ASSIGN_G.finditer(text):
-        with contextlib.suppress(TypeError, ValueError):
-            assigned.append(int(match.group("val")))
+    assigned = [int(match.group("val")) for match in _ASSIGN_G.finditer(harness_text)]
     if not assigned:
         return ""
 

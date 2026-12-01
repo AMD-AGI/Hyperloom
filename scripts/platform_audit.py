@@ -356,12 +356,12 @@ def os_layer(quick: bool = False) -> dict:
 # Verdicts
 
 
-def normalize(value: object) -> str:
+def normalize(value: str) -> str:
     """Lower-case, whitespace-collapsed form used for every comparison."""
-    return re.sub(r"\s+", " ", str(value if value is not None else "")).strip().lower()
+    return re.sub(r"\s+", " ", value).strip().lower()
 
 
-def verdict(key: str, value: object) -> str:
+def verdict(key: str, value: str) -> str:
     """PASS/FAIL/UNKNOWN for a checked knob."""
     v = normalize(value)
     if v in ("", "unknown", "auto", "n/a", "none"):
@@ -382,7 +382,7 @@ def build_rows(osl: dict) -> list[dict]:
             {
                 "knob": spec["label"],
                 "key": key,
-                "value": str(value),
+                "value": value,
                 "target": "/".join(spec["target"]),
                 "verdict": verdict(key, value),
                 "note": osl.get(f"{key}_note", ""),
@@ -394,7 +394,7 @@ def build_rows(osl: dict) -> list[dict]:
             {
                 "knob": spec["label"],
                 "key": key,
-                "value": str(osl.get(key, "unknown")),
+                "value": osl.get(key, "unknown"),
                 "target": "",
                 "verdict": "RECORD",
                 "note": osl.get(f"{key}_note", ""),

@@ -235,7 +235,7 @@ DIAG_TAIL_CHARS = int(os.environ.get("FORGE_PREFLIGHT_DIAG_CHARS", "1500") or "1
 
 def _record_stage_output(diagnostics: dict, stage: str, result: dict) -> None:
     """Keep the tail of a failed stage's captured output for the repair agent."""
-    tail = (result or {}).get("output") or ""
+    tail = result.get("output") or ""
     if tail.strip():
         diagnostics[stage] = tail[-DIAG_TAIL_CHARS:]
 
@@ -796,16 +796,13 @@ async def _preflight_async(
     )
 
 
-def _kill_process_group(proc) -> None:
+def _kill_process_group(proc: asyncio.subprocess.Process) -> None:
     """Kill the child and ALL its descendants (no orphans)."""
-    pid = getattr(proc, "pid", None)
-    if pid is None:
-        return
     signalled = False
     if hasattr(os, "killpg"):
         # pid == pgid under start_new_session; survives the leader's death.
         try:
-            os.killpg(pid, signal.SIGKILL)
+            os.killpg(proc.pid, signal.SIGKILL)
             signalled = True
         except OSError:  # group may already be gone
             pass

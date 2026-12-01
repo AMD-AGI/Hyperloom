@@ -387,7 +387,7 @@ def _judge_measured_candidate(
 ) -> _CandidateTrial:
     """Adopt a measured candidate only when it clears the keep, pristine-aggregate and aggregate-regression gates."""
     workspace_dir = trial.kernel.workspace
-    applied_ms = applied_bench.get("median_ms") if isinstance(applied_bench, dict) else None
+    applied_ms = applied_bench.get("median_ms")
     pristine_ms = trial.pristine_bench.get("median_ms")
     # The suite ran, so this candidate measured something the KB record it came from can be amended with.
     measured_mean_case_speedup = float(mean_case_speedup)

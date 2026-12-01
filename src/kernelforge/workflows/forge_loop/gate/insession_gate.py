@@ -612,7 +612,7 @@ class InSessionGate:
         """WHY a Bash command would reach the shared device around its queue, or \"\"."""
         if self.device is None:
             return ""
-        match = _DEVICE_VISIBILITY_MENTION.search(command or "")
+        match = _DEVICE_VISIBILITY_MENTION.search(command)
         return f"`{match.group(0)}` selects a device outside the queue" if match else ""
 
     # ── hooks ────────────────────────────────────────────────────────────────

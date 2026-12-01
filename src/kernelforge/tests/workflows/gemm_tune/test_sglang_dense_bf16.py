@@ -689,4 +689,4 @@ class TestUnverifiedShapes:
 
     def test_parse_survives_a_missing_file(self, tmp_path):
         assert sd._parse_profile_defaults(tmp_path / "nope.csv") == {}
-        assert sd._parse_tuner_results(tmp_path / "nope.csv") == []
+        assert sd._parse_tuner_results(tmp_path / "nope.csv", {}) == []

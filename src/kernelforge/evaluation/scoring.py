@@ -198,13 +198,13 @@ def rescaled_sigma(
     base_variance = base.total_variance
     extended_variance = extended.total_variance
     if base_variance <= 0.0 or extended_variance <= 0.0:
-        return float(observed_sigma)
-    return float(observed_sigma) * math.sqrt(extended_variance / base_variance)
+        return observed_sigma
+    return observed_sigma * math.sqrt(extended_variance / base_variance)
 
 
 def keep_t_critical(sample_size: int) -> float:
     """The one-sided 95% t value for a sigma estimated from ``sample_size`` samples."""
-    df = int(sample_size) - 1
+    df = sample_size - 1
     earned = [key for key in KEEP_T_CRITICAL if key <= df]
     return KEEP_T_CRITICAL[max(earned)] if earned else KEEP_T_CRITICAL[min(KEEP_T_CRITICAL)]
 
@@ -228,15 +228,14 @@ def required_keep_speedup(
     sigma_sample_size: int | None = None,
 ) -> float:
     """Return the mean pristine-relative score required for the next KEEP."""
-    best = float(best_mean_case_speedup)
-    floor = best * KEEP_MIN_MARGIN_FRACTION
-    spread = measurement_sigma(measurement_scores) if sigma is None else float(sigma)
+    floor = best_mean_case_speedup * KEEP_MIN_MARGIN_FRACTION
+    spread = measurement_sigma(measurement_scores) if sigma is None else sigma
     count = len(measurement_scores)
     if spread is None or count < 2:
-        return best + floor
-    samples = count if sigma_sample_size is None else int(sigma_sample_size)
+        return best_mean_case_speedup + floor
+    samples = count if sigma_sample_size is None else sigma_sample_size
     standard_error = spread / math.sqrt(count)
-    return best + max(keep_t_critical(samples) * standard_error, floor)
+    return best_mean_case_speedup + max(keep_t_critical(samples) * standard_error, floor)
 
 
 def passes_keep_threshold(

@@ -191,8 +191,8 @@ def match_patterns(diagnosis: Diagnosis, framework: str) -> list[tuple[FusionPat
     """Return fusion patterns triggered by a diagnosis, ranked by trigger share."""
     if not diagnosis.is_candidate:
         return []
-    fw = (framework or "").strip().lower()
-    shares = diagnosis.category_shares or {}
+    fw = framework.strip().lower()
+    shares = diagnosis.category_shares
     out: list[tuple[FusionPattern, float]] = []
     for pat in PATTERNS:
         if fw and fw not in pat.frameworks:

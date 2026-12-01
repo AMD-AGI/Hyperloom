@@ -76,6 +76,7 @@ def _gate_verdict(monkeypatch, tmp_path, server_log: str):
             env_flag="X_FUSED",
             pattern_id="llm:x",
             source_file="/s.py",
+            extra_files=[],
         ),
         termination_reason="",
     )

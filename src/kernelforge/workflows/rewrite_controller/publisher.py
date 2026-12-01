@@ -198,7 +198,7 @@ def publication_from_task(
             "gpu": task.identity.gpu,
         },
         base_commit=task.base_commit,
-        best_commit=str(best_commit).strip().lower(),
+        best_commit=best_commit.strip().lower(),
         repo_root=str(task.repo_root),
         kernel_path=task.kernel_path,
         operator_name=task.operator_name,

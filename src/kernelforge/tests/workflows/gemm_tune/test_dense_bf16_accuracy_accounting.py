@@ -63,13 +63,12 @@ def _dropped(n: int) -> list[dict]:
 
 
 def _build(tmp_path, *, kept: int, dropped: int, expected: int, improved: bool = True):
-    t = _tuner(tmp_path)
-    t._dropped_inaccurate = _dropped(dropped)
     csv_path = tmp_path / "tuned_dense_bf16.csv"
     csv_path.write_text("header\n", encoding="utf-8")
-    return t._build_result(
+    return _tuner(tmp_path)._build_result(
         _rows(kept, improved=improved),
         _BatchRun(csv_path, expected, batch_timeout=900, rc=0),
+        _dropped(dropped),
     )
 
 

@@ -435,6 +435,7 @@ def test_apply_serving_gate_env_boot_failure_keeps_micro_keep(tmp_path, monkeypa
             env_flag="X_FUSED",
             pattern_id="llm:x",
             source_file="/s.py",
+            extra_files=[],
         ),
         termination_reason="",
     )
@@ -489,6 +490,7 @@ def test_apply_serving_gate_cuda_graph_crash_clears_keep(tmp_path, monkeypatch):
             env_flag="X_FUSED",
             pattern_id="llm:x",
             source_file="/s.py",
+            extra_files=[],
         ),
         termination_reason="",
     )

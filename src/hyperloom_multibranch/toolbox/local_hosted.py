@@ -606,7 +606,7 @@ def runner_plan(
     found = (_named_path(python), *named, *_snapshot_source(envs), *model, hub)
     return RunnerPlan(
         readable=tuple(dict.fromkeys(path for path in found if path is not None)),
-        app_only=(Path(session_dir),),
+        app_only=(session_dir,),
         refused=refused,
     )
 
@@ -631,7 +631,7 @@ def _runner_template(session: LocalSession, options: LocalOptions) -> LocalTempl
     libraries are not in the loader's path."""
     envs = {**image_env(), **host_hf_env(), **host_prefetch_env(), **host_tool_repos(), **(options.runner_envs or {})}
     template = local_runner_template(f"runner-{session.tp}", gpus=session.tp, python=options.python, envs=envs)
-    pack = rule_pack_envs(Path(session.session_dir) / _RULE_PACK)
+    pack = rule_pack_envs(session.session_dir / _RULE_PACK)
     return replace(template, envs={**template.envs, **pack})
 
 
@@ -661,7 +661,7 @@ def _measured_template(
     them) and the directories of the base builds' executables the runner puts ahead of its ``PATH`` (``base_bins``,
     :func:`~hyperloom_multibranch.toolbox.native_builds.base_bins_env`): none is part of the environment the branches'
     own sandboxes get."""
-    framework = framework_envs(Path(session.session_dir) / SESSION_SNAPSHOT_DIR, options.framework_configs)
+    framework = framework_envs(session.session_dir / SESSION_SNAPSHOT_DIR, options.framework_configs)
     guard = {CARD_GUARD_ENV: card_guard_of(options).value}
     named = os.environ.get(SERVER_CPUS_ENV, "").strip()
     cpus = {SERVER_CPUS_ENV: named} if named else {}
@@ -682,11 +682,11 @@ def _provider(
     Raises:
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test.
     """
-    plan = runner_plan(Path(session.session_dir), model_dir, template.envs, options.python)
+    plan = runner_plan(session.session_dir, model_dir, template.envs, options.python)
     provider = LocalSandboxProvider(
         [template],
         gpus=cards,
-        base_dir=Path(session.session_dir) / _SANDBOXES,
+        base_dir=session.session_dir / _SANDBOXES,
         hostname=session.hostname,
         users=ProcessUsers(plan=plan),
     )
@@ -771,7 +771,7 @@ def build_local_toolbox(
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test; nothing has been started.
     """
 
-    directory, cards, tp = Path(session.session_dir), tuple(session.cards), session.tp
+    directory, cards, tp = session.session_dir, tuple(session.cards), session.tp
     parallel = max_parallel_tests(len(cards), tp)
     jit_store = session_jit_store(jit_store_root(options), directory, REFUSED_LOCAL)
     jit_root = None if jit_store is None else jit_store.root

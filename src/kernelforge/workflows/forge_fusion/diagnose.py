@@ -77,7 +77,7 @@ _KERNEL_CATEGORY_RULES: tuple[tuple[str, str], ...] = (
 
 def categorize_kernel_name(name: str) -> str:
     """Map a GPU kernel name to a coarse op category (model-agnostic)."""
-    s = without_model_names((name or "").lower())
+    s = without_model_names(name.lower())
     for category, pattern in _KERNEL_CATEGORY_RULES:
         if re.search(pattern, s):
             return category
@@ -91,7 +91,7 @@ _PROSE_EXCLUDED_CATEGORIES: frozenset[str] = frozenset({"elementwise"})
 
 def categories_in_text(text: str) -> list[str]:
     """Every op category a free-text description mentions, sorted and de-duped."""
-    s = without_model_names((text or "").lower())
+    s = without_model_names(text.lower())
     return sorted(
         category
         for category, pattern in _KERNEL_CATEGORY_RULES

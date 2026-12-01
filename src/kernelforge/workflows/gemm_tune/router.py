@@ -52,7 +52,7 @@ _FP4_SKIP_REASON = "AITER FP4/MXFP4 tuning unsupported on {gfx_arch}"
 
 
 def _requests_detection(gpu_type: str) -> bool:
-    return str(gpu_type or "").strip().lower() in ("", "auto")
+    return gpu_type.strip().lower() in ("", "auto")
 
 
 def resolve_gpu_type(gpu_type: str) -> str:
@@ -143,7 +143,7 @@ _QUANT_TYPE_ALIASES: dict[str, str] = {
 
 def _normalize_quant_type(quant_type_arg: str) -> str:
     """Map a caller-supplied quant_type onto the router's canonical vocabulary."""
-    qt = (quant_type_arg or "").strip().lower()
+    qt = quant_type_arg.strip().lower()
     return _QUANT_TYPE_ALIASES.get(qt, qt)
 
 
@@ -160,7 +160,7 @@ _PRECISION_ALIASES: dict[str, str] = {
 
 def _normalize_precision(precision_arg: str) -> str:
     """Map a caller-supplied precision onto the router's canonical vocabulary."""
-    p = (precision_arg or "").strip().lower()
+    p = precision_arg.strip().lower()
     return _PRECISION_ALIASES.get(p, p)
 
 
@@ -196,7 +196,7 @@ def _logged_moe_format(kernel_signature_log: str | None) -> tuple[str, str] | No
 
 def _profile_can_derive_dense(profile: ModelProfile) -> bool:
     """True when the config carries enough dims to derive dense GEMM shapes."""
-    return int(getattr(profile, "hidden_size", 0) or 0) >= 1 and int(getattr(profile, "intermediate_size", 0) or 0) >= 1
+    return profile.hidden_size >= 1 and profile.intermediate_size >= 1
 
 
 def _resolve_quant_type(

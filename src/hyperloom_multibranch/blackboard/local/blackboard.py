@@ -489,7 +489,7 @@ class LocalBlackboard(
             require_token(writer.branch, "branch")
         elif writer.role is Role.SPECIALIST_RUNTIME:
             raise ValueError("a specialist runtime writes for its branch; give its writer one")
-        self.root = Path(root)
+        self.root = root
         self.writer = writer
         self._clock = clock
         self._briefs = briefs

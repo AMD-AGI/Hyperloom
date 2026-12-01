@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from ..router import TunerSpec
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +80,7 @@ class CoverageGap:
 
 
 def _is_coverage_gap(skip_reason: str) -> bool:
-    low = (skip_reason or "").lower()
+    low = skip_reason.lower()
     return not any(marker in low for marker in _NOT_A_COVERAGE_GAP)
 
 
@@ -109,7 +112,7 @@ def _landed(results: list[Any] | None) -> set[str] | None:
 
 def coverage_gaps(
     demand_report: dict[str, Any] | None,
-    tuner_specs: list[Any],
+    tuner_specs: list[TunerSpec],
     results: list[Any] | None = None,
 ) -> list[CoverageGap]:
     """Return demanded tables lacking selected or successfully landed owners."""
@@ -117,12 +120,8 @@ def coverage_gaps(
     if not demands:
         return []
 
-    will_run = {str(getattr(s, "name", "")) for s in tuner_specs if getattr(s, "should_run", False)}
-    skipped = {
-        str(getattr(s, "name", "")): str(getattr(s, "skip_reason", "") or "")
-        for s in tuner_specs
-        if not getattr(s, "should_run", True)
-    }
+    will_run = {s.name for s in tuner_specs if s.should_run}
+    skipped = {s.name: s.skip_reason for s in tuner_specs if s.skip_reason is not None}
     landed = _landed(results)
 
     gaps: list[CoverageGap] = []

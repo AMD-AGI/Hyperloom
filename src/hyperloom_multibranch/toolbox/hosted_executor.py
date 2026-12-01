@@ -204,7 +204,7 @@ class HostedExecutor:
         workload_kind: WorkloadKind = WorkloadKind.INFERENCEX,
     ) -> None:
         self._backend = backend
-        self._session = Path(session_dir)
+        self._session = session_dir
         self._timeout = timeout_sec
         self._boot_budget = boot_budget_sec
         self._clock: Callable[[], float] = time.time
@@ -387,7 +387,7 @@ class HostedExecutor:
         verdict = _landed_verdict(call) if failure is None and request.kind is TestKind.REPRO else ""
         # What the attempt's directory holds counts only when a verified bundle landed it: an attempt that ended without
         # one holds at most the host's saved copy of its runner's files, which is never a sample, a ruling or a check.
-        landed = Path(call.output_dir) if audit else None
+        landed = call.output_dir if audit else None
         started = span.started
         gpu_seconds = max(0.0, finished - started) * facts.gpu_count
         return TestResult(
@@ -425,7 +425,7 @@ class HostedExecutor:
         """
         if result.validity is not Validity.SUCCEEDED:
             return result
-        hits = await asyncio.to_thread(read_table_hits, accepted.environment, accepted.points, Path(call.output_dir))
+        hits = await asyncio.to_thread(read_table_hits, accepted.environment, accepted.points, call.output_dir)
         return replace(result, table_hits=hits, runtime_findings=runtime_findings(hits))
 
     async def _with_timing_lines(self, result: TestResult, call: TestCall) -> TestResult:
@@ -434,7 +434,7 @@ class HostedExecutor:
         if result.validity is not Validity.SUCCEEDED:
             return result
         component = native_component(self._session_facts.base_launch.framework)
-        lines = await asyncio.to_thread(read_test_timing_lines, component, Path(call.output_dir))
+        lines = await asyncio.to_thread(read_test_timing_lines, component, call.output_dir)
         return replace(result, timing_lines=lines)
 
     async def _with_short_prompts(
@@ -446,7 +446,7 @@ class HostedExecutor:
         plan = accepted.short_prompts
         if plan is None or result.validity is not Validity.SUCCEEDED:
             return result
-        check = await asyncio.to_thread(consistency_of, plan, Path(call.output_dir))
+        check = await asyncio.to_thread(consistency_of, plan, call.output_dir)
         return replace(result, short_prompt_consistency=check)
 
     async def _with_long_context(self, result: TestResult, accepted: AcceptedMeasurement, call: TestCall) -> TestResult:
@@ -455,7 +455,7 @@ class HostedExecutor:
         plan = accepted.long_context
         if plan is None or result.validity is not Validity.SUCCEEDED:
             return result
-        check = await asyncio.to_thread(long_context.long_context_of, plan, Path(call.output_dir))
+        check = await asyncio.to_thread(long_context.long_context_of, plan, call.output_dir)
         return replace(result, long_context=check)
 
     async def _with_request_classes(
@@ -469,14 +469,14 @@ class HostedExecutor:
         if not carries_request_classes(self._workload, request, result.validity):
             return result
         concurrencies = _concurrencies_of(call.points)
-        classes = await asyncio.to_thread(read_round_classes, outcome.rounds, Path(call.output_dir), concurrencies)
+        classes = await asyncio.to_thread(read_round_classes, outcome.rounds, call.output_dir, concurrencies)
         return replace(result, request_classes=classes)
 
     def _profile_location(self, call: TestCall) -> str:
         """Where the landed traces of a profile test are, relative to the session; a profile with none is no result, and
         neither is one whose traces are all CUDA-graph capture sidecars: its profiler never recorded a serving step, so
         no analysis of it can give op shares."""
-        directory = Path(call.output_dir) / PROFILE_DIR
+        directory = call.output_dir / PROFILE_DIR
         location = _relative(directory, self._session)
         if not location or not has_traces(directory):
             raise MeasurementRefused("the verified profile result holds no trace file")
@@ -495,7 +495,7 @@ class HostedExecutor:
             if item.phase != _MEASURE:
                 continue
             try:
-                reason = baseline_prefix_cache_refusal(Path(item.output_dir))
+                reason = baseline_prefix_cache_refusal(item.output_dir)
             except RoundUnreadable as exc:
                 raise MeasurementRefused(f"the verified baseline round is unreadable: {exc}") from None
             if reason:
@@ -530,7 +530,7 @@ class HostedExecutor:
         """What the journal says about a verified, archived bundle; empty when it does not say that."""
         extra = record.extra
         manifest_sha = extra.get("manifest_sha256")
-        if extra.get("verified") is not True or not manifest_sha or Path(record.output_dir) != Path(call.output_dir):
+        if extra.get("verified") is not True or not manifest_sha or Path(record.output_dir) != call.output_dir:
             return {}
         fields: dict[str, Any] = {
             "manifest_sha256": manifest_sha,
@@ -707,7 +707,7 @@ def _unmeasured_difference(result: TestResult) -> str | None:
 def _failure_class_of(outcome: TestOutcome) -> FailureClass | None:
     """The outcome's failure class, ``None`` for a success; an end that is neither raises."""
     if outcome.failure_class is not None:
-        return FailureClass(getattr(outcome.failure_class, "value", outcome.failure_class))
+        return FailureClass(outcome.failure_class)
     return None
 
 
@@ -731,7 +731,7 @@ def _measured_values(
 def _landed_verdict(call: TestCall) -> str:
     """The verdict of a repro test, read from the files its verified bundle landed; none is no result."""
     try:
-        return read_verdict(Path(call.output_dir))
+        return read_verdict(call.output_dir)
     except ReproError as exc:
         raise MeasurementRefused(f"the verified repro result holds no verdict: {exc}") from None
 
@@ -743,7 +743,7 @@ def _refuse_unless_measured(outcome: TestOutcome) -> None:
     verdict = classify_test_failure(returncode=outcome.returncode)
     if verdict.disposition is Disposition.STOPPED:
         raise asyncio.CancelledError(verdict.failure_reason)  # the run is stopping: the test is picked up at restart
-    detail = _both_ends((outcome.stderr or "").strip(), _REASON_DETAIL_CHARS)
+    detail = _both_ends(outcome.stderr.strip(), _REASON_DETAIL_CHARS)
     raise MeasurementRefused(f"{verdict.failure_reason or 'unclassified end'}: {detail}".strip(": "))
 
 
@@ -765,7 +765,7 @@ def _failure_reason(outcome: TestOutcome, failure: FailureClass | None) -> str |
     if failure is None:
         return None
     reason = outcome.failure_reason
-    detail = _CONTROL_CHARS.sub(" ", (outcome.stderr or "").strip()[:_INFRA_DETAIL_CHARS]).strip()
+    detail = _CONTROL_CHARS.sub(" ", outcome.stderr.strip()[:_INFRA_DETAIL_CHARS]).strip()
     if failure is not FailureClass.INFRA or not detail or detail == reason:
         return reason
     return detail if reason and detail.startswith(reason) else f"{reason}: {detail}"
@@ -783,7 +783,7 @@ def _facts_of(outcome: TestOutcome) -> SandboxFacts:
 
 def _relative(path: Path, session: Path) -> str:
     try:
-        return Path(path).relative_to(session).as_posix()
+        return path.relative_to(session).as_posix()
     except ValueError:
         return ""
 
@@ -803,7 +803,7 @@ def _archived_manifest(location: str, manifest_sha256: str) -> ResultManifest | 
 
 def _concurrency_of(point: Path) -> int | None:
     try:
-        return _concurrency_in(Path(point).read_text(encoding=_UTF8))
+        return _concurrency_in(point.read_text(encoding=_UTF8))
     except OSError:
         return None
 
@@ -883,7 +883,7 @@ def _round_values_at(rounds: tuple[RoundOutcome, ...], concurrencies: tuple[int 
         if item.phase not in ("warmup", _MEASURE):
             continue
         concurrency = concurrencies[item.point] if item.point < len(concurrencies) else None
-        value = _round_value(item.phase, Path(item.output_dir), concurrency)
+        value = _round_value(item.phase, item.output_dir, concurrency)
         if value is not None:
             values.append(value)
     return tuple(values)

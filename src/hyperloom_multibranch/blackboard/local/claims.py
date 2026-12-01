@@ -65,7 +65,7 @@ class LeaseStore:
     """The claim files of one blackboard."""
 
     def __init__(self, claims_dir: Path) -> None:
-        self.root = Path(claims_dir)
+        self.root = claims_dir
 
     def _path(self, token: str, generation: int) -> Path:
         return self.root / f"{token}.{generation:0{_GENERATION_DIGITS}d}.json"

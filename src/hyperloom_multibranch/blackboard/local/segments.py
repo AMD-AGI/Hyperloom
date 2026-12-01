@@ -69,7 +69,7 @@ class EntryKind(str, Enum):
 def require_token(value: str, name: str) -> str:
     """``value`` when it is a safe identifier (letters, digits, ``_.:@/-``); raises ``ValueError`` otherwise."""
 
-    if not isinstance(value, str) or not _TOKEN.fullmatch(value):
+    if not _TOKEN.fullmatch(value):
         raise ValueError(f"{name} must match {_TOKEN.pattern}, got {value!r}")
     return value
 
@@ -206,7 +206,7 @@ class SegmentWriter:
 
     def __init__(self, segments_dir: Path, writer: str) -> None:
         self.writer = require_token(writer, "writer")
-        self.path = Path(segments_dir) / f"{writer}{SEGMENT_SUFFIX}"
+        self.path = segments_dir / f"{writer}{SEGMENT_SUFFIX}"
         self._last_seq = max((entry.seq for entry in _read_entries(self.path)), default=0) if self.path.exists() else 0
         self._ends_whole = False
         self._mode = session_file_mode(self.path, SHARED_FILE_MODE)  # judged before the directories are made
@@ -232,7 +232,7 @@ class SegmentReader:
     """Merges every segment of a blackboard, re-parsing only the segments that changed."""
 
     def __init__(self, segments_dir: Path) -> None:
-        self.segments_dir = Path(segments_dir)
+        self.segments_dir = segments_dir
         self._cache: dict[Path, tuple[tuple[int, int], list[Entry]]] = {}
 
     def entries(self) -> list[Entry]:

@@ -49,7 +49,7 @@ def _set_read_status(
 @contextlib.contextmanager
 def _candidate_destination(workspace: str) -> Iterator[Path]:
     """Where the SDK may drop this read's candidates."""
-    root = str(workspace or "").strip()
+    root = workspace.strip()
     if not root:
         with tempfile.TemporaryDirectory(prefix="forge-loop-kb-") as temporary:
             yield Path(temporary)
@@ -95,7 +95,7 @@ def read_top_solutions(
         return _read_top_solutions_impl(
             config=config,
             kernel=kernel,
-            top_k=max(1, int(top_k)),
+            top_k=max(1, top_k),
             read_status=read_status,
         )
     except (KBStoreError, RewriteRecordError, OSError, ValueError) as exc:
@@ -223,7 +223,7 @@ def _report_read(out: list[dict[str, Any]], canonical_id: str, read_status: dict
 def _read_top_solutions_impl(*, config, kernel: LoopKernel, top_k=3, read_status=None):
     # Must be the same dimension the write side addresses by, or the read resolves to an address no run ever wrote to
     # and every start looks cold.
-    gpu_type = str(getattr(config, "gpu_type", "") or "").strip()
+    gpu_type = config.gpu_type.strip()
     if not gpu_type:
         log.info("experience read skipped: GPU hardware model is required")
         _set_read_status(read_status, "missing_gpu_type")
@@ -235,7 +235,7 @@ def _read_top_solutions_impl(*, config, kernel: LoopKernel, top_k=3, read_status
     identity, _concrete_op, framework = resolve_loop_identity(
         kernel,
         gpu_type=gpu_type,
-        producer=getattr(config, "producer", ""),
+        producer=config.producer,
     )
 
     # Imported here rather than at module scope: the facade's identity module imports the sink this module also

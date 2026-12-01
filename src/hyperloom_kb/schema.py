@@ -978,8 +978,6 @@ class Experience:
 def derive_schema_ref(declaration: ExperienceDeclaration) -> str:
     """Return a stable global reference for one exact declaration document."""
 
-    if not isinstance(declaration, ExperienceDeclaration):
-        raise SchemaValidationError("schema_ref requires an ExperienceDeclaration")
     encoded = json.dumps(
         declaration.to_dict(),
         ensure_ascii=False,

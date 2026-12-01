@@ -78,14 +78,14 @@ def predict_cuda_graph_on_gain(
     mem_saved_fraction: float = DEFAULT_MEM_SAVED_FRACTION,
 ) -> float:
     """Predict the CUDA-graph-ON e2e gain (fraction) for a launch-bound share."""
-    share = max(0.0, float(launch_bound_share))
+    share = max(0.0, launch_bound_share)
     points = calibration if calibration is not None else load_calibration_points()
     if points:
         # Measured points are used as-is (they already encode the batch they were captured at); do NOT re-apply the
         # batch factor or we double-discount.
         return min(share, _interp(points, share))
     if mem_share is not None:
-        m = max(0.0, float(mem_share))
+        m = max(0.0, mem_share)
         gain = m * max(0.0, mem_saved_fraction) * _batch_factor(decode_batch)
         # Cap by BOTH upper bounds: the launch-bound share (fusing cannot yield more e2e than the fraction of time
         # those ops occupy -- the documented invariant) AND the chain's own measured memory traffic m (cannot save

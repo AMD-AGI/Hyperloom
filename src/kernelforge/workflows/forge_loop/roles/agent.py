@@ -1057,7 +1057,7 @@ def _make_session_summarizer(
     usage=None,
 ) -> Callable[[str], Awaitable[str]] | None:
     """Build an async callable that resumes ONE finished implementer session."""
-    if not session_id or not getattr(backend.capabilities, "resumable", False):
+    if not session_id or not backend.capabilities.resumable:
         return None
     if not hasattr(backend, "resume"):
         return None

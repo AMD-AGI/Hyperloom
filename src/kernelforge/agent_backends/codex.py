@@ -61,7 +61,7 @@ class CodexExecutionError(CodexBackendError):
 
     def __init__(self, *args: Any, session_id: str = "") -> None:
         super().__init__(*args)
-        self.session_id = str(session_id or "")
+        self.session_id = session_id
 
 
 def _write_git_guard(directory: Path) -> dict[str, str]:
@@ -508,7 +508,7 @@ class CodexBackend:
         roles_dir.mkdir(parents=True, exist_ok=True)
         overrides = ["features.multi_agent=true"]
         for role_name, role in raw_roles.items():
-            if not isinstance(role_name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", role_name):
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", role_name):
                 raise CodexExecutionError(f"invalid Codex agent role name: {role_name!r}")
             description = role.description or f"Forge {role_name} specialist"
             instructions = role.instructions
@@ -547,40 +547,29 @@ class CodexBackend:
             return []
         overrides: list[str] = []
         for server_name, server in raw_servers.items():
-            if not isinstance(server_name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", server_name):
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", server_name):
                 raise CodexExecutionError(f"invalid Codex MCP server name: {server_name!r}")
             command = server.command.strip()
-            command_args = list(server.args)
             if not command:
                 raise CodexExecutionError(f"Codex MCP server {server_name!r} requires a command")
-            if not isinstance(command_args, list) or not all(isinstance(value, str) for value in command_args):
-                raise CodexExecutionError(f"Codex MCP server {server_name!r} args must be strings")
 
             prefix = f"mcp_servers.{server_name}"
             overrides.extend(
                 [
                     f"{prefix}.command={_toml_string(command)}",
-                    f"{prefix}.args={json.dumps(command_args)}",
+                    f"{prefix}.args={json.dumps(server.args)}",
                     f"{prefix}.enabled=true",
                 ]
             )
             if server.env:
-                if not all(isinstance(key, str) and isinstance(value, str) for key, value in server.env.items()):
-                    raise CodexExecutionError(f"Codex MCP server {server_name!r} env must contain strings")
                 encoded_env = ",".join(
                     f"{_toml_key(key)}={_toml_string(value)}" for key, value in sorted(server.env.items())
                 )
                 overrides.append(f"{prefix}.env={{{encoded_env}}}")
-            startup_timeout = server.startup_timeout_sec
-            if startup_timeout is not None:
-                overrides.append(
-                    f"{prefix}.startup_timeout_sec={int(startup_timeout)}",
-                )
-            tool_timeout = server.tool_timeout_sec
-            if tool_timeout is not None:
-                overrides.append(
-                    f"{prefix}.tool_timeout_sec={int(tool_timeout)}",
-                )
+            if server.startup_timeout_sec is not None:
+                overrides.append(f"{prefix}.startup_timeout_sec={server.startup_timeout_sec}")
+            if server.tool_timeout_sec is not None:
+                overrides.append(f"{prefix}.tool_timeout_sec={server.tool_timeout_sec}")
         return overrides
 
     def _sdk_sandbox(self, sdk: Any, spec: AgentRunSpec) -> Any:

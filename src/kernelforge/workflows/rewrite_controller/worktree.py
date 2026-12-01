@@ -108,7 +108,7 @@ def commit_exists(repo_root: Path, commit: str) -> bool:
     A campaign branch is deleted on release and takes its commits with it, so a
     result naming one is no longer exportable from here.
     """
-    if not str(commit or "").strip():
+    if not commit.strip():
         return False
     result = git("cat-file", "-e", f"{commit}^{{commit}}", cwd=repo_root, check=False)
     return result.returncode == 0
@@ -212,7 +212,7 @@ def record_campaign_baseline(
     inherits a repository on an abandoned branch and no account of what was in
     it beforehand.
     """
-    with contextlib.suppress(OSError, TypeError, ValueError):
+    with contextlib.suppress(OSError):
         atomic_write_text(
             _baseline_path(repo_root),
             json.dumps(
@@ -521,7 +521,7 @@ def stage_operator_driver(
     # never declared, and every one of these belongs to the producer.
     (stage / ".gitignore").write_text("*\n", encoding="utf-8")
     staged = stage / Path(task.driver_path).name
-    shutil.copy2(Path(task_dir).resolve() / task.driver_path, staged)
+    shutil.copy2(task_dir.resolve() / task.driver_path, staged)
     return staged
 
 
@@ -630,7 +630,7 @@ def changed_files_from_base(
     best_commit: str,
 ) -> tuple[str, ...]:
     """List the repo-relative paths one KEEP changes against the controller base."""
-    best = str(best_commit or "").strip().lower()
+    best = best_commit.strip().lower()
     if not best:
         return ()
     output = git(
@@ -652,7 +652,7 @@ def export_patch_from_base(
     best_commit: str,
 ) -> str:
     """Export the full binary diff from the controller base to a Forge KEEP."""
-    best = str(best_commit or "").strip().lower()
+    best = best_commit.strip().lower()
     if not best:
         raise WorktreeError("forge-loop returned no best commit")
     _require_commit(worktree.workspace, best)

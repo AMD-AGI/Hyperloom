@@ -357,9 +357,9 @@ def shared_parent(path: Path) -> Iterator[tuple[int, str, bool]]:
     ``path`` in it, and whether that directory is shared storage (:func:`parent_is_shared`): for a writer of its own
     that opens ``path`` as ``dir_fd`` and name, so that it goes the way the helpers here go and is judged where it
     writes."""
-    walk = _walk_to(Path(path).parent, make=None)
+    walk = _walk_to(path.parent, make=None)
     try:
-        yield walk.descriptor, Path(path).name, walk.set_up_to_share()
+        yield walk.descriptor, path.name, walk.set_up_to_share()
     finally:
         os.close(walk.descriptor)
 
@@ -540,7 +540,7 @@ def child_umask(directory: Path) -> int:
     """The umask of a child process that writes below ``directory`` (git, a shell): :data:`SHARED_CHILD_UMASK` where
     ``directory`` is shared storage (:func:`parent_is_shared` of what is made in it), else ``-1``, this process's
     (``Popen(umask=-1)`` changes nothing)."""
-    return SHARED_CHILD_UMASK if parent_is_shared(Path(directory) / "-") else -1
+    return SHARED_CHILD_UMASK if parent_is_shared(directory / "-") else -1
 
 
 def open_shared_append(path: Path, *, mode: int = SHARED_FILE_MODE, make_parents: bool = False) -> int:
@@ -556,7 +556,7 @@ def open_shared_append(path: Path, *, mode: int = SHARED_FILE_MODE, make_parents
     """
     if make_parents:
         mode = shared_mode(path, mode)
-        make_shared_dirs(Path(path).parent)
+        make_shared_dirs(path.parent)
     with shared_parent(path) as (directory, name, widen):
         for _ in range(_TEMPORARY_TRIES):
             try:
@@ -597,7 +597,7 @@ def publish_shared_bytes(
     if make_parents:
         if not exact_mode:
             mode = shared_mode(path, mode)
-        make_shared_dirs(Path(path).parent)
+        make_shared_dirs(path.parent)
     with shared_parent(path) as (directory, name, widen):
         final = mode if exact_mode else _final_mode(mode, widen)
         descriptor, temporary = _new_temporary(directory, name, final)

@@ -209,11 +209,10 @@ def _to_validation_result(
 
 def _safe_artifact_id(value: str, max_length: int = 80) -> str:
     """Return a bounded, filesystem-safe identifier for run artifacts."""
-    raw = str(value or "")
-    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw).strip("._-") or "recipe"
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", value).strip("._-") or "recipe"
     if len(safe) <= max_length:
         return safe
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
     prefix_length = max(1, max_length - len(digest) - 1)
     return f"{safe[:prefix_length].rstrip('._-')}_{digest}"
 

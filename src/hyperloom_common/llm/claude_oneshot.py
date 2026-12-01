@@ -58,19 +58,17 @@ _DEFAULT_TIMEOUT_SEC = 60.0
 
 
 def _load_sdk() -> Any:
-    """Import ``claude_agent_sdk`` and check the attributes this module uses."""
+    """Import ``claude_agent_sdk``."""
     try:
         import claude_agent_sdk as sdk
     except ImportError as exc:
         raise RuntimeError("claude_agent_sdk is not installed") from exc
-    if not (hasattr(sdk, "query") and hasattr(sdk, "ClaudeAgentOptions")):
-        raise RuntimeError("claude_agent_sdk missing query / ClaudeAgentOptions")
     return sdk
 
 
 def _locate_cli(sdk: Any) -> str:
     """Path to the ``claude`` binary the SDK would drive, or \"\" when absent."""
-    package_dir = getattr(sdk, "__file__", None)
+    package_dir = sdk.__file__
     if package_dir:
         bundled = Path(package_dir).resolve().parent / "_bundled"
         for candidate in sorted(bundled.glob("claude*")):
@@ -110,10 +108,10 @@ def message_text(message: Any) -> list[str]:
     return parts
 
 
-def _prompt_from_messages(messages: Sequence[Mapping[str, Any]] | None) -> str:
+def _prompt_from_messages(messages: Sequence[Mapping[str, Any]]) -> str:
     """Flatten Anthropic-style turns into the single prompt the SDK accepts."""
     parts: list[str] = []
-    for turn in messages or ():
+    for turn in messages:
         content = turn.get("content") if isinstance(turn, Mapping) else None
         if isinstance(content, str) and content.strip():
             parts.append(content)
@@ -210,7 +208,7 @@ class ClaudeOneShotClient:
         options = self._options(sdk, model=model, system=system, max_tokens=max_tokens)
         return await asyncio.wait_for(
             _drive(sdk, _prompt_from_messages(messages), options),
-            timeout=max(0.1, float(self.timeout_s)),
+            timeout=max(0.1, self.timeout_s),
         )
 
     def messages(

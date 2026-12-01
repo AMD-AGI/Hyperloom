@@ -88,7 +88,7 @@ COMPUTE_CATEGORIES: frozenset[str] = frozenset({"gemm", "attention", "conv", "mo
 
 def _resolve_max_fusions(value: Optional[int] = None) -> int:
     if value is not None:
-        return max(1, int(value))
+        return max(1, value)
     raw = os.environ.get("FORGE_MAX_FUSIONS", "").strip()
     if raw:
         with contextlib.suppress(ValueError):
@@ -211,10 +211,10 @@ def _record_boundary_segment(
     """Count one compute-anchored ``segment`` into ``aggregated`` when it holds a launch-bound kernel."""
     if len(segment) < 2 or len(segment) > max_chain_len:
         return
-    categories = [str(item["category"]) for item in segment]
+    categories = [item["category"] for item in segment]
     if not any(category in LAUNCH_BOUND_CATEGORIES for category in categories):
         return
-    key = tuple((str(item["category"]), _normalized_kernel_name(str(item["name"]))) for item in segment)
+    key = tuple((item["category"], _normalized_kernel_name(item["name"])) for item in segment)
     interior_count = max(0, len(segment) - 2)
     if len(segment) == 3 and categories[0] == "gemm" and categories[1] in LAUNCH_BOUND_CATEGORIES:
         boundary_kind = "epilogue"
@@ -232,7 +232,7 @@ def _record_boundary_segment(
             "categories": categories,
             "fusable_categories": fusable_categories,
             "terminal_compute": terminal_compute,
-            "kernels": [str(item["name"])[:200] for item in segment],
+            "kernels": [item["name"][:200] for item in segment],
             "count": 0,
             "total_us": 0.0,
             "boundary_kind": boundary_kind,
@@ -240,7 +240,7 @@ def _record_boundary_segment(
         },
     )
     row["count"] += 1
-    row["total_us"] += sum(float(item["dur"]) for item in segment)
+    row["total_us"] += sum(item["dur"] for item in segment)
 
 
 def ordered_fusion_boundaries_from_trace(
@@ -266,7 +266,7 @@ def ordered_fusion_boundaries_from_trace(
 
     rows: list[dict[str, Any]] = []
     for row in aggregated.values():
-        if int(row["count"]) < min_repeats:
+        if row["count"] < min_repeats:
             continue
         row["avg_chain_us"] = row["total_us"] / row["count"]
         # Ranking heuristic only, NOT a true fraction of GPU time: a kernel that sits between two compute anchors
@@ -274,10 +274,7 @@ def ordered_fusion_boundaries_from_trace(
         row["share_heuristic"] = row["total_us"] / total_kernel_us if total_kernel_us > 0 else 0.0
         rows.append(row)
     rows.sort(
-        key=lambda row: (
-            int(row["count"]) * int(row["launches_removed_upper_bound"]),
-            float(row["total_us"]),
-        ),
+        key=lambda row: (row["count"] * row["launches_removed_upper_bound"], row["total_us"]),
         reverse=True,
     )
     return rows[:top_n]
@@ -285,10 +282,10 @@ def ordered_fusion_boundaries_from_trace(
 
 def _semantic_terms(boundary: dict[str, Any]) -> set[str]:
     terms: set[str] = set()
-    for value in boundary.get("categories", []):
-        terms.update(re.findall(r"[a-z0-9]+", str(value).lower()))
-    for value in boundary.get("kernels", []):
-        terms.update(re.findall(r"[a-z0-9]+", str(value).lower()))
+    for value in boundary["categories"]:
+        terms.update(re.findall(r"[a-z0-9]+", value.lower()))
+    for value in boundary["kernels"]:
+        terms.update(re.findall(r"[a-z0-9]+", value.lower()))
 
     aliases = {
         "activation": {"act", "gelu", "relu", "silu", "swiglu"},
@@ -474,8 +471,6 @@ def _protected_file_snapshot(
     """Capture exact bytes so discovery can detect and undo source mutations."""
     snapshot: dict[Path, tuple[bool, bytes, int]] = {}
     for value in protected_files:
-        if not value:
-            continue
         path = Path(value).expanduser().resolve()
         try:
             exists = path.is_file()
@@ -528,7 +523,7 @@ def _run_agent_discovery_once(
     async def _run() -> Any:
         return await asyncio.wait_for(
             backend.run(spec, usage=usage),
-            timeout=watchdog_timeout_sec(max(1, int(timeout_s))),
+            timeout=watchdog_timeout_sec(max(1, timeout_s)),
         )
 
     try:
@@ -546,7 +541,7 @@ def _run_agent_discovery_once(
 
 def _override_or_env(override: Any, name: str, default: float, cast: Callable[[Any], Any]) -> Any:
     """An explicit override, else the environment setting ``name`` with its default."""
-    return cast(override) if override is not None else cast(env_setting(name, default, cast=cast))
+    return override if override is not None else env_setting(name, default, cast=cast)
 
 
 def _discovery_run_spec(
@@ -560,7 +555,7 @@ def _discovery_run_spec(
         cwd=session.workdir,
         model=model,
         writable=False,
-        timeout_sec=max(1, int(session.timeout_s)),
+        timeout_sec=max(1, session.timeout_s),
         tool_policy=AgentToolPolicy(
             read=True,
             search=True,
@@ -580,7 +575,7 @@ def _discovery_run_spec(
 
 def _discovery_answer(result: Any, backend: Any) -> tuple[str, str]:
     """``(text, "")`` when one session's answer is usable, else ``("", why it is not)``."""
-    text = str(getattr(result, "text", "") or "").strip()
+    text = result.text.strip()
     end_reason = result.end_reason
     cut_short = end_reason in {"turn_cap", "timeout"}
     # A cut-short session still answered if it got its proposals out first, and discovery spends turns by
@@ -605,19 +600,19 @@ def registered_agent_llm_fn(
     import time as _time
 
     timeout_s, log_path = session.timeout_s, session.log_path
-    selected_model = session.model.strip() or str(getattr(getattr(backend, "runtime", None), "model", "")).strip()
+    selected_model = session.model.strip() or backend.runtime.model.strip()
     resolved_attempts = _override_or_env(retry.attempts, "FORGE_FUSION_LLM_ATTEMPTS", DEFAULT_ATTEMPTS, int)
-    resolved_turns = max(1, int(env_setting("FORGE_FUSION_DISCOVERY_TURNS", DEFAULT_DISCOVERY_TURNS, cast=int)))
+    resolved_turns = max(1, env_setting("FORGE_FUSION_DISCOVERY_TURNS", DEFAULT_DISCOVERY_TURNS, cast=int))
     resolved_base_delay = _override_or_env(
         retry.base_delay_sec, "FORGE_FUSION_LLM_RETRY_BASE_SEC", DEFAULT_BASE_DELAY_SEC, float
     )
     resolved_max_delay = _override_or_env(
         retry.max_delay_sec, "FORGE_FUSION_LLM_RETRY_MAX_SEC", DEFAULT_MAX_DELAY_SEC, float
     )
-    resolved_deadline = float(env_setting("FORGE_LLM_RETRY_DEADLINE_SEC", DEFAULT_DEADLINE_SEC, cast=float))
+    resolved_deadline = env_setting("FORGE_LLM_RETRY_DEADLINE_SEC", DEFAULT_DEADLINE_SEC, cast=float)
     pause = retry.sleep or _time.sleep
     clock = _time.monotonic
-    protected = list(session.protected_files or [])
+    protected = list(session.protected_files)
 
     def _record_transcript(progress: list[str], text: str) -> None:
         """Persist what the session did, whatever the outcome."""

@@ -67,7 +67,7 @@ def test_verdict_normalizes_case_and_whitespace():
     assert pa.verdict("core_performance_boost", "  Enabled ") == "PASS"
 
 
-@pytest.mark.parametrize("value", ["", "unknown", "auto", "n/a", "none", None])
+@pytest.mark.parametrize("value", ["", "unknown", "auto", "n/a", "none"])
 def test_unresolved_values_are_unknown_not_pass(value):
     """An unresolved knob must never be reported as satisfied."""
     assert pa.verdict("core_performance_boost", value) == "UNKNOWN"

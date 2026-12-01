@@ -41,7 +41,7 @@ def resolve_operation(kernel_source: str, kernel_path: str, target_functions: li
 
     # Anchor source order is stable for the same file, so keep it (the first compute kernel is usually the primary
     # one, helpers come later).
-    picked = _pick(derive_kernel_names(kernel_source or ""))
+    picked = _pick(derive_kernel_names(kernel_source))
     if picked:
         return picked
     # Fallback: order-independent (sorted, de-duplicated) so producer/consumer converge even when their
@@ -55,13 +55,13 @@ def resolve_operation(kernel_source: str, kernel_path: str, target_functions: li
 
 def detect_backend_language(kernel_backend: str) -> str:
     """Derive the implementation language exclusively from the selected kernel backend."""
-    language = str(kernel_backend or "").split("-", 1)[0].strip().lower()
+    language = kernel_backend.split("-", 1)[0].strip().lower()
     return language or _UNKNOWN
 
 
 def detect_framework(kernel_path: str, framework_override: str = "") -> str:
     """Detect the framework that owns a kernel source path."""
-    raw_framework = (framework_override or "").strip().lower()
+    raw_framework = framework_override.strip().lower()
     framework = canonical_owner_framework(raw_framework)
     if raw_framework:
         if raw_framework in _NO_FRAMEWORK_SENTINELS:
@@ -79,7 +79,7 @@ def _read_text_safe(
     source_contents: dict[str, str] | None = None,
 ) -> str:
     if source_contents is not None:
-        candidates = (str(path), str(Path(path).resolve()))
+        candidates = (path, str(Path(path).resolve()))
         for candidate in candidates:
             if candidate in source_contents:
                 return source_contents[candidate]
@@ -99,16 +99,16 @@ def find_defining_source(
 ) -> str:
     """Return the source text that defines an operation."""
     if not operation:
-        return anchor_source or ""
+        return anchor_source
     definition_pattern = re.compile(r"\bdef\s+" + re.escape(operation) + r"\b")
     global_pattern = re.compile(r"__global__[^\n]*\b" + re.escape(operation) + r"\b")
-    if definition_pattern.search(anchor_source or "") or global_pattern.search(anchor_source or ""):
-        return anchor_source or ""
+    if definition_pattern.search(anchor_source) or global_pattern.search(anchor_source):
+        return anchor_source
     for source_file in source_files or []:
         text = _read_text_safe(source_file, source_contents)
         if text and (definition_pattern.search(text) or global_pattern.search(text)):
             return text
-    return anchor_source or ""
+    return anchor_source
 
 
 def find_defining_path(
@@ -124,7 +124,7 @@ def find_defining_path(
         return anchor_path
     definition_pattern = re.compile(r"\bdef\s+" + re.escape(operation) + r"\b")
     global_pattern = re.compile(r"__global__[^\n]*\b" + re.escape(operation) + r"\b")
-    if definition_pattern.search(anchor_source or "") or global_pattern.search(anchor_source or ""):
+    if definition_pattern.search(anchor_source) or global_pattern.search(anchor_source):
         return anchor_path
     for source_file in source_files or []:
         text = _read_text_safe(source_file, source_contents)

@@ -65,7 +65,7 @@ def read_session(session_dir: Path) -> SessionPhases:
     A result with no phases (one a measurement before phases existed made, or one no measurement made) and a result that
     cannot be read are counted, not skipped silently.
     """
-    log = Path(session_dir) / SUBMISSIONS
+    log = session_dir / SUBMISSIONS
     kinds: dict[str, str] = {}
     outcomes: dict[str, object] = {}
     for line in log.read_text(encoding="utf-8").splitlines():

@@ -212,7 +212,7 @@ class RelayIntervention:
 
 def decision_counts_toward_blockage(decision: str) -> bool:
     """Whether an attributable optimization outcome advances the relay streak."""
-    normalized = str(decision or "").strip().upper()
+    normalized = decision.strip().upper()
     if not normalized or normalized == "KEEP":
         return False
     return normalized not in _NON_SEARCH_DECISIONS

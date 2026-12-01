@@ -85,7 +85,7 @@ def _demand_input_csv(
     for first: the prefill tail claims only the shapes still affordable once
     the band's rows are reserved.
     """
-    path = getattr(ctx, "demand_json", None)
+    path = ctx.demand_json
     if not path:
         return None
     from ..dense_shapes import MGrid, compute_decode_m_values
@@ -173,7 +173,7 @@ def _resolve_input_csv(ctx: TuneContext, work_dir: Path, needs_q_dtype_w: bool =
     """Resolve the input untuned CSV for a dense tuner."""
     csv: Path | None = None
     from_manifest = False
-    if _safe_is_file(getattr(ctx, "shapes_manifest", None)):
+    if _safe_is_file(ctx.shapes_manifest):
         from ..shape_manifest import write_manifest_untuned_csv
 
         csv = write_manifest_untuned_csv(ctx.shapes_manifest, work_dir, needs_q_dtype_w=needs_q_dtype_w)
@@ -392,31 +392,23 @@ def _derive_input_csv_from_config(ctx: TuneContext, work_dir: Path, needs_q_dtyp
         write_mnk_untuned_csv,
     )
 
-    profile = getattr(ctx, "profile", None)
-    if profile is None:
+    profile = ctx.profile
+    if profile.hidden_size < 1:
         return None
-    hidden_size = int(getattr(profile, "hidden_size", 0) or 0)
-    intermediate_size = int(getattr(profile, "intermediate_size", 0) or 0)
-    q_lora_rank = int(getattr(profile, "q_lora_rank", 0) or 0)
-    kv_lora_rank = int(getattr(profile, "kv_lora_rank", 0) or 0)
-    if hidden_size < 1:
+    if profile.intermediate_size < 1 and not (profile.q_lora_rank and not profile.kv_lora_rank):
         return None
-    if intermediate_size < 1 and not (q_lora_rank and not kv_lora_rank):
-        return None
-    num_heads = int(getattr(profile, "num_attention_heads", 0) or 0)
-    num_kv_heads = int(getattr(profile, "num_key_value_heads", 0) or num_heads)
     nk_shapes = compute_dense_nk_shapes(
         DenseGeometry(
-            hidden_size=hidden_size,
-            intermediate_size=intermediate_size,
-            num_heads=num_heads,
-            num_kv_heads=num_kv_heads,
-            head_dim=int(getattr(profile, "head_dim", 0) or 0),
-            v_head_dim=int(getattr(profile, "v_head_dim", 0) or 0),
-            q_lora_rank=q_lora_rank,
-            kv_lora_rank=kv_lora_rank,
-            qk_nope_head_dim=int(getattr(profile, "qk_nope_head_dim", 0) or 0),
-            qk_rope_head_dim=int(getattr(profile, "qk_rope_head_dim", 0) or 0),
+            hidden_size=profile.hidden_size,
+            intermediate_size=profile.intermediate_size,
+            num_heads=profile.num_attention_heads,
+            num_kv_heads=profile.num_key_value_heads or profile.num_attention_heads,
+            head_dim=profile.head_dim,
+            v_head_dim=profile.v_head_dim,
+            q_lora_rank=profile.q_lora_rank,
+            kv_lora_rank=profile.kv_lora_rank,
+            qk_nope_head_dim=profile.qk_nope_head_dim,
+            qk_rope_head_dim=profile.qk_rope_head_dim,
         ),
         ctx.tp,
     )

@@ -81,10 +81,6 @@ class QueuePolicy:
     open_branches: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
-        if self.open_branches is not None and (
-            not isinstance(self.open_branches, frozenset) or not all(isinstance(b, str) for b in self.open_branches)
-        ):
-            raise ValueError(f"open_branches must be a frozenset of branch ids, got {self.open_branches!r}")
         if self.per_branch_k < 1 or self.global_concurrency < 1 or any(k < 1 for k in self.branch_k.values()):
             raise ValueError("every K and global_concurrency must be at least 1")
         for purpose, priority in self.priority_override.items():

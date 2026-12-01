@@ -132,7 +132,7 @@ class _AnalysisToolGuard:
 
     def __init__(self, staging_root: Path, *, max_stop_denials: int = _MAX_STOP_DENIALS) -> None:
         self.staging_root = staging_root.resolve()
-        self.max_stop_denials = max(0, int(max_stop_denials))
+        self.max_stop_denials = max(0, max_stop_denials)
         self.stop_denials = 0
 
     def hooks(self) -> AgentHooks:
@@ -558,8 +558,8 @@ class OpportunityAnalysisAgent:
         if not (backend.capabilities.stop_hooks or backend.capabilities.resumable):
             raise ValueError("opportunity analysis requires a provider with tool hooks or a resumable session")
         self.backend = backend
-        self.timeout_sec = int(timeout_sec)
-        self.max_turns = int(max_turns)
+        self.timeout_sec = timeout_sec
+        self.max_turns = max_turns
 
     async def run(
         self,
@@ -724,7 +724,7 @@ def run_opportunity_analysis(
     backend: AgentBackend | None = None,
 ) -> OpportunityAnalysisResult:
     """Run the opportunity Agent within the one-hour/controller deadline cap."""
-    remaining = max(0.0, float(controller_deadline_unix) - time.time())
+    remaining = max(0.0, controller_deadline_unix - time.time())
     timeout_sec = max(1, int(min(ANALYSIS_BUDGET_SEC, remaining)))
     layout.agent_root.mkdir(parents=True, exist_ok=True)
     try:

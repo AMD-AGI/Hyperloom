@@ -58,9 +58,9 @@ def _validated_warm_start_result(
     except (TypeError, ValueError):
         return None
     if (
-        published_baseline != float(baseline_ms)
-        or published_best != float(best_ms)
-        or published_mean_case_speedup != float(mean_case_speedup)
+        published_baseline != baseline_ms
+        or published_best != best_ms
+        or published_mean_case_speedup != mean_case_speedup
         or published_mean_case_speedup <= 1.0
     ):
         return None

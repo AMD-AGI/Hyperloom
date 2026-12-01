@@ -58,7 +58,7 @@ def _patch_paths(patch: str) -> list[str]:
     paths: list[str] = []
     for match in re.finditer(
         r"^diff --git a/(\S+) b/(\S+)$",
-        patch or "",
+        patch,
         re.MULTILINE,
     ):
         for path in match.groups():
@@ -588,12 +588,10 @@ def write_experience_to_kb(
     checkpoint_experiment_id = getattr(loop_runner.experiment, "experiment_id", "") or ""
     kb_experience_id = publication.experience_id or checkpoint_experiment_id
     baseline_ms = (
-        publication.pristine_baseline_ms
-        or getattr(loop_runner.ic, "pristine_baseline_wall_ms", None)
-        or getattr(loop_runner.ic, "baseline_wall_ms", None)
+        publication.pristine_baseline_ms or loop_runner.ic.pristine_baseline_wall_ms or loop_runner.ic.baseline_wall_ms
     )
-    best_ms = getattr(loop_runner, "best_wall_ms", None)
-    mean_case_speedup = getattr(loop_runner, "best_mean_case_speedup", None)
+    best_ms = loop_runner.best_wall_ms
+    mean_case_speedup = loop_runner.best_mean_case_speedup
     cumulative_diff = _git_cumulative_diff(kernel.workspace, publication.base_sha)
 
     snr_db = None
@@ -618,8 +616,6 @@ def write_experience_to_kb(
         kernel_source = Path(kernel.kernel_path).read_text(errors="replace")
 
     summary_override = None if publication.llm_summary else publication.incremental_summary or _cheap_summary(archive)
-    pristine_signature = getattr(loop_runner.ic, "implementation_signature", "")
-    pristine_identity = getattr(loop_runner.ic, "implementation_identity", None)
 
     status = write_run_experience(
         config=config,
@@ -634,8 +630,8 @@ def write_experience_to_kb(
             mean_case_speedup=mean_case_speedup,
             snr_db=snr_db,
             reused_speedup=publication.reused_speedup,
-            implementation_signature=pristine_signature,
-            implementation_identity=pristine_identity,
+            implementation_signature=loop_runner.ic.implementation_signature,
+            implementation_identity=loop_runner.ic.implementation_identity,
         ),
         summary_override=summary_override,
         usage=usage,

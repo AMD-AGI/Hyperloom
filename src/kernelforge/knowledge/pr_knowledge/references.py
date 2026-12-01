@@ -189,7 +189,7 @@ def entry_key(reference: PRReference) -> str:
 
 def query_key(kind: str, repo: str, value: str) -> str:
     """Normalized identity of a query, for the negative cache."""
-    return f"{kind}|{repo}|{' '.join(str(value or '').lower().split())}"
+    return f"{kind}|{repo}|{' '.join(value.lower().split())}"
 
 
 def _now() -> datetime:

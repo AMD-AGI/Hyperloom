@@ -103,9 +103,9 @@ def build_forge_loop_invocation(
     the published task file: forge-loop hands the driver's directory to the
     preparation agent, which has to be inside the repository.
     """
-    driver = Path(driver).resolve()
-    result_json = Path(task_dir).resolve() / "forge-result.json"
-    remaining_hours = max(0.0, (float(deadline_unix) - time.time()) / 3600.0)
+    driver = driver.resolve()
+    result_json = task_dir.resolve() / "forge-result.json"
+    remaining_hours = max(0.0, (deadline_unix - time.time()) / 3600.0)
     max_hours = max(1.0, remaining_hours)
     experiment_id = f"controller-{hashlib.sha256(task.operator_id.encode('utf-8')).hexdigest()[:16]}"
     command = forge_loop_command(
@@ -155,7 +155,7 @@ def build_forge_loop_invocation(
         command=tuple(command),
         workspace=worktree.workspace,
         result_json=result_json,
-        deadline_unix=float(deadline_unix),
+        deadline_unix=deadline_unix,
     )
 
 

@@ -13,7 +13,7 @@ LOCAL_EXPLORE_CANDIDATE_PREFIX: str = "local_explore:"
 
 def is_local_explore_candidate(candidate_id: str) -> bool:
     """True when the candidate id was minted by the candidate-free local arm."""
-    return str(candidate_id).startswith(LOCAL_EXPLORE_CANDIDATE_PREFIX)
+    return candidate_id.startswith(LOCAL_EXPLORE_CANDIDATE_PREFIX)
 
 
 __all__ = [

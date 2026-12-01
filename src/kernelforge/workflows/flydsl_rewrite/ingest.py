@@ -35,7 +35,7 @@ _C_SIGNATURE_RE = re.compile(r"^[A-Za-z_][\w\s\*&:<>]*?\b(\w+)\s*\(")
 
 def resolve_source_language(source_path: str, declared: str = "") -> str:
     """Resolve the language a source kernel is written in."""
-    stated = str(declared or "").strip().lower().replace("-", "_")
+    stated = declared.strip().lower().replace("-", "_")
     if stated in protocol.SUPPORTED_SOURCE_LANGUAGES:
         return stated
     if stated in _KIND_LANGUAGE:
@@ -167,7 +167,7 @@ def build_spec(subject: RewriteSubject, *, flydsl_kernel: str, workspace: str) -
     return RewriteSpec(
         op_name=op_name,
         source_kernel=source_kernel,
-        target_functions=list(target_functions or []),
+        target_functions=list(target_functions),
         source_entry=entry,
         source_language=language,
         framework=subject.framework,

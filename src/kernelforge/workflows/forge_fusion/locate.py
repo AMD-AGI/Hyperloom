@@ -49,7 +49,7 @@ def resolve_framework_source_file(
     model_type: str = "",
 ) -> tuple[str, str]:
     """Best-effort path to the framework's model implementation file."""
-    fw = (framework or "").strip().lower()
+    fw = framework.strip().lower()
     if fw not in ("sglang", "vllm", "vllm-aiter"):
         return "", f"unsupported framework {fw!r}"
 
@@ -221,8 +221,6 @@ def _vendor_priority() -> tuple[str, ...]:
 
 def _files_defining(arch: str, search_dirs: list[Path]) -> list[tuple[int, str]]:
     """Every file that defines ``class <arch>``, tagged with its search-dir rank."""
-    if not arch:
-        return []
     pattern = re.compile(r"^class\s+" + re.escape(arch) + r"\s*[(:]", re.MULTILINE)
     found: list[tuple[int, str]] = []
     for rank, directory in enumerate(search_dirs):
@@ -309,7 +307,7 @@ def _package_dir(pkg: str) -> str:
     """Directory of an installed package (``.../sglang`` or ``.../vllm``), or \"\"."""
     try:
         spec = importlib.util.find_spec(pkg)
-    except (ImportError, ValueError, ModuleNotFoundError):
+    except (ImportError, ValueError):
         return ""
     if spec is None or not spec.origin:
         return ""
@@ -407,10 +405,10 @@ _VLLM_FRAMEWORKS = frozenset({"vllm", "vllm-aiter"})
 
 def covered_by_vllm_compile_pass(*, matched_categories: list[str], text: str, framework: str) -> str:
     """Name of the vLLM compile pass that implements this fusion, or ``\"\"``."""
-    if (framework or "").strip().lower() not in _VLLM_FRAMEWORKS:
+    if framework.strip().lower() not in _VLLM_FRAMEWORKS:
         return ""
-    cats = {str(c).strip().lower() for c in (matched_categories or [])}
-    blob = (text or "").lower()
+    cats = {c.strip().lower() for c in matched_categories}
+    blob = text.lower()
     for pass_name, _flag, req_cats, kw_groups in _VLLM_COMPILE_PASSES:
         cat_ok = (not req_cats) or (not cats) or req_cats.issubset(cats)
         if not cat_ok:
@@ -615,7 +613,7 @@ def _framework_repo_root(source_file: str, framework_root: str) -> str:
     """Repo/install root that patch paths are relative to (for patch export)."""
     start = source_file or framework_root
     if not start:
-        return framework_root or ""
+        return ""
     start_dir = str(Path(start).parent if Path(start).suffix else start)
     with contextlib.suppress(OSError, subprocess.SubprocessError):
         r = git(
@@ -632,6 +630,6 @@ def _framework_repo_root(source_file: str, framework_root: str) -> str:
                 return toplevel
             # Inside a git work tree but the framework file is untracked (venv in a git project): use the package
             # root, not the project root.
-            return _package_root(source_file) or toplevel or framework_root or ""
+            return _package_root(source_file) or toplevel or framework_root
     # Not a git work tree at all (plain pip install).
-    return _package_root(source_file) or framework_root or ""
+    return _package_root(source_file) or framework_root

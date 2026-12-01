@@ -132,7 +132,7 @@ class _Job:
 
 
 def _short(text: str) -> str:
-    one_line = " ".join(str(text).split())
+    one_line = " ".join(text.split())
     return one_line if len(one_line) <= _SUMMARY_LIMIT else one_line[: _SUMMARY_LIMIT - 3] + "..."
 
 
@@ -160,7 +160,7 @@ class ToolJobs:
     ) -> None:
         self._tools = {tool.name: tool for tool in tools}
         self._sink = sink
-        self._results_dir = Path(results_dir)
+        self._results_dir = results_dir
         self._attempts = max(1, push_attempts)
         self._delay = push_delay_seconds
         self._jobs: dict[str, _Job] = {}

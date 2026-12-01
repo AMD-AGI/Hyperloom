@@ -305,8 +305,18 @@ def test_write_experience_to_kb_does_not_synthesize_speedup(monkeypatch, tmp_pat
 
     class _LR:
         experiment = type("E", (), {"experiment_id": "e"})()
-        ic = type("IC", (), {"baseline_wall_ms": 8.0})()
+        ic = type(
+            "IC",
+            (),
+            {
+                "baseline_wall_ms": 8.0,
+                "pristine_baseline_wall_ms": None,
+                "implementation_signature": "",
+                "implementation_identity": {},
+            },
+        )()
         best_wall_ms = 4.0
+        best_mean_case_speedup = None
         archive = None
 
     status = integ.write_experience_to_kb(

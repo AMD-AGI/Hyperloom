@@ -46,7 +46,7 @@ class UsageAccumulator:
 
     def _role_bucket(self, role: str) -> dict[str, float]:
         """Return the counters for one role, creating them on first sight."""
-        name = (role or "").strip() or self.UNATTRIBUTED
+        name = role.strip() or self.UNATTRIBUTED
         bucket = self._by_role.get(name)
         if bucket is None:
             bucket = {

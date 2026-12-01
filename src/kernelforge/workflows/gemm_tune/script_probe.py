@@ -111,7 +111,7 @@ def _write_cache(digest: str, script: Path, flags: frozenset[str]) -> None:
 
 def parse_help_flags(text: str) -> frozenset[str]:
     """Extract the flags named anywhere in an argparse --help dump."""
-    return frozenset(_FLAG_RE.findall(text or ""))
+    return frozenset(_FLAG_RE.findall(text))
 
 
 def probe_script(

@@ -247,7 +247,7 @@ def parse_config(cfg: Any) -> dict[str, Any]:
 
 def shape_key(shape: str) -> tuple[int, int, int]:
     """``\"16x1536x7168\"`` into ``(16, 1536, 7168)``."""
-    parts = str(shape).split("x")
+    parts = shape.split("x")
     if len(parts) != 3:
         raise ValueError(f"tier3 shape must be MxNxK, got {shape!r}")
     try:
@@ -259,7 +259,7 @@ def shape_key(shape: str) -> tuple[int, int, int]:
 
 def moe_shape_key(shape: str) -> dict[str, str]:
     """Parse a named fused-MoE shape key, raising for missing fields."""
-    parts = [p for p in str(shape).split("|") if p.strip()]
+    parts = [p for p in shape.split("|") if p.strip()]
     got: dict[str, str] = {}
     for part in parts:
         name, sep, value = part.partition("=")

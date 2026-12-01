@@ -110,6 +110,7 @@ class TestTheArtifactRepeatsTheVerdict:
             pattern_id="residual_add_rmsnorm",
             env_flag="LFM2_FUSED_RESIDUAL",
             source_file=source_file,
+            extra_files=[],
         )
         return serving_gate._run_serving_smoke(
             recipe,
