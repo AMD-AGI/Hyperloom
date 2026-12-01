@@ -125,6 +125,7 @@ async def test_pd_profile_is_analysed_once_and_summarised_per_node(tmp_path: Pat
             "trace_report_path": str(md),
             "analysis_meta": {"selection": {"pd_jobs": [{"phase": "decode", "node": 0}]}},
             "hot_kernels": [{"name": "d0", "tracelens_node": "decode_0"}],
+            "artifact_paths": {"tracelens_steady_state_trace": "/s/steady.trace.json.gz"},
             "trace_health_warnings": [
                 {"code": "high_gpu_idle_pct", "severity": "warning", "node": "prefill_0"},
                 {"code": "pd_node_shares", "severity": "info", "nodes": {}},
@@ -142,12 +143,17 @@ async def test_pd_profile_is_analysed_once_and_summarised_per_node(tmp_path: Pat
         requires_lanes=["profile_lane"],
     )
     ctx = RunnerContext(task=task, lease=None, extra={"session_dir": str(tmp_path)})
+    staged: list[tuple] = []
     with (
         patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=fake_profile),
         patch("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", new=fake_ta),
+        patch.object(rf, "stage_geak_profile_trace", new=lambda *args: staged.append(args)),
     ):
         await rf.RooflineExecutor(shared_state=state)(ctx)
 
+    assert staged == [
+        (_PD_INPUT["role_node_traces"], "/s/steady.trace.json.gz", tmp_path / rf.GEAK_PROFILE_TRACE_DIR / "t-pd")
+    ]
     assert len(payloads) == 1
     assert payloads[0]["pd_node_traces"] == _PD_INPUT
     assert payloads[0]["steady_state_mode"] == "decode_only_or_generic"

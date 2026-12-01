@@ -451,6 +451,28 @@ def test_adoption_records_why_the_trace_root_is_not_shared(
     assert list((tmp_path / "traces").iterdir()) == []
 
 
+def test_a_pd_profile_is_handed_to_geak_by_pod_and_a_reload_keeps_it(session: Path, tmp_path: Path) -> None:
+    _adopt(session)
+    decode = tmp_path / "traces" / "decode" / "0" / "1-TP-8.trace.json.gz"
+    prefill = tmp_path / "traces" / "prefill" / "0" / "1-TP-0-EXTEND.trace.json.gz"
+    for trace in (decode, prefill):
+        trace.parent.mkdir(parents=True)
+        trace.write_bytes(trace.name.encode())
+    steady = str(tmp_path / "steady.trace.json.gz")
+    root = session / "geak_profile_trace" / "t-pd"
+
+    pd_round.stage_geak_profile_trace({"decode": [str(decode)], "prefill": [str(prefill)]}, steady, root)
+
+    state = ext.load_multi_node_state()
+    assert state[pd_session.PROFILE_TRACE_KEY] == str(root)
+    assert state[pd_session.STEADY_STATE_TRACE_KEY] == steady
+    staged = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*.gz")}
+    assert staged == {
+        "d0_decode/1-TP-0.trace.json.gz": decode.name.encode(),
+        "p0_prefill/1-TP-0-EXTEND.trace.json.gz": prefill.name.encode(),
+    }
+
+
 def test_a_profiling_round_gives_each_engine_role_its_own_profiler_dir() -> None:
     options = pd_session.launch_options({SGLANG_PROFILER_DIR_ENV: "/t/", "SGLANG_X": "1"}, 60)
     assert options.extra_env == {"SGLANG_X": "1"}
