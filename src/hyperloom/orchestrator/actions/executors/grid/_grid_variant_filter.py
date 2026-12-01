@@ -178,14 +178,33 @@ _XDIT_PRECISION_LOCKED_ENVS: dict[str, str] = {
 }
 
 
+# xDiT settings measured to crash the server on 8x MI355X (gfx950). A grid's variants start without an agent turn
+# between them, so each one carrying such a setting would cost a server start and a GPU fault.
+_XDIT_CRASHING_ENVS: dict[str, str] = {
+    "PYTORCH_TUNABLEOP_TUNING": "GPU memory fault when combined with torch.compile",
+    "TRITON_HIP_USE_ASYNC_COPY": "crashes on MI355X (gfx950)",
+}
+
+# Crashes when every key is present and truthy.
+_XDIT_CRASHING_ENV_COMBOS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("AMD_DIRECT_DISPATCH", "AMDGCN_USE_BUFFER_OPS"),
+        "AMD_DIRECT_DISPATCH=1 + AMDGCN_USE_BUFFER_OPS=1 is a known crash (-28.6%)",
+    ),
+)
+
+
 def xdit_blacklist_reason(
     extra_envs: dict[str, str] | None,
 ) -> str | None:
-    """Return a drop reason if a variant trips the xDiT precision lock."""
+    """Return a drop reason if a variant trips the xDiT precision lock or sets a knob measured to crash."""
     envs = {str(k): str(v) for k, v in (extra_envs or {}).items()}
-    for key, reason in _XDIT_PRECISION_LOCKED_ENVS.items():
+    for key, reason in {**_XDIT_PRECISION_LOCKED_ENVS, **_XDIT_CRASHING_ENVS}.items():
         if key in envs and is_truthy(envs[key], default=True):
             return f"{key}={envs[key]}: {reason}"
+    for keys, reason in _XDIT_CRASHING_ENV_COMBOS:
+        if all(k in envs and is_truthy(envs[k], default=True) for k in keys):
+            return reason
     return None
 
 
