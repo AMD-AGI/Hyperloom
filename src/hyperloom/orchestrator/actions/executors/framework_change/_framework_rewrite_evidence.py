@@ -731,8 +731,8 @@ def aggregate_probe_dir(probe_dir: Path | str, out_path: Path | str) -> dict[str
     return evidence
 
 
-def summarize_for_prompt(evidence: dict[str, Any], *, limit: int = 12) -> str:
-    """Render the top candidates as a compact block for a specialist prompt."""
+def summarize_for_prompt(evidence: dict[str, Any]) -> str:
+    """Render the candidates as a compact block for a specialist prompt."""
     candidates = evidence.get("candidates") if isinstance(evidence, dict) else None
     if not isinstance(candidates, list) or not candidates:
         return ""
@@ -742,7 +742,7 @@ def summarize_for_prompt(evidence: dict[str, Any], *, limit: int = 12) -> str:
         "kernel breakdown. `taxonomy` names the rewrite pattern it instantiates.",
         "",
     ]
-    for row in candidates[:limit]:
+    for row in candidates:
         if not isinstance(row, dict):
             continue
         lines.append(f"[{row.get('rank')}] {row.get('category')} (taxonomy {row.get('taxonomy')}) at {row.get('site')}")
