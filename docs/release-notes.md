@@ -34,9 +34,9 @@ it.
   itself, say), which is still refused. And a hosted test that succeeds stages
   what it compiled for the kinds its patch lets it add to, which the app
   publishes after the test's signed result verifies, so the store now grows
-  from hosted tests. Deploy the runner image first; then remove
-  `HYPERLOOM_JIT_CACHE`, and any directory of the store, from the `measurement`
-  template. See [Upgrade](reference/upgrade.md).
+  from hosted tests. After upgrading the app (its runners run the same commit,
+  from `HYPERLOOM_SOURCE_SHA`), remove `HYPERLOOM_JIT_CACHE`, and any directory
+  of the store, from the `measurement` template. See [Upgrade](reference/upgrade.md).
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation

@@ -500,13 +500,16 @@ hosted tests. A candidate that patches aiter's `csrc` or `hsa`, refused as
 offered the cache, unless its sheet keeps the aiter cache from being used (it
 sets `AITER_JIT_DIR` itself, say). To deploy:
 
-1. Roll out the runner image of this release first. An older runner ignores
-   the offer and builds cold; an older app never offers, so a newer runner does
-   not wait.
+1. Upgrade the app, so that the `HYPERLOOM_SOURCE_SHA` it passes on every
+   create names this release, with that commit's runner-cache entry built. A
+   hosted runner runs that commit from that entry, so a session's app and its
+   runners always run the same release.
 2. Then remove `HYPERLOOM_JIT_CACHE` from the `measurement` template, with any
    directory of the store (or an interim path) it mounted or named. A runner
    with the variable set reads that directory and does not ask the app, and a
-   store a sandbox can write is one a candidate can poison. See
+   store a sandbox can write is one a candidate can poison. Do it only after
+   step 1: a runner on the previous release that loses the variable builds
+   cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
 
 ### Required: finish sessions started by 1.2.x before upgrading
