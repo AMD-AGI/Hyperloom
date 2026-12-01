@@ -210,7 +210,7 @@ class AgentCommand:
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:
-            raise ValueError(f"a specialist runs claude or codex, not {self.backend!r}")
+            raise ValueError(f"a specialist runs {' or '.join(BACKENDS)}, not {self.backend!r}")
 
     @property
     def cli(self) -> AgentBackend:
