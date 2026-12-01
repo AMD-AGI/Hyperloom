@@ -44,7 +44,6 @@ def _build_args(**overrides) -> argparse.Namespace:
     base = dict(
         claude_model="claude-3-5-sonnet-latest",
         specialist_model=None,
-        specialist_max_turns=4,
         research_lane_capacity=1,
         specialist_mcp_config=None,
     )
@@ -215,7 +214,6 @@ async def test_specialist_adapter_run_returns_dict_via_runner(tmp_path: Path, mo
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.scheduler.moe",
-            "max_turns": 4,
         },
     )
     ctx = RunnerContext(task=task, lease=None, extra={})
@@ -261,7 +259,7 @@ async def test_specialist_adapter_synthesises_empty_done_on_runner_failure(
     session_dir = tmp_path / "session"
     session_dir.mkdir()
     executor = _build_specialist_executor(
-        _build_args(specialist_max_turns=2),
+        _build_args(),
         session_dir=session_dir,
         knowledge_plane=_FakeKnowledgePlane(),
     )
@@ -271,7 +269,6 @@ async def test_specialist_adapter_synthesises_empty_done_on_runner_failure(
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.x",
-            "max_turns": 2,
         },
     )
     ctx = RunnerContext(task=task, lease=None, extra={})
@@ -299,14 +296,11 @@ def test_cli_specialist_flags_present():
             "/tmp/dummy-model",
             "--research-lane-capacity",
             "2",
-            "--specialist-max-turns",
-            "5",
             "--specialist-model",
             "claude-3-haiku-20240307",
         ]
     )
     assert args.research_lane_capacity == 2
-    assert args.specialist_max_turns == 5
     assert args.specialist_model == "claude-3-haiku-20240307"
 
 
@@ -326,12 +320,5 @@ def test_cli_specialist_flags_have_safe_defaults(monkeypatch):
     )
     # Default capacity is the research-lane ceiling (2 × visible GPU).
     assert args.research_lane_capacity == policy_mod.research_lane_ceiling()
-    from hyperloom.orchestrator.specialists.domains import (
-        DEFAULT_SPECIALIST_MAX_TURNS,
-    )
-
-    assert args.specialist_max_turns == DEFAULT_SPECIALIST_MAX_TURNS
-    # Turn cap is effectively unbounded; the real stop is the wall-clock budget.
-    assert args.specialist_max_turns == 1000
     # Specialist model defaults to None → cli falls back to --claude-model.
     assert args.specialist_model is None

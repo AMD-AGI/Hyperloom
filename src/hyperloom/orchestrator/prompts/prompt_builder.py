@@ -382,8 +382,7 @@ def _format_emit_hint(meta: ActionMetadata) -> str:
             f"domain=<one of {_llm_selectable_domains()}>, "
             "gap_canonical_id=<stable gap id>, "
             "gap_symptom?=<str>, gap_layer?=<str>, "
-            "gap_evidence?={profile_trace:..., ...}, "
-            "max_turns?=<int turn cap; omit or 0 for the default>}}"
+            "gap_evidence?={profile_trace:..., ...}}}"
         )
     if meta.name == "integrate_patch":
         return (
@@ -425,15 +424,10 @@ def _format_grid_injection_hint(name: str) -> str | None:
             "framework refused at start on a configuration error (skipped as `known_dead_change`). "
             "Use remove_args/unset_envs to ablate harmful base flags; "
             "args_mode='replace' to drop inherited server args. "
-            "Every variant requires action-time reasoning that names the "
-            "evidence, mechanism, expected effect, and validation gate. "
             "provenance values: 'llm_direct', 'default_grid', "
             "'specialist:<domain-or-tag>' (audit/advisory, not a gate). "
-            "SIZE: target 4 variants, hard maximum 6. Variants run serially "
-            "on a single benchmark lane at ~13min each, so a 4-variant round "
-            "is about an hour of GPU. Submit a 5th or 6th only when it still "
-            "beats the median of the four you already have; a grid the round "
-            "cannot finish is truncated from the end, dropping whatever you "
+            "SIZE: target 4 variants, hard maximum 6. "
+            "A grid the round cannot finish is truncated from the end, dropping whatever you "
             "ranked last rather than whatever is worth least."
         )
     return None
@@ -527,11 +521,11 @@ _PHASE_AWARE_SELECTION_LINES: tuple[str, ...] = (
     "      (invariant). ``analysis.md`` / ``last_profile_trace`` arrive",
     "      automatically from the Coordinator-owned analysis task at",
     "      PRELUDE and at every +10% watermark crossing — you do not",
-    "      need a manually-proposed profile before ``kernel_opt``.",
+    "      need a manually-proposed profile.",
     "6. **Phase budget awareness**. The `=== Phase ===` block's",
     "   ``budget`` line carries ``remaining_sec`` against the phase's",
     "   ``pct`` share; as it falls, prefer lower-cost / known-good",
-    "   actions (explore over kernel_opt).",
+    "   actions.",
     "   In OPTIMIZE the Plateau advisory reports each arm separately: BOTH arms",
     "   dry advances to KERNEL_AGENT (``reason=optimize_no_more_leverage``) at",
     "   the next phase-compute, while one arm dry means work the other.",
@@ -668,7 +662,7 @@ def _idea_generation_lines() -> list[str]:
     """
     return [
         "",
-        "### IDEA GENERATION (apply after EVERY explore round)",
+        "### IDEA GENERATION",
         "",
         "Compose the next `explore` grid from the `tested:` rows of",
         "`explore_search` (each with its outcome and `±x.xx%` gain):",
@@ -693,12 +687,9 @@ def _idea_generation_lines() -> list[str]:
         "/ EXTRA_VLLM_ARGS / EXTRA_ATOM_ARGS by `--framework`).",
         "",
         "The Coordinator benches `=== Untested proposals (current cycle) ===`",
-        "itself; build your own grid from the five moves above to a target of 4",
+        "itself; build your own grid from the moves above to a target of 4",
         "(hard maximum 6), leaving out anything that queue already holds except",
         "the predictor rows it asks you to carry verbatim.",
-        "",
-        "An explore round that produces zero new ideas is a bug — send an observation",
-        "with body_md='idea-pipeline-empty' and explain which search directions are exhausted.",
     ]
 
 
@@ -725,10 +716,7 @@ controller selects and dispatches its own operators. Read
 `kernel_rewrite_controller_result` and `pending_keep_kernels` to see what the
 lanes did; do not try to drive them.
 
-### `integrate` — forced immediately after a KEEP
-
-On a lane response carrying `decision='KEEP'`, integrate is the only
-allowed action until the patch lands on `optimization_stack`:
+### `integrate` — lands a KEEP on `optimization_stack`
 
   request{target_agent: 'kernel_agent', kind: 'integrate',
           params: {kernel_id, patch_path, target_file, base_tput,
@@ -740,15 +728,8 @@ allowed action until the patch lands on `optimization_stack`:
   PARTIAL / REVERT → do NOT integrate; pick the next action normally.
 
   **Multi-KEEP queue:** `pending_keep_kernels` (sorted strongest-first)
-  lists queued KEEPs; integrate `[0]` each tick. Do NOT delegate `report`
-  while it is non-empty. `untried_hot_kernels` may list kernels the
-  Coordinator's nomination pass declined; those are not yours to drain.
-
-### KERNEL TARGETING
-
-Only rewrite reusable native sources in the trace. NEVER optimize
-`/tmp/torchinductor*` / `triton_poi_*` / `triton_red_*` runtime-generated
-kernels — they're tied to one compile cache and not reusable."""
+  lists queued KEEPs. `untried_hot_kernels` may list kernels the
+  Coordinator's nomination pass declined; those are not yours to drain."""
 
 
 def _filter_rules_fragment(rules_md: str, *, phase: str = "", transport: str = "") -> str:

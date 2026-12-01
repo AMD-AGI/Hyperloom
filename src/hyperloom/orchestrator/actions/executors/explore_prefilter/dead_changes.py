@@ -5,6 +5,9 @@
 
 A start death counts only when the framework refused the configuration (``_CONFIG_REFUSALS``); it then holds for the rest
 of the session, a later source patch included. The experience corpus's attribution is left as it was.
+
+The variants of one grid start one after another with no agent turn between them, so a change already seen to kill the
+server would cost a server start, minutes each, for every sibling that carries it.
 """
 
 from __future__ import annotations
