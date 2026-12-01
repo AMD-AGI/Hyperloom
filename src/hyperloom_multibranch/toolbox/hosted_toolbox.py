@@ -71,7 +71,6 @@ from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 __all__ = [
     "DEV_TEMPLATES",
     "MEASUREMENT_TEMPLATES",
-    "RUNNER_TEMPLATES",
     "SOURCE_SHA_ENV",
     "HostedOptions",
     "HostedToolbox",
@@ -82,8 +81,8 @@ __all__ = [
 ]
 
 #: The roles of the template list (``HYPERLOOM_SANDBOX_TEMPLATES``) the toolbox reads, named as the grant names them;
-#: the others are the sub-runs'. ``runner`` is the older name of ``measurement``, read when ``measurement`` is absent.
-MEASUREMENT_TEMPLATES, RUNNER_TEMPLATES, DEV_TEMPLATES = "measurement", "runner", "dev"
+#: the others are the sub-runs'.
+MEASUREMENT_TEMPLATES, DEV_TEMPLATES = "measurement", "dev"
 #: What the runner's start-up script installs from: the full commit hash that names its entry of the runner cache. It
 #: and ``MANIFEST_PIN_ENV`` (when the host has the manifest's digest) are the runner template's accepted create
 #: environment, passed on every ``measurement`` create.
@@ -106,7 +105,7 @@ class HostedToolboxInputs:
         sandbox_url: Its data plane (``E2B_SANDBOX_URL``).
         measurement_key: The API key of the ``measurement`` role, as the string itself. Never in ``repr`` or a log.
         sandbox_templates: The template list as the host gave it (``HYPERLOOM_SANDBOX_TEMPLATES``, parsed). The toolbox
-            reads the roles ``measurement`` (or its older name ``runner``, never both) and ``dev``; a role's value maps
+            reads the roles ``measurement`` and ``dev``; a role's value maps
             a card count, a decimal string, to the template name the grant issued for it
             (``{"measurement": {"1": "<name>", "8": "<name>"}}``). A name is opaque: its cards are its key, never read
             from the name, so a role given as a bare name or a list says no card count and is refused.
@@ -127,14 +126,10 @@ class HostedToolboxInputs:
             session keeps after its last test, which the session works out
             (:attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`). An infrastructure retry never
             waits past one typical test before it (:class:`~.toolbox.ToolboxTuning`). ``None``: no such time.
-        sandbox_workspace: The workspace every sandbox is created in (``HYPERLOOM_SANDBOX_WORKSPACE``), sent on each
-            create as ``agent-sandbox.io/workspace``. A SaFE key used directly needs it when its user is in more than
-            one workspace, and a ``system-admin`` key always does; a Claw grant's key names its own, so a Claw host
-            leaves it ``None`` and the creates are as they were.
 
     Raises:
-        ValueError: When ``dev_key`` or ``sandbox_workspace`` is empty, ``tp`` is below one or the limits are not a
-            valid grant; the message names the field, never a value.
+        ValueError: When ``dev_key`` is empty, ``tp`` is below one or the limits are not a valid grant; the message
+            names the field, never a value.
     """
 
     run_id: str
@@ -148,15 +143,12 @@ class HostedToolboxInputs:
     dev_key: str | None = field(default=None, repr=False)
     grant_limits: Mapping[str, float] | None = None
     runner_cache_manifest_sha256: str | None = None
-    sandbox_workspace: str | None = None
     session_id: str | None = None
     tests_end_by: float | None = None
 
     def __post_init__(self) -> None:
         if self.dev_key is not None and not self.dev_key.strip():
             raise ValueError("dev_key is empty; leave it None for a session with no dev sandboxes")
-        if self.sandbox_workspace is not None and not self.sandbox_workspace.strip():
-            raise ValueError("sandbox_workspace is empty; leave it None for a key that names its own workspace")
         if self.tp < 1:
             raise ValueError("tp must be at least 1")
         self.grant()
@@ -216,11 +208,11 @@ class HostedOptions:
     session that lends none builds no branch leases (``HostedToolbox.leases`` is ``None``) and reads no ``dev`` template,
     whatever ``dev`` key the host gave. A hosted session sets it from its ``dev_leases`` and ``agents``
     (:class:`~hyperloom_multibranch.scheduling.hosted_peers.HostedSandboxes`).
-    ``jit_store`` (else ``HYPERLOOM_JIT_STORE``) is the shared compiled-code cache this host checks and prunes as the
-    session starts (:func:`~.jit_store.session_jit_store`, which says what happens to one it refuses). Nothing arrives
-    in it yet: no sandbox runner reads it or stages a contribution, so nothing is published. It belongs on this host's
-    own disk, where no sandbox can write it (a sandbox's code could put snapshots there that later tests load), and the
-    ``measurement`` template must neither mount it nor set ``HYPERLOOM_JIT_CACHE``.
+    ``jit_store`` (else ``HYPERLOOM_JIT_STORE``) is the shared compiled-code cache this host serves its runners from
+    before their server starts (:mod:`hyperloom.measure.jit.serve`), publishes accepted tests' compiles to and prunes as
+    the session starts (:func:`~.jit_store.session_jit_store`, which says what happens to one it refuses). No sandbox
+    reads it: it belongs on this host's own disk, where no sandbox can write it (a sandbox's code could put snapshots
+    there that later tests load), and the ``measurement`` template must neither mount it nor set ``HYPERLOOM_JIT_CACHE``.
     """
 
     policy: QueuePolicy | None = None
@@ -368,18 +360,12 @@ def _cards(key: object) -> int | None:
 
 
 def _measurement_templates(templates: Mapping[str, object]) -> dict[int, str]:
-    """The ``measurement`` role's templates, read from ``runner`` when only that older name is given.
+    """The ``measurement`` role's templates.
 
     Raises:
-        ValueError: When both names are given, or neither.
+        ValueError: When the role is missing.
     """
-    if MEASUREMENT_TEMPLATES in templates and RUNNER_TEMPLATES in templates:
-        raise ValueError(
-            f"the template list gives both {MEASUREMENT_TEMPLATES!r} and its older name {RUNNER_TEMPLATES!r}; "
-            "which one the tests run on is ambiguous"
-        )
-    role = RUNNER_TEMPLATES if RUNNER_TEMPLATES in templates else MEASUREMENT_TEMPLATES
-    by_cards = _role_templates(templates, role)
+    by_cards = _role_templates(templates, MEASUREMENT_TEMPLATES)
     if not by_cards:
         raise ValueError(f"the template list has no {MEASUREMENT_TEMPLATES!r} role")
     return by_cards
@@ -398,9 +384,7 @@ def _service_provider(inputs: HostedToolboxInputs, retry: RetryPolicy) -> E2BSan
     keys: dict[Role, str] = {MEASUREMENT_ROLE: inputs.measurement_key}
     if inputs.dev_key is not None:
         keys["dev"] = inputs.dev_key
-    return E2BSandboxProvider(
-        keys, api_url=inputs.api_url, sandbox_url=inputs.sandbox_url, retry=retry, workspace=inputs.sandbox_workspace
-    )
+    return E2BSandboxProvider(keys, api_url=inputs.api_url, sandbox_url=inputs.sandbox_url, retry=retry)
 
 
 def _leases(provider: SandboxProvider, inputs: HostedToolboxInputs, tuning: LeaseTuning) -> HostedBranchLeases | None:
@@ -464,10 +448,10 @@ def _acceptance_with_prompts(
     return named
 
 
-def _session_jit_store(options: HostedOptions, session_dir: Path) -> DirJitStore | None:
+def _session_jit_store(options: HostedOptions) -> DirJitStore | None:
     """The compiled-code cache this host publishes to, checked and pruned; ``None`` when none is named or it is refused."""
     root = named_jit_store(options.jit_store, os.environ)
-    return session_jit_store(root, session_dir, REFUSED_HOSTED) if root is not None else None
+    return session_jit_store(root, REFUSED_HOSTED) if root is not None else None
 
 
 def build_hosted_toolbox(
@@ -536,7 +520,7 @@ def build_hosted_toolbox(
         archive=session_archive(options.archive, directory),
         max_parallel_tests=parallel,
         poll_interval_sec=options.poll_interval_sec,
-        jit_store=_session_jit_store(options, directory),
+        jit_store=_session_jit_store(options),
     )
     backend = started_backend(provider, config)
     executor = HostedExecutor(
