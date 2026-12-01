@@ -58,6 +58,7 @@ from ._proposal_identity import (
     effective_fingerprint,
     keeps_effective_args,
 )
+from .explore_prefilter.dead_changes import KNOWN_DEAD_CHANGE, carried_dead_change, dead_changes
 from .explore_prefilter.measured_variants import GAIN_BELOW_THRESHOLD, MeasuredOn, measured_verdict, stack_of_measured
 from .grid._grid_base import DEFAULT_KEEP_THRESHOLD_PCT, TS_FAILED, TS_SKIPPED_DEDUP
 from .grid._grid_base import _safe, variant_config_of
@@ -522,7 +523,7 @@ class _ExploreRound:
             self._decided_without_measuring(gv, BASELINE_NOOP, detail=restated)
             self.judged_without_measuring += 1
             return True
-        if self._already_measured(gv):
+        if self._already_measured(gv) or self._carries_dead_change(gv):
             self.judged_without_measuring += 1
             return True
         return self._out_of_budget(idx) or self._refuses_context_copy(gv)
@@ -599,6 +600,24 @@ class _ExploreRound:
     def _session_ledger(self) -> dict[str, Any]:
         """The session's explore ledger; empty for a round run without a session."""
         return getattr(self.ss, "explore_search", None) or {}
+
+    def _carries_dead_change(self, gv: GridVariant) -> bool:
+        """Whether ``gv`` carries whole a change this session saw kill a server before it was ready, recording it.
+
+        Judged per variant against this round's rows too, so a death earlier in the round stops its siblings.
+        """
+        if is_stack_revalidation(self.params) or getattr(gv, "overlay_pythonpath", ""):
+            return False
+        known = self._session_ledger().get("tested") or {}
+        dead = carried_dead_change(
+            {"extra_server_args": gv.extra_server_args, "extra_envs": gv.extra_envs, **controls_of(vars(gv))},
+            dead_changes({**known, **self.tested}.values(), workload_signature=self.ws_sig),
+            stack=self.measured_against(),
+        )
+        if dead is None:
+            return False
+        self._decided_without_measuring(gv, KNOWN_DEAD_CHANGE, detail=dead.detail())
+        return True
 
     def _out_of_budget(self, idx: int) -> bool:
         # Whether the run cannot fit another variant, recording the stop when it cannot.

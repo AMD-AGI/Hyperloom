@@ -796,7 +796,8 @@ class ConversationCollaborator(CoordinatorCollaborator):
         below_bar.sort(key=itemgetter(1), reverse=True)
         lines: list[str] = [
             f"Current acceptance bar (macro_cycle={cycle}): KEEP>={keep:.2f}% stack_stable>={stable:.2f}%.",
-            "Historical results are evidence only — any fingerprint may be re-proposed.",
+            "Historical results are evidence only — any fingerprint may be re-proposed, except one carrying a change "
+            "the framework refused at start on a configuration error (`known_dead_change`).",
         ]
         if above_bar:
             lines.append("Prior results above the bar (consider re-proposing if conditions changed):")
