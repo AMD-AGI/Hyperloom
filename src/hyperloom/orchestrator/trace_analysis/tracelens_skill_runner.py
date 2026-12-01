@@ -554,6 +554,8 @@ async def _drive_sdk_stream(
     Each next message is bounded by an idle timeout (inactivity, not a total budget), widened while a tool call or a
     background task is in flight because the SDK emits nothing between its launch and its result.
     """
+    from claude_agent_sdk import ClaudeSDKError
+
     sdk_error = ""
     in_flight = _InFlight()
     stream_iter = stream.__aiter__() if hasattr(stream, "__aiter__") else stream
@@ -575,8 +577,8 @@ async def _drive_sdk_stream(
             if log:
                 for text in _iter_message_text(message):
                     log(f"[claude-sdk] {text[:1000]}")
-    except Exception as exc:  # noqa: BLE001 - isolation boundary: the SDK stream, returned as sdk_error
-        # SDK may error after writing artifacts; treat artifact presence as truth.
+    except ClaudeSDKError as exc:
+        # The SDK can fail after the report landed; artifact presence decides.
         sdk_error = f"{type(exc).__name__}: {exc}"
         _log.warning("tracelens: claude SDK stream failed: %s", sdk_error, exc_info=True)
         if log:

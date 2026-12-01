@@ -25,6 +25,7 @@ launch less the golden layer's acceptance simulation (``HeldChecks.server`` says
 from __future__ import annotations
 
 import asyncio
+import http.client
 import os
 import urllib.error
 import urllib.request
@@ -69,7 +70,7 @@ def flush_prefix_cache(base_url: str, framework: str) -> str:
     try:
         with _OPENER.open(request, timeout=_FLUSH_TIMEOUT_SEC) as reply:
             reply.read()
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
         return _NOT_FLUSHED.format(why=clean_reason(f"{path} answered {type(exc).__name__}: {exc}"))
     return FLUSHED
 

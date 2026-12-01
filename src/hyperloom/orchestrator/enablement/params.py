@@ -55,7 +55,7 @@ def _prior_progress_note(enablement: Any) -> str:
     if prior_patches:
         bits.append(f"{len(prior_patches)} prior patch(es) already in the tree: {prior_patches}")
     if prior_artifacts:
-        art_targets = [a["target"] for a in prior_artifacts[:4]]
+        art_targets = [a["target"] for a in prior_artifacts]
         bits.append(f"{len(prior_artifacts)} prior artifact(s) already in the tree: {art_targets}")
     if base_setup:
         bits.append(f"{len(base_setup)} prior setup command(s): {base_setup}")
@@ -84,7 +84,7 @@ def _apply_feedback_note(enablement: Any) -> str:
         "framework tree. Re-ground the diff against the target file as it "
         "reads now \u2014 the errors below name the conflict."
     ]
-    blocks.extend(ApplyFeedback.from_dict(fb).format_for_mandate() for fb in feedback[:5])
+    blocks.extend(ApplyFeedback.from_dict(fb).format_for_mandate() for fb in feedback)
     return "\n\n".join(blocks)
 
 
@@ -126,7 +126,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
             "SETUP COMMAND REFUSED: setup_commands are replayed before every "
             "boot and are limited to package/tool installation, so the prior "
             "round was failed WITHOUT running any of them. Refused: "
-            + "; ".join(setup_refusals[:4])
+            + "; ".join(setup_refusals)
             + ". Re-author these as installer invocations, or carry the work "
             "in a patch instead."
         )
@@ -135,7 +135,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
             "PATCH GROUNDING FAILURE: the patches the prior round submitted "
             "were dropped because their target file(s) do not exist in ANY "
             "allowlisted framework source tree. Targets: "
-            + "; ".join(grounding_drops[:4])
+            + "; ".join(grounding_drops)
             + ". Verify the target path with Glob/Read inside the worktree "
             "before authoring the diff."
         )
@@ -145,7 +145,7 @@ def _mandate_notes(enablement: Any, *, attempt: int) -> str:
             "without serving, and its boot stopped at the same wall with the "
             "same failure as the boot before it, as though its change were not "
             "there; its diff reads environment variable(s) "
-            + ", ".join(inert_env_reads[:4])
+            + ", ".join(inert_env_reads)
             + " that nothing set for that boot. Check whether the patched "
             "path is switched off by default. This is one lead among others, "
             "not a finding: a read may be an opt-out, a value the code needs "

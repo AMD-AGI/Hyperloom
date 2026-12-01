@@ -18,7 +18,7 @@ import sys
 import pytest
 
 from kernelforge.agent_backends import registry as registry_mod
-from kernelforge.agent_backends.base import AgentProviderUnavailableError
+from kernelforge.agent_backends.base import AgentProviderError, AgentProviderUnavailableError
 from kernelforge.workflows.gemm_tune.tier3.generate import (
     GeneratedTuner,
     _run,
@@ -50,7 +50,7 @@ class _Backend:
     def run(self, spec):
         self.spec = spec
         if self._raises:
-            raise RuntimeError("session died")
+            raise AgentProviderError("session died")
         if self._writes is not None:
             with open(spec.target_files[0], "w", encoding="utf-8") as fh:
                 fh.write(self._writes)
@@ -138,6 +138,14 @@ class TestEveryFailureComesBackAsData:
 
         assert got.ok is False
         assert "authoring session failed" in got.reason
+
+    def test_an_unexpected_session_error_propagates(self, tmp_path, monkeypatch: pytest.MonkeyPatch):
+        backend = _Backend()
+        backend.run = lambda spec: (_ for _ in ()).throw(KeyError("bug"))
+        _install_provider(monkeypatch, backend)
+
+        with pytest.raises(KeyError):
+            generate_tuner(_mandate(), tmp_path / "work")
 
     def test_a_session_that_writes_nothing_names_why_it_ended(self, tmp_path, monkeypatch: pytest.MonkeyPatch):
         _install_provider(monkeypatch, _Backend(writes=None))

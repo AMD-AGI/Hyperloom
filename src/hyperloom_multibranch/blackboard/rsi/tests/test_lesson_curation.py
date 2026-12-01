@@ -16,6 +16,7 @@ import pytest
 
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.contracts.blackboard.vocab import LearningKind
+from hyperloom_multibranch.contracts.llm import CompletionFailed
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, NO_ARCHIVE, SKIPPED, TreeArchive
 from hyperloom_multibranch.blackboard.rsi.lesson_curation import (
     CURATION_SYSTEM_PROMPT,
@@ -192,7 +193,7 @@ async def test_the_curator_skips_without_a_profile_a_pool_or_a_lesson_and_fails_
     snapshot: BlackboardSnapshot, pool: LessonPool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     async def broken(_system: str, _user: str) -> str:
-        raise RuntimeError("the gateway is down")
+        raise CompletionFailed("the gateway is down")
 
     no_profile = await curate_lessons(dataclasses.replace(snapshot, profile=None), broken, model="m")
     monkeypatch.delenv(ARCHIVE_ENV)
@@ -208,7 +209,7 @@ async def test_the_curator_skips_without_a_profile_a_pool_or_a_lesson_and_fails_
         CloseStep(SKIPPED, NO_ARCHIVE),
         CloseStep(SKIPPED, NO_LESSONS),
     )
-    assert failed == CloseStep(FAILED, "RuntimeError: the gateway is down")
+    assert failed == CloseStep(FAILED, "CompletionFailed: the gateway is down")
 
 
 def test_the_most_pressing_lessons_are_offered_first_and_only_live_ones(

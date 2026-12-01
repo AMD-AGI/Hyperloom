@@ -11,6 +11,7 @@ proxy environment: the server is on this machine.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import threading
@@ -103,7 +104,7 @@ def post_json(url: str, body: dict[str, object], timeout_sec: float) -> dict[str
         document = _bounded(timeout_sec, lambda: _read_json(request, timeout_sec))
     except urllib.error.HTTPError as exc:
         raise CompletionError(f"the server answered HTTP {exc.code}") from None
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:  # incl. a reply cut short
         raise CompletionError(f"the request failed: {type(exc).__name__}") from None
     if not isinstance(document, dict):
         raise CompletionError("the server's answer is not a JSON object")
@@ -115,7 +116,15 @@ def discover_model(base_url: str, timeout_sec: float) -> str:
     try:
         document = _bounded(timeout_sec, lambda: _read_json(f"{base_url}/v1/models", timeout_sec))
         return str(document["data"][0]["id"])  # type: ignore[index]
-    except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+    except (
+        urllib.error.URLError,
+        http.client.HTTPException,
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+    ) as exc:
         raise CompletionError(f"the server does not list its model: {type(exc).__name__}") from None
 
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import stat
@@ -130,6 +131,19 @@ def test_the_builder_says_so_when_the_tokenizer_library_is_missing(tmp_path: Pat
     assert "transformers" in capsys.readouterr().err
 
 
+def test_a_tokenizer_the_library_cannot_load_is_a_prompt_set_error(tmp_path: Path, monkeypatch) -> None:
+    class AutoTokenizer:
+        @staticmethod
+        def from_pretrained(path, local_files_only):
+            raise ValueError("Unrecognized tokenizer class")
+
+    monkeypatch.setitem(sys.modules, "transformers", type(sys)("transformers"))
+    monkeypatch.setattr(sys.modules["transformers"], "AutoTokenizer", AutoTokenizer, raising=False)
+
+    with pytest.raises(PromptSetError, match="ValueError: Unrecognized tokenizer class"):
+        build.huggingface_encoder(tmp_path)
+
+
 class _Trickling(LocalServer):
     """A server that answers a completion one byte every ``trickle_sec``: it never idles for long, yet never finishes."""
 
@@ -166,6 +180,16 @@ def test_the_client_reads_the_model_the_server_lists_and_refuses_a_server_that_i
     with FakeServer() as server:
         assert discover_model(server.base_url, 5) == MODEL
     with pytest.raises(CompletionError, match="request failed"):
+        complete_text("http://127.0.0.1:1", MODEL, "a prompt", max_new_tokens=4, timeout_sec=1)
+
+
+def test_a_reply_cut_short_by_a_dying_server_is_a_failed_request(monkeypatch) -> None:
+    def cut_short(source, timeout_sec):
+        raise http.client.IncompleteRead(b'{"choi', 512)
+
+    monkeypatch.setattr(client, "_read_json", cut_short)
+
+    with pytest.raises(CompletionError, match="request failed: IncompleteRead"):
         complete_text("http://127.0.0.1:1", MODEL, "a prompt", max_new_tokens=4, timeout_sec=1)
 
 

@@ -17,6 +17,7 @@ from hyperloom.contracts.recipe import LaunchConfig, Recipe
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.long_context.build import DEFAULT_SEED, build_entry
 from hyperloom.measure.long_context.plan import LENGTH_BOUND
+from hyperloom.measure.long_context.prompts import PromptSetError
 from hyperloom.measure.long_context.tests.support import LENGTH, encode
 from hyperloom_multibranch.toolbox import long_context as long_context_module
 from hyperloom_multibranch.toolbox.long_context import (
@@ -152,6 +153,24 @@ def test_a_model_whose_set_is_not_staged_leaves_the_check_off_saying_so_unless_t
 
     assert staged is not None and staged.length == LENGTH
     assert default_long_context(model, _environ(cache)) == staged, "staged where the runners read it"
+
+
+def test_a_staging_that_fails_leaves_the_check_off_with_one_warning_that_says_why(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_tokenizer(model_dir: Path, root: Path, *, length: int) -> object:
+        raise PromptSetError("the transformers library is needed to read the model's tokenizer")
+
+    monkeypatch.setattr(long_context_module, "build_entry", no_tokenizer)
+
+    with caplog.at_level(logging.INFO, logger=long_context_module.__name__):
+        assert default_long_context(_model(tmp_path), _environ(tmp_path / "cache"), stage=True) is None
+
+    [record] = caplog.records
+    assert record.levelname == "WARNING" and record.getMessage().endswith(
+        "is not staged in the runner cache: staging it failed"
+    )
+    assert record.exc_info is not None and isinstance(record.exc_info[1], PromptSetError)
 
 
 @pytest.mark.parametrize(

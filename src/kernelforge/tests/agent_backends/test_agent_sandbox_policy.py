@@ -34,7 +34,7 @@ class _RecordingBackend:
         self.runtime = runtime
 
     async def run(self, spec, usage=None):
-        return SimpleNamespace(text="done")
+        return SimpleNamespace(text="done", end_reason="agent_stopped")
 
 
 def _capture_runtime(monkeypatch, module) -> list[AgentRuntimeConfig]:
