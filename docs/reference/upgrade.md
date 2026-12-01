@@ -45,6 +45,21 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ## Upgrading from 1.2.x
 
+### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
+
+With the kernel phase on, a start or resume on a gfx1100 card now exits with
+code 2, before a new session's directory is created or a resumed session's next
+leg opens, unless the GEAK checkout's `scripts/gpu_identity.py` names the card
+`w7900` on `gfx1100`, as GEAK's own kernel phase requires:
+
+* On a Radeon PRO W7900 with a GEAK from before AMD-AGI/GEAK#629, which names it
+  `unknown`: re-run `install.sh` so it fetches GEAK `main`, or set
+  `GEAK_E2E_RUNNER` to a newer checkout's `interface/run_e2e.py` (it takes
+  precedence over `GEAK_ROOT`).
+* On any other gfx1100 card, which GEAK does not take: pass `--no-kernel`.
+* When the helper itself stops (cards of two kinds, no `rocminfo`): fix what it
+  reports, or pass `--no-kernel`.
+
 ### Required: removed flags
 
 These flags are rejected with `unrecognized arguments`:
