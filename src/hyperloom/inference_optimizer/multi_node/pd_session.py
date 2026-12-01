@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shlex
+import shutil
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -48,6 +50,7 @@ from inference_suite.multinode import (
     write_record,
 )
 
+from ._internal.external_state import load_multi_node_state
 from ._internal.pd_handoff import (
     INFERA,
     PD_BACKENDS,
@@ -72,6 +75,7 @@ PREFILL_EXTRA_ENV = "PD_PREFILL_EXTRA_ARGS"
 DECODE_EXTRA_ENV = "PD_DECODE_EXTRA_ARGS"
 SERVER_LOG_DIR_ENV = "HYPERLOOM_MN_SERVER_LOG_DIR"
 TRACE_SHARE_PROBE_TIMEOUT_S = 30
+_POD_RANK_RE = re.compile(r"-TP-\d+")
 
 _SUITE_ERRORS = (LaunchError, NodeListError, PdRecordError, PdResolveError, SshError, OSError, ValueError)
 
@@ -250,6 +254,43 @@ def session_worker_hosts(state: dict[str, Any]) -> dict[str, list[tuple[str, ...
         return {role.value: worker_hosts(launch.role(role)) for role in launch.served_roles}
 
 
+def stage_geak_profile(role_node_traces: Mapping[str, list[str]], steady_state_trace: str, root: Path) -> None:
+    """Copy each PD node's trace to ``root/<podIP>_<role>/`` and name ``root`` and ``steady_state_trace`` in the
+    multi-node state file, the first-round profile GEAK reads.
+
+    Node ``n`` of a role is the ``n``-th host across the role's workers; each copy is named by its first GPU's rank on
+    that pod, 0.
+
+    Raises:
+        PdSessionError: the frozen launch cannot be placed, no trace falls on an engine pod, a trace cannot be copied,
+            or the state cannot be written.
+    """
+    from .cluster_access import _save_state
+
+    state = load_multi_node_state()
+    hosts = {
+        role: [host for worker in workers for host in worker] for role, workers in session_worker_hosts(state).items()
+    }
+    placed = [
+        (host, role, trace)
+        for role, traces in role_node_traces.items()
+        for host, trace in zip(hosts.get(role, []), traces)
+    ]
+    if not placed:
+        raise PdSessionError(f"no PD node trace is placed on an engine pod: {sorted(role_node_traces)}")
+    with _as_session_error("the PD profile cannot be staged for GEAK"):
+        for host, role, trace in placed:
+            pod_dir = root / f"{host}_{role}"
+            pod_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(trace, pod_dir / _POD_RANK_RE.sub("-TP-0", Path(trace).name, count=1))
+    state[PROFILE_TRACE_KEY] = str(root)
+    state[STEADY_STATE_TRACE_KEY] = steady_state_trace
+    try:
+        _save_state(state)
+    except (OSError, RuntimeError) as exc:
+        raise PdSessionError(f"the multi-node state cannot be written: {exc}") from exc
+
+
 def _stamp_launch_pods(state: dict[str, Any], launch: PdLaunch, nodes: NodeList) -> None:
     """Record every host of ``launch``, placed on ``nodes``, in ``state``'s ``pods`` as a pod with the command it
     serves, the shape readers of the multi-node state such as GEAK take a cluster in.
@@ -337,5 +378,6 @@ __all__ = [
     "restart_round",
     "session_engine_urls",
     "session_worker_hosts",
+    "stage_geak_profile",
     "stop_cluster",
 ]

@@ -147,7 +147,7 @@ async def test_pd_profile_is_analysed_once_and_summarised_per_node(tmp_path: Pat
     with (
         patch("hyperloom.orchestrator.actions.executors.profile.profile_executor", new=fake_profile),
         patch("hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler", new=fake_ta),
-        patch.object(rf, "stage_geak_profile_trace", new=lambda *args: staged.append(args)),
+        patch.object(rf, "stage_geak_profile", new=lambda *args: staged.append(args)),
     ):
         await rf.RooflineExecutor(shared_state=state)(ctx)
 

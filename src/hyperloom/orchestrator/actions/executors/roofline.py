@@ -21,13 +21,12 @@ from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
-from hyperloom.inference_optimizer.multi_node.pd_session import PdSessionError
+from hyperloom.inference_optimizer.multi_node.pd_session import PdSessionError, stage_geak_profile
 from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
 from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
 from .trace_analyze import PD_ROLE_TRACE_KEY
 from .profile import profile_trace_path
-from .serving._pd_round_server import stage_geak_profile_trace
 from .serving._profile_evidence import (
     drain_instrumentation,
     marker_hit_context,
@@ -640,16 +639,22 @@ def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | No
     return {"role_node_traces": node_traces}
 
 
+def _analysed_role_node_traces(analysis: _AnalysisOutcome) -> dict[str, list[str]]:
+    """The per-role node traces a multi-trace PD analysis, one that built PD jobs, read; empty for any other."""
+    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
+    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
+    return (pd_input or {}).get("role_node_traces") or {}
+
+
 def _hand_pd_profile_to_geak(root: Path, analysis: _AnalysisOutcome, steady_state_trace: str) -> None:
     """Name a multi-trace PD analysis's node traces in the multi-node state under ``root``; without them GEAK finds a
     profile on its own."""
-    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
-    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
-    if not pd_input:
+    role_node_traces = _analysed_role_node_traces(analysis)
+    if not role_node_traces:
         return
     try:
-        stage_geak_profile_trace(pd_input.get("role_node_traces") or {}, steady_state_trace, root)
-    except (OSError, PdSessionError) as exc:
+        stage_geak_profile(role_node_traces, steady_state_trace, root)
+    except PdSessionError as exc:
         log.warning("roofline: the PD profile is not handed to GEAK: %s", exc)
 
 
@@ -662,10 +667,9 @@ def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis:
     report = str(analysis.result.get("trace_report_path") or "")
     if not report:
         return {}
-    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
-    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
-    if pd_input:
-        node_traces = pd_node_traces(pd_input.get("role_node_traces") or {})
+    role_node_traces = _analysed_role_node_traces(analysis)
+    if role_node_traces:
+        node_traces = pd_node_traces(role_node_traces)
     else:
         node_traces = {main_role: str((profile_result.get("role_traces") or {}).get(main_role) or "")}
     warnings = [

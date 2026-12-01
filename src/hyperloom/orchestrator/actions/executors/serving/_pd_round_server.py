@@ -9,7 +9,6 @@ import asyncio
 import logging
 import os
 import re
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +32,6 @@ _PD_ROLE_PROFILE_STEPS = {
 _LOAD_PROBE_TIMEOUT_S = 10.0
 
 _RANK_TRACE_RE = re.compile(r"\A(?P<batch>.+)-TP-(?P<rank>\d+)(?:-(?P<stage>[A-Z]+))?\.trace\.json\.gz\Z")
-_POD_RANK_RE = re.compile(r"-TP-\d+")
 _ROLE_STAGE = {"prefill": "EXTEND", "decode": "DECODE"}
 
 
@@ -104,38 +102,6 @@ def select_pd_node_traces(root: str, since_unix: float) -> dict[str, list[str]]:
         if picks:
             selected[role] = picks
     return selected
-
-
-def stage_geak_profile_trace(role_node_traces: dict[str, list[str]], steady_state_trace: str, root: Path) -> None:
-    """Copy each PD node's trace to ``root/<podIP>_<role>/`` and name ``root`` and ``steady_state_trace`` in the
-    multi-node state, the first-round profile GEAK reads.
-
-    Node ``n`` of a role is the ``n``-th host across the role's workers, as :func:`select_pd_node_traces` numbers them;
-    each copy is named by its first GPU's rank on that pod, 0.
-
-    Raises:
-        PdSessionError: the frozen launch cannot be placed on the node list.
-        OSError: a trace cannot be copied or the state cannot be written.
-    """
-    from hyperloom.inference_optimizer.multi_node.cluster_access import _save_state
-    from hyperloom.inference_optimizer.multi_node.pd_session import (
-        PROFILE_TRACE_KEY,
-        STEADY_STATE_TRACE_KEY,
-        session_worker_hosts,
-    )
-
-    state = _read_state()
-    hosts = {
-        role: [host for worker in workers for host in worker] for role, workers in session_worker_hosts(state).items()
-    }
-    for role, traces in role_node_traces.items():
-        for host, trace in zip(hosts.get(role, []), traces):
-            pod_dir = root / f"{host}_{role}"
-            pod_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(trace, pod_dir / _POD_RANK_RE.sub("-TP-0", Path(trace).name, count=1))
-    state[PROFILE_TRACE_KEY] = str(root)
-    state[STEADY_STATE_TRACE_KEY] = steady_state_trace
-    _save_state(state)
 
 
 def pd_profile_mode() -> str:
