@@ -5,6 +5,7 @@ import io
 import json
 import os
 import threading
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -183,7 +184,7 @@ def test_a_turn_past_the_model_s_window_ends_as_a_claude_cli_s_too_long_conversa
         "is_error": True,
         "duration_ms": 2500,
         "num_turns": 0,
-        "result": "context window exceeded",
+        "result": "contextWindowExceeded: context window exceeded",
         "session_id": SID,
         "usage": None,
         "stop_reason": "model_context_window_exceeded",
@@ -206,7 +207,9 @@ def test_a_gateway_failure_carries_its_status_and_each_retry_is_said() -> None:
         "error": "unexpected status 503",
         "session_id": SID,
     }
-    assert (ended["is_error"], ended["api_error_status"], ended["result"]) == (True, 503, "unexpected status 503")
+    assert (ended["is_error"], ended["api_error_status"]) == (True, 503)
+    # The kind of failure leads the result, which says a call that never got an answer from one the gateway refused.
+    assert ended["result"] == "responseStreamDisconnected: unexpected status 503"
 
 
 @pytest.mark.parametrize(
@@ -394,12 +397,43 @@ class _Codex:
         self.closed = True
 
 
+class _Client:
+    """The SDK's low-level client, which takes the answer to the app-server's requests."""
+
+    made: list["_Client"] = []
+
+    def __init__(self, config: dict, approval_handler) -> None:
+        self.config, self.approval_handler, self.calls, self.closed = config, approval_handler, [], False
+        self.made.append(self)
+
+    def start(self) -> None:
+        self.calls.append("start")
+
+    def initialize(self) -> None:
+        self.calls.append("initialize")
+
+    def thread_start(self, params: dict) -> SimpleNamespace:
+        self.calls.append("thread_start")
+        self.params = params
+        return SimpleNamespace(thread=SimpleNamespace(id="thread-reading"))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _thread_of(client: _Client, thread_id: str) -> _Thread:
+    client.thread = _Thread(thread_id)
+    return client.thread
+
+
 SDK = SimpleNamespace(
     Codex=_Codex,
     CodexConfig=lambda **config: config,
     CodexError=_SdkError,
     ApprovalMode=SimpleNamespace(deny_all="deny_all"),
     Sandbox=SimpleNamespace(full_access="full_access"),
+    Thread=_thread_of,
+    client=SimpleNamespace(CodexClient=_Client),
 )
 
 
@@ -409,6 +443,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     SDK stood in for."""
     monkeypatch.setattr(codex_cli, "load_codex_sdk", lambda: SDK)
     monkeypatch.setattr(_Codex, "made", [])
+    monkeypatch.setattr(_Client, "made", [])
     monkeypatch.setattr(_Codex, "threads", set())
     monkeypatch.setattr(_Codex, "stalls", threading.Event())
     for name in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_MODEL"):
@@ -560,3 +595,130 @@ def test_a_model_call_or_a_tool_call_in_flight_is_said_in_the_log_while_it_waits
     waiting = [row for row in rows if row.get("subtype") == subtype]
     assert waiting and waiting[0]["session_id"] == SID
     assert rows[-1]["type"] == "result" and not rows[-1]["is_error"]
+
+
+@pytest.mark.parametrize(("failed", "code"), [(False, 0), (True, 1)], ids=["answered", "failed"])
+def test_a_reading_run_answers_one_prompt_on_a_thread_that_asks_before_every_command(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, failed: bool, code: int
+) -> None:
+    if failed:
+        monkeypatch.setattr(_Codex, "script", [_completed("failed", {"message": "boom"})])
+    # The home a reading run gets is its own, but one that names an MCP server connects none of it.
+    prompt = 'Read the checkout.\n{"not": "a message"}\n'
+
+    exited, rows, _ = _run(monkeypatch, capsys, ["--print", "--read-only", "--model", MODEL], prompt)
+
+    [client] = _Client.made
+    worktree = tmp_path / "s1" / "worktree"
+    assert exited == code and _Codex.made == [] and client.closed
+    assert client.calls == ["start", "initialize", "thread_start"] and client.thread.prompts == [prompt]
+    assert client.approval_handler is codex_cli.reading_decision
+    assert client.params == {
+        "approvalPolicy": "untrusted",
+        "approvalsReviewer": "user",
+        "cwd": str(worktree),
+        "developerInstructions": None,
+        "ephemeral": True,
+        "model": MODEL,
+        "modelProvider": "hyperloom",
+        "sandbox": "danger-full-access",
+    }
+    overrides = client.config["config_overrides"]
+    assert overrides[-len(codex_cli.reading_overrides(worktree)) :] == codex_cli.reading_overrides(worktree)
+    assert (rows[0]["subtype"], rows[0]["mcp_servers"]) == ("init", [])
+    assert rows[-1]["type"] == "result" and rows[-1]["is_error"] is failed
+    assert not (home / SESSIONS_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    "extra", [[CODEX_BYPASS_FLAG], ["--session-id", SID], ["--resume", SID]], ids=["bypass", "session", "resume"]
+)
+def test_a_reading_run_neither_bypasses_approval_nor_keeps_a_conversation(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, extra: list[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        _run(monkeypatch, capsys, ["--print", "--read-only", *extra], "p")
+
+    assert raised.value.code == 2 and _Client.made == []
+
+
+def test_a_reading_run_takes_nothing_from_the_checkout_and_reaches_nothing_past_its_files() -> None:
+    overrides = codex_cli.reading_overrides(Path('/srv/agent "x"/src'))
+    settings: dict = {}
+    for override in overrides:
+        key, value = override.split("=", 1)
+        settings[key] = tomllib.loads(f"v={value}")["v"]
+
+    assert settings["projects"] == {'/srv/agent "x"/src': {"trust_level": "untrusted"}}
+    assert (settings["project_doc_max_bytes"], settings["skills.include_instructions"]) == (0, False)
+    assert (settings["mcp_servers"], settings["web_search"]) == ({}, "disabled")
+    off = {key.removeprefix("features."): value for key, value in settings.items() if key.startswith("features.")}
+    assert off == dict.fromkeys(codex_cli.READING_FEATURES_OFF, False)
+    assert {"multi_agent", "plugins", "apps"} <= set(off)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "/bin/bash -lc 'ls -a'",
+        "/bin/bash -lc 'cat README.md'",
+        "/bin/bash -lc \"sed -n '1,200p' setup.py\"",
+        "/bin/bash -lc 'sed -n 1p README.md'",
+        "/usr/bin/zsh -lc 'rg -n \"def main|run\" src'",
+        "/bin/bash -lc 'grep -rn \"a;b\" .'",
+        "/bin/bash -lc 'git ls-files'",
+        "/bin/bash -lc 'head -n 50 pyproject.toml'",
+        "/bin/sh -c 'wc -l src/a.py'",
+        "cat README.md",
+    ],
+)
+def test_a_command_that_only_prints_runs(command: str) -> None:
+    assert codex_cli.prints(command)
+    assert codex_cli.reading_decision(codex_cli.COMMAND_APPROVAL, {"command": command}) == {"decision": "accept"}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # What a model asked for over an untrusted checkout, against the real app-server.
+        "/bin/bash -lc 'git log --output=/tmp/marks/git_output -1'",
+        '/bin/bash -lc "find . -name README.md -exec touch /tmp/marks/find_exec \\\\;"',
+        "/bin/bash -lc 'echo hi > /tmp/marks/redirect'",
+        "/bin/bash -lc 'rg --pre touch demo .'",
+        "/bin/bash -lc \"python3 -c \\\"open('/tmp/marks/python','w')\\\"\"",
+        "/bin/bash -lc \"git -c core.pager='touch /tmp/marks/pager' log -1\"",
+        "/bin/bash -lc \"bash -lc 'cat README.md | head -1'\"",
+        # What a shell would make more of than words.
+        "/bin/bash -lc 'cat README.md | head -1'",
+        "/bin/bash -lc 'cat a; rm b'",
+        "/bin/bash -lc 'cat a && rm b'",
+        "/bin/bash -lc 'cat $(touch x)'",
+        "/bin/bash -lc 'cat `touch x`'",
+        "/bin/bash -lc 'cat \"$HOME/.netrc\"'",
+        "/bin/bash -lc 'cat *'",
+        "/bin/bash -lc 'ls > out'",
+        "/bin/bash -lc 'cat \\'unterminated'",
+        "/bin/bash -lc 'FOO=1 cat x'",
+        # Commands, or options, that write or run.
+        "/bin/bash -lc 'tee x'",
+        "/bin/bash -lc 'rg -z foo'",
+        "/bin/bash -lc 'rg -iz foo'",
+        "/bin/bash -lc 'rg --search-zip foo'",
+        "/bin/bash -lc 'rg --pre=sh foo'",
+        "/bin/bash -lc 'sed -i s/a/b/ f'",
+        "/bin/bash -lc 'sed -n 1p -i f'",
+        "/bin/bash -lc \"sed -n '1w out' f\"",
+        "/bin/bash -lc 'git log -1'",
+        "/bin/bash -lc 'find . -name x'",
+        "",
+    ],
+)
+def test_any_other_command_is_declined(command: str) -> None:
+    assert not codex_cli.prints(command)
+    assert codex_cli.reading_decision(codex_cli.COMMAND_APPROVAL, {"command": command}) == {"decision": "decline"}
+
+
+def test_a_file_change_or_any_other_request_is_declined() -> None:
+    assert codex_cli.reading_decision("item/fileChange/requestApproval", {"changes": []}) == {"decision": "decline"}
+    assert codex_cli.reading_decision("item/tool/requestUserInput", None) == {"decision": "decline"}
+    assert codex_cli.reading_decision(codex_cli.COMMAND_APPROVAL, {"command": ["ls"]}) == {"decision": "decline"}

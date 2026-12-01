@@ -20,6 +20,14 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An autonomous branch's agent can be onboarded on Codex.** The
+  onboarding of a multi-branch session's autonomous branch refused the
+  `codex` backend, so a session whose specialists ran on Codex could not
+  start such a branch. Codex now reads the agent's checkout behind its
+  bridge: it asks before every command, only a lone command that prints is
+  let run, every file change is declined, and the checkout's `AGENTS.md`,
+  skills and project configuration are not read. See
+  [Run a multi-branch session](how-to/run-multibranch.md).
 - **A multi-branch session's Codex specialists keep their conversation.**
   A `codex` specialist ran `codex exec`: one prompt per launch, so it was
   never woken with what arrived for its branch, never resumed, and its

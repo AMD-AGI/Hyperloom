@@ -82,8 +82,11 @@ binary, so it needs no `codex` on `PATH`; it needs the `OPENAI_BASE_URL` / `OPEN
 model `CODEX_MODEL` names. It keeps one conversation across turns, is woken with what arrives for its branch, and is
 resumed after a crash or an idle end from the thread Codex keeps in the branch's `session/.codex`. The session's tools
 are its MCP server, and its token spend is priced at the model's rates. It asks for no approval and runs with Codex's
-own sandbox off, in the sandbox its launch is given. Onboarding an autonomous branch's agent still runs only on
-`claude` or the DeepSeek Harness.
+own sandbox off, in the sandbox its launch is given. Onboarding an autonomous branch's agent on `codex` reads the
+agent's checkout with commands that only print: Codex asks before every command, and only a lone `ls`, `cat`,
+`head`, `tail`, `wc`, `grep`, `pwd`, `sed -n` of a line range, `rg` that runs no other program, or `git ls-files` is
+let run; every other command and every file change is declined. The checkout's `AGENTS.md`, skills and project
+configuration are not read, and no MCP server, web search or sub-agent is used.
 
 Before a test that carries patches is given a sandbox or cards, its toolbox byte-compiles every Python file the patch
 stack changes and imports each patched component on CPU, with no GPU visible (the merge smoke). A file that does not

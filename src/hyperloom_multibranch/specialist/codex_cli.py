@@ -28,6 +28,13 @@ instructions. The MCP servers are the ``config.toml`` of ``CODEX_HOME``, which t
 unattended, with no approval asked and no sandbox of Codex's own: a launch must say so with
 :data:`~hyperloom.orchestrator.specialists.launch_env.CODEX_BYPASS_FLAG`, as a launch of ``codex exec`` did.
 
+``--print`` runs one turn on the prompt stdin holds as plain text and exits, non-zero when the turn failed.
+``--read-only`` runs it over a checkout that is not trusted, on a thread no conversation goes on with: the app-server
+asks before every command and every file change, and the bridge lets a command run only when it prints
+(:func:`prints`) and declines everything else. The checkout's ``AGENTS.md``, skills and project configuration are not
+read, no MCP server is connected, and web search, sub-agents, apps, plugins, the browser and image generation are off
+(:func:`reading_overrides`).
+
 The app-server reports a model call's token counts once the call ends. While a turn runs the bridge writes a
 ``system``/``tool_call`` row every :data:`~hyperloom_multibranch.specialist.cli_bridge.IN_FLIGHT_ROW_S` while a tool
 call runs, and a ``system``/``model_request`` row while none does and the turn has said nothing since: Codex fails a
@@ -41,6 +48,8 @@ import argparse
 import contextlib
 import json
 import os
+import re
+import shlex
 import sys
 import threading
 import time
@@ -77,6 +86,7 @@ from hyperloom_multibranch.specialist.cli_bridge import (
     messages,
     runtime_env,
     text_of,
+    whole,
 )
 
 #: The module a session runs as its CLI: ``python -m`` this.
@@ -100,6 +110,31 @@ TOOL_NAMES = {
     "dynamicToolCall": "",
     "collabAgentToolCall": "",
 }
+#: The request the app-server makes before it runs a command.
+COMMAND_APPROVAL = "item/commandExecution/requestApproval"
+#: The features a reading run turns off: each reaches past the checkout's files.
+READING_FEATURES_OFF = (
+    "apps",
+    "browser_use",
+    "computer_use",
+    "image_generation",
+    "in_app_browser",
+    "multi_agent",
+    "plugins",
+)
+#: The shells Codex wraps a command in, and how it hands them the command.
+SHELLS = frozenset({"bash", "sh", "zsh"})
+SHELL_SWITCHES = frozenset({"-c", "-lc"})
+#: What a shell does more with than pass on as a word, outside quotes and inside double quotes: redirections, chains,
+#: substitutions, expansions, escapes and comments; and, outside quotes only, globs, which a file named like an option
+#: would turn into one.
+UNQUOTED_SPECIAL = frozenset("$`\\!;&|<>(){}#*?[\n\r")
+DOUBLE_QUOTED_SPECIAL = frozenset("$`\\!")
+#: The commands a reading run may run whatever their arguments; ``sed``, ``rg`` and ``git`` only as :func:`prints` says.
+PRINTING = frozenset({"cat", "grep", "head", "ls", "pwd", "tail", "wc"})
+#: The options with which ``rg`` runs another program on what it searches.
+RG_RUNS = ("--pre", "--search-zip")
+_SED_PRINT = re.compile(r"\d+(,\d+)?p")
 
 
 class Refused(RuntimeError):
@@ -114,6 +149,8 @@ class Options:
     role: str = ""
     session_id: str = ""
     resume: bool = False
+    one_shot: bool = False
+    reading: bool = False
 
 
 @dataclass
@@ -182,7 +219,10 @@ class Turn:
     def result_row(self, seconds: float) -> dict[str, object]:
         """The row the turn ends with, ``seconds`` after it started."""
         failed = self.status != COMPLETED
+        info = self.error.get("codexErrorInfo")
         failure = str(self.error.get("message") or "") or f"the turn ended {self.status or 'unfinished'}"
+        kind = _error_kind(info)
+        failure = f"{kind}: {failure}" if kind else failure
         row: dict[str, object] = {
             "type": "result",
             "subtype": "error_during_execution" if failed else "success",
@@ -193,7 +233,6 @@ class Turn:
             "session_id": self.session_id,
             "usage": {name: self.usage.get(name, 0) for name in USAGE_NAMES},
         }
-        info = self.error.get("codexErrorInfo")
         if info == CONTEXT_EXCEEDED_CODE:
             row["stop_reason"] = CONTEXT_EXCEEDED_STOP
         status = _http_status(info)
@@ -334,6 +373,13 @@ def _tool_result(item: Mapping[str, object], kind: str) -> dict[str, object]:
     return {"type": "user", "message": {"role": "user", "content": [block]}}
 
 
+def _error_kind(info: object) -> str:
+    """The kind of failure a ``codexErrorInfo`` names: the code itself, or the one key of a code with details."""
+    if isinstance(info, str):
+        return info
+    return next(iter(info), "") if isinstance(info, dict) and len(info) == 1 else ""
+
+
 def _http_status(info: object) -> int | None:
     """The gateway's status a failure's ``codexErrorInfo`` forwards, when it does."""
     for detail in info.values() if isinstance(info, dict) else ():
@@ -384,6 +430,82 @@ def _mcp_servers(home: Path) -> list[dict[str, str]]:
     return []
 
 
+def reading_overrides(cwd: Path) -> tuple[str, ...]:
+    """The configuration a reading run in ``cwd`` adds: the project untrusted, so its configuration, hooks and exec
+    policies stay off, and the instructions, skills, MCP servers and tools a checkout or the home could bring off."""
+    untrusted = f'projects={{{json.dumps(str(cwd))}={{trust_level="untrusted"}}}}'
+    features = tuple(f"features.{name}=false" for name in READING_FEATURES_OFF)
+    return (
+        untrusted,
+        "project_doc_max_bytes=0",
+        "skills.include_instructions=false",
+        "mcp_servers={}",
+        'web_search="disabled"',
+        *features,
+    )
+
+
+def reading_decision(method: str, params: Mapping[str, object] | None) -> dict[str, object]:
+    """What a reading run answers the app-server's request ``method``: a command that only prints runs, and nothing
+    else does."""
+    command = params.get("command") if params else None
+    if method == COMMAND_APPROVAL and isinstance(command, str) and prints(command):
+        return {"decision": "accept"}
+    return {"decision": "decline"}
+
+
+def prints(command: str) -> bool:
+    """Whether ``command``, as Codex asks to run it (one wrapped in a shell, or a bare one), only prints: one command,
+    with nothing a shell would expand, redirect or chain, of :data:`PRINTING`, ``sed -n`` of a line range, ``rg``
+    with no option that runs another program, or ``git ls-files``."""
+    words = _words(command)
+    if words is not None and len(words) == 3 and Path(words[0]).name in SHELLS and words[1] in SHELL_SWITCHES:
+        command = words[2]
+    words = _words(command) if _plain_words(command) else None
+    if not words:
+        return False
+    program, arguments = words[0], words[1:]
+    if program == "git":
+        return arguments[:1] == ["ls-files"]
+    if program == "sed":
+        files = arguments[2:]
+        printed = len(arguments) > 2 and arguments[0] == "-n" and _SED_PRINT.fullmatch(arguments[1]) is not None
+        return printed and not any(name.startswith("-") for name in files)
+    if program == "rg":
+        return not any(_rg_runs(argument) for argument in arguments)
+    return program in PRINTING
+
+
+def _words(command: str) -> list[str] | None:
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return None
+
+
+def _plain_words(command: str) -> bool:
+    """Whether a shell reads ``command`` as words and nothing more, as :func:`shlex.split` splits them."""
+    quote = ""
+    for character in command:
+        if quote == "'":
+            quote = "" if character == "'" else quote
+        elif quote == '"':
+            if character in DOUBLE_QUOTED_SPECIAL:
+                return False
+            quote = "" if character == '"' else quote
+        elif character in "'\"":
+            quote = character
+        elif character in UNQUOTED_SPECIAL:
+            return False
+    return not quote
+
+
+def _rg_runs(argument: str) -> bool:
+    if argument.startswith("--"):
+        return argument.startswith(RG_RUNS)
+    return argument.startswith("-") and "z" in argument
+
+
 class Bridge:
     """One app-server and the thread held on it, as a CLI's turns."""
 
@@ -411,8 +533,9 @@ class Bridge:
             provider = resolve_codex_provider_config(env=dict(os.environ))
         except CodexSessionUnavailableError as error:
             raise Refused(str(error)) from error
+        reading = reading_overrides(cwd) if options.reading else ()
         config = sdk.CodexConfig(
-            config_overrides=(*CODEX_BASE_OVERRIDES, *provider.overrides),
+            config_overrides=(*CODEX_BASE_OVERRIDES, *provider.overrides, *reading),
             cwd=str(cwd),
             env=runtime_env({**os.environ, **dict(provider.env_additions)}),
             client_name=CLIENT_NAME,
@@ -427,10 +550,13 @@ class Bridge:
             "sandbox": sdk.Sandbox.full_access,
         }
         try:
-            self._client = sdk.Codex(config)
-            if options.resume:
+            if options.reading:
+                self._thread = self._reading_thread(sdk, config, cwd)
+            elif options.resume:
+                self._client = sdk.Codex(config)
                 self._thread = self._client.thread_resume(thread_id, **params)
             else:
+                self._client = sdk.Codex(config)
                 self._thread = self._client.thread_start(**params)
                 recorded = {**_sessions(home), self._session_id: self._thread.id}
                 write_text_nofollow(home, (SESSIONS_FILE,), json.dumps(recorded), mode=0o600)
@@ -451,9 +577,29 @@ class Bridge:
                 "harness": "codex",
                 "harness_version": codex_sdk_version(),
                 "thread_id": self._thread.id,
-                "mcp_servers": _mcp_servers(home),
+                "mcp_servers": [] if options.reading else _mcp_servers(home),
             }
         )
+
+    def _reading_thread(self, sdk: Any, config: Any, cwd: Path) -> Any:
+        """Open the thread of a reading run: one the app-server asks about before every command and file change,
+        answered by :func:`reading_decision`, and keeps for no later turn."""
+        client = self._client = sdk.client.CodexClient(config=config, approval_handler=reading_decision)
+        client.start()
+        client.initialize()
+        started = client.thread_start(
+            {
+                "approvalPolicy": "untrusted",
+                "approvalsReviewer": "user",
+                "cwd": str(cwd),
+                "developerInstructions": self._options.role or None,
+                "ephemeral": True,
+                "model": self._options.model,
+                "modelProvider": CODEX_PROVIDER_NAME,
+                "sandbox": "danger-full-access",
+            }
+        )
+        return sdk.Thread(client, started.thread.id)
 
     def turn(self, prompt: str) -> bool:
         """Run ``prompt`` as the thread's next turn and write its rows; whether it ended without an error.
@@ -503,8 +649,15 @@ def parse(argv: Sequence[str] | None) -> Options:
     conversation.add_argument("--session-id", default="", help="the id a fresh conversation is opened under")
     conversation.add_argument("--resume", default="", help="the id of the conversation to go on with")
     parser.add_argument(CODEX_BYPASS_FLAG, dest="bypass", action="store_true", help="run with no approval or sandbox")
+    parser.add_argument("--print", dest="one_shot", action="store_true", help="run stdin as one prompt and exit")
+    parser.add_argument("--read-only", dest="reading", action="store_true", help="run only commands that print")
     args = parser.parse_args(argv)
-    if not args.bypass:
+    if args.reading and (args.bypass or args.session_id or args.resume):
+        parser.error(
+            f"a reading run asks before every command and keeps no conversation: no {CODEX_BYPASS_FLAG}, "
+            "--session-id or --resume"
+        )
+    if not args.reading and not args.bypass:
         parser.error(f"a specialist's thread runs with no approval or sandbox of Codex's own; pass {CODEX_BYPASS_FLAG}")
     role = args.system_prompt_file.read_text(encoding=ENCODING) if args.system_prompt_file else ""
     return Options(
@@ -512,18 +665,23 @@ def parse(argv: Sequence[str] | None) -> Options:
         role=role,
         session_id=args.resume or args.session_id,
         resume=bool(args.resume),
+        one_shot=args.one_shot,
+        reading=args.reading,
     )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the messages stdin brings as turns of one thread until it ends; the exit code."""
+    """Run the messages stdin brings as turns of one thread until it ends, or, for ``--print``, the one prompt it
+    holds; the exit code."""
     options = parse(argv)
-    inbox = Inbox(sys.stdin, messages)
+    inbox = Inbox(sys.stdin, whole if options.one_shot else messages)
     bridge = Bridge(options, Rows(sys.stdout))
     try:
         bridge.start(Path.cwd())
         for prompt in inbox:
-            bridge.turn(prompt)
+            succeeded = bridge.turn(prompt)
+            if options.one_shot:
+                return 0 if succeeded else 1
         return 0
     except Refused as refused:
         print(f"codex: {refused}", file=sys.stderr, flush=True)
@@ -534,8 +692,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 __all__ = [
     "CLIENT_NAME",
+    "COMMAND_APPROVAL",
     "HOME_ENV",
     "MODULE",
+    "PRINTING",
+    "READING_FEATURES_OFF",
     "SESSIONS_FILE",
     "TOOL_NAMES",
     "Bridge",
@@ -544,6 +705,9 @@ __all__ = [
     "Turn",
     "main",
     "parse",
+    "prints",
+    "reading_decision",
+    "reading_overrides",
 ]
 
 
