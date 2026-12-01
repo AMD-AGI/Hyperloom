@@ -206,9 +206,12 @@ async def test_a_grant_the_blackboard_could_not_record_is_refused_and_its_cards_
     assert box.provider.pool.free_cards() == (0, 1)
 
 
-@pytest.mark.parametrize("error", [OSError("disk full"), KeyError("an unexpected sink error")])
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [(OSError("disk full"), "could not be recorded"), (KeyError("an unexpected sink error"), "failed unexpectedly")],
+)
 async def test_a_return_the_blackboard_could_not_record_still_frees_the_cards_and_the_close_ends_the_lease(
-    local: Make, tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
+    local: Make, tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception, logged: str
 ) -> None:
     caplog.set_level(logging.ERROR, logger=_LEDGER)
     box = await local(cards=2)
@@ -217,7 +220,7 @@ async def test_a_return_the_blackboard_could_not_record_still_frees_the_cards_an
     lease = await box.lease_branch_sandbox("agent", 1)
 
     await box.release_branch_sandbox(lease.lease_id)
-    await _until_logged(caplog, "could not be recorded")
+    await _until_logged(caplog, logged)
 
     assert box.provider.pool.free_cards() == (0, 1), "the cards are back whatever the blackboard says"
     (hold,) = await reader.card_holds()
@@ -226,6 +229,19 @@ async def test_a_return_the_blackboard_could_not_record_still_frees_the_cards_an
     await box.close()
     (hold,) = await reader.card_holds()
     assert hold.end_reason is LeaseEndReason.SESSION_CLOSE and hold.returned[lease.gpu_ids[0]] >= closing
+
+
+async def test_a_close_whose_lease_end_the_blackboard_refuses_still_tears_down(local: Make, tmp_path: Path) -> None:
+    box = await local(cards=2)
+    _flaky_ledger(box, tmp_path, ends=1)
+    await box.lease_branch_sandbox("agent", 1)
+    closed: list[str] = []
+    real_close = box.provider.close
+    box.provider.close = lambda: closed.append("provider") or real_close()  # type: ignore[method-assign]
+
+    await box.close()
+
+    assert closed == ["provider"], "a refused lease end does not stop the teardown"
 
 
 async def _until_logged(caplog: pytest.LogCaptureFixture, text: str) -> None:
