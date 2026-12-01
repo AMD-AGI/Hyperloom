@@ -160,7 +160,7 @@ def test_a_broad_noqa_the_change_removed_elsewhere_was_moved_not_added() -> None
     assert checks.broad_noqa_problems("m.py", BROAD_NOQA, {3, 15}, removed) == []
 
 
-# --- Broad catch that records nothing ---------------------------------------------
+# --- Broad catch that records no traceback ----------------------------------------
 
 
 BROAD_UNRECORDED = """\
@@ -237,13 +237,33 @@ def wrapped_later():
     except Exception as exc:
         error = exc
     raise RuntimeError("f failed") from error
+def message_only():
+    try:
+        f()
+    except Exception as exc:
+        log.warning("f failed: %s", exc)
+def printed():
+    try:
+        f()
+    except Exception as exc:
+        print(exc)
+def exception_method():
+    try:
+        f()
+    except Exception:
+        log.exception("f failed")
+def exc_info_off():
+    try:
+        f()
+    except Exception:
+        log.error("f failed", exc_info=False)
 """
-_EXCEPT_ROWS = {4, 9, 14, 20, 25, 30, 35, 42, 47, 55, 60, 66, 71}
+_EXCEPT_ROWS = {4, 9, 14, 20, 25, 30, 35, 42, 47, 55, 60, 66, 71, 77, 82, 87, 92}
 
 
-def test_an_added_broad_handler_must_reraise_or_record() -> None:
+def test_an_added_broad_handler_must_reraise_or_record_the_traceback() -> None:
     got = [(p.check, p.line) for p in checks.broad_unrecorded_problems("m.py", BROAD_UNRECORDED, _EXCEPT_ROWS)]
-    unrecorded = [(checks.BROAD_UNRECORDED, row) for row in (4, 20, 35, 55, 60, 66)]
+    unrecorded = [(checks.BROAD_UNRECORDED, row) for row in (4, 20, 35, 55, 60, 66, 77, 82, 92)]
     assert got == unrecorded
 
 

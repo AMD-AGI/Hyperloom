@@ -78,6 +78,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLog
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
     AgentRecords,
+    BlackboardError,
     BranchLogStore,
     Inbox,
     LearningStore,
@@ -108,6 +109,7 @@ from hyperloom_multibranch.specialist.llm_usage import launch_cost, launch_usage
 from hyperloom_multibranch.specialist.prompts import (
     IntegrationHeads,
     Resume,
+    brief_not_rebuilt,
     idle_resume_message,
     integration_section,
     launch_prompt,
@@ -779,20 +781,21 @@ class AgentSession:
                 await asyncio.wait_for(self._stopped.wait(), self._setup.poll_seconds)
 
     async def _briefed(self, head: str) -> SessionStart:
-        """The start a launch at ``head`` shows: its brief rebuilt there, or the first one when that fails."""
+        """The start a launch at ``head`` shows: its brief rebuilt there, or, when that fails, the first one marked as not
+        rebuilt so the agent knows it does not show what changed since."""
         if self._setup.briefs is None:
             return self._start
         branch = self._start.branch
         try:
             brief = await self._setup.briefs(branch, head)
-        except Exception:
+        except (BlackboardError, OSError) as exc:  # the blackboard could not be read, or the learning log written
             logger.warning(
                 "the brief of %s could not be rebuilt at %s; the launch shows the first one",
                 branch,
                 head,
                 exc_info=True,
             )
-            return self._start
+            brief = brief_not_rebuilt(self._start.task.brief, head, exc)
         return replace(self._start, task=replace(self._start.task, brief=brief))
 
     def _spec(self, grant: SpecialistGrant, launch: _Launch) -> AgentLaunchSpec:

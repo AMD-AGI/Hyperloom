@@ -313,7 +313,6 @@ async def test_dispatcher_hook_calls_bookkeeping_on_specialist_task(
     spec_args = argparse.Namespace(
         claude_model="claude-3-5-sonnet-latest",
         specialist_model=None,
-        specialist_max_turns=4,
         research_lane_capacity=1,
         specialist_mcp_config=None,
     )
@@ -346,7 +345,6 @@ async def test_dispatcher_hook_calls_bookkeeping_on_specialist_task(
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.attention.fp8_kv",
-            "max_turns": 4,
         },
         idempotency_key="t-e2e-1",
         requires_lanes=tuple(),

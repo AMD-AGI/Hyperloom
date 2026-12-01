@@ -10,6 +10,7 @@ import math
 import subprocess
 from pathlib import Path
 
+from kernelforge.agent_backends import AgentProviderError
 from kernelforge.evaluation.scoring import beats_current_best
 from kernelforge.workflows.forge_loop.campaign.decision_labels import DecisionLabel
 from kernelforge.workflows.forge_loop.campaign.archive import CandidateRecord
@@ -472,7 +473,7 @@ class OutcomeMixin:
                 references=PrReferenceNote(self.ic.pr_reference_labels, self.ic.pr_reference_context),
                 insight_request=insight_request,
             )
-        except Exception as error:  # isolation boundary: one iteration's lesson summarizer step
+        except AgentProviderError as error:  # the provider failed to resume the session for its record
             log.warning("lessons: summarizer step failed", exc_info=True)
             return SummaryOutcome(reason=f"{type(error).__name__}: {str(error)[:200]}")
         finally:

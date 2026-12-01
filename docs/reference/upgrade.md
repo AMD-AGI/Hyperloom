@@ -57,6 +57,8 @@ These flags are rejected with `unrecognized arguments`:
   [the Critic agent is removed](#required-the-critic-agent-is-removed).
 * `hyperloom-multibranch run --make-before-break` and `--no-make-before-break`
   (a hosted test now closes its sandbox when it ends): drop them.
+* `--specialist-max-turns` (nothing counted a specialist's turns; the value
+  only reached its prompt and `heartbeat.json`): drop it.
 * `python -m hyperloom.measure.runner.cache_build --python-version`,
   `--implementation`, `--abi` and `--platform`: name the image's interpreter
   and platform with `--wheel-target` instead, for example
@@ -593,6 +595,12 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
 
+### Recommended: denial rules, skip reasons and a note that no longer occur
+
+A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
+or `extend_lease_bounds`; an explore result no longer skips a variant as
+`compatibility_filter` for a model-class flag; and a specialist result no
+longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
@@ -942,7 +950,6 @@ that acts on it, and none of them is recorded as a failed action.
   phase event in `session_breakdown.json`. The removed check read the running
   tasks at the start of the tick, so it also refused a task that had started
   during the Orchestration turn; that extension is now granted.
-  `extend_lease_bounds` is unchanged.
 * A `delegate` is never denied with rule `execution_order`, which also
   refused the removed `propose_action`. The rule refused `explore`,
   `integrate` and `report`
@@ -1399,9 +1406,8 @@ from the rows of `=== Untested proposals (current cycle) ===`, which start
 
 What changes for a session:
 
-* A specialist `delegate` still needs a `gap_canonical_id`
-  (rule `specialist_dispatch_source`), and any non-empty id is accepted, as
-  before. An id the ledger does not hold gives the dispatch nothing: name the
+* A specialist `delegate` no longer needs a `gap_canonical_id`, and any id
+  is accepted. An id the ledger does not hold gives the dispatch nothing: name the
   `domain` (or `tags`) on the delegate, and pass `gap_symptom`, `gap_layer`
   and `gap_evidence` when the specialist should see them. In 1.2.x a delegate
   that cited one of the removed rows and no domain took the row's domain
@@ -1487,14 +1493,10 @@ Rules that are gone:
 * `specialist_freeform_description_too_long`. A free-form `task_description`
   longer than 8000 characters is accepted. An empty one is still denied
   (`specialist_freeform_empty_description`).
-* The ceiling of 1000 on `max_turns`, one arm of
-  `specialist_dispatch_source`. A `max_turns` above 1000 is accepted and is
-  the turn cap of that specialist; the wall-clock budget still ends it.
-  `--specialist-max-turns` is the cap of a dispatch that names none, as it
-  was: a dispatch's own `max_turns` replaces it, in either direction, and
-  the flag's help now says so. A `max_turns` that is not an integer, or is
-  negative, is still denied with `specialist_dispatch_source`, and an
-  omitted one or `0` still runs with the default cap.
+* The `max_turns` arm of `specialist_dispatch_source`. A dispatch's
+  `max_turns` is not checked and not read: `--specialist-max-turns` is
+  removed (see the removed flags above), and the wall-clock budget still
+  ends a specialist.
 * `warm_replay_patch_missing`, `warm_replay_patch_outside_kb_download`,
   `warm_replay_plan_invalid`, `warm_replay_target_outside_framework_roots`
   and `warm_replay_patch_target_mismatch`. They were only ever the
@@ -1582,9 +1584,8 @@ Smaller changes:
   of the two pools carved at launch, which are the pools a request is
   admitted against. 1.2.x recomputed both from the environment on every
   turn.
-* The `specialist` line of the prompt's action list reads
-  `max_turns?=<int turn cap; omit or 0 for the default>`; 1.2.x wrote
-  `max_turns?=<int<=1000 or 0=unbounded>`.
+* The `specialist` line of the prompt's action list no longer names
+  `max_turns`; 1.2.x wrote `max_turns?=<int<=1000 or 0=unbounded>`.
 * The log line that reports a bench specialist floored to serving TP starts
   `specialist: bench=true with gpu_count=` (1.2.x named the task id) and is
   also written when the delegate is admitted. `specialist dispatch
