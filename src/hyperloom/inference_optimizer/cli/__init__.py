@@ -306,7 +306,7 @@ def _write_cli_terminal_artifacts(session_dir: Path, state: SharedState, stop_re
 
             breakdown_path = write_breakdown_json(session_dir)
             print(f"Session breakdown : {breakdown_path}")
-        except (OSError, ValueError, TypeError, AttributeError, LookupError):  # a missing or drifted artifact
+        except (OSError, ValueError, TypeError):
             log.exception("session_breakdown finalize failed (non-fatal)")
         try:
             from ..breakdown import write_minimal_final_report

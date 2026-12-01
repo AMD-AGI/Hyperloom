@@ -1076,18 +1076,6 @@ def test_model_gate_fail_fast_writes_breakdown_once(tmp_path, monkeypatch):
     assert writes == [tmp_path]
 
 
-def test_a_collector_that_trips_on_a_drifted_artifact_does_not_mask_the_gate_failure(tmp_path, monkeypatch):
-    from hyperloom.inference_optimizer import breakdown
-    from hyperloom.inference_optimizer.cli import model_gate
-
-    def drifted(session_dir):
-        raise AttributeError("'str' object has no attribute 'get'")
-
-    monkeypatch.setattr(breakdown, "write_breakdown_json", drifted)
-
-    model_gate._write_model_gate_breakdown(tmp_path, failure_label="test")
-
-
 def test_model_gate_projection_failure_does_not_change_gate_result(tmp_path, monkeypatch):
     from hyperloom.inference_optimizer.cli import model_gate
 

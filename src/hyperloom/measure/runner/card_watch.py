@@ -230,7 +230,7 @@ class CardWatch:
         looking until the block has ended: the result is refused whatever else is seen.
         """
         stop = threading.Event()
-        failure: BaseException | None = None
+        failure: Exception | None = None
 
         def watch() -> None:
             nonlocal failure
@@ -241,7 +241,7 @@ class CardWatch:
                         self._ended_early = True
                         end_test()
                         return
-            except BaseException as exc:  # kept and raised once the block has ended: the cards went unwatched
+            except Exception as exc:  # kept and raised once the block has ended: the cards went unwatched
                 log.exception("the card watch stopped; the test's cards went unwatched")
                 failure = exc
 

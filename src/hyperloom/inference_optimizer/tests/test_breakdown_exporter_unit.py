@@ -54,6 +54,27 @@ def test_load_manifest_parse_error(tmp_path):
     assert any("failed to parse manifest.json" in w for w in warnings)
 
 
+# ---- _safe_collect ----
+
+
+def test_safe_collect_success():
+    assert ex._safe_collect("x", lambda: 42, []) == 42
+
+
+def test_safe_collect_exception_default_dict():
+    warnings = []
+    out = ex._safe_collect("x", lambda: (_ for _ in ()).throw(ValueError("e")), warnings)
+    assert out == {}
+    assert any("collector:x failed" in w for w in warnings)
+
+
+def test_safe_collect_exception_with_default():
+    def boom():
+        raise RuntimeError("e")
+
+    assert ex._safe_collect("x", boom, [], default=[]) == []
+
+
 # ---- _json_default ----
 
 
@@ -930,14 +951,20 @@ def test_derived_session_fields_stay_collector_owned():
     assert merged["elapsed_minutes"] == 120.0
 
 
-# ---- collector errors propagate ----
+# ---- every collector is isolated ----
 
 
-def test_unexpected_collector_error_propagates(tmp_path, monkeypatch):
-    def boom(*_args, **_kwargs):
-        raise AttributeError("drifted section")
+def test_collector_arguments_are_evaluated_inside_the_isolation():
+    """A collector whose arguments raise is caught like one whose body does.
 
-    monkeypatch.setattr(ex.collectors, "collect_workload", boom)
+    The arguments are built by the zero-argument closure the wrapper calls, so
+    a section that drifted to an unexpected shape cannot abort the build while
+    another collector's call is being assembled.
+    """
+    warnings: list[str] = []
+    drifted = "not-a-mapping"
 
-    with pytest.raises(AttributeError, match="drifted section"):
-        ex.build(tmp_path)
+    out = ex._safe_collect("probe", lambda: {"seen": drifted.get("key")}, warnings, default={})
+
+    assert out == {}
+    assert any("collector:probe failed: AttributeError" in w for w in warnings)
