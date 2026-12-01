@@ -577,6 +577,12 @@ use `bench` when the work genuinely needs to measure.
 
 The in-flight block lists the domain of each queued `scope=domain` specialist.
 
+While the `untested proposals` count of the queued backlog is at its cap,
+every new `specialist` delegate is refused (`specialist_untested_backlog_full`);
+the denial names the cap. Specialists already queued or running still land
+every proposal they return. Let the queue drain through explore grids first;
+proposals already in a grid do not count.
+
 **Domain-anchored example:**
 ```
 intent_type: "delegate"
