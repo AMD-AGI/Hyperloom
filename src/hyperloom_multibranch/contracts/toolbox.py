@@ -102,7 +102,7 @@ REJECTION_CODES = (
     "kernel_artifact_invalid",  # ``put_kernel_artifact``: the table, target or variable cannot be loaded as given
     "kernel_variable_taken",  # ``put_kernel_artifact``: the variable already loads the table of another target
     "target_required",  # ``put_kernel_artifact``: no target given and the variable is bound to none yet in this session
-    "lease_leaves_no_measurement",  # ``lease_branch_sandbox``, ``start_analysis kernel_tune``: leasing would leave fewer cards than one test needs
+    "lease_leaves_no_measurement",  # ``lease_branch_sandbox``, ``start_analysis knob_tune``: leasing would leave fewer cards than one test needs
     "lease_exists",  # ``lease_branch_sandbox``: the branch already holds a lease
     "build_after_deadline",  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
     "test_after_deadline",  # a test that needs no new build: one test of its kind would end past the branch's deadline
@@ -176,6 +176,9 @@ class QueueState:
     the slots of that K its running tests leave (a purpose exempt from K takes none): the queue starts the branch's
     queued tests in them. ``free_test_slots`` is how many more tests could start now: what the policy and the cards not
     leased out run at once, less the tests running and the queued tests their branch's K does not hold back.
+    ``idle_test_slots`` is how many more tests the queue would start at once beside those running, under its global
+    concurrency lowered to what the cards and sandboxes the leases leave run, whatever waits; 0 while a lease holds
+    cards the running tests were started under, and from a toolbox that reports no queue.
     """
 
     queued_by_priority: Mapping[int, int] = field(default_factory=lambda: dict.fromkeys(_PRIORITIES, 0))
@@ -187,6 +190,7 @@ class QueueState:
     k_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_slots_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_test_slots: int = 0
+    idle_test_slots: int = 0
 
     def slots_of(self, branch: str) -> BranchSlots:
         return BranchSlots(
@@ -238,7 +242,7 @@ class MeasurementCapacity:
     reduce ``usable_cards``: quarantine only widens ``avoid_nodes`` and never blocks a test. ``known`` is ``False`` for
     a toolbox that has no card pool of its own to read (both counts are then 0 and mean nothing): the caller does not
     compare against them. ``leased_cards`` are the usable cards any lease holds (branch sandboxes, through
-    ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``kernel_tune``), which no test runs on until they are
+    ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``knob_tune``), which no test runs on until they are
     released.
     """
 

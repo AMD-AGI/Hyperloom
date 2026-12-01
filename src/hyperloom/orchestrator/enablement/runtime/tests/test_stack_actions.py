@@ -18,12 +18,10 @@ from hyperloom.orchestrator.enablement.runtime.stack_actions import (
 def test_stack_action_round_trip():
     a = EnablementStackAction(
         framework="vllm",
-        gap_id="gap.enablement.missing_model_arch",
         capability="deepseek_v4",
         acquisition_method="wheel",
         index_url="https://rocm.index/whl",
         packages=("vllm",),
-        attempt_venv_root="/s/venv",
     )
     d = a.to_state()
     b = EnablementStackAction.from_state(d)

@@ -58,7 +58,8 @@ from hyperloom.inference_optimizer.model_config_utils import load_model_max_posi
 from hyperloom.measure.long_context.build import build_entry, entry_inputs, set_length
 from hyperloom.measure.long_context.grade import passes
 from hyperloom.measure.long_context.held import served_by
-from hyperloom.measure.long_context.outputs import OutputsError, OutputsFile, PromptEntry, clean_reason, read_outputs
+from hyperloom.measure.long_context.outputs import OutputsError, OutputsFile, PromptEntry, read_outputs
+from hyperloom.measure.short_prompts.outputs import clean_reason
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE, LongContextPlan
 from hyperloom.measure.long_context.prompts import GENERATOR, PromptSetError
 from hyperloom.measure.long_context.resolve import StagedSet, staged_set
@@ -184,8 +185,8 @@ def _staged_now(model_dir: Path, environ: Mapping[str, str], key: str, length: i
     it was, the reason logged when it was not."""
     try:
         build_entry(model_dir, cache_root(environ), length=length)
-    except Exception as exc:  # noqa: BLE001 - the tokenizer library raises anything; the check is off and says why
-        _LOG.warning(_NOT_STAGED, key, f"staging it failed: {type(exc).__name__}: {exc}")
+    except (PromptSetError, OSError):  # the tokenizer cannot be loaded or the cache written: the check is off
+        _LOG.warning(_NOT_STAGED, key, "staging it failed", exc_info=True)
         return False
     _LOG.info("long-context check: staged the model's prompt set %s in the runner cache", key)
     return True

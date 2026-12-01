@@ -46,7 +46,6 @@ def _observe(*, root: str, pid: int, stamp: str, line: int) -> BootObservation:
     """Classify one host's rendering of the shared crash."""
     return ladder.classify(
         ladder.BootStreams(_crash_log(root=root, pid=pid, stamp=stamp, line=line)),
-        server_elapsed_sec=float(pid % 7),
         trees=_trees(root),
     )
 
@@ -68,7 +67,6 @@ def test_failure_digest_separates_different_failures() -> None:
             '  File "/sgl-workspace/vllm/engine/model_runner.py", line 884, in load_model\n'
             "KeyError: 'model.layers.0.mlp.down_proj.weight'\n"
         ),
-        server_elapsed_sec=1.0,
         trees=_trees("/sgl-workspace/vllm"),
     )
     assert failure_digest(base) != failure_digest(other)
@@ -94,9 +92,7 @@ def test_a_child_process_root_error_keys_the_failure_not_the_parent_reraise() ->
     from hyperloom.orchestrator.bringup.observe import round_advanced, round_outcome_unchanged
 
     before, after = (
-        ladder.classify(
-            ladder.BootStreams(_engine_core_crash(error)), server_elapsed_sec=1.0, trees=_trees("/opt/vllm")
-        )
+        ladder.classify(ladder.BootStreams(_engine_core_crash(error)), trees=_trees("/opt/vllm"))
         for error in ("RuntimeError: cancelled", "AttributeError: 'MambaSpec' object has no attribute 'x'")
     )
 
@@ -117,10 +113,7 @@ def test_only_two_observed_boots_at_one_wall_read_as_unchanged() -> None:
     from hyperloom.orchestrator.bringup.observe import round_outcome_unchanged
 
     crash = _engine_core_crash("AttributeError: 'MambaSpec' object has no attribute 'x'")
-    before, after = (
-        ladder.classify(ladder.BootStreams(crash), server_elapsed_sec=elapsed, trees=_trees("/opt/vllm"))
-        for elapsed in (1.0, 2.0)
-    )
+    before, after = (ladder.classify(ladder.BootStreams(crash), trees=_trees("/opt/vllm")) for _boot in range(2))
 
     assert round_outcome_unchanged(before, after)
     assert not round_outcome_unchanged(None, after)
@@ -136,9 +129,7 @@ def test_a_traceback_logged_below_error_does_not_key_the_failure() -> None:
         f"{caught}RuntimeError: Triton kernel compilation failed\n"
     )
     before, after = (
-        ladder.classify(
-            ladder.BootStreams(warmup + _engine_core_crash(error)), server_elapsed_sec=1.0, trees=_trees("/opt/vllm")
-        )
+        ladder.classify(ladder.BootStreams(warmup + _engine_core_crash(error)), trees=_trees("/opt/vllm"))
         for error in (
             "AttributeError: 'MambaSpec' object has no attribute 'x'",
             "AttributeError: 'MambaSpec' object has no attribute 'y'",
@@ -156,9 +147,7 @@ def test_the_digest_keys_on_the_failure_line_not_the_log_printed_before_it() -> 
     def boot(interleaved: str, error: str = root) -> BootObservation:
         crash = _engine_core_crash(error)
         head, tail = crash.split("\n", 1)
-        return ladder.classify(
-            ladder.BootStreams(f"{head}\n{interleaved}{tail}"), server_elapsed_sec=1.0, trees=_trees("/opt/vllm")
-        )
+        return ladder.classify(ladder.BootStreams(f"{head}\n{interleaved}{tail}"), trees=_trees("/opt/vllm"))
 
     quiet = boot("")
     noisy = boot("(Worker_TP3 pid=91) INFO 10-02 12:54:56 [gpu_model_runner.py:4120] profiling run done\n")
@@ -178,7 +167,6 @@ def test_a_traceback_whose_header_was_cut_off_still_keys_the_failure() -> None:
             '  File "/opt/vllm/v1/engine/utils.py", line 1272, in wait_for_engine_startup\n'
             "RuntimeError: Engine core initialization failed.\n"
         ),
-        server_elapsed_sec=1.0,
         trees=_trees("/opt/vllm"),
     )
     assert observation.terminal_frame is not None
@@ -202,7 +190,6 @@ def test_a_rule_match_the_process_ran_past_does_not_name_the_failure() -> None:
     verdict = observe_bringup(server_log=log)
 
     assert verdict.observation.matched_marker == "resource_constraint"
-    assert verdict.observation.env_fault == "resource_constraint"
     assert verdict.observation.failure_text == "out of memory'"
     assert verdict.signature.kind == "resource_constraint"
 
@@ -217,7 +204,6 @@ def test_a_milestone_another_rank_repeats_after_the_failing_line_keeps_it_in_the
     )
     verdict = observe_bringup(server_log=log)
 
-    assert verdict.observation.env_fault == "resource_constraint"
     assert verdict.signature.kind == "resource_constraint"
 
 
@@ -228,14 +214,12 @@ def test_digest_ignores_stage_reached_noise() -> None:
         stage_reached=LadderStage.IMPORT,
         stage_failed=LadderStage.ENGINE_INIT,
         terminal_frame=frame,
-        server_elapsed_sec=1.0,
     )
     right = BootObservation(
         producer="other",
         stage_reached=LadderStage.WEIGHTS_LOADED,
         stage_failed=LadderStage.ENGINE_INIT,
         terminal_frame=frame,
-        server_elapsed_sec=999.0,
         evidence_ref="/some/session/server.log",
     )
     assert failure_digest(left) == failure_digest(right)
@@ -250,9 +234,7 @@ _INVALID_CHOICE = (
 
 
 def test_argv_failure_classifies_from_server_log() -> None:
-    observation = ladder.classify(
-        ladder.BootStreams(_ARGV_ERROR, "server exited with code 2\n"), server_elapsed_sec=0.4, trees=[]
-    )
+    observation = ladder.classify(ladder.BootStreams(_ARGV_ERROR, "server exited with code 2\n"), trees=[])
     assert observation.stage_failed is LadderStage.ARGV_PARSE
     assert observation.stage_reached is LadderStage.ARGV_PARSE
     assert observation.matched_marker == "serve_flag"
@@ -261,9 +243,7 @@ def test_argv_failure_classifies_from_server_log() -> None:
 
 
 def test_invalid_choice_classifies_from_server_log() -> None:
-    observation = ladder.classify(
-        ladder.BootStreams(_INVALID_CHOICE, "server exited with code 2\n"), server_elapsed_sec=0.4, trees=[]
-    )
+    observation = ladder.classify(ladder.BootStreams(_INVALID_CHOICE, "server exited with code 2\n"), trees=[])
     assert observation.stage_failed is LadderStage.ARGV_PARSE
     assert observation.matched_marker == "serve_flag"
 
@@ -272,13 +252,12 @@ def test_wrapper_stream_alone_never_reaches_the_argv_rule() -> None:
     """The wrapper reports the child's death, not its cause."""
     observation = ladder.classify(
         ladder.BootStreams("", "ERROR launcher: server process exited with code 2 after 0.4s\n"),
-        server_elapsed_sec=0.4,
         trees=[],
     )
     assert observation.matched_marker != "serve_flag"
 
 
-def test_progress_witness_advances_the_failure_stage() -> None:
+def test_witnessed_progress_advances_the_failure_stage() -> None:
     observation = ladder.classify(
         ladder.BootStreams(
             "server_args=ServerArgs(model_path='m')\n"
@@ -287,22 +266,10 @@ def test_progress_witness_advances_the_failure_stage() -> None:
             "Capture cuda graph begin\n"
             "RuntimeError: no kernel image is available for execution on the device\n"
         ),
-        server_elapsed_sec=61.0,
         trees=[],
     )
     assert observation.stage_reached is LadderStage.GRAPH_CAPTURE
     assert observation.stage_failed is LadderStage.HTTP_READY
-    assert observation.progress_witness is not None
-    assert observation.progress_witness["WEIGHTS_LOADED"] == "loading weights took"
-
-
-def test_resource_constraint_is_marked_an_env_fault() -> None:
-    observation = ladder.classify(
-        ladder.BootStreams("torch.OutOfMemoryError: HIP out of memory. Tried to allocate 2.00 GiB\n"),
-        server_elapsed_sec=30.0,
-        trees=[],
-    )
-    assert observation.env_fault == "resource_constraint"
 
 
 def test_clean_boot_has_no_failed_stage() -> None:
@@ -310,7 +277,6 @@ def test_clean_boot_has_no_failed_stage() -> None:
         ladder.BootStreams(
             "server_args=ServerArgs(model_path='m')\nApplication startup complete.\nUvicorn running on 0.0.0.0\n"
         ),
-        server_elapsed_sec=55.0,
         trees=[],
     )
     assert observation.stage_failed is None
@@ -321,14 +287,13 @@ def test_clean_boot_has_no_failed_stage() -> None:
 def test_every_server_log_ready_marker_reaches_http_ready(ready_line: str) -> None:
     observation = ladder.classify(
         ladder.BootStreams(f"server_args=ServerArgs(model_path='m')\n{ready_line}\n"),
-        server_elapsed_sec=55.0,
         trees=[],
     )
     assert observation.stage_reached is LadderStage.HTTP_READY
 
 
 def test_observation_round_trips_through_json_types() -> None:
-    observation = ladder.classify(ladder.BootStreams(_ARGV_ERROR), server_elapsed_sec=0.4, trees=[])
+    observation = ladder.classify(ladder.BootStreams(_ARGV_ERROR), trees=[])
     assert BootObservation.from_dict(observation.to_dict()) == observation
     assert ladder.observation_summary(observation)["failure_digest"] == failure_digest(observation)
 
@@ -349,7 +314,6 @@ def test_excerpt_redacts_the_session_root() -> None:
     root = "/data/sessions/model/20260101T000000-abcd1234"
     observation = ladder.classify(
         ladder.BootStreams(f"RuntimeError: cannot open {root}/runs/baseline/server.log\n"),
-        server_elapsed_sec=1.0,
         trees=[],
         session_root=root,
     )

@@ -362,6 +362,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             "config_tier": "self",
             "config_source": str(recipe.get("canonical_id") or ""),
             "donor_expected_gain": 0.0,
+            "recorded_tput": 0.0,
         }
         if current_remote:
             config["extra_server_args"] = str(sdk_replay.get("extra_server_args") or "").strip()
@@ -374,6 +375,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             config["config_source"] = str(replay.get("config_source") or "")
             config["config_tier"] = str(replay.get("config_tier") or "self")
             config["donor_expected_gain"] = to_float(replay.get("expected_gain_pct"), 0.0)
+            config["recorded_tput"] = self._exact_match_tput(warm, replay.get("best_throughput"))
         else:
             best_config = recipe_attrs.get("best_config")
             if not isinstance(best_config, dict):
@@ -381,7 +383,15 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             bc_envs = best_config.get("extra_envs")
             config["extra_server_args"] = str(best_config.get("extra_server_args") or "").strip()
             config["extra_envs"] = bc_envs if isinstance(bc_envs, dict) else {}
+            config["recorded_tput"] = self._exact_match_tput(warm, recipe_attrs.get("best_throughput"))
         return config
+
+    @staticmethod
+    def _exact_match_tput(warm: Mapping[str, Any], recorded: Any) -> float:
+        # Only an exact match is the same model, board and framework release, so only its throughput is comparable.
+        if str(warm.get("tier") or "").strip() != "exact":
+            return 0.0
+        return to_float(recorded, 0.0)
 
     def _warm_expected_gain(self, recipe_attrs: Mapping[str, Any], donor_expected_gain: float) -> float:
         gain = donor_expected_gain
@@ -557,6 +567,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             "config_donor_tier": config["config_tier"],
             "config_source": config["config_source"],
             "baseline_tput_anchor": float(baseline_tput),
+            "warm_expected_tput": config["recorded_tput"],
             # Code patches to apply before server launch.
             "patches": list(patches),
             "required_patch_timeline": required_timeline,
@@ -610,6 +621,7 @@ class PreludePhase(_WarmReplaySettleMixin, _WarmKernelPrepMixin, _WarmLaunchSkip
             "config_donor_tier": params["config_donor_tier"],
             "config_source": params["config_source"],
             "expected_gain_pct": params["warm_expected_gain_pct"],
+            "expected_tput": params["warm_expected_tput"],
             "replay_task_id": task.task_id,
             "kernel_count": len(overlay["pending"]),
             "recipe_suppressed": recipe_suppressed,

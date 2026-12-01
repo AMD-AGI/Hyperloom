@@ -293,16 +293,14 @@ def test_current_setting_sh_is_included(tmp_path: Path) -> None:
 
 
 def test_enablement_artifacts_are_included(tmp_path: Path) -> None:
-    """reports/enablement/** covers patches and the setting script."""
+    """reports/enablement/** covers a round's patches."""
     sd = tmp_path / "session"
     _write(sd / "session_breakdown.json", "{}")
     _write(sd / "reports" / "enablement" / "tid-abc" / "patches" / "001_fix.patch", "diff\n")
-    _write(sd / "reports" / "enablement" / "enablement_setting.sh", "#!/usr/bin/env bash\n")
     out = package_session_artifacts(sd, session_id="en-sid")
     assert out is not None
     names = _zip_names(out)
     assert "reports/enablement/tid-abc/patches/001_fix.patch" in names
-    assert "reports/enablement/enablement_setting.sh" in names
 
 
 # ---- session boundary ------------------------------------------------------
@@ -642,28 +640,6 @@ def test_per_attempt_server_logs_are_gzip(tmp_path: Path) -> None:
     names = _zip_names(out)
     assert "runs/measure/t1/attempts/000/server.log.gz" in names
     assert "runs/measure/t1/server.log" not in names
-
-
-def test_the_keep_source_overlay_every_snapshot_ref_points_at_is_packaged(tmp_path):
-    """A ``snapshot_ref`` the bundle does not carry is a dangling pointer.
-
-    ``capture_root_snapshots`` writes into ``optimization_stack/enablement/``
-    and ``session_breakdown.json`` references it by relative path, so the
-    replay-sufficiency verdict certifies a capture the consumer never receives
-    unless this tree ships with it.
-    """
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS, _select
-
-    overlay = tmp_path / "optimization_stack" / "enablement" / "roota" / "files" / "srt"
-    overlay.mkdir(parents=True)
-    (overlay / "module.py").write_text("value = 2\n", encoding="utf-8")
-    (tmp_path / "optimization_stack" / "enablement" / "roota" / "manifest.json").write_text("{}", encoding="utf-8")
-
-    matched, _unmatched, _refused = _select(tmp_path)
-    rels = {p.relative_to(tmp_path).as_posix() for p in matched}
-    assert "optimization_stack/enablement/roota/files/srt/module.py" in rels
-    assert "optimization_stack/enablement/roota/manifest.json" in rels
-    assert any(g.startswith("optimization_stack/") for g in PACKAGE_GLOBS)
 
 
 def test_exported_state_json_masks_extra_env_credentials_but_keeps_knobs(tmp_path: Path, dest: Path) -> None:

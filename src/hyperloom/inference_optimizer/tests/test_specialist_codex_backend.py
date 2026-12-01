@@ -586,7 +586,6 @@ def test_cli_refuses_to_boot_an_openai_only_run_without_a_codex_runtime(
         claude_model="claude-opus-5",
         codex_model="gpt-5.5",
         specialist_model="",
-        specialist_max_turns=2,
         specialist_mcp_config="",
     )
     with pytest.raises(RuntimeError, match="codex"):
@@ -1287,7 +1286,6 @@ def _specialist_args(**overrides: Any) -> argparse.Namespace:
         "claude_model": "claude-selected-model",
         "codex_model": "gpt-selected-model",
         "specialist_model": None,
-        "specialist_max_turns": 3,
         "specialist_mcp_config": None,
     }
     values.update(overrides)

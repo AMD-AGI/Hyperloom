@@ -16,7 +16,6 @@ import gzip
 import json
 import logging
 import os
-import secrets
 import threading
 import urllib.error
 import urllib.request
@@ -182,7 +181,7 @@ async def _serve(tmp_path: Path, **options: Any) -> AsyncIterator[Local]:
     repo.heads["b1"] = PARENT
     toolbox = _toolbox(tmp_path, blackboard, repo, **options)
     await toolbox.start()
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="roofline")
+    server = McpServer(McpServerConfig(), campaign="roofline")
     register_specialist_tools(
         server,
         toolbox=toolbox,
@@ -244,7 +243,7 @@ def _install(monkeypatch: pytest.MonkeyPatch, github: Github) -> Github:
 
 async def test_the_default_local_toolbox_serves_and_advertises_each_analysis_tool(served: Local) -> None:
     entry = served.stack.advertised()
-    assert served.toolbox.analysis_tools == ("tracelens", "roofline", "kernel_tune", "upstream_pr_search")
+    assert served.toolbox.analysis_tools == ("tracelens", "roofline", "upstream_pr_search")
     assert entry["inputSchema"]["properties"]["tool"]["enum"] == list(served.toolbox.analysis_tools)
     assert "upstream_pr_search" in entry["description"] and "sgl-project/sglang" in entry["description"]
     assert "required for tracelens and roofline" in json.dumps(entry["inputSchema"])
