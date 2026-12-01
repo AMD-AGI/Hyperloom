@@ -243,12 +243,14 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  is still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another release than this one (the package version `MB-manifest.json` records, not its commit), is
+  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
   any other `run` option is given beside `--resume`.
 
-A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`.
+A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
+release that wrote it.
 
 ## Concurrency sweep after CLOSE
 

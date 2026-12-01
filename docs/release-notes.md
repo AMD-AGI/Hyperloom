@@ -27,7 +27,9 @@ it.
   release or start a new one. `optimize --resume-from` and `recover` refuse a
   session whose `coordinator.db` another release wrote, naming the table that
   differs, before anything is read or written; other measurement semantics are
-  not checked. See [Upgrade](reference/upgrade.md).
+  not checked. `hyperloom-multibranch final-only`, `run --resume` and a restart
+  of a hosted run refuse a multi-branch session whose manifest records another
+  release, exit 2; another build of the same release resumes it. See [Upgrade](reference/upgrade.md).
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation

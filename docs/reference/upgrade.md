@@ -68,6 +68,19 @@ of its rows; a tool that reads the file with a plain SQLite connection, such as
 `hyperloom session events`, is not refused. A session recorded at a phase this release does not have is refused with
 the phase machine's message.
 
+`hyperloom-multibranch final-only` and `run --resume` refuse a multi-branch
+session whose `MB-manifest.json` records another release (`code_version.package`),
+1.2.0's included, before anything is written to it, exit 2:
+
+```text
+hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom release 1.2.0 and this is release VERSION. A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
+```
+
+`VERSION` is the installed package version. A restart of a hosted run that
+takes such a session over ends the run with the same reason in a final
+`exit.json`, exit 2. The commit the manifest records is not compared: another
+build that carries the same package version resumes the session.
+
 Nothing else is compared, so these are not refused:
 
 * A session measured under other measurement semantics whose database this
@@ -76,8 +89,7 @@ Nothing else is compared, so these are not refused:
   measure alike.
 * A `state.json` another tree wrote beside such a database loads with the keys
   this release does not know dropped.
-* A multi-branch session has no such database: `hyperloom-multibranch run
-  --resume` reads back one 1.2.0 wrote.
+* A multi-branch session another commit of the same release wrote is read back.
 
 ### Required: removed flags
 
