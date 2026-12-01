@@ -28,10 +28,31 @@ on in both modes and the signed result says ``unknown`` and why; it is never wri
 the machine refuses it the list for its cards (a container that is shown no GPU node, not its card's, or no process list),
 the result is ``unobservable`` and why: enforcing, it is refused as ``cards_unobservable`` before the test starts while
 :data:`REFUSE_UNOBSERVABLE` is set, and kept with a note when it is not; observing, it is kept with a note. In a pid namespace of its
-own the probe counts instead of naming (before the test nothing may hold a card; during it one process may hold memory on
-each, and beside it, on the one card where a launcher of the test's server holds memory, one with no more than a
-launcher's memory, not counting one with a few MiB and no queue; and no memory may be held that no process of this container
-accounts for): the result says so in its ``method``.
+own the probe counts instead of naming (before the test nothing may hold a card; during it one process may hold memory
+on each, and beside it, on the one card where a launcher of the test's server holds memory, one with no more than a
+launcher's memory, not counting one with a few MiB and no queue; more than that only when every holder of the card pairs
+one to one, by memory within 512 MiB, with a process of the test by what its open DRM files on that card's render node
+say it holds there, such as a server and the processes it spawned, a rank of a server with several on each of its cards,
+each process of the test pairing with one holder across all the cards (a rank reports its memory on every render node of
+its server), the holders of a card passed by a launcher's place keeping their processes too, memory being the only
+evidence, each process pairing only on the card where it is expected to hold memory (where it reports its most), at most
+one of the processes that report memory on several cards pairing on each card, and re-pairing on a card adding no more
+than 512 MiB (the holders paired there together no further from the figures they pair with than 512 MiB beyond how far
+each is from the nearest figure it could pair with) unless the card pairs in full (every holder of the card and every
+single-card process there pair, and one of the several-card processes expected there, where any is), so a card whose
+holders are all the test's own and all listed is not crowded whatever each drifts within 512 MiB and however close their
+figures: on a card with several holders, while a process of the test is not listed, or listed more than 512 MiB from
+what its files say, one foreign holder passes on its expected card and on no other (a single-card process's card, a
+rank's own card, or the card of the server none of the other ranks pairs on), within 1 GiB of what a process left free
+reports there when the test's own holders are listed at what their files say and the card does not pair in full, however
+many are left free on the card, and within 512 MiB for each holder of the card of the process it stands in for when it
+does (ranks whose files say as much on every card can pass it on from card to card, up to 512 MiB further for each
+holder of each card it passes through; where the test's own holders drift from their files no fixed distance holds, a
+re-pairing through such a holder carrying it up to twice that drift further); a card's lone holder passes at any size up
+to what the processes of this container report on that card plus 512 MiB; and no memory may be held that no process of
+this container accounts for beyond 512 MiB for each holder with more than a few MiB (32 MiB) on the card, and 512 MiB on
+a card with none, as each holder's kernel figure drifts from its files, so a server and a probe served beside it each
+300 MiB above their files are not reported): the result says so in its ``method``.
 """
 
 from __future__ import annotations
