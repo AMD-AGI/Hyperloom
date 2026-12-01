@@ -56,7 +56,10 @@ def huggingface_encoder(model_dir: Path) -> Callable[[str], Sequence[int]]:
         from transformers import AutoTokenizer  # a builder-host dependency; the sandbox never imports this module
     except ImportError as exc:
         raise PromptSetError("the transformers library is needed to read the model's tokenizer") from exc
-    tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
+    except Exception as exc:  # the tokenizer library raises anything for a directory it cannot load
+        raise PromptSetError(f"the model's tokenizer cannot be loaded: {type(exc).__name__}: {exc}") from exc
     return lambda text: tokenizer.encode(text, add_special_tokens=False)
 
 
