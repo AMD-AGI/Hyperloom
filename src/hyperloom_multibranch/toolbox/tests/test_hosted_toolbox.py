@@ -356,7 +356,7 @@ async def test_the_toolbox_is_built_from_the_inputs(tmp_path: Path) -> None:
     assert toolbox.backend.pool.template_for(2) == _RUNNERS[1]
     assert (await toolbox.measurement_capacity()) == MeasurementCapacity(8, 8)
     assert toolbox._parallel_limit() == 4 and toolbox._queue.policy.global_concurrency == 4, "8 GPUs, TP=2"
-    assert toolbox.analysis_tools == (TRACELENS_TOOL,), "kernel_tune and roofline are the local toolbox's"
+    assert toolbox.analysis_tools == (TRACELENS_TOOL,), "roofline is the local toolbox's"
     assert not toolbox.single_node
 
 
