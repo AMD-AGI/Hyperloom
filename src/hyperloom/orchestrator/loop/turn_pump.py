@@ -8,14 +8,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .dispatcher import DispatcherCollaborator
-
-log = logging.getLogger(__name__)
 
 
 class PumpBesideTurn:
@@ -43,7 +40,13 @@ class PumpBesideTurn:
     async def __aexit__(self, *_exc_info: object) -> None:
         self._ended.set()
         if self._pumping is not None:
-            await self._pumping
+            await asyncio.wait([self._pumping])
+
+    def failure(self) -> BaseException | None:
+        """The error that stopped the pump beside the turn early, if one did; the tick raises it once the turn is done."""
+        if self._pumping is None or not self._pumping.done() or self._pumping.cancelled():
+            return None
+        return self._pumping.exception()
 
     async def _pump_until_ended(self) -> None:
         while True:
@@ -51,11 +54,7 @@ class PumpBesideTurn:
                 await asyncio.wait_for(self._ended.wait(), timeout=self._dispatcher.poll_sec)
             if self._ended.is_set() or self._stop_requested():
                 return
-            try:
-                await self._dispatcher.pump_dispatcher_once()
-            except Exception:  # outermost handler on this pump's path; the tick pumps again once the turn ends
-                log.exception("turn_pump: the dispatcher pump beside a reactor turn raised; paused until the turn ends")
-                return
+            await self._dispatcher.pump_dispatcher_once()
 
 
 __all__ = ["PumpBesideTurn"]

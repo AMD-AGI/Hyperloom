@@ -766,7 +766,7 @@ def kb_warmstart(
         return attempt.final_result()
     except WarmStartRestoreError:
         raise
-    except Exception as e:  # noqa: BLE001 - isolation boundary: the run's KB warm-start; it cold-starts instead
+    except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as e:  # KB, git or bench failure
         from kernelforge.knowledge.kb_store.errors import (
             kb_store_secrets,
             sanitize_read_error,

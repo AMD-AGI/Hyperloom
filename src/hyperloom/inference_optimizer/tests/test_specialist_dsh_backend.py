@@ -623,7 +623,6 @@ def test_the_specialist_executor_pins_the_dsh_cli_for_a_deepseek_selection(
         claude_model="claude-opus-4-6",
         codex_model="gpt-5.5",
         specialist_model=None,
-        specialist_max_turns=3,
         specialist_mcp_config=None,
     )
 
@@ -648,7 +647,6 @@ def test_the_specialist_executor_refuses_to_start_without_a_dsh_cli(
         claude_model="claude-opus-4-6",
         codex_model="gpt-5.5",
         specialist_model=None,
-        specialist_max_turns=3,
         specialist_mcp_config=None,
     )
 

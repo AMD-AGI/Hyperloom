@@ -506,7 +506,7 @@ async def test_the_turn_routes_only_after_the_pump_beside_it_finishes(coord):
     assert settled
 
 
-async def test_a_pump_that_raises_beside_a_turn_pauses_without_failing_the_turn(coord):
+async def test_a_pump_that_raises_beside_a_turn_pauses_and_raises_to_the_tick_once_the_reply_is_routed(coord):
     stalled = _stall_orchestration(coord)
     settled = _settled_turns(coord)
     real_pump = coord.dispatcher.pump_dispatcher_once
@@ -525,8 +525,26 @@ async def test_a_pump_that_raises_beside_a_turn_pauses_without_failing_the_turn(
 
     assert calls == ["pump"]
     stalled.release.set()
-    await asyncio.wait_for(tick, timeout=5)
+    with pytest.raises(RuntimeError, match="pump broke beside the turn"):
+        await asyncio.wait_for(tick, timeout=5)
     assert settled
+
+
+async def test_a_reactor_pass_returns_its_reply_when_the_pump_beside_it_raises(coord):
+    """CYCLE_END keeps the reply ``reactor_pass`` returns: the pump's error waits for the tick."""
+    stalled = _stall_orchestration(coord)
+    calls: list[str] = []
+
+    async def failing_pump() -> None:
+        calls.append("pump")
+        raise RuntimeError("pump broke beside the turn")
+
+    coord.dispatcher.pump_dispatcher_once = failing_pump
+    turn = asyncio.create_task(coord.reactor_pass())
+    await _until(lambda: calls)
+    stalled.release.set()
+
+    assert await asyncio.wait_for(turn, timeout=5) is not None
 
 
 async def test_the_closing_transition_releases_a_held_barrier(coord):

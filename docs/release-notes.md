@@ -30,6 +30,15 @@ it.
   not checked. `hyperloom-multibranch final-only`, `run --resume` and a restart
   of a hosted run refuse a multi-branch session whose manifest records another
   package version or commit, exit 2. See [Upgrade](reference/upgrade.md).
+- **Limits on the agents that had no outside reason are removed.** PolicyGate
+  no longer refuses a second specialist of a domain, a dispatch without
+  `gap_canonical_id`, or an `extend_lease` over 3,600 s;
+  `--specialist-max-turns` is removed. EXPLORE no longer skips a variant for
+  the model's class, or for the xDiT knobs measured as regressions (those
+  measured to crash are still skipped). A specialist's own estimates, the next
+  cycle's directive and the lists handed to an agent are passed whole, so
+  prompts grow with them. See
+  [Upgrade](reference/upgrade.md).
 - **Hosted runners are served the compiled-code cache, and hosted tests add to
   it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
   the cache to every test in the grant's measurement sandboxes: before the
@@ -485,10 +494,8 @@ it.
   `specialist_gpu_request_invalid` (`gpu_count: 0` means the default),
   `specialist_gpu_pool_disabled` (an empty pool is
   `specialist_gpu_request_exceeds_capacity`, with a reason that says so),
-  `specialist_freeform_description_too_long`, the ceiling of 1000 on
-  `max_turns` (a larger value is the turn cap; a non-integer or negative one
-  is still denied with `specialist_dispatch_source`) and the five
-  `warm_replay_*` rules. The trajectory `intent` event of a delegate refused
+  `specialist_freeform_description_too_long`, the check of `max_turns`
+  (it is no longer read) and the five `warm_replay_*` rules. The trajectory `intent` event of a delegate refused
   by either resource rule now carries `admitted: true`, because both are
   answered after PolicyGate. Two checks run before the work instead of after
   it: a warm-replay kernel item whose files lie outside the session's framework

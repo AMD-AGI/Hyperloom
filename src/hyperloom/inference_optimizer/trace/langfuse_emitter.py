@@ -364,7 +364,7 @@ class LangfuseEmitter:
                 self._trace_id,
             )
             return True
-        except Exception:
+        except _SDK_FAILURES:
             self._disabled_reason = "init_failed"
             log.warning("langfuse: client init failed; live push disabled.", exc_info=True)
             return False
@@ -543,7 +543,7 @@ class LangfuseEmitter:
             else:
                 self._counts["generations_token_only"] += 1
             return True
-        except Exception:  # isolation boundary: one Langfuse generation
+        except _SDK_FAILURES:  # an SDK call the installed Langfuse rejects
             self._counts["errors"] += 1
             log.debug("langfuse: emit generation failed", exc_info=True)
             return False

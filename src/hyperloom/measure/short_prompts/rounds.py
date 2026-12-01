@@ -12,7 +12,6 @@ process is never a clean one. :func:`write_answered` leaves the answers in ``out
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -33,8 +32,6 @@ __all__ = [
     "model_of",
     "write_answered",
 ]
-
-log = logging.getLogger(__name__)
 
 
 class PassFailed(Exception):
@@ -93,10 +90,6 @@ async def _one_process(plan: ShortPromptPlan, prompts: Sequence[Prompt], host: P
         answers = await _answer(plan, prompts, serving, deadline)
     except (PassFailed, CompletionError) as exc:
         return ProcessEntry(0, FAILED, str(exc), booted - started, time.monotonic() - booted, {})
-    except Exception as exc:  # one process's unforeseen end is that process's failure, not the test's
-        log.warning("process 0 of the short-prompt check ended on an unforeseen error; it failed", exc_info=True)
-        reason = f"{type(exc).__name__} while running the process"
-        return ProcessEntry(0, FAILED, reason, booted - started, time.monotonic() - booted, {})
     finally:
         await host.stop()
     return ProcessEntry(0, OK, "", booted - started, time.monotonic() - booted, completions_to_outputs(answers))

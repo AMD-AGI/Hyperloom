@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable
 
 from kernelforge.agent_backends import (
     AgentCapabilities,
+    AgentProviderError,
     AgentRunSpec,
     AgentToolPolicy,
     create_registered_backend,
@@ -562,7 +563,7 @@ async def _run_outer_gate_turns(gate, backend, run_spec: AgentRunSpec, run_resul
                 feedback,
                 usage=usage,
             )
-        except Exception as exc:  # isolation boundary: one continuation turn; the outer gate stays final
+        except AgentProviderError as exc:  # the provider failed the continuation turn or rejected the workspace
             log.warning("outer-gate resume failed: %s", exc, exc_info=True)
             if getattr(exc, "agent_safety_rejection", False):
                 integrity_error = exc

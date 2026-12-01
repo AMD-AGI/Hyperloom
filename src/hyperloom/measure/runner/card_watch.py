@@ -94,6 +94,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
+
 #: How often a running test's cards are looked at. A look is a few small file reads, so it is made every second: a
 #: process that holds a card and is gone before the next look is not seen, which is the limit of looking at all.
 CARD_POLL_SEC = 1.0
@@ -206,13 +207,7 @@ class CardWatch:
     ) -> tuple[CardReading, tuple[Intrusion, ...]]:
         """One reading of the cards and what on them is not the test's; ``accounted`` are the holders earlier looks found
         to be the test's own."""
-        try:
-            reading = card_occupancy.read_holders(self._cards)
-        except Exception as exc:  # a look that failed must leave the result unknown, never clean
-            # The result keeps the first failed look's reason; a watch that polls every second logs that look's.
-            level = logging.DEBUG if self._unavailable else logging.WARNING
-            log.log(level, "a look at the cards (%s) failed; what is on them is unknown", when, exc_info=True)
-            return CardReading(unavailable=f"a look at the cards failed ({type(exc).__name__})"), ()
+        reading = card_occupancy.read_holders(self._cards)
         if reading.unavailable is not None:
             return reading, ()
         return reading, reading.intrusions(self._own, before_test=when == BEFORE_TEST, accounted=accounted)
@@ -235,14 +230,20 @@ class CardWatch:
         looking until the block has ended: the result is refused whatever else is seen.
         """
         stop = threading.Event()
+        failure: Exception | None = None
 
         def watch() -> None:
-            while not stop.wait(self._poll_sec):
-                self.check(DURING_TEST)
-                if end_test is not None and self._guard is CardGuard.ENFORCE and self._seen():
-                    self._ended_early = True
-                    end_test()
-                    return
+            nonlocal failure
+            try:
+                while not stop.wait(self._poll_sec):
+                    self.check(DURING_TEST)
+                    if end_test is not None and self._guard is CardGuard.ENFORCE and self._seen():
+                        self._ended_early = True
+                        end_test()
+                        return
+            except Exception as exc:  # kept and raised once the block has ended: the cards went unwatched
+                log.exception("the card watch stopped; the test's cards went unwatched")
+                failure = exc
 
         thread = threading.Thread(target=watch, name="hl-card-watch", daemon=True)
         thread.start()
@@ -252,6 +253,8 @@ class CardWatch:
             stop.set()
             thread.join(timeout=_STOP_WAIT_SEC)
             self.check(AFTER_TEST)
+        if failure is not None:
+            raise failure
 
     def enforce_guard(self) -> None:
         """Raise the failure that refuses the result when the guard enforces and a process outside the test held a card
