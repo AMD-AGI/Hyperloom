@@ -20,6 +20,23 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Hosted runners are served the compiled-code cache, and hosted tests add to
+  it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
+  the cache to every test in the grant's measurement sandboxes: before the
+  test's server starts, its runner asks for the keys it needs and the app writes
+  each kind's proved snapshot into the sandbox, where the runner checks every
+  file again; no sandbox reads or mounts the store, and a kind that is not
+  served builds cold. Two things change for such a session. A candidate that
+  patches aiter's `csrc` or `hsa`, which a hosted runner refused as
+  `preflight_mismatch` until now, is measured with a JIT directory of its own
+  when the app offered the cache (even when it had nothing to serve), unless
+  the sheet keeps the aiter cache from being used (it sets `AITER_JIT_DIR`
+  itself, say), which is still refused. And a hosted test that succeeds stages
+  what it compiled for the kinds its patch lets it add to, which the app
+  publishes after the test's signed result verifies, so the store now grows
+  from hosted tests. After upgrading the app (its runners run the same commit,
+  from `HYPERLOOM_SOURCE_SHA`), remove `HYPERLOOM_JIT_CACHE`, and any directory
+  of the store, from the `measurement` template. See [Upgrade](reference/upgrade.md).
 - **The hosted application image's `Dockerfile` and `build.sh` are removed.**
   `scripts/hosted_app_image/` keeps only the hosting layer (`build_layer.sh`
   and `Dockerfile.layer`), which starts a hosted run on any framework image
