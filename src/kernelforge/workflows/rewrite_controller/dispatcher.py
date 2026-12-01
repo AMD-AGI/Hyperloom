@@ -281,6 +281,12 @@ def dispatch_single_task(
         reason = f"single-task dispatch failed: {error}"
         state_store.transition(TASK_STATUS_FAILED, reason=reason)
         return _failed_result(task, worktree, outcome, reason)
+    except Exception as error:  # the task ends failed rather than left running, then the error reaches the controller
+        log.exception("single-task dispatch of %s raised", task_path)
+        state_store.transition(
+            TASK_STATUS_FAILED, reason=f"single-task dispatch raised: {type(error).__name__}: {error}"
+        )
+        raise
     finally:
         # The controller's closing sweep cannot stand in for this one. It runs
         # after every task's release, and a borrowed repository has by then given
