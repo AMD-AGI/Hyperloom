@@ -96,6 +96,15 @@ _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 _SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
 _SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
 
+
+def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
+    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when ``--disable-cuda-graph`` leaves no
+    graph capture to profile."""
+    if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
+        return tokens
+    return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
+
+
 # Quality-reference env names, in resolution order. Every scriptable workload
 # needs this gate, so the contract is the framework-neutral ``HYPERLOOM_`` pair.
 # The ``XDIT_`` pair predates ``--framework custom`` and is still both read and
@@ -241,8 +250,8 @@ def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindo
 
     1. --context-length cap: sglang sizes max_total_tokens off the model's
        max_position_embeddings, so a huge native window balloons the aiter
-       workspace past GPU memory. Cap to ISL+OSL+headroom, clamped to the
-       native window AND to the run's MAX_MODEL_LEN.
+       workspace past GPU memory. Serve the run's MAX_MODEL_LEN, else
+       ISL+OSL+headroom, clamped to the native window.
     2. MI300X cold-compile guard: raise sglang's scheduler watchdog so the
        first-request aiter JIT compile survives (the 300s default fires
        SIGQUIT mid-warmup on a cold aiter cache).
@@ -553,13 +562,14 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
     # An eager profile cannot capture a CUDA graph, so the profile YAML's
     # ``--enable-profile-cuda-graph`` is dead weight the server still sets up
     # for. The two flags reach the env from different layers -- the YAML
-    # template vs the eager fallback folded into ``extra_server_args`` -- and
-    # only meet here, after every merge above, so this is the first point that
-    # can see the contradiction.
+    # template vs the disable flag folded into the server args -- and only
+    # meet here, after every merge above, so this is the first point that can
+    # see the contradiction.
     if framework_env == "EXTRA_SGLANG_ARGS":
         _sg_tokens = str(envs.get(framework_env, "")).split()
-        if _SGLANG_DISABLE_CUDA_GRAPH_FLAG in _sg_tokens and _SGLANG_PROFILE_CUDA_GRAPH_FLAG in _sg_tokens:
-            envs[framework_env] = " ".join(t for t in _sg_tokens if t != _SGLANG_PROFILE_CUDA_GRAPH_FLAG)
+        _kept = without_dead_cuda_graph_profile(_sg_tokens)
+        if _kept != _sg_tokens:
+            envs[framework_env] = " ".join(_kept)
             log.info(
                 "Dropping %s: %s is set, so there is no graph capture to profile.",
                 _SGLANG_PROFILE_CUDA_GRAPH_FLAG,

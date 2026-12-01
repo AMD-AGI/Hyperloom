@@ -18,7 +18,7 @@ import logging
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -707,6 +707,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trajectory-task-id", default="")
     parser.add_argument("--trajectory-parent-span-id", default="")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--pd-node-traces", default="", help="PD profile node traces, read by _pd_trace_analysis.")
     parser.add_argument(
         "--clamp-stream-overlaps",
         action=argparse.BooleanOptionalAction,
@@ -998,6 +999,11 @@ def _run_route(
             outcome = _agent_route_outcome(skill_result, args, raw_trace_path, run.trace_health_warnings, log_path)
         else:
             outcome = _run_non_llm_route(run_config_path, raw_trace_path, run.trace_health_warnings, log_path)
+    return _finalize_route(run, outcome, tracelens_dir)
+
+
+def _finalize_route(run: AnalysisRun, outcome: RouteOutcome, tracelens_dir: Path) -> _RouteResult:
+    """Finalize the candidates a route kept and record their source resolution."""
     route_candidates = []
     if outcome.raw_candidates:
         route_candidates = _finalize_candidates(
@@ -1007,9 +1013,9 @@ def _run_route(
         write_source_resolution_artifact(
             route_candidates,
             run.run_dir / _KSC.SOURCE_RESOLUTION_FILENAME,
-            framework=args.framework,
-            model_name=args.model_name,
-            log_path=log_path,
+            framework=run.args.framework,
+            model_name=run.args.model_name,
+            log_path=run.log_path,
         )
         unresolved_warning = source_resolution_warning(route_candidates)
         if unresolved_warning is not None:
@@ -1021,10 +1027,7 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
     """Preflight the discovered traces, split out the steady-state chunk and run the route on it."""
     args = run.args
     analysis_trace_path = _preflight_trace_input(run, trace_input, trace_files)
-    run.run_status.write(
-        state="running",
-        current_step="check_tracelens_dependencies",
-    )
+    run.run_status.write(state="running", current_step="check_tracelens_dependencies")
     tl_root, tl_internal_root, skill = _check_tracelens_checkout(args, run.log_path)
     # Fail before the arch microbenchmark, which can run up to its timeout.
     if run.route is AnalysisRoute.AGENT:
@@ -1036,10 +1039,7 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
     # Backfill MAF for the open-source TraceLens path: measure the
     # missing arch/MAF spec on an idle GPU before report generation,
     # unless the internal extension (which backfills MAF) is enabled.
-    run.run_status.write(
-        state="running",
-        current_step="populate_gpu_arch_json",
-    )
+    run.run_status.write(state="running", current_step="populate_gpu_arch_json")
     gpu_arch_path = _record_gpu_arch(run, _gpu_arch_json(run, tl_root=tl_root, tl_internal_root=tl_internal_root))
 
     # Split the full-window filtered trace into steady-state chunks via
@@ -1131,12 +1131,11 @@ def _write_run_reports(
     run.artifacts["status_path"] = str(run.status_path)
 
 
-def main() -> int:
+def main(analyse: Callable[[AnalysisRun, Path, list[Path]], _RouteResult] = _analyse_trace) -> int:
     """CLI entry point for the TraceLens analysis tool.
 
-    Parses arguments, optionally splits the trace into a steady-state chunk,
-    runs the selected analysis route, extracts hot-kernel candidates,
-    merges roofline data, and writes the run's report sidecars and status.
+    Parses arguments, runs ``analyse`` (by default: split the trace into a steady-state chunk and run the selected
+    route), extracts hot-kernel candidates, merges roofline data, and writes the run's report sidecars and status.
 
     Returns:
         int: ``0`` on success, ``1`` when the run failed (the error is also
@@ -1180,7 +1179,7 @@ def main() -> int:
             trace_file_count=len(trace_files),
         )
         if not args.dry_run:
-            analysed = _analyse_trace(run, trace_input, trace_files)
+            analysed = analyse(run, trace_input, trace_files)
             route_report_path = analysed.report_path
             orchestrator_mode = analysed.orchestrator_mode
             route_candidates = analysed.candidates
