@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Periodic Coordinator maintenance: the lease cleanup report, the disk trim and the periodic ``state.json`` save."""
+"""Periodic Coordinator maintenance: the lease cleanup report, the disk trim and the periodic budget save."""
 
 from __future__ import annotations
 import shutil
@@ -16,8 +16,8 @@ import logging as _logging
 
 log = _logging.getLogger(__name__)
 
-# Wall-clock cadences, in seconds. Elapsed budget is charged only when ``state.json`` is saved, so the save cadence
-# bounds what a crash inside one long phase step (a GEAK batch) refunds to the resumed leg.
+# Wall-clock cadences, in seconds. Elapsed budget reaches ``state.json`` only when it is written, so the budget-save
+# cadence bounds what a crash inside one long phase step (a GEAK batch) refunds to the resumed leg.
 MAINTENANCE_INTERVAL_SEC: int = 1800
 STATE_SAVE_INTERVAL_SEC: int = 60
 
@@ -83,13 +83,13 @@ class MaintenanceCollaborator(CoordinatorCollaborator):
         self._last_state_save_ts = now
 
     async def run_due(self) -> None:
-        """Run the maintenance pass and save ``state.json``, each once its interval has elapsed."""
+        """Run the maintenance pass and persist the elapsed budget, each once its interval has elapsed."""
         now = time.monotonic()
         if now - self._last_pass_ts >= MAINTENANCE_INTERVAL_SEC:
             await self.run(tick=self.shared_state.tick)
             self._last_pass_ts = now
         if now - self._last_state_save_ts >= STATE_SAVE_INTERVAL_SEC:
-            self.shared_state.save(self.session_dir)
+            self.shared_state.save_budget(self.session_dir)
             self._last_state_save_ts = now
 
     async def run(
