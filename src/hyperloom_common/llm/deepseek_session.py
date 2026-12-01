@@ -161,7 +161,7 @@ def gateway_env(env: Mapping[str, str]) -> dict[str, str]:
     return {GATEWAY_BASE_URL_ENV: gateway.base_url, GATEWAY_API_KEY_ENV: gateway.api_key}
 
 
-def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = None) -> str:
+def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = None, cache_retention: str = "") -> str:
     """The ``llm-pi-ai`` patch row that declares the gateway route serving ``model``.
 
     ``base_url`` is the OpenAI-compatible gateway root, which ends in ``/v1``; the
@@ -173,6 +173,8 @@ def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = N
         base_url: The gateway root as configured for the OpenAI-compatible line.
         model: The model id the gateway serves.
         max_tokens: Per-request output-token cap, or ``None`` for the ``llm-pi-ai`` default.
+        cache_retention: How long the route keeps a prompt cached: ``long`` is an hour;
+            empty leaves the ``llm-pi-ai`` default of 5 minutes.
     """
     root = base_url.strip().rstrip("/")
     root = root.removesuffix("/v1")
@@ -194,6 +196,7 @@ def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = N
         f"        baseURL: {json.dumps(root)}",
         f"        apiKeyEnv: {GATEWAY_API_KEY_ENV}",
         f"        reasoning: {DEFAULT_REASONING_EFFORT}",
+        *([f"        cacheRetention: {cache_retention}"] if cache_retention else []),
         "        models:",
         *model_lines,
     ]

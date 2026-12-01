@@ -146,6 +146,10 @@ MODEL_REQUEST, TOOL_CALL = "model_request", "tool_call"
 CONTEXT_EXCEEDED_CODE = "CONTEXT_WINDOW_EXCEEDED"
 CONTEXT_EXCEEDED_STOP = "model_context_window_exceeded"
 MAX_TOKENS_FINISH, MAX_TOKENS_STOP = "max-tokens", "max_tokens"
+#: The variable a session tells a Claude CLI its prompt-cache TTL in
+#: (:func:`~hyperloom_multibranch.scheduling.local_peers.specialist_env`), its value for an hour, and what the
+#: gateway route calls keeping a prompt that long.
+CACHE_TTL_ENV, HOUR_TTL, HOUR_RETENTION = "CLAUDE_CODE_PROMPT_CACHE_TTL", "1h", "long"
 _ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT = "assistant/message", "assistant/attempt"
 #: The event of the model call the runtime summarizes with what it drops from a long conversation.
 _COMPACTION_SUMMARY = "compaction/summary"
@@ -194,11 +198,13 @@ class Rows:
 @dataclass
 class Turn:
     """What one turn's notifications add up to: its rows, the model calls it made, their token counts, and what is
-    still in flight: the model calls by session, and the tool calls by session and call."""
+    still in flight: the model calls by session, and the tool calls by session and call. ``hour_cache`` is whether the
+    conversation's route keeps a prompt cached for an hour, the kind its cache writes are then counted as."""
 
     rows: Rows
     session_id: str
     clock: Callable[[], float] = time.monotonic
+    hour_cache: bool = False
     calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     failure: Mapping[str, object] = field(default_factory=dict)
@@ -301,16 +307,26 @@ class Turn:
             "usage": self._spent(reported),
         }
 
-    def _spent(self, reported: Mapping[str, int] | None) -> dict[str, int]:
+    def _spent(self, reported: Mapping[str, int] | None) -> dict[str, object]:
         """Add what one model call ``reported`` to the turn's token counts; the counts a row carries of it."""
         usage = {name: count for name, count in (reported or {}).items() if name in _USAGE_NAMES}
         for name, count in usage.items():
             self.usage[name] = self.usage.get(name, 0) + count
-        return usage
+        return _row_usage(usage, self.hour_cache)
 
 
 #: The token counts of a row, by the names an Anthropic ``usage`` block gives them.
 _USAGE_NAMES = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def _row_usage(usage: Mapping[str, int], hour_cache: bool) -> dict[str, object]:
+    """``usage`` as a row carries it. The runtime reports one count of cache writes, and a usage block that does not
+    split them is priced as 5-minute writes, so on a route that keeps a prompt for an hour the block says they are
+    hour-long ones."""
+    if not hour_cache:
+        return dict(usage)
+    written = usage.get("cache_creation_input_tokens", 0)
+    return {**usage, "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": written}}
 
 
 def _content(blocks: object) -> list[dict[str, object]]:
@@ -393,7 +409,7 @@ def result_row(turn: Turn, outcome: Any, seconds: float) -> dict[str, object]:
         "num_turns": turn.calls,
         "result": outcome.error or outcome.text,
         "session_id": turn.session_id,
-        "usage": {name: turn.usage.get(name, 0) for name in _USAGE_NAMES},
+        "usage": _row_usage({name: turn.usage.get(name, 0) for name in _USAGE_NAMES}, turn.hour_cache),
     }
     if outcome.finish_reason == MAX_TOKENS_FINISH:
         row["stop_reason"] = MAX_TOKENS_STOP
@@ -453,9 +469,16 @@ def _mcp_servers(config: str | None) -> list[dict[str, str]]:
     return []
 
 
+def _hour_cache(options: Options, env: Mapping[str, str]) -> bool:
+    """Whether the conversation of ``options`` keeps its prompt cached for an hour: a specialist's does where its
+    session tells a Claude CLI to (:data:`CACHE_TTL_ENV`), a reading run's never."""
+    return not options.reading and env.get(CACHE_TTL_ENV, "").strip() == HOUR_TTL
+
+
 def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
-    """What the runtime of ``options`` boots with, its home written: a specialist's with its role, its MCP servers
-    and its session log uncompressed; a reading run's with :data:`READING_PATCH`."""
+    """What the runtime of ``options`` boots with, its home written: a specialist's with its role, its MCP servers,
+    its session log uncompressed and its prompt cached for as long as :func:`_hour_cache` says; a reading run's with
+    :data:`READING_PATCH`."""
     effort = harness_reasoning_effort(DEFAULT_REASONING_EFFORT)
     try:
         if options.reading:
@@ -468,7 +491,8 @@ def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
         else:
             env = child_environment(None, FULL_ACCESS)
             instructions = f"{options.role.rstrip()}\n\n{WAITING_NOTE}\n" if options.role else ""
-            request = DshSessionHome(home, options.model, instructions, options.mcp_config, UNATTENDED_OFF)
+            retention = HOUR_RETENTION if _hour_cache(options, env) else ""
+            request = DshSessionHome(home, options.model, instructions, options.mcp_config, UNATTENDED_OFF, retention)
             boot = prepare_session_home(request, env)
             env.update(boot.env_additions)
             patch, profile = boot.patch, SESSION_PROFILE
@@ -487,6 +511,7 @@ class Bridge:
         self._harness: Any = None
         self._session: Any = None
         self._turn: Turn | None = None
+        self._hour_cache = False
         self._closed = threading.Event()
 
     def start(self, cwd: Path) -> None:
@@ -497,6 +522,7 @@ class Bridge:
         """
         options = self._options
         launch = _launch(options, _home(), cwd)
+        self._hour_cache = _hour_cache(options, launch.env)
         try:
             sdk = load_harness_sdk()
             self._harness = start_harness(sdk, launch)
@@ -532,7 +558,7 @@ class Bridge:
         Raises:
             Refused: The runtime failed or is gone; the conversation is no longer held here.
         """
-        turn = self._turn = Turn(self._rows, self._session_id, self._clock)
+        turn = self._turn = Turn(self._rows, self._session_id, self._clock, self._hour_cache)
         started = self._clock()
         try:
             done = self._session.run(prompt, on_notification=turn.note)
