@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import subprocess
@@ -148,6 +149,7 @@ def _materialized_workload(config_path: str) -> dict[str, Any]:
 
 
 _TRACELENS_ANALYSIS_MODULE = "hyperloom.orchestrator.trace_analysis.tracelens_analysis"
+_PD_TRACE_ANALYSIS_MODULE = "hyperloom.orchestrator.trace_analysis._pd_trace_analysis"
 _ANALYSIS_TOOL = "tracelens"
 
 
@@ -197,10 +199,12 @@ def _build_trace_analyze_cmd(
     """Assemble the trace-analysis tool argv; returns
     ``(cmd, steady_state_mode)`` so the caller can record discovery provenance."""
     scriptable = run.scriptable
+    # A PD profile is analysed as one multi-trace run on the agent route; the non-llm route reads the main trace.
+    pd_node_traces = payload.get("pd_node_traces") if run.route is AnalysisRoute.AGENT and not scriptable else None
     cmd = [
         sys.executable,
         "-m",
-        _TRACELENS_ANALYSIS_MODULE,
+        _PD_TRACE_ANALYSIS_MODULE if pd_node_traces else _TRACELENS_ANALYSIS_MODULE,
         "--trace-input",
         str(run.trace_input),
         "--session-id",
@@ -244,8 +248,9 @@ def _build_trace_analyze_cmd(
         ("--capture-folder", capture_folder),
         ("--steady-state-mode", steady_state_mode),
         ("--roofline-output-name", roofline_output_name),
+        ("--pd-node-traces", json.dumps(pd_node_traces, sort_keys=True) if pd_node_traces else ""),
     )
-    if pd_role_trace:
+    if pd_role_trace and not pd_node_traces:
         cmd += ["--clamp-stream-overlaps"]
     if payload.get("dry_run"):
         cmd += ["--dry-run"]
