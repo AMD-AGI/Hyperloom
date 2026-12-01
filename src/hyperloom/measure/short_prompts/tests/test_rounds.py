@@ -9,6 +9,7 @@ The server is already up: the check starts none, and in these tests giving it ta
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import threading
 import time
@@ -158,6 +159,16 @@ def test_the_client_reads_the_model_the_server_lists_and_refuses_what_is_not_a_c
         answer = complete(server.base_url, MODEL, prompt_set()[0], max_new_tokens=4, timeout_sec=5)
         assert answer.tokens is None and answer.text and answer.finish_reason == "length"
     with pytest.raises(CompletionError, match="request failed"):
+        complete("http://127.0.0.1:1", MODEL, prompt_set()[0], max_new_tokens=4, timeout_sec=1)
+
+
+def test_a_reply_cut_short_by_a_dying_server_is_a_failed_request(monkeypatch):
+    def cut_short(source, timeout_sec):
+        raise http.client.IncompleteRead(b'{"choi', 512)
+
+    monkeypatch.setattr(client, "_read_json", cut_short)
+
+    with pytest.raises(CompletionError, match="request failed: IncompleteRead"):
         complete("http://127.0.0.1:1", MODEL, prompt_set()[0], max_new_tokens=4, timeout_sec=1)
 
 

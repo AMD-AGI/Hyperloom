@@ -312,9 +312,7 @@ GEAK and Forge attempt logs land under `runs/<session_id>/optimized/` as
 instead write `<attempt_id>_optimized<source_suffix>` as a placeholder.
 
 **Backward compatibility**: Prior to 2026-05 the real-backend file shared the
-`<attempt_id>_optimized<suffix>` name and contained subprocess stdout. That caused
-`_source_text_looks_complete` to false-positive match generic English in transcript
-lines and promote the log to `artifact_source = source_file`. The breakdown
+`<attempt_id>_optimized<suffix>` name and contained subprocess stdout. The breakdown
 collector uses `glob("<attempt_id>*")` so it discovers both naming schemes
 transparently.
 

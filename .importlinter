@@ -77,7 +77,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.profile
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.roofline
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.targeted_build_executor
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.domains
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.mcp_config
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.runner
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.subprocess_
@@ -91,7 +90,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.state.shared_state
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.specialists.domains
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
@@ -474,7 +472,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.profile
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.roofline
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.actions.executors.targeted_build_executor
-    hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.domains
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.mcp_config
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.runner
     hyperloom.inference_optimizer.cli.executors -> hyperloom.orchestrator.specialists.subprocess_
@@ -488,7 +485,6 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.state.shared_state
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.specialists.domains
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env

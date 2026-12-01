@@ -250,7 +250,7 @@ class SpecialistSubprocessDispatcher:
 
         Args:
             request (SpecialistSpawn): The task, its workspace, prompts, tool
-                denials, turn budget, GPU ids, reap deadline and
+                denials, GPU ids, reap deadline and
                 progress callback.
 
         Returns:

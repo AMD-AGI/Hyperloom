@@ -728,7 +728,7 @@ def test_an_exception_the_lane_did_not_raise_is_not_named_on_it(_bound_session):
 
 @pytest.mark.asyncio
 async def test_a_raising_pump_is_named_on_the_event(_bound_session):
-    """The pump must not take the tick down, but it cannot vanish either.
+    """A raising pump is named on the event and fails the tick at once; the pumps after it wait for the next tick.
 
     The lane records this itself rather than leaning on the coordinator's
     handler, which no longer speaks for it -- see the test above.
@@ -745,27 +745,24 @@ async def test_a_raising_pump_is_named_on_the_event(_bound_session):
     async def _boom() -> None:
         raise RuntimeError("task store went away")
 
+    ran: list[str] = []
+
     async def _ok() -> None:
-        return None
-
-    crashes: list[dict[str, Any]] = []
-
-    def _record(*, stage: str, exc: BaseException, **_kw: Any) -> None:
-        crashes.append({"stage": stage, "exc": exc})
+        ran.append("ok")
 
     fake = types.SimpleNamespace(
         shared_state=types.SimpleNamespace(phase=PHASE_ENABLEMENT),
         maybe_route_build_outcomes=_boom,
         maybe_enqueue_enablement_baseline_revalidation=_ok,
         _maybe_enqueue_enablement_specialist=_ok,
-        record_exception=_record,
     )
     fake._coord = types.SimpleNamespace(
         enablement_build=types.SimpleNamespace(maybe_route_build_outcomes=_boom),
         enablement_revalidation=types.SimpleNamespace(maybe_enqueue_enablement_baseline_revalidation=_ok),
-        record_exception=_record,
     )
-    await EnablementLane.pump_enablement_safely(fake)
+    with pytest.raises(RuntimeError, match="task store went away"):
+        await EnablementLane.pump_enablement_safely(fake)
+    assert ran == []
     enablement_event.finish(enablement_event.LaneTerminal(outcome=enablement_event.OUTCOME_SUCCEEDED, reason="kept"))
 
     event = _events(_bound_session)[0]
@@ -773,7 +770,6 @@ async def test_a_raising_pump_is_named_on_the_event(_bound_session):
     assert event["ext"]["failure"]["stage"] == "enablement_pump:_boom"
     assert event["ext"]["failure"]["error_class"] == "RuntimeError"
     assert "task store went away" in event["ext"]["failure"]["message"]
-    assert len(crashes) == 1
 
 
 async def test_a_kept_round_leaves_the_lane_open_for_its_revalidation(tmp_path):

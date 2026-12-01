@@ -582,8 +582,6 @@ class EnablementLane(CoordinatorCollaborator):
         """ENABLEMENT phase pump — called every tick while in ENABLEMENT."""
         if (self.shared_state.phase or "").strip().upper() != PHASE_ENABLEMENT:
             return
-        # Independently, because a raise in one pump must not skip the rest: the
-        # one that dispatches the next authoring round is the last of them.
         for pump in (
             self._coord.enablement_build.maybe_route_build_outcomes,
             self._coord.enablement_revalidation.maybe_enqueue_enablement_baseline_revalidation,
@@ -591,14 +589,11 @@ class EnablementLane(CoordinatorCollaborator):
         ):
             try:
                 await pump()
-            except Exception as exc:  # isolation boundary: one enablement pump of the tick
-                log.exception("ENABLEMENT %s failed", pump.__name__)
-                stage = f"enablement_pump:{pump.__name__}"
-                # Named here rather than by the coordinator's generic handler:
-                # the lane's event is open for the whole session, so only the
-                # lane knows which exceptions are its own to answer for.
-                enablement_event.record_fault(stage=stage, exc=exc)
-                self._coord.record_exception(stage=stage, exc=exc)
+            except Exception as exc:
+                # Named here rather than by the coordinator's generic handler: the lane's event is open for the whole
+                # session, so only the lane knows which exceptions are its own to answer for. The tick then fails.
+                enablement_event.record_fault(stage=f"enablement_pump:{pump.__name__}", exc=exc)
+                raise
 
 
 def _push_kept_round(state: Any, res: dict[str, Any]) -> None:

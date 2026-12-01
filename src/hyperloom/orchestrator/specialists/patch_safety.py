@@ -9,9 +9,7 @@ freeform). It provides:
 
 * unified-diff structural validation (a patch must carry at least one hunk),
 * git-grounding (``git apply --check`` against a clean checkout so a fabricated
-  patch that does not apply to real source is flagged),
-* the quantitative-claim guard (forbidden numeric fields, stripped rather than
-  merely reported).
+  patch that does not apply to real source is flagged).
 
 Pure / dependency-light: imports only stdlib, git via subprocess, and the
 stdlib-only ``hyperloom_common.unified_diff`` so it can be imported from the
@@ -37,39 +35,6 @@ from hyperloom.common.env_safety import ungrounded_env_file_reason
 from hyperloom_common.unified_diff import strip_diff_path, strip_path_components
 
 
-# Quantitative / priority fields stripped from any patch proposal:
-# throughput / gain numbers are the Coordinator's measured truth, never a
-# self-reported claim from the worker.
-#
-# The ban is scoped to specialist-authored output by where it is applied, not
-# by what it lists: ``strip_forbidden_proposal_fields`` runs on the specialist
-# exit payload alone. ``predicted_gain_pct`` therefore belongs here even though
-# Orchestration may put one in a delegate's params -- there the number is the
-# delegator's estimate, in a specialist's ``proposal_set`` it is the same
-# self-reported claim as ``expected_gain_pct`` under a different name.
-FORBIDDEN_PROPOSAL_FIELDS: frozenset[str] = frozenset(
-    {
-        "expected_gain",
-        "expected_gain_pct",
-        "predicted_gain_pct",
-        "bench_evidence",
-        "confidence",
-        "score",
-        "rank",
-        "force_provenance",
-    }
-)
-
-# The same guard at the payload's top level, where ``confidence`` means
-# something else: the output schema asks for a round-level self-assessment and
-# the specialist-round audit rows record it. That is not a per-proposal gain
-# claim and cannot bias which variant gets benched, so banning it here only
-# made the schema contradict itself -- the guard's own scope is
-# ``proposal_set[*]``.
-FORBIDDEN_PAYLOAD_FIELDS: frozenset[str] = FORBIDDEN_PROPOSAL_FIELDS - {"confidence"}
-
-
-# Unified diff sanity: must contain at least one @@ hunk header.
 _UNIFIED_DIFF_HUNK_RE: re.Pattern[str] = re.compile(
     r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@",
     re.M,
@@ -470,7 +435,6 @@ class PatchSafetyReport:
 
     ungrounded: list[dict[str, str]] = field(default_factory=list)
     grounding: dict[str, str] = field(default_factory=dict)
-    forbidden_fields: list[str] = field(default_factory=list)
     env_ungrounded: list[str] = field(default_factory=list)
 
     def notes(self) -> list[str]:
@@ -505,43 +469,9 @@ class PatchSafetyReport:
         stale = [p for p, v in self.grounding.items() if v == GROUND_STALE]
         if stale:
             out.append("patch_safety_stale:" + ",".join(stale[:8]))
-        if self.forbidden_fields:
-            out.append("patch_safety_forbidden_fields:" + ",".join(self.forbidden_fields[:8]))
         if self.env_ungrounded:
             out.append("proposal_env_file_missing:" + "; ".join(self.env_ungrounded[:4]))
         return out
-
-
-def strip_forbidden_proposal_fields(payload: dict[str, Any]) -> list[str]:
-    """Remove the forbidden quantitative keys from ``payload`` in place.
-
-    Uses :data:`FORBIDDEN_PAYLOAD_FIELDS` at the top level and
-    :data:`FORBIDDEN_PROPOSAL_FIELDS` on each ``proposal_set`` entry.
-
-    Measured gain is the Coordinator's, so a self-reported gain, priority or
-    confidence field never reaches scheduling. The names returned are
-    what the caller's audit note records.
-
-    Args:
-        payload: The ``specialist_done`` payload, mutated in place. Both the
-            top level and each ``proposal_set`` entry are cleaned.
-
-    Returns:
-        The removed field names, de-duped with first-seen order preserved.
-    """
-    if not isinstance(payload, dict):
-        return []
-    removed: list[str] = []
-    for key in sorted(set(payload.keys()) & FORBIDDEN_PAYLOAD_FIELDS):
-        payload.pop(key, None)
-        removed.append(key)
-    for proposal in payload.get("proposal_set") or []:
-        if not isinstance(proposal, dict):
-            continue
-        for key in sorted(set(proposal.keys()) & FORBIDDEN_PROPOSAL_FIELDS):
-            proposal.pop(key, None)
-            removed.append(key)
-    return list(dict.fromkeys(removed))
 
 
 _SPECIALIST_WORK_ARTIFACT_ROOTS = (
@@ -803,11 +733,9 @@ def admit_payload(
 ) -> PatchSafetyReport:
     """Apply the patch-safety gate to a specialist_done ``payload`` in place; the report of what it found.
 
-    It books what :func:`vet_patches` kept, strips the forbidden fields and drops the proposals whose env files are
-    missing.
+    It books what :func:`vet_patches` kept and drops the proposals whose env files are missing.
     """
     kept, ungrounded, grounding, spans_roots = vetted
-    forbidden_fields = strip_forbidden_proposal_fields(payload)
     env_ungrounded = drop_env_ungrounded_proposals(payload)
     payload["patches_written"] = kept
     if patch_roots:
@@ -821,14 +749,11 @@ def admit_payload(
     return PatchSafetyReport(
         ungrounded=ungrounded,
         grounding=grounding,
-        forbidden_fields=forbidden_fields,
         env_ungrounded=env_ungrounded,
     )
 
 
 __all__ = [
-    "FORBIDDEN_PAYLOAD_FIELDS",
-    "FORBIDDEN_PROPOSAL_FIELDS",
     "GROUND_AMBIGUOUS_ROOT",
     "GROUND_APPLIES",
     "GROUND_MISSING_TARGET",
@@ -849,6 +774,5 @@ __all__ = [
     "patch_work_artifact_targets",
     "path_resolves_at",
     "resolve_patch_apply_root",
-    "strip_forbidden_proposal_fields",
     "vet_patches",
 ]

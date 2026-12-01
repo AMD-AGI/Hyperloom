@@ -415,7 +415,6 @@ class _ExploreRound:
         # Honour an operator-pinned SGLANG_USE_AITER=0: drop variants that would re-enable the (hang-prone) aiter
         # MoE runner.
         runnable, aiter_pinned = apply_aiter_moe_pin_filter(runnable)
-        # xDiT do-not-set list, plus flags the model class does not support.
         runnable, incompatible = apply_compatibility_filter(
             runnable,
             serving=ServingStack.of_recipe(

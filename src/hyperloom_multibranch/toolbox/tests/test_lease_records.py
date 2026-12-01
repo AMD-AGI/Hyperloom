@@ -161,8 +161,10 @@ async def test_a_lease_whose_branch_the_lineage_has_not_opened_is_refused_and_ho
 class _Flaky:
     """The blackboard, failing the first ``starts`` lease starts and ``ends`` lease ends it is asked to keep."""
 
-    def __init__(self, blackboard: LocalBlackboard, *, starts: int = 0, ends: int = 0) -> None:
-        self._blackboard, self._starts, self._ends = blackboard, starts, ends
+    def __init__(
+        self, blackboard: LocalBlackboard, *, starts: int = 0, ends: int = 0, error: Exception = OSError("disk full")
+    ) -> None:
+        self._blackboard, self._starts, self._ends, self._error = blackboard, starts, ends, error
 
     async def record_lease_start(self, start: LeaseStart) -> None:
         if self._starts:
@@ -173,14 +175,14 @@ class _Flaky:
     async def record_lease_end(self, end: LeaseEnd) -> None:
         if self._ends:
             self._ends -= 1
-            raise OSError("disk full")
+            raise self._error
         await self._blackboard.record_lease_end(end)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._blackboard, name)
 
 
-def _flaky_ledger(box: LocalHostedToolbox, tmp_path: Path, **failing: int) -> None:
+def _flaky_ledger(box: LocalHostedToolbox, tmp_path: Path, **failing: Any) -> None:
     """Give ``box`` a ledger whose blackboard fails as ``failing`` says."""
 
     blackboard = LocalBlackboard(tmp_path / "session-0" / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
@@ -204,17 +206,21 @@ async def test_a_grant_the_blackboard_could_not_record_is_refused_and_its_cards_
     assert box.provider.pool.free_cards() == (0, 1)
 
 
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [(OSError("disk full"), "could not be recorded"), (KeyError("an unexpected sink error"), "failed unexpectedly")],
+)
 async def test_a_return_the_blackboard_could_not_record_still_frees_the_cards_and_the_close_ends_the_lease(
-    local: Make, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    local: Make, tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception, logged: str
 ) -> None:
     caplog.set_level(logging.ERROR, logger=_LEDGER)
     box = await local(cards=2)
-    _flaky_ledger(box, tmp_path, ends=1)
+    _flaky_ledger(box, tmp_path, ends=1, error=error)
     reader = _reader(tmp_path)
     lease = await box.lease_branch_sandbox("agent", 1)
 
     await box.release_branch_sandbox(lease.lease_id)
-    await _until_logged(caplog, "could not be recorded")
+    await _until_logged(caplog, logged)
 
     assert box.provider.pool.free_cards() == (0, 1), "the cards are back whatever the blackboard says"
     (hold,) = await reader.card_holds()
@@ -223,6 +229,19 @@ async def test_a_return_the_blackboard_could_not_record_still_frees_the_cards_an
     await box.close()
     (hold,) = await reader.card_holds()
     assert hold.end_reason is LeaseEndReason.SESSION_CLOSE and hold.returned[lease.gpu_ids[0]] >= closing
+
+
+async def test_a_close_whose_lease_end_the_blackboard_refuses_still_tears_down(local: Make, tmp_path: Path) -> None:
+    box = await local(cards=2)
+    _flaky_ledger(box, tmp_path, ends=1)
+    await box.lease_branch_sandbox("agent", 1)
+    closed: list[str] = []
+    real_close = box.provider.close
+    box.provider.close = lambda: closed.append("provider") or real_close()  # type: ignore[method-assign]
+
+    await box.close()
+
+    assert closed == ["provider"], "a refused lease end does not stop the teardown"
 
 
 async def _until_logged(caplog: pytest.LogCaptureFixture, text: str) -> None:

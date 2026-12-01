@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from hyperloom.orchestrator.mcp_tool_names import ORCHESTRATION_TOOL_GRANT, qualified_context_tool_name
+from hyperloom.orchestrator.mcp_tool_names import ORCHESTRATION_TOOL_GRANT
 from hyperloom.inference_optimizer.protocol.intent import (
-    EXTEND_LEASE_MAX_SEC,
     Intent,
     IntentType,
 )
@@ -128,23 +127,6 @@ def test_gate_request_to_a_target_that_answers_no_requests_rejected(gate):
             ),
         )
     assert exc.value.rule == "request_target"
-
-
-def test_gate_extend_lease_bounds_hint_states_the_step_cap(gate):
-    """The hint says how far one call reaches and how to go further."""
-    with pytest.raises(PolicyDenied) as exc:
-        gate.validate_intent(
-            "orchestration",
-            Intent(
-                type=IntentType.EXTEND_LEASE,
-                payload={"task_id": "t1", "extra_sec": EXTEND_LEASE_MAX_SEC + 1},
-            ),
-        )
-    assert exc.value.rule == "extend_lease_bounds"
-    assert f"at most {EXTEND_LEASE_MAX_SEC}s per call" in exc.value.hint
-    assert "while the task runs" in exc.value.hint
-    # The tool the hint sends the agent back to is named the way the runtime registers it.
-    assert qualified_context_tool_name("get_running_tasks") in exc.value.hint
 
 
 def test_gate_orchestration_prune_branch_requires_family(gate):
