@@ -102,7 +102,7 @@ REJECTION_CODES = (
     "kernel_artifact_invalid",  # ``put_kernel_artifact``: the table, target or variable cannot be loaded as given
     "kernel_variable_taken",  # ``put_kernel_artifact``: the variable already loads the table of another target
     "target_required",  # ``put_kernel_artifact``: no target given and the variable is bound to none yet in this session
-    "lease_leaves_no_measurement",  # ``lease_branch_sandbox``, ``start_analysis kernel_tune``: leasing would leave fewer cards than one test needs
+    "lease_leaves_no_measurement",  # ``lease_branch_sandbox``, ``start_analysis knob_tune``: leasing would leave fewer cards than one test needs
     "lease_exists",  # ``lease_branch_sandbox``: the branch already holds a lease
     "build_after_deadline",  # the native builds the stack still needs and one test of its kind would end past the branch's deadline
     "test_after_deadline",  # a test that needs no new build: one test of its kind would end past the branch's deadline
@@ -238,7 +238,7 @@ class MeasurementCapacity:
     reduce ``usable_cards``: quarantine only widens ``avoid_nodes`` and never blocks a test. ``known`` is ``False`` for
     a toolbox that has no card pool of its own to read (both counts are then 0 and mean nothing): the caller does not
     compare against them. ``leased_cards`` are the usable cards any lease holds (branch sandboxes, through
-    ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``kernel_tune``), which no test runs on until they are
+    ``RealToolbox.lease_branch_sandbox``, and tool jobs such as ``knob_tune``), which no test runs on until they are
     released.
     """
 

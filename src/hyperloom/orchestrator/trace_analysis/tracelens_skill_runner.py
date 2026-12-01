@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
 import yaml
-from TraceLens.Agent.Analysis.utils.config_utils import check_config
+from TraceLens.Agent.Analysis.utils.config_utils import SCOPE_MULTI_TRACE, SCOPE_STANDALONE, check_config
+from TraceLens.Reporting.aggregate_perf_reports import POLICY_BY_NODE
 
 from hyperloom.common.codex_session import (
     CodexSessionConfig,
@@ -294,6 +295,30 @@ def write_run_config(
     return config_path
 
 
+def write_multi_trace_run_config(*, output_dir: Path, jobs: list[dict[str, Any]], analysis_mode: str) -> Path:
+    """Write the ``combine_by_node`` multi-trace run config for ``jobs``, the first job being the focus.
+
+    Checked with TraceLens's ``check_config`` under the ``multi_trace`` scope; job paths are made absolute. A rejected
+    config raises ``ConfigError``.
+    """
+    resolved = []
+    for job in jobs:
+        entry = {**job, "trace_path": str(Path(job["trace_path"]).resolve())}
+        if job.get("capture_folder"):
+            entry["capture_folder"] = str(Path(job["capture_folder"]).resolve())
+        resolved.append(entry)
+    config = {
+        "analysis_mode": analysis_mode,
+        "output_dir": str(output_dir.resolve()),
+        "aggregation": {"policy": POLICY_BY_NODE},
+        "jobs": resolved,
+    }
+    check_config(config, SCOPE_MULTI_TRACE)
+    config_path = output_dir / RUN_CONFIG_NAME
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    return config_path
+
+
 @dataclass(frozen=True)
 class TraceLensSkillRequest:
     """The inputs one TraceLens skill run reads besides its ``run.yaml``.
@@ -305,6 +330,8 @@ class TraceLensSkillRequest:
         tracelens_internal_root: The TraceLens-internal root, ``None`` in OSS-only mode.
         capture_folder: Graph-capture folder, read only as the Codex runner's
             write scope; the run config already names it.
+        scope: The TraceLens scope the skill runs the config under.
+        extra_capture_folders: Further graph-capture folders the run config names, writable like ``capture_folder``.
     """
 
     skill_path: Path
@@ -312,6 +339,8 @@ class TraceLensSkillRequest:
     tracelens_root: Path
     tracelens_internal_root: Path | None
     capture_folder: Path | None
+    scope: str = SCOPE_STANDALONE
+    extra_capture_folders: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -341,7 +370,7 @@ class _StreamIdleBounds:
 
 
 def build_orchestrator_prompt(request: TraceLensSkillRequest) -> str:
-    """Prompt an agent to run the TraceLens standalone skill from ``run.yaml``.
+    """Prompt an agent to run the TraceLens skill from ``run.yaml`` under ``request.scope``.
 
     Provider-neutral: the same prompt drives the Claude SDK runner and the
     Codex SDK runner. The trace, platform, analysis mode and capture folder
@@ -361,12 +390,12 @@ def build_orchestrator_prompt(request: TraceLensSkillRequest) -> str:
         str(request.tracelens_internal_root) if request.tracelens_internal_root else "(not installed; OSS-only mode)"
     )
     tl_extension_text = "TraceLens_internal" if request.tracelens_internal_root else "(unset)"
-    return f"""You are running TraceLens standalone analysis for Hyperloom.
+    return f"""You are running TraceLens {request.scope} analysis for Hyperloom.
 
 Read and follow the FULL instructions in this skill file:
 {request.skill_path}
 
-Run it from config {run_config}, standalone.
+Run it from config {run_config}, {request.scope}.
 The execution context below answers the remaining Step 0 questions.
 Do not ask the user any questions; proceed with the analysis.
 
@@ -567,7 +596,7 @@ async def _run_tracelens_skill_codex(
     The session works out of ``tracelens_root``, matching the Claude path, so
     the skill's command-prefix cache and the TraceLens CLIs' own relative paths
     resolve identically on both runners. The write scope is that workspace,
-    ``output_dir`` and ``capture_folder``; the rest of the host is readable but
+    ``output_dir`` and the capture folders; the rest of the host is readable but
     immutable. The TraceLens checkout has to stay writable because its CLIs
     write caches and intermediates into their own tree, so narrowing the
     workspace to ``output_dir`` alone would break the analysis rather than
@@ -595,7 +624,7 @@ async def _run_tracelens_skill_codex(
     codex_error = ""
     result = CodexSessionResult()
     try:
-        roots = (output_dir, capture_folder) if capture_folder else (output_dir,)
+        roots = (output_dir, *([capture_folder] if capture_folder else []), *run.request.extra_capture_folders)
         result = await codex_turn_runner(
             config=CodexSessionConfig(cwd=run.request.tracelens_root, model=model, writable_roots=roots),
             request=turn,
@@ -1103,5 +1132,6 @@ __all__ = [
     "extract_idle_pct_from_analysis_md",
     "run_tracelens_skill",
     "write_local_cmd_prefix",
+    "write_multi_trace_run_config",
     "write_run_config",
 ]
