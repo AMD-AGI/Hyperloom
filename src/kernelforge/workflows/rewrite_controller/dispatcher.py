@@ -276,17 +276,12 @@ def dispatch_single_task(
         _persist_forge_loop_output(task_path, outcome)
         recovered = recover_task_result(layout, task_path, update_state=False)
         return _settled_result(task, worktree, outcome, recovered, state_store)
-    except (WorktreeError, subprocess.SubprocessError, OSError, ValueError) as error:
+    except Exception as error:  # a known failure is the task's result; any other is raised once the task is failed
+        state_store.transition(TASK_STATUS_FAILED, reason=f"single-task dispatch failed: {error}")
+        if not isinstance(error, (WorktreeError, subprocess.SubprocessError, OSError, ValueError)):
+            raise
         log.warning("single-task dispatch failed for %s: %s", task_path, error, exc_info=True)
-        reason = f"single-task dispatch failed: {error}"
-        state_store.transition(TASK_STATUS_FAILED, reason=reason)
-        return _failed_result(task, worktree, outcome, reason)
-    except Exception as error:  # the task ends failed rather than left running, then the error reaches the controller
-        log.exception("single-task dispatch of %s raised", task_path)
-        state_store.transition(
-            TASK_STATUS_FAILED, reason=f"single-task dispatch raised: {type(error).__name__}: {error}"
-        )
-        raise
+        return _failed_result(task, worktree, outcome, f"single-task dispatch failed: {error}")
     finally:
         # The controller's closing sweep cannot stand in for this one. It runs
         # after every task's release, and a borrowed repository has by then given
