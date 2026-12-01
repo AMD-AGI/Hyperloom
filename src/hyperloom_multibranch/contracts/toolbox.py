@@ -176,6 +176,9 @@ class QueueState:
     the slots of that K its running tests leave (a purpose exempt from K takes none): the queue starts the branch's
     queued tests in them. ``free_test_slots`` is how many more tests could start now: what the policy and the cards not
     leased out run at once, less the tests running and the queued tests their branch's K does not hold back.
+    ``idle_test_slots`` is how many more tests the queue would start at once beside those running, under its global
+    concurrency lowered to what the cards and sandboxes the leases leave run, whatever waits; 0 while a lease holds
+    cards the running tests were started under, and from a toolbox that reports no queue.
     """
 
     queued_by_priority: Mapping[int, int] = field(default_factory=lambda: dict.fromkeys(_PRIORITIES, 0))
@@ -187,6 +190,7 @@ class QueueState:
     k_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_slots_by_branch: Mapping[str, int] = field(default_factory=dict)
     free_test_slots: int = 0
+    idle_test_slots: int = 0
 
     def slots_of(self, branch: str) -> BranchSlots:
         return BranchSlots(
