@@ -47,6 +47,9 @@ def _detail(plane: ControlPlane, box: Box) -> dict[str, Any]:
         "diskSizeMB": 1024,
         "state": "running",
         "metadata": box.metadata,
+        # Required (nullable) since e2b 2.67: a running sandbox has no pause retention and no fixed expiry.
+        "pausedRetentionSeconds": None,
+        "expiresAt": None,
     }
 
 

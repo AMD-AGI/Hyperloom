@@ -66,6 +66,7 @@ from hyperloom.measure.hosted_log import (
 )
 from hyperloom.measure.hosted_spec import SpecContext, SpecRefused, build_spec
 from hyperloom.measure.jit.prune import note_used
+from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.manifest import ResultManifest
@@ -158,22 +159,18 @@ class Reverified:
     point_yaml: tuple[str, ...]
 
 
-class _Events(Protocol):
-    def emit(self, type: str, data: Mapping[str, Any]) -> None:  # noqa: A002 - the events socket's name
-        """Hand over one event of ``type`` with ``data``."""
-
-
 @dataclass(frozen=True)
 class HostedConfig:
     """Configuration of the hosted backend, with its defaults.
 
-    ``allow_unsigned`` exists so the option is stated, but is refused when true: no result is ever accepted without a
-    signature that verified against the key the platform reported for its sandbox. ``rule_pack_digest`` is the digest
+    No result is ever accepted without a signature that verified against the key the platform reported for its
+    sandbox. ``rule_pack_digest`` is the digest
     of the rule pack the session reads: a result whose runner did not read a pack with that digest is rejected
     (``rule_pack_mismatch``); ``None`` accepts any pack. ``create_envs`` is the environment every authoritative sandbox is
     created with; the service's sealed runner template must accept those names (``accepted_envs``). ``jit_store`` is the
-    shared compiled-code cache: the compiled files a signed result says its test added are published to it
-    after the result is accepted; ``None`` publishes nothing.
+    compiled-code cache on this host, out of every sandbox's reach: runners are served from it before their server
+    starts (:mod:`~hyperloom.measure.jit.serve`) and the compiled files a signed result says its test added are published
+    to it after the result is accepted; ``None`` for neither.
     """
 
     session_dir: Path
@@ -186,18 +183,12 @@ class HostedConfig:
     poll_interval_sec: float = 5.0
     pre_ready_silence_sec: float = PRE_READY_SILENCE_SEC
     max_parallel_tests: int = DEFAULT_MAX_PARALLEL_TESTS
-    allow_unsigned: bool = False
-    nodes: int = 1
-    runner_version: str | None = None
     rule_pack_digest: str | None = None
     create_envs: Mapping[str, str] = field(default_factory=dict)
     staging_root: Path | None = None
     jit_store: DirJitStore | None = None
-    should_stop: Callable[[], bool] = field(default=lambda: False, compare=False)
 
     def __post_init__(self) -> None:
-        if self.allow_unsigned:
-            raise ValueError("allow_unsigned is not supported: a result without a verified signature is never accepted")
         if self.poll_interval_sec <= 0:
             raise ValueError("poll_interval_sec must be positive")
 
@@ -269,6 +260,7 @@ class _Attempt:
     started_unix: float
     stop: threading.Event
     timeline: HostTimeline
+    jit_served: bool = False  # the compiled-code cache was served to the runner (``jit.serve``)
 
 
 def _outcome(
@@ -314,14 +306,12 @@ class HostedMeasurementBackend:
         provider: SandboxProvider,
         config: HostedConfig,
         *,
-        events: _Events | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._config = config
         self._clock = clock
         self._sleep = sleep
-        self._events = events
         self._pool = SandboxPool(
             provider,
             config.runner_templates,
@@ -342,9 +332,7 @@ class HostedMeasurementBackend:
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Check what is known before any test (one node, runner templates, an archive); refuse on a miss."""
-        if self._config.nodes != 1:
-            raise HostedStartError(f"hosted measurement runs single-node activities, this one has {self._config.nodes}")
+        """Check what is known before any test (runner templates, an archive); refuse on a miss."""
         if not self._config.runner_templates:
             raise HostedStartError("no runner template list: set the host information or runner_templates")
         if self._config.archive is None:
@@ -469,18 +457,15 @@ class HostedMeasurementBackend:
             self._pool.release(runner)
 
     def _build(self, call: TestCall) -> MeasurementSpec:
-        remaining = None if call.session_deadline_sec is None else call.session_deadline_sec - time.monotonic()
-        window = call.timeout_sec + self._config.timeout_slack_sec if remaining is None else remaining
+        window = call.timeout_sec + self._config.timeout_slack_sec
         return build_spec(call, request_id=call.task_id, ctx=self._config.spec, deadline_unix=self._clock() + window)
 
     def _acquire(self, call: TestCall, gpus: int, number: int, stop: threading.Event) -> RunnerSandbox | TestOutcome:
-        remaining = None if call.session_deadline_sec is None else call.session_deadline_sec - time.monotonic()
         try:
             return self._pool.acquire(
                 gpus,
                 AttemptTag(call.task_id, number, tuple(call.avoid_nodes), _meta_of(call)),
                 timeout_sec=call.timeout_sec,
-                remaining_sec=remaining,
                 stop=stop,
             )
         except AcquireTimedOut as exc:  # before SandboxUnavailable, its base: no sandbox was made, so the line is safe
@@ -512,12 +497,13 @@ class HostedMeasurementBackend:
             attempt, STATE_SUBMITTED, {"submitted_unix": attempt.started_unix, "timeout_sec": call.timeout_sec}
         )
         self._send(attempt)
-        self._emit("hyperloom.measurement_started", attempt, {})
 
     def _send(self, attempt: _Attempt) -> None:
-        """Blobs, then the sheet, then the marker; every write replaces what is there, so sending again is safe."""
+        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe."""
         handle = _handle(attempt.runner)
         self._upload_blobs(handle, attempt.spec)
+        if self._config.jit_store is not None:
+            handle.write_file(jit_serve.SERVING_PATH, b"")
         handle.write_file(SPEC_PATH, attempt.spec_raw)
         handle.write_file(READY_PATH, b"")
         self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix})
@@ -613,7 +599,7 @@ class HostedMeasurementBackend:
                 # none never will.
                 exited = _startup_exit(handle)
                 status = _read_status(handle)
-                last_output = self._report_progress(handle, call, last_output, silence)
+                last_output = self._report_progress(handle, attempt, last_output, silence)
                 unreachable_since = None
             except (SandboxGone, SandboxUnavailable):
                 unreachable_since = unreachable_since or self._clock()
@@ -628,7 +614,7 @@ class HostedMeasurementBackend:
                 return _infra(
                     call, HOSTED_INFRA_FAILURE_RC, RUNNER_EXITED, detail, facts=_facts_of(attempt.runner, None)
                 )
-            if config.should_stop() or attempt.stop.is_set():
+            if attempt.stop.is_set():
                 self._save_logs(handle, call)
                 return _refusal(call, STOPPED_RETURNCODE, STOPPED_REASON, "the run is stopping")
             silent = silence.silent_for(self._clock())
@@ -650,23 +636,22 @@ class HostedMeasurementBackend:
             self._sleep(config.poll_interval_sec)
 
     def _timed_out(self, attempt: _Attempt) -> bool:
-        call = attempt.call
-        if self._clock() - attempt.started_unix >= call.timeout_sec:
-            return True
-        deadline = call.session_deadline_sec
-        return deadline is not None and time.monotonic() >= deadline
+        return self._clock() - attempt.started_unix >= attempt.call.timeout_sec
 
-    def _report_progress(self, handle: Sandbox, call: TestCall, last_output: float, silence: PreReadySilence) -> float:
+    def _report_progress(self, handle: Sandbox, at: _Attempt, last_output: float, silence: PreReadySilence) -> float:
         try:
             progress = _read_json(handle, PROGRESS_PATH)
         except (ValueError, KeyError):
             return last_output
+        if (progress or {}).get("phase") == jit_serve.WAIT_PHASE and not at.jit_served:
+            at.jit_served = True  # once per attempt; a re-attached one serves again, its writes replace
+            jit_serve.serve(self._config.jit_store, handle, at.request_id)
         silence.observe(progress, self._clock())
-        self._live.note(call.task_id, progress)
-        self._seen.note(call.task_id, progress, self._clock())
+        self._live.note(at.request_id, progress)
+        self._seen.note(at.request_id, progress, self._clock())
         latest = finite_number((progress or {}).get("last_output_unix")) or 0.0
-        if latest > last_output and call.on_output is not None:
-            call.on_output()
+        if latest > last_output and at.call.on_output is not None:
+            at.call.on_output()
         return max(latest, last_output)
 
     def _lost(self, call: TestCall, runner: RunnerSandbox, detail: str) -> TestOutcome:
@@ -716,7 +701,6 @@ class HostedMeasurementBackend:
             outcome = _refusal(call, HOSTED_RESULT_REJECTED_RC, "result_rejected", str(exc))
             extra = {"verdict": "result_rejected", "reject": exc.reason.value, "detail": bounded(exc.detail)}
             self._finish_record(attempt, outcome, extra)
-            self._emit("hyperloom.measurement_finished", attempt, {"accepted": False})
             return outcome
         except DownloadIncomplete as exc:
             # The platform's file API, not the result: a new attempt downloads it again (logs kept, nothing landed).
@@ -803,11 +787,10 @@ class HostedMeasurementBackend:
     def _expected_fingerprint(self, spec: MeasurementSpec, claimed_version: str) -> str:
         """The fingerprint the sheet must have in the manifest.
 
-        The runner's Hyperloom version only salts the fingerprint. When the run pins it (``runner_version``), the
-        pinned value is used and a runner of another version fails the comparison; when it does not, the version the
-        signed manifest names is used, and the content is still bound by the sheet's own bytes (``spec_sha256``).
+        The runner's Hyperloom version only salts the fingerprint: the version the signed manifest names is used, and
+        the content is still bound by the sheet's own bytes (``spec_sha256``).
         """
-        return fingerprint(spec, hyperloom_version=self._config.runner_version or claimed_version)
+        return fingerprint(spec, hyperloom_version=claimed_version)
 
     def _archive(self, attempt: _Attempt, verified: VerifiedBundle, staging: Path) -> str:
         return self._config.archive.put_bundle(attempt.request_id, verified.manifest_sha256, staging)
@@ -855,7 +838,6 @@ class HostedMeasurementBackend:
                 "archive": location,
             },
         )
-        self._emit("hyperloom.measurement_finished", attempt, {"accepted": True, "returncode": out.returncode})
         if out.timed_out:
             raise MeasurementTimeout(f"hosted test {call.task_id}", call.timeout_sec, phases=outcome.phases)
         return outcome
@@ -908,7 +890,7 @@ class HostedMeasurementBackend:
         sheet = self.journal.load_spec(record.request_id, record.attempt)
         return BundleExpectation(key, record.request_id, fingerprint, spec_sha256(sheet), record.sandbox_id)
 
-    # -- journal and events -------------------------------------------------------------------------------------
+    # -- journal ------------------------------------------------------------------------------------------------
 
     def _append(self, attempt: _Attempt, state: str, extra: Mapping[str, Any]) -> None:
         self.journal.append(
@@ -968,21 +950,6 @@ class HostedMeasurementBackend:
                 {"finished_unix": self._clock(), **extra},
             )
         )
-
-    def _emit(self, event: str, attempt: _Attempt, data: Mapping[str, Any]) -> None:
-        if self._events is None:
-            return
-        payload = {
-            "request_id": attempt.request_id,
-            "attempt": attempt.number,
-            "sandbox_id": attempt.runner.sandbox_id,
-            "node": attempt.runner.node_name,
-            **data,
-        }
-        try:
-            self._events.emit(event, payload)
-        except Exception:
-            log.exception("the events socket refused %s", event)
 
     def _save_logs(self, handle: Sandbox, call: TestCall) -> None:
         """Best effort: keep the last progress read and the runner's logs, so a failed or timed-out test can be

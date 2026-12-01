@@ -6,13 +6,15 @@
 A server that maps its safetensors files and reads them by page faults reads a network file system one fault at a time,
 tens of MB/s per rank, where a few sequential streams read the same files at gigabytes per second.
 :class:`WeightPrefetch` reads the files the loader reads with a few streams in background threads, from the moment the
-server is spawned until it is ready, so that its faults find the pages cached. It reads them in the loader's order
+server is spawned until its caller stops it (when the server's log says every rank has ended its weight loads, a
+draft's included where the caller knows how many the launch runs, else when it is ready), so that its faults find the
+pages cached. It reads them in the loader's order
 (:func:`checkpoint_files`), the order the loader consumes them in.
 
 It runs alongside the server rather than before it. The server's own start (process start, distributed and device
 set-up, shard loading) overlaps the reads instead of waiting for them. A loader may drop the checkpoint's page cache
 while it starts (SGLang's engram host table calls ``POSIX_FADV_DONTNEED`` on every checkpoint file before it pre-faults
-its shard, and may again in ``finish_load``), which discards what was read before. So until the server is ready it
+its shard, and may again in ``finish_load``), which discards what was read before. So until it is stopped it
 samples, every ``_POLL_INTERVAL_SEC``, how much of the checkpoint is cached (``mincore`` on a few pages spread over each
 file), and when the cached total collapses, at least ``_COLLAPSE_SHARE`` of the most it held in the last
 ``_COLLAPSE_WINDOW_SEC`` gone, it ends the pass in progress, waits for the drop to end and reads the whole checkpoint
@@ -38,7 +40,7 @@ least ``_MIN_GAP`` while the cached total did not fall for ``_GAP_STEADY_SEC``, 
 least ``_MIN_COLLAPSE`` of headroom, it reads what is not cached of those files (``mincore`` over each file), in the
 loader's order and bounded by the live headroom like the first pass; once per server. It reads whatever is not cached,
 whatever took it: a drop during a pass, pages the kernel reclaimed at the cgroup limit, or a fall after a pass ended. It looks after every sample between passes
-until the server is ready, so any such stretch will do, and records why a look did not read the gap. This read is not a
+until it is stopped, so any such stretch will do, and records why a look did not read the gap. This read is not a
 refill: the refills stay for a collapse. Without a cgroup limit the gap is not filled: ``MemAvailable`` counts the cache
 itself, so the headroom there does not tell a drop from reclaim.
 
@@ -247,7 +249,10 @@ class PrefetchOutcome:
     ``gap`` is the gap rule's last look between passes, one a second: whether it ``fired``, ``last_check_at``,
     ``last_reason`` (why that look did not read the gap: ``already_used``, ``no_cgroup_limit``, ``gap_below_threshold``,
     ``cache_falling`` or ``headroom_low``; ``None`` for the look that read it, or before any look), the ``gap_bytes``
-    and ``headroom_bytes`` it saw, and ``counts``, how many looks ended for each reason."""
+    and ``headroom_bytes`` it saw, and ``counts``, how many looks ended for each reason.
+
+    ``stopped_by`` is why :meth:`WeightPrefetch.stop` was first called (the caller names it, e.g. ``weights_loaded``,
+    ``ready`` or ``boot_stopped``) and ``stopped_at`` when, in UTC; both ``None`` while it was not."""
 
     model_dir: str
     fs_type: str | None = None
@@ -269,6 +274,8 @@ class PrefetchOutcome:
     cache_peak_bytes: int = 0
     cache_peak_at: str | None = None
     cache_samples_gib: list[list[float | None]] = field(default_factory=list)
+    stopped_by: str | None = None
+    stopped_at: str | None = None
     gap: dict[str, object] = field(default_factory=lambda: _gap_record(None, 0, None, dict.fromkeys(_GAP_REASONS, 0)))
 
 
@@ -463,7 +470,7 @@ class _Steady:
 
 class _GapWatch(_Steady):
     """When the gap may be read, between passes: ``pending`` until it was read once, and :meth:`steady` since the last
-    pass ended. It is looked at after every sample between passes, so any such stretch before the server is ready will
+    pass ended. It is looked at after every sample between passes, so any such stretch before it is stopped will
     do."""
 
     def __init__(self, watch: _Watch, clock: Callable[[], float] = time.monotonic) -> None:
@@ -494,8 +501,12 @@ class WeightPrefetch:
         self._thread = threading.Thread(target=self._run, name="weight-prefetch", daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
-        """Ask the reads to stop and wait a few seconds for them; a read still blocked is left to finish alone."""
+    def stop(self, reason: str) -> None:
+        """Ask the reads to stop and wait a few seconds for them; a read still blocked is left to finish alone. The
+        first call's ``reason`` and time are recorded in :attr:`outcome`; a later call only waits again."""
+        if self.outcome.stopped_by is None:
+            self.outcome.stopped_by = reason
+            self.outcome.stopped_at = _stamp()
         self._stop.set()
         self._interrupt.set()
         self.join(_STOP_WAIT_SEC)
