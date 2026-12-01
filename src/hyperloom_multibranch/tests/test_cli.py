@@ -2625,7 +2625,7 @@ def test_a_restart_over_a_session_another_release_wrote_ends_the_run_with_the_re
     assert document["final"] is True and ANOTHER_RELEASE in str(document["error"])
 
 
-@pytest.mark.usefixtures("ready_environment")
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
 @pytest.mark.parametrize(
     ("command", "ran"),
     [(["final-only"], ["final-only"]), (["run", "--resume"], ["resume"]), (["hosted", "run"], ["final-only"])],
