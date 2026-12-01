@@ -186,7 +186,7 @@ class HostedOptions:
     one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how often
     the backend polls a runner sandbox for its result.
     ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, TraceLens: it reads the
-    traces a profile test lands below ``session_dir``. ``kernel_tune`` leases a card of a local pool and the roofline
+    traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool and the roofline
     profiles on host cards, and the hosted toolbox has neither. ``retry`` is how the service client repeats a control-plane
     call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. ``short_prompts`` is the staged prompt set
     of the short-prompt consistency check (``acceptance.short_prompts`` of a builder that names it there says the same and

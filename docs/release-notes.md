@@ -29,6 +29,17 @@ it.
   cycle's directive and the lists handed to an agent are passed whole, so
   prompts grow with them. See
   [Upgrade](reference/upgrade.md).
+- **The `hosted` extra keeps `e2b` below 2.67.** e2b 2.67.0 reads
+  `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with no
+  default, and a sandbox service that does not send them fails every lookup
+  with a `KeyError`, which stopped hosted runs whose app installed it.
+- **The multi-branch toolbox no longer serves the `kernel_tune` analysis
+  tool.** `start_analysis` no longer offers `kernel_tune`, a call naming it is
+  refused, and the specialist prompts no longer point at it. Tune GEMM shapes outside the session and put the rows with
+  `put_kernel_artifact` (`rows_only=true`) as before. The rule pack drops the
+  `sglang_cuda_graph_decode_bs` and `forge_rel_norm_err` entries and the
+  `splitk_column` and `asm_libtype` names of `aiter_tuned_row_columns`, which
+  only that tool read.
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
   and `tracelens_report.json` lose the harness, GEAK prompt and invocation
