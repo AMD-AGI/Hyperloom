@@ -390,7 +390,7 @@ class _BenchmarkLaunchMixin:
         return await asyncio.to_thread(engines_lost, _read_state()) if is_pd_session() else ""
 
     def _record_argv_refusal(self, round_: _BenchmarkRound, attempt_index: int, detail: str) -> None:
-        """Record the parser's refusal at the parse rung, where enablement reads it as a terminal no patch repairs."""
+        """Record the parser's refusal at the parse rung."""
         from ....bringup import argv_invalid_observation, write_boot_observation
 
         round_.capture_meta["boot_observation_path"] = write_boot_observation(
