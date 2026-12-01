@@ -33,7 +33,7 @@ class Deadline:
             Deadline: The absolute instant the budget runs out.
         """
         origin = time.monotonic() if now is None else float(now)
-        return cls(at=origin + float(seconds))
+        return cls(at=origin + seconds)
 
     def remaining(self) -> float:
         """Seconds left before this deadline, signed: negative once it has passed."""

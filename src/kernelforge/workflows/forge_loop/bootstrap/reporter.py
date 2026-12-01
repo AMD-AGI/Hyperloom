@@ -29,6 +29,7 @@ from kernelforge.utils.git import git_head
 if TYPE_CHECKING:
     from kernelforge.workflows.forge_loop.bootstrap.run_context import _ForgeRun
     from kernelforge.workflows.forge_loop.bootstrap.warm_start import _WarmStart
+    from kernelforge.workflows.forge_loop.iteration.runner import IterationLoop
 
 log = logging.getLogger(__name__)
 
@@ -66,19 +67,15 @@ class _SearchAnchors:
         }
 
 
-def _search_anchors(loop_runner, *, pristine_fallback=None) -> _SearchAnchors:
+def _search_anchors(loop_runner: IterationLoop, *, pristine_fallback=None) -> _SearchAnchors:
     """Read the run's search-start and pristine anchors off the live runner."""
-    search_start_ms = getattr(loop_runner.ic, "warm_start_wall_ms", None) or getattr(
-        loop_runner.ic, "baseline_wall_ms", None
-    )
+    search_start_ms = loop_runner.ic.warm_start_wall_ms or loop_runner.ic.baseline_wall_ms
     search_start_mean_case_speedup = (
-        getattr(loop_runner.ic, "warm_start_mean_case_speedup", None)
-        or getattr(loop_runner, "search_start_mean_case_speedup", None)
-        or 1.0
+        loop_runner.ic.warm_start_mean_case_speedup or loop_runner.search_start_mean_case_speedup or 1.0
     )
     pristine_ms = (
-        getattr(loop_runner.ic, "pristine_baseline_wall_ms", None)
-        or getattr(loop_runner.ic, "publication_baseline_wall_ms", None)
+        loop_runner.ic.pristine_baseline_wall_ms
+        or loop_runner.ic.publication_baseline_wall_ms
         or pristine_fallback
         or search_start_ms
     )
@@ -102,7 +99,7 @@ class _RunReporter:
     """
 
     run: _ForgeRun
-    loop_runner: object
+    loop_runner: IterationLoop
     warm_start: _WarmStart
     assembly_preparation: dict | None
     implementer: _Implementer
@@ -115,8 +112,8 @@ class _RunReporter:
         """Assemble the loop result dict from live runner state."""
         loop_runner = self.loop_runner
         anchors = _search_anchors(loop_runner, pristine_fallback=self.warm_start.kb_pristine_baseline_ms)
-        best = getattr(loop_runner, "best_wall_ms", None)
-        total_speedup = getattr(loop_runner, "best_mean_case_speedup", None)
+        best = loop_runner.best_wall_ms
+        total_speedup = loop_runner.best_mean_case_speedup
         incremental_speedup = (
             float(total_speedup) / float(anchors.search_start_mean_case_speedup) if total_speedup else None
         )
@@ -143,30 +140,30 @@ class _RunReporter:
             **anchors.claims(best_ms=best, mean_case_speedup=total_speedup),
             # Reported so a consumer can tell a faster transfer from a cheaper barrier; wall time alone cannot say
             # which one a kept kernel bought.
-            "case_bandwidth": dict(getattr(loop_runner, "last_case_bandwidth", {}) or {}),
+            "case_bandwidth": loop_runner.last_case_bandwidth,
             "total_speedup": total_speedup,
             "incremental_speedup": incremental_speedup,
             # Which mean of per-case speedups every score above is.
             "case_aggregate": self.run.campaign.case_aggregate.value,
             "experiment_id": exp_id,
-            "campaign_id": getattr(loop_runner.run_state, "campaign_id", ""),
-            "session_index": getattr(loop_runner.run_state, "session_index", 0),
+            "campaign_id": loop_runner.run_state.campaign_id,
+            "session_index": loop_runner.run_state.session_index,
             "segment_index": getattr(loop_runner.experiment, "segment_index", 0),
-            "next_iteration": getattr(loop_runner.run_state, "next_iteration", 1),
+            "next_iteration": loop_runner.run_state.next_iteration,
             "best_iteration": best_iteration,
             "best_commit": best_commit,
             "remote_publication": _remote_publication_view(self.remote_publication, best_commit),
             "best_manifest": str(self.run.campaign_store.root / "best" / "manifest.json"),
             "optimization_report": str(self.run.campaign_store.root / "optimization_report.md"),
             "optimization_history": str(self.run.campaign_store.root / "optimization_history.md"),
-            "persistence_degraded": bool(getattr(loop_runner, "persistence_degraded", False)),
-            "persistence_errors": list(getattr(loop_runner, "persistence_errors", [])),
+            "persistence_degraded": loop_runner.persistence_degraded,
+            "persistence_errors": list(loop_runner.persistence_errors),
             "iteration_count": 0,
             "kb_experience": kb_experience,
             "agent_backend": self.implementer.backend,
             "agent_model": self.implementer.model,
             "agent_relay": agent_relay_summary(loop_runner.run_state),
-            "llm_usage": getattr(loop_runner, "llm_usage", {}) or {},
+            "llm_usage": loop_runner.llm_usage,
         }
         if self.assembly_preparation is not None:
             from kernelforge.kernel_backends.assembly.prepare import select_result
@@ -259,7 +256,7 @@ class _RunReporter:
 
         A publication still pending after the summarised attempt is retried once without the LLM summary.
         """
-        final_best_commit = str(getattr(self.loop_runner.run_state.best, "commit_hash", "") or "")
+        final_best_commit = str(self.loop_runner.run_state.best.commit_hash or "")
         kb_write = self.attempt_remote_publication(commit=final_best_commit, llm_summary=llm_summary)
         if self.remote_publication["pending_commit"]:
             kb_write = self.attempt_remote_publication(commit=final_best_commit, llm_summary=False)
@@ -275,30 +272,30 @@ class _RunReporter:
         The runner calls this after the KEEP commit, run state, event and local
         best artifact are durable, but before post-KEEP profiling.
         """
-        if not getattr(result, "kept", False):
+        if not result.kept:
             return
-        commit = str(getattr(result, "commit_hash", "") or git_head(self.run.iter_config.workspace_dir))
+        commit = result.commit_hash or git_head(self.run.iter_config.workspace_dir)
         self.attempt_remote_publication(
             commit=commit,
             llm_summary=False,
             incremental_summary={
                 "category": "",
-                "strategy": str(getattr(self.loop_runner.run_state.best, "plan", "") or ""),
+                "strategy": str(self.loop_runner.run_state.best.plan or ""),
                 "recipe": "",
                 "lessons": "",
             },
-            snr_db_override=getattr(result, "snr_db", None),
+            snr_db_override=result.snr_db,
         )
         self.write_result_json(self.build_result(kb_experience=None))
 
     def checkpoint_on_best_committed(self, result) -> None:
         """Persist the durable best (external recovery) before optional post-KEEP profiling."""
-        if not getattr(result, "kept", False):
+        if not result.kept:
             return
         experiment = self.loop_runner.experiment
-        best_commit = str(getattr(result, "commit_hash", "") or git_head(self.run.iter_config.workspace_dir))
+        best_commit = result.commit_hash or git_head(self.run.iter_config.workspace_dir)
         anchors = _search_anchors(self.loop_runner)
-        mean_case_speedup = getattr(result, "mean_case_speedup", None)
+        mean_case_speedup = result.mean_case_speedup
         checkpoint = {
             "state": "best_committed",
             "decision": "KEEP",
@@ -307,15 +304,15 @@ class _RunReporter:
             ),
             "base_commit": self.run.campaign.base_commit,
             "best_commit": best_commit,
-            "best_iteration": int(getattr(result, "iteration", 0) or 0),
-            **anchors.claims(best_ms=getattr(result, "wall_ms", None), mean_case_speedup=mean_case_speedup),
+            "best_iteration": result.iteration,
+            **anchors.claims(best_ms=result.wall_ms, mean_case_speedup=mean_case_speedup),
             "total_speedup": mean_case_speedup,
             "incremental_speedup": (
                 float(mean_case_speedup) / float(anchors.search_start_mean_case_speedup) if mean_case_speedup else None
             ),
-            "validation_passed": bool(getattr(result, "validation_passed", False)),
-            "validation_summary": str(getattr(result, "validation_summary", "") or ""),
-            "snr_db": getattr(result, "snr_db", None),
+            "validation_passed": result.validation_passed,
+            "validation_summary": result.validation_summary,
+            "snr_db": result.snr_db,
         }
         if experiment is not None or self.run.caller_experiment_id:
             try:

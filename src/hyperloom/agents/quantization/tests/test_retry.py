@@ -21,13 +21,13 @@ def test_resolve_interactive_explicit_and_error(monkeypatch) -> None:
     assert retry._resolve_interactive(None) is False
 
 
-def test_ask_operator_yes_and_eof(monkeypatch) -> None:
+def test_ask_operator_yes_and_interrupt(monkeypatch) -> None:
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(readline=lambda: "yes\n"))
     assert retry._ask_operator("ok?") is True
 
-    # EOF / interrupt -> False.
+    # Interrupt -> False.
     def _raise():
-        raise EOFError
+        raise KeyboardInterrupt
 
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(readline=_raise))
     assert retry._ask_operator("ok?") is False

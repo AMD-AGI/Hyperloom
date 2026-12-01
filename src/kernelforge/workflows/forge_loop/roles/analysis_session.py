@@ -200,7 +200,7 @@ class AnalysisSessionJournal:
             {
                 "status": "FAILED",
                 "completed_at": _utc_now(),
-                "error": str(error)[:2000],
+                "error": error[:2000],
             }
         )
         self._write_state()

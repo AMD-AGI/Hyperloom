@@ -163,6 +163,12 @@ def _install_cli_fakes(monkeypatch, tmp_path):
             self.resume = resume
             self.ceiling_estimator = ceiling_estimator
             self.best_wall_ms = 0.8
+            self.best_mean_case_speedup = None
+            self.search_start_mean_case_speedup = None
+            self.last_case_bandwidth = {}
+            self.persistence_degraded = False
+            self.persistence_errors = []
+            self.llm_usage = {}
             self.experiment = SimpleNamespace(
                 experiment_id="segment-2" if resume else "segment-1",
                 segment_index=2 if resume else 1,
@@ -174,6 +180,7 @@ def _install_cli_fakes(monkeypatch, tmp_path):
                 best=SimpleNamespace(
                     iteration=8 if resume else 4,
                     commit_hash="best-commit",
+                    plan="",
                 ),
                 agent_relay=AgentRelayState(),
                 agent_availability_snapshot=AgentAvailabilitySnapshot(),
@@ -1147,7 +1154,7 @@ def test_keep_callback_snapshots_result_and_kb_before_iteration_callback(
     assert snapshot["search_start_mean_case_speedup"] == 1.0
     assert not captured["kb_writes"]
     remote_callback = captured["run_kwargs"]["callbacks"].on_best_ready
-    remote_callback(SimpleNamespace(kept=True))
+    remote_callback(SimpleNamespace(kept=True, commit_hash="best-commit", snr_db=40.0))
     assert captured["kb_writes"]
     assert captured["kb_writes"][-1]["publication"].llm_summary is False
     checkpoint = captured["checkpoints"]["hyperloom"]
@@ -1744,7 +1751,7 @@ def test_fresh_campaign_captures_post_prep_driver_digest_and_base(tmp_path, monk
             wrote_files=["driver.py", "task_helper.py"],
             created_files=["task_helper.py"],
             rolled_back=False,
-            final_preflight=SimpleNamespace(),
+            final_preflight=None,
             message="prepared",
             audit_dir="",
         )

@@ -396,12 +396,12 @@ def resolve(attrs: dict) -> dict:
     return found
 
 
-def normalize(value: object) -> str:
+def normalize(value: str) -> str:
     """Lower-case, whitespace-collapsed form used for every comparison."""
-    return re.sub(r"\s+", " ", str(value if value is not None else "")).strip().lower()
+    return re.sub(r"\s+", " ", value).strip().lower()
 
 
-def verdict(key: str, value: object) -> str:
+def verdict(key: str, value: str) -> str:
     """PASS/FAIL/UNKNOWN for a BIOS knob. Exact match after normalization."""
     v = normalize(value)
     if v in ("", "unknown", "auto", "n/a", "none"):
@@ -432,7 +432,7 @@ def build_rows(bios: dict) -> list[dict]:
             {
                 "knob": spec["label"],
                 "key": key,
-                "value": str(value),
+                "value": value,
                 "attribute": hit["attribute"] if hit else "",
                 "target": "/".join(spec["target"]),
                 "verdict": verdict(key, value),

@@ -325,7 +325,7 @@ class SqliteDatabase(Database):
     serial_key = "INTEGER PRIMARY KEY AUTOINCREMENT"
 
     def __init__(self, path: Path) -> None:
-        self.path = Path(path).resolve()
+        self.path = path.resolve()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self._connect(_SQLITE_BUSY_SECONDS) as connection:
@@ -469,7 +469,7 @@ def open_database(home: Path, database_url: str = "") -> Database:
     """The database a service of ``home`` keeps: the PostgreSQL server ``database_url`` names, or a SQLite file in
     ``home``."""
 
-    return PostgresDatabase(database_url) if database_url else SqliteDatabase(Path(home) / SQLITE_FILE)
+    return PostgresDatabase(database_url) if database_url else SqliteDatabase(home / SQLITE_FILE)
 
 
 def utc_now() -> str:

@@ -116,12 +116,12 @@ class WhitelistDrift:
 
 def normalize_kernel_backend(kernel_backend: str) -> str:
     """Reduce a backend label to its canonical key."""
-    return (kernel_backend or "").strip().lower()
+    return kernel_backend.strip().lower()
 
 
 def parse_git_remote(url: str) -> str:
     """Extract ``owner/repo`` from an SSH or HTTPS remote URL."""
-    raw = (url or "").strip().removesuffix(".git")
+    raw = url.strip().removesuffix(".git")
     if not raw:
         return ""
     if "://" not in raw and ":" in raw:
@@ -169,7 +169,7 @@ def normalize_file_path(
     exists: Callable[[str], bool] | None = None,
 ) -> str:
     """Return a verified repo-relative POSIX path, or ``""``."""
-    candidate = (raw or "").strip().replace("\\", "/")
+    candidate = raw.strip().replace("\\", "/")
     if not candidate:
         return ""
     if os.path.isabs(candidate):
@@ -192,7 +192,7 @@ def normalize_file_path(
 def _tokens(text: str) -> list[str]:
     """Split an identifier into ordered lowercase tokens."""
     tokens: list[str] = []
-    for chunk in re.split(r"[^0-9A-Za-z]+", text or ""):
+    for chunk in re.split(r"[^0-9A-Za-z]+", text):
         for piece in re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+", chunk):
             word = piece.lower()
             if len(word) >= _MIN_TOKEN_LEN and not word.isdigit():

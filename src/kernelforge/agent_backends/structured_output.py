@@ -70,7 +70,7 @@ def structured_answer(result: AgentRunResult, model: type[AnswerT]) -> AnswerT:
             return model.model_validate(result.structured_output)
         except ValidationError as error:
             raise StructuredOutputError(f"the answer is not a {model.__name__}: {error}") from error
-    text = (result.text or "").strip()
+    text = result.text.strip()
     if not text:
         raise StructuredOutputError(f"the session returned no {model.__name__}")
     failure: ValidationError | None = None

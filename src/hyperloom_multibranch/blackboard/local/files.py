@@ -35,7 +35,7 @@ def session_file_mode(path: Path, shared: int) -> int:
     """The mode of a new session file at ``path``: ``shared`` below shared storage (judged before a missing parent is
     made), owner-only anywhere else."""
 
-    return shared if parent_is_shared(Path(path)) else OWNER_ONLY_MODE
+    return shared if parent_is_shared(path) else OWNER_ONLY_MODE
 
 
 def encode_json(value: object) -> bytes:
@@ -56,7 +56,6 @@ def publish_once(path: Path, data: bytes, *, group_read: bool = False) -> bool:
     ``600`` as the umask leaves it.
     """
 
-    path = Path(path)
     mode = session_file_mode(path, PUBLISHED_MODE)
     if group_read and mode == OWNER_ONLY_MODE:
         make_shared_dirs(path.parent)

@@ -57,7 +57,7 @@ def apply_serving_gate(
     # Export BEFORE the smoke, so a forge-fuse killed while serving still leaves an applicable patch.
     exported = _export_salvage_patch(
         out,
-        getattr(recipe, "source_file", ""),
+        recipe.source_file,
         repo_root=repo_root,
         pristine_dir=pristine_dir,
     )
@@ -106,14 +106,11 @@ def _run_serving_smoke(recipe, base_note: str, session: ServingSession, out: Pat
     """Wiring-check + CUDA-graph-ON serving smoke for ONE recipe."""
     flags = dict.fromkeys(recipe.env_flag.split(), "1")
     safe_id = _safe_artifact_id(recipe.pattern_id)
-    smoke_block = int(session.block_size) if int(session.block_size or 0) > 0 else None
-    smoke_mml = int(session.max_model_len) if int(session.max_model_len or 0) > 0 else 4096
+    smoke_block = session.block_size if session.block_size > 0 else None
+    smoke_mml = session.max_model_len if session.max_model_len > 0 else 4096
     # Cheapest gate first, and the only one that catches a fusion nothing calls: the smoke would boot, decode and
     # PASS, because stock code is what ran.
-    wiring = fused_symbol_invocation_evidence(
-        getattr(recipe, "source_file", ""),
-        getattr(recipe, "extra_files", ()),
-    )
+    wiring = fused_symbol_invocation_evidence(recipe.source_file, recipe.extra_files)
     if wiring.verdict == "not_wired":
         log.warning("fusion not wired into %s: %s", recipe.pattern_id, wiring.reason)
         note = _NOT_WIRED_NOTE.format(reason=wiring.reason)
@@ -182,7 +179,7 @@ def _export_salvage_patch(
         repo_root,
         FusionFiles(source_file),
         out / "fusion.patch",
-        pristine_dir=pristine_dir or None,
+        pristine_dir=pristine_dir,
     )
     if not artifacts.patch:
         return False
@@ -194,14 +191,14 @@ def _write_kernel_keep_checkpoint(out: Path, recipe, vr, *, repo_root: str = "")
     """Persist a micro KEEP so a killed forge-fuse process can still be salvaged."""
     payload = {
         "kept": True,
-        "kernel_speedup": getattr(vr, "kernel_speedup", None),
-        "eager_us": getattr(vr, "eager_us", None),
-        "fused_us": getattr(vr, "fused_us", None),
-        "env_flag": getattr(recipe, "env_flag", ""),
-        "pattern_id": getattr(recipe, "pattern_id", ""),
-        "source_file": getattr(recipe, "source_file", ""),
+        "kernel_speedup": vr.kernel_speedup,
+        "eager_us": vr.eager_us,
+        "fused_us": vr.fused_us,
+        "env_flag": recipe.env_flag,
+        "pattern_id": recipe.pattern_id,
+        "source_file": recipe.source_file,
         "repo_root": repo_root,
-        "note": getattr(vr, "note", ""),
+        "note": vr.note,
     }
     with contextlib.suppress(OSError):
         atomic_write_json(out / KERNEL_KEEP_CHECKPOINT, payload, fmt=JsonFormat(trailing_newline=True), options=DURABLE)

@@ -82,8 +82,8 @@ class SearchPolicyEngine:
 
         ``diversify_after`` is how many rounds without a new best turn the search away from the current line.
         """
-        diversify_at = max(1, int(diversify_after))
-        empty_diffs = max(0, int(recent.consecutive_no_changes))
+        diversify_at = max(1, diversify_after)
+        empty_diffs = max(0, recent.consecutive_no_changes)
         window_gain_ratio = recent.window_gain_ratio
         window_gain = None if window_gain_ratio is None else float(window_gain_ratio)
         if window_gain is not None and not math.isfinite(window_gain):

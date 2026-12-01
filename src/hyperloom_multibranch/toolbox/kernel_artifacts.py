@@ -292,7 +292,7 @@ def _read(data: bytes, which: str) -> _Table:
 
 
 def _shape_key(env: str, header: Sequence[str], configs: Path | None) -> tuple[str, ...]:
-    root = image_configs() if configs is None else Path(configs)
+    root = image_configs() if configs is None else configs
     variable = read_variables(root.parent / "jit" / "core.py").get(env)
     key = None if variable is None else table_key(root, variable.tuned, header)
     if not key:

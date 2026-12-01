@@ -142,9 +142,9 @@ def _policy_or_env(value: float | None, name: str, default: float, *, cast: Call
     return value if value is not None else _env_number(name, default, cast=cast)
 
 
-def is_api_failure(result: Any) -> bool:
+def is_api_failure(result: AgentRunResult) -> bool:
     """Whether this session ended because the API failed, not because it answered."""
-    reason = str(getattr(result, "end_reason", "") or "").strip()
+    reason = result.end_reason.strip()
     if reason in TERMINAL_END_REASONS:
         return False
     return reason.startswith(API_FAILURE_PREFIX) or reason == EXHAUSTED_END_REASON
@@ -201,7 +201,7 @@ def _delay_for(
 
 def _supports_resume(backend: Any) -> bool:
     """Whether this provider can continue an existing session."""
-    return bool(getattr(backend.capabilities, "resumable", False) and hasattr(backend, "resume"))
+    return backend.capabilities.resumable and hasattr(backend, "resume")
 
 
 def _merged(
@@ -360,7 +360,7 @@ async def run_session_with_api_resume(
 
     attempt = 0
     while is_api_failure(result) and attempt < resume_budget:
-        session_id = str(result.session_id or "").strip()
+        session_id = result.session_id.strip()
         if not session_id or not _supports_resume(backend):
             log.error(
                 "agent session ended on an API failure with no resumable handle (provider=%s session=%r): %s",

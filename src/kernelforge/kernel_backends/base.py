@@ -25,7 +25,7 @@ _AITER_TASK_TYPES = {"image_kernel", "repository"}
 
 def _is_aiter_operator(task_type: str, source_paths: list[str] | None) -> bool:
     """True when the task optimizes an AITER-framework operator."""
-    if (task_type or "").strip().lower() not in _AITER_TASK_TYPES:
+    if task_type.strip().lower() not in _AITER_TASK_TYPES:
         return False
     return any("aiter" in Path(str(p)).parts for p in (source_paths or []))
 
@@ -46,7 +46,7 @@ def build_single_kernel_backend_prompt(
     (on by default) every level is a one-line pointer instead of an inlined
     map. Returns the prompt text, or "" for an unknown kernel_backend.
     """
-    backend = (kernel_backend_name or "").strip()
+    backend = kernel_backend_name.strip()
     module_path = KERNEL_BACKEND_PROMPT_MODULES.get(backend)
     if module_path is None:
         return ""
@@ -57,7 +57,7 @@ def build_single_kernel_backend_prompt(
     language = resolve_language_dirs(backend, root)
     frameworks = ["aiter"] if backend == "aiter" or _is_aiter_operator(task_type, source_paths) else []
     # Experimental ablation-only knob (off by default): see Config.include_mori_kb.
-    if getattr(config, "include_mori_kb", False):
+    if config.include_mori_kb:
         frameworks.append("mori")
 
     knowledge = build_forge_knowledge(
@@ -65,7 +65,7 @@ def build_single_kernel_backend_prompt(
         gpu_target=config.gpu_target,
         language=language,
         frameworks=frameworks,
-        defer_all=bool(getattr(config, "defer_knowledge_maps", False)),
+        defer_all=config.defer_knowledge_maps,
     )
 
     # The backend is resolved here and nowhere else, so this is the one place that can pair a prompt with the gate the

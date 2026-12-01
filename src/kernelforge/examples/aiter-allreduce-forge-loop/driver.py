@@ -188,7 +188,7 @@ def _validate_suite_tp(name: str, tp: int) -> None:
 
 def parse_shape(spec: str) -> tuple[list[Case], dict]:
     """Parse a ``key=value,...`` shape string into concrete cases."""
-    spec_norm = (spec or "").strip().lower()
+    spec_norm = spec.strip().lower()
     if spec_norm == "default":
         return [Case("raw", 1, 7168, "bf16")], {"tp": str(DEFAULT_TP)}
     if spec_norm == "":
@@ -205,7 +205,7 @@ def parse_shape(spec: str) -> tuple[list[Case], dict]:
         return builder("bf16"), {"tp": str(DEFAULT_TP), "suite": name}
 
     kv: dict[str, str] = {}
-    for part in (spec or "").split(","):
+    for part in spec.split(","):
         part = part.strip()
         if not part:
             continue

@@ -59,12 +59,10 @@ def _version_distance(target: Version, candidate: Version) -> tuple[int, ...]:
 
 
 def _gpu_affinity(target: str, candidate: str) -> int:
-    target_value = str(target or "").strip().lower()
-    candidate_value = str(candidate or "").strip().lower()
-    if candidate_value == target_value:
+    if candidate == target:
         return 3
-    target_isa = canon_arch(target_value)
-    if target_isa and target_isa == canon_arch(candidate_value):
+    target_isa = canon_arch(target)
+    if target_isa and target_isa == canon_arch(candidate):
         return 2
     return 1
 

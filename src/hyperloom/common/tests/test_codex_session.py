@@ -257,8 +257,7 @@ def _install_fake_sdk(
         },
     )
     monkeypatch.setattr(cs, "load_codex_sdk", lambda: fake_sdk)
-    if hasattr(cs, "_probe_codex_sandbox_capability"):
-        monkeypatch.setattr(cs, "_probe_codex_sandbox_capability", lambda **_kwargs: True)
+    monkeypatch.setattr(cs, "_probe_codex_sandbox_capability", lambda **_kwargs: True)
     return record
 
 

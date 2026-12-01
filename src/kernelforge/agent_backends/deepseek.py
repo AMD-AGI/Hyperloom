@@ -62,7 +62,7 @@ class DeepSeekHarnessExecutionError(DeepSeekHarnessBackendError):
 
     def __init__(self, *args: Any, session_id: str = "") -> None:
         super().__init__(*args)
-        self.session_id = str(session_id or "")
+        self.session_id = session_id
 
 
 _READ_ONLY = "read-only"

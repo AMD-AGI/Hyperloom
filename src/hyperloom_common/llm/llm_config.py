@@ -464,7 +464,7 @@ def resolve_forge_llm_model(
     explicit_model = (explicit or "").strip()
     if explicit_model:
         return explicit_model
-    backend = (agent_backend or "").strip().lower()
+    backend = agent_backend.strip().lower()
     if backend == AGENT_BACKEND_CODEX:
         return str(source.get("CODEX_MODEL") or "").strip() or DEFAULT_CODEX_MODEL
     if backend == AGENT_BACKEND_DEEPSEEK:

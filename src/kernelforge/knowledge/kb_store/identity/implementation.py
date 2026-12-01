@@ -59,7 +59,7 @@ _TAG_V_PREFIX = re.compile(r"^v(?=\d)")
 
 def canonical_owner_framework(value: str) -> str:
     """Canonicalize source-owner names shared by page and path identity."""
-    owner = str(value or "").strip().lower().replace("-", "_")
+    owner = value.strip().lower().replace("-", "_")
     if owner in _NO_FRAMEWORK_SENTINELS:
         return _UNKNOWN
     return _OWNER_ALIASES.get(owner, owner)
@@ -149,7 +149,7 @@ def normalize_operator_name(value: str) -> str:
     Both spellings have to land on one page, or the same kernel accumulates two
     half-filled histories and each campaign starts from the emptier one.
     """
-    name = str(value or "").strip()
+    name = value.strip()
     if "::" in name:
         name = name.rsplit("::", 1)[-1]
     name = _strip_balanced_template_arguments(name)
@@ -248,13 +248,7 @@ def derive_implementation_symbols(
     """Derive stable symbols from the declared implementation entry points."""
 
     def stable(names: Iterable[str]) -> set[str]:
-        return {
-            value
-            for name in names
-            if (value := str(name or "").strip())
-            and _STABLE_SYMBOL_RE.fullmatch(value)
-            and not _ITANIUM_MANGLED_RE.match(value)
-        }
+        return {name for name in names if _STABLE_SYMBOL_RE.fullmatch(name) and not _ITANIUM_MANGLED_RE.match(name)}
 
     sources = _declared_source_texts(
         kernel_path=kernel_path,
@@ -263,13 +257,8 @@ def derive_implementation_symbols(
         source_contents=source_contents,
     )
     source_symbols: set[str] = set()
-    try:
-        for source in sources:
-            source_symbols.update(stable(derive_kernel_names(source)))
-    except OSError:
-        # Reading the sources is strict above; naming symbols inside them is best-effort, and a source that names
-        # none leaves the path identity to tell the implementations apart.
-        pass
+    for source in sources:
+        source_symbols.update(stable(derive_kernel_names(source)))
     return sorted(source_symbols)
 
 

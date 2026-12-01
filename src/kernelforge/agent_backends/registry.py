@@ -170,7 +170,7 @@ def select_default_agent_provider(preferred_model: str = "") -> AgentProvider:
 
     discover_agent_providers()
     failures: list[str] = []
-    model = (preferred_model or "").strip()
+    model = preferred_model.strip()
 
     def _holds(provider: AgentProvider, predicate: Callable[[], bool]) -> bool:
         """Answer one provider predicate, counting a raising provider as a "no"."""

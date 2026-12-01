@@ -29,7 +29,7 @@ class FileMismatch(StorageContractError):
 
 
 def file_sha256(value: str) -> str:
-    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+    if not _SHA256_RE.fullmatch(value):
         raise StorageContractError("a file is named by the sha256 of its content, 64 lowercase hex characters")
     return value
 

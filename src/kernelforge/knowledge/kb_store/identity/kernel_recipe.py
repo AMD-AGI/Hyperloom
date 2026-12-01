@@ -65,7 +65,7 @@ class KernelRecipeIdentity:
 
 
 def _validate_scheme(value: str) -> str:
-    if not isinstance(value, str) or not _SCHEME_RE.fullmatch(value) or len(value.encode("ascii")) > 64:
+    if not _SCHEME_RE.fullmatch(value) or len(value.encode("ascii")) > 64:
         raise ValueError(
             "scheme_name must be 1-64 lowercase ASCII characters, "
             "start with a letter, and contain only letters, digits, '.', '_', '+', or '-'"
@@ -74,7 +74,7 @@ def _validate_scheme(value: str) -> str:
 
 
 def _validate_identity_segment(name: str, value: str) -> str:
-    if not isinstance(value, str) or not _IDENTITY_SEGMENT_RE.fullmatch(value) or len(value.encode("ascii")) > 256:
+    if not _IDENTITY_SEGMENT_RE.fullmatch(value) or len(value.encode("ascii")) > 256:
         raise ValueError(
             f"KernelRecipeIdentity.{name} must be 1-256 lowercase ASCII characters and "
             "contain only letters, digits, '.', '_', '+', or '-'"

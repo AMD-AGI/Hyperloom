@@ -225,7 +225,7 @@ class OutcomeMixin:
         checkpoint_metadata: dict | None = None,
     ) -> bool:
         """Synchronize one completed attempt into live and durable control state."""
-        plan = (plan or "").strip()
+        plan = plan.strip()
 
         try:
             if decision_label is None:
@@ -302,7 +302,7 @@ class OutcomeMixin:
             ITERATION_RESULT,
             result.iteration,
             decision=resolved_decision,
-            plan=(plan or "").strip()[:120] or None,
+            plan=plan.strip()[:120] or None,
             # The mode this iteration actually ran under, which is the direction identity the empty-diff streak is
             # counted against.
             search_mode=self.run_state.search_mode,
@@ -405,7 +405,7 @@ class OutcomeMixin:
 
     def _loop_measured_a_negative(self, decision: str, result: IterationResult, session_sink: dict) -> bool:
         """Whether the LOOP itself saw something come out worse this iteration."""
-        label = (decision or "").strip().upper()
+        label = decision.strip().upper()
         if label not in _LABELS_WITHOUT_A_MEASURED_NEGATIVE:
             return True
         if label != "KEEP" and result.mean_case_speedup is not None:
@@ -594,7 +594,7 @@ class OutcomeMixin:
         )
 
     def _record_ledger_iteration(
-        self, result, frame: _IterationFrame, *, iteration_diff_summary, commit_hash, attempt_diff
+        self, result: IterationResult, frame: _IterationFrame, *, iteration_diff_summary, commit_hash, attempt_diff
     ) -> None:
         """Record what this iteration decided, and the evidence behind it, in the experience ledger."""
         iteration, session_sink = frame.iteration, frame.session_sink
@@ -613,7 +613,7 @@ class OutcomeMixin:
                 outcome = f"REVERT (correct but not faster): mean case speedup={speedup_txt} vs best={best_txt}"
             error_text = (
                 session_sink.get("findings", "")
-                or getattr(result, "error_output", "")
+                or result.error_output
                 or (result.validation_summary if not result.validation_passed else "")
             )
             self.ledger.record_iteration(
@@ -625,7 +625,7 @@ class OutcomeMixin:
 
     def _archive_attempt(
         self,
-        result,
+        result: IterationResult,
         attempt: _Attempt,
         frame: _IterationFrame,
         *,
@@ -645,8 +645,8 @@ class OutcomeMixin:
         if getattr(self, "archive", None) is not None and (commit_hash or attempt_diff):
             try:
                 decision = decision_label
-                validation_text = result.validation_summary or ""
-                if getattr(result, "error_output", ""):
+                validation_text = result.validation_summary
+                if result.error_output:
                     validation_text = f"{validation_text}\n\n{result.error_output}".strip()
                 archived_path = self.archive.record(
                     CandidateRecord(

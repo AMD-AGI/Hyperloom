@@ -39,10 +39,7 @@ SPLITK_TRIAL_SCRIPT_KEY = "a8w8_blockscale"
 
 def _profile_has_derivable_shapes(ctx: TuneContext) -> bool:
     """True when the model config carries enough dims to derive dense shapes."""
-    profile = getattr(ctx, "profile", None)
-    if profile is None:
-        return False
-    return int(getattr(profile, "hidden_size", 0) or 0) >= 1 and int(getattr(profile, "intermediate_size", 0) or 0) >= 1
+    return ctx.profile.hidden_size >= 1 and ctx.profile.intermediate_size >= 1
 
 
 def validate_dense_tuner_inputs(ctx: TuneContext, script_key: str, *, script_label: str) -> str | None:
@@ -50,10 +47,10 @@ def validate_dense_tuner_inputs(ctx: TuneContext, script_key: str, *, script_lab
     if find_tuner_script(script_key) is None:
         return f"aiter {script_label} tuner script not found"
     if (
-        getattr(ctx, "shapes_manifest", None)
+        ctx.shapes_manifest
         or ctx.untuned_csv
         or ctx.shapes_json
-        or getattr(ctx, "demand_json", None)
+        or ctx.demand_json
         or _profile_has_derivable_shapes(ctx)
     ):
         return None
@@ -241,11 +238,10 @@ def _invoke_tuner(
     if not _tr.is_isolation_enabled():
         from ..dense_shapes import compute_decode_m_values
 
-        thorough = getattr(ctx, "thorough", False)
         budget = ChunkBudget(
             time.time() + ctx.timeout_s,
             ctx.mp,
-            _DEMAND_PER_SHAPE_COST_THOROUGH_S if thorough else _DEMAND_PER_SHAPE_COST_S,
+            _DEMAND_PER_SHAPE_COST_THOROUGH_S if ctx.thorough else _DEMAND_PER_SHAPE_COST_S,
             _DEMAND_RESERVE_S,
             time.time,
         )
@@ -253,11 +249,11 @@ def _invoke_tuner(
         return run_dense_chunks(invocation, budget, decode_m, run_subprocess)
     # Per-shape process isolation + provenance-keyed fault blocklist.
     blocklist = _tr.FaultBlocklist(
-        getattr(ctx, "faulted_blocklist_path", None),
+        None,
         {
             "gpu_type": ctx.gpu_type,
-            "quant_type": getattr(ctx, "quant_type", ""),
-            "tp": getattr(ctx, "tp", 1),
+            "quant_type": ctx.quant_type,
+            "tp": ctx.tp,
             "tuner": tuner_name,
         },
     )
@@ -266,16 +262,11 @@ def _invoke_tuner(
             invocation,
             _tr.IsolationGuard(
                 outer_timeout_s=ctx.timeout_s,
-                gpu_ids=_gpu_ids(ctx),
+                gpu_ids=ctx.gpu_ids,
                 blocklist=blocklist,
             ),
         )
     )
-
-
-def _gpu_ids(ctx: TuneContext) -> str:
-    """The cards a trial may run on; a context built without them leaves the choice to the trial."""
-    return getattr(ctx, "gpu_ids", "") or ""
 
 
 def _splitk_support_fn(script_key: str, ctx: TuneContext):
@@ -292,7 +283,7 @@ def _splitk_support_fn(script_key: str, ctx: TuneContext):
 
     # Pin the in-process trial dispatch to the tuner's assigned card; on a shared node the assigned GPU
     # may not be device 0.
-    return make_support_fn(op=script_key, gpu_ids=_gpu_ids(ctx))
+    return make_support_fn(op=script_key, gpu_ids=ctx.gpu_ids)
 
 
 def _splitk_rel_norm_fn(script_key: str, ctx: TuneContext) -> RelNormFn | None:
@@ -304,7 +295,7 @@ def _splitk_rel_norm_fn(script_key: str, ctx: TuneContext) -> RelNormFn | None:
         return None
     from ..aiter_splitk_validate import make_rel_norm_fn
 
-    return make_rel_norm_fn(op=script_key, gpu_ids=_gpu_ids(ctx))
+    return make_rel_norm_fn(op=script_key, gpu_ids=ctx.gpu_ids)
 
 
 def _serve_safe_limit(script_key: str, ctx: TuneContext) -> _SplitKLimit:
@@ -538,7 +529,7 @@ def _tuned_result(spec: DenseTunerSpec, ctx: TuneContext, work_dir: Path, run: _
         candidate=force_candidate,
         shape_results=shape_results,
         dropped_inaccurate=[dropped_row_record(r) for r in accuracy.dropped],
-        graph_retime=retime_table(artifact, profile_csv, limit, RetimeTarget(script_key, _gpu_ids(ctx), run.deadline)),
+        graph_retime=retime_table(artifact, profile_csv, limit, RetimeTarget(script_key, ctx.gpu_ids, run.deadline)),
     )
     return _with_shortfall(result, run.shortfall)
 
@@ -647,7 +638,7 @@ def _deployed_columns(header: list[str]) -> _DeployedColumns | None:
     exactly, the cap would return early and pass unsafe splitK rows through
     unchanged -> serve crash.
     """
-    index = {str(name).strip().lower(): position for position, name in enumerate(header)}
+    index = {name.strip().lower(): position for position, name in enumerate(header)}
     try:
         return _DeployedColumns(index["m"], index["n"], index["k"], index["splitk"], index.get("libtype"))
     except KeyError:
@@ -660,7 +651,7 @@ def _forwards_splitk(row: list[str], libtype: int | None, forwarding_libtypes: f
         # No libtype column to check against a contract that is keyed on it;
         # treat as non-forwarding, matching the fail-closed default.
         return False
-    return str(row[libtype]).strip().lower() in forwarding_libtypes
+    return row[libtype].strip().lower() in forwarding_libtypes
 
 
 def _cap_splitk_to_serve_safe(

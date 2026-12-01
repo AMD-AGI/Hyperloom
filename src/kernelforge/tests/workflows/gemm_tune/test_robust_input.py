@@ -38,7 +38,7 @@ def stub_fp8_dtype(monkeypatch):
 
 def _ctx(tmp_path: Path, **overrides) -> TuneContext:
     base = dict(
-        profile=None,
+        profile=ModelProfile(model_path="/fake"),
         framework="sglang",
         precision="fp8",
         quant_type="blockscale",

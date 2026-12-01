@@ -164,12 +164,9 @@ def extract_input_dtypes(kernel_source: str, func: str, lang: str) -> dict[str, 
 # --------------------------------------------------------------------------- #
 def _measurement_line(metric: dict[str, Any]) -> str:
     """State the speedup with the two timings it was computed from."""
-    speedup = metric.get("speedup")
-    best = metric.get("wall_ms")
-    baseline = metric.get("baseline_wall_ms")
-    if not isinstance(speedup, (int, float)):
-        return "- Speedup: not recorded\n"
-    line = f"- Speedup: {float(speedup):.6g}x"
+    best = metric["wall_ms"]
+    baseline = metric["baseline_wall_ms"]
+    line = f"- Speedup: {metric['speedup']:.6g}x"
     if isinstance(best, (int, float)) and isinstance(baseline, (int, float)):
         line += f" ({float(best):.4g} ms vs {float(baseline):.4g} ms)"
     return line + "\n"
@@ -182,18 +179,18 @@ def _experience_markdown(
     patch_name: str,
 ) -> str:
     """Render one recorded run for a reader."""
-    metric = knowledge.get("metric") if isinstance(knowledge.get("metric"), dict) else {}
-    kernel = knowledge.get("task_id") or canonical_id
-    snr = metric.get("snr_db")
-    changed = knowledge.get("changed_files") or []
-    sources = knowledge.get("source_files") or []
-    dtypes = knowledge.get("dtypes") or []
+    metric = knowledge["metric"]
+    kernel = knowledge["task_id"] or canonical_id
+    snr = metric["snr_db"]
+    changed = knowledge["changed_files"]
+    sources = knowledge["source_files"]
+    dtypes = knowledge["dtypes"]
 
     head = [f"# {canonical_id}\n\n", f"- Task: `{kernel}`\n"]
     head.append(_measurement_line(metric))
     if isinstance(snr, (int, float)):
         head.append(f"- Correctness: SNR {float(snr):.1f} dB\n")
-    if metric.get("gpu_arch"):
+    if metric["gpu_arch"]:
         head.append(f"- Compiled for: {metric['gpu_arch']}\n")
     if changed:
         head.append(f"- Changed files: {', '.join(str(p) for p in changed)}\n")
@@ -205,10 +202,10 @@ def _experience_markdown(
         ("Recipe", "recipe"),
         ("Lessons", "lessons"),
     ):
-        body.append(f"\n## {title}\n\n{str(knowledge.get(key) or '(not recorded)')}\n")
+        body.append(f"\n## {title}\n\n{knowledge[key] or '(not recorded)'}\n")
 
     body.append("\n## Implementation\n\n")
-    body.append(f"- Signature: `{knowledge.get('implementation_signature') or ''}`\n")
+    body.append(f"- Signature: `{knowledge['implementation_signature']}`\n")
     if sources:
         body.append(f"- Source files: {', '.join(str(p) for p in sources)}\n")
     if dtypes:
@@ -285,7 +282,7 @@ def _write_run_experience_impl(
     reused = outcome.reused_speedup
     if isinstance(reused, (int, float)) and math.isfinite(float(reused)) and this_speedup <= float(reused):
         return {"written": False, "reason": "no_improvement_over_reuse"}
-    if not (outcome.cumulative_diff or "").strip():
+    if not outcome.cumulative_diff.strip():
         return {"written": False, "reason": "empty_diff"}
 
     # Deterministic identity (never LLM-inferred, so the address is stable).
@@ -351,7 +348,7 @@ def _implementation_identity(kernel: LoopKernel, outcome: RunOutcome, framework:
     """The implementation the run was measured against: the campaign's own record of it, or one computed here."""
     signature, identity = outcome.implementation_signature, outcome.implementation_identity
     if signature and identity:
-        signature, identity = str(signature), dict(identity)
+        identity = dict(identity)
         if hash_implementation_identity(identity) != signature:
             raise ValueError("implementation identity override does not match its signature")
         return signature, identity

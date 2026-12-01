@@ -18,7 +18,7 @@ _LEADING = re.compile(r"^[^a-z0-9_]+")
 
 def segment(value: str, *, fallback: str) -> str:
     """Fold a free-form value into one identity dimension."""
-    folded = _DISALLOWED.sub("-", str(value or "").strip().lower())
+    folded = _DISALLOWED.sub("-", value.strip().lower())
     folded = _LEADING.sub("", folded).strip("-")
     if not folded:
         folded = fallback
@@ -27,7 +27,7 @@ def segment(value: str, *, fallback: str) -> str:
 
 def framework_version(framework: str) -> str:
     """Return a canonical installed-framework version for a record identity."""
-    name = str(framework or "").strip().lower()
+    name = framework.strip().lower()
     try:
         installed = metadata.version(name) if name and name != UNKNOWN_SEGMENT else ""
     except metadata.PackageNotFoundError:

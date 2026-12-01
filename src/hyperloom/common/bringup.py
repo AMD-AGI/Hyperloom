@@ -155,9 +155,9 @@ def render_excerpt(
     Returns:
         Excerpt: The redacted window and the byte range it covers.
     """
-    span = max(1, int(width))
+    span = max(1, width)
     lead = int(span * _ANCHOR_LEAD)
-    start = max(0, min(int(anchor), len(text)) - lead)
+    start = max(0, min(anchor, len(text)) - lead)
     end = min(len(text), start + span)
     return Excerpt(
         text=redact(text[start:end], roots=redact_roots).strip(),

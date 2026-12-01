@@ -116,8 +116,7 @@ def compute_dense_m_values(
     max_model_len: int = 0,
 ) -> list[int]:
     """Compute M (batch) values to tune."""
-    conc = int(conc or 64)
-    isl = int(isl or 0)
+    conc = conc or 64
 
     if thorough:
         m_set = set(_SGLANG_CUDAGRAPH_BS_THOROUGH)

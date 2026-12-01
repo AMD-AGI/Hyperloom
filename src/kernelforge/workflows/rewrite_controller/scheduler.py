@@ -147,8 +147,8 @@ def dispatch_prepared_tasks(
             _report()
             continue
 
-        now = float(clock())
-        remaining = float(controller_deadline_unix) - now
+        now = clock()
+        remaining = controller_deadline_unix - now
         if remaining < MIN_TASK_START_REMAINING_SEC:
             stopped_for_budget = True
             for pending in tasks[index:]:
@@ -166,10 +166,7 @@ def dispatch_prepared_tasks(
             _report()
             break
 
-        task_deadline = min(
-            float(controller_deadline_unix),
-            now + FORGE_LOOP_BUDGET_SEC,
-        )
+        task_deadline = min(controller_deadline_unix, now + FORGE_LOOP_BUDGET_SEC)
         results.append(
             dispatch_single_task(
                 task_dir,

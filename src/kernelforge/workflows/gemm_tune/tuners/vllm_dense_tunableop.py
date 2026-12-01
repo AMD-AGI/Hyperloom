@@ -279,7 +279,7 @@ class VllmDenseTunableopTuner(BaseTuner):
     env_var = TUNER_ENV_VARS["vllm_dense_tunableop"]
 
     def validate(self) -> str | None:
-        if not (self.ctx.tunableop_input or self.ctx.shapes_json or getattr(self.ctx, "demand_json", None)):
+        if not (self.ctx.tunableop_input or self.ctx.shapes_json or self.ctx.demand_json):
             return (
                 "Requires --tunableop-input (from PYTORCH_TUNABLEOP_RECORD_UNTUNED=1), "
                 "--shapes-json, or --demand for GEMM shapes"

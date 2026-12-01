@@ -199,7 +199,7 @@ def _writable_root_overrides(writable_roots: Sequence[Path]) -> tuple[str, ...]:
     """Widen the ``workspace_write`` sandbox to the given roots."""
     if not writable_roots:
         return ()
-    roots = [str(Path(root).resolve()) for root in writable_roots]
+    roots = [str(root.resolve()) for root in writable_roots]
     return (f"sandbox_workspace_write.writable_roots={json.dumps(roots)}",)
 
 
@@ -313,7 +313,7 @@ def _probe_codex_sandbox_capability(*, source: Mapping[str, str], roots: Sequenc
     if not bwrap:
         return False
     # Codex skips a writable root that does not exist, so there is nothing to write there.
-    present_roots = tuple(resolved for resolved in (Path(root).resolve() for root in roots) if resolved.exists())
+    present_roots = tuple(resolved for resolved in (root.resolve() for root in roots) if resolved.exists())
     try:
         cache_key = _bwrap_probe_cache_key(bwrap, source, present_roots)
     except OSError:
@@ -381,11 +381,11 @@ def _codex_home_parent(
         return parent
 
     for root in writable_roots:
-        candidate = Path(root).resolve()
+        candidate = root.resolve()
         if candidate.is_dir() and not _path_is_in_source_tree(candidate, source):
             return candidate
 
-    fallback = Path(cwd).resolve()
+    fallback = cwd.resolve()
     if not fallback.is_dir():
         raise CodexSessionUnavailableError(f"Codex cwd is not a directory: {fallback}")
     if _path_is_in_source_tree(fallback, source):
@@ -399,21 +399,16 @@ def _codex_home_parent(
 def _cleanup_codex_home(temporary: tempfile.TemporaryDirectory[str]) -> None:
     """Remove exactly one generated CODEX_HOME despite transient late writers."""
     path = Path(temporary.name)
-    timeout = max(0.0, _CODEX_HOME_CLEANUP_TIMEOUT_SEC)
-    grace = max(0.0, _CODEX_HOME_CLEANUP_GRACE_SEC)
-    settle = max(0.0, _CODEX_HOME_CLEANUP_SETTLE_SEC)
-    initial_backoff = max(0.001, _CODEX_HOME_CLEANUP_INITIAL_BACKOFF_SEC)
-    maximum_backoff = max(initial_backoff, _CODEX_HOME_CLEANUP_MAX_BACKOFF_SEC)
+    timeout = _CODEX_HOME_CLEANUP_TIMEOUT_SEC
     deadline = time.monotonic() + timeout
 
     def _sleep_within_deadline(duration: float) -> None:
-        remaining = max(0.0, deadline - time.monotonic())
-        delay = min(max(0.0, duration), remaining)
+        delay = min(duration, max(0.0, deadline - time.monotonic()))
         if delay:
             time.sleep(delay)
 
-    _sleep_within_deadline(grace)
-    backoff = initial_backoff
+    _sleep_within_deadline(_CODEX_HOME_CLEANUP_GRACE_SEC)
+    backoff = _CODEX_HOME_CLEANUP_INITIAL_BACKOFF_SEC
     last_status = "still-present"
     while True:
         try:
@@ -429,7 +424,7 @@ def _cleanup_codex_home(temporary: tempfile.TemporaryDirectory[str]) -> None:
             last_status = "removed"
 
         if not path.exists():
-            _sleep_within_deadline(settle)
+            _sleep_within_deadline(_CODEX_HOME_CLEANUP_SETTLE_SEC)
             if not path.exists():
                 return
             last_status = "recreated-by-late-writer"
@@ -437,7 +432,7 @@ def _cleanup_codex_home(temporary: tempfile.TemporaryDirectory[str]) -> None:
         if time.monotonic() >= deadline:
             raise CodexHomeCleanupError(path, f"{last_status}-after-{timeout:g}s")
         _sleep_within_deadline(backoff)
-        backoff = min(maximum_backoff, backoff * 2)
+        backoff = min(_CODEX_HOME_CLEANUP_MAX_BACKOFF_SEC, backoff * 2)
 
 
 @contextlib.contextmanager
@@ -515,7 +510,6 @@ class CodexSessionConfig:
     shell_tool: bool = True
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "cwd", Path(self.cwd))
         object.__setattr__(self, "writable_roots", tuple(self.writable_roots))
 
 
@@ -661,8 +655,6 @@ class CodexSession:
 
     async def _open_thread(self) -> Any:
         """Return the open conversation, opening one on first use."""
-        if self._client is None or self._sdk is None:
-            raise CodexSessionError("Codex session is not started; call start() first")
         if self._thread is None:
             self._thread = await self._client.thread_start(
                 approval_mode=self._sdk.ApprovalMode.deny_all,

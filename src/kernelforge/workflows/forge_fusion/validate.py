@@ -177,7 +177,7 @@ def classify_compile_error(error: str, recipe: Optional[Recipe] = None) -> str:
     fails to build on ROCm, and the loop must learn to author a ROCm-native Triton
     kernel instead of reusing it.
     """
-    e = (error or "").lower()
+    e = error.lower()
     if any(m in e for m in _CUDA_ONLY_MARKERS):
         return (
             "The fused op is CUDA-only (pulls in e.g. cuda_bf16.h, like sglang's "
@@ -203,7 +203,7 @@ def classify_bench_skip(reason: str) -> str:
     backend on ROCm for hybrid models, so the microbench is unavailable and the
     speedup is treated as unverified (NOT a failure) — parity remains the gate.
     """
-    r = (reason or "").lower()
+    r = reason.lower()
     if any(m in r for m in _MAMBA_MARKERS):
         return (
             "bench_one_batch cannot initialize the Mamba/SSM backend on ROCm, so "
@@ -222,9 +222,8 @@ def implausible_speedup_reason(speedup: float) -> str:
     measurement, dropped its ceiling and silently took fusion's only anomaly
     check with it.
     """
-    value = float(speedup)
-    if not math.isfinite(value) or value > MAX_PLAUSIBLE_SPEEDUP:
-        return f"microbench speedup {value:.6f}x exceeds the {MAX_PLAUSIBLE_SPEEDUP}x absolute plausibility ceiling"
+    if not math.isfinite(speedup) or speedup > MAX_PLAUSIBLE_SPEEDUP:
+        return f"microbench speedup {speedup:.6f}x exceeds the {MAX_PLAUSIBLE_SPEEDUP}x absolute plausibility ceiling"
     return ""
 
 
@@ -240,12 +239,11 @@ def launch_regression_reason(eager_launches: Optional[int], fused_launches: Opti
     """
     if eager_launches is None or fused_launches is None:
         return ""
-    eager, fused = int(eager_launches), int(fused_launches)
-    if fused < eager:
+    if fused_launches < eager_launches:
         return ""
-    verdict = "removes no launches" if fused == eager else "ADDS launches"
+    verdict = "removes no launches" if fused_launches == eager_launches else "ADDS launches"
     return (
-        f"the fused path {verdict}: {eager} -> {fused} per decode step. Fusion is "
+        f"the fused path {verdict}: {eager_launches} -> {fused_launches} per decode step. Fusion is "
         f"paid for in launches, not in the timing of the chain alone; find what "
         f"the fused path launches in addition to the kernel you wrote"
     )
@@ -273,12 +271,12 @@ def launch_count(value: Any) -> Optional[int]:
 
 def _tail(text: str, n: int = 400) -> str:
     """Last ``n`` chars of an error blob, single-lined for compact notes."""
-    return " ".join((text or "").split())[-n:]
+    return " ".join(text.split())[-n:]
 
 
 def _kernel_match_key(name: str) -> str:
     """One kernel name reduced to a form two profilers can agree on."""
-    return " ".join(str(name or "").split()).lower()
+    return " ".join(name.split()).lower()
 
 
 def _same_kernel(expected: str, observed: str) -> bool:
@@ -653,7 +651,7 @@ class HarnessKernelRunner:
         # tree outright rather than leaving it to be inferred.
         if self.framework_root:
             env["FORGE_FUSION_FRAMEWORK_ROOT"] = self.framework_root
-        env.update({k: str(v) for k, v in self.env_flags.items()})
+        env.update(self.env_flags)
         try:
             proc = subprocess.run(
                 ["python3", self.harness_path],
@@ -720,12 +718,12 @@ def _parse_harness_json(stdout: str, stderr: str, returncode: int) -> dict:
     On any parse failure the harness output tail becomes a compile error so the
     loop still learns something instead of crashing.
     """
-    for line in reversed((stdout or "").splitlines()):
+    for line in reversed(stdout.splitlines()):
         line = line.strip()
         if line.startswith("{") and line.endswith("}"):
             try:
                 return json.loads(line)
             except json.JSONDecodeError:
                 continue
-    tail = _tail((stdout or "") + "\n" + (stderr or ""))
+    tail = _tail(stdout + "\n" + stderr)
     return {"compiled": False, "is_triton": False, "error": f"harness produced no JSON (rc={returncode}): {tail}"}

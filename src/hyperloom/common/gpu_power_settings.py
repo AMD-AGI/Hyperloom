@@ -239,11 +239,7 @@ class DeclaredPowerSettings:
 
 def reading_matches(got: Any, want: float) -> bool:
     """Whether a numeric reading is the declared value, within the rounding amd-smi readings carry."""
-    return (
-        isinstance(got, (int, float))
-        and not isinstance(got, bool)
-        and abs(float(got) - float(want)) <= _READING_TOLERANCE
-    )
+    return isinstance(got, (int, float)) and not isinstance(got, bool) and abs(got - want) <= _READING_TOLERANCE
 
 
 def read_gpu_power_settings() -> dict[int, dict[str, Any]]:

@@ -221,7 +221,7 @@ def start_session(
     experiment_id: str = "",
 ) -> "RunState":
     """Start the next process-local session while preserving campaign identity."""
-    requested_campaign_id = (campaign_id or "").strip()
+    requested_campaign_id = campaign_id.strip()
     if state.campaign_id:
         if requested_campaign_id and requested_campaign_id != state.campaign_id:
             raise ValueError(f"campaign mismatch: expected {state.campaign_id}, got {requested_campaign_id}")
@@ -233,7 +233,7 @@ def start_session(
 
     state.session_index += 1
     state.session_status = SESSION_RUNNING
-    state.last_experiment_id = (experiment_id or "").strip()
+    state.last_experiment_id = experiment_id.strip()
     state.next_iteration = max(1, state.next_iteration, state.iteration + 1)
     state.termination_reason = ""
     return state
@@ -263,7 +263,7 @@ def finish_session(
     if status not in _TERMINAL_SESSION_STATUSES:
         raise ValueError(f"invalid terminal session status: {status}")
     state.session_status = status
-    state.termination_reason = (reason or "").strip()
+    state.termination_reason = reason.strip()
     return state
 
 
@@ -275,8 +275,8 @@ def make_event(event_type: str, iteration: int, **fields: object) -> dict:
     """Build one factual event record (timestamp + type + iteration + fields)."""
     event: dict = {
         "ts": time.strftime(ARCHIVE_TIME_FORMAT),
-        "type": str(event_type),
-        "iter": int(iteration),
+        "type": event_type,
+        "iter": iteration,
     }
     for key, value in fields.items():
         if value is not None:
@@ -294,7 +294,7 @@ INFRASTRUCTURE_DECISIONS = frozenset({"API_ERROR"})
 
 def is_infrastructure_decision(decision: str) -> bool:
     """Whether this decision label reports infrastructure, not optimization."""
-    return str(decision or "").strip().upper() in INFRASTRUCTURE_DECISIONS
+    return decision.strip().upper() in INFRASTRUCTURE_DECISIONS
 
 
 # Decisions where the session ended without ever measuring the direction it was given: the infrastructure failures
@@ -304,7 +304,7 @@ UNMEASURED_DECISIONS = INFRASTRUCTURE_DECISIONS | frozenset({"AGENT_ERROR"})
 
 def measured_nothing(decision: str) -> bool:
     """Whether this decision label reports that nothing was measured at all."""
-    return str(decision or "").strip().upper() in UNMEASURED_DECISIONS
+    return decision.strip().upper() in UNMEASURED_DECISIONS
 
 
 def _phase_for(state: "RunState", stall_threshold: int) -> str:
@@ -370,7 +370,7 @@ def apply_iteration(
             wall_ms=wall_ms if wall_ms is not None else best_wall_ms,
             mean_case_speedup=(mean_case_speedup if mean_case_speedup is not None else best_mean_case_speedup),
             commit_hash=verdict.commit_hash or state.best.commit_hash,
-            plan=(verdict.plan or "").strip()[:120],
+            plan=verdict.plan.strip()[:120],
             source="iteration",
         )
         state.stall.no_improvement_iters = 0
@@ -421,7 +421,7 @@ def apply_supervisor_intervention(
 def should_resume(state: "RunState", head_commit: str) -> bool:
     """Whether a loaded state is a safe resume point for the current HEAD."""
     recorded = (state.best.commit_hash or "").strip()
-    head = (head_commit or "").strip()
+    head = head_commit.strip()
     return bool(recorded and state.best.mean_case_speedup is not None and head and head == recorded)
 
 

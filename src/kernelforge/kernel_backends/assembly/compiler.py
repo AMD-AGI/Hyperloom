@@ -104,8 +104,8 @@ def assemble(
     """
     if not math.isfinite(timeout_sec) or timeout_sec <= 0:
         raise AssemblyError("timeout_sec must be positive and finite")
-    source = Path(source).expanduser().resolve()
-    output = Path(output).expanduser().resolve()
+    source = source.expanduser().resolve()
+    output = output.expanduser().resolve()
     if source == output:
         raise AssemblyError("The output must differ from the assembly source")
     source_bytes = source.read_bytes()
@@ -115,7 +115,7 @@ def assemble(
         raise AssemblyError(f"Assembly source is not UTF-8 text: {source}") from exc
     cpu, features = _validate_source(source_text, gpu_target)
 
-    toolchain_dir = Path(toolchain_dir).expanduser().resolve()
+    toolchain_dir = toolchain_dir.expanduser().resolve()
     assembler = toolchain_dir / "llvm-mc"
     linker = toolchain_dir / "ld.lld"
     for tool in (assembler, linker):

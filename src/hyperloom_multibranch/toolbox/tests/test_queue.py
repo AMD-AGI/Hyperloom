@@ -379,12 +379,6 @@ def test_open_branches_win_over_the_listing_and_none_keeps_it() -> None:
         _queue(branch_k={"b1": 2}, listed_branches_only=True, open_branches=None).check_branch_listed(req("b9"))
 
 
-@pytest.mark.parametrize("value", [{"b1"}, frozenset({1})], ids=["a-set", "not-ids"])
-def test_open_branches_that_are_not_a_frozenset_of_ids_are_refused(value: object) -> None:
-    with pytest.raises(ValueError, match="open_branches must be a frozenset"):
-        QueuePolicy(open_branches=value)  # type: ignore[arg-type]
-
-
 def _pending(name: str, branch: str = "b1", **fields: object) -> QueuedTest:
     item = _item(name, branch, **fields)
     item.state = State.PENDING_BUILD

@@ -60,10 +60,10 @@ class SingleTaskResult:
 def _persist_forge_loop_output(task_dir: Path, outcome: ForgeLoopOutcome) -> None:
     """Keep one forge-loop's console output beside its result."""
     for name, text in (("forge-loop.stdout.log", outcome.stdout), ("forge-loop.stderr.log", outcome.stderr)):
-        if not (text or "").strip():
+        if not text.strip():
             continue
         try:
-            (Path(task_dir) / name).write_text(text, encoding="utf-8")
+            (task_dir / name).write_text(text, encoding="utf-8")
         except OSError:
             log.warning("could not persist %s for %s", name, task_dir, exc_info=True)
 

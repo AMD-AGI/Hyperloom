@@ -175,7 +175,7 @@ def resolve_target_runtime(framework: str, *, framework_root: str = "", launcher
 
 def _marker_payload(stdout: str) -> Optional[dict]:
     """Last marker-tagged JSON object in ``stdout`` (vLLM prints banners around it)."""
-    for line in reversed((stdout or "").splitlines()):
+    for line in reversed(stdout.splitlines()):
         idx = line.find(_VLLM_PASS_PROBE_MARKER)
         if idx < 0:
             continue

@@ -305,11 +305,10 @@ def pending_rejections(staging_root: Path) -> dict[str, str]:
     the note's presence is what says the draft is currently refused -- unless
     the agent has withdrawn it, which is the one way out it can actually take.
     """
-    root = Path(staging_root)
-    if not root.is_dir():
+    if not staging_root.is_dir():
         return {}
     pending: dict[str, str] = {}
-    for entry in sorted(root.iterdir(), key=lambda path: path.name):
+    for entry in sorted(staging_root.iterdir(), key=lambda path: path.name):
         if entry.name.startswith(".") or not entry.is_dir():
             continue
         try:
@@ -343,7 +342,7 @@ def publish_complete_staged_tasks(
         # directory mid-write copies a truncated driver.py -- whose contents nothing downstream validates -- and then
         # deletes the agent's working copy.
         newest = _newest_mtime(entry)
-        if float(now()) - newest < float(quiescent_sec):
+        if now() - newest < quiescent_sec:
             continue
         if refused is not None and refused.get(entry.name) == newest:
             continue

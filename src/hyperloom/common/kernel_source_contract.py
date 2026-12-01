@@ -199,9 +199,9 @@ def make_document(
     """Wrap ``entries`` in the versioned envelope."""
     return {
         "schema_version": SOURCE_RESOLUTION_SCHEMA_VERSION,
-        "generated_by": str(generated_by or ""),
-        "model_name": str(model_name or ""),
-        "framework": str(framework or ""),
+        "generated_by": generated_by,
+        "model_name": model_name,
+        "framework": framework,
         "entries": list(entries),
     }
 

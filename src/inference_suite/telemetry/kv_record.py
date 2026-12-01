@@ -137,7 +137,7 @@ class KvMetricsRecorder:
         self._poller = poller
         self._output_path = output_path
         self._workspace = output_path.parent
-        self._min_interval = resolve_scrape_interval_sec() if min_interval_sec is None else float(min_interval_sec)
+        self._min_interval = resolve_scrape_interval_sec() if min_interval_sec is None else min_interval_sec
         self._phase = _BOOT
         self._rows: list[dict[str, Any]] = []
         self._last_scrape_mono: float | None = None
@@ -160,7 +160,7 @@ class KvMetricsRecorder:
         # engine's behaviour change most.
         boundary = None if self._closed else self._scrape(mono)
         self._phase = phase
-        self._phase_marks.append({"phase": phase, "mono": round(float(mono), _CLOCK_DIGITS), "ts": time.time()})
+        self._phase_marks.append({"phase": phase, "mono": round(mono, _CLOCK_DIGITS), "ts": time.time()})
         if boundary is not None:
             self._record_counters(boundary)
 
@@ -327,11 +327,7 @@ class KvMetricsRecorder:
         # timestamp lands mid-window and let it close a counter window it has no business closing.
         covered_from = records[0][0].ts
         covered_to = records[-1][0].ts
-        kept = [
-            r
-            for r in self._rows
-            if isinstance(r.get("ts"), (int, float)) and not (covered_from <= r["ts"] <= covered_to)
-        ]
+        kept = [r for r in self._rows if not (covered_from <= r["ts"] <= covered_to)]
         # Rebuilt from scratch so no superseded live reading survives into the counter windows below.
         self._rows = []
         self._first_counters = {}
@@ -347,7 +343,7 @@ class KvMetricsRecorder:
         self._phase = previous_phase
         if kept:
             # Time order, because the counter windows below are bracketed by walking the rows in sequence.
-            self._rows = sorted([*self._rows, *kept], key=lambda r: r.get("ts") or 0.0)
+            self._rows = sorted([*self._rows, *kept], key=lambda r: r["ts"])
         # Adjacent phases share the reading at their boundary here too. aiperf takes its own scrape at each
         # transition, but tags it with the phase that is ending, so without this the next phase's window would open
         # at its first periodic sample and the increment in between would be credited to neither.
@@ -360,15 +356,12 @@ class KvMetricsRecorder:
         Adjacent phases share the snapshot at their boundary -- the reading that closes one opens the next -- so this
         keeps the gap-free property the boundary scrapes give.
         """
-        ordered = [r for r in self._rows if isinstance(r.get("counters_by_series"), dict)]
-        if not ordered:
-            return
         first: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
         last: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
 
         def _apply(phase: str, row: dict[str, Any], *, opening: bool) -> None:
             """Record one row's counters as a window edge for ``phase``."""
-            for name, series in (row.get("counters_by_series") or {}).items():
+            for name, series in row["counters_by_series"].items():
                 if not series:
                     continue
                 snapshot = {g: dict(s) for g, s in series.items()}
@@ -377,8 +370,8 @@ class KvMetricsRecorder:
                 else:
                     last.setdefault(phase, {})[name] = snapshot
 
-        _apply(ordered[0]["phase"], ordered[0], opening=True)
-        for previous, row in zip(ordered, ordered[1:]):
+        _apply(self._rows[0]["phase"], self._rows[0], opening=True)
+        for previous, row in zip(self._rows, self._rows[1:]):
             if row["phase"] != previous["phase"]:
                 _apply(previous["phase"], row, opening=False)
                 _apply(row["phase"], row, opening=True)
@@ -437,7 +430,7 @@ class KvMetricsRecorder:
             # Whether this round obtained readings at all, by whichever collector: aiperf can collect a round whose
             # engine port the round's own poller never reached.
             "available": True if adopted else self._poller.available,
-            "aborted": bool(aborted),
+            "aborted": aborted,
             "capacity_tokens": self._capacity_tokens,
             "capacity_derived": self._capacity_derived,
             "capacity_gb": self._capacity_gb,

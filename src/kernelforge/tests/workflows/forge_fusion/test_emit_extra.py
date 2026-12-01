@@ -27,10 +27,10 @@ def _init_repo(repo):
 
 
 def test_classify_new_kernel_and_wiring():
-    assert _classify("dir/foo_fused.py", "/m/lfm2.py") == "new_kernel"
-    assert _classify("dir/fusion_helper.py", "/m/lfm2.py") == "new_kernel"
-    assert _classify("dir/lfm2.py", "/m/lfm2.py") == "framework_wiring_edit"
-    assert _classify("dir/other.py", "/m/lfm2.py") == "framework_wiring_edit"
+    assert _classify("dir/foo_fused.py") == "new_kernel"
+    assert _classify("dir/fusion_helper.py") == "new_kernel"
+    assert _classify("dir/lfm2.py") == "framework_wiring_edit"
+    assert _classify("dir/other.py") == "framework_wiring_edit"
 
 
 def test_is_fused_module_name_excludes_lookalikes():

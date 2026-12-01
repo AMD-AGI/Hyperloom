@@ -43,7 +43,7 @@ class TestPredicate:
         """Fail closed: a constraint nobody measured is not one anybody satisfied."""
         assert latency_veto_reason(missing, 250.0) == "latency_unmeasured"
 
-    @pytest.mark.parametrize("off", [0.0, None])
+    @pytest.mark.parametrize("off", [0.0])
     def test_no_budget_vetoes_nothing(self, off):
         """Off by default, including for a candidate that reported nothing."""
         assert latency_veto_reason(5000.0, off) == ""

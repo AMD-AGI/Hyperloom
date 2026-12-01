@@ -168,12 +168,8 @@ def _parse_profile_defaults(profile_csv: Path) -> dict[tuple[int, int, int], flo
     return defaults
 
 
-def _parse_tuner_results(
-    tuned_csv: Path,
-    defaults: dict[tuple[int, int, int], float] | None = None,
-) -> list[dict[str, Any]]:
+def _parse_tuner_results(tuned_csv: Path, defaults: dict[tuple[int, int, int], float]) -> list[dict[str, Any]]:
     """Parse the tuned CSV into per-shape results, one row per shape."""
-    defaults = defaults or {}
     results: list[dict[str, Any]] = []
     for row in _read_rows(tuned_csv):
         key = _shape_key(row)
@@ -308,7 +304,7 @@ class SglangDenseBf16Tuner(BaseTuner):
 
     def _has_external_shapes(self) -> bool:
         """Whether ``run`` will take its shapes from somewhere other than the config."""
-        return bool(getattr(self.ctx, "demand_json", None))
+        return bool(self.ctx.demand_json)
 
     #: Inputs the FP8 dense path consumes but this tuner does not. Named so a
     #: caller who supplies one is told it went unused instead of being left to
@@ -317,7 +313,7 @@ class SglangDenseBf16Tuner(BaseTuner):
 
     def _warn_about_unread_inputs(self) -> None:
         """Say which supplied shape sources this tuner will not read."""
-        supplied = [name for name in self._UNREAD_SHAPE_INPUTS if getattr(self.ctx, name, None)]
+        supplied = [name for name in self._UNREAD_SHAPE_INPUTS if getattr(self.ctx, name)]
         if not supplied:
             return
         log.warning(
@@ -337,12 +333,12 @@ class SglangDenseBf16Tuner(BaseTuner):
                 intermediate_size=profile.intermediate_size,
                 num_heads=num_heads,
                 num_kv_heads=num_kv_heads,
-                head_dim=int(getattr(profile, "head_dim", 0) or 0),
-                v_head_dim=int(getattr(profile, "v_head_dim", 0) or 0),
-                q_lora_rank=int(getattr(profile, "q_lora_rank", 0) or 0),
-                kv_lora_rank=int(getattr(profile, "kv_lora_rank", 0) or 0),
-                qk_nope_head_dim=int(getattr(profile, "qk_nope_head_dim", 0) or 0),
-                qk_rope_head_dim=int(getattr(profile, "qk_rope_head_dim", 0) or 0),
+                head_dim=profile.head_dim,
+                v_head_dim=profile.v_head_dim,
+                q_lora_rank=profile.q_lora_rank,
+                kv_lora_rank=profile.kv_lora_rank,
+                qk_nope_head_dim=profile.qk_nope_head_dim,
+                qk_rope_head_dim=profile.qk_rope_head_dim,
             ),
             self.ctx.tp,
         )
@@ -358,7 +354,7 @@ class SglangDenseBf16Tuner(BaseTuner):
 
     def _demand_shapes(self) -> list[dict[str, Any]]:
         """Shapes this tuner is asked for, from the serving log. Empty if none."""
-        path = getattr(self.ctx, "demand_json", None)
+        path = self.ctx.demand_json
         if not path:
             return []
         report = load_demand(path)
@@ -390,8 +386,8 @@ class SglangDenseBf16Tuner(BaseTuner):
     def _batch_timeout_s(self, n_shapes: int, outer_s: int) -> int:
         """aiter --timeout for a chunk of ``n_shapes`` whose process is killed after ``outer_s``."""
         per_shape = _PER_SHAPE_BUDGET_THOROUGH_S if self.ctx.thorough else _PER_SHAPE_BUDGET_S
-        ceiling = max(int(outer_s) - _TIMEOUT_RESERVE_S // 2, 1)
-        return int(min(max(n_shapes, 1) * per_shape, ceiling))
+        ceiling = max(outer_s - _TIMEOUT_RESERVE_S // 2, 1)
+        return min(max(n_shapes, 1) * per_shape, ceiling)
 
     def _failure(self, error: str, error_class: str, expected_shapes: int) -> TuneResult:
         """The failed result of a batch that was given ``expected_shapes`` shapes."""
@@ -493,7 +489,6 @@ class SglangDenseBf16Tuner(BaseTuner):
             # Killed by the outer timeout -- but the tuner writes rows as it goes, so some shapes may already be on
             # disk.
             accuracy = drop_inaccurate_rows(tuned_csv)
-            self._dropped_inaccurate = accuracy.dropped
             salvaged = _parse_tuner_results(tuned_csv, _parse_profile_defaults(profile_csv))
             if salvaged and not accuracy.completed:
                 return self._failure(
@@ -509,12 +504,12 @@ class SglangDenseBf16Tuner(BaseTuner):
                     len(salvaged),
                     n_expected,
                 )
-                return self._build_result(salvaged, batch, forced_status="partial_output")
+                return self._build_result(salvaged, batch, accuracy.dropped, forced_status="partial_output")
             return self._failure(
                 f"Tuning timed out after {self.ctx.timeout_s}s with no rows written", "timeout", n_expected
             )
 
-        combined = f"{stderr or ''}\n{stdout or ''}"
+        combined = f"{stderr}\n{stdout}"
         if _UNRECOGNIZED_ARG_MARKER in combined:
             rejected = next(
                 (ln.strip() for ln in combined.splitlines() if _UNRECOGNIZED_ARG_MARKER in ln),
@@ -529,9 +524,8 @@ class SglangDenseBf16Tuner(BaseTuner):
         # Before anything reads the artifact: this file IS what gets deployed, so a row aiter measured as wrong must
         # not survive to serving.
         accuracy = drop_inaccurate_rows(tuned_csv)
-        self._dropped_inaccurate = accuracy.dropped
         shape_results = _parse_tuner_results(tuned_csv, defaults)
-        not_finished = _NOT_FINISHED_MARKER in (stdout or "") or _NOT_FINISHED_MARKER in (stderr or "")
+        not_finished = _NOT_FINISHED_MARKER in stdout or _NOT_FINISHED_MARKER in stderr
 
         if not shape_results:
             detail = f"rc={batch.rc}"
@@ -554,12 +548,13 @@ class SglangDenseBf16Tuner(BaseTuner):
                 n_expected,
             )
 
-        return self._build_result(shape_results, replace(batch, not_finished=not_finished))
+        return self._build_result(shape_results, replace(batch, not_finished=not_finished), accuracy.dropped)
 
     def _build_result(
         self,
         shape_results: list[dict[str, Any]],
         batch: _BatchRun,
+        dropped: list[dict[str, str]],
         forced_status: str | None = None,
     ) -> TuneResult:
         """Assemble the TuneResult from the rows that were actually written."""
@@ -569,8 +564,6 @@ class SglangDenseBf16Tuner(BaseTuner):
         improved = [r for r in shape_results if r.get("improved")]
         unverified = [r for r in shape_results if r.get("tuned_unverified")]
         metrics = micro_metrics(shape_results)
-
-        dropped = list(getattr(self, "_dropped_inaccurate", []) or [])
 
         # A row the accuracy check removed was tuned and then thrown away; the tuner did reach that shape.
         produced = total + len(dropped)

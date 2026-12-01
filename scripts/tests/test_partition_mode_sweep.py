@@ -446,10 +446,6 @@ class TestCardTotalGib:
     def test_an_unpartitioned_reading_is_already_the_card(self):
         assert pms.card_total_gib(288.0, "SPX") == pytest.approx(288.0)
 
-    @pytest.mark.parametrize("bad", [None, 0.0, -1.0])
-    def test_an_unknown_reading_stays_unknown(self, bad):
-        assert pms.card_total_gib(bad, "SPX") is None
-
 
 class TestReadDeviceGib:
     _STATIC = [

@@ -182,7 +182,7 @@ def runner_config(*, queue_root, usage_log, lane: str, hold_limit_sec: int, envi
         "queue_root": str(queue_root),
         "usage_log": str(usage_log),
         "lane": lane,
-        "hold_limit_sec": int(hold_limit_sec),
+        "hold_limit_sec": hold_limit_sec,
         "environment": dict(environment),
     }
 

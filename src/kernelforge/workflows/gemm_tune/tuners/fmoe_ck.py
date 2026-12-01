@@ -66,7 +66,7 @@ class FmoeCKTuner(BaseTuner):
             return "Model is not MoE; fmoe_ck tuner not applicable"
         if profile.num_experts < 1:
             return "num_experts < 1"
-        if getattr(self.ctx, "moe_untuned_csv", None) is None and not self._demand_key():
+        if self.ctx.moe_untuned_csv is None and not self._demand_key():
             return _NO_RUNTIME_KEY
         return None
 
@@ -75,7 +75,7 @@ class FmoeCKTuner(BaseTuner):
         if hasattr(self, "_cached_demand_key"):
             return self._cached_demand_key
 
-        path = getattr(self.ctx, "demand_json", None)
+        path = self.ctx.demand_json
         if not path:
             self._cached_demand_key = None
             return None
@@ -110,9 +110,9 @@ class FmoeCKTuner(BaseTuner):
 
         tokens = sorted({int(t) for t in key["untuned_tokens"]})
         # A token hint is a *set*, not a count.
-        hint = getattr(self.ctx, "token_hint", None)
+        hint = self.ctx.token_hint
         if hint and tokens:
-            allowed = {int(t) for t in hint}
+            allowed = set(hint)
             kept = [t for t in tokens if t in allowed]
             if kept:
                 if len(kept) != len(tokens):
@@ -132,7 +132,7 @@ class FmoeCKTuner(BaseTuner):
                 )
         # The length of ``ctx.tokens`` is the caller's coverage budget: at most that many rows, thinned out across
         # the observed range rather than truncated at either end.
-        budget = len(self.ctx.tokens) if self.ctx.tokens else 0
+        budget = len(self.ctx.tokens)
         if budget and len(tokens) > budget:
             observed = len(tokens)
             if budget == 1:
@@ -167,14 +167,13 @@ class FmoeCKTuner(BaseTuner):
 
     def _resolve_untuned_csv(self) -> tuple[Path, str]:
         """Return the untuned CSV to tune, and where its key came from."""
-        external = getattr(self.ctx, "moe_untuned_csv", None)
-        if external is None:
+        path = self.ctx.moe_untuned_csv
+        if path is None:
             key = self._demand_key()
             if key is None:
                 raise ValueError(_NO_RUNTIME_KEY)
             return self._untuned_csv_from_demand(key), "runtime_observed"
 
-        path = Path(external)
         if not path.is_file():
             raise FileNotFoundError(f"moe_untuned_csv does not exist: {path}")
         problem = _validate_fmoe_csv(path)
@@ -244,7 +243,7 @@ class FmoeCKTuner(BaseTuner):
             invocation,
             _tr.IsolationGuard(
                 outer_timeout_s=self.ctx.timeout_s,
-                gpu_ids=getattr(self.ctx, "gpu_ids", "") or "",
+                gpu_ids=self.ctx.gpu_ids,
                 blocklist=self._fault_blocklist() if _tr.is_isolation_enabled() else None,
                 deadline_unix=time.time() + self.ctx.timeout_s,
             ),
@@ -297,11 +296,11 @@ class FmoeCKTuner(BaseTuner):
     def _fault_blocklist(self) -> _tr.FaultBlocklist:
         """The persisted record of candidates that faulted on this GPU, quantization and TP width."""
         return _tr.FaultBlocklist(
-            getattr(self.ctx, "faulted_blocklist_path", None),
+            None,
             {
-                "gpu_type": getattr(self.ctx, "gpu_type", ""),
-                "quant_type": getattr(self.ctx, "quant_type", ""),
-                "tp": getattr(self.ctx, "tp", 1),
+                "gpu_type": self.ctx.gpu_type,
+                "quant_type": self.ctx.quant_type,
+                "tp": self.ctx.tp,
                 "tuner": self.name,
             },
         )

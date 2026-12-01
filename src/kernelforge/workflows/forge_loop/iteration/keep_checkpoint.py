@@ -190,7 +190,7 @@ class KeepCheckpointMixin:
             "mean_case_speedup": result.mean_case_speedup,
             "snr_db": result.snr_db,
             "vgpr": result.vgpr,
-            "plan": (plan or "").strip(),
+            "plan": plan.strip(),
             "rationale": rationale,
             "validation_text": result.keep_validation_text(),
             "benchmark": benchmark,

@@ -73,7 +73,7 @@ SUMMARIZER_ROLE = (
 
 def is_cutoff(end_reason: str) -> bool:
     """Whether a session ended by exhausting a budget rather than finishing."""
-    return (end_reason or "").strip() in _CUTOFF_END_REASONS
+    return end_reason.strip() in _CUTOFF_END_REASONS
 
 
 @dataclass(frozen=True)
@@ -201,7 +201,7 @@ def parse_scope_line(text: str) -> LessonScope | None:
 def _parse_pairs(text: str) -> tuple[tuple[str, str], ...]:
     """``NAME=VALUE`` pairs from one comma-separated list. First value wins."""
     found: dict[str, str] = {}
-    for name, value in _HELD_FIXED_PAIR.findall(text or ""):
+    for name, value in _HELD_FIXED_PAIR.findall(text):
         found.setdefault(name, value.strip())
     return tuple(found.items())
 
@@ -209,7 +209,7 @@ def _parse_pairs(text: str) -> tuple[tuple[str, str], ...]:
 def parse_held_fixed(text: str) -> tuple[tuple[str, str], ...]:
     """The constants the summarizer recorded as pinned, across a document."""
     found: dict[str, str] = {}
-    for line in (text or "").splitlines():
+    for line in text.splitlines():
         stripped = line.strip()
         if not stripped.startswith(HELD_FIXED_PREFIX):
             continue
@@ -220,7 +220,7 @@ def parse_held_fixed(text: str) -> tuple[tuple[str, str], ...]:
 
 def _negatives_payloads(text: str) -> Iterator[str]:
     """What follows each ``NEGATIVES:`` marker of a document, the empty ones left out."""
-    for line in (text or "").splitlines():
+    for line in text.splitlines():
         stripped = line.strip().lstrip("-*# ").strip()
         if not stripped.upper().startswith(NEGATIVES_PREFIX):
             continue
@@ -249,7 +249,7 @@ def parse_disproof_marker(text: str) -> str | None:
     verdict: str | None = None
     disproved: str | None = None
     undisproven = False
-    for line in (text or "").splitlines():
+    for line in text.splitlines():
         stripped = line.strip().lstrip("-*# ").strip()
         if not stripped.upper().startswith(DISPROOF_PREFIX):
             continue
@@ -333,7 +333,7 @@ def _unpacked_pairs(target: ast.AST, value: ast.AST) -> list[tuple[ast.AST, ast.
 def _as_number(text: str) -> float | None:
     """One rendered value as a number, or None when it is not one."""
     try:
-        value = ast.literal_eval((text or "").strip())
+        value = ast.literal_eval(text.strip())
     except (SyntaxError, ValueError, TypeError, MemoryError, RecursionError):
         return None
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -427,7 +427,7 @@ def scan_constant_values(source: str, names: Iterable[str]) -> dict[str, tuple[s
     """What each named constant is bound to in ``source``."""
     wanted = {name for name in names if name}
     try:
-        tree = ast.parse(source or "")
+        tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return None
     if not wanted:
@@ -527,11 +527,10 @@ def scope_conflicts(
 
 def cases_named_in(text: str, case_ids: Iterable[str]) -> tuple[str, ...]:
     """The scored case ids ``text`` names as whole identifiers."""
-    body = text or ""
     return tuple(
         case_id
         for case_id in case_ids
-        if case_id and re.search(rf"(?<!{_ID_CHAR}){re.escape(case_id)}(?!{_ID_CHAR})", body)
+        if case_id and re.search(rf"(?<!{_ID_CHAR}){re.escape(case_id)}(?!{_ID_CHAR})", text)
     )
 
 
@@ -672,7 +671,7 @@ def build_summary_prompt(
     upstream_note = ""
     if references.labels:
         listed = ", ".join(references.labels)
-        reference_data = (references.context or "").strip()
+        reference_data = references.context.strip()
         details = (
             f"\nThe exact read-only reference data available to the Implementer was:\n{reference_data}\n"
             if reference_data
@@ -817,7 +816,7 @@ class LessonStore:
 
     def write(self, iteration: int, text: str) -> Path | None:
         """Persist one lesson document atomically. Returns None on failure."""
-        text = (text or "").strip()
+        text = text.strip()
         if not text:
             return None
         destination = self.path(iteration)
@@ -831,7 +830,7 @@ class LessonStore:
 
     def append_outcome(self, iteration: int, outcome_line: str) -> bool:
         """Append the loop's machine-written verdict to an existing document."""
-        outcome_line = (outcome_line or "").strip()
+        outcome_line = outcome_line.strip()
         if not outcome_line:
             return False
         destination = self.path(iteration)
@@ -1022,7 +1021,7 @@ def build_fallback_document(
     blocks = [line.strip() for line in observed.findings.split("\n---\n") if line.strip()]
     progress = []
     for entry in observed.progress_log or []:
-        compact = " ".join(str(entry).split())
+        compact = " ".join(entry.split())
         if not compact or compact.lower().startswith("progress: not supported"):
             continue
         progress.append(compact[:240])

@@ -19,7 +19,7 @@ def derive_experience_id(producer: str, run_id: str, seq: int) -> str:
         raise ValueError("producer must be a non-empty string")
     if not normalized_run_id:
         raise ValueError("run_id must be a non-empty string")
-    if isinstance(seq, bool) or not isinstance(seq, int) or seq < 0:
+    if isinstance(seq, bool) or seq < 0:
         raise ValueError("seq must be a non-negative integer")
     name = f"{normalized_producer}\0{normalized_run_id}\0{seq}"
     return f"exp-{uuid.uuid5(EXPERIENCE_ID_NAMESPACE, name).hex}"

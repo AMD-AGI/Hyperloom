@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import json
 import logging
@@ -91,26 +90,14 @@ class UsageLedgerFile:
         delta: dict[str, Any] = {}
         moved = False
         for key in _COUNTER_KEYS:
-            value = _counter(totals, key) - _counter(self._published, key)
+            value = totals.get(key, 0) - self._published.get(key, 0)
             delta[key] = value
             moved = moved or value != 0
-        cost = _cost(totals) - _cost(self._published)
+        cost = totals.get("total_cost_usd", 0.0) - self._published.get("total_cost_usd", 0.0)
         delta["total_cost_usd"] = round(cost, 6)
         delta["cost_available"] = totals.get("cost_available") is True
         delta["cost_source"] = totals.get("cost_source")
         return delta if moved or cost else None
-
-
-def _counter(record: dict[str, Any], key: str) -> int:
-    with contextlib.suppress(TypeError, ValueError):
-        return int(record.get(key) or 0)
-    return 0
-
-
-def _cost(record: dict[str, Any]) -> float:
-    with contextlib.suppress(TypeError, ValueError):
-        return float(record.get("total_cost_usd") or 0.0)
-    return 0.0
 
 
 __all__ = [

@@ -44,7 +44,7 @@ def resolve_agent_model(agent_backend: str) -> str:
     would hand a Claude model id to Codex on a box where the Claude CLI is
     missing -- a 400 from the gateway, not a fallback.
     """
-    backend = (agent_backend or "").strip().lower()
+    backend = agent_backend.strip().lower()
     if backend == "codex":
         return os.getenv("CODEX_MODEL", "").strip()
     if backend == "claude":

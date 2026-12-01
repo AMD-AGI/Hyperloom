@@ -168,7 +168,7 @@ def check_baseline_against_reference(
 
     measured = {
         str(case_id): float(value)
-        for case_id, value in (measured_case_times or {}).items()
+        for case_id, value in measured_case_times.items()
         if isinstance(value, (int, float)) and math.isfinite(float(value)) and float(value) > 0.0
     }
     shared = sorted(set(reference) & set(measured))

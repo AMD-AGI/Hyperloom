@@ -184,7 +184,7 @@ class AnalysisEvidenceMixin:
                     # The evidence context is inlined into the Analysis and Supervisor
                     # prompts, so the ablation has to reach it too or it only measures
                     # half the knowledge block's cost.
-                    defer_all=bool(getattr(self.config, "defer_knowledge_maps", False)),
+                    defer_all=self.config.defer_knowledge_maps,
                 )
             except OSError:
                 log.debug("failed to build the evidence knowledge index", exc_info=True)
@@ -269,7 +269,7 @@ class AnalysisEvidenceMixin:
 
     def _nearest_published_analysis_commit(self, start_commit: str) -> str:
         """Walk Git ancestors until a published analysis bundle is found."""
-        commit = str(start_commit or "").strip()
+        commit = start_commit.strip()
         seen: set[str] = set()
         while commit and commit not in seen and self._looks_like_git_commit(commit):
             seen.add(commit)

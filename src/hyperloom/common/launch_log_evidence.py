@@ -153,14 +153,14 @@ def launch_flag_setting_name(flag: str, framework: str) -> str:
     Under SGLang ``--dp`` and ``--dp-size`` both set ``dp_size``; an engine with
     no record folds nothing, which is the spelling the flag already carries.
     """
-    spec = _LAUNCH_RECORDS.get(str(framework or "").strip().lower())
+    spec = _LAUNCH_RECORDS.get(framework.strip().lower())
     aliases = spec.flag_aliases if spec else {}
     return aliases.get(flag, flag).lstrip("-").replace("-", "_")
 
 
 def launch_argv_from_log(path: str, framework: str) -> str:
     """Extract and normalize the engine launch argv from one benchmark log."""
-    marker = _LAUNCH_ARGV_MARKERS.get(str(framework or "").strip().lower())
+    marker = _LAUNCH_ARGV_MARKERS.get(framework.strip().lower())
     if not marker:
         return ""
     pattern = re.compile(r"(?:-m\s+\S*" + re.escape(marker) + r"\S*|" + re.escape(marker) + r")\b(.*)$")
@@ -241,7 +241,7 @@ def _names_a_model(tokens: list[str]) -> bool:
 
 def operand_digest(value: str) -> str:
     """Digest a model operand: it compares, while the path could not travel."""
-    text = str(value or "").strip()
+    text = value.strip()
     return f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}" if text else ""
 
 
@@ -271,7 +271,7 @@ def observed_model_binding_from_log(path: str, framework: str) -> dict[str, Any]
         ``{model_digest, tokenizer_digest, served_model_digest, tp, dp, pp}``,
         or ``{}`` for a framework whose launch line this reader cannot match.
     """
-    marker = _LAUNCH_ARGV_MARKERS.get(str(framework or "").strip().lower())
+    marker = _LAUNCH_ARGV_MARKERS.get(framework.strip().lower())
     if not marker:
         return {}
     try:
@@ -548,7 +548,7 @@ def _bounded_server_args_value(value: Any, *, depth: int = 0) -> Any:
 
 def observed_server_identity_from_log(path: str, framework: str) -> dict[str, Any]:
     """Parse the allowlisted identity from ``framework``'s launch record."""
-    spec = _LAUNCH_RECORDS.get(str(framework or "").strip().lower())
+    spec = _LAUNCH_RECORDS.get(framework.strip().lower())
     if spec is None:
         return {}
     return _server_args_from_log(path, spec, keep=spec.identity_fields)
@@ -569,7 +569,7 @@ def observed_server_config_from_log(path: str, framework: str) -> dict[str, Any]
     no record at all yields nothing, leaving the launch unobserved rather than
     misread.
     """
-    spec = _LAUNCH_RECORDS.get(str(framework or "").strip().lower())
+    spec = _LAUNCH_RECORDS.get(framework.strip().lower())
     if spec is None:
         return {}
     return _server_args_from_log(path, spec, keep=None)
@@ -598,7 +598,7 @@ def engine_adjusted_settings_from_log(path: str, framework: str) -> dict[str, di
     caller cannot tell an input from the engine's rewrite of it. An engine with
     no launch record yields nothing, like the other readers.
     """
-    if _LAUNCH_RECORDS.get(str(framework or "").strip().lower()) is None:
+    if _LAUNCH_RECORDS.get(framework.strip().lower()) is None:
         return {}
     adjusted: dict[str, dict[str, str]] = {}
     remaining = _SERVER_ARGS_MAX_CHARS

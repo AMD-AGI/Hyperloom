@@ -130,7 +130,7 @@ def resolve_local_model_dir(model: str | Path | None) -> Path | None:
 
 def resolve_serving_model_path(raw: str, *, model_base: str | None = None) -> str:
     """Resolve a session model identity to a path suitable for launching servers."""
-    text = str(raw or "").strip()
+    text = raw.strip()
     if not text:
         return ""
     try:
@@ -164,6 +164,6 @@ def resolve_session_model_path(
     raw = (
         str((params or {}).get("model_path") or "").strip()
         or os.environ.get("MODEL_PATH", "").strip()
-        or str(state_model_path or "").strip()
+        or state_model_path.strip()
     )
     return resolve_serving_model_path(raw)

@@ -59,7 +59,7 @@ def configure_aiter_cache_isolation(
 ) -> AiterCacheIsolation:
     """Route every AITER-adjacent runtime compiler to one private Forge tree."""
     cache_root = (experiments_dir / "aiter_cache").resolve()
-    max_cache_bytes = max(0, int(max_cache_bytes))
+    max_cache_bytes = max(0, max_cache_bytes)
     target_cache_bytes = min(
         max_cache_bytes,
         int(max_cache_bytes * 0.75),
@@ -117,7 +117,7 @@ def configure_aiter_cache_isolation(
 
 def child_cache_environment(cache_root: Path) -> dict[str, str]:
     """Create one private build cache and return the env that selects it."""
-    cache_root = Path(cache_root).resolve()
+    cache_root = cache_root.resolve()
     aiter_root_dir = cache_root / "cpp_itfs"
     aiter_jit_dir = cache_root / "jit"
     flydsl_cache_dir = cache_root / "flydsl_cache"
@@ -156,24 +156,21 @@ def _read_owner(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else {}
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return {}
 
 
 def _directory_size(path: Path) -> int:
     """Return recursively allocated bytes without following symlinks."""
     total = 0
-    try:
-        for root, _dirs, files in os.walk(path):
-            for name in files:
-                try:
-                    stat = (Path(root) / name).stat(follow_symlinks=False)
-                    allocated = getattr(stat, "st_blocks", 0) * 512
-                    total += allocated or stat.st_size
-                except OSError:
-                    continue
-    except OSError:
-        return 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                stat = (Path(root) / name).stat(follow_symlinks=False)
+                allocated = getattr(stat, "st_blocks", 0) * 512
+                total += allocated or stat.st_size
+            except OSError:
+                continue
     return total
 
 
@@ -389,7 +386,6 @@ def seed_prebuilt_modules(jit_dir: Path) -> dict[str, Any]:
     if global_dir is None:
         return stats
     stats["src"] = str(global_dir)
-    jit_dir = Path(jit_dir)
     try:
         jit_dir.mkdir(parents=True, exist_ok=True)
         candidates = sorted(global_dir.glob("*.so"))

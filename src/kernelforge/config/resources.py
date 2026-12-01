@@ -28,7 +28,7 @@ _STATE_DIR_NAME = "kernelforge"
 
 def _packaged_resource(name: str) -> Path:
     """Resolve a stable logical resource name to its owning package."""
-    head, separator, tail = str(name).partition("/")
+    head, separator, tail = name.partition("/")
     root = _PACKAGED_ROOTS.get(head, _PACKAGE_ROOT / head)
     return root / tail if separator else root
 

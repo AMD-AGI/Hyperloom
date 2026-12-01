@@ -38,10 +38,10 @@ _UNSAFE_IN_SESSION_ID = re.compile(r"[^A-Za-z0-9._-]+")
 
 def candidate_session_id(canonical_id: str, kernel_name: str, content_digest: str) -> str:
     """Name one stored candidate under a canonical recipe identity."""
-    name = _UNSAFE_IN_SESSION_ID.sub("-", str(kernel_name or "")).strip("-.")
+    name = _UNSAFE_IN_SESSION_ID.sub("-", kernel_name).strip("-.")
     legible = name[:_NAME_BUDGET].strip("-.") or _UNKNOWN_SEGMENT
-    identity_fingerprint = hashlib.sha256(str(canonical_id or "").encode()).hexdigest()[:_FINGERPRINT_LEN]
-    digest = _UNSAFE_IN_SESSION_ID.sub("", str(content_digest or ""))[:_FINGERPRINT_LEN]
+    identity_fingerprint = hashlib.sha256(canonical_id.encode()).hexdigest()[:_FINGERPRINT_LEN]
+    digest = _UNSAFE_IN_SESSION_ID.sub("", content_digest)[:_FINGERPRINT_LEN]
     return f"rewrite-{legible}-{identity_fingerprint}-{digest}"
 
 
@@ -127,7 +127,7 @@ class KernelRecipeKB:
         config: Config,
     ) -> "KernelRecipeKB":
         """Open the SDK on an address a prior read already resolved."""
-        if not str(canonical_id or "").strip():
+        if not canonical_id.strip():
             return cls(None, reason="missing_canonical_id")
         store = create_rewrite_record_store(config)
         if store is None:
@@ -201,8 +201,6 @@ class KernelRecipeKB:
         """
         if not self.active:
             return {"written": False, "reason": self.reason or "not_configured"}
-        if not isinstance(knowledge, Mapping):
-            return {"written": False, "reason": "knowledge_not_a_mapping"}
         named = _named_files(files)
         document = {
             "producer": self._identity.producer,

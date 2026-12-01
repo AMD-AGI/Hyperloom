@@ -85,7 +85,7 @@ def proven_fusion_fewshot() -> str:
 
 def _arch_phrase(gpu_arch: str) -> str:
     """How to name the target GPU in a prompt."""
-    arch = (gpu_arch or "").strip().lower()
+    arch = gpu_arch.strip().lower()
     marketing = {"gfx950": "MI355X", "gfx942": "MI300X/MI325X"}.get(arch, "")
     if not arch:
         return "an AMD ROCm GPU"
@@ -474,7 +474,7 @@ def _run_author_session(
     prompt: str, workdir: str, agent: AuthorAgent, guard: AuthorWorkspaceGuard, progress: list[str]
 ) -> Any:
     """Run one agent session on the author's GPU, allowed to write exactly what the guard will accept."""
-    session_timeout = max(1, int(agent.timeout_s))
+    session_timeout = max(1, agent.timeout_s)
     spec = AgentRunSpec(
         system_prompt=_author_system_prompt(guard.new_module_dirs),
         user_prompt=prompt,
@@ -488,7 +488,7 @@ def _run_author_session(
             search=True,
             write=True,
             shell=True,
-            max_turns=max(1, int(agent.max_turns)),
+            max_turns=max(1, agent.max_turns),
         ),
         target_files=guard.target_files,
         allow_dirty_targets=True,
@@ -541,7 +541,7 @@ def _run_registered_author_once(prompt: str, workspace: AuthorWorkspace, agent: 
     except BaseException as exc:  # isolation boundary: one author attempt; restoration must always run
         log.warning("author agent run failed for %s", workspace.workdir, exc_info=True)
         run_error = exc
-    text = str(getattr(result, "text", "") or "")
+    text = result.text if result is not None else ""
 
     def _with_run_error(reason: str) -> str:
         """Keep the session's own failure beside a verdict about the workspace."""
@@ -610,9 +610,7 @@ def run_author(prompt: str, workspace: AuthorWorkspace, agent: AuthorAgent) -> i
     backend = agent.backend
     if callable(backend) and not hasattr(backend, "run"):
         backend = backend()
-    selected_model = (
-        str(agent.model or "").strip() or str(getattr(getattr(backend, "runtime", None), "model", "")).strip()
-    )
+    selected_model = (agent.model or "").strip() or backend.runtime.model.strip()
     log.info(
         "running %s Agent author (model=%s max_turns=%d workdir=%s)",
         backend.name,

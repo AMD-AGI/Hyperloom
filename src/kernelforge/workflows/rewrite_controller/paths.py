@@ -141,12 +141,11 @@ class ControllerLayout:
     @staticmethod
     def is_published_task_dir(path: Path) -> bool:
         """Return whether an entry is a complete, non-temporary task directory."""
-        candidate = Path(path)
         return (
-            candidate.is_dir()
-            and not candidate.name.startswith(".")
-            and (candidate / TASK_FILENAME).is_file()
-            and (candidate / DRIVER_FILENAME).is_file()
+            path.is_dir()
+            and not path.name.startswith(".")
+            and (path / TASK_FILENAME).is_file()
+            and (path / DRIVER_FILENAME).is_file()
         )
 
 

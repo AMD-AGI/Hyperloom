@@ -168,7 +168,7 @@ def _attempt_tier3(gaps: list, ctx: "TuneContext") -> "TuneResult | None":
     try:
         profile = ctx.profile
         output_dir = ctx.output_dir
-        model_name = str(getattr(profile, "model_path", "") or getattr(profile, "architecture", "") or "unknown")
+        model_name = profile.model_path or profile.architecture or "unknown"
         from .evidence import demand_shapes, load_demand
         from .tier3 import attempt_generated_tuner
         from .tier3.dispatch import adapters_for
@@ -265,7 +265,7 @@ def _tier3_result(outcome: Any, gap: Any) -> "TuneResult | None":
 
 def _normalize_inline_shapes_json(value: str, output_dir: Path) -> str:
     """Return a usable shapes-JSON *file path*, materializing inline content."""
-    text = (value or "").strip()
+    text = value.strip()
     if not text:
         return ""
     if _safe_is_file(text):

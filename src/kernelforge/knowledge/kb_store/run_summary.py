@@ -82,8 +82,8 @@ def summarize_run(config, workspace: str, prompt: str, usage=None) -> dict[str, 
 
 def summary_prompt(op: str, digest: str, kernel_source: str) -> str:
     """Build the user prompt asking for a run's summary."""
-    digest = (digest or "")[:MAX_DIGEST_CHARS]
-    kernel_source = (kernel_source or "")[:MAX_SOURCE_CHARS]
+    digest = digest[:MAX_DIGEST_CHARS]
+    kernel_source = kernel_source[:MAX_SOURCE_CHARS]
     return f"""\
 Operator under optimization: {op}
 

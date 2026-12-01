@@ -177,14 +177,12 @@ def _strict_validation_enabled() -> bool:
 
 def collect_artifacts(workspace: Path) -> CollectedArtifacts:
     """Scan a run workspace and summarize the on-disk artifacts."""
-    workspace = Path(workspace)
-
     qdir, manifest_present, manifest_err = _resolve_quantized_dir(workspace)
 
     quantized_dir_exists = bool(qdir and qdir.is_dir())
-    has_config = bool(quantized_dir_exists and (qdir / "config.json").is_file())
-    has_weights = bool(quantized_dir_exists and _has_glob(qdir, _WEIGHT_GLOBS))  # type: ignore[arg-type]
-    has_tokenizer = bool(quantized_dir_exists and _has_any(qdir, _TOKENIZER_FILES))  # type: ignore[arg-type]
+    has_config = quantized_dir_exists and (qdir / "config.json").is_file()
+    has_weights = quantized_dir_exists and _has_glob(qdir, _WEIGHT_GLOBS)  # type: ignore[arg-type]
+    has_tokenizer = quantized_dir_exists and _has_any(qdir, _TOKENIZER_FILES)  # type: ignore[arg-type]
 
     validation_text = _read_text(workspace / "validation_report.md")
     validation_present = validation_text is not None

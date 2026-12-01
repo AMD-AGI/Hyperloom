@@ -219,13 +219,12 @@ def families_from_aiperf_record(metrics: Any) -> ParsedFamilies:
     return families
 
 
-def server_metrics_exports(workspace: Any) -> list[Path]:
+def server_metrics_exports(workspace: Path) -> list[Path]:
     """Locate aiperf server-metrics exports in preference order."""
     found: list[Path] = []
     try:
-        root = Path(workspace)
         for pattern in _SERVER_METRICS_RELPATHS:
-            for candidate in sorted(root.glob(pattern)):
+            for candidate in sorted(workspace.glob(pattern)):
                 if candidate.is_file() and candidate not in found:
                     found.append(candidate)
     except OSError:

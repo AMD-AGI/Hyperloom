@@ -81,7 +81,7 @@ def with_task_timeout(cmd: list[str], task_timeout_s: int = DEFAULT_TASK_TIMEOUT
     """Return ``cmd`` with an aiter ``--timeout`` appended if not already present."""
     if "--timeout" in cmd:
         return cmd
-    return [*cmd, "--timeout", str(int(task_timeout_s))]
+    return [*cmd, "--timeout", str(task_timeout_s)]
 
 
 def classify_fault(rc: int, stdout: str, stderr: str) -> str | None:

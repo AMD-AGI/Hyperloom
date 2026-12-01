@@ -40,7 +40,7 @@ def device_hold_limit_sec(bench_timeout_sec: int) -> int:
     It follows the time the engine allows one of its own benchmark runs, so it is long enough for a correctness run
     and a benchmark in one command on any kernel the engine can measure at all.
     """
-    return _HOLD_LIMIT_BENCH_TIMEOUTS * int(bench_timeout_sec)
+    return _HOLD_LIMIT_BENCH_TIMEOUTS * bench_timeout_sec
 
 
 def campaign_device_queue_path(workspace: str | Path) -> Path:

@@ -629,7 +629,7 @@ async def sweep_case(
     prefix_constants: bool = True,
 ) -> dict:
     """Time ONE declared case at ONE point in the dispatch-constant space."""
-    case = str(case_id).strip()
+    case = case_id.strip()
     if len(case.split()) != 1:
         return _sweep_failure(f"INVALID CASE ID {case_id!r}")
     try:

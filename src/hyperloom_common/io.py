@@ -241,7 +241,6 @@ def append_jsonl(
     fmt: JsonLineFormat = JsonLineFormat(),
 ) -> None:
     """Append one JSON object as a line to a JSONL file."""
-    path = Path(path)
     if make_parents:
         path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding=_UTF8) as fh:
@@ -253,7 +252,7 @@ def append_shared_jsonl(path: Path, row: Any, *, fsync: bool = False, fmt: JsonL
     ``664`` and the parents it creates ``2775``, whatever the umask, elsewhere as a plain append leaves them; the file is
     reached as :func:`~hyperloom_common.shared_storage.open_shared_append` reaches it, never through a link a member of
     the group could have put on the way."""
-    with os.fdopen(open_shared_append(Path(path), make_parents=True), "a", encoding=_UTF8) as fh:
+    with os.fdopen(open_shared_append(path, make_parents=True), "a", encoding=_UTF8) as fh:
         _write_line(fh, row, fsync, fmt)
 
 

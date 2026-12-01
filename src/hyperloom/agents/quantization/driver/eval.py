@@ -32,7 +32,7 @@ def resolve_threshold(
     """Resolve the eval-gap threshold per the SKILL.md §5.4 priority chain."""
 
     if acceptable_eval_gap is not None:
-        return float(acceptable_eval_gap)
+        return acceptable_eval_gap
     threshold_file = workspace / "eval_gap_threshold.txt"
     if threshold_file.is_file():
         raw = threshold_file.read_text(encoding="utf-8").strip()

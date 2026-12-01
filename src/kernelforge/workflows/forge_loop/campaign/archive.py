@@ -513,7 +513,7 @@ class CandidateArchive:
 
     @classmethod
     def _label(cls, decision: str) -> str:
-        return cls._OUTCOME_LABEL.get(decision or "", decision or "?")
+        return cls._OUTCOME_LABEL.get(decision, decision or "?")
 
     @staticmethod
     def _fmt_num(v, fmt: str, suffix: str = "") -> str:

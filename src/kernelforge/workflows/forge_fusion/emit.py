@@ -145,7 +145,7 @@ def _export_nongit(repo_root: str, files: FusionFiles, patch_path: Path, pristin
         patch_path.write_text(diff.rstrip("\n") + "\n", encoding="utf-8")
         arts.patch = str(patch_path)
         arts.repo_root = str(root) if root else ""
-    arts.changes = [{"path": n, "kind": _classify(n, source_file)} for n in names]
+    arts.changes = [{"path": n, "kind": _classify(n)} for n in names]
     log.info(
         "exported %d fusion file(s) (non-git); patch=%s repo_root=%s", len(arts.changes), arts.patch, arts.repo_root
     )
@@ -160,14 +160,9 @@ def _tracked_paths(repo_root: str, rel_paths: list[str]) -> set[str]:
     return set(out)
 
 
-def _classify(rel_path: str, source_file: str) -> str:
+def _classify(rel_path: str) -> str:
     """Classify a changed file for the handoff manifest."""
-    name = Path(rel_path).name
-    if _is_fused_module_name(name):
-        return "new_kernel"
-    if source_file and Path(source_file).name == name:
-        return "framework_wiring_edit"
-    return "framework_wiring_edit"
+    return "new_kernel" if _is_fused_module_name(Path(rel_path).name) else "framework_wiring_edit"
 
 
 def _fusion_scoped_paths(repo_root: str, files: FusionFiles) -> list[str]:
@@ -276,7 +271,7 @@ def export_artifacts(
     patch_path.write_text(diff.rstrip("\n") + "\n", encoding="utf-8")
     arts.patch = str(patch_path)
     arts.repo_root = str(Path(repo_root).resolve())
-    arts.changes = [{"path": n, "kind": _classify(n, source_file)} for n in names]
+    arts.changes = [{"path": n, "kind": _classify(n)} for n in names]
     log.info("exported %d fusion file(s); patch=%s repo_root=%s", len(arts.changes), arts.patch, arts.repo_root)
     return arts
 
@@ -303,9 +298,7 @@ def restore_exported_changes(
                 live.unlink(missing_ok=True)
 
     for change in artifacts.changes:
-        rel = str(change.get("path") or "")
-        if not rel:
-            continue
+        rel = change["path"]
         # Per-file: only git-checkout files git actually TRACKS.
         if is_git and _git(repo_root, "ls-files", "--error-unmatch", rel).returncode == 0:
             _git(repo_root, "checkout", "--", rel)

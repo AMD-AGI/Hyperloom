@@ -59,17 +59,9 @@ class RewriteBudgetPolicy:
     ) -> int:
         remaining = self.remaining_seconds(deadline_unix)
         if not math.isfinite(remaining):
-            return max(1, int(configured_timeout_sec))
+            return max(1, configured_timeout_sec)
         available = remaining - self.applyback_host_validation_reserve_sec
-        return max(
-            1,
-            int(
-                min(
-                    float(configured_timeout_sec),
-                    available / max(1, int(attempts_left)),
-                )
-            ),
-        )
+        return max(1, int(min(configured_timeout_sec, available / max(1, attempts_left))))
 
     def host_validation_timeout_sec(
         self,

@@ -393,14 +393,7 @@ def _audit_text(audit: Path, relative: str, text: str) -> None:
 
 
 def _audit_json(audit: Path, relative: str, payload: dict) -> None:
-    try:
-        _audit_text(
-            audit,
-            relative,
-            json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n",
-        )
-    except (TypeError, ValueError):
-        pass
+    _audit_text(audit, relative, json.dumps(payload, indent=2, sort_keys=True, default=str) + "\n")
 
 
 def _audit_driver(audit: Path, relative: str, driver: Path) -> None:

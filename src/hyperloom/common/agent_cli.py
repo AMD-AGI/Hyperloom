@@ -48,7 +48,7 @@ def resolve_codex_executable(explicit: str = "") -> str:
         The resolved executable path, or ``""`` when no Codex runtime exists —
         the caller reports that instead of spawning a name that cannot run.
     """
-    pinned = (explicit or "").strip()
+    pinned = explicit.strip()
     if pinned:
         return pinned
     on_path = shutil.which(AGENT_BACKEND_CODEX)

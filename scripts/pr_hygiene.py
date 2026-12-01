@@ -318,7 +318,7 @@ def template_findings(body: str, template: str) -> list[str]:
     missing_in_template = [f for i, (f, _, req, _) in enumerate(TEMPLATE_FIELDS) if req and i not in prompts]
     if missing_in_template:
         return [f"template has no line for required field(s): {', '.join(missing_in_template)}"]
-    answers = parse_answers(body or "", prompts)
+    answers = parse_answers(body, prompts)
     findings = []
     for i, (field, _, required, yes_no) in enumerate(TEMPLATE_FIELDS):
         if not required:

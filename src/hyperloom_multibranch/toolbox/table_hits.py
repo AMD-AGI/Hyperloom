@@ -198,7 +198,7 @@ def server_logs(output_dir: Path) -> list[Path]:
     """The server logs a test landed below ``output_dir``, in the order of their paths; none where it cannot be
     listed."""
     try:
-        return sorted(Path(output_dir).rglob(_SERVER_LOGS))
+        return sorted(output_dir.rglob(_SERVER_LOGS))
     except OSError:
         return []
 
@@ -209,7 +209,7 @@ def _hit_logging_requested(points: Sequence[Path]) -> bool:
         return False
     for point in points:
         try:
-            config = yaml.safe_load(Path(point).read_text(encoding=_UTF8)) or {}
+            config = yaml.safe_load(point.read_text(encoding=_UTF8)) or {}
             value = server_environment(config).get(AITER_LOG_TUNED_CONFIG_ENV)
             if int(str(value)) == 0:
                 return False

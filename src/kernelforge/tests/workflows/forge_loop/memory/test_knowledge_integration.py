@@ -1125,6 +1125,9 @@ class _FakeExperiment:
 
 class _FakeIC:
     baseline_wall_ms = 8.0
+    pristine_baseline_wall_ms = None
+    implementation_signature = ""
+    implementation_identity: dict = {}
 
 
 class _FakeArchive:

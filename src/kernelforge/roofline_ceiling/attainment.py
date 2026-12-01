@@ -34,6 +34,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from kernelforge.evaluation.scoring import CaseAggregate
+from kernelforge.roofline_ceiling.contract import CeilingReport
 
 #: An attainment above this is arithmetically impossible: the ceiling claims a
 #: latency the kernel already beat, so the work model understates the minimum
@@ -97,7 +98,7 @@ def _positive(value: object) -> float | None:
 
 
 def measure_attainment(
-    report: object,
+    report: CeilingReport,
     current_ms: Mapping[str, float] | None,
     *,
     unscored_cases: Sequence[str] | set[str] | None = None,
@@ -123,18 +124,13 @@ def measure_attainment(
     scored: list[CaseAttainment] = []
     excluded: dict[str, str] = {}
 
-    for case in getattr(report, "cases", ()) or ():
-        case_id = str(getattr(case, "case_id", "") or "")
-        if not case_id:
-            continue
+    for case in report.cases:
+        case_id = case.case_id
         if case_id in excluded_ids:
             excluded[case_id] = "correctness-only case; the objective does not score it"
             continue
 
-        t_ideal = _positive(getattr(case, "t_ideal_ms", None))
-        if t_ideal is None:
-            excluded[case_id] = "the ceiling report carries no usable ideal latency"
-            continue
+        t_ideal = case.t_ideal_ms
         t_current = _positive(measured.get(case_id))
         if t_current is None:
             excluded[case_id] = "the campaign has no measured latency for this case"

@@ -41,7 +41,7 @@ class WorkspaceSafetyError(AgentProviderError):
 
     def __init__(self, *args: Any, rejection: bool = True) -> None:
         super().__init__(*args)
-        self.agent_safety_rejection = bool(rejection)
+        self.agent_safety_rejection = rejection
 
 
 def _git_output(cwd: Path, *args: str) -> str:
@@ -78,7 +78,7 @@ class WorkspaceGuard:
         self.spec = spec
         self.commit_new_paths = normalize_commit_new_paths(spec.commit_new_paths)
         self.allow_dirty_baseline = (
-            dirty_baseline_default if spec.allow_dirty_baseline is None else bool(spec.allow_dirty_baseline)
+            dirty_baseline_default if spec.allow_dirty_baseline is None else spec.allow_dirty_baseline
         )
         self.root = Path(spec.cwd).resolve()
         self.head = ""
@@ -136,7 +136,7 @@ class WorkspaceGuard:
         """Declared targets that the default name globs must not reclaim."""
         explicit = {self._resolve_path(path) for path in self.spec.protected_paths if path}
         if self.driver_path is not None:
-            explicit.add(Path(self.driver_path).resolve())
+            explicit.add(self.driver_path)
         return self.target_paths - explicit
 
     def _protected_path_rules(self) -> ProtectedPathRules:
@@ -269,7 +269,7 @@ class WorkspaceGuard:
 
     def _drop_ignored_untracked(self, untracked: list[str]) -> list[str]:
         """Drop untracked paths the caller declared as a tool's own droppings."""
-        patterns = list(self.spec.ignored_untracked_globs)
+        patterns = self.spec.ignored_untracked_globs
         if not patterns:
             return untracked
         return [relative for relative in untracked if not any(fnmatch(relative, pattern) for pattern in patterns)]

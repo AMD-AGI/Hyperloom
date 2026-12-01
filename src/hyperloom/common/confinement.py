@@ -200,9 +200,7 @@ def _agent_trees(writable: Iterable[Path], scratch: Scratch | None) -> tuple[tup
     maybe kept, and ``scratch``. The two agree unless paths are reached through each other's trees, which takes a
     link in one of them (one the agent may have left there): then no path in doubt is bound, and each still counts
     as a tree, so one the agent wrote at an earlier launch is never taken for the app's."""
-    given = list(
-        dict.fromkeys(Path(os.path.normpath(path)) if os.path.isabs(path) else Path(path) for path in writable)
-    )
+    given = list(dict.fromkeys(Path(os.path.normpath(path)) if os.path.isabs(path) else path for path in writable))
     top = [path for path in given if not any(other in path.parents for other in given if other.is_absolute())]
     scratches = _resolved_trees((scratch.tmp, scratch.shm) if scratch else ())
     candidates = [path for path in top if not _reached(path, (*scratches, *_resolved_trees((path,))))]
@@ -425,7 +423,7 @@ class PrivatePaths:
 
     def add(self, path: Path, why: str) -> None:
         with self._lock:
-            self._why.setdefault(Path(path), why)
+            self._why.setdefault(path, why)
 
     def paths(self) -> tuple[Path, ...]:
         with self._lock:

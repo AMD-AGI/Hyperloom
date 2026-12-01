@@ -48,12 +48,12 @@ def _print_prepared_driver(prep: PrepareResult) -> None:
         f"  [prepare] prepared measurement driver in {prep.attempts} attempt(s); "
         f"wrote {', '.join(shown) or '(none)'}" + (f" (+{extra} more)" if extra > 0 else "")
     )
-    # Telemetry only: never let a missing field break a good prep.
-    preflight_sec = getattr(prep.final_preflight, "duration_sec", 0.0) or 0.0
+    preflight = prep.final_preflight
+    preflight_sec = preflight.duration_sec if preflight is not None else 0.0
     if preflight_sec:
         stages = ", ".join(
             f"{name}={detail['seconds']:.0f}s"
-            for name, detail in (getattr(prep.final_preflight, "details", {}) or {}).items()
+            for name, detail in preflight.details.items()
             if isinstance(detail, dict) and "seconds" in detail
         )
         print(f"  [prepare] preflight: {preflight_sec:.0f}s" + (f" ({stages})" if stages else ""))
