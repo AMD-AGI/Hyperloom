@@ -422,6 +422,44 @@ Every runner that writes a v2 manifest already writes both; a manifest without
 them is now refused as invalid instead of being read as one an older runner
 signed. A tool that writes result manifests must write both fields.
 
+### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
+
+Nothing inside Hyperloom read any of these. A removed document field is no
+longer written; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- The result manifest (`measurement_result.v2`) no longer carries
+  `runner.ecc_delta` or `timing.runner_started_unix`,
+  `timing.spec_received_unix`, `timing.server_ready_unix`,
+  `timing.finished_unix`, `timing.jit_compile_sec` and
+  `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
+  version and marks these keys deprecated, and a manifest an older runner
+  signed with them still loads, the keys ignored. For the time a test spent,
+  read `timing.phases`; for its compile seconds, read
+  `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
+  `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
+- A `specialist_resources` record in the session's `agents/resources.jsonl`
+  (and in the breakdown's `specialist_resources`) no longer carries
+  `worktree_disk_bytes` or `selfcheck_venv_disk_bytes`: the agent runner
+  measured paths under the agent's workspace that no launch creates, so both
+  were always `null`. Records written before still carry them.
+  `hyperloom.orchestrator.specialists.resources.dir_usage_bytes`, which only
+  they used, is gone, with no replacement.
+- `hyperloom.measure.jit.native.laying.NamedBuild` is gone, and
+  `hyperloom.measure.spec` no longer defines a `BuildRef` of its own: use
+  `hyperloom.measure.jit.native.needs.BuildRef` (the same three fields,
+  `root_id`, `key` and `manifest_sha256`), which `spec.Environment.builds`,
+  `CompiledEnvironment.build_refs` and `sheet_builds` now hold and take.
+  `spec.BuildRef` still imports, as that same class, but `BuildRef.parse` is
+  gone; parse a sheet with `MeasurementSpec` or `Environment.parse`.
+- `hyperloom.measure.jit.session.Contribution` and `KindReport` are gone:
+  `JitCacheReport.kinds` holds `hyperloom.measure.manifest.JitKindFacts`,
+  whose `contribution` is a `JitContribution`, with the same fields;
+  `KindReport.document()` is `JitKindFacts.to_document()`.
+- `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
+  `server_builds(files)`, which returns the `BuildLog` that was
+  `ColdStart.builds`.
+
 ### Required: `hyperloom session report` is removed
 
 `hyperloom session report` (and `python -m

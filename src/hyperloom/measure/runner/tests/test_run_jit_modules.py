@@ -23,7 +23,8 @@ import pytest
 from hyperloom.measure import signing
 from hyperloom.measure.compile import EnvEntry, EnvRoot, LocalBlobStore
 from hyperloom.measure.jit.native.key import BuildInputs
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, manifest_sha256
+from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, manifest_sha256
+from hyperloom.measure.jit.native.needs import BuildRef
 from hyperloom.measure.jit.native.record import READY, BuildRecord, OutputFile
 from hyperloom.measure.jit.native.store import BuildStore
 from hyperloom.measure.jit.native.trust import Signer, Trust, TrustedKey
@@ -412,7 +413,7 @@ def test_a_module_build_whose_outputs_are_not_module_files_is_refused(tmp_path) 
     output = OutputFile(f"aiter/jit/{standin.MODULE}.so", sha, len(data), "0644")
     record = BuildRecord(inputs.key, inputs, READY, (output,), {}, "2000-01-01T00:00:00Z", 1.0, 1.0)
     store.publish(record, tmp_path / "staging", "", Signer(signing_key))
-    builds = SheetBuilds(store, {"aiter": NamedBuild("aiter", record.key, manifest_sha256(record))}, SHEET_IMAGE)
+    builds = SheetBuilds(store, {"aiter": BuildRef("aiter", record.key, manifest_sha256(record))}, SHEET_IMAGE)
 
     with pytest.raises(NativeLayError, match="has outputs outside its place"):
         builds.module_record("aiter")

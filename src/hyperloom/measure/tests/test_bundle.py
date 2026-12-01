@@ -139,7 +139,7 @@ def _sign_raw(bundle, raw: bytes) -> None:
 )
 def test_a_signed_manifest_with_a_number_or_nesting_no_reader_holds_is_invalid_not_a_crash(bundle, value) -> None:
     raw = encode_manifest(bundle.document)
-    tampered = raw.replace(b'"finished_unix":4.0', b'"finished_unix":' + value.encode())
+    tampered = raw.replace(b'"power_cap_w":1400', b'"power_cap_w":' + value.encode())
     assert tampered != raw
     _sign_raw(bundle, tampered)
     assert _reason(bundle.staging, bundle) is RejectReason.MANIFEST_INVALID

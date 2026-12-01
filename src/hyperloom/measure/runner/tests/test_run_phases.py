@@ -54,7 +54,8 @@ def test_the_signed_result_states_the_runners_phases_in_order_with_the_backends_
     ]
     assert [p.point for p in timing.phases if p.name in ("server_boot", "measured")] == [0, 0]
     stated = sum(p.seconds for p in timing.phases)
-    assert stated == pytest.approx(timing.finished_unix - timing.runner_started_unix, abs=0.05), "no second is dropped"
+    first, last = timing.phases[0], timing.phases[-1]
+    assert stated == pytest.approx(last.started_at + last.seconds - first.started_at, abs=0.05), "no second is dropped"
     assert all(a.started_at + a.seconds <= b.started_at + 1e-6 for a, b in zip(timing.phases, timing.phases[1:]))
 
 

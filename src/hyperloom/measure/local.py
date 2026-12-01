@@ -56,7 +56,7 @@ from hyperloom.measure.attachments import AttachmentError, place_attachments, su
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.compile import CompiledEnvironment, LocalBlobStore
 from hyperloom.measure.jit.native.config import store_from_environment
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, sheet_builds
+from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.failures import (
     Disposition,
     decides_test,
@@ -449,7 +449,7 @@ def _rebuilt_call(call: TestCall, environment: CompiledEnvironment, work: Path, 
 
 def _builds(environment: CompiledEnvironment) -> SheetBuilds | None:
     """The ready builds of the environment's runtime roots, read from the store this process's environment names."""
-    named = tuple(NamedBuild(r.root_id, r.key, r.manifest_sha256) for r in environment.build_refs)
+    named = environment.build_refs
     image = environment.base_image_digest.rsplit("@", 1)[-1]
     return sheet_builds(named, store_from_environment(os.environ) if named else None, image)
 

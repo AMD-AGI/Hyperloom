@@ -62,14 +62,13 @@ from hyperloom.measure.jit.modules import (
     touched_modules,
 )
 from hyperloom.measure.jit.native.config import BuildStoreConfigError, store_from_environment
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, sheet_builds
+from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.jit.native.needs import PACKAGE_ROOT
 from hyperloom.measure.jit.native.record import COMPILE_ENV_PREFIX, BuildRecord
 from hyperloom.measure.jit.prewarmed import unlike_prewarmed
 from hyperloom.measure.jit.session import GivenModules, JitCacheSession, KindPlan, files_below
 from hyperloom.measure.framework.table_modules import file_identity, stale_table_modules
 from hyperloom.measure.jit.store import DirJitStore
-from hyperloom.measure.round_marks import boot_parts
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
@@ -79,12 +78,11 @@ __all__ = [
     "FRAMEWORK_PYTHON_ENV",
     "JIT_CACHE_ENV",
     "STAGING_DIR",
-    "ColdStart",
     "Surroundings",
     "build_session",
     "card_arch",
-    "cold_start",
     "interpreter_identity",
+    "server_builds",
 ]
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
@@ -202,9 +200,7 @@ def _module_build(spec: MeasurementSpec, around: Surroundings) -> _ModuleBuild |
         raise RunnerFailure(_SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
     try:
         store = store_from_environment(around.environ)
-        builds = sheet_builds(
-            tuple(NamedBuild(r.root_id, r.key, r.manifest_sha256) for r in named), store, spec.image.digest
-        )
+        builds = sheet_builds(tuple(named), store, spec.image.digest)
         record = builds.module_record(named[0].root_id)  # type: ignore[union-attr]  # sheet_builds refused None
     except (BuildStoreConfigError, NativeLayError) as exc:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from None
@@ -509,17 +505,6 @@ def _framework_patches(
     return touching, other
 
 
-@dataclass(frozen=True)
-class ColdStart:
-    """What the server's logs (``logs`` of them) say of its start: what aiter built and how long loading the weights took."""
-
-    builds: BuildLog
-    model_load_sec: float | None
-    logs: int
-
-
-def cold_start(files: Path) -> ColdStart:
-    """Read the server logs under ``files`` for the two parts of a start that the result states beside its phases."""
-    logs = server_logs(files)
-    loads = [seconds for log in logs if (seconds := boot_parts(log).weights_load) is not None]
-    return ColdStart(scan_builds(logs), max(loads, default=None), len(logs))
+def server_builds(files: Path) -> BuildLog:
+    """What the server logs under ``files`` say aiter built while the server started and ran."""
+    return scan_builds(server_logs(files))

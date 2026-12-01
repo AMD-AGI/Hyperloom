@@ -29,7 +29,13 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.checkpoint import CheckpointPlan
-from hyperloom.measure.jit.native.needs import BUILT_ROOT_KINDS, EXECUTABLE_ROOT, PACKAGE_ROOT, RUNTIME_ROOT
+from hyperloom.measure.jit.native.needs import (
+    BUILT_ROOT_KINDS,
+    EXECUTABLE_ROOT,
+    PACKAGE_ROOT,
+    RUNTIME_ROOT,
+    BuildRef,
+)
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS
@@ -374,28 +380,16 @@ class EnvRoot:
         }
 
 
-@dataclass(frozen=True)
-class BuildRef:
-    """The ready native build a ``runtime`` root's outputs come from: its key in the build store and the SHA-256 of the
-    signed manifest it was built to."""
-
-    root_id: str
-    key: str
-    manifest_sha256: str
-
-    @classmethod
-    def parse(cls, value: Any, path: str) -> "BuildRef":
-        r = Reader(value, path)
-        ref = cls(
-            root_id=r.text("root_id", pattern=_ID_RE) or "",
-            key=r.text("key", pattern=SHA256_RE) or "",
-            manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
-        )
-        r.done()
-        return ref
-
-    def to_document(self) -> dict[str, Any]:
-        return {"root_id": self.root_id, "key": self.key, _MANIFEST_SHA256: self.manifest_sha256}
+def _build_ref(value: Any, path: str) -> BuildRef:
+    """One entry of ``environment.builds``: the ready native build a root's outputs come from."""
+    r = Reader(value, path)
+    ref = BuildRef(
+        root_id=r.text("root_id", pattern=_ID_RE) or "",
+        key=r.text("key", pattern=SHA256_RE) or "",
+        manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
+    )
+    r.done()
+    return ref
 
 
 @dataclass(frozen=True)
@@ -417,7 +411,7 @@ class Environment:
         environment = cls(
             roots=r.sequence("roots", EnvRoot.parse),
             blob_root=r.text("blob_root") or "",
-            builds=() if builds_raw is None else r.sequence(_BUILDS, BuildRef.parse),
+            builds=() if builds_raw is None else r.sequence(_BUILDS, _build_ref),
         )
         r.done()
         if builds_raw is not None and not environment.builds:
