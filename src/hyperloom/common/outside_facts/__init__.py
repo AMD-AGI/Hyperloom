@@ -44,7 +44,6 @@ __all__ = [
     "AITER_TUNED_HIT_MARKER",
     "ARGPARSE_INVALID_CHOICE",
     "ARGPARSE_UNRECOGNIZED_ARGUMENTS_RE",
-    "ASM_LIBTYPE",
     "CONTEXT_LENGTH_FLAGS",
     "DRM_CLIENT_ID_KEY",
     "DRM_FDINFO_DIR",
@@ -65,7 +64,6 @@ __all__ = [
     "ENV_RANDOM_RANGE_RATIO",
     "ENV_RUN_EVAL",
     "ENV_TP",
-    "FORGE_REL_NORM_ERR_COLUMN",
     "HIP_ERROR_PREFIX",
     "HIP_GRAPH_PACKET_CAPTURE_ENV",
     "HIP_GRAPH_PACKET_CAPTURE_NODE_BY_NODE",
@@ -95,7 +93,6 @@ __all__ = [
     "PY_MODULE_NOT_FOUND_ERROR",
     "ROCR_VISIBLE_DEVICES_ENV",
     "SGLANG_CUDA_GRAPH_CAPTURE_END",
-    "SGLANG_CUDA_GRAPH_DECODE_BS",
     "SGLANG_IMAGE_AITER_CONFIGS",
     "SGLANG_IMAGE_WORKSPACE",
     "TORCH_MEMORY_SNAPSHOT_FRAME",
@@ -107,7 +104,6 @@ __all__ = [
     "TUNABLEOP_TABLE_ENV",
     "TUNABLEOP_TUNING_ENV",
     "TUNED_LIBTYPE_COLUMN",
-    "TUNED_SPLITK_COLUMN",
     "UPSTREAM_PR_REPOS",
     "UPSTREAM_PR_REPO_OF",
     "component_layouts",
@@ -200,10 +196,7 @@ AITER_META_MARKER_DIR = _meta["marker_dir"]
 AITER_INSTALL_MODE_FILE = _meta["install_mode_file"]
 AITER_DEVELOP_MODE = _meta["develop_mode"]
 
-_tuned = _PACK.names("aiter_tuned_row_columns", "libtype_column", "splitk_column", "asm_libtype")
-TUNED_LIBTYPE_COLUMN = _tuned["libtype_column"]
-TUNED_SPLITK_COLUMN = _tuned["splitk_column"]
-ASM_LIBTYPE = _tuned["asm_libtype"]
+TUNED_LIBTYPE_COLUMN = _PACK.names("aiter_tuned_row_columns", "libtype_column")["libtype_column"]
 
 #: The GitHub repository (``owner/name``) whose pull requests upstream_pr_search may search, by the project's key in the
 #: pack, which is the component's name for a component built from its checkout.
@@ -212,14 +205,11 @@ UPSTREAM_PR_REPO_OF: Mapping[str, str] = MappingProxyType(
 )
 UPSTREAM_PR_REPOS = tuple(UPSTREAM_PR_REPO_OF.values())
 
-FORGE_REL_NORM_ERR_COLUMN = _PACK.names("forge_rel_norm_err", "column")["column"]
-
 AITER_LOG_TUNED_CONFIG_ENV = _PACK.names("aiter_log_tuned_config", "env")["env"]
 AITER_TUNED_HIT = _PACK.pattern("aiter_tuned_hit")
 AITER_TUNED_HIT_MARKER = _PACK.pattern("aiter_tuned_hit_marker")
 
 SGLANG_CUDA_GRAPH_CAPTURE_END = _PACK.pattern("sglang_cuda_graph_capture_end")
-SGLANG_CUDA_GRAPH_DECODE_BS = _PACK.pattern("sglang_cuda_graph_decode_bs")
 
 # The entries keep the ids they had while the short-prompt check also read them, so a pack written then still loads.
 LONG_CONTEXT_CHECK = _PACK.names("short_prompt_check", "always_purposes")

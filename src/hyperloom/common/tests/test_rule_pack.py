@@ -57,11 +57,6 @@ _SGLANG_CUDA_GRAPH_CAPTURE_END = r"""(?ix)
 Capture \s+ (?: [a-z]+ \s+ )*? cuda \s+ graph \s+ end \. \s+ (?: Time \s+ )? elapsed (?: : \s* | = \s*)
 (\d+(?:\.\d+)?) \s* s\b"""
 
-_SGLANG_CUDA_GRAPH_DECODE_BS = r"""(?x)
-(?: 'cuda_graph_config': \s* \{ \s* 'decode': \s* \{ [^{}]*? 'bs'
-  | \bcuda_graph_bs\b'? )
-\s* [:=] \s* \[ (?P<sizes>\d+ (?: \s*,\s* \d+ )* ) \]"""
-
 _LONG_CONTEXT_TOUCH = r"""(?ix) ^ (?:
     arg \s+ --(?: block-size | max-num-batched-tokens | num-continuous-decode-steps ) \b
   | arg \s+ --(?! mm- ) [a-z0-9-]*? (?<![a-z0-9])
@@ -105,7 +100,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "AITER_TUNED_HIT_MARKER": r"\btuned(?: on| at|,)|found (?:padded_M|lookup M):",
     "ARGPARSE_INVALID_CHOICE": "invalid choice",
     "ARGPARSE_UNRECOGNIZED_ARGUMENTS_RE": "unrecognized arguments?",
-    "ASM_LIBTYPE": "asm",
     "CONTEXT_LENGTH_FLAGS": ["--context-length", "--max-model-len"],
     "ENV_CONC": "CONC",
     "ENV_EP": "EP",
@@ -121,7 +115,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "ENV_RANDOM_RANGE_RATIO": "RANDOM_RANGE_RATIO",
     "ENV_RUN_EVAL": "RUN_EVAL",
     "ENV_TP": "TP",
-    "FORGE_REL_NORM_ERR_COLUMN": "relNormErr",
     "HIP_ERROR_PREFIX": "hipError",
     "DRM_CLIENT_ID_KEY": "drm-client-id",
     "DRM_FD_DIR": "fd",
@@ -175,7 +168,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "PY_MODULE_NOT_FOUND_ERROR": "ModuleNotFoundError",
     "ROCR_VISIBLE_DEVICES_ENV": "ROCR_VISIBLE_DEVICES",
     "SGLANG_CUDA_GRAPH_CAPTURE_END": _SGLANG_CUDA_GRAPH_CAPTURE_END,
-    "SGLANG_CUDA_GRAPH_DECODE_BS": _SGLANG_CUDA_GRAPH_DECODE_BS,
     "SGLANG_IMAGE_AITER_CONFIGS": "/sgl-workspace/aiter/aiter/configs",
     "SGLANG_IMAGE_WORKSPACE": "/sgl-workspace",
     "TRANSFORMERS_DOES_NOT_RECOGNIZE": "Transformers does not recognize",
@@ -187,7 +179,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "TUNABLEOP_TABLE_ENV": "PYTORCH_TUNABLEOP_FILENAME",
     "TUNABLEOP_TUNING_ENV": "PYTORCH_TUNABLEOP_TUNING",
     "TUNED_LIBTYPE_COLUMN": "libtype",
-    "TUNED_SPLITK_COLUMN": "splitK",
     "UPSTREAM_PR_REPOS": [
         "sgl-project/sglang",
         "vllm-project/vllm",
@@ -263,8 +254,8 @@ def test_the_reference_pack_loads_and_passes_its_own_examples() -> None:
     pack = load_pack(DEFAULT_PACK_PATH)
     assert pack.version == str(yaml.safe_load(DEFAULT_PACK_PATH.read_text(encoding="utf-8"))["version"])
     assert Counter(entry.kind for entry in pack.entries.values()) == {
-        Kind.NAMES: 19,
-        Kind.LOG_REGEX: 19,
+        Kind.NAMES: 18,
+        Kind.LOG_REGEX: 18,
         Kind.ENV_DEFAULT: 2,
         Kind.COMPONENT_LAYOUT: 10,
         Kind.KERNEL_KNOB: 2,
