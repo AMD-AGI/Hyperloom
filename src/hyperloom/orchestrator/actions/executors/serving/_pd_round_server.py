@@ -61,6 +61,8 @@ def _first_gpu_traces(paths: list[Path], role: str, nodes: int) -> list[str]:
     SGLang numbers TP ranks across a worker's nodes, so node ``n`` starts at rank ``n * ranks_per_node``. A stage-split
     trace prefers the role's own stage.
     """
+    if nodes < 1:
+        return []
     batches: dict[str, dict[int, dict[str, Path]]] = {}
     newest: dict[str, float] = {}
     for path in paths:

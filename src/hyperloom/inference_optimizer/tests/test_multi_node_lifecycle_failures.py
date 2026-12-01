@@ -403,3 +403,15 @@ def test_pd_role_traces_take_each_single_host_workers_first_gpu_in_worker_order(
             str(root / "decode" / "1" / "6-TP-0.trace.json.gz"),
         ]
     }
+
+
+def test_pd_role_traces_skip_a_worker_with_no_host(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    root = tmp_path / "torch_trace"
+    for worker in (0, 1):
+        (root / "decode" / str(worker)).mkdir(parents=True)
+        (root / "decode" / str(worker) / f"{worker}-TP-0.trace.json.gz").write_bytes(b"x")
+    _pd_workers(monkeypatch, {"prefill": [("p0",)], "decode": [(), ("d1",)]})
+
+    by_node = pd_round.select_pd_node_traces(str(root), 0.0)
+
+    assert by_node == {"decode": [str(root / "decode" / "1" / "1-TP-0.trace.json.gz")]}
