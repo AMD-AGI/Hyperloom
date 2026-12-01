@@ -310,6 +310,8 @@ async def _run_prepare_agent(
         backend.run(spec, usage=usage),
         timeout=watchdog_timeout_sec(turn.timeout_sec),
     )
+    if result.end_reason != "agent_stopped":
+        raise RuntimeError(f"the task preparation session did not finish normally: {result.end_reason or 'unknown'}")
     return result.text.strip()
 
 

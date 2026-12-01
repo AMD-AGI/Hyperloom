@@ -796,8 +796,8 @@ async def test_extend_lease_grants_live_subprocess_extension(coordinator_with_mo
 
 
 @pytest.mark.asyncio
-async def test_extend_lease_wall_budget_grant_failure_is_recorded_as_an_intent_exception(coordinator_with_mocks):
-    """A wall-budget failure retains DB changes and reaches the intent boundary's exception record."""
+async def test_extend_lease_wall_budget_grant_failure_propagates_after_the_db_extension(coordinator_with_mocks):
+    """A wall-budget failure retains DB changes and propagates to the caller of the intent."""
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
     from hyperloom.orchestrator.loop import intent_router as _sub
 
@@ -818,39 +818,28 @@ async def test_extend_lease_wall_budget_grant_failure_is_recorded_as_an_intent_e
 
         original = _sub.grant_wall_budget_extension
         _sub.grant_wall_budget_extension = _boom  # type: ignore[assignment]
-        recorded: list[dict] = []
-        original_record = c.bus.record_observation
-
-        async def _capture(agent, topic, payload):
-            recorded.append(dict(payload))
-            return await original_record(agent, topic, payload)
-
-        c.bus.record_observation = _capture  # type: ignore[method-assign]
         try:
-            await c.router.handle_intent(
-                "orchestration",
-                Intent(
-                    type=IntentType.EXTEND_LEASE,
-                    payload={"task_id": task.task_id, "extra_sec": 600},
-                ),
-            )
+            with pytest.raises(RuntimeError, match="registry unavailable"):
+                await c.router.handle_intent(
+                    "orchestration",
+                    Intent(
+                        type=IntentType.EXTEND_LEASE,
+                        payload={"task_id": task.task_id, "extra_sec": 600},
+                    ),
+                )
         finally:
             _sub.grant_wall_budget_extension = original  # type: ignore[assignment]
 
         # The DB-side extension still stands.
         updated = await c.tasks.get(task.task_id)
         assert updated.lease_ttl_sec == 2400
-        failures = [r for r in recorded if r.get("kind") == "handle_intent_exception"]
-        assert [(r["intent_type"], r["error"]) for r in failures] == [
-            ("extend_lease", "RuntimeError: registry unavailable")
-        ]
     finally:
         await c.stop()
 
 
 @pytest.mark.asyncio
-async def test_extend_lease_survives_unreadable_running_age(coordinator_with_mocks):
-    """A failed age lookup must degrade to the full TTL, not abort the extension."""
+async def test_extend_lease_unreadable_running_age_propagates_after_the_extension(coordinator_with_mocks):
+    """A failed age lookup propagates to the caller of the intent, after the lane and TTL moved."""
     from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 
     c = coordinator_with_mocks
@@ -885,17 +874,17 @@ async def test_extend_lease_survives_unreadable_running_age(coordinator_with_moc
 
         c.tasks.get = _get  # type: ignore[method-assign]
 
-        await c.router.handle_intent(
-            "orchestration",
-            Intent(
-                type=IntentType.EXTEND_LEASE,
-                payload={"task_id": task.task_id, "extra_sec": 600},
-            ),
-        )
+        with pytest.raises(RuntimeError, match="row vanished"):
+            await c.router.handle_intent(
+                "orchestration",
+                Intent(
+                    type=IntentType.EXTEND_LEASE,
+                    payload={"task_id": task.task_id, "extra_sec": 600},
+                ),
+            )
 
         c.tasks.get = real_get  # type: ignore[method-assign]
-        # Lane still moved — falling back to the full TTL is the safe direction (a lease that outlives the task beats
-        # one reaped mid-run).
+        # Lane still moved: a lease that outlives the task beats one reaped mid-run.
         rows = await c.db.fetchall("SELECT expires_at FROM leases WHERE task_id=?", (task.task_id,))
         assert to_unix(str(rows[0]["expires_at"]), 0.0) > time.time()
         updated = await c.tasks.get(task.task_id)

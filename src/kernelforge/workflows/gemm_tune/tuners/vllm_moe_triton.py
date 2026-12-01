@@ -217,6 +217,7 @@ os.environ.setdefault("CUDA_VISIBLE_DEVICES", _config["gpu_id"])
 os.environ.setdefault("HIP_VISIBLE_DEVICES", _config["gpu_id"])
 
 import torch
+from triton.runtime.errors import OutOfResources
 
 VLLM_AVAILABLE = False
 USE_CONTEXT_MANAGER = False
@@ -303,14 +304,10 @@ def _create_tensors(M, dtype=torch.bfloat16):
 
 
 def benchmark_baseline(M, dtype=torch.bfloat16):
-    """Microseconds for vLLM's default config, or None when it did not run."""
+    """Microseconds for vLLM's default config; one that does not run ends the sweep, as nothing can be judged."""
     hidden_states, w1, w2, topk_weights, topk_ids = _create_tensors(M, dtype)
     for _ in range(WARMUP):
-        try:
-            _call_fused_experts_default(hidden_states, w1, w2, topk_weights, topk_ids)
-        except Exception as e:
-            print(f"  [baseline warmup error M={{M}}] {{type(e).__name__}}: {{e}}", file=sys.stderr)
-            return None
+        _call_fused_experts_default(hidden_states, w1, w2, topk_weights, topk_ids)
     torch.cuda.synchronize()
     start = time.time()
     for _ in range(ITERS):
@@ -320,14 +317,10 @@ def benchmark_baseline(M, dtype=torch.bfloat16):
 
 
 def benchmark_config(M, config, dtype=torch.bfloat16):
-    """Microseconds for one Triton config at batch size M, or None when it did not run."""
+    """Microseconds for one Triton config at batch size M; a config the device cannot run raises."""
     hidden_states, w1, w2, topk_weights, topk_ids = _create_tensors(M, dtype)
     for _ in range(WARMUP):
-        try:
-            _call_fused_experts(hidden_states, w1, w2, topk_weights, topk_ids, config)
-        except Exception as e:
-            print(f"  [warmup error M={{M}}] {{type(e).__name__}}: {{e}}", file=sys.stderr)
-            return None
+        _call_fused_experts(hidden_states, w1, w2, topk_weights, topk_ids, config)
     torch.cuda.synchronize()
     start = time.time()
     for _ in range(ITERS):
@@ -356,13 +349,6 @@ def main():
 
     for M in BATCH_SIZES:
         baseline_time = benchmark_baseline(M)
-        if baseline_time is None:
-            # Without the default config's own time there is nothing to be faster than, and dividing by a stand-in
-            # would report this shape as an unbounded win.
-            errors.append(f"M={{M}}: the default config did not benchmark")
-            print(f"M={{M}}: baseline did not benchmark; no config can be judged", file=sys.stderr)
-            torch.cuda.empty_cache()
-            continue
         print(f"M={{M}}: baseline={{baseline_time:.1f}}us", file=sys.stderr)
         config_table[str(M)] = dict(try_get_optimal_moe_config(w1_shape, w2_shape, TOPK, None, M))
 
@@ -372,11 +358,12 @@ def main():
         for config in CONFIGS:
             try:
                 elapsed = benchmark_config(M, config)
-            except Exception as e:
+            except (OutOfResources, RuntimeError) as e:  # the device cannot run this config; anything else ends the sweep
+                print(f"  [benchmark error M={{M}}] {{type(e).__name__}}: {{e}}", file=sys.stderr)
                 if not errors:
                     errors.append(f"M={{M}}: {{type(e).__name__}}: {{e}}")
                 continue
-            if elapsed is not None and (best_time is None or elapsed < best_time):
+            if best_time is None or elapsed < best_time:
                 best_time = elapsed
                 best_config = dict(config)
 

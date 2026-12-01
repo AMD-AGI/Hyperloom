@@ -31,6 +31,7 @@ from hyperloom.contracts.measurement import (
 )
 from hyperloom.contracts.recipe import KernelArtifact, KernelKind
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
+    BlackboardError,
     ClaimLost,
     ClaimService,
     ConflictingWrite,
@@ -845,7 +846,7 @@ class RealToolbox:
                     await self._sink.write_result(TestResult.from_document(outcome["result"]))
             except ConflictingWrite:
                 break  # the blackboard already holds another final state for this request; there is nothing to write
-            except Exception:
+            except (BlackboardError, OSError, ValueError):  # the blackboard refused or could not store the outcome
                 logger.warning(
                     "the blackboard refused the outcome of %s (try %d)", entry.request_id, attempt + 1, exc_info=True
                 )

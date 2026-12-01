@@ -18,6 +18,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 
 from hyperloom.inference_optimizer.breakdown import exporter, session_package
 from hyperloom.inference_optimizer.breakdown.collectors import v6 as v6_collectors
@@ -399,20 +401,17 @@ def test_the_timeline_is_ordered_by_when_events_happened_not_when_they_were_read
     assert [event["type"] for event in timeline] == ["model_gate", "install"]
 
 
-def test_a_raising_close_collector_cannot_disturb_the_v5_payload(tmp_path, monkeypatch):
+def test_a_raising_close_collector_fails_the_export(tmp_path, monkeypatch):
     _write_json(tmp_path / "state.json", {"session_id": "s1", "model_name": "M", "phase": "CLOSE"})
     _write_json(tmp_path / "manifest.json", {"session_id": "s1", "model_name": "M"})
-    before = exporter.build(tmp_path)
 
     def _boom(*args, **kwargs):
         raise RuntimeError("close exploded")
 
     monkeypatch.setattr(exporter.collectors, "collect_v6_close", _boom)
-    after = exporter.build(tmp_path)
 
-    assert after["timeline"] == before["timeline"]
-    assert after["close"] == {}
-    assert any("close" in warning for warning in after["metadata"]["warnings"])
+    with pytest.raises(RuntimeError, match="close exploded"):
+        exporter.build(tmp_path)
 
 
 def test_an_unknown_close_step_status_is_reported():

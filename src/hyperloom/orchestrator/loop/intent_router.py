@@ -5,15 +5,12 @@
 
 from __future__ import annotations
 
-import asyncio
-import sqlite3
 import time
 import uuid
 from typing import Any, NamedTuple
 
 from hyperloom.orchestrator.lever import patch_owner_phase
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom_common.timeutil import format_exc_brief
 from hyperloom_common.coerce import to_int, to_mapping, to_unix
 from ..actions.executors.integrate._integrate_vocabulary import PATCH_SOURCE_UPSTREAM_PR, resolve_patch_source
 from ..bus.message_bus import Message
@@ -254,41 +251,17 @@ class IntentRouter(CoordinatorCollaborator):
             await self._route_intent(source, intent)
 
     async def _route_intent(self, source: str, intent: Intent) -> None:
-        """Run the handler for an admitted intent; a handler failure is recorded, never raised."""
-        try:
-            handlers: dict[IntentType, Any] = {
-                IntentType.DELEGATE: self.handle_delegate,
-                IntentType.REQUEST: self._handle_request,
-                IntentType.EXTEND_LEASE: self._handle_extend_lease,
-                IntentType.PRUNE_BRANCH: self._handle_prune_branch,
-                IntentType.ESCALATE_STRATEGY_CHANGE: self._handle_escalate_strategy_change,
-                IntentType.SEND_MESSAGE: self._handle_send_message,
-                IntentType.ALERT: self._handle_alert,
-            }
-            await handlers[intent.type](source, intent)
-        except (asyncio.CancelledError, KeyboardInterrupt):
-            raise
-        except Exception as exc:  # isolation boundary: one routed intent
-            log.exception("intent handler for %s raised", source)
-            self._coord.record_exception(
-                stage="handle_intent",
-                agent=source,
-                exc=exc,
-            )
-            try:
-                await self.bus.record_observation(
-                    "coordinator",
-                    "observation",
-                    {
-                        "kind": "handle_intent_exception",
-                        "agent": source,
-                        "intent_type": intent.type.value,
-                        "error": format_exc_brief(exc, limit=500),
-                    },
-                )
-            except sqlite3.Error:
-                log.exception("failed to record handle_intent_exception observation")
-            return
+        """Run the handler for an admitted intent."""
+        handlers: dict[IntentType, Any] = {
+            IntentType.DELEGATE: self.handle_delegate,
+            IntentType.REQUEST: self._handle_request,
+            IntentType.EXTEND_LEASE: self._handle_extend_lease,
+            IntentType.PRUNE_BRANCH: self._handle_prune_branch,
+            IntentType.ESCALATE_STRATEGY_CHANGE: self._handle_escalate_strategy_change,
+            IntentType.SEND_MESSAGE: self._handle_send_message,
+            IntentType.ALERT: self._handle_alert,
+        }
+        await handlers[intent.type](source, intent)
 
     def _is_pruned_action(self, action_name: str) -> bool:
         """Whether ``prune_branch`` retired ``action_name`` itself or its catalogue family."""

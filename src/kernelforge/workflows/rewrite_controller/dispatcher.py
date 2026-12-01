@@ -32,6 +32,7 @@ from kernelforge.workflows.rewrite_controller.task import load_task
 from kernelforge.workflows.rewrite_controller.worktree import (
     FORGE_LOOP_OUTPUT_DIRNAME,
     OperatorWorktree,
+    WorktreeError,
     create_operator_worktree,
     operator_workspace,
     release_operator_worktree,
@@ -275,7 +276,7 @@ def dispatch_single_task(
         _persist_forge_loop_output(task_path, outcome)
         recovered = recover_task_result(layout, task_path, update_state=False)
         return _settled_result(task, worktree, outcome, recovered, state_store)
-    except Exception as error:  # isolation boundary: one prepared operator task
+    except (WorktreeError, subprocess.SubprocessError, OSError, ValueError) as error:
         log.warning("single-task dispatch failed for %s: %s", task_path, error, exc_info=True)
         reason = f"single-task dispatch failed: {error}"
         state_store.transition(TASK_STATUS_FAILED, reason=reason)

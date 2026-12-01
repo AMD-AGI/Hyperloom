@@ -110,34 +110,21 @@ def _collect_run_sections(
         closed = []
     if closed:
         log.info("timeline_finalize: closed %s orphan event(s)", len(closed))
-    timeline = _safe_collect(
-        "timeline",
-        lambda: collectors.collect_v6_timeline(sd, warnings),
-        warnings,
-        default=[],
-    )
+    timeline = collectors.collect_v6_timeline(sd, warnings)
     # Before ``outcome``, which reads the recipe the close-out settled: the
     # session's terminal configuration is only final once the stack has stopped
     # changing, and the close-out is what states it.
-    v6_close = _safe_collect(
-        "close",
-        lambda: collectors.collect_v6_close(
-            warnings,
-            recorded=assembled.get("close"),
-        ),
+    v6_close = collectors.collect_v6_close(
         warnings,
+        recorded=assembled.get("close"),
     )
-    outcome = _safe_collect(
-        "outcome",
-        lambda: collectors.collect_v6_outcome(
-            collectors.OutcomeSources(
-                session=session_section,
-                close=v6_close,
-                state=state,
-                timeline=timeline,
-                recorded=assembled.get("outcome"),
-            ),
-            warnings,
+    outcome = collectors.collect_v6_outcome(
+        collectors.OutcomeSources(
+            session=session_section,
+            close=v6_close,
+            state=state,
+            timeline=timeline,
+            recorded=assembled.get("outcome"),
         ),
         warnings,
     )
@@ -176,44 +163,32 @@ def build(session_dir: Path | str) -> dict[str, Any]:
 
     exported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-    # Section collectors (each catches its own errors via warnings).
+    # Section collectors; an unexpected error propagates to the caller.
     session_section = _merge_session(
         assembled.get("session"),
-        _safe_collect("session", lambda: collectors.collect_session(sd, state, manifest, warnings), warnings),
+        collectors.collect_session(sd, state, manifest, warnings),
     )
     # Task configuration, read from the launch inputs rather than recorded:
     # both are authored before the recorder exists.
-    workload = _safe_collect("workload", lambda: collectors.collect_workload(state, manifest), warnings)
+    workload = collectors.collect_workload(state, manifest)
     # Model basics -- verbatim mirror of ``state.model_info``. Empty {} on
     # non-transformers models.
-    model_info = _safe_collect("model_info", lambda: collectors.collect_model_info(state), warnings)
+    model_info = collectors.collect_model_info(state)
     # Live-Langfuse push receipt (opt-in second sink). Prefers the post-flush
     # ``langfuse_receipt.json``; falls back to a live emitter read. Authored by
     # the emitter, so it is read here rather than derived.
-    langfuse = _safe_collect(
-        "langfuse",
-        lambda: collectors.collect_langfuse(
-            sd,
-            manifest,
-            warnings,
-        ),
-        warnings,
-    )
+    langfuse = collectors.collect_langfuse(sd, manifest, warnings)
     sections = _collect_run_sections(sd, assembled, session_section=session_section, state=state, warnings=warnings)
-    metadata = _safe_collect(
-        "metadata",
-        lambda: collectors.collect_v6_metadata(
-            collectors.MetadataSources(
-                session=session_section,
-                workload=workload,
-                model_info=model_info,
-                langfuse=langfuse,
-                state=state,
-                recorded=assembled.get("metadata"),
-            ),
-            exported_at_utc=exported_at,
+    metadata = collectors.collect_v6_metadata(
+        collectors.MetadataSources(
+            session=session_section,
+            workload=workload,
+            model_info=model_info,
+            langfuse=langfuse,
+            state=state,
+            recorded=assembled.get("metadata"),
         ),
-        warnings,
+        exported_at_utc=exported_at,
     )
     base_launch = _base_launch(sd, warnings)
     # Snapshot last: every collector above feeds this one list, and this is the
@@ -271,29 +246,6 @@ def _load_assembled(
     except RECORDING_ERRORS as exc:
         log.exception("recorder: assemble_parts failed")
         warnings.append(f"recorder: assemble_parts failed: {type(exc).__name__}: {exc}")
-        return {}
-
-
-def _safe_collect(
-    name: str,
-    fn: callable,
-    warnings: list[str],
-    *,
-    default: Any = None,
-):
-    """Run a collector; any failure becomes a warning plus ``default``.
-
-    Collectors are allowed to see drifted session artifacts, so an unexpected
-    shape must not abort the rest of the export. The assembler and event
-    finalize paths are narrower: they catch :data:`RECORDING_ERRORS` only.
-    """
-    try:
-        return fn()
-    except Exception as exc:  # isolation boundary: one breakdown collector
-        log.exception("collector %s failed", name)
-        warnings.append(f"collector:{name} failed: {type(exc).__name__}: {exc}")
-        if default is not None:
-            return default
         return {}
 
 

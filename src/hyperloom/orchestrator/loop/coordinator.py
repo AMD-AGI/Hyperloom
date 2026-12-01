@@ -619,11 +619,7 @@ class Coordinator:
             # Phase-independent enablement pump: repair a non-runnable combo.
             await self.enablement_lane.pump_enablement_safely()
         # phase machine advance; runs even in_closing so CLOSE is recorded.
-        try:
-            await self.await_within_session_bound(self.phase_machine.advance_phase_if_needed, stage="advance_phase")
-        except Exception as exc:
-            log.exception("phase advance failed")
-            self.record_exception(stage="advance_phase", exc=exc)
+        await self.await_within_session_bound(self.phase_machine.advance_phase_if_needed, stage="advance_phase")
         # Periodic maintenance; time-gated.
         now = time.monotonic()
         if now - self._last_maintenance_ts >= MAINTENANCE_INTERVAL_SEC:
@@ -923,9 +919,10 @@ class Coordinator:
         """
         pump = PumpBesideTurn(self.dispatcher, self.stop_requested)
         with trajectory_scope(component=ORCHESTRATION_AGENT, agent=ORCHESTRATION_AGENT):
-            result = await self._reactor_turn(request=request, pump=pump)
-        self._pump_failure = self._pump_failure or pump.failure()
-        return result
+            try:
+                return await self._reactor_turn(request=request, pump=pump)
+            finally:
+                self._pump_failure = self._pump_failure or pump.failure()
 
     async def _reactor_turn(self, *, request: str, pump: PumpBesideTurn) -> BackendTurnResult | None:
         """Body of :meth:`reactor_pass`."""
@@ -964,10 +961,6 @@ class Coordinator:
             # No parseable intents; surface as observation so the next tick self-corrects.
             await self._record_no_intent_turn(str(exc)[:500])
             await self.conversation.settle_turn()
-            return None
-        except Exception as exc:  # isolation boundary: one reactor turn
-            log.exception("reactor pass for %s raised", ORCHESTRATION_AGENT)
-            self.record_exception(stage="reactor_pass", agent=ORCHESTRATION_AGENT, exc=exc)
             return None
         finally:
             trace_mcp_setup(self.session_dir, backend)
