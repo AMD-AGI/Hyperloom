@@ -9,15 +9,18 @@ then each draft runner's, after every rank's target load. Which draft runners a 
 
 - none, ``NONE``, ``NGRAM`` and ``UNO`` build no draft runner (NGRAM drafts from the context, UNO through a LoRA on the
   target): one load;
-- ``EAGLE``, its alias ``NEXTN``, ``EAGLE3`` and ``STANDALONE`` build one: two loads;
+- ``EAGLE``, its alias ``NEXTN``, ``EAGLE3``, ``STANDALONE`` and ``DSPARK`` build one: two loads (DSPARK's worker
+  builds its one draft runner whatever its ``--speculative-dspark-block-size`` or other speculative flags say);
 - multi-layer EAGLE (``--enable-multi-layer-eagle`` with ``EAGLE``, ``NEXTN`` or ``EAGLE3``) builds one per draft step:
   ``1 + --speculative-num-steps`` loads.
 
 Where the launch does not settle the count, :func:`weight_loads` gives ``None`` and the caller waits for ready instead:
-an algorithm not listed above (``DFLASH``, ``DSPARK``, a registered plugin); multi-layer EAGLE without an explicit step
+an algorithm not listed above (``DFLASH``, a registered plugin); multi-layer EAGLE without an explicit step
 count or with adaptive steps; ``EAGLE`` or ``NEXTN`` on a model SGLang switches to multi-layer EAGLE by its architecture,
 or with a draft SGLang runs as ``FROZEN_KV_MTP``, or whose architectures cannot be read; and a launch that takes its
 flags from a config file. Every spelling argparse accepts counts: underscores for dashes and any unambiguous prefix.
+DSPARK with pipeline parallelism builds its draft runner on the last stage only, so the other stages' ranks log one
+load and the count every rank has ended stays below two: the caller reads until ready, as it does for ``None``.
 """
 
 from __future__ import annotations
@@ -42,7 +45,8 @@ _NO_DRAFT = frozenset({"NONE", "NGRAM", "UNO"})
 #: ``FROZEN_KV_MTP``.
 _RESOLVED_PER_MODEL = frozenset({"EAGLE", "NEXTN"})
 _MULTI_LAYER_CAPABLE = _RESOLVED_PER_MODEL | {"EAGLE3"}
-_ONE_DRAFT = _MULTI_LAYER_CAPABLE | {"STANDALONE"}
+#: ``DSPARK`` builds one draft runner whatever its block size (as of SGLang v0.5.23).
+_ONE_DRAFT = _MULTI_LAYER_CAPABLE | {"STANDALONE", "DSPARK"}
 #: Target architectures SGLang turns multi-layer EAGLE on for when the algorithm is EAGLE (it matches by substring).
 _MULTI_LAYER_ARCHITECTURES = (
     "MiMoV2ForCausalLM",
