@@ -1382,17 +1382,30 @@ async def test_warm_replay_records_the_recipe_throughput_it_is_judged_against(tm
 
 
 @pytest.mark.asyncio
-async def test_a_borrowed_champion_has_no_recorded_throughput_to_be_judged_against(tmp_path):
-    recipe = _warm_recipe_t1()
+async def test_a_recipe_from_a_non_exact_match_has_no_recorded_throughput_to_be_judged_against(tmp_path):
+    recipe = _warm_recipe_t1(tier="same_arch_class")
+    recipe["recipe"]["attrs"]["best_throughput"] = 5430.9
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 0.0
+    assert coord.shared_state.warm_replay_outcome["expected_tput"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_recommended_replay_from_a_non_exact_match_has_no_recorded_throughput_to_be_judged_against(tmp_path):
+    recipe = _warm_recipe_t1(tier="same_arch_class")
     context = {
         "status": "hit",
-        "match": {"tier": "exact", "confidence": 0.85, "source": "gbrain"},
+        "match": {"tier": "same_arch_class", "confidence": 0.85, "source": "gbrain"},
         "recommended_replay": {
             "extra_server_args": "--from-donor",
             "extra_envs": {},
             "expected_gain_pct": 25.0,
             "best_throughput": 5430.9,
-            "config_tier": "family",
+            "config_tier": "self",
             "donor_model": "donor-model",
         },
     }
@@ -1402,6 +1415,28 @@ async def test_a_borrowed_champion_has_no_recorded_throughput_to_be_judged_again
 
     assert task is not None
     assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_an_exact_recommended_replay_records_its_throughput(tmp_path):
+    recipe = _warm_recipe_t1()
+    context = {
+        "status": "hit",
+        "match": {"tier": "exact", "confidence": 0.85, "source": "gbrain"},
+        "recommended_replay": {
+            "extra_server_args": "--from-context",
+            "extra_envs": {},
+            "expected_gain_pct": 25.0,
+            "best_throughput": 5430.9,
+            "config_tier": "self",
+        },
+    }
+    coord = _make_coord(tmp_path, warm_start_recipe=recipe, warm_start_context=context)
+
+    task = await coord.phase_prelude.maybe_enqueue_warm_replay(baseline_tput=600.0)
+
+    assert task is not None
+    assert coord.tasks.calls[0]["params"]["warm_expected_tput"] == 5430.9
 
 
 def test_promote_warm_replay_no_gain_is_drift(tmp_path):
