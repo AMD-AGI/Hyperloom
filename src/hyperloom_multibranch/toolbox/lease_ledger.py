@@ -37,7 +37,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardError, LeaseSink
+from hyperloom_multibranch.contracts.blackboard.interfaces import LeaseSink
 from hyperloom_multibranch.contracts.blackboard.records import LeaseEnd, LeaseStart
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseEndReason
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
@@ -162,7 +162,11 @@ class LeaseLedger:
         with self._guard:
             self._writes.discard(write)
         if not write.cancelled() and (error := write.exception()) is not None:
-            log.error("a lease end failed unexpectedly", exc_info=error)
+            log.error(
+                "a lease end could not be recorded; the lease stays open in the blackboard until the close or the next "
+                "start ends it",
+                exc_info=error,
+            )
 
     async def _write(self, end: LeaseEnd) -> None:
         """Record ``end``; a failure is logged and leaves the lease to the close or the next start."""
@@ -170,12 +174,7 @@ class LeaseLedger:
         assert self._sink is not None
         try:
             await self._sink.record_lease_end(end)
-        except (BlackboardError, OSError, ValueError):  # the blackboard refused or could not store the end
-            log.exception(
-                "the %s end of lease %s could not be recorded; the lease stays open in the blackboard until the close "
-                "or the next start ends it",
-                end.end_reason.value,
-                end.lease_id,
-            )
+        except BaseException:  # left to the close or the next start, then raised to ``_written``, which logs it
             with self._guard:
                 self._unrecorded.add(end.lease_id)
+            raise

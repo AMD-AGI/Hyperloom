@@ -532,6 +532,9 @@ class WeightPrefetch:
         except (OSError, ValueError) as exc:  # an unreadable host file or checkpoint index
             self.outcome.error = f"{type(exc).__name__}: {exc}"
             log.warning("weight prefetch of %s failed and ends", self._model_dir, exc_info=True)
+        except Exception as exc:  # recorded in the outcome, then raised to the thread's excepthook
+            self.outcome.error = f"{type(exc).__name__}: {exc}"
+            raise
         self.outcome.elapsed_sec = round(time.monotonic() - started, 3)
         self.outcome.ended = True
         if self.outcome.passes:
@@ -815,6 +818,9 @@ class WeightPrefetch:
                         tally.unreadable += first
                     if first:
                         log.warning("weight prefetch: %s not read", item.path.name, exc_info=True)
+        except Exception as exc:  # recorded in the outcome, then raised to the thread's excepthook
+            self.outcome.error = self.outcome.error or f"{type(exc).__name__}: {exc}"
+            raise
         finally:
             with tally.lock:
                 tally.running -= 1

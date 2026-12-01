@@ -1569,3 +1569,17 @@ def test_a_neighbours_recurring_falls_start_the_refill_at_the_cap(tmp_path, mach
     entry = prefetch.outcome.pass_log[1]
     assert entry["settle_capped"] is True and entry["settle_sec"] == 120.0
     assert replay.passes[1][1] < falls[-1], "started while the falls go on"
+
+
+def test_an_unexpected_error_in_the_prefetch_is_in_its_outcome_and_raised(monkeypatch) -> None:
+    prefetch = WeightPrefetch(Path("/nonexistent"))
+
+    def broken() -> None:
+        raise AttributeError("'list' object has no attribute 'get'")
+
+    monkeypatch.setattr(prefetch, "_prefetch", broken)
+
+    with pytest.raises(AttributeError):
+        prefetch._run()
+    assert prefetch.outcome.error == "AttributeError: 'list' object has no attribute 'get'"
+    assert not prefetch.outcome.ended

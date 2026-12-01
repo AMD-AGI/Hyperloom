@@ -37,6 +37,7 @@ accounts for): the result says so in its ``method``.
 from __future__ import annotations
 
 import contextlib
+import logging
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -69,6 +70,8 @@ __all__ = [
     "CardStatement",
     "CardWatch",
 ]
+
+log = logging.getLogger(__name__)
 
 
 #: How often a running test's cards are looked at. A look is a few small file reads, so it is made every second: a
@@ -206,14 +209,20 @@ class CardWatch:
         looking until the block has ended: the result is refused whatever else is seen.
         """
         stop = threading.Event()
+        failure: BaseException | None = None
 
         def watch() -> None:
-            while not stop.wait(self._poll_sec):
-                self.check(DURING_TEST)
-                if end_test is not None and self._guard is CardGuard.ENFORCE and self._seen():
-                    self._ended_early = True
-                    end_test()
-                    return
+            nonlocal failure
+            try:
+                while not stop.wait(self._poll_sec):
+                    self.check(DURING_TEST)
+                    if end_test is not None and self._guard is CardGuard.ENFORCE and self._seen():
+                        self._ended_early = True
+                        end_test()
+                        return
+            except BaseException as exc:  # kept and raised once the block has ended: the cards went unwatched
+                log.exception("the card watch stopped; the test's cards went unwatched")
+                failure = exc
 
         thread = threading.Thread(target=watch, name="hl-card-watch", daemon=True)
         thread.start()
@@ -223,6 +232,8 @@ class CardWatch:
             stop.set()
             thread.join(timeout=_STOP_WAIT_SEC)
             self.check(AFTER_TEST)
+        if failure is not None:
+            raise failure
 
     def enforce_guard(self) -> None:
         """Raise the failure that refuses the result when the guard enforces and a process outside the test held a card

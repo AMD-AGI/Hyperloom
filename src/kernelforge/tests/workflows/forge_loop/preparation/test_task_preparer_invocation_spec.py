@@ -213,7 +213,7 @@ def test_prepare_agent_does_not_receive_shell_access(tmp_path, monkeypatch):
             """Return one successful preparation result."""
             captured["spec"] = spec
             captured["usage"] = usage
-            return SimpleNamespace(text="prepared", end_reason="agent_stopped")
+            return SimpleNamespace(text="prepared")
 
     def fake_factory(runtime):
         """Capture the sandboxed runtime selected for preparation."""
@@ -271,7 +271,7 @@ def test_prepare_agent_owns_the_driver_it_is_asked_to_author(
         async def run(self, spec, usage=None):
             """Record the spec and return a successful preparation result."""
             captured["spec"] = spec
-            return SimpleNamespace(text="prepared", end_reason="agent_stopped")
+            return SimpleNamespace(text="prepared")
 
     monkeypatch.setattr(
         task_preparer,
@@ -320,7 +320,7 @@ def test_prepare_agent_initializes_required_git_workspace(
             nonlocal calls
             calls += 1
             assert task_preparer.git_head(tmp_path)
-            return SimpleNamespace(text="prepared", end_reason="agent_stopped")
+            return SimpleNamespace(text="prepared")
 
     def fake_factory(_runtime):
         """Return the git-requiring fake backend."""
