@@ -290,8 +290,11 @@ def test_best_throughput_falls_back_to_results_when_state_has_none(session_dir):
 def test_accuracy_from_state_appears_once_the_clock_passes_it(session_dir):
     state = json.loads((session_dir / "state.json").read_text())
     state["baseline_accuracy"] = 0.968
-    accepted = [{"name": "k7", "accuracy": 0.962, "ts": iso(T0 + 700)}, {"name": "ungated", "accuracy": None}]
-    state["explore_search"] = {"accepted": accepted}
+    state["optimization_stack"] = [
+        {"action": "explore", "variant_name": "k7", "accuracy": 0.962, "ts": iso(T0 + 700)},
+        {"action": "explore", "variant_name": "ungated", "accuracy": None, "ts": iso(T0 + 710)},
+        {"action": "integrate_patch", "variant_name": "patch", "accuracy": 0.95, "ts": iso(T0 + 720)},
+    ]
     (session_dir / "state.json").write_text(json.dumps(state))
     live = _live(session_dir).snapshot()["summary"]["accuracy"]
     assert live == {"baseline": 0.968, "variants": [{"variant": "k7", "value": 0.962, "t": T0 + 700}]}

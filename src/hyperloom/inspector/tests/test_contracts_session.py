@@ -395,7 +395,7 @@ def test_llm_components_map_to_deliberate_nodes() -> None:
 def test_llm_components_the_inspector_branches_on_are_written() -> None:
     from hyperloom.inference_optimizer.trace.llm_trace import VALID_COMPONENTS
 
-    branched = {*graph.LLM_ROLES, tokens._SPECIALIST, *tokens._OPENAI_WRITERS, *tokens._OPENAI_WHEN_REASONING}
+    branched = {graph.ORCHESTRATION, tokens._SPECIALIST, *tokens._OPENAI_WRITERS, *tokens._OPENAI_WHEN_REASONING}
     unknown = sorted(branched - VALID_COMPONENTS - _LEGACY_COMPONENTS)
     assert not unknown, contract_message("llm_trace.VALID_COMPONENTS", "tokens.py, graph.py", unknown)
 
@@ -508,9 +508,10 @@ _TOKENS = "tokens.py (TokenTracker)"
 _NOT_FROM_THE_LEDGER = frozenset({"web_searches"})
 
 
-# LLM components the Inspector branches on that VALID_COMPONENTS dropped: proposal_scorer left it in e9112d101 and only
-# older sessions write it (B7). Kept so their rows are still split by the OpenAI protocol.
-_LEGACY_COMPONENTS = frozenset({"proposal_scorer"})
+# LLM components the Inspector branches on that VALID_COMPONENTS dropped: proposal_scorer left it in e9112d101 and the
+# critic left it with the Critic role; only older sessions write them. Kept so their rows are still split by the
+# OpenAI protocol.
+_LEGACY_COMPONENTS = frozenset({"proposal_scorer", "critic"})
 
 
 def _write_ledger(session: Path) -> None:
@@ -527,11 +528,11 @@ def test_ledger_rows_written_by_append_llm_call_are_counted(tmp_path: Path) -> N
     watcher = producers.watch(session)
     view = watcher.tokens.view(float("inf"))
     totals = {k: view["totals"][k] for k in ("calls", "errors", "input", "output", "reasoning")}
-    # The critic row that reports reasoning is counted by the OpenAI protocol: its 2 reasoning tokens are in its 5.
+    # The framework row on a Codex model is counted by the OpenAI protocol: its 2 reasoning tokens are in its 5.
     assert totals == {"calls": 4, "errors": 1, "input": 30, "output": 13, "reasoning": 2}, contract_message(
         "llm_trace.append_llm_call / LLMCallRecord.to_row", _TOKENS, totals
     )
-    assert set(view["by_component"]) == {"orchestration", "critic", "specialist"}, contract_message(
+    assert set(view["by_component"]) == {"orchestration", "framework", "specialist"}, contract_message(
         "LLMCallRecord.component", _TOKENS, sorted(view["by_component"])
     )
     llm = derive.llm_summary(watcher.streams["llm_call"].items)

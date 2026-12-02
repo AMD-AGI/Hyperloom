@@ -166,9 +166,9 @@ What is counted:
   like) is added when the specialist ends.
 - **Token types**: `input` (uncached), `cache_write`, `cache_read`, `output` and `reasoning`. Calls over the OpenAI
   protocol report cached input inside input and reasoning inside output; the Inspector takes them out before pricing.
-  Which calls those are follows from what wrote the row: the proposal scorer always, the critic when it reports
-  reasoning, and roles and specialists on a Codex backend (models `gpt-`, `o1`, `o3`, `o4`, `codex`). A model such
-  as Kimi counts either way, depending on which of them called it.
+  Which calls those are follows from what wrote the row: agents and specialists on a Codex backend (models `gpt-`,
+  `o1`, `o3`, `o4`, `codex`) and, in older sessions, the proposal scorer always and the critic when it reports
+  reasoning. A model such as Kimi counts either way, depending on which of them called it.
 - **Model**: each call is priced as the model that answered it, so a sub-agent's turn is priced at its own model's
   rates.
 - **Time**: each call is placed when its request was sent.

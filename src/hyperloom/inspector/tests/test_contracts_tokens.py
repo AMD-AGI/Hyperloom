@@ -164,7 +164,9 @@ async def test_killed_specialist_tokens_recovered_from_the_cli_session_record(tm
 
     session = producers.new_session(tmp_path)
     async with producers.coordinator_db(session) as coord:
-        task = await producers.run_task(coord, producers.TaskRun(kind="specialist", states=("running", "cancelled")))
+        task = await producers.queue_task(coord, producers.TaskRun(kind="specialist"))
+        for state in ("running", "cancelled"):
+            task = await coord.tasks.transition(task.task_id, state)
     log = runs_dir(session, "specialist", task.task_id) / PROCESS_LOG_NAME
     _killed_specialist_log(log)
     _cli_session_record(tmp_path / "claude")
@@ -185,8 +187,8 @@ def test_accuracy_recorded_by_shared_state_is_read(tmp_path: Path) -> None:
     state = producers.new_state(model_name="m")
     producers.promote_baseline(state, {"accuracy": 0.968})
     before = time.time()
-    producers.accept_variant(state, "fp8_kv", 0.962)
-    producers.accept_variant(state, "ungated", None)
+    producers.keep_variant(state, "fp8_kv", 0.962)
+    producers.keep_variant(state, "ungated", None)
     state.save(session)
     accuracy = producers.watch(session).snapshot()["summary"]["accuracy"]
     assert accuracy["baseline"] == 0.968, contract_message(
@@ -194,8 +196,6 @@ def test_accuracy_recorded_by_shared_state_is_read(tmp_path: Path) -> None:
     )
     (variant,) = accuracy["variants"]
     assert variant["variant"] == "fp8_kv" and variant["value"] == 0.962, contract_message(
-        "SharedState.record_explore_accepted (explore_search.accepted name / accuracy)", _ACCURACY, accuracy
+        "CurrentBestLiftMixin._stack_entry (optimization_stack variant_name / accuracy)", _ACCURACY, accuracy
     )
-    assert before - 1 <= variant["t"] <= time.time() + 1, contract_message(
-        "explore_search.accepted ts", _ACCURACY, variant
-    )
+    assert before - 1 <= variant["t"] <= time.time() + 1, contract_message("optimization_stack ts", _ACCURACY, variant)

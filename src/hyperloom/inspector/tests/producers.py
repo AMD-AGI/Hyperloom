@@ -17,6 +17,7 @@ fails the test with its own message ("re-point this fixture"), unlike a broken c
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import os
 import sqlite3
@@ -276,10 +277,17 @@ def promote_baseline(state: Any, result: dict) -> None:
     mixin._promote_anchor_run_facts(argparse.Namespace(shared_state=state), result, {})
 
 
-def accept_variant(state: Any, name: str, accuracy: float | None) -> None:
-    """A kept variant's ``explore_search.accepted`` row through ``SharedState.record_explore_accepted``, the variant
-    carrying the keys the explore executor's KEEP row gives it (a literal in ``explore.py``), stamped now."""
-    state.record_explore_accepted({"name": name, "fingerprint": f"fp-{name}", "accuracy": accuracy})
+def keep_variant(state: Any, name: str, accuracy: float | None) -> None:
+    """A kept explore variant's ``optimization_stack`` row through ``CurrentBestLiftMixin._append_stack_entry``, the
+    stack's one append, its *accuracy* the promoting lane's verdict (``None``: not gated), stamped now. The mixin's
+    request and launch tuples are private; they are what ``_lift_current_best`` builds."""
+    lift = Upstream("hyperloom.orchestrator.loop._current_best_lift")
+    mixin = lift.CurrentBestLiftMixin
+    host = argparse.Namespace(shared_state=state)
+    host._stack_entry = functools.partial(mixin._stack_entry, host)
+    host._variant_authorship = functools.partial(mixin._variant_authorship, host)
+    request = lift._LiftRequest("explore", 1000.0, {"name": name, "accuracy": accuracy}, "", {})
+    mixin._append_stack_entry(host, request, lift._ResolvedLaunch(name, "", "", "", False), None)
 
 
 def record_baseline(session_dir: Path, task_id: str, measured: dict) -> None:
