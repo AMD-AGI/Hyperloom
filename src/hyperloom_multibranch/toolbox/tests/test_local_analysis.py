@@ -83,15 +83,15 @@ def _shares(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(op_shares_module, "read_op_shares", lambda result: dict(SHARES))
 
 
-@pytest.fixture
-async def local(tmp_path: Path) -> AsyncIterator[Local]:
+async def serve(tmp_path: Path, campaign: str, tracelens: _Analysis, **options: Any) -> AsyncIterator[Local]:
+    """The started local toolbox (``options`` are its factory's) behind an MCP server of ``campaign`` with the
+    specialist tools registered, both stopped after the test."""
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     repo = FakeRepo()
     repo.heads["b1"] = PARENT
-    tracelens = _Analysis("tracelens")
-    toolbox = _toolbox(tmp_path, blackboard, repo, tools=[tracelens])
+    toolbox = _toolbox(tmp_path, blackboard, repo, **options)
     await toolbox.start()
-    server = McpServer(McpServerConfig(), campaign="analysis")
+    server = McpServer(McpServerConfig(), campaign=campaign)
     register_specialist_tools(
         server,
         toolbox=toolbox,
@@ -105,6 +105,13 @@ async def local(tmp_path: Path) -> AsyncIterator[Local]:
     finally:
         server.stop()
         await toolbox.close()
+
+
+@pytest.fixture
+async def local(tmp_path: Path) -> AsyncIterator[Local]:
+    tracelens = _Analysis("tracelens")
+    async for served in serve(tmp_path, "analysis", tracelens, tools=[tracelens]):
+        yield served
 
 
 async def test_a_specialist_analyses_the_trace_of_its_profile_test_on_the_real_local_toolbox(local: Local) -> None:

@@ -66,6 +66,17 @@ class _Started:
             self.pinned.append((pid, identity[1]))
         return pid
 
+    async def finish(self, runner: Any, handle: Any, workspace: Path) -> tuple[int, Any]:
+        """The pid of the sleep the CLI in ``workspace`` started and the status ``handle`` ended with, collected; the
+        session is ended whatever happens."""
+        try:
+            sleep_pid = await self.read(workspace)
+            status = await wait_finished(runner, handle)
+            await runner.collect(handle)
+        finally:
+            await _end(runner, [handle])
+        return sleep_pid, status
+
     def kill_survivors(self) -> None:
         for pid, start in self.pinned:
             identity = proc_identity(pid)
@@ -131,12 +142,7 @@ async def test_what_a_cli_started_does_not_outlive_its_exit(tmp_path: Path, star
     ws = tmp_path / "w"
     runner = make_runner(tmp_path / "session")
     handle = await runner.launch(make_spec(ws, code=_cli(ws, how)))
-    try:
-        sleep_pid = await started.read(ws)
-        status = await wait_finished(runner, handle)
-        await runner.collect(handle)
-    finally:
-        await _end(runner, [handle])
+    sleep_pid, status = await started.finish(runner, handle, ws)
     assert (status.state, status.returncode) == ("exited", 0)
     assert not running(sleep_pid)
 
@@ -175,12 +181,7 @@ async def test_what_a_cli_detached_does_not_outlive_its_done_file(
     then = "pathlib.Path('specialist_done.json').write_text('{}')\nimport time; time.sleep(0.5)\n"
     runner = make_runner(tmp_path / "session")
     handle = await runner.launch(make_spec(ws, code=_cli(ws, "detached", then)))
-    try:
-        sleep_pid = await started.read(ws)
-        status = await wait_finished(runner, handle)
-        await runner.collect(handle)
-    finally:
-        await _end(runner, [handle])
+    sleep_pid, status = await started.finish(runner, handle, ws)
     assert graces == [handle.pid]  # the reap loop ended the session on its done file
     assert (status.state, status.returncode) == ("exited", 0)
     assert not running(sleep_pid)
@@ -190,12 +191,7 @@ async def test_what_a_cli_detached_does_not_outlive_its_deadline(tmp_path: Path,
     ws = tmp_path / "w"
     runner = make_runner(tmp_path / "session")
     handle = await runner.launch(make_spec(ws, code=_cli(ws, "detached", _STAY), deadline_unix=time.time() + 3))
-    try:
-        sleep_pid = await started.read(ws)
-        status = await wait_finished(runner, handle)
-        await runner.collect(handle)
-    finally:
-        await _end(runner, [handle])
+    sleep_pid, status = await started.finish(runner, handle, ws)
     assert status.state == "exited" and status.timed_out
     assert not running(sleep_pid)
 
@@ -226,12 +222,7 @@ async def test_what_a_cli_detached_does_not_outlive_its_loss(tmp_path: Path, sta
     ws = tmp_path / "w"
     runner = make_runner(tmp_path / "session", liveness=Liveness(lost_after_seconds=2.0))
     handle = await runner.launch(make_spec(ws, code=_cli(ws, "detached", _STAY)))
-    try:
-        sleep_pid = await started.read(ws)
-        status = await wait_finished(runner, handle)
-        await runner.collect(handle)
-    finally:
-        await _end(runner, [handle])
+    sleep_pid, status = await started.finish(runner, handle, ws)
     assert status.state == "lost" and handle.session.outcome["stale_heartbeat"]
     assert not running(sleep_pid)
 
@@ -243,12 +234,7 @@ async def test_what_a_cli_detached_does_not_outlive_a_failed_reap_loop(
     _fail_the_reaper_once_the_sleep_is_started(monkeypatch, ws)
     runner = make_runner(tmp_path / "session")
     handle = await runner.launch(make_spec(ws, code=_cli(ws, "detached", _STAY)))
-    try:
-        sleep_pid = await started.read(ws)
-        status = await wait_finished(runner, handle)
-        await runner.collect(handle)
-    finally:
-        await _end(runner, [handle])
+    sleep_pid, status = await started.finish(runner, handle, ws)
     assert status.state == "exited" and "reap loop failed" in status.error
     assert not running(sleep_pid)
 
@@ -285,12 +271,7 @@ async def test_a_tree_kill_left_unconfirmed_at_teardown_is_logged_with_its_trace
     runner = make_runner(tmp_path / "session")
     handle = await runner.launch(make_spec(ws, code=_cli(ws, "detached", _STAY)))
     with caplog.at_level(logging.ERROR, logger=agent_runner.__name__):
-        try:
-            sleep_pid = await started.read(ws)
-            status = await wait_finished(runner, handle)
-            await runner.collect(handle)
-        finally:
-            await _end(runner, [handle])
+        sleep_pid, status = await started.finish(runner, handle, ws)
     unconfirmed = [r for r in caplog.records if "tree cleanup unconfirmed" in r.getMessage()]
     assert "tree cleanup unconfirmed" in status.error
     assert unconfirmed and all(r.exc_info and r.exc_info[0] is ss.ExecutionCleanupUnconfirmed for r in unconfirmed)
@@ -313,12 +294,7 @@ async def test_a_reap_loop_kill_left_unconfirmed_still_reports_why_it_killed(
         runner = make_runner(tmp_path / "session", liveness=Liveness(lost_after_seconds=2.0))
         spec = make_spec(ws, code=code)
     handle = await runner.launch(spec)
-    try:
-        sleep_pid = await started.read(ws)
-        status = await wait_finished(runner, handle)
-        await runner.collect(handle)
-    finally:
-        await _end(runner, [handle])
+    sleep_pid, status = await started.finish(runner, handle, ws)
     record = json.loads((tmp_path / "session" / "agents" / "resources.jsonl").read_text().splitlines()[0])
     assert (status.state, status.timed_out) == (state, ending == "deadline")
     assert "reap loop failed" in status.error and "tree cleanup unconfirmed" in status.error

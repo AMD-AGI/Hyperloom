@@ -34,9 +34,8 @@ from hyperloom.measure.runner import run as runner
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
-from hyperloom.measure.tests._recipes import IMAGE, recipe_with
+from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
 from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.bundle_factory import (
@@ -47,6 +46,7 @@ from hyperloom.measure.tests.bundle_factory import (
     spec_document,
     stage_into,
 )
+from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
@@ -970,28 +970,7 @@ def test_a_changed_surface_input_changes_the_signed_hash(tmp_path, env, key, mon
 @pytest.fixture
 def accepted(tmp_path, monkeypatch):
     """What acceptance makes of a request: the canonical surface and the YAML of its point, from the real renderer."""
-    for name in (
-        "CONC",
-        "ISL",
-        "OSL",
-        "RANDOM_RANGE_RATIO",
-        "RUN_EVAL",
-        "TP",
-        "EP",
-        "PORT",
-        "MAX_MODEL_LEN",
-        "PRECISION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    for name in (
-        "HYPERLOOM_EVAL_TASKS",
-        "HYPERLOOM_EVAL_LIMIT",
-        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
+    clear_workload_env(monkeypatch, tmp_path)
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text("{}")
@@ -1030,7 +1009,7 @@ SHORT_PROMPTS = {
 }
 
 
-def test_the_short_prompt_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
+def test_a_sheet_that_still_names_a_short_prompt_plan_runs_its_test_without_one(tmp_path, env, monkeypatch):
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
     sheet = _sheet()
@@ -1039,7 +1018,7 @@ def test_the_short_prompt_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path
     assert _go(tmp_path, env, sheet) == 0
 
     (call,) = backend.calls
-    assert call.short_prompts is not None and call.short_prompts.to_document() == SHORT_PROMPTS
+    assert not hasattr(call, "short_prompts") and call.long_context is None
 
 
 @pytest.mark.parametrize(("given", "carried"), [({"boot_budget_sec": 5400.0}, 5400.0), ({}, None)])
@@ -1055,33 +1034,7 @@ def test_the_boot_budget_of_the_sheet_is_the_one_the_call_carries(tmp_path, env,
     assert call.boot_budget_sec == carried
 
 
-def test_a_prompt_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path / "empty-cache"))
-    call = TestCall(
-        points=(tmp_path / "p.yaml",),
-        output_dir=tmp_path / "out",
-        timeout_sec=60,
-        cwd=str(tmp_path),
-        task_id="t",
-        short_prompts=ShortPromptPlan.parse(SHORT_PROMPTS, "sheet"),
-    )
-
-    with pytest.raises(
-        runner.RunnerFailure, match="short-prompt set short-prompts-0123456789abcdef cannot be used"
-    ) as info:
-        runner._execute(call)
-    assert info.value.error_class == "spec_rejected"
-
-
-LONG_CONTEXT = {
-    "prompt_set": "long-context-0123456789abcdef",
-    "prompts_sha256": "a" * 64,
-    "length": 131072,
-    "max_new_tokens": 128,
-    "concurrency": 4,
-    "phase_cap_sec": 2400.0,
-    "trigger": ["request long_context_check"],
-}
+LONG_CONTEXT = _long_context()
 
 
 def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
@@ -1094,7 +1047,6 @@ def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path
 
     (call,) = backend.calls
     assert call.long_context is not None and call.long_context.to_document() == LONG_CONTEXT
-    assert call.short_prompts is None
 
 
 def test_a_long_context_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):

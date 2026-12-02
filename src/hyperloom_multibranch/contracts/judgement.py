@@ -17,8 +17,8 @@ class Verdict(str, Enum):
     """``NEEDS_CONFIRM`` is the only provisional verdict: a retest on another sandbox settles it.
 
     ``BLOCKED`` is a gain both measurements showed, held back by a defect both showed too: a failed accuracy gate, on
-    InferenceX requests the graded rounds did not complete or short prompts answered more inconsistently than the
-    baselines, or on AgentX a broken guard or more failed requests than the parent. ``INCONCLUSIVE`` is a retest that
+    InferenceX requests the graded rounds did not complete or long-context answers that dropped below the root's, or
+    on AgentX a broken guard or more failed requests than the parent. ``INCONCLUSIVE`` is a retest that
     disagreed with the first measurement on the gain or the defect.
     """
 

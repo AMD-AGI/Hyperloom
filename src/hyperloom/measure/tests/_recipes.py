@@ -9,12 +9,42 @@ import hashlib
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hyperloom.contracts.recipe import ComponentPatches, PatchRef, Recipe
+
+if TYPE_CHECKING:
+    import pytest
 
 IMAGE = "sha256:" + "a" * 64
 COMMIT = "b" * 40
 PREFIX = "python/sglang"
+
+
+def clear_workload_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The renderer reads the workload from the process environment: start it from a known, empty one."""
+    for name in (
+        "CONC",
+        "ISL",
+        "OSL",
+        "RANDOM_RANGE_RATIO",
+        "RUN_EVAL",
+        "TP",
+        "EP",
+        "PORT",
+        "MAX_MODEL_LEN",
+        "PRECISION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name in (
+        "HYPERLOOM_EVAL_TASKS",
+        "HYPERLOOM_EVAL_LIMIT",
+        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
+        "INFERENCE_OPTIMIZER_SERVER_ARGS",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("FRAMEWORK", "sglang")
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
 
 
 def write_tree(root: Path, files: Mapping[str, str]) -> Path:

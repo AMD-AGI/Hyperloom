@@ -14,12 +14,16 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from hyperloom.measure import hosted
 
+from hyperloom.measure.hosted_log import STATE_SENT
 from hyperloom.measure.jit_kinds import AITER_JIT
 from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.returncodes import HOSTED_RESULT_REJECTED_RC
 from hyperloom.measure.tests.fake_runner import JIT_KEY, JIT_MODULE, JIT_RECEIVED
+from hyperloom.measure.tests.hosted_fixtures import Crash, make_call, point_yaml
 from hyperloom.measure.tests.test_hosted_backend import _run, rig  # noqa: F401 - the hosted suite's fixture and runner
 
 
@@ -164,3 +168,37 @@ def test_a_host_with_no_cache_does_not_offer_it_so_the_runner_never_waits(rig, t
     call, outcome = _run(rig(), tmp_path, fake_jit_want="true")
 
     assert outcome.returncode == 0 and _received(call) == {"offered": False}
+
+
+@pytest.mark.parametrize("offered", [True, False])
+def test_each_sent_line_of_the_journal_says_whether_the_runner_was_offered_the_cache(rig, tmp_path, offered) -> None:
+    """A runner that served nothing is told apart from one never offered the cache by the journal alone."""
+    hosted = rig(jit_store=DirJitStore(tmp_path / "jit-store")) if offered else rig()
+
+    _, outcome = _run(hosted, tmp_path, fake_jit_want="true")
+
+    assert outcome.returncode == 0
+    (sent,) = [record for record in hosted.backend.journal.records() if record.state == STATE_SENT]
+    assert sent.extra["jit_offered"] is offered
+
+
+@pytest.mark.parametrize(("store", "recorded"), [(True, True), (False, None)])
+def test_a_resend_after_a_restart_records_the_offer_only_when_it_can_tell(rig, tmp_path, store, recorded) -> None:
+    """The process that died may have offered the cache before ``READY``; a resend that offers none cannot read ``/in``
+    back, so it does not claim the runner was not offered it."""
+    hosted = rig()
+    call = make_call(tmp_path, point=point_yaml(tmp_path, "req-1.yaml"))
+    dying = hosted.another_backend()
+    dying._pool.release = lambda runner: None
+
+    def die(handle, spec):
+        raise Crash
+
+    dying._upload_blobs = die
+    with pytest.raises(Crash):
+        dying.run_test(call)
+    resumed = hosted.another_backend(jit_store=DirJitStore(tmp_path / "jit-store") if store else None)
+
+    assert resumed.run_test(call).returncode == 0
+    (sent,) = [record for record in hosted.backend.journal.records() if record.state == STATE_SENT]
+    assert "jit_offered" in sent.extra and sent.extra["jit_offered"] is recorded

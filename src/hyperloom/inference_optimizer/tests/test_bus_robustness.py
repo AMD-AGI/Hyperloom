@@ -18,12 +18,14 @@ from ._lease_helpers import lane_holders
 
 
 def test_open_connection_closes_the_connection_when_setup_fails(tmp_path):
+    database = tmp_path / "test.db"
     opened: list[sqlite3.Connection] = []
     real_connect = sqlite3.connect
 
     def _tracking_connect(*args, **kwargs):
         conn = real_connect(*args, **kwargs)
-        opened.append(conn)
+        if args[0] == database:
+            opened.append(conn)
         return conn
 
     with (
@@ -37,7 +39,7 @@ def test_open_connection_closes_the_connection_when_setup_fails(tmp_path):
         ),
         pytest.raises(RuntimeError, match="schema boom"),
     ):
-        open_connection(tmp_path / "test.db")
+        open_connection(database)
 
     assert len(opened) == 1
     with pytest.raises(sqlite3.ProgrammingError):
@@ -56,11 +58,7 @@ async def test_corrupt_expires_at_does_not_abort_acquire(tmp_path):
             action="bench",
             ttl_sec=60,
         )
-        stamp = "2026-01-01T00:00:00+00:00"
-        db.raw.execute(
-            "UPDATE leases SET acquired_at=?, expires_at=? WHERE holder_id=?",
-            (stamp, "NOT_A_DATE", held.holder_id),
-        )
+        db.raw.execute("UPDATE leases SET expires_at=? WHERE holder_id=?", ("NOT_A_DATE", held.holder_id))
         db.raw.commit()
         retained = [dict(row) for row in db.fetchall_sync("SELECT * FROM leases ORDER BY lane")]
         assert len(retained) == len(held.lanes)

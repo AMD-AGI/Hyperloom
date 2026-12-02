@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from hyperloom.orchestrator.loop.coordinator import RunOptions
 from hyperloom.orchestrator.state.task_registry import TaskSpec
+from ._dispatch_helpers import wait_for_running_action
 from ._lease_helpers import lane_holders
 
 
@@ -70,7 +71,7 @@ def _in_flight_kinds(coord) -> list[str]:
 
 
 async def _settle(coord) -> None:
-    await asyncio.wait_for(coord.dispatcher.wait_for_running_work(timeout=5), timeout=5)
+    await asyncio.wait_for(wait_for_running_action(coord.dispatcher, timeout=5), timeout=5)
 
 
 async def test_pump_returns_while_its_only_task_keeps_running(coord):
@@ -180,8 +181,8 @@ async def test_a_queued_task_holding_a_row_on_a_lane_it_needs_is_dispatched_and_
     )
     stale = "2000-01-01T00:00:00+00:00"
     coord.db.raw.execute(
-        "INSERT INTO leases(lane, holder_id, task_id, action, pid, acquired_at, expires_at) VALUES (?,?,?,?,?,?,?)",
-        ("benchmark_lane", task.task_id, task.task_id, "slow_action", 0, stale, stale),
+        "INSERT INTO leases(lane, holder_id, task_id, action, pid, expires_at) VALUES (?,?,?,?,?,?)",
+        ("benchmark_lane", task.task_id, task.task_id, "slow_action", 0, stale),
     )
     coord.db.raw.commit()
 
@@ -236,13 +237,23 @@ async def test_waiting_for_running_work_returns_when_an_action_finishes(coord):
     await asyncio.wait_for(coord.dispatcher.pump_dispatcher_once(), timeout=5)
 
     started = time.monotonic()
-    await coord.dispatcher.wait_for_running_work(timeout=0.2)
+    await coord.dispatcher.wait_for_running_work_or_stop(asyncio.Event(), timeout=0.2)
     assert _in_flight_kinds(coord) == ["slow_action"]
     assert time.monotonic() - started >= 0.2
 
     asyncio.get_running_loop().call_later(0.1, slow.gate.set)
-    await asyncio.wait_for(coord.dispatcher.wait_for_running_work(timeout=60), timeout=5)
+    await asyncio.wait_for(coord.dispatcher.wait_for_running_work_or_stop(asyncio.Event(), timeout=60), timeout=5)
     assert slow.calls
+
+
+async def test_waiting_for_running_work_holds_when_none_runs_and_ends_on_a_stop(coord):
+    stop = asyncio.Event()
+    started = time.monotonic()
+    await coord.dispatcher.wait_for_running_work_or_stop(stop, timeout=0.2)
+    assert time.monotonic() - started >= 0.2
+
+    asyncio.get_running_loop().call_later(0.05, stop.set)
+    await asyncio.wait_for(coord.dispatcher.wait_for_running_work_or_stop(stop, timeout=60), timeout=5)
 
 
 async def test_an_unbooked_completion_holds_the_phase_transition(coord):

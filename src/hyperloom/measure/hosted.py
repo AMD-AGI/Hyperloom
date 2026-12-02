@@ -498,15 +498,23 @@ class HostedMeasurementBackend:
         )
         self._send(attempt)
 
-    def _send(self, attempt: _Attempt) -> None:
-        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe."""
+    def _send(self, attempt: _Attempt, *, resend: bool = False) -> None:
+        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe.
+
+        The ``sent`` line says whether the runner was offered the cache (``jit_offered``). A resend that offers none
+        cannot tell: an earlier process may have written the offer before it stopped, and the host cannot read ``/in``
+        back nor remove the file, so it records ``None`` then.
+        """
         handle = _handle(attempt.runner)
         self._upload_blobs(handle, attempt.spec)
-        if self._config.jit_store is not None:
+        offered: bool | None = self._config.jit_store is not None
+        if offered:
             handle.write_file(jit_serve.SERVING_PATH, b"")
+        elif resend:
+            offered = None
         handle.write_file(SPEC_PATH, attempt.spec_raw)
         handle.write_file(READY_PATH, b"")
-        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix})
+        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix, "jit_offered": offered})
 
     def _upload_blobs(self, handle: Sandbox, spec: MeasurementSpec) -> None:
         """Every attachment and overlay file goes to ``/in/blobs/<sha256>`` before the sheet that refers to it."""
@@ -551,7 +559,7 @@ class HostedMeasurementBackend:
                     call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
                 )
             if previous.state == STATE_SUBMITTED:
-                self._send(attempt)
+                self._send(attempt, resend=True)
             return self._finish(attempt)
         except SandboxError as exc:
             return self._lost(call, runner, f"{type(exc).__name__}: {exc}")

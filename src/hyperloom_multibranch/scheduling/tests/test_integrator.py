@@ -1549,10 +1549,7 @@ async def test_a_stranded_lead_s_head_is_adopted_first_and_lands_what_its_branch
     assert (adopted.candidate, adopted.onto, adopted.adopts) == (c2, bench.root, "s1")
     assert adopted.outcome is MergeOutcome.MERGED and not adopted.foundation_fix
     assert adopted.reason.startswith(f"{ADOPTING_LEAD.format('s1')}: improved ")
-    assert {rid: test.consistency_check for rid, test in bench.merge_tests().items()} == {
-        str(refused.request_id): None,
-        str(adopted.request_id): True,
-    }
+    assert set(bench.merge_tests()) == {str(refused.request_id), str(adopted.request_id)}
     assert await bench.repo.read_recipe(str(adopted.merged_commit)) == await bench.repo.read_recipe(c2)
     merged = {item.commit_id: item.merged_into for item in await bench.handle(Role.OBSERVER).committed()}
     assert merged == {c1: adopted.merged_commit, c2: adopted.merged_commit}

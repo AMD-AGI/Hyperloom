@@ -92,7 +92,7 @@ def test_the_server_compiles_into_the_tests_own_directory_and_the_next_test_load
     assert cold["where"] != warm["where"], "no two tests share a writable directory"
     assert (_states(first)["flydsl"], _states(second)["flydsl"]) == ("miss", "hit")
     assert _kind(first, "flydsl").contribution is not None and _kind(second, "flydsl").contribution is None
-    assert (first.timing.jit_compile_sec, second.timing.jit_compile_sec) == (12.5 + 1071.2, 1.4), "the hit shows"
+    assert (first.jit_cache.jit_compile_sec, second.jit_cache.jit_compile_sec) == (12.5 + 1071.2, 1.4), "the hit shows"
     assert (first.jit_cache.builds_seen, second.jit_cache.builds_seen) == (1, 0)
 
 

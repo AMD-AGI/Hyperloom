@@ -93,7 +93,7 @@ for that, as [Upstream pull-request search](run-multibranch.md#upstream-pull-req
 
 On a host that compiles while it measures, name the two CPU sets apart: `HYPERLOOM_SERVER_CPUS` pins every server a
 round starts and `HYPERLOOM_BUILD_CPUS` every compile. Both are described in
-[CPU placement on a shared host](../reference/environment-variables.md#cpu-placement-on-a-shared-host).
+[CPU placement on a shared host](../reference/environment-variables/env-vars-cpu-placement.md).
 
 ```bash
 export HYPERLOOM_SERVER_CPUS=32-63 HYPERLOOM_BUILD_CPUS=0-31
@@ -102,7 +102,7 @@ export HYPERLOOM_SERVER_CPUS=32-63 HYPERLOOM_BUILD_CPUS=0-31
 ## Send real prompts
 
 `DATASET_PATH` replaces the random prompts of a fixed workload with the lines of a JSONL file; see
-[Workload configuration](../reference/environment-variables.md#workload-configuration).
+[Workload configuration](../reference/environment-variables/env-vars-workload.md).
 
 ## What the session produces
 

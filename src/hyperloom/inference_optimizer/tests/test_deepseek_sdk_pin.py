@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
+from packaging.version import Version
 
 try:  # tomllib is stdlib from 3.11; the ``ci`` extra pins tomli for 3.10.
     import tomllib
@@ -32,6 +33,9 @@ def test_the_shared_pin_admits_the_pre_release_its_floor_names() -> None:
     specifier = _requirement(agent_runtime_requirements.DEEPSEEK_HARNESS_SDK_SPEC).specifier
     floor = next(iter(specifier)).version
     assert specifier.contains(floor)
+    # The first release whose runtime both resumes a conversation and has the waiting tool a specialist's
+    # instructions name.
+    assert Version(floor) >= Version("0.2.2rc2")
 
 
 def test_the_deepseek_extra_uses_the_shared_pin() -> None:

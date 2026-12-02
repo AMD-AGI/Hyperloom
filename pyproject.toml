@@ -40,7 +40,7 @@ llm = [
 # out of ``llm`` because no role selects it on credentials alone: it is reachable
 # only by naming it, so a deployment that does not is not made to carry it.
 deepseek = [
-    "deepseek-harness-sdk>=0.1.5rc1",
+    "deepseek-harness-sdk>=0.2.2rc2",
 ]
 # The Experience KB service on a PostgreSQL server (``HYPERLOOM_KB_DATABASE_URL``), as a global KB runs; a workspace's
 # service keeps its database in SQLite and needs none of this. The connection pool checks each connection it hands
@@ -101,11 +101,11 @@ forge-profiling = [
 # Hosted measurement: Ed25519 signing (``cryptography``, imported on first use by ``hyperloom.measure.signing``) and the
 # E2B sandbox SDK, imported only by ``hyperloom.sandbox.e2b``. ``e2b`` 2.53 is the first SDK whose ``connect`` sends the
 # ``E2b-Sandbox-Id`` header the data-plane router needs and whose errors carry a ``status_code``. 2.67 reads
-# ``pausedRetentionSeconds`` and ``expiresAt`` from every sandbox detail without a default, and a sandbox service that
-# does not send them (SaFE's does not) fails every lookup with a KeyError, so it stays below 2.67.
+# ``pausedRetentionSeconds`` and ``expiresAt`` from every sandbox detail without a default, so the sandbox service must
+# send both (null is enough).
 hosted = [
     "cryptography>=42",
-    "e2b>=2.53.1,<2.67",
+    "e2b>=2.53.1,<3",
 ]
 # The measurement runner inside a sealed sandbox: it reads the YAML config and signs its result manifest. The sealed
 # runner installs ``requirements/runner.lock``, this list compiled with hashes, and never resolves this list itself.
@@ -171,7 +171,7 @@ claude = [
 # (HYPERLOOM_EXPLORE_PROJECTION=1), lazy-imported by
 # ``orchestrator.actions.executors.explore_prefilter.inferasim_bridge``. Pinned: the
 # bridge imports Infera's internal module paths. A projection also needs Origami,
-# which is not on PyPI (see docs/reference/environment-variables.md).
+# which is not on PyPI (see docs/reference/environment-variables/env-vars-explore-prefilters.md).
 # HYPERLOOM_INFERASIM_ROOT, pointing at an Infera checkout, takes precedence.
 inferasim = [
     "amd-infera[projection]==0.3.3",
@@ -344,6 +344,7 @@ hyperloom_multibranch = [
     "contracts/llm_prices.json",
     "blackboard/knowledge/declarations/*.yaml",
     "blackboard/knowledge/mappings/*.yaml",
+    "specialist/backends/*.yml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).
