@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from hyperloom.orchestrator.enablement.runtime.build_utils import (
+    ABI_PROBE_MARKER,
     VLLM_ROCM_PROBE,
     AbiMismatchError,
     check_rocm_toolchain_alignment,
@@ -189,32 +190,151 @@ def test_toolchain_bad_header(tmp_path):
 # probe_torch_abi
 
 
-def test_probe_torch_abi_rocm():
+def _torch_211_rocm10(hip="10.0.0"):
     import json
 
-    payload = json.dumps(
-        {
-            "torch_version": "2.10.0+git8514f05",
-            "hip_version": "7.2.53211",
-            "python_version": "3.12.13",
-            "is_rocm": True,
-        }
-    )
+    facts = {"torch_version": "2.11.0+rocm10.0.0", "hip_version": hip, "python_version": "3.12.3", "is_rocm": bool(hip)}
+    return ABI_PROBE_MARKER + json.dumps(facts)
 
+
+def _marked(facts: dict[str, Any]) -> str:
+    import json
+
+    return ABI_PROBE_MARKER + json.dumps(facts)
+
+
+_STRAY_STDOUT = "\n".join(
+    [
+        "WARNING: ROCm 10 preview build, some features are experimental",
+        '{"not": "the facts"}',
+        _torch_211_rocm10(),
+        "[aiter] import hook loaded",
+    ]
+)
+_ROCM_10_FACTS = {
+    "torch_version": "2.11.0+rocm10.0.0",
+    "hip_version": "10.0.0",
+    "python_version": "3.12.3",
+    "is_rocm": True,
+}
+_ROCM_72_FACTS = {
+    "torch_version": "2.10.0+git8514f05",
+    "hip_version": "7.2.53211",
+    "python_version": "3.12.13",
+    "is_rocm": True,
+}
+_CUDA_FACTS = {"torch_version": "2.11.0+cu130", "hip_version": "", "python_version": "3.12.3", "is_rocm": False}
+
+
+@pytest.mark.parametrize(
+    ("python", "stdout", "stderr", "expected", "exact"),
+    [
+        pytest.param(
+            "python3", _marked(_ROCM_72_FACTS), "", {"is_rocm": True, "hip_version": "7.2.53211"}, False, id="rocm"
+        ),
+        # The marked line is read among stray stdout lines, an unmarked JSON line among them.
+        pytest.param(
+            "/opt/venv/bin/python3",
+            _STRAY_STDOUT,
+            "UserWarning: something\n",
+            _ROCM_10_FACTS,
+            True,
+            id="marked-line-among-stray-stdout",
+        ),
+        # ROCm is decided by torch.version.hip, not by a version label.
+        pytest.param(
+            "python3",
+            _torch_211_rocm10(hip=""),
+            "",
+            {"is_rocm": False, "torch_version": "2.11.0+rocm10.0.0"},
+            False,
+            id="no-hip",
+        ),
+        pytest.param(
+            "python3", _marked(_CUDA_FACTS), "", {"is_rocm": False, "torch_version": "2.11.0+cu130"}, False, id="cuda"
+        ),
+    ],
+)
+def test_probe_torch_abi_reads_the_facts_of_a_probe_that_ran(python, stdout, stderr, expected, exact):
     def _run(argv, **kw):
-        return _completed(stdout=payload + "\n")
+        return _completed(stdout=stdout + "\n", stderr=stderr)
 
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is True
-    assert info["hip_version"] == "7.2.53211"
+    info = probe_torch_abi(python, run=_run)
+    if exact:
+        assert info == expected
+    else:
+        assert {key: info[key] for key in expected} == expected
+    assert "error" not in info
 
 
-def test_probe_torch_abi_failure():
+_LONG_STDERR = (
+    "Traceback (most recent call last):\n"
+    + "x\n" * 2000
+    + "ImportError: libamdhip64.so.10: cannot open shared object file: No such file or directory\n"
+)
+
+
+def _timeout(argv, **kw):
+    raise subprocess.TimeoutExpired(cmd=argv, timeout=kw["timeout"])
+
+
+def _missing(argv, **kw):
+    raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+
+def _returns(returncode, stdout="", stderr=""):
     def _run(argv, **kw):
-        return _completed(returncode=1, stdout="")
+        return _completed(returncode=returncode, stdout=stdout, stderr=stderr)
 
-    info = probe_torch_abi("python3", run=_run)
+    return _run
+
+
+@pytest.mark.parametrize(
+    ("python", "run", "needles"),
+    [
+        pytest.param("python3", _returns(1), [], id="rc-1-empty"),
+        # A probe that printed its facts and then failed (torch imported, a later step crashed) is a failure.
+        pytest.param(
+            "python3",
+            _returns(1, _torch_211_rocm10() + "\n", "Segmentation fault\n"),
+            ["rc=1", "Segmentation fault"],
+            id="rc-1-after-the-facts",
+        ),
+        pytest.param(
+            "/scratch/hl-venv/bin/python",
+            _returns(1, "", _LONG_STDERR),
+            ["rc=1", "/scratch/hl-venv/bin/python", "libamdhip64.so.10: cannot open shared object file"],
+            id="stderr-tail",
+        ),
+        pytest.param("python3", _returns(0, "torch banner\n"), ["torch banner"], id="unmarked-garbage"),
+        pytest.param(
+            "python3",
+            _returns(0, '{"torch_version": "2.11.0", "hip_version": "7.2", "is_rocm": true}\n'),
+            ["rc=0"],
+            id="unmarked-json",
+        ),
+        pytest.param("python3", _timeout, ["timed out"], id="timeout"),
+        pytest.param("/nope/python", _missing, ["could not start"], id="missing-interpreter"),
+    ],
+)
+def test_probe_torch_abi_failure_reads_no_facts_and_says_why(python, run, needles):
+    info = probe_torch_abi(python, run=run)
     assert info["is_rocm"] is False
+    assert info["torch_version"] == ""
+    assert all(needle in info["error"] for needle in needles), info["error"]
+    assert len(info["error"]) < 1000
+
+
+def test_probe_torch_abi_marks_its_output_and_inherits_this_process_environment():
+    seen = {}
+
+    def _run(argv, **kw):
+        seen.update(kw, argv=argv)
+        return _completed(stdout=_torch_211_rocm10() + "\n")
+
+    probe_torch_abi("python3", run=_run)
+    assert "env" not in seen
+    assert ABI_PROBE_MARKER in seen["argv"][2]
 
 
 # sort_tags_desc
@@ -294,3 +414,28 @@ def test_the_vllm_rocm_probe_fails_when_the_platform_check_raises(tmp_path):
     assert probe.returncode == 1
     assert probe.stdout == ""
     assert probe.stderr.splitlines()[-1] == "RuntimeError: platform check broke"
+
+
+def test_probe_torch_abi_runs_against_a_torch_that_prints_on_import(tmp_path, monkeypatch):
+    torch_pkg = tmp_path / "torch"
+    torch_pkg.mkdir()
+    (torch_pkg / "__init__.py").write_text(
+        "print('torch: ROCm 10 runtime loaded')\nfrom . import version\n__version__ = '2.11.0+rocm10.0.0'\n",
+        encoding="utf-8",
+    )
+    (torch_pkg / "version.py").write_text("__version__ = '2.11.0+rocm10.0.0'\nhip = '10.0.25301'\n", encoding="utf-8")
+
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    info = probe_torch_abi(sys.executable)
+    assert info["torch_version"] == "2.11.0+rocm10.0.0"
+    assert info["hip_version"] == "10.0.25301"
+    assert info["is_rocm"] is True
+
+
+def test_probe_torch_abi_runs_against_a_missing_torch_and_names_why(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setenv("PYTHONNOUSERSITE", "1")
+    info = probe_torch_abi(sys.executable)
+    if info["is_rocm"] or info["torch_version"]:
+        pytest.skip("this interpreter has a torch of its own")
+    assert "torch" in info["error"]

@@ -4,7 +4,7 @@
 """The harness graph: which agents exist, how they talk, and what they produced.
 
 Node ids are stable strings so the page can keep a node's position across
-updates: ``coordinator``, the LLM roles (``orchestration``, ``critic``),
+updates: ``coordinator``, the LLM agent (``orchestration``),
 ``exec:<task kind>`` for programmatic executors, ``spec:<domain>`` for
 specialists, ``bus`` for broadcast traffic and ``session`` for session-wide
 reports.
@@ -17,12 +17,10 @@ from collections import Counter
 from pathlib import PurePosixPath
 
 COORDINATOR = "coordinator"
-CRITIC = "critic"
 BUS = "bus"
 SESSION = "session"
 KERNEL_AGENT = "agent:kernel"
 FRAMEWORK_AGENT = "agent:framework"
-LLM_ROLES = ("orchestration", CRITIC)
 _SPECIALIST = "specialist"
 
 # Layer index per node group, used by the fixed layered layout.
@@ -32,8 +30,6 @@ LAYER = {"llm": 0, "core": 1, "exec": 2, "spec": 2, "agent": 2, "session": 3}
 _RETRY_SUFFIX = re.compile(r"-[0-9]+$")
 
 _ROOT_PRODUCERS = {
-    "critic-workdir": CRITIC,
-    "critic-session-memory": CRITIC,
     "target_analysis": "exec:target_analysis",
     "kernel-agent": KERNEL_AGENT,
     "kernel-agent-workspace": KERNEL_AGENT,
@@ -81,8 +77,6 @@ def agent_node(name: str) -> str:
     """Bus agent name -> node id."""
     if name in ("*", ""):
         return BUS
-    if name in (COORDINATOR, *LLM_ROLES):
-        return name
     if name.startswith("framework"):
         return FRAMEWORK_AGENT
     if name.startswith("kernel"):

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from hyperloom.inspector.redact import MASK, is_secret_key, redact, redact_text
@@ -100,3 +102,29 @@ def test_an_environment_mapping_masks_every_credential_name_hyperloom_does():
 
 def test_hyperloom_secret_names_are_masked_as_keys_anywhere():
     assert redact({"task": {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE"}})["task"]["AWS_ACCESS_KEY_ID"] == MASK
+
+
+def test_a_secret_key_masks_whatever_it_holds():
+    out = redact(
+        {
+            "token": ["a", "b"],
+            "credentials": {"user": "u", "pw": "p"},
+            "api_key": 12345,
+            "password": "",
+            "secret": None,
+        }
+    )
+    assert out == {"token": MASK, "credentials": MASK, "api_key": MASK, "password": "", "secret": None}
+
+
+def test_masking_time_is_linear_in_the_length_of_a_run():
+    text = "a" * 50_000
+    started = time.perf_counter()
+    assert redact_text(text) == text
+    assert time.perf_counter() - started < 1.0
+
+
+def test_a_secret_key_masks_its_quoted_value_in_text_that_is_not_parsed():
+    out = redact_text('{"credentials": "CREDVALUE", "Authorization": "Basic AUTHVALUE", "input_tokens": "512", "x": ')
+    assert "CREDVALUE" not in out and "AUTHVALUE" not in out
+    assert '"input_tokens": "512"' in out

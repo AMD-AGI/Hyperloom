@@ -21,8 +21,15 @@ from inference_suite import LaunchQuery, SourceSnapshot, resolve_base, staging_k
 from inference_suite.contracts import BaseLaunch, NormalisedManifest, PackageIdentity, Workload
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL, LM_EVAL_VERSION, LM_EVAL_WHEEL_SHA256
 from inference_suite.recipe.resolve import UnreadSource
-from inference_suite.client_env import BUILD_FILE, CLIENT_DIR, STAGED_LOCK
-from inference_suite.staging import INFERENCEX_REQUIRED, MANIFEST_FILE, StagedTool, StagingManifest, tool_root
+from inference_suite.client_env import BUILD_FILE, CLIENT_DIR, CLIENT_SITE_PACKAGES, STAGED_LOCK
+from inference_suite.staging import (
+    GSM8K_TASK,
+    INFERENCEX_REQUIRED,
+    MANIFEST_FILE,
+    StagedTool,
+    StagingManifest,
+    tool_root,
+)
 
 REQUEST_ID = "6c0e0000-0000-5000-8000-000000000001"
 SPEC_FINGERPRINT = "a1b2c3d4e5f60718"
@@ -68,7 +75,7 @@ def manifest_document(files: dict[str, bytes], public_pem: str, **overrides: Any
             "inference_suite_staging": "e" * 64,
             "inferencex_commit": "f" * 40,
             "gpu_ids": [0, 1],
-            "ecc_delta": {"correctable": 0, "uncorrectable": 0},
+            "rule_pack": {"version": "1-test", "digest": "sha256:" + "22" * 32},
         },
         "outcome": {
             "returncode": 0,
@@ -80,12 +87,7 @@ def manifest_document(files: dict[str, bytes], public_pem: str, **overrides: Any
             "stderr_tail": "",
         },
         "platform_env_changed": ["MASTER_ADDR"],
-        "timing": {
-            "runner_started_unix": 1.0,
-            "spec_received_unix": 2.0,
-            "server_ready_unix": 3.0,
-            "finished_unix": 4.0,
-        },
+        "timing": {"phases": []},
         "files": [
             {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             for path, data in sorted(files.items())
@@ -141,8 +143,16 @@ def point_document(yaml_text: str) -> dict[str, Any]:
 #: What :func:`stage_into` stages below the staged InferenceX root, by relative path: the files a load runs, and a
 #: client environment whose build record, lock and one installed distribution give :data:`STAGING`.
 _HARNESS_SHA256 = "c" * 64
+#: A public dataset loader of the staged client and the Hub repository its registry names for it.
+STAGED_TRACE_LOADER = "semianalysis_cc_traces_weka_062126"
+STAGED_TRACE_REPO = "semianalysisai/cc-traces-weka-062126"
 _STAGED_FILES = {
     **dict.fromkeys(INFERENCEX_REQUIRED, b"staged\n"),
+    GSM8K_TASK: b"task: gsm8k\ndataset_path: openai/gsm8k\ndataset_name: main\n",
+    f"{CLIENT_SITE_PACKAGES}/aiperf/plugin/plugins.yaml": (
+        f"public_dataset_loader:\n  {STAGED_TRACE_LOADER}:\n    class: aiperf.dataset:Loader\n"
+        f"    metadata:\n      hf_dataset_name: {STAGED_TRACE_REPO}\n"
+    ).encode(),
     BUILD_FILE: json.dumps({"version": "3.12.15", "sha256": "b" * 64, "bundled": ["pip"]}).encode(),
     STAGED_LOCK: f"agentx-harness==1.0.13 --hash=sha256:{_HARNESS_SHA256}\n".encode(),
     f"{CLIENT_DIR}/lib/python3.12/site-packages/agentx_harness-1.0.13.dist-info/RECORD": b"agentx_cli.py,,\n",
@@ -194,7 +204,15 @@ def base_launch() -> BaseLaunch:
     """A frozen base resolved offline from the default table, as a session without InferenceX access freezes one."""
     snapshot = SourceSnapshot(None, 1_793_000_000, unread=UnreadSource("InferenceX", "offline"))
     query = LaunchQuery(
-        "meta-llama/Llama-3.1-8B-Instruct", "sglang", "mi355x", Workload.FIXED, (64,), isl=1024, osl=1024, tp=1
+        "meta-llama/Llama-3.1-8B-Instruct",
+        "sglang",
+        "mi355x",
+        Workload.FIXED,
+        (64,),
+        isl=1024,
+        osl=1024,
+        tp=1,
+        gfx="gfx950",
     )
     base = resolve_base(query, snapshot, gpus=8)
     assert isinstance(base, BaseLaunch), base
@@ -211,7 +229,7 @@ def spec_document() -> dict[str, Any]:
         "request_id": REQUEST_ID,
         "kind": "test",
         "meta": {"purpose": "explore", "priority": 2, "branch_id": "b1", "parent_commit": "c0ffee", "retest_of": None},
-        "hardware": {"gpu_type": "MI355X", "gpu_count": 1, "power_cap_w": 1400, "partition_mode": "SPX/NPS1"},
+        "hardware": {"gpu_type": "MI355X", "gpu_count": 1, "power_cap_w": None, "partition_mode": None},
         "image": {"ref": "registry/fw:1", "digest": "sha256:" + "22" * 32},
         "config": [point_document(yaml_text)],
         "attachments": [{"id": "csv1", "kind": "file", "blob": "sha256:" + "33" * 32, "manifest_sha256": "44" * 32}],
@@ -235,10 +253,10 @@ def spec_document() -> dict[str, Any]:
                     ],
                 }
             ],
-            "runtime": {"snapshot": "/shared/u1/sess-a/hosted/runtimes/rt-1", "manifest_sha256": "66" * 32},
+            "runtime": None,
             "blob_root": "/shared/u1/sess-a/hosted/blobs",
         },
-        "model_hashes": {"config.json": "77" * 32},
+        "model_hashes": {},
         "procedure": {
             "prep": "grid",
             "rounds": {"warmup": 1, "measure": 3},

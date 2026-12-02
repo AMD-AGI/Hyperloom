@@ -24,7 +24,7 @@ from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SENT
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.socket import TestCall, TestOutcome
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch
-from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig, point_yaml
+from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml, rigs
 from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, CreateOptions, SandboxGone, SandboxQuotaExceeded
 from hyperloom_multibranch.contracts.blackboard.records import TestRecord
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -38,7 +38,7 @@ from hyperloom_multibranch.toolbox.hosted_executor import (
     _both_ends,
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import FakePlanner, Rig as ToolboxRig, build, req
+from hyperloom_multibranch.toolbox.tests.helpers import FakePlanner, Rig as ToolboxRig, build, req, settled_result
 
 POLICY = QueuePolicy(per_branch_k=1, global_concurrency=1)
 OK, NODE_FAULT, UNKNOWN, CANDIDATE = "ok", "node_fault", "fail_unknown", "fail_test"
@@ -88,17 +88,7 @@ class ScriptedBackend:
 
 @pytest.fixture
 def rig(tmp_path: Path):
-    made: list[Rig] = []
-
-    def make(**config: object) -> Rig:
-        r = make_rig(tmp_path, **config)
-        made.append(r)
-        return r
-
-    yield make
-    for r in made:
-        r.backend.close()
-        r.provider.close()
+    yield from rigs(tmp_path)
 
 
 def _toolbox(
@@ -463,10 +453,7 @@ async def test_a_restarted_toolbox_re_attaches_to_the_sandbox_that_is_still_meas
         workload_kind=WorkloadKind.AGENTX,
     )
     await second.toolbox.start()
-    await asyncio.wait_for(second.toolbox.drain(), 60)
-    entry = second.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None
-    result = TestResult.from_document(entry.outcome["result"])
+    result = await settled_result(second.toolbox, request_id)
     assert result.validity is Validity.SUCCEEDED and result.sandbox is not None
     assert result.sandbox.sandbox_id == submitted.sandbox_id, "the unfinished sandbox carried the test"
     assert created == [] and _journal_attempts(r, request_id) == {1: str(submitted.sandbox_id)}
@@ -609,8 +596,8 @@ async def test_the_staging_is_read_once_for_the_session_not_for_every_test(tmp_p
 
 
 def test_a_long_refusal_keeps_what_was_refused_and_what_the_backend_added() -> None:
-    said = "spec_rejected: the short-prompt set short-prompts-0 cannot be used: " + "x" * 400 + " (the sheet is v2)"
+    said = "spec_rejected: the long-context set long-context-0 cannot be used: " + "x" * 400 + " (the sheet is v2)"
     kept = _both_ends(said, 300)
     assert len(kept) <= 300
-    assert kept.startswith("spec_rejected: the short-prompt set short-prompts-0") and kept.endswith("(the sheet is v2)")
+    assert kept.startswith("spec_rejected: the long-context set long-context-0") and kept.endswith("(the sheet is v2)")
     assert _both_ends("short", 300) == "short"

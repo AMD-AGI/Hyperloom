@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import json
 import subprocess
@@ -16,17 +17,22 @@ from typing import Any
 
 import pytest
 
+from hyperloom.common.outside_facts.rule_pack import DEFAULT_PACK_PATH, PACK_ENV
 from hyperloom.contracts.measurement import FailureClass
-from hyperloom.measure.failures import FRAMEWORK_VERSION_MISMATCH
+from hyperloom.measure import hosted
+from hyperloom.measure.failures import FRAMEWORK_VERSION_MISMATCH, OUTPUT_TOO_LARGE
 from hyperloom.measure.hosted_log import STATE_FINISHED
+from hyperloom.measure.hosted_logs import PREFIX
 from hyperloom.measure.local_templates import image_env
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.runner.tools import INFERENCEX_STORE, TOOL_CHECKOUTS_DIR
 from hyperloom.measure.tests.bundle_factory import STAGING, base_launch, stage_into
-from hyperloom.measure.returncodes import HOSTED_SPEC_REJECTED_RC
+from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, HOSTED_RESULT_REJECTED_RC, HOSTED_SPEC_REJECTED_RC
 from hyperloom.measure.socket import SessionFacts
+from hyperloom.measure.spec import MeasurementSpec
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.measure.tests.hosted_fixtures import Rig, make_call, make_rig
+from hyperloom.measure.tests.rule_pack_fixtures import identity_of, other_pack
 from hyperloom.sandbox.local import LocalTemplate
 
 REAL_RUNNER = (*IDLE_CARDS_PYTHON, "-m", "hyperloom.measure.tests.real_runner_entry")
@@ -166,8 +172,8 @@ def test_the_shipped_runner_flow_produces_a_result_the_backend_accepts(real, tmp
     inferencex = seen["benchmark"]["inferencex_path"]
     assert inferencex.endswith("InferenceX-" + _head(tmp_path / "inferencex"))
     assert not inferencex.startswith(str(tmp_path / "runner-cache")), "the test runs its own tree"
-    assert (tmp_path / "runner-cache" / TOOL_CHECKOUTS_DIR / INFERENCEX_STORE / "HEAD").is_file(), (
-        "later tests fetch it here"
+    assert not (tmp_path / "runner-cache" / TOOL_CHECKOUTS_DIR / INFERENCEX_STORE).exists(), (
+        "the sandbox never writes the runner cache"
     )
     assert [x.phase for x in outcome.rounds] == ["measure"]
     assert outcome.rounds[0].output_dir == call.output_dir / "suite_run_0"
@@ -210,12 +216,101 @@ def test_files_compiled_against_another_framework_version_are_refused_as_infra_b
     assert not (call.output_dir / "point_seen.json").exists(), "no server is launched over the mixed framework"
 
 
+def test_an_output_larger_than_the_result_may_carry_is_an_infrastructure_failure_not_a_refused_result(
+    real, tmp_path
+) -> None:
+    """The test succeeded, so none of its files is left out to fit: the runner signs no result of it."""
+    r = real(max_total_bytes=1)
+    call = _call(tmp_path, point=_point(tmp_path), timeout_sec=120)
+    outcome = r.backend.run_test(call)
+    assert (outcome.failure_class, outcome.failure_reason) == (FailureClass.INFRA, OUTPUT_TOO_LARGE)
+    assert outcome.returncode == HOSTED_INFRA_FAILURE_RC
+    assert outcome.stderr.startswith(f"{OUTPUT_TOO_LARGE}: the output exceeds 1 bytes"), outcome.stderr
+
+
 @pytest.mark.parametrize("fixture", ["real", "real_cli"])
-def test_a_sheet_the_real_runner_refuses_is_a_refused_sheet_not_a_failed_candidate(fixture, request, tmp_path) -> None:
-    r = request.getfixturevalue(fixture)(model_hashes={"config.json": "00" * 32})
+def test_a_sheet_the_real_runner_refuses_is_a_refused_sheet_not_a_failed_candidate(
+    fixture, request, tmp_path, monkeypatch
+) -> None:
+    r = request.getfixturevalue(fixture)()
+    built = hosted.build_spec
+
+    def serving_nothing(*args: Any, **kwargs: Any) -> MeasurementSpec:
+        """The sheet the backend writes names a framework that serves nothing, which only the runner refuses."""
+        document = built(*args, **kwargs).to_document()
+        text = document["config"][0]["yaml"].replace("framework: sglang", "framework: custom")
+        assert "framework: custom" in text
+        document["config"] = [{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}]
+        return MeasurementSpec.from_document(document)
+
+    monkeypatch.setattr(hosted, "build_spec", serving_nothing)
     call = _call(tmp_path, point=_point(tmp_path), timeout_sec=120)
     outcome = r.backend.run_test(call)
     assert outcome.returncode == HOSTED_SPEC_REJECTED_RC
     assert outcome.failure_class is None
-    assert "spec_rejected" in outcome.stderr and "config.json" in outcome.stderr
+    assert "spec_rejected" in outcome.stderr and "serves nothing" in outcome.stderr
     assert r.provider.find({}, role="measurement") == [], "the sandbox is closed after the refusal"
+
+
+# -- the rule pack: the runner of a sandbox proves which pack it read, and a result of a pack the session did not read is
+# refused. The local sandbox starts from an emptied environment; only the template names the pack, as the toolbox's
+# template does for the pack its session reads.
+
+REFERENCE = identity_of(DEFAULT_PACK_PATH)
+
+
+def _recorded(rig: Rig) -> dict:
+    """The rule pack the archived, signed manifest says the runner read."""
+    manifest = json.loads((Path(rig.record_archive("req-1")) / "manifest.json").read_text(encoding="utf-8"))
+    return manifest["runner"]["rule_pack"]
+
+
+def _run(rig: Rig, tmp_path: Path):
+    call = _call(tmp_path, point=_point(tmp_path), timeout_sec=120)
+    return call, rig.backend.run_test(call)
+
+
+def test_a_runner_reads_the_pack_its_template_names_and_records_its_identity(real, tmp_path: Path) -> None:
+    named = identity_of(other_pack(tmp_path))
+    assert named != REFERENCE
+    rig = real(envs={PACK_ENV: str(tmp_path / "other-pack.yaml")}, config={"rule_pack_digest": named["digest"]})
+    _, outcome = _run(rig, tmp_path)
+    assert outcome.returncode == 0, outcome.stderr
+    assert rig.backend.journal.latest("req-1").extra["verified"] is True
+    assert _recorded(rig) == named
+
+
+def test_a_session_that_names_no_pack_runs_the_reference_pack_on_both_sides(real, tmp_path: Path) -> None:
+    rig = real(config={"rule_pack_digest": REFERENCE["digest"]})
+    _, outcome = _run(rig, tmp_path)
+    assert outcome.returncode == 0, outcome.stderr
+    assert rig.backend.journal.latest("req-1").extra["verified"] is True
+    assert _recorded(rig) == REFERENCE
+
+
+def test_a_runner_that_did_not_get_the_sessions_pack_is_refused_not_measured_with_another(real, tmp_path: Path) -> None:
+    """The failure this guards: the session names a pack, the sandbox's environment does not, the runner reads the
+    reference one and every classification of the test follows other facts than the manifest of the session records."""
+    named = identity_of(other_pack(tmp_path))
+    rig = real(config={"rule_pack_digest": named["digest"]})
+    call, outcome = _run(rig, tmp_path)
+    assert outcome.returncode == HOSTED_RESULT_REJECTED_RC
+    assert outcome.failure_class is None and outcome.failure_reason == "result_rejected"
+    assert "(rule_pack_mismatch)" in outcome.stderr and named["digest"] in outcome.stderr, outcome.stderr
+    assert REFERENCE["digest"] in outcome.stderr
+    record = rig.backend.journal.latest("req-1")
+    assert record.extra["verdict"] == "result_rejected" and record.extra["reject"] == "rule_pack_mismatch"
+    assert "verified" not in record.extra
+    landed = (
+        [x.name for x in call.output_dir.iterdir() if not x.name.startswith(PREFIX)] if call.output_dir.exists() else []
+    )
+    assert landed == [], "nothing landed; only the runner logs a refused attempt keeps"
+    assert not (tmp_path / "archive").exists() or not any((tmp_path / "archive").iterdir()), "nothing was archived"
+
+
+def test_a_backend_that_names_no_pack_digest_accepts_the_pack_the_runner_read(real, tmp_path: Path) -> None:
+    named = identity_of(other_pack(tmp_path))
+    rig = real(envs={PACK_ENV: str(tmp_path / "other-pack.yaml")})
+    _, outcome = _run(rig, tmp_path)
+    assert outcome.returncode == 0, outcome.stderr
+    assert _recorded(rig) == named

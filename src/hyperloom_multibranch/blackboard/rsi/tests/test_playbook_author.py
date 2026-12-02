@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
+from hyperloom_multibranch.contracts.llm import CompletionFailed
 from hyperloom_multibranch.blackboard.rsi import authoring
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, SKIPPED, TreeArchive, tree_from_snapshot
 from hyperloom_multibranch.blackboard.rsi.authoring import (
@@ -317,7 +318,7 @@ async def test_close_reads_the_archive_and_replays_the_change_off_the_event_loop
 async def test_close_says_why_it_wrote_no_change(snapshot: BlackboardSnapshot, archive: TreeArchive) -> None:
 
     async def unreachable(system: str, prompt: str) -> str:
-        raise RuntimeError("the gateway is down")
+        raise CompletionFailed("the gateway is down")
 
     async def nothing(system: str, prompt: str) -> str:
         return _answer(none="nothing to try")
@@ -327,7 +328,7 @@ async def test_close_says_why_it_wrote_no_change(snapshot: BlackboardSnapshot, a
     unprofiled = dataclasses.replace(snapshot, profile=None)
     assert await author_playbook(unprofiled, nothing, model="m") == CloseStep(SKIPPED, NO_PROFILE)
     assert await author_playbook(snapshot, unreachable, model="m") == CloseStep(
-        FAILED, "RuntimeError: the gateway is down"
+        FAILED, "CompletionFailed: the gateway is down"
     )
     assert await author_playbook(snapshot, nothing, model="m") == CloseStep(
         SKIPPED, f"{NO_CHANGE}: nothing to try", {"written": 0, "refused": 0}

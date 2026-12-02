@@ -17,8 +17,14 @@ from dataclasses import dataclass
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.long_context.plan import MIN_LENGTH, LongContextPlan
 from hyperloom.measure.long_context.prompts import PromptSetError
-from hyperloom.measure.long_context.staging import load_prompt_set, manifest_bound, manifest_length
-from hyperloom.measure.short_prompts.staging import EVALSETS_DIR, cache_root, recorded_sha256
+from hyperloom.measure.long_context.staging import (
+    EVALSETS_DIR,
+    cache_root,
+    load_prompt_set,
+    manifest_bound,
+    manifest_length,
+    recorded_sha256,
+)
 
 __all__ = ["StagedSet", "staged_set"]
 

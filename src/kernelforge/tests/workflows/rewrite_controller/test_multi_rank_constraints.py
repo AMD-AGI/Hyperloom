@@ -28,6 +28,7 @@ from kernelforge.workflows.rewrite_controller.contracts import TASK_STATUS_SKIPP
 from kernelforge.workflows.rewrite_controller.paths import ControllerLayout
 from kernelforge.workflows.rewrite_controller.paths import operator_directory_name
 from kernelforge.workflows.rewrite_controller.task import parse_task_payload
+from kernelforge.workflows.rewrite_controller.worktree import WorktreeError
 from kernelforge.knowledge.kb_store.identity.kernel_recipe import KernelRecipeIdentity, kernel_recipe_canonical_id
 
 BASE_COMMIT = "a" * 40
@@ -184,7 +185,7 @@ def test_enough_visible_gpus_reaches_the_worktree(
 
     def _stop(*_args, **_kwargs):
         reached.append("worktree")
-        raise RuntimeError("stop here")
+        raise WorktreeError("stop here")
 
     monkeypatch.setattr(dispatcher, "create_operator_worktree", _stop)
 

@@ -146,8 +146,8 @@ class BuildNeed:
 
 @dataclass(frozen=True)
 class BuildRef:
-    """A ready build as the sheet names it (``environment.builds``): the root, the key and the SHA-256 of its signed
-    manifest."""
+    """A ready build as the sheet names it (``environment.builds``): the root whose outputs come from it, its key in the
+    build store and the SHA-256 of the signed manifest it was built to."""
 
     root_id: str
     key: str

@@ -6,10 +6,11 @@
 Steps: the request validates (done by its constructor, plus the toolbox's own: no preset ``request_id``, a
 ``retest_of`` that names an accepted request, a PROFILE that no live profile already covers); the parent recipe is read
 from the experiment repository, and an explore of a specialist branch names that branch's head; the delta applies,
-changes an explore's parent recipe, keeps the weight precision of the session's root recipe, and the environment
-compiles; the measurement surface matches the canonical one, and a test that carries the accuracy evaluation serves a
-context that evaluation can run in. Compile, points, surface and the evaluation's context come from hosted measurement
-(``hyperloom.measure``) through the one :class:`MeasurementPlanner` seam.
+changes an explore's parent recipe, keeps the weight precision of the session's root recipe, spells every flag as a
+launch can carry it, and the environment compiles; the measurement surface matches the canonical one, and a test that
+carries the accuracy evaluation serves a context that evaluation can run in. Compile, points, surface and the
+evaluation's context come from hosted measurement (``hyperloom.measure``) through the one :class:`MeasurementPlanner`
+seam.
 """
 
 from __future__ import annotations
@@ -38,15 +39,12 @@ from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.agentx_checkpoint import CheckpointReferences
+from hyperloom_multibranch.toolbox.check_triggers import blob_patch_files, no_patch_files
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, ServedLongContext, launch_served_context
 from hyperloom_multibranch.toolbox.long_context import decide as decide_long_context
-from hyperloom_multibranch.toolbox.short_prompts import (
-    ShortPromptSetup,
-    blob_patch_files,
-    decide,
-    no_patch_files,
-)
 from hyperloom_multibranch.toolbox.weight_precision import ambiguous_words, weight_precision_changes
+from inference_suite.argv import tokenize_server_args_preserving_json
+from inference_suite.contracts.launch import unlaunchable_flags
 
 
 #: PyTorch tunes a GEMM shape the first time a server runs it when TunableOp is switched on (the value ``1``, nothing else
@@ -132,6 +130,22 @@ def _check_online_tuning(candidate: Recipe) -> None:
     envs = candidate.launch.envs
     if envs.get(TUNABLEOP_ENABLED_ENV) == "1" and envs.get(TUNABLEOP_TUNING_ENV) != "0":
         raise RequestRejected(ONLINE_TUNING_REASON, ONLINE_TUNING_CODE)
+
+
+def _check_launch_flags(candidate: Recipe) -> None:
+    """Refuse a candidate whose server arguments hold a word the runner's launch cannot carry as a flag, which it would
+    refuse only after the test's cards were taken. Whether the framework's parser takes each flag is checked in the
+    sandbox, where the framework is installed."""
+    # ``LaunchConfig`` takes no server arguments this tokenizer cannot split.
+    _, argv = tokenize_server_args_preserving_json(candidate.launch.server_args)
+    malformed = unlaunchable_flags(argv)
+    if malformed:
+        raise RequestRejected(
+            f"the candidate's server arguments hold {', '.join(map(repr, malformed))}, which no launch can carry as a "
+            "flag: a flag is '-' or '--', a letter or digit, then letters, digits, '_', '.' and '-'; any other "
+            "character belongs in a value, such as the flag's JSON object",
+            DELTA_NOT_APPLICABLE_CODE,
+        )
 
 
 def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Recipe) -> None:
@@ -228,7 +242,7 @@ class MeasurementPlanner(Protocol):
 
     @property
     def blobs(self) -> BlobStore | None:
-        """The blob store the planner compiles from, which the short-prompt check reads the files a recipe's patch
+        """The blob store the planner compiles from, which the long-context check reads the files a recipe's patch
         changes from; ``None`` for a planner that compiles from none, whose every patch then counts as touching."""
 
     def plan(self, request: TestRequest, parent: Recipe) -> object:
@@ -243,18 +257,17 @@ class AcceptanceSetup:
     campaign every ``explore`` and ``confirm`` request is accepted with ``accuracy=True``; AgentX leaves requests as
     submitted. A recipe on an image other than ``active_image_digest`` is refused; ``None`` skips the check.
     ``supported_kinds`` are the kinds the backend runs (a sweep counts as ``test``); any other kind is refused at
-    acceptance as ``unsupported_kind``, and ``None`` accepts every kind. ``short_prompts`` is the staged prompt set of the
-    short-prompt consistency check: with it, a test whose change touches attention, the KV cache or prefill (the rule
-    pack says which), whose purpose the pack always checks, or whose request forces it, runs the check; ``None`` runs none.
-    ``long_context`` is the staged prompt set of the long-context check, which runs under the short-prompt check's lever
-    list and always purposes, or when a request sets ``long_context_check``; ``None`` runs none. A
+    acceptance as ``unsupported_kind``, and ``None`` accepts every kind. ``long_context`` is the staged prompt set of the
+    long-context check: with it, a test whose change touches attention, the KV cache or prefill (the rule pack's lever
+    list says which), whose purpose the pack always checks, or whose request sets ``long_context_check``, runs the check;
+    ``None`` runs none. A
     :class:`~.long_context.ServedLongContext` gives each test the model's own set at the context its planned launch serves.
     An AgentX campaign runs no long-context check: its tests' servers are not held up past their rounds for one.
 
     ``explore_accuracy`` off leaves the accuracy evaluation (GSM8K) out of a plain ``explore`` test (one that does not
-    force the consistency check), whose accepted request then records ``accuracy=False``: the check was skipped, and the
+    force the long-context check), whose accepted request then records ``accuracy=False``: the check was skipped, and the
     result carries no score that could read as a pass. Confirm, integration, FINAL and baseline tests, and an explore
-    that forces the consistency check (a lead being adopted), still run it. It is on by default because the rule gate
+    that forces the long-context check (a retraction), still run it. It is on by default because the rule gate
     still reads an eval score from every explore (``rulegate.readings.eval_score``); once the gate judges an explore
     without one, the default turns off and this field goes.
 
@@ -271,7 +284,6 @@ class AcceptanceSetup:
     active_image_digest: str | None
     workload_kind: WorkloadKind = WorkloadKind.INFERENCEX
     supported_kinds: Collection[str] | None = None
-    short_prompts: ShortPromptSetup | None = None
     long_context: LongContextSetup | ServedLongContext | None = None
     explore_accuracy: bool = True
     aiter_builds_missing: str | None = None
@@ -303,7 +315,6 @@ class Acceptance:
         self._is_accepted = is_accepted
         self._live_profile = live_profile
         self._workload = setup.workload_kind
-        self._short_prompts = setup.short_prompts
         blobs = setup.planner.blobs
         self._patch_files = no_patch_files if blobs is None else blob_patch_files(blobs)
         self._long_context = setup.long_context
@@ -322,7 +333,7 @@ class Acceptance:
 
         if self._workload is not WorkloadKind.INFERENCEX or request.purpose not in _ACCURACY_PURPOSES:
             return request
-        plain_explore = request.purpose is Purpose.EXPLORE and not request.forces_consistency_check
+        plain_explore = request.purpose is Purpose.EXPLORE and not request.forces_long_context_check
         exempt = plain_explore and not self._explore_accuracy and request.kind is not TestKind.ACCURACY
         wanted = not exempt
         return request if request.accuracy == wanted else replace(request, accuracy=wanted)
@@ -350,12 +361,12 @@ class Acceptance:
             _check_explore_changes_the_parent(recipe, candidate, request)
             _check_online_tuning(candidate)
             _check_weight_precision(*await self._root_launch(), candidate)
+            _check_launch_flags(candidate)
         planned = self._plan(recipe, request)
         if not replay:
             _check_aiter_sources(planned, self._aiter_builds_missing)
-        accepted = self._with_short_prompts(planned, recipe, candidate, request)
         setup = await self._long_context_setup(planned)
-        accepted = self._with_long_context(accepted, recipe, candidate, request, setup)
+        accepted = self._with_long_context(planned, recipe, candidate, request, setup)
         return Prepared(await self._with_checkpoint(accepted, request), digest)
 
     async def _with_checkpoint(self, accepted: object, request: TestRequest) -> object:
@@ -365,16 +376,6 @@ class Acceptance:
             return accepted
         plan = await self._checkpoint.plan(request)
         return accepted if plan is None else replace(accepted, checkpoint=plan)
-
-    def _with_short_prompts(self, accepted: object, parent: Recipe, candidate: Recipe, request: TestRequest) -> object:
-        """``accepted`` with the consistency check this request runs, when it runs one and ``accepted`` can carry it: on the
-        test's own server after its rounds, and on no other."""
-        plan = decide(request, parent, candidate, self._short_prompts, self._patch_files)
-        return (
-            replace(accepted, short_prompts=plan)
-            if plan is not None and isinstance(accepted, AcceptedMeasurement)
-            else accepted
-        )
 
     async def _long_context_setup(self, planned: object) -> LongContextSetup | None:
         """The prompt set a test planned as ``planned`` would run the long-context check with: the named one, or the

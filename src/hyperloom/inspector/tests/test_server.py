@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import threading
 from urllib.parse import quote
 
@@ -63,9 +64,9 @@ def replay_server(session_dir):
     _stop(httpd)
 
 
-def _get(httpd, path, method="GET", host=None):
+def _get(httpd, path, method="GET", host=None, headers=None):
     conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
-    conn.request(method, path, headers={"Host": host or f"127.0.0.1:{httpd.server_address[1]}"})
+    conn.request(method, path, headers={"Host": host or f"127.0.0.1:{httpd.server_address[1]}", **(headers or {})})
     resp = conn.getresponse()
     body = resp.read()
     conn.close()
@@ -229,6 +230,31 @@ def test_replay_control_only_in_replay(server, replay_server):
     assert status == 200 and json.loads(body)["now"] == T0 + 305
     snap = json.loads(_get(replay_server, "/api/snapshot")[1])
     assert snap["summary"]["phase"] == "PRELUDE"
+
+
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [
+        ("http://evil.example", 403),
+        ("null", 403),
+        ("https://localhost:8765", 403),
+        ("http://localhost:3000", 200),
+        (None, 200),
+    ],
+)
+def test_replay_control_refuses_a_page_of_another_origin(replay_server, origin, status):
+    headers = {"Origin": origin} if origin else {}
+    assert _get(replay_server, f"/api/replay?t={T0 + 305}&paused=1", method="POST", headers=headers)[0] == status
+
+
+@pytest.mark.parametrize(("host", "warned"), [("127.0.0.1", False), ("0.0.0.0", True)])
+def test_a_bind_beyond_loopback_is_announced_and_warned_about(session_dir, monkeypatch, capsys, caplog, host, warned):
+    monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: None)
+    server_mod.serve(session_dir, ServeOptions(host=host, port=0))
+    started = capsys.readouterr().out
+    warnings = " ".join(r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
+    assert ("all interfaces" in started) == warned and "localhost" not in started
+    assert ("no authentication" in warnings and "kubectl port-forward" in warnings) == warned
 
 
 def test_sse_sends_hello_then_items_then_reset(replay_server):

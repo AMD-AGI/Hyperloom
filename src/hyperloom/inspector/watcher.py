@@ -6,7 +6,7 @@
 Two kinds of data come out of here:
 
 * **Streams** are append-only and time-stamped (bus events, LLM calls, journal
-  entries, critic verdicts). Each is kept sorted by time; a
+  entries). Each is kept sorted by time; a
   client holds a per-stream count and receives the items released since then.
   In replay a stream releases an item once the virtual clock passes its time,
   so a backward scrub shrinks the released prefix and the client gets a reset.
@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom.inference_optimizer.session.session_paths import session_failures_dir, state_path
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
 from hyperloom.inspector.collectors import (
@@ -38,6 +39,7 @@ from hyperloom.inspector.collectors import (
     ChangedFiles,
     CoordinatorDb,
     JsonlTail,
+    coordinator_db,
     first_exception,
     newest_mtime,
     parse_ts,
@@ -46,11 +48,10 @@ from hyperloom.inspector.collectors import (
     specialist_turn,
 )
 from hyperloom.inspector.redact import redact
-from hyperloom.inspector.session_layout import STATE_FILE, coordinator_db, variant_dir_name
 
 log = logging.getLogger(__name__)
 
-STREAMS = ("event", "llm_call", "journal", "review")
+STREAMS = ("event", "llm_call", "journal")
 # Folders of a session directory and the task kind and state the watcher looks for.
 _REPORTS_DIR = "reports"
 _RUNS_DIR = "runs"
@@ -59,6 +60,14 @@ _RUNNING_STATE = "running"
 _TS_KEYS = ("ts_unix", "ts", "recorded_unix", "completed_at", "started_at", "start_time", "created_at")
 _INDEX_EVERY_SEC = 10.0
 _ACTIVE_SEC = 600.0
+_VARIANT_NAME_MAX = 60
+
+
+def variant_dir_name(name: str) -> str:
+    """The name the grid runner gives variant *name* in its slot's directory, ``variant_<NN>_<this>``. A copy of
+    ``_grid_base._safe``, which is private and whose module loads the orchestrator, kernelforge and the benchmark
+    suite; a contract test holds the two equal."""
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:_VARIANT_NAME_MAX]
 
 
 def item_time(rec: dict) -> float | None:
@@ -185,7 +194,6 @@ class Watcher:
         reports = self.session_dir / _REPORTS_DIR
         self._llm_tail = JsonlTail(reports / "trace" / "llm_calls.jsonl")
         self._timeline_files = ChangedFiles(reports / "sbd_v6" / "timeline", "*.json")
-        self._reviews = ChangedFiles(self.session_dir / "critic-workdir", "*/review.json")
         self.state: dict = {}
         self.manifest: dict = {}
         self.pod_history: list[dict] = []
@@ -230,7 +238,7 @@ class Watcher:
 
     def _poll_files(self) -> bool:
         changed = False
-        state = read_json(self.session_dir / STATE_FILE)
+        state = read_json(state_path(self.session_dir))
         if isinstance(state, dict) and state != self.state:
             self.state, changed = state, True
         if not self.manifest:
@@ -244,11 +252,6 @@ class Watcher:
         for path, rec in self._timeline_files.read_changed():
             if isinstance(rec, dict):
                 self.timeline[path.name] = rec
-                changed = True
-        for path, rec in self._reviews.read_changed():
-            for verdict in (rec or {}).get("review_verdicts") or []:
-                t = newest_mtime(path)
-                self.streams["review"].add({**verdict, "turn": path.parent.name}, t)
                 changed = True
         changed |= self._poll_journal()
         return changed
@@ -264,24 +267,25 @@ class Watcher:
         return True
 
     def _poll_db(self) -> bool:
-        """New bus events and the task table, from the database Hyperloom keeps them in now: it moves out of the
-        session once a leg holds a credential. Nothing is read while that one cannot be (``db_problem`` says why)."""
+        """New bus events and the task table, with each task's result, from the database Hyperloom keeps them in now:
+        it moves out of the session once a leg holds a credential. Nothing is read while that one cannot be
+        (``db_problem`` says why)."""
         db_path, problem = coordinator_db(self.session_dir)
+        error = self.db.error
         changed, self.db_problem = problem != self.db_problem, problem
         if db_path != self.db.path:
             self.db = CoordinatorDb(db_path)
         if problem:
             return changed
         for ev in self.db.new_events():
-            payload = ev.get("payload")
-            if ev.get("topic") == "delegated_result" and isinstance(payload, dict) and payload.get("task_id"):
-                self.results[payload["task_id"]] = {"result": payload.get("result"), "t": parse_ts(ev.get("ts"))}
             self.streams["event"].add(ev, parse_ts(ev.get("ts")))
             changed = True
         tasks = self.db.tasks()
         if tasks != self.tasks:
             self.tasks, changed = tasks, True
-        return changed
+            found = ((t["task_id"], derive.recorded_result(t["history"], parse_ts)) for t in tasks)
+            self.results = {task_id: r for task_id, r in found if r is not None}
+        return changed or self.db.error != error
 
     def _update_range(self) -> None:
         times = [s.times[0] for s in self.streams.values() if s.times]
@@ -370,7 +374,7 @@ class Watcher:
             },
             "pod_history": self.pod_history,
             "optimizer": self.optimizer_status(),
-            "coordinator_db": {"path": str(self.db.path), "problem": self.db_problem},
+            "coordinator_db": {"path": str(self.db.path), "problem": self.db_problem, "error": self.db.error},
         }
 
     def optimizer_status(self) -> dict:
@@ -394,10 +398,16 @@ class Watcher:
         tick and crash count, which have no history, are left out.
         """
         summary = derive.state_summary(self.state)
+        summary["failures_count"] = self._failures_by(clock if self.clock.replay else None)
         if not self.clock.replay:
             summary["current_best"] = self._best_at(summary.get("current_best") or {}, None)
             return summary
         return self._replay_summary(summary, clock)
+
+    def _failures_by(self, clock: float | None) -> int:
+        """The failure packets written by *clock* (None: all)."""
+        packets = session_failures_dir(self.session_dir).glob("*.json")
+        return sum(1 for p in packets if clock is None or p.stat().st_mtime <= clock)
 
     def _replay_summary(self, summary: dict, clock: float) -> dict:
         summary.update(_phases_at(summary, clock))
@@ -509,8 +519,9 @@ class Watcher:
             return redact(view)
 
     def _db_badges(self) -> list[dict]:
-        """An error badge when the session's tasks cannot be read (its database is in a private ledger elsewhere)."""
-        return [{"level": "error", "text": self.db_problem}] if self.db_problem else []
+        """An error badge for each reason the session's database is not read: it is in a private ledger elsewhere, or
+        a read of it failed."""
+        return [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
 
     def _run_end(self, clock: float) -> float | None:
         """Live, the run's last activity once it has gone quiet (its optimizer not known to be alive, and nothing new
@@ -550,7 +561,7 @@ class Watcher:
     def conversation(self, call_id: str = "", task_id: str = "", turn: str = "") -> dict | None:
         """The prompt/response record for one LLM call, redacted; scans conversations.jsonl.
 
-        Orchestration and critic calls carry a ``call_id``. Specialist calls don't, so they match on
+        Orchestration calls carry a ``call_id``. Specialist calls don't, so they match on
         ``task_id`` plus ``turn``; only their first turn is recorded, so later turns come from the specialist's
         ``process.log``.
         """

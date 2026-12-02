@@ -71,14 +71,14 @@ def test_task_state_at_walks_history():
 
 def test_llm_summary_aggregates_per_component():
     calls = [
-        {"component": "critic", "input_tokens": 10, "output_tokens": 2, "latency_ms": 100, "model": "m"},
-        {"component": "critic", "input_tokens": 5, "status": "error", "latency_ms": 300, "model": "m"},
+        {"component": "specialist", "input_tokens": 10, "output_tokens": 2, "latency_ms": 100, "model": "m"},
+        {"component": "specialist", "input_tokens": 5, "status": "error", "latency_ms": 300, "model": "m"},
         {"role": "orchestration", "cache_read_input_tokens": 7},
     ]
     out = derive.llm_summary(calls)
-    assert out["critic"]["calls"] == 2 and out["critic"]["errors"] == 1
-    assert out["critic"]["input_tokens"] == 15 and out["critic"]["latency_ms_avg"] == 200
-    assert out["critic"]["models"] == {"m": 2}
+    assert out["specialist"]["calls"] == 2 and out["specialist"]["errors"] == 1
+    assert out["specialist"]["input_tokens"] == 15 and out["specialist"]["latency_ms_avg"] == 200
+    assert out["specialist"]["models"] == {"m": 2}
     assert out["orchestration"]["cache_read_tokens"] == 7
 
 

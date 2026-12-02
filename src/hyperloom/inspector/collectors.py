@@ -5,22 +5,28 @@
 
 Every reader tolerates a file that does not exist yet, a JSONL line that is
 still being written, and a JSON file replaced mid-read. None of them writes:
-SQLite is opened with ``mode=ro`` so a live Coordinator is never blocked.
+SQLite is opened read-only so a live Coordinator is never blocked, and a
+closed WAL database is opened immutable so no ``-wal``/``-shm`` file is made
+beside it.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
 import time
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inspector.session_layout import PRIVATE_SESSION_SUBDIRS
+from hyperloom.inference_optimizer.session import paths
+
+log = logging.getLogger(__name__)
 
 # A task's states with no way out, the orchestrator's TERMINAL_STATES: spelled here, as the Inspector runs without
 # the orchestrator; a test keeps them equal.
@@ -132,38 +138,68 @@ def _loads(text: str | None, default: Any) -> Any:
         return default
 
 
+# The file format write and read versions in an SQLite database header (bytes 18 and 19); 2 and 2 is a WAL database.
+_HEADER_LEN = 20
+_WAL_FORMAT_VERSIONS = b"\x02\x02"
+
+
+def _is_closed_wal_db(path: Path) -> bool:
+    """A WAL database that no connection holds open: the last one to close removes its ``-wal`` file.
+
+    Opened ``mode=ro`` it would get a ``-wal`` and a ``-shm`` made beside it, in the session and owned by the reader's
+    account. A database in another journal mode (``INFERENCE_OPTIMIZER_SQLITE_JOURNAL_MODE``) is read under its locks
+    with ``mode=ro``, which makes no file, and must not be opened immutable while a writer may change it in place.
+    """
+    with path.open("rb") as fh:
+        header = fh.read(_HEADER_LEN)
+    return header[18:_HEADER_LEN] == _WAL_FORMAT_VERSIONS and not Path(f"{path}-wal").exists()
+
+
 class CoordinatorDb:
-    """Read-only view of a session's coordinator database; each call uses a short-lived connection."""
+    """Read-only view of a session's coordinator database; each call uses a short-lived connection.
+
+    No database yet is no error (the session has not started). A read that fails on one that exists is: it is logged
+    with its traceback when it starts failing, and :attr:`error` says why until a read of that table succeeds again.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.event_seq = 0
+        self._errors: dict[str, str] = {}
 
-    def _connect(self) -> sqlite3.Connection | None:
-        if not self.path.exists():
-            return None
-        try:
-            conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=2.0)
-        except sqlite3.Error:
-            return None
+    @property
+    def error(self) -> str | None:
+        """Why the last read of each table that failed did; ``None`` when none did."""
+        return "; ".join(self._errors.values()) or None
+
+    def _connect(self) -> sqlite3.Connection:
+        # Immutable is decided per connection: a writer that opens the database after this check makes this one
+        # connection read what the main file held, and the next one sees its ``-wal`` and reads through it.
+        mode = "mode=ro&immutable=1" if _is_closed_wal_db(self.path) else "mode=ro"
+        conn = sqlite3.connect(f"file:{self.path}?{mode}", uri=True, timeout=2.0)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def _query(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
-        conn = self._connect()
-        if conn is None:
+    def _query(self, table: str, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        if not self.path.exists():
+            self._errors.pop(table, None)
             return []
         try:
-            return conn.execute(sql, args).fetchall()
-        except sqlite3.Error:
+            with closing(self._connect()) as conn:
+                rows = conn.execute(sql, args).fetchall()
+        except (sqlite3.Error, OSError) as exc:
+            message = f"reading {table} from {self.path}: {exc}"
+            if self._errors.get(table) != message:
+                log.exception("inspector: %s", message)
+            self._errors[table] = message
             return []
-        finally:
-            conn.close()
+        self._errors.pop(table, None)
+        return rows
 
     def new_events(self, limit: int = 2000) -> list[dict]:
         rows = self._query(
-            "SELECT seq, msg_id, from_agent, to_agent, topic, in_reply_to, payload, ts "
-            "FROM events WHERE seq > ? ORDER BY seq LIMIT ?",
+            "events",
+            "SELECT seq, msg_id, from_agent, to_agent, topic, payload, ts FROM events WHERE seq > ? ORDER BY seq LIMIT ?",
             (self.event_seq, limit),
         )
         out = []
@@ -176,8 +212,9 @@ class CoordinatorDb:
 
     def tasks(self) -> list[dict]:
         rows = self._query(
+            "tasks",
             "SELECT task_id, kind, state, params, requires_lanes, lease_ttl_sec, history, created_at, updated_at "
-            "FROM tasks ORDER BY created_at"
+            "FROM tasks ORDER BY created_at",
         )
         out = []
         for r in rows:
@@ -187,6 +224,32 @@ class CoordinatorDb:
             rec["history"] = _loads(rec["history"], [])
             out.append(rec)
         return out
+
+
+def coordinator_db(session_dir: Path) -> tuple[Path, str | None]:
+    """The coordinator database to read for the session, as ``paths.db_path_for`` finds it, and why its tasks cannot
+    be read, or ``None`` when they can.
+
+    It is this account's own outside the session directory once that exists, else the one in it. When the session says
+    it keeps its database outside (``paths.ledger_mark_path``) and this account has none (another account's run, or a
+    run in another container, whose ``TMPDIR`` is its own), the one left in the session is stale: a reason is returned,
+    and the path is not to be read.
+    """
+    try:
+        private: Path | None = paths.private_db_path_for(session_dir)
+    except ValueError as exc:
+        private, unusable = None, str(exc)
+    else:
+        unusable = f"this account has none at {private}"
+    if private is not None and paths.private_db_exists(session_dir):
+        return private, None
+    if not paths.ledger_mark_path(session_dir).is_file():
+        return paths.shared_db_path_for(session_dir), None
+    reason = (
+        "tasks not shown: the session keeps its coordinator database in a private ledger outside the session "
+        f"directory, and {unusable}; set {paths.ENV_LEDGER_DIR} to the ledger directory of the account that ran it"
+    )
+    return private or paths.shared_db_path_for(session_dir), reason
 
 
 def resolve_inside(session_dir: Path, rel: str) -> Path | None:
@@ -201,7 +264,7 @@ def resolve_inside(session_dir: Path, rel: str) -> Path | None:
         return None
     if target.name.startswith(".env"):
         return None
-    if target != root and target.relative_to(root).parts[0] in PRIVATE_SESSION_SUBDIRS:
+    if target != root and target.relative_to(root).parts[0] in paths.PRIVATE_SESSION_SUBDIRS:
         return None
     return target
 

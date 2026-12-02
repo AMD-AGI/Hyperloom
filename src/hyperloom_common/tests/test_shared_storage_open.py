@@ -23,6 +23,7 @@ from hyperloom_common import shared_storage
 from hyperloom_common.io import SHARED, JsonLineFormat, append_jsonl, append_shared_jsonl, atomic_write_json
 from hyperloom_common.shared_storage import open_shared, open_shared_append
 from hyperloom_common.tests.shared_accounts import other_accounts
+from hyperloom_common.tests.fs_modes import setgid_dir
 
 _SRC = str(Path(shared_storage.__file__).parents[1])
 
@@ -43,18 +44,9 @@ def _open_then_close(path: Path, access: int) -> None:
     os.close(descriptor)
 
 
-def _shared(path: Path) -> Path:
-    """Storage set up to be shared: a directory that is setgid, group-writable and not writable by others."""
-    path.mkdir()
-    path.chmod(0o2775)
-    if not path.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return path
-
-
 @pytest.mark.parametrize("umask", [0o077, 0o027, 0o002])
 def test_a_new_file_below_shared_storage_is_664_whatever_the_umask(tmp_path, umask):
-    shared = _shared(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     _here(
         "import os\nfrom pathlib import Path\nfrom hyperloom_common.shared_storage import open_shared, open_shared_append\n"
         f"os.close(open_shared(Path({str(shared / 'lock')!r}), os.O_RDWR))\n"
@@ -166,7 +158,7 @@ def test_append_jsonl_is_unchanged(tmp_path):
 
 
 def test_shared_atomic_write_replaces_a_file_another_account_made_unwritable(tmp_path):
-    tmp_path = _shared(tmp_path / "shared")
+    tmp_path = setgid_dir(tmp_path / "shared")
     path = tmp_path / "state.json"
     path.write_text("{}")
     path.chmod(0o400)
@@ -254,7 +246,7 @@ def test_a_file_made_by_open_shared_append_outside_shared_storage_is_what_the_um
 
 @pytest.mark.parametrize("umask", [0o077, 0o022])
 def test_a_file_made_by_open_shared_append_below_shared_storage_is_664_with_the_parents_2775(tmp_path, umask):
-    shared = _shared(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     _here(
         "import os\nfrom pathlib import Path\nfrom hyperloom_common.shared_storage import open_shared_append\n"
         f"os.close(open_shared_append(Path({str(shared / 'a' / 'b' / 'ledger.jsonl')!r}), make_parents=True))\n",
@@ -269,7 +261,7 @@ def test_a_file_made_by_open_shared_append_below_shared_storage_is_664_with_the_
 
 @pytest.mark.parametrize(("where", "umask", "expected"), [("plain", 0o077, 0o600), ("shared", 0o077, 0o664)])
 def test_append_shared_jsonl_follows_the_same_rule(tmp_path, where, umask, expected):
-    base = _shared(tmp_path / "shared") if where == "shared" else tmp_path / "plain"
+    base = setgid_dir(tmp_path / "shared") if where == "shared" else tmp_path / "plain"
     base.mkdir(exist_ok=True)
     path = base / "reports" / "write_warnings.jsonl"
     _here(

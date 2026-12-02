@@ -15,22 +15,16 @@ import pytest
 
 from hyperloom.orchestrator.bringup import reconcile
 from hyperloom.orchestrator.bringup.reconcile import (
-    TIMEOUT_VERDICT,
     ReconcileLinks,
     Reconciler,
     ReconcileStores,
 )
-from hyperloom.orchestrator.bus.resource_lock import (
-    BRINGUP_ROUND_LANE,
-    SqliteLeaseBackend,
-    drop_round_lane,
-)
+from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
-from hyperloom.orchestrator.policy.projection import ResourceFacts
+from hyperloom.orchestrator.policy.bringup_round import bringup_round_denial
 from hyperloom.orchestrator.state.round_store import (
     OPEN,
     SETTLED,
-    RoundRequest,
     RoundStore,
 )
 from hyperloom.orchestrator.state.task_registry import TaskRegistry, TaskSpec
@@ -79,13 +73,6 @@ class _State:
         self.saved += 1
 
 
-class _Pending:
-    """A proposal the loop is still waiting on."""
-
-    def __init__(self, specialist: str) -> None:
-        self.payload = {"params": {"specialist_task_id": specialist}}
-
-
 @pytest.fixture
 def db(tmp_path):
     """A real session database."""
@@ -94,9 +81,7 @@ def db(tmp_path):
     conn.close()
 
 
-def _build(
-    db, *, proposals=None, state=None, result_pending=None, resources=None
-) -> tuple[Reconciler, RoundStore, TaskRegistry, _State]:
+def _build(db, *, state=None, result_pending=None) -> tuple[Reconciler, RoundStore, TaskRegistry, _State]:
     """A reconciler over ``db``, with the pieces a test needs to inspect."""
     rounds = RoundStore(db)
     tasks = TaskRegistry(db)
@@ -105,9 +90,6 @@ def _build(
         ReconcileStores(rounds=rounds, tasks=tasks, locks=SqliteLeaseBackend(db)),
         shared,
         links=ReconcileLinks(
-            resources=ResourceFacts() if resources is None else resources,
-            proposals=lambda: proposals if proposals is not None else {},
-            drop_proposal=lambda _pending, _reason: None,
             session_dir=db.db_path.parent,
             result_pending=result_pending or (lambda _task_id: False),
         ),
@@ -122,7 +104,7 @@ async def _open_round(rounds: RoundStore, tasks: TaskRegistry, *, holder: str, l
     )
     result = await rounds.open(
         f"round-{holder}",
-        RoundRequest(now_unix=_NOW, request_id=f"open:{holder}"),
+        now_unix=_NOW,
         holder_task_id=holder,
         lease_sec=lease,
     )
@@ -166,8 +148,8 @@ async def test_an_old_round_does_not_kill_its_live_recorded_process(db):
         await _open_round(rounds, tasks, holder="spec-1", lease=1.0)
         async with db.transaction() as cur:
             cur.execute(
-                "INSERT INTO leases (lane, holder_id, task_id, action, pid, acquired_at, expires_at)"
-                " VALUES ('server_lifecycle', 'h1', 'spec-1', 'bench', ?, '', '')",
+                "INSERT INTO leases (lane, holder_id, task_id, action, pid, expires_at)"
+                " VALUES ('server_lifecycle', 'h1', 'spec-1', 'bench', ?, '')",
                 (child.pid,),
             )
 
@@ -284,21 +266,6 @@ async def test_terminal_round_uses_latest_cleanup_outcome(db, state, appended, c
 
 
 @pytest.mark.asyncio
-async def test_an_undecided_review_holds_the_round_open_until_its_ttl(db):
-    """The gap between the specialist and the integrate is a proposal, not a task."""
-    pending = {"m1": _Pending("spec-1")}
-    rec, rounds, tasks, _ = _build(db, proposals=pending)
-    # A lease long enough that the deadline rule is not what answers here.
-    await _open_round(rounds, tasks, holder="spec-1", lease=100_000.0)
-    await tasks.transition("spec-1", "running")
-    await tasks.transition("spec-1", "succeeded")
-
-    await rec.run(_NOW + 10_000.0)
-
-    assert (await rounds.get("round-spec-1")).state == OPEN
-
-
-@pytest.mark.asyncio
 async def test_a_terminal_holder_with_nothing_following_it_expires_on_its_cap(db):
     """Not on the tick it went terminal -- the successor is created by a later one."""
     rec, rounds, tasks, _ = _build(db)
@@ -327,8 +294,8 @@ async def test_a_running_task_whose_process_is_gone_is_failed_and_one_unobservab
     monkeypatch.setattr(SqliteLeaseBackend, "_pid_alive", staticmethod(lambda pid: pid != gone.pid))
     async with db.transaction() as cur:
         cur.execute(
-            "INSERT INTO leases (lane, holder_id, task_id, action, pid, acquired_at, expires_at)"
-            " VALUES ('server_lifecycle', 'h1', ?, 'bench', ?, '', '')",
+            "INSERT INTO leases (lane, holder_id, task_id, action, pid, expires_at)"
+            " VALUES ('server_lifecycle', 'h1', ?, 'bench', ?, '')",
             (dead.task_id, gone.pid),
         )
         cur.execute("UPDATE leases SET owner_scope='test-node'")
@@ -341,91 +308,19 @@ async def test_a_running_task_whose_process_is_gone_is_failed_and_one_unobservab
 
 
 @pytest.mark.asyncio
-async def test_an_unanswered_review_is_denied_and_a_verdict_that_arrived_is_not_overwritten(db):
-    """The timeout is a deny, and it is written compare-and-set."""
-    pending = {"m-late": _Pending("spec-1"), "m-answered": _Pending("spec-2")}
-    rec, _rounds, _tasks, _ = _build(db, proposals=pending)
-    async with db.transaction() as cur:
-        for msg_id in ("m-late", "m-answered"):
-            cur.execute(
-                "INSERT INTO events (msg_id, from_agent, to_agent, topic, in_reply_to, payload, ts)"
-                " VALUES (?, 'orchestration', '*', 'proposal', NULL, '{}', '2020-01-01T00:00:00+00:00')",
-                (msg_id,),
-            )
-        cur.execute(
-            "INSERT INTO events (msg_id, from_agent, to_agent, topic, in_reply_to, payload, ts)"
-            " VALUES ('v1', 'critic', '*', 'review_verdict', NULL, ?, '2020-01-01T00:01:00+00:00')",
-            (json.dumps({"target_proposal_msg_id": "m-answered", "verdict": "approve"}),),
-        )
-
-    await rec.run(_NOW)
-
-    verdicts = await db.fetchall("SELECT payload FROM events WHERE topic = 'review_verdict' ORDER BY seq")
-    decoded = [json.loads(row["payload"]) for row in verdicts]
-    assert [(d["target_proposal_msg_id"], d["verdict"]) for d in decoded] == [
-        ("m-answered", "approve"),
-        ("m-late", TIMEOUT_VERDICT),
-    ]
-    assert list(pending) == ["m-answered"]
-
-
-@pytest.mark.asyncio
-async def test_a_timeout_deny_closes_the_proposal_span_once(db, tmp_path):
-    """The deny bypasses the verdict handler, so the pass itself closes the proposal on the trajectory ledger."""
-    from hyperloom.inference_optimizer.trace import trajectory_trace as tt
-
-    pending = {"m-late": _Pending("spec-1")}
-    pending["m-late"].action_name = "integrate_patch"
-    rec, _rounds, _tasks, _ = _build(db, proposals=pending)
-    async with db.transaction() as cur:
-        cur.execute(
-            "INSERT INTO events (msg_id, from_agent, to_agent, topic, in_reply_to, payload, ts)"
-            " VALUES ('m-late', 'orchestration', '*', 'proposal', NULL, '{}', '2020-01-01T00:00:00+00:00')"
-        )
-
-    with tt.trajectory_scope(session_dir=tmp_path, component="coordinator"):
-        await rec.run(_NOW)
-        await rec.run(_NOW)
-
-    rows = [row for row in tt.load_events(tmp_path) if row["event_type"] == tt.EVENT_PROPOSAL]
-    assert [(row["span_id"], row["status"]) for row in rows] == [("m-late", tt.STATUS_CANCELLED)]
-    assert rows[0]["attributes"]["reason"] == "review_timeout"
-    assert rows[0]["attributes"]["verdict"] == TIMEOUT_VERDICT
-    assert rows[0]["attributes"]["name"] == "integrate_patch"
-
-
-@pytest.mark.asyncio
-async def test_a_second_pass_does_not_deny_a_proposal_twice(db):
-    """The compare-and-set is the guard, so the pass is safe to run every tick."""
-    rec, _rounds, _tasks, _ = _build(db)
-    async with db.transaction() as cur:
-        cur.execute(
-            "INSERT INTO events (msg_id, from_agent, to_agent, topic, in_reply_to, payload, ts)"
-            " VALUES ('m1', 'orchestration', '*', 'proposal', NULL, '{}', '2020-01-01T00:00:00+00:00')"
-        )
-
-    await rec.run(_NOW)
-    await rec.run(_NOW)
-
-    rows = await db.fetchall("SELECT 1 FROM events WHERE topic = 'review_verdict'")
-    assert len(rows) == 1
-
-
-@pytest.mark.asyncio
-async def test_the_resource_facts_are_reread_from_what_the_rules_left(db):
-    """The facts the gate reads reflect the repair, not the state before it."""
-    facts = ResourceFacts()
-    rec, rounds, tasks, _ = _build(db, resources=facts)
+async def test_a_baseline_is_admitted_once_the_pass_has_ended_an_abandoned_round(db):
+    """The baseline rule reads the round the repair left, so the pass that ends a round is what admits the baseline."""
+    rec, rounds, tasks, _ = _build(db)
     await _open_round(rounds, tasks, holder="spec-1")
     await tasks.transition("spec-1", "running")
     await tasks.transition("spec-1", "succeeded")
     await rec.run(_NOW + 10.0)
-    assert facts.excluding_round_id == "round-spec-1"
+    assert await bringup_round_denial("baseline", rounds) is not None
 
     await rec.run(_NOW + 600.0)
 
     assert (await rounds.get("round-spec-1")).state == SETTLED
-    assert not facts.round_excludes
+    assert await bringup_round_denial("baseline", rounds) is None
 
 
 @pytest.mark.asyncio
@@ -433,17 +328,18 @@ async def test_a_rule_that_raises_does_not_stop_the_rules_after_it(db):
     """Isolation, not admission: every rule is attempted on every tick."""
     rec, rounds, tasks, _ = _build(db)
     await _open_round(rounds, tasks, holder="spec-1", lease=1.0)
+    await tasks.transition("spec-1", "running")
+    await tasks.transition("spec-1", "succeeded")
 
     async def _boom(*_a, **_k):
         raise sqlite3.OperationalError("database is locked")
 
-    rec._deny_timed_out_reviews = _boom
+    rec._reap_leases = _boom
 
-    report = await rec.run(_NOW + 10.0)
+    report = await rec.run(_NOW + 600.0)
 
     assert report.failures == ["_boom"]
-    assert report.settled == []
-    assert rec._resources.excluding_round_id == "round-spec-1"
+    assert [round_id for round_id, _outcome in report.settled] == ["round-spec-1"]
 
 
 @pytest.mark.asyncio
@@ -454,26 +350,10 @@ async def test_a_rule_that_raises_a_bug_fails_the_pass(db):
     async def _boom(*_a, **_k):
         raise RuntimeError("rule failed")
 
-    rec._deny_timed_out_reviews = _boom
+    rec._reap_leases = _boom
 
     with pytest.raises(RuntimeError, match="^rule failed$"):
         await rec.run(_NOW)
-
-
-@pytest.mark.asyncio
-async def test_a_round_whose_lane_another_pass_took_is_settled_here(db):
-    """Whoever swept the lease, the round it belonged to still ends."""
-    rec, rounds, tasks, _ = _build(db)
-    await _open_round(rounds, tasks, holder="spec-1", lease=_LEASE)
-    async with db.transaction() as cur:
-        drop_round_lane(cur, round_id="round-spec-1")
-
-    report = await rec.run(_NOW + 1.0)
-
-    assert report.settled == []
-    settled = await rounds.get("round-spec-1")
-    assert settled.state == OPEN
-    assert settled.expires_unix > _NOW + 1.0, "the round's own column never said it had run out"
 
 
 @pytest.mark.asyncio
@@ -521,21 +401,18 @@ async def test_the_pass_sweeps_the_leases_and_reports_what_it_swept(db):
     await _open_round(rounds, tasks, holder="spec-1", lease=_LEASE)
     async with db.transaction() as cur:
         cur.execute(
-            "INSERT INTO leases (lane, holder_id, task_id, action, pid, acquired_at, expires_at)"
-            " VALUES ('server_lifecycle', 'h1', 'other', 'bench', 0, '', '')",
+            "INSERT INTO leases (lane, holder_id, task_id, action, pid, expires_at)"
+            " VALUES ('server_lifecycle', 'h1', 'other', 'bench', 0, '')",
         )
 
     report = await rec.run(_NOW + 1.0)
 
     assert (report.leases_reaped, report.settled) == (0, [])
     assert rec.last_report is report
-    # The round is still inside its lease, so it still holds its lane and the
-    # sweep left it alone.
     lanes = await db.fetchall("SELECT lane, holder_id FROM leases")
-    assert {(r["lane"], r["holder_id"]) for r in lanes} == {
-        (BRINGUP_ROUND_LANE, "round-spec-1"),
-        ("server_lifecycle", "h1"),
-    }
+    assert {(r["lane"], r["holder_id"]) for r in lanes} == {("server_lifecycle", "h1")}
+    # The round is still inside its lease, so the sweep left it alone.
+    assert (await rounds.get("round-spec-1")).state == OPEN
 
 
 async def _wedge_round_with_lane_rows(db, rounds, tasks, *, cleanup_confirmed: bool) -> str:
@@ -593,7 +470,6 @@ async def test_a_round_whose_holder_left_cleanup_unconfirmed_keeps_everything(db
     assert report.leases_reaped == 0
     assert (report.handed_off, report.settled) == ([], [])
     assert {r["lane"] for r in await db.fetchall("SELECT lane FROM leases")} == {
-        BRINGUP_ROUND_LANE,
         "server_lifecycle",
         "benchmark_lane",
         "profile_lane",

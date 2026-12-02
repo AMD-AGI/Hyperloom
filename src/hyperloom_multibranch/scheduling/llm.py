@@ -3,32 +3,25 @@
 
 """How the scheduling side makes the :data:`~hyperloom_multibranch.contracts.llm.Completion` the contracts declare.
 
-The judge and the integrator's patch resolver take a ``Completion`` through their constructors, so tests hand them a
-deterministic stand-in; production builds one with :func:`anthropic_completion` over ``llm_config``, priced from the
-price sheet when it lists the model. :func:`recorded` writes what each reply cost to the blackboard as the scheduler's
-own LLM usage.
+The judge, the integrator's patch resolver and the fix critic take a ``Completion`` through their constructors, so
+tests hand them a deterministic stand-in; production builds one with :func:`anthropic_completion` over ``llm_config``,
+sent where the session's backend says and priced from the price sheet when it lists the model.
+:func:`recorded` writes what each reply cost to the blackboard as the scheduler's own LLM usage.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections.abc import Mapping
 
-from hyperloom_common.llm.llm_config import (
-    AGENT_BACKEND_CLAUDE,
-    AnthropicCompletionRequest,
-    aanthropic_completion,
-    build_http_timeout,
-    provider_model_defaults,
-    resolve_forge_llm_model,
-)
+from hyperloom_common.llm.llm_config import AnthropicCompletionRequest, aanthropic_completion, build_http_timeout
 from hyperloom_multibranch.contracts.llm import Completion, CompletionFailed, CompletionReply
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.interfaces import UsageSink
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
+from hyperloom_multibranch.specialist.backends import SingleCall
 
 
 logger = logging.getLogger(__name__)
@@ -45,12 +38,6 @@ MB_RESOLVER_MAX_TOKENS = 32768
 # arrives before the timeout ends it; a read timeout sized for a judgement once lost merge candidates.
 _SLOWEST_OUTPUT_TOKENS_PER_SECOND = 40.0
 MB_RESOLVER_READ_TIMEOUT_SECONDS = MB_RESOLVER_MAX_TOKENS / _SLOWEST_OUTPUT_TOKENS_PER_SECOND
-
-
-def default_model() -> str:
-    """``CLAUDE_MODEL``, else the model the configured Anthropic endpoint serves, else the default Claude model."""
-
-    return resolve_forge_llm_model(AGENT_BACKEND_CLAUDE, env={**os.environ, **provider_model_defaults()})
 
 
 def _transport_errors() -> tuple[type[BaseException], ...]:
@@ -81,18 +68,19 @@ def recorded(completion: Completion, blackboard: UsageSink, source: UsageSource)
 
 
 def anthropic_completion(
-    model: str,
+    call: SingleCall,
     *,
     component: str,
     operation: str,
     read_seconds: float = MB_LLM_READ_TIMEOUT_SECONDS,
     max_tokens: int = COMPLETION_MAX_TOKENS,
 ) -> Completion:
-    """A :data:`Completion` over ``llm_config``'s Anthropic transport, tagged with ``component`` and ``operation``,
-    each reply priced at ``model``'s rates; a model the price sheet does not list gives replies with no cost, which
-    no dollar cap counts, and says so once here. ``read_seconds`` bounds how long a reply may take to arrive, and
-    ``max_tokens`` how long it may be."""
+    """A :data:`Completion` over ``llm_config``'s Anthropic transport, sent where ``call`` says, tagged with
+    ``component`` and ``operation``, each reply priced at the model's rates; a model the price sheet does not list
+    gives replies with no cost, which no dollar cap counts, and says so once here. ``read_seconds`` bounds how long a
+    reply may take to arrive, and ``max_tokens`` how long it may be."""
 
+    model = call.model
     price = price_of(model)
     if price is None:
         logger.warning("%s runs on %s, which the price sheet does not list: it records tokens only", operation, model)
@@ -109,7 +97,9 @@ def anthropic_completion(
             timeout_s=read_seconds,
         )
         try:
-            result = await aanthropic_completion(request=request, component=component, operation=operation)
+            result = await aanthropic_completion(
+                request=request, env=call.env, component=component, operation=operation
+            )
         except errors as exc:
             raise CompletionFailed(f"{operation} call failed: {type(exc).__name__}: {exc}") from exc
         usage = result.usage if isinstance(result.usage, Mapping) else {}
@@ -127,6 +117,5 @@ __all__ = [
     "MB_RESOLVER_MAX_TOKENS",
     "MB_RESOLVER_READ_TIMEOUT_SECONDS",
     "anthropic_completion",
-    "default_model",
     "recorded",
 ]

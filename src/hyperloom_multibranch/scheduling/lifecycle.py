@@ -106,11 +106,17 @@ from hyperloom_multibranch.scheduling.final import (
     FinalSelector,
     SweepPlan,
     session_candidates,
+    sweep_tests_at_once,
 )
 from hyperloom_multibranch.scheduling.forks import ForkDesk
 from hyperloom_multibranch.scheduling.integrator import BundlingIntegrator, Integrator, LlmPatchResolver, MergeRecords
 from hyperloom_multibranch.scheduling.judge import GRACE_KEY, Judge, session_grace
-from hyperloom_multibranch.scheduling.judge_prompt import JUDGE_PROMPT_VERSION, PLAYBOOK_JUDGE_PROMPT_VERSION
+from hyperloom_multibranch.scheduling.judge_prompt import (
+    AGENTX_JUDGE_PROMPT_VERSION,
+    AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
+    JUDGE_PROMPT_VERSION,
+    PLAYBOOK_JUDGE_PROMPT_VERSION,
+)
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.llm import recorded
 from hyperloom_multibranch.scheduling.manifest import (
@@ -190,8 +196,16 @@ POLICY_VERSIONS = {
     "scheduling": policy_version(SCHEDULING_POLICY),
 }
 #: The ``policy_versions`` key of the judge prompt's version: :data:`PLAYBOOK_JUDGE_PROMPT_VERSION` in a session that
-#: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none.
+#: plays a scheduling playbook, :data:`JUDGE_PROMPT_VERSION` in one that plays none, and their AgentX versions in an
+#: AgentX session.
 JUDGE_PROMPT_KEY = "judge_prompt"
+#: The judge prompt's version by whether the session plays a playbook and by its workload's kind.
+_JUDGE_PROMPT_VERSIONS = {
+    (False, WorkloadKind.INFERENCEX): JUDGE_PROMPT_VERSION,
+    (True, WorkloadKind.INFERENCEX): PLAYBOOK_JUDGE_PROMPT_VERSION,
+    (False, WorkloadKind.AGENTX): AGENTX_JUDGE_PROMPT_VERSION,
+    (True, WorkloadKind.AGENTX): AGENTX_PLAYBOOK_JUDGE_PROMPT_VERSION,
+}
 #: The ``policy_versions`` key of the RSI lesson pool's digest as the specialists' recall read it, empty for no pool:
 #: two sessions of one build that were shown different past lessons differ here.
 LESSONS_KEY = "lessons"
@@ -305,7 +319,6 @@ class Session:
             settings.agent_share_minutes,
             settings.inferencex_commit,
             settings.agentx_early_stop,
-            make_before_break=settings.make_before_break,
             test_points=self._test_points,
         )
 
@@ -424,7 +437,7 @@ class Session:
         work = self._no_final(ended) if candidates is None else self._final_phases(candidates, ended, restart)
         return await self._run_and_close(work, ending, budget, hard_stop)
 
-    async def conc_sweep(self, plan: SweepPlan, grant_end_unix: float | None = None) -> dict[str, Any]:
+    async def conc_sweep(self, plan: SweepPlan, deadline_unix: float | None = None) -> dict[str, Any]:
         """Sweep the closed session's root and the commit FINAL chose over ``plan``'s points on this session's toolbox,
         which takes up and withdraws what an earlier run left in its log first; a stop signal ends the sweep, and the
         toolbox is released however it ends."""
@@ -437,15 +450,16 @@ class Session:
             self._layout,
             self._settings.workload,
             self._tests,
-            self._settings.caps.max_parallel_tests,
+            sweep_tests_at_once(self._settings),
             longest,
+            deadline_unix,
         )
         self._signals.install()
         try:
             await self._toolbox.start()
             await self._toolbox.withdraw_all(CONC_SWEEP)
             await self._toolbox.set_policy(final_quota(self._settings.caps))
-            return await sweep.run(self._signals.wait(), grant_end_unix)
+            return await sweep.run(self._signals.wait())
         finally:
             self._signals.uninstall()
             await self._stopper.release(TOOLBOX_CLOSE_SECONDS)
@@ -954,7 +968,7 @@ class Session:
         learnings, play = self._briefs.learnings, self._play
         return {
             **POLICY_VERSIONS,
-            JUDGE_PROMPT_KEY: PLAYBOOK_JUDGE_PROMPT_VERSION if play is not None else JUDGE_PROMPT_VERSION,
+            JUDGE_PROMPT_KEY: _JUDGE_PROMPT_VERSIONS[play is not None, self._settings.workload.kind],
             GRACE_KEY: str(session_grace(play)),
             LESSONS_KEY: learnings.past_revision() if learnings is not None else "",
             **(play.versions() if play is not None else {}),
@@ -975,7 +989,7 @@ class Session:
             self._settings.judge_interval_seconds,
             scoring,
             self._dashboard(scoring),
-            Widening(self._toolbox, self._roster, scoring.policy, self._settings.workload.tp),
+            Widening(self._toolbox, scoring.policy),
             self._similarity,
             self._events,
             self._lifecycle,
@@ -983,6 +997,7 @@ class Session:
             self._dev_leases,
             self._play,
             self._layout.manifest,
+            self._settings.workload,
         )
         return Explorer(self._context, self._branches, self._integrator, steering, self._stopper)
 

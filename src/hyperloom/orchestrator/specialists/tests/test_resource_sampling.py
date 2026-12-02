@@ -5,16 +5,15 @@
 
 from __future__ import annotations
 
-import os
 import shutil
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from hyperloom_common import proctree
 from hyperloom.orchestrator.specialists import resources
-from hyperloom.orchestrator.specialists.resources import ProcessTreeSampler, dir_usage_bytes, read_container_cgroup
+from hyperloom.orchestrator.specialists.resources import ProcessTreeSampler, read_container_cgroup
 
 
 def add_proc(
@@ -48,20 +47,16 @@ def proc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "proc"
     root.mkdir()
 
-    def identity(pid: int) -> tuple[int, int] | None:
-        try:
-            fields = (root / str(pid) / "stat").read_text(encoding="utf-8").rsplit(")", 1)[-1].split()
-        except OSError:
-            return None
-        return int(fields[1]), int(fields[19])
+    def stat_fields(pid: int) -> list[str]:
+        return (root / str(pid) / "stat").read_text(encoding="utf-8").rsplit(")", 1)[-1].split()
 
     monkeypatch.setattr(proctree, "_PROC", root)
-    monkeypatch.setattr(proctree, "proc_identity", identity)
+    monkeypatch.setattr(proctree, "_stat_fields", stat_fields)
     return root
 
 
 def sampler_of(proc: Path, root_pid: int = 100) -> ProcessTreeSampler:
-    return ProcessTreeSampler(root_pid, proc_root=proc, clock_ticks=100)
+    return ProcessTreeSampler(root_pid, clock_ticks=100)
 
 
 def test_peak_memory_and_cpu_seconds_over_the_tree(proc: Path) -> None:
@@ -71,24 +66,21 @@ def test_peak_memory_and_cpu_seconds_over_the_tree(proc: Path) -> None:
     add_proc(proc, 103, 101, rss_kb=500, utime=50, stime=50)  # a grandchild
     add_proc(proc, 999, 1, rss_kb=777777, utime=9999)  # unrelated process
     sampler = sampler_of(proc)
-    first = sampler.sample()
-    assert first.rss_bytes == (1000 + 3000 + 2000 + 500) * 1024
-    assert first.live_pids == 4
+    sampler.sample()
+    assert sampler.peak_rss_bytes == (1000 + 3000 + 2000 + 500) * 1024
     assert sampler.cpu_seconds == 5.0  # (200 + 200 + 0 + 100) ticks / 100
-    assert sampler.peak_rss_bytes == 6500 * 1024
 
 
 def test_exited_child_stops_counting_memory_and_its_cpu_arrives_through_the_parent(proc: Path) -> None:
     add_proc(proc, 100, 1, rss_kb=1000, utime=100)
     add_proc(proc, 101, 100, rss_kb=5000, utime=100)
     sampler = sampler_of(proc)
-    assert sampler.sample().cpu_seconds == 2.0
+    sampler.sample()
+    assert sampler.cpu_seconds == 2.0
     remove_proc(proc, 101)  # it ran 3.0 s in all, 2.0 of them after the first sample, and the parent reaped it
-    add_proc(proc, 100, 1, rss_kb=1500, utime=150, cutime=200, cstime=100)
-    after = sampler.sample()
-    assert after.rss_bytes == 1500 * 1024  # the dead child is no longer counted
-    assert after.live_pids == 1
-    assert sampler.peak_rss_bytes == 6000 * 1024  # the peak keeps the earlier reading
+    add_proc(proc, 100, 1, rss_kb=7000, utime=150, cutime=200, cstime=100)
+    sampler.sample()
+    assert sampler.peak_rss_bytes == 7000 * 1024  # the dead child's 5000 kB are no longer counted
     assert sampler.cpu_seconds == 1.5 + 3.0
 
 
@@ -97,7 +89,8 @@ def test_a_child_that_starts_and_exits_between_two_samples_counts(proc: Path) ->
     sampler = sampler_of(proc)
     sampler.sample()
     add_proc(proc, 100, 1, rss_kb=1000, utime=150, cutime=300)  # a 3.0 s compiler came and went
-    assert sampler.sample().cpu_seconds == 1.5 + 3.0
+    sampler.sample()
+    assert sampler.cpu_seconds == 1.5 + 3.0
 
 
 def test_a_reused_pid_does_not_hide_either_process(proc: Path) -> None:
@@ -107,7 +100,8 @@ def test_a_reused_pid_does_not_hide_either_process(proc: Path) -> None:
     sampler.sample()
     add_proc(proc, 100, 1, rss_kb=1000, utime=0, cutime=500)  # reaped the first 101 ...
     add_proc(proc, 101, 100, rss_kb=1000, utime=200)  # ... and started another that got its pid
-    assert sampler.sample().cpu_seconds == 5.0 + 2.0
+    sampler.sample()
+    assert sampler.cpu_seconds == 5.0 + 2.0
 
 
 def test_a_pid_reused_between_the_scan_and_the_read_is_not_counted(proc: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -122,10 +116,10 @@ def test_a_pid_reused_between_the_scan_and_the_read_is_not_counted(proc: Path, m
         return found
 
     monkeypatch.setattr(resources, "descendants", scan_then_reuse)
-    sample = sampler_of(proc).sample()
-    assert sample.cpu_seconds == 2.0  # 101's own second, through 100's cutime; none of the newcomer's 50
-    assert sample.rss_bytes == 1000 * 1024
-    assert sample.live_pids == 1
+    sampler = sampler_of(proc)
+    sampler.sample()
+    assert sampler.cpu_seconds == 2.0  # 101's own second, through 100's cutime; none of the newcomer's 50
+    assert sampler.peak_rss_bytes == 1000 * 1024
 
 
 def test_the_cpu_total_never_goes_back_when_a_process_leaves_the_tree_unreaped(proc: Path) -> None:
@@ -134,7 +128,8 @@ def test_the_cpu_total_never_goes_back_when_a_process_leaves_the_tree_unreaped(p
     sampler = sampler_of(proc)
     sampler.sample()
     add_proc(proc, 101, 1, rss_kb=1000, utime=300)  # detached: re-parented, never waited for by the tree
-    assert sampler.sample().cpu_seconds == 4.0
+    sampler.sample()
+    assert sampler.cpu_seconds == 4.0
 
 
 def test_a_child_reaped_in_the_middle_of_a_sample_is_not_counted_twice(
@@ -143,18 +138,18 @@ def test_a_child_reaped_in_the_middle_of_a_sample_is_not_counted_twice(
     add_proc(proc, 100, 1, rss_kb=1000, utime=100)
     add_proc(proc, 101, 100, rss_kb=1000, utime=100)
     add_proc(proc, 102, 101, rss_kb=1000, utime=300)
-    read = ProcessTreeSampler._read_process
+    read = resources.cpu_ticks
     reaped: list[int] = []
 
-    def read_then_reap(self: ProcessTreeSampler, pid: int, start_time: int | None) -> tuple[int, float] | None:
-        reading = read(self, pid, start_time)
+    def read_then_reap(pid: int, start_time: int | None) -> int | None:
+        reading = read(pid, start_time)
         if pid in (101, 102) and not reaped:  # 101 waits for 102 right after the first of the two is read
             reaped.append(pid)
             remove_proc(proc, 102)
             add_proc(proc, 101, 100, rss_kb=1000, utime=100, cutime=300)
         return reading
 
-    monkeypatch.setattr(ProcessTreeSampler, "_read_process", read_then_reap)
+    monkeypatch.setattr(resources, "cpu_ticks", read_then_reap)
     sampler = sampler_of(proc)
     sampler.sample()
     sampler.sample()
@@ -163,8 +158,8 @@ def test_a_child_reaped_in_the_middle_of_a_sample_is_not_counted_twice(
 
 def test_vanished_root_reads_as_zero_not_an_error(proc: Path) -> None:
     sampler = sampler_of(proc, 4242)
-    sample = sampler.sample()
-    assert (sample.rss_bytes, sample.live_pids, sampler.peak_rss_bytes) == (0, 0, 0)
+    sampler.sample()
+    assert (sampler.peak_rss_bytes, sampler.cpu_seconds) == (0, 0.0)
 
 
 def write_cgroup(root: Path, *, memory_max: str, peak: str | None, oom: int | None, cpu_max: str | None) -> None:
@@ -207,105 +202,5 @@ def test_cgroup_without_cpu_max_leaves_both_cpu_fields_null(tmp_path: Path) -> N
 def test_cgroup_v1_or_unmounted_is_all_null(tmp_path: Path) -> None:
     (tmp_path / "memory").mkdir()  # a v1 hierarchy has controller subdirectories and no cgroup.controllers
     (tmp_path / "memory" / "memory.limit_in_bytes").write_text("123\n", encoding="utf-8")
-    assert set(read_container_cgroup(tmp_path).as_fields().values()) == {None}
-    assert set(read_container_cgroup(tmp_path / "missing").as_fields().values()) == {None}
-
-
-def test_dir_usage_counts_files_and_reports_missing_as_null(tmp_path: Path) -> None:
-    (tmp_path / "w" / "sub").mkdir(parents=True)
-    (tmp_path / "w" / "a.bin").write_bytes(b"x" * 10000)
-    (tmp_path / "w" / "sub" / "b.bin").write_bytes(b"y" * 10000)
-    (tmp_path / "w" / "link").symlink_to(tmp_path / "w" / "a.bin")
-    used = dir_usage_bytes(tmp_path / "w")
-    assert used is not None and used >= 20000
-    assert dir_usage_bytes(tmp_path / "absent") is None
-
-
-BLOCK = 512
-
-
-@pytest.fixture
-def one_block_each(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Weigh every directory entry at one block, so a count says how many entries were visited, on any filesystem."""
-
-    def weigh(entry: os.DirEntry[str]) -> tuple[int, Path | None]:
-        return BLOCK, Path(entry.path) if entry.is_dir(follow_symlinks=False) else None
-
-    monkeypatch.setattr(resources, "_entry_blocks", weigh)
-
-
-def test_dir_usage_visits_every_entry_at_any_depth_and_does_not_follow_a_link_to_a_directory(
-    tmp_path: Path, one_block_each: None
-) -> None:
-    root = tmp_path / "w"
-    (root / "sub" / "deeper").mkdir(parents=True)
-    for name in ("a.bin", "sub/b.bin", "sub/deeper/c.bin"):
-        (root / name).write_bytes(b"x")
-    (root / "link").symlink_to(root / "sub", target_is_directory=True)
-
-    assert dir_usage_bytes(root) == 6 * BLOCK  # a.bin, sub, b.bin, deeper, c.bin, and the link as one entry
-
-
-class _ScanFailingAfter:
-    """What ``os.scandir`` returns for a directory that yields ``entries`` and then fails."""
-
-    def __init__(self, entries: list[os.DirEntry[str]]) -> None:
-        self.entries = entries
-
-    def __enter__(self) -> "_ScanFailingAfter":
-        return self
-
-    def __exit__(self, *exc: object) -> bool:
-        return False
-
-    def __iter__(self):
-        yield from self.entries
-        raise PermissionError("the scan failed")
-
-
-@pytest.mark.parametrize("read_before_failing", [0, 1])
-def test_dir_usage_counts_what_was_read_of_a_directory_that_fails_and_goes_on_with_the_rest(
-    tmp_path: Path, one_block_each: None, monkeypatch: pytest.MonkeyPatch, read_before_failing: int
-) -> None:
-    root = tmp_path / "w"
-    (root / "sub").mkdir(parents=True)
-    (root / "a.bin").write_bytes(b"x")
-    for name in ("b.bin", "c.bin"):
-        (root / "sub" / name).write_bytes(b"x")
-    real_scandir = os.scandir
-
-    def scandir(path: str | os.PathLike[str]):
-        if Path(path) != root / "sub":
-            return real_scandir(path)
-        return _ScanFailingAfter(sorted(real_scandir(path), key=lambda entry: entry.name)[:read_before_failing])
-
-    monkeypatch.setattr(os, "scandir", scandir)
-
-    assert (
-        dir_usage_bytes(root) == (2 + read_before_failing) * BLOCK
-    )  # a.bin and sub, then what sub gave before failing
-
-
-def test_dir_usage_of_a_link_left_at_the_path_is_unknown_and_walks_nothing_it_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A specialist that writes its workspace can leave a link where its worktree was: the app's record of the
-    worktree's disk use must not walk the host directory it names."""
-    host = tmp_path / "host"
-    (host / "deep").mkdir(parents=True)
-    (host / "deep" / "big.bin").write_bytes(b"x" * 10000)
-    worktree = tmp_path / "ws" / "worktree"
-    worktree.parent.mkdir()
-    worktree.symlink_to(host, target_is_directory=True)
-    (tmp_path / "ws" / "file").write_bytes(b"x")
-    scanned: list[str] = []
-    scandir = os.scandir
-
-    def recording(path: Any) -> Any:
-        scanned.append(os.fspath(path))
-        return scandir(path)
-
-    monkeypatch.setattr(os, "scandir", recording)
-
-    assert dir_usage_bytes(worktree) is None and dir_usage_bytes(tmp_path / "ws" / "file") is None
-    assert scanned == []
+    assert set(asdict(read_container_cgroup(tmp_path)).values()) == {None}
+    assert set(asdict(read_container_cgroup(tmp_path / "missing")).values()) == {None}

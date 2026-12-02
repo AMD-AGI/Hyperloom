@@ -5,15 +5,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-
-from hyperloom.inference_optimizer import framework_paths
 
 from ....bringup import (
     load_boot_observation,
@@ -23,18 +20,16 @@ from ....bringup import (
     verdict_of,
 )
 from ....bringup.persist import LoadedObservation
-from ....enablement.recipe import keep_probe, keep_records
-from ....enablement.recipe.projections import project_launch_evidence
+from ....enablement.recipe import keep_probe
 from ..framework_change import _framework_switch_manifest as _switch_manifest
 from .._accuracy_gate import enablement_correctness
-from .._git import _git_head_sha
 from .._integrate_attempt import IntegrateAttempt
 from ._integrate_results import _PatchBench
 from ..patching._nogit_patch import _is_git_tree
 from ..patching._patch_git import _uncommitted_revert
 from ..patching._patch_snapshot import _git_commit_kept, _patch_touched_paths
 from ._integrate_vocabulary import FILTERED_BEFORE_BENCH_CLASS, RESULT_BENCHED
-from ..patching._patch_sources import _declared_stack_ops, _patch_stack_by_root, _read_patch_texts
+from ..patching._patch_sources import _read_patch_texts
 from ..serving._server_argv import ConfigUnreadable
 from ..workload._workload_envs import FrameworkScriptMismatchError
 from ..benchmark_run.accuracy import accuracy_round_due
@@ -161,17 +156,6 @@ def _advanced_enablement_verdict(attempt: IntegrateAttempt, grade: _EnablementGr
         "status": "advanced",
         "specialist_task_id": attempt.specialist_task_id,
         "patches_applied": [str(patch) for patch in attempt.applied],
-        # An ADVANCED round stacks its patch and never reaches the KEEP capture,
-        # so without this the tree its patch applied to is never recorded and a
-        # later KEEP binds it to that round's framework root instead. The capture
-        # proves a patch against the tree it is bound to, so a mis-binding refuses
-        # the whole recipe -- for a legitimate multi-root stack a false refusal
-        # rather than a false pass.
-        "enablement_patch_roots": attempt.shared_state.enablement.accepted_patch_roots(
-            done_payload=attempt.done_payload,
-            applied=attempt.applied,
-            framework_root=root_text,
-        ),
         "patches_reverted": [],
         "artifacts_applied": attempt.applied_artifacts,
         "extra_envs_applied": attempt.extra_envs_applied,
@@ -408,23 +392,12 @@ class EnablementGateMixin:
             **grade.evidence,
         }
         kept_result.update(attempt.accepted_runtime_records())
-        # Snapshot a manifest of the localized closure that survives rearm, so
-        # the closure is recorded and not re-fetched.
-        manifest = await asyncio.to_thread(
-            self._finalize_localization_keep,
-            attempt,
-            framework_root=attempt.framework_root,
-            specialist_task_id=specialist_task_id,
-        )
-        if manifest:
-            kept_result["enablement_localization_manifest"] = manifest
         try:
             kept_result.update(self._enablement_keep_records(attempt, params=params, bench_result=bench_result))
         except (OSError, subprocess.SubprocessError, ConfigUnreadable):
-            # Every field this fills is one the decision refuses the replay for
-            # when absent, so a capture that cannot read the tree or the graded
-            # config, spawn the probe, or see the durable stack leaves the
-            # recipe insufficient rather than failing the round.
+            # An observation beside the verdict: a capture that cannot read the
+            # graded config or spawn the probe leaves the record empty rather
+            # than failing the round.
             log.exception("integrate_patch: enablement KEEP record capture failed")
         return kept_result
 
@@ -435,125 +408,23 @@ class EnablementGateMixin:
         params: dict[str, Any],
         bench_result: dict[str, Any],
     ) -> dict[str, Any]:
-        """Capture the per-root identity, payload and assertions of this KEEP."""
-        root = str(attempt.framework_root or "")
-        enablement = attempt.shared_state.enablement
-        patch_roots = enablement.accepted_patch_roots(
-            done_payload=attempt.done_payload,
-            applied=attempt.applied,
-            framework_root=root,
-        )
-        # Read from the durable stack: the round lifecycle does not dispatch the
-        # base set with the round.
-        stack_artifacts = keep_records.accepted_stack_artifacts(
-            inherited=enablement.kept_artifacts,
-            applied=attempt.applied_artifacts,
-        )
-        records, base_sha_by_root = self._keep_root_records(attempt, root, patch_roots, stack_artifacts)
-        targets, patch_targets = self._keep_targets(attempt, root, patch_roots, stack_artifacts, base_sha_by_root)
-        snapshots = keep_records.capture_root_snapshots(
-            records=records,
-            targets=targets,
-            dest_root=self.session_dir / "optimization_stack" / "enablement",
-            session_dir=self.session_dir,
-        )
+        """Capture the environment this KEEP was graded in."""
         materialized_config = str(bench_result.get("materialized_config") or "")
         framework = keep_probe.graded_framework(params, materialized_config)
         closure, assertions = keep_probe.probe_keep_environment(
             params,
             keep_probe.KeepEvidence(
-                build_manifest=enablement.build_manifest,
+                build_manifest=attempt.shared_state.enablement.build_manifest,
                 specialist_task_id=attempt.specialist_task_id,
                 provision_result=attempt.provision_result,
             ),
             framework=framework,
             materialized_config=materialized_config,
         )
-        launch_evidence, argv_refused = project_launch_evidence(bench_result.get("launch_evidence"))
         return {
-            "enablement_roots": records,
-            "enablement_patch_roots": patch_roots,
-            # Per root, and through the same inherited-then-captured resolution
-            # every other root gets. Preferring the persisted scalar outright
-            # hands this round's root the sha an earlier round read off a
-            # *different* tree, and the snapshot is then captured against a base
-            # commit that tree never had.
-            "enablement_base_sha": str(base_sha_by_root.get(root) or ""),
-            "enablement_source_snapshots": snapshots,
-            "enablement_patch_targets": patch_targets,
-            "enablement_accepted_stack_targets": {
-                str(record["id"]): dict(targets.get(str(record["path"])) or {}) for record in records
-            },
-            "enablement_launch_evidence": launch_evidence or {},
-            "enablement_launch_argv_refused": argv_refused,
             "enablement_environment_closure": closure,
             "enablement_installed_versions_at_keep": assertions,
-            "enablement_build_extensions_not_carried": keep_records.build_extensions_not_carried(
-                enablement,
-                attempt.framework_root,
-                specialist_task_id=attempt.specialist_task_id,
-            ),
-            "enablement_levers_without_readers": keep_records.levers_without_readers(
-                enablement,
-                attempt.framework_root,
-                framework=framework,
-                effective_config=bench_result.get("effective_config"),
-            ),
         }
-
-    @staticmethod
-    def _keep_root_records(
-        attempt: IntegrateAttempt, root: str, patch_roots: dict[str, str], stack_artifacts: list[dict[str, Any]]
-    ) -> tuple[list[dict[str, Any]], dict[str, str]]:
-        """Build the per-root records of this KEEP, with the base sha each git root keeps."""
-        contributions = keep_records.collect_contributions(
-            framework_root=root,
-            patch_roots=patch_roots,
-            artifacts=stack_artifacts,
-        )
-        git_roots = [tree for tree in contributions if tree and _is_git_tree(Path(tree))]
-        # Only what was captured before this round touched each tree, and only
-        # where no earlier round already named the tree the stack applies to. A
-        # root left with no sha either way keeps none, which the decision refuses
-        # rather than answering with a HEAD that has moved since.
-        inherited_sha = attempt.shared_state.enablement.inherited_base_shas()
-        captured = attempt.base_sha_by_root
-        base_sha_by_root = {tree: inherited_sha.get(tree, "") or captured.get(tree, "") for tree in git_roots}
-        records = keep_records.build_root_records(
-            contributions=contributions,
-            base_sha_by_root=base_sha_by_root,
-            git_roots=git_roots,
-            session_framework_root=framework_paths.resolve_session_framework_root(),
-        )
-        return records, base_sha_by_root
-
-    @staticmethod
-    def _keep_targets(
-        attempt: IntegrateAttempt,
-        root: str,
-        patch_roots: dict[str, str],
-        stack_artifacts: list[dict[str, Any]],
-        base_sha_by_root: dict[str, str],
-    ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-        """Classify the files this KEEP's stack declares, per root and per patch."""
-        enablement = attempt.shared_state.enablement
-        # One classification per root: a rel path is only meaningful against the
-        # tree its patch was bound to, and reading them all against this round's
-        # root would name files that root does not have. Per patch as well as per
-        # root: the decision cross-checks each patch step against the snapshot of
-        # the files that step declares, and it cannot read the diffs itself.
-        targets: dict[str, dict[str, str]] = {}
-        patch_targets: dict[str, dict[str, str]] = {}
-        for patch_root, patches in _patch_stack_by_root(enablement, patch_roots, attempt.applied).items():
-            base_sha = str(base_sha_by_root.get(patch_root) or "")
-            for patch_path, ops in _declared_stack_ops(patch_root, patches, base_sha=base_sha).items():
-                if not ops:
-                    continue
-                patch_targets[patch_path] = ops
-                targets.setdefault(patch_root, {}).update(ops)
-        for declared_root, ops in keep_records.declared_targets(framework_root=root, artifacts=stack_artifacts).items():
-            targets.setdefault(declared_root, {}).update(ops)
-        return targets, patch_targets
 
     @staticmethod
     def _commit_accepted_work(attempt: IntegrateAttempt, message: str) -> tuple[str, bool]:
@@ -586,44 +457,3 @@ class EnablementGateMixin:
         if not ok:
             return note or "git commit failed", False
         return "", note == ""
-
-    def _finalize_localization_keep(
-        self,
-        attempt: IntegrateAttempt,
-        *,
-        framework_root: Path | None,
-        specialist_task_id: str,
-    ) -> dict[str, Any]:
-        """Record a localization manifest via :func:`snapshot_source_layer`.
-
-        Blocking (filesystem copies); call via ``asyncio.to_thread``. Returns the
-        manifest dict, empty when no localization ran.
-        """
-        touched = attempt.localization_touched
-        if not touched or framework_root is None:
-            return {}
-        action = attempt.localization_action
-        try:
-            from ....source_snapshot import SourceLayer, snapshot_source_layer
-
-            base_sha = _git_head_sha(framework_root)
-            dest = self.session_dir / "optimization_stack" / "localization" / (specialist_task_id or "keep")
-            snap = snapshot_source_layer(
-                SourceLayer(
-                    framework_root=framework_root,
-                    base_sha=base_sha,
-                    rel_paths=touched,
-                ),
-                dest_dir=dest,
-                provenance="localization",
-                extra={
-                    "specialist_task_id": specialist_task_id,
-                    "kind": str(getattr(action, "kind", "") or ""),
-                    "repo_url": str(getattr(action, "repo_url", "") or ""),
-                    "pr_number": int(getattr(action, "pr_number", 0) or 0),
-                },
-            )
-            return dict(snap) if snap else {}
-        except (OSError, ValueError, TypeError):
-            log.exception("integrate_patch: localization snapshot failed")
-            return {}

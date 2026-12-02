@@ -20,7 +20,7 @@ class AttemptProvenance(NamedTuple):
     """Where a session's proven optimizations came from, and what it reverted.
 
     Keepers are indexed twice because a stack layer may identify itself either
-    by name or by the research gap it closed.
+    by name or by the gap it closed.
     """
 
     kept_by_name: dict[str, str]
@@ -121,7 +121,7 @@ def _gap_attempt_provenance(gap: Mapping[str, Any]) -> AttemptProvenance:
 
 
 def attempt_provenance(state: Any) -> AttemptProvenance:
-    """Trace each proven optimization back to the research hint it came from."""
+    """Trace each proven optimization back to the origin its gap names, and list the measured losers."""
     kept_by_name: dict[str, str] = {}
     kept_by_gap: dict[str, str] = {}
     reverted: list[dict[str, Any]] = []
@@ -137,22 +137,15 @@ def attempt_provenance(state: Any) -> AttemptProvenance:
     return AttemptProvenance(kept_by_name=kept_by_name, kept_by_gap=kept_by_gap, reverted=reverted)
 
 
-def _best_config(current_best: Mapping[str, Any], optimization_stack: Sequence[Any]) -> dict[str, Any]:
+def session_best_config(current_best: Mapping[str, Any]) -> dict[str, Any]:
+    """The replayable launch config of the session's validated stack, with the current best's tput."""
     config: dict[str, Any] = {}
     current_args = current_best.get("extra_server_args")
     if current_args:
         config["extra_server_args"] = str(current_args)
-    for key in ("extra_envs", "name", "tput", "accuracy"):
+    for key in ("extra_envs", "tput", "accuracy"):
         if key in current_best:
             config[key] = current_best[key]
-    last = optimization_stack[-1] if optimization_stack else None
-    stack_args = (
-        str(last.get("candidate_extra_server_args") or last.get("extra_server_args") or "").strip()
-        if isinstance(last, dict)
-        else ""
-    )
-    if stack_args:
-        config["extra_server_args"] = stack_args
     return config
 
 
@@ -232,7 +225,7 @@ def recipe_attrs_from_state(state: Any, session_name: str) -> dict[str, Any]:
     provenance = attempt_provenance(state) if state.recipe_sediment_enabled else AttemptProvenance({}, {}, [])
     final_throughput = float(state.current_best.get("tput", 0.0))
     return {
-        "best_config": _best_config(state.current_best, optimization_stack),
+        "best_config": session_best_config(state.current_best),
         "best_throughput": final_throughput,
         "what_worked": _what_worked(optimization_stack, state.gain_per_stack_entry or [], provenance),
         "what_failed": _what_failed(state.last_action_failures or [], provenance.reverted),

@@ -20,6 +20,7 @@ from kernelforge.knowledge.kb_store.errors import (
     kb_store_secrets,
     sanitize_read_error,
 )
+from kernelforge.knowledge.kb_store.record_store import KBStoreError, RewriteRecordError
 from kernelforge.workflows.flydsl_rewrite import (
     driver_contract,
     flydsl_rewrite_driver_preparation,
@@ -256,10 +257,7 @@ class _RewriteKb:
     def read(self, *, source_case_ms, search_stop_unix: float) -> RewriteKbReadResult:
         """What the KB can offer for this source+driver, restoring the seed when the read fails.
 
-        The warm start builds a KB Store client from the store URL and bearer token,
-        and the guard here catches whatever its own reader did not: the client is
-        constructed outside that sanitizer's ``try``, so a construction failure of
-        any type other than ``KBStoreError`` arrives here untouched.
+        A store, record or filesystem failure of the read cold-starts; any other error propagates.
         """
         if not self.enabled:
             return RewriteKbReadResult(read_reason="disabled")
@@ -273,7 +271,7 @@ class _RewriteKb:
                     stop_at_unix=search_stop_unix,
                 )
             )
-        except Exception as error:  # noqa: BLE001 - isolation boundary: the run's rewrite KB read; it cold-starts
+        except (KBStoreError, RewriteRecordError, OSError, ValueError) as error:  # the KB read failed; cold-start
             if kb_seed is None:
                 Path(spec.flydsl_kernel).unlink(missing_ok=True)
             else:

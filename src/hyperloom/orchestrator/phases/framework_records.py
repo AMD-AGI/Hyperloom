@@ -18,7 +18,7 @@ from ..actions.executors.integrate import _integrate_vocabulary
 from ..actions.executors import is_executable, normalize_proposal
 from ..state.attempt_ledger import AttemptRow, record_attempt_row
 from ..state.failure_evidence import UNMEASURED_OUTCOMES, classify_failure_attribution
-from ..state.task_registry import TaskNotFound
+from ..state.task_registry import TaskNotFound, recorded_outcome
 from .config_levers import config_lever_from_proposal
 
 if TYPE_CHECKING:
@@ -190,31 +190,6 @@ def _record_step(coord: Any, proposal_id: str, step: ProposalStep) -> None:
         outcome=step.outcome,
         reason=step.reason,
     )
-
-
-def _record_review_outcome(
-    coord: Any,
-    proposal_id: str,
-    *,
-    verdict: str = "",
-    reason: str = "",
-    **outcome: Any,
-) -> None:
-    """Record what the phase did with the Critic's ruling on a candidate.
-
-    The consequence is recorded onto the ruling because on its own a routed
-    candidate does not say what let it through. ``verdict`` is only passed on
-    the deny path, which is the only one carrying the rationale.
-    """
-    recorder = _recorder(coord)
-    if recorder is None or not proposal_id:
-        return
-    from hyperloom.inference_optimizer.breakdown.recorder.framework_event import CriticReview
-
-    if verdict:
-        recorder.record_proposal_review(proposal_id, CriticReview(verdict=verdict, reason=reason))
-        recorder.record_proposal_step(proposal_id, step="reviewed", outcome=verdict, reason=reason)
-    recorder.record_proposal_review_outcome(proposal_id, **outcome)
 
 
 def _settle(coord: Any, proposal_id: str, *, disposition: str, reason: str = "") -> None:
@@ -588,7 +563,7 @@ class _AuthoredOutcomeMixin:
                     "accuracy_pass": res.get("accuracy_pass"),
                     "specialist_task_id": spec_tid,
                     "integrate_task_id": first_str(getattr(task, "task_id", "")),
-                    "reauthor_attempt": res.get("reauthor_attempt", params.get("reauthor_attempt")),
+                    "reauthor_attempt": params.get("reauthor_attempt"),
                 },
             )
         )
@@ -646,44 +621,47 @@ class _AuthoredOutcomeMixin:
         *,
         specialist_task: "Task",
     ) -> bool:
-        """Recover a missed authoring outcome from persisted delegated results."""
+        """Recover a missed authoring outcome from the results this session booked."""
         specialist_task_id = first_str(getattr(specialist_task, "task_id", ""))
         cand_id = first_str(to_mapping(getattr(specialist_task, "params", None)).get("framework_agent_candidate_id"))
         if not specialist_task_id or not cand_id:
             return False
-        messages = await self.bus.tail(n=10000, topic="delegated_result")
-        if self._replay_specialist_deliverable(specialist_task, specialist_task_id, messages):
+        # A booked result is announced once; an attempt that was retried instead is not, and settles nothing.
+        booked = [to_mapping(message.payload) for message in await self.bus.tail(n=10000, topic="delegated_result")]
+        if self._replay_specialist_deliverable(specialist_task, specialist_task_id, booked):
             if cand_id in self._framework_processed_candidate_keys():
                 return True
-        return await self._replay_authored_integrates(specialist_task_id, cand_id, messages)
+        return await self._replay_authored_integrates(specialist_task_id, cand_id, booked)
 
-    def _replay_specialist_deliverable(self, specialist_task: "Task", specialist_task_id: str, messages: Any) -> bool:
-        """Re-record the deliverable the specialist's own bus entry carries; False when the bus holds none."""
-        for message in messages:
-            payload = to_mapping(getattr(message, "payload", None))
-            if (
-                first_str(payload.get("task_id")) != specialist_task_id
-                or first_str(payload.get("kind")) != "specialist"
-            ):
-                continue
-            done_payload = to_mapping(payload.get("result")).get("specialist_done")
-            # A run that failed before delivering carries its error on the bus entry rather than in the result, and
-            # must reach the recorder for the same reason it does on the live path.
-            run_error = first_str(payload.get("error"))
-            if not isinstance(done_payload, dict) and not run_error:
-                return False
-            self._record_framework_agent_authoring_empty_outcome(
-                task=specialist_task, done_payload=to_mapping(done_payload), run_error=run_error
-            )
-            return True
-        return False
+    def _replay_specialist_deliverable(
+        self, specialist_task: "Task", specialist_task_id: str, booked: list[Mapping[str, Any]]
+    ) -> bool:
+        """Re-record the deliverable the specialist's booked result carries; False when it was not booked or has none."""
+        was_booked = any(
+            first_str(event.get("task_id")) == specialist_task_id and first_str(event.get("kind")) == "specialist"
+            for event in booked
+        )
+        outcome = recorded_outcome(specialist_task) if was_booked else None
+        if outcome is None:
+            return False
+        done_payload = outcome.result.get("specialist_done")
+        # A run that failed before delivering carries its error beside the result rather than in it, and must reach
+        # the recorder for the same reason it does on the live path.
+        run_error = first_str(outcome.error)
+        if not isinstance(done_payload, dict) and not run_error:
+            return False
+        self._record_framework_agent_authoring_empty_outcome(
+            task=specialist_task, done_payload=to_mapping(done_payload), run_error=run_error
+        )
+        return True
 
-    async def _replay_authored_integrates(self, specialist_task_id: str, cand_id: str, messages: Any) -> bool:
+    async def _replay_authored_integrates(
+        self, specialist_task_id: str, cand_id: str, booked: list[Mapping[str, Any]]
+    ) -> bool:
         """Re-record every integrate_patch outcome the specialist's patches reached; True once ``cand_id`` is settled."""
-        for message in messages:
-            payload = to_mapping(getattr(message, "payload", None))
-            task_id = first_str(payload.get("task_id"))
-            if first_str(payload.get("kind")) != "integrate_patch" or not task_id:
+        for event in booked:
+            task_id = first_str(event.get("task_id"))
+            if first_str(event.get("kind")) != "integrate_patch" or not task_id:
                 continue
             try:
                 integrate_task = await self.tasks.get(task_id)
@@ -694,11 +672,14 @@ class _AuthoredOutcomeMixin:
                 "framework_agent_authoring"
             ):
                 continue
-            # The bus carries the executor's result, not the settlement verdict; the stack entry the
+            outcome = recorded_outcome(integrate_task)
+            if outcome is None:
+                continue
+            # The row carries the executor's result, not the settlement verdict; the stack entry the
             # lift wrote for this task is the durable record of the adoption.
             self._record_framework_agent_authored_outcome(
                 task=integrate_task,
-                result=to_mapping(payload.get("result")),
+                result=outcome.result,
                 adopted=any(
                     first_str(to_mapping(entry).get("task_id")) == task_id
                     for entry in to_list(self.shared_state.optimization_stack)
@@ -789,7 +770,7 @@ class _AuthoredOutcomeMixin:
         log.info("FRAMEWORK: authoring round landed no patch: %s candidate=%s batch=%s", status, cand_id, batch_id)
 
     def _routed_to_integrate(self, inner: dict[str, Any], task_id: str) -> bool:
-        """Whether ``maybe_autosubmit_specialist_patches`` sent this deliverable to an integrate_patch, whose
+        """Whether ``integrate_specialist_deliverable`` sent this deliverable to an integrate_patch, whose
         authored-outcome bridge writes the terminal row: vetted ``patches_written``, or a non-diff tuned artifact."""
         patches = inner.get("patches_written") or []
         if isinstance(patches, list) and patches:

@@ -17,7 +17,9 @@ Endpoints (all GET unless noted):
 * ``POST /api/replay?t=&speed=&paused=``: move the replay clock.
 
 The Host header must name a loopback address or the bound host, so a page on
-another origin can't reach the server through DNS rebinding.
+another origin can't reach the server through DNS rebinding, and a POST that carries an Origin header must carry one
+of those hosts too, so a page on another origin can't move the replay clock. There is no authentication: a bind beyond
+loopback is announced and warned about at start-up.
 """
 
 from __future__ import annotations
@@ -116,10 +118,23 @@ class Handler(BaseHTTPRequestHandler):
 
     # ----- plumbing ------------------------------------------------------------------------------------------
 
-    def _host_ok(self) -> bool:
-        host = (self.headers.get("Host") or "").strip()
-        name = host.rsplit(":", 1)[0] if not host.startswith("[") else host.split("]")[0] + "]"
+    def _names_allowed_host(self, authority: str) -> bool:
+        """Whether *authority* (``host`` or ``host:port``) names a loopback address or the bound host."""
+        authority = authority.strip()
+        name = authority.rsplit(":", 1)[0] if not authority.startswith("[") else authority.split("]")[0] + "]"
         return name in self.server.allowed_hosts
+
+    def _host_ok(self) -> bool:
+        return self._names_allowed_host(self.headers.get("Host") or "")
+
+    def _origin_ok(self) -> bool:
+        """Whether the request carries no Origin (curl, a same-origin request an older browser sends bare) or one that
+        is ``http`` on an allowed host, any port. ``Origin: null`` (a sandboxed page) is not."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        parts = urlsplit(origin)
+        return parts.scheme == "http" and self._names_allowed_host(parts.netloc)
 
     def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
         self.send_response(status)
@@ -185,6 +200,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._host_ok():
             return self._error(HTTPStatus.FORBIDDEN, "host not allowed")
+        if not self._origin_ok():
+            return self._error(HTTPStatus.FORBIDDEN, "origin not allowed")
         route = urlsplit(self.path).path
         if route != "/api/replay":
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -256,11 +273,34 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def _is_unspecified(host: str) -> bool:
+def _is_wildcard(host: str) -> bool:
     try:
         return ipaddress.ip_address(host.strip("[]")).is_unspecified
     except ValueError:
+        return host == ""
+
+
+def _is_loopback(host: str) -> bool:
+    try:
+        return host == "localhost" or ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
         return False
+
+
+def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
+    """Print where the Inspector listens; beyond loopback, warn that it has no authentication."""
+    wildcard = _is_wildcard(host)
+    where = f"all interfaces, port {port}" if wildcard else f"{host}:{port}"
+    url = f"http://{'<this host>' if wildcard else host}:{port}/"
+    listening = f"listening on {where} ({url})" if wildcard else url
+    print(f"Hyperloom Inspector ({mode}): {listening} for {session_dir}", flush=True)
+    if not _is_loopback(host):
+        log.warning(
+            "The Inspector is bound to %s and has no authentication: anyone who can reach that address can read this "
+            "session's prompts, logs and artifacts. Unless that is intended, bind 127.0.0.1 and reach it with "
+            "`kubectl port-forward`.",
+            where,
+        )
 
 
 @dataclass(frozen=True)
@@ -278,9 +318,7 @@ def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
     watcher = Watcher(Path(session_dir), options.watch)
     watcher.start()
     httpd = InspectorServer((options.host, options.port), watcher)
-    shown = "localhost" if _is_unspecified(options.host) else options.host
-    mode = "replay" if options.watch.replay else "live"
-    print(f"Hyperloom Inspector ({mode}): http://{shown}:{options.port}/ for {session_dir}", flush=True)
+    _announce(options.host, httpd.server_address[1], session_dir, "replay" if options.watch.replay else "live")
     if _modern_page() is None:
         print("Inspector UI: not in this install; / says how to get it", file=sys.stderr, flush=True)
     try:

@@ -128,13 +128,12 @@ def _focus_research_scout_specialist(
         inp: Assembled prompt inputs for the current dispatch.
 
     Returns:
-        Prompt lines highlighting already-proven priors and steering the
-        scout toward net-new findings.
+        Prompt lines listing already-proven priors and the research sources.
     """
     proven_lines: list[str] = []
     if inp.already_proven:
-        proven_lines.append("**Already proven (warm-start recipe) — do NOT re-mine these; focus on net-new priors:**")
-        for item in inp.already_proven[:12]:
+        proven_lines.append("**Already proven (warm-start recipe):**")
+        for item in inp.already_proven:
             name = str(item.get("name") or "").strip()
             if not name:
                 continue
@@ -148,7 +147,7 @@ def _focus_research_scout_specialist(
         "of source-backed findings and executable variants.",
         "",
         *proven_lines,
-        "**Three research sources (cover all that are reachable)**",
+        "**Three research sources**",
         "1. **Reference launch scripts** — look under",
         "   ``$INFERENCEX_PATH/benchmarks/single_node/`` for scripts",
         "   matching this (model, GPU). Extract every validated env/flag",
@@ -161,8 +160,7 @@ def _focus_research_scout_specialist(
         "3. **Cross-framework / NVIDIA research** — survey PRs, blogs, and",
         "   MLPerf results across frameworks and NVIDIA/TRT-LLM via",
         "   ``WebSearch`` / ``mcp__pr_monitor__*`` for proven wins. Avoid",
-        "   re-listing PRs the FRAMEWORK_AGENT phase already covered (the",
-        "   Coordinator dedups by PR id, but skip obvious repeats).",
+        "   re-listing PRs the FRAMEWORK_AGENT phase already covered.",
         "",
         *_recipe_sites_source_lines(inp),
         "**Gap computation** — where you find a reference throughput, use",
@@ -181,8 +179,7 @@ def _focus_research_scout_specialist(
         "- ``residual_questions``: unanswered questions for the next scout round.",
         "",
         "**Iron rule** — read-only. Never write a patch, never launch a",
-        "benchmark, never recommend a phase transition. Turn proven priors",
-        "into structured hints and stop.",
+        "benchmark. Turn proven priors into structured hints and stop.",
     ]
 
 
@@ -214,8 +211,8 @@ _STATIC_RECON_FOCUS_METHOD: tuple[str, ...] = (
     "is dropped.",
     "",
     "**Iron rule** — read-only. Never write a patch, never launch a",
-    "benchmark, never recommend a phase transition. Turn verified source",
-    "findings into structured bridge candidates and stop.",
+    "benchmark. Turn verified source findings into structured bridge",
+    "candidates and stop.",
 )
 
 

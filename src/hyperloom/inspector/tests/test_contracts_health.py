@@ -94,13 +94,17 @@ async def test_failed_variant_outcome_is_matched_to_its_progress_note(tmp_path: 
     session = producers.new_session(tmp_path)
     notes = producers.variant_progress_notes(["a", "b"], ["succeeded", "failed"], [100.0, None])
     outcome = {"variant_name": "b", "outcome": TS_FAILED, "reason": "server died", "stage": "server_start"}
+    result = {"status": "succeeded", "per_variant_outcomes": [outcome]}
     async with producers.coordinator_db(session) as coord:
-        task = await producers.run_task(coord, producers.TaskRun(kind="explore", progress=notes))
-        await producers.announce_result(coord, task, {"status": "succeeded", "per_variant_outcomes": [outcome]})
+        await producers.run_task(coord, producers.TaskRun(kind="explore", progress=notes, result=result))
     row = producers.watch(session).tasks_at(float("inf"))[0]
     failed = [u for u in row["progress"]["units"] if u["status"] == "failed"]
     assert [(u["label"], u.get("reason"), u.get("stage")) for u in failed] == [("b", "server died", "server_start")], (
-        contract_message("_grid_base.TS_FAILED / _variant_progress_note", "derive.py (task_progress)", row["progress"])
+        contract_message(
+            "_grid_base.TS_FAILED / _variant_progress_note / SubAgentRunner (the outcome on the task row)",
+            "derive.py (task_progress, recorded_result)",
+            row["progress"],
+        )
     )
 
 
