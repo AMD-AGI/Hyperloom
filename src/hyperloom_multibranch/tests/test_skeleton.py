@@ -784,7 +784,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert outcome.final.chosen.label == INTEGRATION_LABEL and outcome.final.chosen.commit == head
     single = next(check for check in outcome.final.checks if check.candidate.label != INTEGRATION_LABEL)
     assert (single.candidate.branch, single.candidate.commit) == ("b02", c2)
-    assert single.curve[CONC] > outcome.final.checks[0].curve[CONC] and not single.reproduced
+    assert not single.reproduced
     assert {check.candidate.commit for check in outcome.final.checks} == {head, c2}
     breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
     assert breakdown["close"]["final"]["commit_id"] == head
@@ -861,9 +861,9 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     head = await stage.repo.head(INTEGRATION_BRANCH)
     assert outcome.final is not None and outcome.final.chosen is not None and outcome.final.chosen.commit == head
     assert outcome.final.metric == GRADED_INTVTY_P50 and outcome.final.reason.endswith(PRIMARY_POINT_ONLY)
-    sweeps = [request for request in stage.toolbox.requests.values() if request.kind is TestKind.SWEEP]
-    assert sorted(request.parent_commit for request in sweeps) == sorted((head, c2))
-    assert {request.concurrency for request in sweeps} == {(CONC,)}
+    final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
+    assert sorted(request.parent_commit for request in final) == sorted((head, c2))
+    assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
 
