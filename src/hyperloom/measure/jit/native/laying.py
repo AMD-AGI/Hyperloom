@@ -15,17 +15,17 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from hyperloom.measure import fsafe
 from hyperloom.measure.docs import DocumentError
+from hyperloom.measure.jit.native.needs import BuildRef
 from hyperloom.measure.jit.native.record import EXECUTABLE, READY, RECORD_FILES, BuildRecord
 from hyperloom.measure.jit.native.store import BuildStore
 from hyperloom.measure.jit.native.trust import BuildRefused
 from hyperloom.measure.jit.store import SnapshotInvalid, read_bounded
 
-__all__ = ["NamedBuild", "NativeLayError", "SheetBuilds", "manifest_sha256", "sheet_builds"]
+__all__ = ["NativeLayError", "SheetBuilds", "manifest_sha256", "sheet_builds"]
 
 _MANIFEST = RECORD_FILES[READY][0]
 _MODULE_SUFFIX = ".so"
@@ -33,15 +33,6 @@ _MODULE_SUFFIX = ".so"
 
 class NativeLayError(Exception):
     """A build the sheet names cannot be laid: missing, refused by a check, or not the one named."""
-
-
-@dataclass(frozen=True)
-class NamedBuild:
-    """One build as a sheet names it."""
-
-    root_id: str
-    key: str
-    manifest_sha256: str
 
 
 def manifest_sha256(record: BuildRecord) -> str:
@@ -52,7 +43,7 @@ def manifest_sha256(record: BuildRecord) -> str:
 class SheetBuilds:
     """The builds one sheet names, read from ``store`` for ``image_digest``."""
 
-    def __init__(self, store: BuildStore, named: Mapping[str, NamedBuild], image_digest: str) -> None:
+    def __init__(self, store: BuildStore, named: Mapping[str, BuildRef], image_digest: str) -> None:
         self._store, self._named, self._image = store, named, image_digest
 
     def record(self, root_id: str, import_name: str) -> BuildRecord:
@@ -106,7 +97,7 @@ class SheetBuilds:
         except BuildRefused as exc:
             raise NativeLayError(f"the outputs of the build {record.key} cannot be laid: {exc}") from None
 
-    def _inputs_of(self, named: NamedBuild) -> BuildRecord:
+    def _inputs_of(self, named: BuildRef) -> BuildRecord:
         """The record the entry holds, parsed only to learn its inputs; :meth:`BuildStore.read` then proves it."""
         directory = self._store.entry_dir_of(named.root_id, named.key)
         if not os.path.lexists(directory):
@@ -125,7 +116,7 @@ class SheetBuilds:
     def _problem(
         self,
         record: BuildRecord | None,
-        named: NamedBuild,
+        named: BuildRef,
         outside: Callable[[list[PurePosixPath]], list[PurePosixPath]],
     ) -> str:
         if record is None or record.status != READY:
@@ -146,7 +137,7 @@ def _module_file(path: PurePosixPath) -> bool:
     return len(path.parts) == 1 and path.suffix == _MODULE_SUFFIX
 
 
-def sheet_builds(named: tuple[NamedBuild, ...], store: BuildStore | None, image_digest: str) -> SheetBuilds | None:
+def sheet_builds(named: tuple[BuildRef, ...], store: BuildStore | None, image_digest: str) -> SheetBuilds | None:
     """The builds a sheet names, read from ``store``; ``None`` for a sheet that names none.
 
     Raises:

@@ -20,6 +20,21 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Fields and Python names nothing read are removed.** A result manifest no
+  longer carries `runner.ecc_delta` or the six `timing` fields besides
+  `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
+  `finished_unix`, `jit_compile_sec`, `model_load_sec`); the
+  `measurement_result.v2` schema marks them deprecated, and a manifest an
+  older runner signed with them still loads, the keys ignored. A
+  `specialist_resources` record drops `worktree_disk_bytes` and
+  `selfcheck_venv_disk_bytes`, which were always `null`. The three copies of a
+  ready build's name are one, `hyperloom.measure.jit.native.needs.BuildRef`
+  (`laying.NamedBuild` is gone, `spec.BuildRef` is that class and loses
+  `parse`), and `hyperloom.measure.jit.session.Contribution` and `KindReport`
+  give way to
+  `hyperloom.measure.manifest.JitContribution` and `JitKindFacts`;
+  `manifest.EccDelta`, `resources.dir_usage_bytes` and `runner.jit.ColdStart`
+  and `cold_start` are gone too. See [Upgrade](reference/upgrade.md).
 - **A session is resumed by the release that wrote it.** `optimize
   --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
   `final-only`, a restart of a hosted run and `forge-loop --resume` are not
