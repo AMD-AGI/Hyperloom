@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.tests.test_aiter_serving_once import (
 )
 from hyperloom.measure.runner import card_watch, hardware
 from hyperloom.measure.runner import run as run_module
-from hyperloom.measure.runner.tests.bootstrap_rig import Rig, make_rig
+from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig, copy_cache, make_rig
 from hyperloom.orchestrator.actions.executors._aiter_serving_once import ServingPreflight
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CardReading
@@ -28,6 +28,12 @@ from hyperloom.sandbox.card_occupancy import CardReading
 def rig(tmp_path_factory: pytest.TempPathFactory) -> Rig:
     """A stand-in for the framework image, a miniature repository and the runner cache built from it."""
     return make_rig(tmp_path_factory.mktemp("rig") / "rig")
+
+
+@pytest.fixture
+def cache(rig: Rig, tmp_path: Path) -> CacheRef:
+    """A copy of the rig's runner cache that the test may change."""
+    return copy_cache(rig, tmp_path / "cache")
 
 
 @pytest.fixture(autouse=True)

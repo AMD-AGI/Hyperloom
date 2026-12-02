@@ -38,7 +38,6 @@ from hyperloom.measure.runner.tests.bootstrap_rig import (
     Rig,
     build_wheel,
     commit_variant,
-    copy_cache,
     read_probe,
     run_script,
     tripwire,
@@ -172,9 +171,8 @@ def _remove_wheels_dir(entry: Path) -> None:
     ],
 )
 def test_a_cache_entry_that_is_not_whole_is_refused_and_says_what_is_wrong(
-    rig: Rig, tmp_path: Path, damage: Callable[[Path], None], message: str
+    rig: Rig, tmp_path: Path, damage: Callable[[Path], None], message: str, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     damage(cache.root / cache.sha)
     done = _run(rig, tmp_path, cache=cache)
     assert done.returncode == 2
@@ -233,8 +231,9 @@ def _flip_a_byte(path: Path) -> None:
     path.write_bytes(bytes(damaged))
 
 
-def test_a_wheel_whose_content_is_not_its_hash_installs_nothing_and_leaves_a_status(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_a_wheel_whose_content_is_not_its_hash_installs_nothing_and_leaves_a_status(
+    rig: Rig, tmp_path: Path, cache: CacheRef
+) -> None:
     _flip_a_byte(cache.root / cache.sha / "wheels" / _LOCK_WHEEL)
     done = _run(rig, tmp_path, cache=cache)
     assert done.returncode == 2
@@ -279,9 +278,8 @@ def _swap_wheel(entry: Path, work: Path) -> str:
 
 @pytest.mark.parametrize("swap", [_swap_source_file, _swap_archive, _swap_wheel], ids=["source", "archive", "wheel"])
 def test_a_cache_file_swapped_after_the_check_never_reaches_the_runner_or_pip(
-    rig: Rig, tmp_path: Path, swap: Callable[[Path, Path], str]
+    rig: Rig, tmp_path: Path, swap: Callable[[Path, Path], str], cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     before = {path: path.read_bytes() for path in (entry / "source" / _RUNNER_MAIN, entry / SOURCE_ARCHIVE)}
     before[entry / "wheels" / _LOCK_WHEEL] = (entry / "wheels" / _LOCK_WHEEL).read_bytes()
