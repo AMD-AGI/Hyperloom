@@ -108,6 +108,7 @@ from hyperloom_multibranch.scheduling.roster import (
     StopCause,
     specialist_open,
 )
+from hyperloom_multibranch.scheduling.settings import Workload
 from hyperloom_multibranch.scheduling.settle import failure_text, settled
 from hyperloom_multibranch.scheduling.similarity import BranchSimilarity
 from hyperloom_multibranch.scheduling.stops import SessionStopper, SessionStopReason
@@ -190,7 +191,7 @@ class Steering:
     each running branch's specialist, the toolbox the native builds each branch's tests wait for are read from, the
     session's dev sandboxes, whose line holds a waiting branch (``None`` when it lends none), and the scheduling
     playbook the session plays, ``None`` for a session that plays none, with the session's manifest a
-    fallback from it is recorded in."""
+    fallback from it is recorded in, and the session's workload, which the judge's view carries."""
 
     judge: Judge
     interval_seconds: float
@@ -204,6 +205,7 @@ class Steering:
     dev_leases: DevLeases | None
     play: PlaybookPlay | None
     manifest: Path
+    workload: Workload
 
 
 def spent_gpu_seconds(progress: Iterable[BranchProgress]) -> float:
@@ -265,6 +267,7 @@ class Explorer:
         self._dev_leases = steering.dev_leases
         self._play = steering.play
         self._manifest = steering.manifest
+        self._workload = steering.workload
         self._scored: tuple[BranchProgress, ...] = ()
         self._areas: OpenAreas | None = None
         self._areas_profile: OpShares | None = None
@@ -338,7 +341,7 @@ class Explorer:
         opening = await self._ask(window, opening=True)
         first_batch = BatchStart(BranchOrigin.FIRST_BATCH, window.start_commit, window.explore_end)
         if opening is None:
-            await self._open_batch(0 if specialist_open(self._roster.entries()) else 1, 1, first_batch)
+            await self._open_batch(0 if specialist_open(self._roster.entries()) else 1, first_batch)
         elif await self._apply(opening, first_batch):
             return SessionStopReason.JUDGE_STOPPED
         return SessionStopReason.TIME_EXHAUSTED if self._clock.now() >= window.explore_end else None
@@ -381,12 +384,14 @@ class Explorer:
         return SessionStopReason.TIME_EXHAUSTED
 
     async def _capped(self, window: ExploreWindow) -> ExploreWindow:
-        """``window``, ending no later than its :attr:`~ExploreWindow.final_cap` now says, which is kept."""
+        """``window``, ending no later than its :attr:`~ExploreWindow.final_cap` now says, which is kept; the branches'
+        deadlines come forward with it."""
 
         cap = self._cap = await window.final_cap()
         if cap >= window.explore_end:
             return window
         logger.info("EXPLORE ends sooner, at %.0f: the validation FINAL would run grew", cap)
+        self._branches.bring_deadlines_forward(cap)
         return replace(window, explore_end=cap)
 
     async def _budget_spent(self, window: ExploreWindow) -> SessionStopReason | None:
@@ -485,6 +490,7 @@ class Explorer:
             building=await waiting_builds(self._toolbox, snapshot.records),
             focus={node.branch: node.focus for node in snapshot.lineage.branches if node.focus},
             undealt=await self._specialists.undealt_directions(opens_on),
+            workload=self._workload,
         )
         view = self._with_playbook(view, snapshot)
         view = replace(view, agent_map=render_map(snapshot))
@@ -591,7 +597,6 @@ class Explorer:
                 decision.session_stop or "applied",
                 detail={
                     "open": decision.open_count,
-                    "open_k": decision.open_k,
                     "unfocused": decision.unfocused,
                     "k": {order.branch: order.k for order in decision.k},
                     "stop": {order.branch: order.reason for order in decision.stop},
@@ -607,7 +612,7 @@ class Explorer:
             return True
         self._desk.fill_free_slots()
         focus = await self._focus(decision, start) if start.origin is BranchOrigin.REFILL else ()
-        await self._open_batch(self._playbook_room(decision.open_count, start, focus), decision.open_k, start, focus)
+        await self._open_batch(self._playbook_room(decision.open_count, start, focus), start, focus)
         return False
 
     def _playbook_room(self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...]) -> int:
@@ -674,16 +679,16 @@ class Explorer:
         return (UNFOCUSED,) * decision.unfocused + focus
 
     async def _open_batch(
-        self, count: int, k: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()
+        self, count: int, start: BatchStart, focus: tuple[BranchFocus, ...] = ()
     ) -> tuple[BranchEntry, ...]:
-        """Open up to ``count`` branches at K ``k`` as ``start`` says, briefed on ``focus``; none once its deadline has
+        """Open up to ``count`` branches as ``start`` says, briefed on ``focus``; none once its deadline has
         passed. The only place a batch is cut to the free slots: a fork or repair admitted while the batch starts can
         take the last ones, and the branches that found no slot are recorded as ``open_cut``. A start commit a large
         merge moved the head to is profiled once branches opened on it, unless its merge had it profiled."""
 
         if self._clock.now() >= start.deadline:
             return ()
-        opened = await self._branches.open_branches(count, k, start, focus)
+        opened = await self._branches.open_branches(count, start, focus)
         if opened:
             self._events.branches_opened_on(start.start_commit)
         if len(opened) < count:

@@ -12,6 +12,7 @@ import logging
 import json
 from pathlib import Path
 
+from kernelforge.agent_backends import AgentProviderError
 from kernelforge.workflows.forge_loop.memory.lessons import SummaryOutcome
 from kernelforge.workflows.forge_loop.campaign.run_state import RunState
 from kernelforge.workflows.forge_loop.iteration.iteration_types import RoundSession
@@ -923,7 +924,7 @@ def test_record_lesson_keeps_outcome_when_no_diff_summary_fails(tmp_path, monkey
     store = _attach_lessons(loop, workspace)
 
     async def broken(_prompt: str) -> str:
-        raise RuntimeError("resume handle expired")
+        raise AgentProviderError("resume handle expired")
 
     asyncio.run(
         loop._record_lesson(
@@ -950,7 +951,7 @@ def test_record_lesson_keeps_outcome_when_no_diff_summary_fails(tmp_path, monkey
         "no measured negative | whether a feasibility claim was disproved "
         "was not recorded\n\n"
         "OUTCOME: NO_CHANGES | session ended: turn_cap | turns 40 | "
-        "summary unavailable: RuntimeError: resume handle expired"
+        "summary unavailable: AgentProviderError: resume handle expired"
     )
 
 
@@ -1068,7 +1069,7 @@ def test_record_lesson_survives_a_failing_summarizer(tmp_path, monkeypatch, caps
     store = _attach_lessons(loop, workspace)
 
     async def broken(_prompt: str) -> str:
-        raise RuntimeError("session gone")
+        raise AgentProviderError("session gone")
 
     asyncio.run(
         loop._record_lesson(
@@ -1086,7 +1087,7 @@ def test_record_lesson_survives_a_failing_summarizer(tmp_path, monkeypatch, caps
     # The reason must reach the operator, not just log.debug: an outcome-only
     # run is otherwise indistinguishable from a provider that cannot resume.
     printed = capsys.readouterr().out
-    assert "RuntimeError" in printed
+    assert "AgentProviderError" in printed
     assert "session gone" in printed
 
 
@@ -1266,11 +1267,13 @@ def test_a_summarizer_that_raises_is_logged_at_warning_with_its_traceback(tmp_pa
     loop, _workspace = _make_loop(tmp_path, monkeypatch)
 
     async def broken(_prompt: str) -> str:
-        raise RuntimeError("backend exploded")
+        raise AgentProviderError("backend exploded")
 
     caplog.set_level(logging.WARNING, logger="kernelforge.workflows.forge_loop.iteration.outcome_runtime")
     outcome = asyncio.run(loop._request_lesson(2, "", broken))
 
-    assert outcome == SummaryOutcome(reason="RuntimeError: backend exploded")
+    assert outcome == SummaryOutcome(reason="AgentProviderError: backend exploded")
     failed = [r for r in caplog.records if r.getMessage() == "lessons: summarizer step failed"]
-    assert [(r.levelno, repr(r.exc_info[1])) for r in failed] == [(logging.WARNING, "RuntimeError('backend exploded')")]
+    assert [(r.levelno, repr(r.exc_info[1])) for r in failed] == [
+        (logging.WARNING, "AgentProviderError('backend exploded')")
+    ]

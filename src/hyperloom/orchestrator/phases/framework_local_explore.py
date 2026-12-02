@@ -36,7 +36,6 @@ def _local_explore_gap(gap_cid: str, gap: str, domain: str) -> dict[str, Any]:
         "canonical_id": gap_cid,
         "symptom": gap or "Author a throughput patch from live source + profiling evidence",
         "layer": "framework",
-        "severity": "medium",
         "domain_hint": domain,
         "source": "coordinator_internal",
     }
@@ -200,7 +199,7 @@ class _LocalExploreMixin:
             "task_kind": "framework_local_explore",
             "prior_attempts": prior_attempts,
             "notes": notes,
-            # Same provenance markers as the PR-authoring track so the autosubmit -> integrate_patch ->
+            # Same provenance markers as the PR-authoring track so the integrate_patch ->
             # authored-outcome bridge applies.
             "framework_agent_authoring": True,
             "framework_agent_candidate_id": cand_id,

@@ -27,30 +27,13 @@ from hyperloom.orchestrator.state._shared_state import run_signals
 from hyperloom.orchestrator.state.shared_state import (
     ESCALATE_HINT_SKIP_TO_KERNEL,
     ESCALATE_HINT_SKIP_TO_SWEEP,
-    ESCALATE_HINT_VOCAB,
     SharedState,
-    is_valid_escalate_hint,
 )
 
 
 def _config_dry(state, overrides):
     evidence = _config_lever_evidence(state, overrides)
     return framework_plateau(evidence).config_dry, evidence
-
-
-def test_escalate_hint_vocab_closed():
-    assert ESCALATE_HINT_VOCAB == frozenset(
-        {
-            "skip_to_kernel",
-            "skip_to_sweep",
-        }
-    )
-
-
-def test_is_valid_escalate_hint_accepts_vocab():
-    assert is_valid_escalate_hint("skip_to_kernel")
-    assert not is_valid_escalate_hint("garbage")
-    assert not is_valid_escalate_hint("")
 
 
 def test_config_lever_dry_empty_attempts_returns_false():
@@ -191,7 +174,6 @@ def test_config_lever_dry_supports_threshold_overrides():
 
 def test_reset_per_cycle_plateau_state_preserves_durable_ledgers():
     state = SharedState(session_id="t")
-    state.params_no_promote_streak = 4
     state.framework_agent_phase_done = True
     state.framework_agent_discover_failures = 2
     state.framework_agent_empty_discoveries = 2
@@ -200,7 +182,6 @@ def test_reset_per_cycle_plateau_state_preserves_durable_ledgers():
 
     state.reset_per_cycle_plateau_state()
 
-    assert state.params_no_promote_streak == 0
     assert state.framework_agent_phase_done is False
     assert state.framework_agent_discover_failures == 0
     assert state.framework_agent_empty_discoveries == 0
@@ -292,7 +273,6 @@ def _skip_to_sweep_state(phase: str) -> SharedState:
         macro_cycle=0,
         attempts=[],
         specialist_rounds=[],
-        params_no_promote_streak=0,
         rejected_kernel_ids=[],
         optimization_stack=[],
         pending_escalate_hint=ESCALATE_HINT_SKIP_TO_SWEEP,
@@ -361,7 +341,6 @@ def test_a_hot_kernel_a_backend_patched_stops_holding_kernel():
                 "reusable_native_kernel": True,
             }
         ],
-        "task_groups": [],
     }
     assert kernel_work_pending(state) is True
 
@@ -372,11 +351,10 @@ def test_a_hot_kernel_a_backend_patched_stops_holding_kernel():
     assert kernel_work_pending(state) is False
 
 
-@pytest.mark.parametrize("status", ["no_gain", "timeout"])
-def test_geak_terminal_exits_kernel_ignoring_per_kernel_pending_work(status, monkeypatch):
+def test_geak_no_gain_exits_kernel_ignoring_per_kernel_pending_work(monkeypatch):
     state = _skip_to_sweep_state("KERNEL_AGENT")
     state.kernel_optimizer = "geak"
-    state.geak_result = {"status": status}
+    state.geak_result = {"status": "no_gain"}
     monkeypatch.setattr(kernel_decisions, "untried_hot_reusable_kernels", lambda state: ["k017"])
 
     assert kernel_work_pending(state) is False
@@ -385,6 +363,29 @@ def test_geak_terminal_exits_kernel_ignoring_per_kernel_pending_work(status, mon
     target, reason, _ = out
     assert target == PHASE_CYCLE_END
     assert reason == "kernel_no_more_leverage"
+
+
+def test_a_timed_out_geak_run_exits_kernel_as_geak_failed_not_as_no_leverage(monkeypatch):
+    state = _skip_to_sweep_state("KERNEL_AGENT")
+    state.kernel_optimizer = "geak"
+    state.geak_result = {
+        "status": "timeout",
+        "error_class": "timeout",
+        "error": "no workflow return within the 25923s budget (furthest phase on disk: search)",
+    }
+    monkeypatch.setattr(kernel_decisions, "untried_hot_reusable_kernels", lambda state: ["k017"])
+
+    assert kernel_work_pending(state) is False
+    target, reason, evidence = compute_next_phase(state, flags=PhaseFlags(kernel_enabled=True))
+    evidence.pop("predicate_inputs")
+
+    assert target == PHASE_CYCLE_END
+    assert reason == "kernel_geak_failed"
+    assert evidence == {
+        "geak_status": "timeout",
+        "error_class": "timeout",
+        "error": "no workflow return within the 25923s budget (furthest phase on disk: search)",
+    }
 
 
 def test_a_failed_geak_run_exits_kernel_with_its_error():
@@ -436,31 +437,6 @@ def test_a_whitespace_padded_target_file_still_matches():
     state.optimization_stack = [{"action": "integrate", "kernel_id": "k900", "target_file": "  /repo/op.py "}]
 
     assert kernel_work_pending(state) is False
-
-
-def test_set_pending_escalate_hint_accepts_vocab():
-    s = SharedState()
-    assert s.set_pending_escalate_hint(ESCALATE_HINT_SKIP_TO_KERNEL) == "skip_to_kernel"
-    assert s.pending_escalate_hint == "skip_to_kernel"
-
-
-def test_set_pending_escalate_hint_drops_unknown():
-    s = SharedState()
-    assert s.set_pending_escalate_hint("garbage") == ""
-    assert s.pending_escalate_hint == ""
-
-
-def test_consume_pending_escalate_hint_clears_and_returns_hint():
-    s = SharedState()
-    s.set_pending_escalate_hint(ESCALATE_HINT_SKIP_TO_KERNEL)
-    consumed = s.consume_pending_escalate_hint()
-    assert consumed == "skip_to_kernel"
-    assert s.pending_escalate_hint == ""
-
-
-def test_consume_pending_escalate_hint_noop_when_empty():
-    s = SharedState()
-    assert s.consume_pending_escalate_hint() == ""
 
 
 def test_set_stop_reason_accepts_vocab():
@@ -548,7 +524,6 @@ def test_compute_next_phase_advances_on_plateau():
             for _ in range(DEFAULT_PLATEAU_EXPLORE_EMPTY_STREAK)
         ],
         specialist_rounds=[],
-        params_no_promote_streak=0,
         optimization_stack=[],
         pending_escalate_hint="",
         stop_reason="",
@@ -577,7 +552,6 @@ def test_compute_next_phase_honors_explore_plateau_overrides():
             {"lever_kind": LEVER_CONFIG, "outcome": "REVERT", "adopted": False, "cycle": 0},
         ],
         specialist_rounds=[],
-        params_no_promote_streak=0,
         optimization_stack=[],
         pending_escalate_hint="",
         stop_reason="",

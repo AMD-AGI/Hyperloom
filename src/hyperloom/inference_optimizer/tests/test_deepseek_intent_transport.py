@@ -18,14 +18,21 @@ from hyperloom_common.llm.deepseek_session import (
     DeepSeekSessionError,
     DeepSeekSessionResult,
     DeepSeekSessionUnavailableError,
+    compaction_usage,
     normalize_run_result,
     usage_from_events,
 )
 from hyperloom.inference_optimizer.protocol.intent import IntentType, NoIntentEmitted
 from hyperloom.orchestrator.roles import deepseek as deepseek_module
-from hyperloom.orchestrator.roles.agent_role import _ORCHESTRATION_INTENTS
 from hyperloom.orchestrator.roles.base import LLMCallFailed
 from hyperloom.orchestrator.roles.deepseek import DeepSeekBackend, decode_intent_envelope
+
+
+@pytest.fixture(autouse=True)
+def _private_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the harness home every session writes its patches into out of the real home."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
 
 _KERNEL_REQUEST_PAYLOAD = {
     "target_agent": "kernel_agent",
@@ -42,7 +49,6 @@ def _reply(intent_type: str, payload: dict[str, Any]) -> str:
 
 def _backend(tmp_path: Path) -> DeepSeekBackend:
     return DeepSeekBackend(
-        allowed_intents=_ORCHESTRATION_INTENTS,
         model="deepseek-v4-flash",
         cwd=tmp_path / "orchestration",
     )
@@ -179,7 +185,7 @@ def test_braces_in_the_prose_before_the_envelope_do_not_hide_it() -> None:
     """A live run lost most intents: prose like `delegate:{action_name}` was taken for the envelope."""
     envelope = _reply("alert", {"severity": "high", "summary": "explore lane stalled"})
     text = (
-        "The contract says delegate:{action_name} and propose_action:{action_name,predicted_gain_pct}; "
+        "The contract says delegate:{action_name} and request:{target_agent,kind}; "
         "an escalation is warranted.\n\n" + envelope
     )
     decoded = decode_intent_envelope(text)
@@ -199,29 +205,26 @@ def test_an_unserialized_payload_object_is_accepted() -> None:
     assert envelope["intents"][0]["payload"] == {"a": 1}
 
 
-def test_a_reply_with_no_json_object_is_reported_as_no_intent() -> None:
-    """Prose-only is the failure this route is most exposed to; it must be named."""
-    with pytest.raises(NoIntentEmitted, match="no JSON object"):
-        decode_intent_envelope("I think we should wait for the next profile.")
-
-
-def test_an_empty_intents_list_is_rejected() -> None:
-    """An empty list would otherwise read as a successful tick that did nothing."""
-    with pytest.raises(NoIntentEmitted, match="empty 'intents' list"):
-        decode_intent_envelope(json.dumps({"intents": []}))
-
-
-def test_a_json_reply_without_an_intents_list_is_rejected() -> None:
-    """Valid JSON is not yet an envelope."""
-    with pytest.raises(NoIntentEmitted, match="no 'intents' list"):
-        decode_intent_envelope(json.dumps({"decision": "wait"}))
-
-
-def test_an_undecodable_payload_string_is_rejected() -> None:
-    """A payload that is neither JSON nor an object cannot be validated."""
-    envelope = json.dumps({"intents": [{"intent_type": "request", "payload": "not json"}]})
-    with pytest.raises(NoIntentEmitted, match="not decodable JSON"):
-        decode_intent_envelope(envelope)
+@pytest.mark.parametrize(
+    ("reply", "named"),
+    [
+        # Prose-only is the failure this route is most exposed to; it must be named.
+        ("I think we should wait for the next profile.", "no JSON object"),
+        # An empty list would otherwise read as a successful tick that did nothing.
+        (json.dumps({"intents": []}), "empty 'intents' list"),
+        # Valid JSON is not yet an envelope.
+        (json.dumps({"decision": "wait"}), "no 'intents' list"),
+        # A payload that is neither JSON nor an object cannot be validated.
+        (json.dumps({"intents": [{"intent_type": "request", "payload": "not json"}]}), "not decodable JSON"),
+        (
+            json.dumps({"intents": [{"intent_type": "alert", "intent_payload": {"severity": "low"}}]}),
+            r"no 'payload' key \(keys: intent_payload, intent_type\)",
+        ),
+    ],
+)
+def test_a_reply_that_is_not_an_envelope_is_rejected_with_what_it_lacked(reply: str, named: str) -> None:
+    with pytest.raises(NoIntentEmitted, match=named):
+        decode_intent_envelope(reply)
 
 
 # What the harness is told, given it has no field for a system prompt.
@@ -236,7 +239,7 @@ async def test_instructions_and_every_turn_carry_the_whole_envelope_contract(
     await _backend(tmp_path).run("status?", system_prompt="You are the Coordinator.")
 
     instructions = captured["instructions"]
-    legal = ", ".join(sorted(t.value for t in _ORCHESTRATION_INTENTS))
+    legal = ", ".join(sorted(t.value for t in IntentType))
     # Carried on the first message: the runtime mapping, the system prompt, the output format, the exact legal names
     # (a live run emitted 'send_message:kernel'), and a payload written inline (a serialized one broke on 1 tick in 5).
     assert deepseek_session.DEEPSEEK_RUNTIME_MAPPING.strip() in instructions
@@ -251,12 +254,6 @@ async def test_instructions_and_every_turn_carry_the_whole_envelope_contract(
     assert "not a string" in prompt
 
 
-def test_an_intent_without_a_payload_key_names_the_keys_it_carried() -> None:
-    envelope = json.dumps({"intents": [{"intent_type": "alert", "intent_payload": {"severity": "low"}}]})
-    with pytest.raises(NoIntentEmitted, match=r"no 'payload' key \(keys: intent_payload, intent_type\)"):
-        decode_intent_envelope(envelope)
-
-
 async def test_a_changed_system_prompt_reaches_the_next_round(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -266,8 +263,8 @@ async def test_a_changed_system_prompt_reaches_the_next_round(
     backend = _backend(tmp_path)
     await backend.run("status?", system_prompt="You are the Coordinator.")
     assert "You are the Coordinator." in captured["instructions"]
-    await backend.run("status?", system_prompt="You are the Critic.")
-    assert "You are the Critic." in captured["instructions"]
+    await backend.run("status?", system_prompt="You are the Coordinator of a resumed session.")
+    assert "You are the Coordinator of a resumed session." in captured["instructions"]
     assert captured["resets"] == 1
 
 
@@ -350,7 +347,7 @@ async def test_an_unset_effort_starts_the_runtime_at_a_level_it_accepts(
     """The harness refuses an empty effort at initialization, before any prompt runs."""
     _pin_gateway(monkeypatch)
     captured = _capture_harness_kwargs(monkeypatch)
-    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash", dsh_home=tmp_path / "home").start()
+    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
     assert captured["reasoning_effort"] in {"low", "high", "max"}
 
@@ -362,9 +359,7 @@ async def test_an_effort_the_harness_lacks_is_rounded_up_to_one_it_has(
     """``medium`` is not a harness level; asking for more deliberation must not yield less."""
     _pin_gateway(monkeypatch)
     captured = _capture_harness_kwargs(monkeypatch)
-    await DeepSeekSession(
-        cwd=tmp_path, model="deepseek-v4-flash", dsh_home=tmp_path / "home", reasoning_effort="medium"
-    ).start()
+    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash", reasoning_effort="medium").start()
 
     assert captured["reasoning_effort"] == "high"
 
@@ -382,7 +377,7 @@ async def test_the_runtime_compacts_at_a_quarter_of_the_model_window(
 
     _pin_gateway(monkeypatch)
     captured = _capture_harness_kwargs(monkeypatch)
-    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash", dsh_home=tmp_path / "home").start()
+    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
     patch = next(p for p in captured["patches"] if Path(p).name == "hyperloom-compaction.yml")
     rows = {row["id"]: row for row in yaml.safe_load(Path(patch).read_text(encoding="utf-8"))}
@@ -405,10 +400,10 @@ async def test_the_gateway_reaches_the_harness_as_the_credential_its_adapter_rea
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The adapter reads DEEPSEEK_*; the gateway is configured on the OpenAI-compatible line."""
+    """The runtime reads DEEPSEEK_*; the gateway is configured on the OpenAI-compatible line."""
     _pin_gateway(monkeypatch)
     captured = _capture_harness_kwargs(monkeypatch)
-    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash", dsh_home=tmp_path / "home").start()
+    await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
     assert captured["env"]["DEEPSEEK_BASE_URL"] == "https://gateway.invalid/v1"
     assert captured["env"]["DEEPSEEK_API_KEY"] == "gateway-key"
@@ -423,7 +418,7 @@ async def test_an_unconfigured_gateway_fails_at_start_not_at_the_first_turn(
         monkeypatch.delenv(key, raising=False)
     _capture_harness_kwargs(monkeypatch)
     with pytest.raises(DeepSeekSessionUnavailableError, match="OPENAI_BASE_URL"):
-        await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash", dsh_home=tmp_path / "home").start()
+        await DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash").start()
 
 
 class _RecordingHarness:
@@ -454,7 +449,7 @@ def _recording_harness(monkeypatch: pytest.MonkeyPatch, **behaviour: Any) -> lis
 
 
 def _session(tmp_path: Path) -> DeepSeekSession:
-    return DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash", dsh_home=tmp_path / "home")
+    return DeepSeekSession(cwd=tmp_path, model="deepseek-v4-flash")
 
 
 async def test_every_round_opens_a_fresh_conversation_on_the_same_runtime(
@@ -704,3 +699,18 @@ async def test_an_open_trajectory_span_owns_the_call_id(
 def test_a_turn_reporting_no_usage_reports_no_fields() -> None:
     """Zeroed counts would be indistinguishable from a turn that really cost nothing."""
     assert usage_from_events([{"type": "tool/call", "data": {"name": "read"}}]) == {}
+
+
+def test_a_compaction_s_summary_reports_the_tokens_of_its_own_model_call() -> None:
+    spent = {"inputTokens": 4, "outputTokens": 1837, "cacheReadTokens": 17535, "cacheWriteTokens": 11864}
+    summary = {"type": "compaction/summary", "data": {"model": "m", "usage": {**spent, "totalTokens": 31240}}}
+
+    assert compaction_usage(summary) == {
+        "input_tokens": 4,
+        "output_tokens": 1837,
+        "cache_read_input_tokens": 17535,
+        "cache_creation_input_tokens": 11864,
+    }
+    # A compaction that only pruned called no model, and a step's reply is not a compaction's.
+    assert compaction_usage({"type": "compaction/summary", "data": {"summary": []}}) is None
+    assert compaction_usage({"type": "assistant/message", "data": {"usage": spent}}) is None

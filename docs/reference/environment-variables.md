@@ -33,16 +33,16 @@ provider-side combinations and what each one enables.
 | `ANTHROPIC_AUTH_TOKEN` | No       | —    | Claude CLI auth token alias, accepted in place of `ANTHROPIC_API_KEY`. Preflight never fills it; the e2e / forge-fusion env builders default it from the Anthropic-side key when they hand credentials to a subprocess.                                                                        |
 | `ANTHROPIC`<br>`_CUSTOM_HEADERS` | No | —    | Extra request headers for the Anthropic side, for gateways that authenticate on a header of their own (for example Azure API Management). Newline-delimited `Name: value` as in the Anthropic SDK; a JSON object is accepted too. `${VAR}` references are expanded from the same environment, so a gateway header can reuse `ANTHROPIC_API_KEY` instead of duplicating the secret. |
 | `CLAUDE_CODE`<br>`_OAUTH_TOKEN` | No | — | Claude Max/Pro subscription token from `claude setup-token`. Lowest-priority Anthropic credential: either API-key variable outranks it. On its own it implies `https://api.anthropic.com`. Passed to subprocesses verbatim and never copied into `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or `~/.claude/config.json`, which would switch the run to API-credits billing. |
-| `CLAUDE_CODE`<br>`_USE_BEDROCK` | No | — | Route the Claude runtime through AWS Bedrock, which carries the credential itself. Holds the Anthropic side for **agent backend selection only**, so a Bedrock box is not read as unconfigured and redirected to Codex. It names no key, so it does not satisfy `--critic-protocol=anthropic` or the credential preflight, and it never derives an `ANTHROPIC_BASE_URL`. |
+| `CLAUDE_CODE`<br>`_USE_BEDROCK` | No | — | Route the Claude runtime through AWS Bedrock, which carries the credential itself. Holds the Anthropic side for **agent backend selection only**, so a Bedrock box is not read as unconfigured and redirected to Codex. It names no key, so it does not satisfy the credential preflight, and it never derives an `ANTHROPIC_BASE_URL`. |
 | `CLAUDE_CODE`<br>`_USE_VERTEX` | No | — | Route the Claude runtime through Google Vertex AI. Holds the Anthropic side exactly as `CLAUDE_CODE_USE_BEDROCK` does, with the same limits. |
 | `OPENAI_BASE_URL`      | Conditional | —    | OpenAI-side endpoint. Required together with `OPENAI_API_KEY` to enable Codex. An OpenAI-only configuration drives Orchestration through the Codex backend; Claude and GEAK stay disabled.                                                                        |
 | `OPENAI_API_KEY`       | Conditional | —    | OpenAI-side key. Pairs with `OPENAI_BASE_URL`. Never borrowed from the Anthropic side.                                                                                                                               |
 | `OPENAI`<br>`_CUSTOM_HEADERS` | No | —    | Extra request headers for the OpenAI side. Same shape as `ANTHROPIC_CUSTOM_HEADERS`; set it whenever you set `OPENAI_BASE_URL` against a gateway that authenticates on its own header. |
 | `CLAUDE_MODEL`         | No       | Derived from `ANTHROPIC_BASE_URL` | Orchestration model id on the Anthropic side. Falls back to the endpoint default, then the project-wide `DEFAULT_CLAUDE_MODEL`. `GEAK_CLAUDE_MODEL` inherits from it, and Forge reads it directly for its Claude backend.                                                                    |
 | `CODEX_MODEL`          | No       | Derived from `OPENAI_BASE_URL`    | Model id on the OpenAI side, used by the Codex backend, including Forge running on it. Model settings are never borrowed across providers.                                                                    |
-| `INFERENCE_OPTIMIZER`<br>`_AGENT_BACKEND` | No | Ranked by credentials | Names the agent CLI for the agentic roles: `claude`, `codex` or `deepseek`. An explicit `claude` or `codex` pins the role to that CLI instead of the credential-ranked choice. The choice applies to orchestration, specialists, Forge and TraceLens; quantization honours only `deepseek`. `deepseek` (the DeepSeek Harness) is never picked by the credential ranking: Hyperloom's roles reach it only through this variable, and Forge also takes `--agent-backend deepseek` / `FORGE_AGENT_BACKEND=deepseek`. It needs the `deepseek` extra, and uses the `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway. With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access`, so dsh applies no sandbox of its own, and a run with specialists enabled (`--research-lane-capacity` above 0) refuses to boot when no `dsh` is found. |
+| `INFERENCE_OPTIMIZER`<br>`_AGENT_BACKEND` | No | Ranked by credentials | Names the agent CLI for the agentic roles: `claude`, `codex` or `deepseek`. An explicit `claude` or `codex` pins the role to that CLI instead of the credential-ranked choice. The choice applies to orchestration, specialists, Forge and TraceLens; quantization honours only `deepseek`. `deepseek` (the DeepSeek Harness) is never picked by the credential ranking: Hyperloom's roles reach it only through this variable, and Forge also takes `--agent-backend deepseek` / `FORGE_AGENT_BACKEND=deepseek`. It needs the `deepseek` extra, and uses the `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, which it speaks to over the Anthropic Messages protocol (`OPENAI_BASE_URL` without its `/v1`, plus `/v1/messages`). With `deepseek`, specialists run on the `dsh` CLI with `DSH_PERMISSION_MODE=danger-full-access`, so dsh applies no sandbox of its own, and a run with specialists enabled (`--research-lane-capacity` above 0) refuses to boot when no `dsh` is found. `hyperloom-multibranch` reads it for its specialists and for the onboarding of an autonomous branch's agent; with `deepseek` each specialist holds one harness runtime (the one the extra installs, so no `dsh` on `PATH` is needed) across its turns; see [Run a multi-branch session](../how-to/run-multibranch.md). |
 | `DSH_MODEL`            | No       | `claude-sonnet-5-5`               | Model id the DeepSeek Harness runs, for every role that selects it. |
-| `HYPERLOOM_DSH_MAX_TOKENS` | No   | The gateway's `max_output_tokens` | Positive integer capping the output tokens of each model request the DeepSeek Harness makes, for every role that runs on it: orchestration, specialists, Forge, TraceLens and quantization. Unset takes the `max_output_tokens` the gateway's `/model/info` reports for `DSH_MODEL`, or the `llm-pi-ai` default of 128000 when it reports none or `HYPERLOOM_DSH_CONTEXT_WINDOW` is set. A value that is not a positive integer refuses the launch. |
+| `HYPERLOOM_DSH_MAX_TOKENS` | No   | The gateway's `max_output_tokens` | Positive integer capping the output tokens of each model request the DeepSeek Harness makes, for every role that runs on it: orchestration, specialists (a multi-branch session's too), Forge, TraceLens and quantization. Unset takes the `max_output_tokens` the gateway's `/model/info` reports for `DSH_MODEL`, or the `llm-pi-ai` default of 128000 when it reports none or `HYPERLOOM_DSH_CONTEXT_WINDOW` is set. A value that is not a positive integer refuses the launch. |
 | `HYPERLOOM_DSH_CONTEXT_WINDOW` | No | The gateway's `max_input_tokens` | Positive integer stating the context window, in tokens, of the model the DeepSeek Harness runs, for every role that runs on it. The harness compacts a conversation at a fraction of this window. Unset reads the `max_input_tokens` the gateway's `/model/info` reports for `DSH_MODEL`; when the gateway reports none, or the table cannot be read, the launch is refused and names this variable. Set it for a model the gateway does not describe, or describes wrongly; the gateway is then not asked. A value that is not a positive integer refuses the launch. |
 | `GEAK_API_KEY`         | No       | —    | Internal alias, never derived from either side. GEAK runs on the Anthropic side (`ANTHROPIC_*` + `GEAK_CLAUDE_MODEL`); set this only to point GEAK elsewhere.                                                                                                                              |
 | `GEAK_BASE_URL`        | No       | —    | Internal alias, never derived from either side. Set it only to point GEAK at a different endpoint than the Anthropic side.                                                                                                                          |
@@ -69,7 +69,7 @@ The following variables configure filesystem paths for Hyperloom's runtime depen
 | `HYPERLOOM_`<br>`CLAUDE_CLI_PATH`         | No | Unset | The Claude Code binary Hyperloom's agents run: the in-process backend and subprocess specialists alike. When unset they run `GEAK_CLAUDE_BIN`, then `claude` on `PATH`; the in-process backend leaves the choice to `claude_agent_sdk` only when none is found. |
 | `USER_DATA_PATH`                          | No                   | `/workspace/hyperloom` if `/workspace` is writable, else `<cwd>/session` | Session directory root (logs, runs, mirrors, breakdown). Container images ship a writable `/workspace`; a bare-metal host that has neither falls back to the second form and the CLI logs which root it took.                                                |
 | `HYPERLOOM_`<br>`RUNTIME_DIR`             | No                   | `$USER_DATA_PATH/runtime` (installer)                               | Private writable runtime state. Like `KERNEL_AGENT_ENV` and `HYPERLOOM_ROOT`, it is derived from the shell's `USER_DATA_PATH` when the shell sets one and never read from the checkout's `.env`, which several sessions share; `install.sh` keeps only `USER_DATA_PATH` there. A `.env` written by `hyperloom setup` (it holds `HYPERLOOM_RUN_MODE`) is authoritative instead: `install.sh` and preflight both take the workspace from it and ignore the shell's `USER_DATA_PATH`, `HYPERLOOM_RUNTIME_DIR`, `KERNEL_AGENT_ENV` and `HYPERLOOM_ROOT`, so sessions that each export their own `USER_DATA_PATH` need a `.env` without `HYPERLOOM_RUN_MODE`. Codex SDK turns create a unique mode-`0700` `CODEX_HOME` here and remove it after the SDK client closes. When unset, Codex uses the first safe declared output root, then a run-local working directory; it never falls back to `/tmp` or a source checkout. If launch config points this parent at storage unsuitable for SQLite, set it to a private local directory instead — see [Codex SDK turns stall](troubleshooting.md#codex-sdk-turns-stall-or-tracelens-roofline-times-out). |
-| `HYPERLOOM_`<br>`LEDGER_DIR` | No | `${TMPDIR:-/tmp}/hyperloom-ledger-<uid>` | Where this account keeps the coordinator database of a session whose operator pins hold a credential (`<this directory>/<session id>-<hash of the id>/coordinator.db`, mode 600, in a mode-700 directory; the id is the session's recorded `session_id`, from `manifest.json`, else `state.json`, else the name of the session directory, so a session mounted at another path or seen through a link keeps its ledger; nothing about the path is in the name), instead of the session directory, which the group can write. The default is on the container's own disk, so a run resumed in a new container (after a preemption, say) finds no database. Such a resume is refused (fail closed): a session that holds a credential and has run before (its state shows a counted tick, an open integrate window or a stack), resumed by an account that has no database for it (this account in a new container, or another account) where none is left in the session directory either, ends with `ResumeBlocked` naming this variable, as one line and exit code 2 at the command line (`this session holds a credential and has run before, and this account has no coordinator database for it ... Set HYPERLOOM_LEDGER_DIR to a persistent private directory of this account's that holds that database, or give up resuming and start a new session`), because the leases and tasks of the earlier legs cannot be inspected and work they left running (Ray workers, servers on other nodes) would go unseen; the resume guard reads the leases of a database this account has, kept here or, for a session no leg of which ran on a ledger outside the session directory, in the session directory. A database in the session directory is no stand-in once a leg has held a credential and run on a ledger outside it, which the session records in `runtime/ledger_private.json` (also for a leg whose credential was only exported, as a `--reset-state` leg's is, whose `state.json` records no pins): that database is stale or was put there, and the resume is refused as if it were not there. A first leg, and a session without a credential, are not refused. A hosted run does not resume an `optimize` session: its entry hands the run to `hyperloom-multibranch` and only checks that a value of this variable is an absolute path (below). Only a session whose `--extra-env` or `--server-args` hold a credential uses this ledger (a URL with userinfo counts; the pins are those the state records and those the run exports): any other session keeps `storage/coordinator.db` in the session directory, which a resume in a new container finds, so this variable does not apply to it. A deployment that resumes credential-holding sessions in new containers must set this to a directory of the account's own that outlives the container, mode 0700, below a directory only root or the account can write in or a sticky one (for example `<shared storage>/ledgers/<uid>` below a root-owned sticky `1777` directory, created by the account, where the account's uid is mapped into the container); every leg of that account then opens the same database. A directory that is another account's or is writable by its group or others without the sticky bit, or one of its parents, refuses the open (`DatabaseNotPrivate`, nothing made); it must be absolute (a relative value would name a different ledger from each working directory, so `hyperloom optimize`, `recover` and `session events` and a hosted run refuse it at the entry with one line naming the variable, `ERROR: HYPERLOOM_LEDGER_DIR must be an absolute path, not '<value>'`, and exit code 2). Nothing removes a ledger, so a persistent value keeps the 0600 database of every credential session until the operator does. In a one-id container (the container's `geteuid()` is 0 and the host's other accounts are not mapped) a directory the host's root or another account owns shows as `nobody`/`nogroup`, the unmapped uid: a shared-storage directory that the host's root owns lists there as `drwxrwsr-t nobody nogroup`, and the check refuses any directory below it. It does not trust `nobody`, because every unmapped uid, other accounts' included, shows as `nobody`. So in such a container the only place that passes is the container's own `/tmp`, which does not persist; what works is a persistent volume the platform mounts for each account, owned by the account as mapped inside the container, whose mount point's parent directories belong to root or the account inside the container and are not writable by their group or others without the sticky bit. |
+| `HYPERLOOM_`<br>`LEDGER_DIR` | No | `${TMPDIR:-/tmp}/hyperloom-ledger-<uid>` | Where this account keeps the coordinator database of a session whose operator pins hold a credential (`<this directory>/<session id>-<hash of the id>/coordinator.db`, mode 600, in a mode-700 directory; the id is the session's recorded `session_id`, from `manifest.json`, else `state.json`, else the name of the session directory, so a session mounted at another path or seen through a link keeps its ledger; nothing about the path is in the name), instead of the session directory, which the group can write. The default is on the container's own disk, so a run resumed in a new container (after a preemption, say) finds no database. Such a resume is refused (fail closed): a session that holds a credential and has run before (its state shows a counted tick, an open integrate window or a stack), resumed by an account that has no database for it (this account in a new container, or another account) where none is left in the session directory either, ends with `ResumeBlocked` naming this variable, as one line and exit code 2 at the command line (`this session holds a credential and has run before, and this account has no coordinator database for it ... Set HYPERLOOM_LEDGER_DIR to a persistent private directory of this account's that holds that database, or give up resuming and start a new session`), because the leases and tasks of the earlier legs cannot be inspected and work they left running (Ray workers, servers on other nodes) would go unseen; the resume guard reads the leases of a database this account has, kept here or, for a session no leg of which ran on a ledger outside the session directory, in the session directory. A database in the session directory is no stand-in once a leg has held a credential and run on a ledger outside it, which the session records in `runtime/ledger_private.json` (also for a leg whose credential was only exported, as a `--reset-state` leg's is, whose `state.json` records no pins): that database is stale or was put there, and the resume is refused as if it were not there. A first leg, and a session without a credential, are not refused. Only a session whose `--extra-env` or `--server-args` hold a credential uses this ledger (a URL with userinfo counts; the pins are those the state records and those the run exports): any other session keeps `storage/coordinator.db` in the session directory, which a resume in a new container finds, so this variable does not apply to it. A deployment that resumes credential-holding sessions in new containers must set this to a directory of the account's own that outlives the container, mode 0700, below a directory only root or the account can write in or a sticky one (for example `<shared storage>/ledgers/<uid>` below a root-owned sticky `1777` directory, created by the account, where the account's uid is mapped into the container); every leg of that account then opens the same database. A directory that is another account's or is writable by its group or others without the sticky bit, or one of its parents, refuses the open (`DatabaseNotPrivate`, nothing made); it must be absolute (a relative value would name a different ledger from each working directory, so `hyperloom optimize`, `recover` and `session events` refuse it at the entry with one line naming the variable, `ERROR: HYPERLOOM_LEDGER_DIR must be an absolute path, not '<value>'`, and exit code 2). Nothing removes a ledger, so a persistent value keeps the 0600 database of every credential session until the operator does. In a one-id container (the container's `geteuid()` is 0 and the host's other accounts are not mapped) a directory the host's root or another account owns shows as `nobody`/`nogroup`, the unmapped uid: a shared-storage directory that the host's root owns lists there as `drwxrwsr-t nobody nogroup`, and the check refuses any directory below it. It does not trust `nobody`, because every unmapped uid, other accounts' included, shows as `nobody`. So in such a container the only place that passes is the container's own `/tmp`, which does not persist; what works is a persistent volume the platform mounts for each account, owned by the account as mapped inside the container, whose mount point's parent directories belong to root or the account inside the container and are not writable by their group or others without the sticky bit. |
 | `KERNEL_`<br>`AGENT_ENV`                | No                   | `${TMPDIR:-/tmp}/hyperloom-<uid>-<first 16 hex of sha256(absolute $HYPERLOOM_RUNTIME_DIR)>/kernel-agent.env.sh` (installer) | The env file `install.sh` writes and every reader finds through this variable: preflight loads it in process, and the documented `source` line asks `runtime_env.sh` for it. It carries the Anthropic credentials and is sourced, so it is kept on the container's own disk, never under `USER_DATA_PATH`, which every pod of the user shares and can write: the default directory is this account's own, mode `0700`, one per runtime dir, and the file is mode `0600`, written beside the old one and renamed over it. The runtime dir is keyed absolute, with a leading `~` expanded and a relative one taken from the working directory, so a relative or `~` `USER_DATA_PATH` names the same file for `install.sh` and preflight. The default name is predictable, so `install.sh`, preflight, the documented `source` line and the slurm job all refuse a directory that is a link, not this account's, or writable by its group or others, and the readers likewise a file that is a link, not a regular file, not this account's, or writable by its group or others: the refusal names the entry and why, never what the file holds, and points at `KERNEL_AGENT_ENV` or a private `TMPDIR`. When the directory or the file does not exist, the documented `source` line and the slurm job print nothing to source and say to run `install.sh` in this container first, so a name another account creates after the check is never sourced. A value naming the file's old place, `$HYPERLOOM_RUNTIME_DIR/kernel-agent.env.sh` or `$USER_DATA_PATH/runtime/kernel-agent.env.sh` (an older install's `.env`, or a shell that sourced its file), is ignored and the path derived again; `install.sh` removes a copy left there, and names one it cannot remove without reading it. The file does not outlive the container: `install.sh` regenerates it, before every launch (IR-2) and on every hosted leg. On a checkout another account can write it is the only place the Anthropic-side credentials are kept, since that checkout's `.env` carries none (see `HYPERLOOM_DOTENV_CREDENTIALS`). |
 | `HYPERLOOM_`<br>`DOTENV_`<br>`CREDENTIALS` | No (written by the installer) | Unset | `kernel-agent-env` in a checkout's `.env` from which `install.sh` kept the Anthropic-side credentials (`ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`) because another account can write it: the checkout directory (judged where it resolves to; for root, the account that owns it counts as its own) or `.env` is writable by its group or others, belongs to another account, or `.env` is a link, as a source directory bind-mounted from shared storage is. Such a `.env` carries none of them, since that account could read or rewrite them there: `install.sh` writes them into `KERNEL_AGENT_ENV` alone and removes any left in `.env`, with every other line such a `.env` does not lend (`.env` is rebuilt as a new mode-0600 file of the account that ran `install.sh`, holding only the lent assignments written afresh as `NAME=VALUE`, with no comment or blank line of the old file, and renamed over it; a link to a file is replaced, never written through, and a link to anything else removed). `install.sh` and preflight skip every credential line in such a `.env`, retired spellings included, and take the credentials from the shell, then `KERNEL_AGENT_ENV`. The line, which is no secret, keeps that so after `install.sh` has replaced a `.env` another account could write, in a directory of this account's, with one of this account's own; the next install of that now-private checkout persists the credentials in `.env` as before and removes the line. See [A checkout another account can write](authentication.md#a-checkout-another-account-can-write). |
 | `INFERENCE_`<br>`OPTIMI`<br>`ZER_CU`<br>`RRENT_S`<br>`ESSION_DIR` | No (set by CLI) | Set at session boot | Absolute path to the active session directory. Written by the CLI when a session starts and inherited by every benchmark subprocess; session-path resolution prefers it over scanning `USER_DATA_PATH`. Do not set by hand. |
@@ -96,8 +96,10 @@ default** — so a value left over in the shell cannot displace the shape the
 session was measured at. `PRECISION` is not on that ladder: on both branches it
 is **`--precision`, then `$PRECISION`, then the session's recorded value, then
 the checkpoint's own dtype, then the default**, so on a resume a `$PRECISION`
-left in the shell still outranks the recorded value. `GPU_TYPE` is a fallback
-when `--gpu-type` is omitted.
+left in the shell still outranks the recorded value. The GPU type is the
+label of the card the session reads when the card names its model; otherwise
+`--gpu-type`, then `TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (see
+[GPU card](#gpu-card)).
 
 - **Model / workload shape:** `--model`, `--model-class`, `--framework`,
   `--framework-version`, `--precision`, `--tp`, `--ep`, `--isl`, `--osl`,
@@ -163,7 +165,8 @@ when `--gpu-type` is omitted.
   enabled, else CYCLE_END. All three are persisted in `state.json`; the env on a
   `--resume-from` turns only mode on, never off. Re-pass both flags on
   `--resume-from` only to replace the definition, or pass `--reset-state`
-  alone to clear it.
+  alone to clear it. `--reset-state` discards the whole state: patches it had
+  kept stay on the framework tree unrecorded, so put the tree back first.
 
 Run `hyperloom optimize --help` for the exhaustive flag list.
 
@@ -294,6 +297,10 @@ waits for its test in the same conversation for longer than the CLI's default 5-
 defaults to `1h` there; on an AgentX workload, whose test outlasts even an hour, it keeps the CLI's default. A
 variable set in the session's environment wins on either workload, and reaches a single-lineage specialist too.
 
+A branch that runs on the DeepSeek Harness follows `CLAUDE_CODE_PROMPT_CACHE_TTL` as well: at `1h` its gateway route
+keeps the prompt cached for an hour (`cacheRetention: long`) and its cache writes are priced as 1-hour writes; at any
+other value, or unset, the route keeps its own 5 minutes.
+
 | Variable | Default | Description |
 |---|---|---|
 | `CLAUDE_CODE_PROMPT_CACHE_TTL` | `1h` on InferenceX; unset (the CLI's `5m`) on AgentX | The TTL of a branch CLI's own prompt cache, `5m` or `1h`. |
@@ -357,11 +364,11 @@ which of them apply.
 Globally, on every backend including the default `geak`:
 
 - **`kernel_opt` and `gemm_tuning` are no longer model-issued.** Orchestration
-  can neither propose either action nor request `run_optimization` /
-  `run_gemm_tuning` of the kernel agent: a proposal of either action is refused
-  as `phase_incompatible`, a request for `run_gemm_tuning` as `request_kind`,
-  and `run_optimization` has no handler, so a request for it is answered with a
-  failed `unknown_kernel_kind` response. The Coordinator dispatches each lane
+  can neither delegate either action nor request `run_optimization` /
+  `run_gemm_tuning` of the kernel agent: a delegate of either action is refused
+  as `phase_incompatible`, and a request for `run_gemm_tuning` or
+  `run_optimization` as `request_kind`: the first is a Coordinator-owned lane
+  and the second has no handler. The Coordinator dispatches each lane
   once at KERNEL entry from a lane budget, the way the fusion lane already
   worked. `integrate` stays proposable, so draining the KEEP queue is still the
   model's job.
@@ -450,6 +457,45 @@ immediately.
 | `HYPERLOOM_`<br>`CODEX_SANDBOX_MODE` | `workspace-write` | `workspace-write` restricts writes to the session directory plus declared output roots; `read-only` forbids writes; `bypass` selects Codex full access when an external sandbox already enforces isolation. |
 
 ---
+
+## GPU card
+
+A session reads its GPUs once per process start, fresh launch and resume
+alike: the cards of this host the first set visible-device mask names (all of
+them without one), or, for `--nodes >= 2`, the cards of a remote node through
+the cluster hand-off. It asks, in turn, until one describes a card:
+
+1. `amd-smi static --json`: every fact.
+2. `rocm-smi --showproductname --showmeminfo vram --json`: name, arch and
+   memory. No compute-unit count, bandwidth or clock, so there is no vendor
+   peak or AITER CSV check.
+3. torch's device properties (`gcnArchName`): name, arch and memory, as
+   `rocm-smi`.
+
+When the visible cards are not one kind (same arch, compute units and memory
+size) the launch warns, listing each kind, and takes the first card. A device
+mask may name cards by ROCm number or UUID; one naming a card the machine does
+not have exits 2. When none of the three describes a card the session prints
+each one's reason and runs without a card:
+it uses no arch-specific launch row, opens no arch-specific gate and has no
+vendor peak. Nothing in Hyperloom keeps a list of boards; every hardware fact
+comes from the card.
+
+The GPU type is only the label results, recipes and scripts are filed under.
+It is the card's market name reduced to its model designation (`AMD Instinct
+MI355X` becomes `mi355x`); the card's own name wins over a given one, with a
+warning naming both, so that recipes and KB rows match the hardware. When the
+driver gives the card no model name, or no card was read, `--gpu-type`, then
+`TARGET_GPU_TYPE`, then `GPU_TYPE`, name it (any name is accepted); with none
+of them an unnamed card is filed under its arch (`gfx1201`). A multi-branch
+session is filed under the `--gpu-type` it is given, and warns when the card
+names itself otherwise.
+
+| Variable | Set by | Description |
+|----------|--------|-------------|
+| `HYPERLOOM_GPU_CARD` | The session | The card the session read, as JSON (`name`, `device_id`, `gfx`, `compute_units`, `memory_mib`, `memory_bandwidth_gbps`, `engine_clock_mhz`); unset when it read none. Every process the session starts on its own host inherits it, specialists included, and reads the card from it instead of probing the GPU again. Not an operator setting: each start and resume overwrites or clears it. The manifest archives the same card as `gpu_card`. |
+| `HYPERLOOM_GFX_ARCH` (or `GFX_ARCH`) | Operator | Overrides the arch recorded in provenance and the platform fingerprint (`gfx_arch`), which is otherwise the card's. A native build (the llama.cpp server a session compiles) and its knob sweep read it too; the launch row, the FP4 gate and every other arch decision follow the card. |
+| `HYPERLOOM_RUNNER_GPU_CARD` | Operator, on the app host | Path on the app host to a recording of `amd-smi static --json` taken on a node the measurement sandboxes run on. Required for a hosted multi-branch session whose tests run in measurement sandboxes: the app container holds none of their cards, so the session takes its card from this file and every runner checks its own cards against it before a test. A missing, unreadable or mixed recording stops the session before any test; see [Run hosted multi-branch on a new cluster](../how-to/hosted-multibranch-new-cluster.md). |
 
 ## Compute partitioning (AMD)
 
@@ -600,7 +646,8 @@ over through the variables below; without a hand-off `--nodes >= 2` exits 2.
 `TOPOLOGY_HANDOFF_FILE` is read first. The file carries `backend` (`rayjob` or
 `infera`), `nodes`, `gpus_per_node`, `service_url`, and the block of that
 backend: `ray` (`head_ip`, `dashboard_token_file`) or `infera` (`ssh_key_file`,
-`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`).
+`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`,
+`router_ips`).
 Credentials are file paths; the Ray Dashboard token is read from its file. A set
 variable naming a file that is unreadable, not valid JSON, of an unsupported
 schema major, or missing a required field is an error that names the file and
@@ -621,6 +668,7 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 | `HYPERLOOM_MN_EXT_SSH_KEY` | infera | **yes** | Private SSH key already authorized on the pods (the platform installs the public half at create time). |
 | `HYPERLOOM_MN_EXT_PREFILL_IPS` / `_DECODE_IPS` | infera | PD | Prefill / decode pod IPs (comma-separated) for PD-disaggregated runs. |
 | `HYPERLOOM_MN_EXT_WORKER_IPS` | infera | aggregated | Worker pod IPs (comma-separated) for aggregated (non-PD) runs. At least one of `_PREFILL_IPS` / `_DECODE_IPS` / `_WORKER_IPS` is required. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | No | Frontend pod IPs (comma-separated). Each restart starts `python3 -m infera.server` on them unless it already runs, and fails when it does not listen within 120 s; SSH port offset `+20`. |
 | `HYPERLOOM_MN_EXT_SSH_PORT` | infera | No (default `2233`) | SSH base port; decode role is offset `+10`. |
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | No | `known_hosts` path; else a relaxed host-key check is used. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | No (recommended) | Ray head IP (Dashboard `:8265`, GCS `:6379`). Enables per-round restarts; omit for benchmark-only. |
@@ -705,11 +753,85 @@ from these benchmark limits and retain their existing contracts.
 A server that maps its safetensors files reads them by page faults, which on a
 network file system run at tens of MB/s per rank. With this switch on, the
 process that boots a measured server also reads the checkpoint into the page
-cache with 8 sequential streams from the spawn until the server is ready
-(`hyperloom_common.weight_prefetch`): only a checkpoint on a network or FUSE
-file system, only as much as the memory headroom allows
-(`memory.max - memory.current` less a tenth of the limit, at least 16 GiB),
-and again for what the loader drops from the cache, at most three times. A
+cache with 8 sequential streams from the spawn until the server's log says
+every rank has ended all the weight loads the launch runs (SGLang logs
+`Load weight begin` and `Load weight end` on each rank once per model runner:
+the target's, then each draft runner's), or until the server is ready when it
+never says so, as vLLM does not (it logs its load time from one rank only)
+(`hyperloom_common.weight_prefetch`). The number of loads comes from the
+launch's flags (every spelling argparse accepts, prefixes such as
+`--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
+`config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
+`NEXTN`, `EAGLE3`, `STANDALONE` or `DSPARK` (whatever its
+`--speculative-dspark-block-size`), so the reads go on until the draft is
+loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, and a DSpark draft
+are among these; with `--pp-size` above 1 a `DSPARK` launch builds its draft
+on the last stage only, the other stages log one load, and the reads go on
+until ready);
+`1 + --speculative-num-steps` with `--enable-multi-layer-eagle`, one draft
+runner per step. The reads go on until ready, never stopping at a load end,
+when the count is not known from the launch: `DFLASH` or another
+algorithm; multi-layer EAGLE without `--speculative-num-steps` or with
+`--speculative-adaptive`; `EAGLE` or `NEXTN` on a checkpoint whose
+`config.json` names an architecture SGLang switches to multi-layer EAGLE
+(MiMo-V2, Step3p5, Step3p7, GigaChat 3.5) or cannot be read, or with a
+`--speculative-draft-model-path` that is a Gemma 4 assistant draft or has no
+readable `config.json`; and a launch that takes its flags from `--config`.
+The prefetch reads only a checkpoint on a network or FUSE
+file system, in the loader's order, only as much as the memory headroom
+allows (`memory.max - memory.current` less a tenth of the limit, at least
+16 GiB, looked at again before each 1 GiB it reads). Until the reads stop
+it samples every second how much of the checkpoint is cached. When that total
+collapses, at least three quarters of the most it held in the last 10 s gone
+(a loader that drops the checkpoint's page cache, such as SGLang's engram host
+table), it ends the pass in progress, waits for the drop to end and reads the
+whole checkpoint again in the loader's order, at most twice. A drop is not over
+when it is found: SGLang's engram host table drops its 48 files one after the
+other for tens of seconds, two servers on one host overlap their loops, and the
+drop is found 11-48 s before the loop ends (measured on hosted DeepSeek V4
+servers). A pass started then would skip the files the loop has not reached yet,
+which are still cached, and the loop would drop them after it. So before reading
+again it waits until the cached total has not fallen (by more than 1 GiB between
+two samples) for 10 s, at most 120 s, after which it reads anyway (falls a
+neighbour keeps causing may never stop). That pass is not bounded by the
+headroom: the server allocates most of its memory right after the drop, and
+the kernel reclaims the oldest pages, those the loader has consumed, first. A
+gradual loss, the kernel reclaiming pages when the server's memory and the
+reads meet the cgroup limit, is not a collapse, and while it goes on no
+headroom is left for the level rule or the gap pass below; once the cgroup has room again those
+pages are read back like any other loss, by the level rule when it applies,
+else by the gap pass. Servers on one host share the
+page cache, so a drop takes only what the other servers have not mapped; after
+its first pass and before it has read again, it therefore also reads the whole
+checkpoint again once when the cached total is below half of the most it held
+while the cgroup still has at least 16 GiB of headroom (reclaim happens only at
+the limit). A drop that lands while a pass reads again takes what that pass has
+read so far while the pass reads on, so the total neither collapses nor stays
+below half; between passes, never while one reads, it therefore also reads the
+gap once: when at least 16 GiB of the files a pass has read is no longer cached,
+the cached total has not fallen for 10 s, and the cgroup memory limit leaves at
+least 16 GiB of headroom, it reads what is not cached of those files in the
+loader's order, as far as the headroom goes, once per server. It reads whatever
+is not cached, whatever took it: a drop during a pass, pages the kernel
+reclaimed at the cgroup limit, or a fall after a pass ended. That pass is not a refill: the two
+refills stay for a collapse. The gap is looked at every second between passes
+until the reads stop, and any 10 s without a fall (by more than 1 GiB between
+two samples) will do, so falls from other servers every 30-90 s only delay it by
+10 s each. On a host without a cgroup memory limit the gap is
+not read (`MemAvailable` counts the cache, so the headroom there cannot tell a
+drop from reclaim). `weight_prefetch.json` records each pass (start, end, reason
+`first`, `collapse`, `level` or `gap`, bytes and files read, out of room, and for
+a gap pass the gap it was read for, for a pass after a drop the seconds it waited
+for the drop to end, `settle_sec`, and whether that wait reached 120 s,
+`settle_capped`), each drop found (time, rule, cache before and
+after), the most the cache held, while no drop was found, a sample every
+10 s of the last 30 minutes, and the gap rule's last look (`gap`): whether it
+read the gap, when it last looked, why that look did not read it
+(`already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or
+`headroom_low`), the gap and headroom it saw, and how many looks ended for each
+reason (so a gap that was blocked is told from no gap), and why and when it
+stopped (`stopped_by`: `weights_loaded`, `ready` or `boot_stopped`;
+`stopped_at`). A
 checkpoint the round's account neither owns nor may write is read once and not
 refilled: Linux does not tell such an account which of its pages are cached, so
 each file is read whole by its size within the same headroom, and what the
@@ -784,8 +906,8 @@ Without it every projection fails, and the round is benchmarked untouched.
 | `HYPERLOOM_INFERASIM_ESTIMATOR` | `des` | `des` replays a closed-loop client at the round's concurrency (10 requests per client, between 64 and 4,000). `analytical` selects the closed form, which ranked held-out configurations far worse. Any other value is an error. |
 | `HYPERLOOM_INFERASIM_MODEL` | inferred | InferaSim model preset to project, for example `gpt_oss_120B`. By default it is inferred from the model path: the most specific match wins, and a distilled checkpoint uses its student. With no match and neither this nor `HYPERLOOM_INFERASIM_WORKLOAD` set, the round is benchmarked. |
 | `HYPERLOOM_INFERASIM_WORKLOAD` | bundled template | Full InferaSim workload YAML; takes precedence over `HYPERLOOM_INFERASIM_MODEL`. |
-| `HYPERLOOM_INFERASIM_GPU_ARCH` | `mi355x` | Part to price when the session's GPU type is unknown. When it is known, the session GPU always wins. |
-| `HYPERLOOM_INFERASIM_HBM_GB` | from the part | Per-GPU HBM capacity in GB. By default the part's entry in the shared hardware table (`roofline_ceiling.HW_SPECS`), e.g. 192 (MI300X / MI308X), 256 (MI325X) or 288 (MI355X). |
+| `HYPERLOOM_INFERASIM_GPU_ARCH` | unset | Part to price when the session has no GPU type. When it has one, the session's GPU type always wins. With neither, the projection is refused and the variant is benchmarked. |
+| `HYPERLOOM_INFERASIM_HBM_GB` | the session card's memory | Per-GPU HBM capacity in GB. By default the memory size of the session's card in GiB, rounded to 0.1 (256.0 on an MI325X, 288.0 on an MI355X); without a card, InferaSim is given no `--hbm-capacity-gb`. |
 | `HYPERLOOM_INFERASIM_SERVING_MODEL` | `continuous` | InferaSim serving model: `continuous` or `static` batching. |
 
 ### InferaSim anchors
@@ -811,14 +933,21 @@ recorded do not contradict the candidate's.
 | Variable | Default | Description |
 |---|---|---|
 | `INFERENCE_OPTIMIZER_REACTOR_TURN_TIMEOUT_SEC` | `1800` | Total wall-clock limit for each reactor stage, including backend startup, streamed output, retries, backoff, and cleanup. This is independent of backend `*_CALL_TIMEOUT_SEC` settings: for streamed Claude turns those settings bound idle time between SDK messages, and activity resets that idle timer. Reaching this total limit cancels the stage and records a crash; a shorter remaining session bound still ends the stage without recording a crash. A malformed value raises `EnvValueError`; a non-positive or non-finite value falls back to the default. |
-| `INFERENCE_OPTIMIZER_CLAUDE_TURN_TIMEOUT_SEC` | `1500` | Total wall-clock limit for one Claude Agent SDK call made by the orchestration backend (reactor turns, including the CYCLE_END cycle-directive handoff), covering every retry and the backoff between them; tearing the CLI down afterwards adds at most 30 s. Unlike the idle bound of `INFERENCE_OPTIMIZER_CLAUDE_CALL_TIMEOUT_SEC`, the CLI's own API-retry messages do not extend it. Past it the call is cancelled, the CLI and every process it started are killed, and the turn fails as a backend error the loop retries on its next tick. |
-| `INFERENCE_OPTIMIZER_DEEPSEEK_CALL_TIMEOUT_SEC` | `300` | Wall-clock limit for one DeepSeek Harness turn made by the orchestration backend. Past it the harness runtime is closed and the next turn starts a new runtime and a new conversation. |
+| `INFERENCE_OPTIMIZER_CLAUDE_TURN_TIMEOUT_SEC` | `1500` | Total wall-clock limit for one Claude Agent SDK call made by the orchestration backend (reactor turns, including the CYCLE_END cycle-directive handoff), covering every retry and the backoff between them; tearing the CLI down afterwards adds at most 30 s. Unlike the idle bound of `INFERENCE_OPTIMIZER_CLAUDE_CALL_TIMEOUT_SEC`, the CLI's own API-retry messages do not extend it. Past it the call is cancelled, the CLI and every process it started are killed, and the turn fails as a backend error the loop retries on its next tick. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_DEEPSEEK_CALL_TIMEOUT_SEC` | `300` | Wall-clock limit for one DeepSeek Harness turn made by the orchestration backend. Past it the harness runtime is closed and the next turn starts a new runtime and a new conversation. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_CLAUDE_CALL_TIMEOUT_SEC` | `120` | Idle limit for one Claude Agent SDK call made by the orchestration backend: the longest gap allowed between two streamed SDK messages. Past it the attempt is aborted and retried under the `INFERENCE_OPTIMIZER_LLM_RETRY_*` policy, each retry with twice the idle limit of the attempt before it. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_CODEX_CALL_TIMEOUT_SEC` | `300` | Wall-clock limit for one Codex turn made by the orchestration backend. Past it the turn fails as a backend error and is not retried within the call. A value that is not a positive finite number raises `EnvValueError` at start-up. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_ATTEMPTS` | `3` | Attempts the orchestration backend (Claude, Codex or DeepSeek) makes for one call that fails transiently, the first included. The value is truncated to a whole number, and `0` means one attempt. A value that is not a non-negative finite number raises `EnvValueError` at start-up; the same holds for the four `INFERENCE_OPTIMIZER_LLM_RETRY_*` variables below. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_BASE_S` | `1.0` | Delay in seconds before the first retry. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_MULT` | `2.0` | Factor the delay grows by with each further retry. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_MAX_S` | `30.0` | Ceiling in seconds of the delay between two attempts, before jitter. |
+| `INFERENCE_OPTIMIZER_LLM_RETRY_JITTER_S` | `0.5` | Upper bound in seconds of the random extra delay added before each retry; `0` adds none. |
 
 ## TraceLens analysis route
 
 | Variable | Default | Description |
 |---|---|---|
-| `HYPERLOOM_TRACE_ANALYSIS_ROUTE` | `agent` | `agent` runs the TraceLens skill under a model. `non-llm` runs TraceLens without a model and writes `analysis.json` from the TraceLens report; it shares the gates, candidates and reports with `agent` but adds no collective candidates and writes no prose, and the report's trace-quality warnings appear in `trace_health_warnings`. A `trace_analyze` request's `analysis_route` key overrides it. Any other value fails the request. |
+| `HYPERLOOM_TRACE_ANALYSIS_ROUTE` | `agent` | `agent` runs the TraceLens skill under a model. `non-llm` runs TraceLens without a model and writes `analysis.json` from the TraceLens report; it shares the gates, candidates and reports with `agent` but adds no collective candidates and writes no prose, and the report's trace-quality warnings appear in `trace_health_warnings`. A caller of the analysis that names `analysis_route` in its payload overrides it: the multi-branch `roofline` tool and the per-role analysis of a node-list PD trace both pass `non-llm`. Any other value fails the analysis with `invalid_analysis_route`. |
 
 ## TraceLens analysis budgets
 
@@ -841,7 +970,6 @@ The following variables configure framework source discovery and path overrides.
 | Variable                                          | Default                                                                | Description                                                                                                                                            |
 |---------------------------------------------------|------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `INFERENCE_`<br>`OPTIMIZER_`<br>`FRAMEWORK_`<br>`SOURCE_ROOTS`      | Union with `/sgl-workspace`<br>`/{aiter,sglang`<br>`,vllm}`                        | Colon-separated supplement to the search roots returned by `hyperloom.inference_optimizer.framework_paths.resolve_kernel_search_roots`, used for source search and flag discovery. Populated automatically by `src/hyperloom/inference_optimizer/assets/install.sh`'s `_probe_framework_source_roots` step (using `hyperloom.inference_optimizer.framework_paths.probe_framework_source_roots_for_env`).   |
-| `INFERENCE_`<br>`OPTIMIZER`<br>`_RESCUE_PATHS`                | Unset                                                                  | Colon-separated list of extra directories the harvest step scans for stray `result.json` files written outside the session dir (InferenceX-native scripts that hardcode `--result-dir`). |
 | `INFERENCE_`<br>`OPTIMIZER`<br>`_AITER_JIT_DIR`               | Aiter default                                                          | Override the aiter just-in-time (JIT) cache root. See [Targeted builds (Rung 5)](#targeted-builds-rung-5).  |
 | `HYPERLOOM_`<br>`SGLANG_PA`<br>`TCH_EXACT`<br>`_VERSIONS`           | Unset                                                                  | Pin the sglang server-patch step to specific upstream versions; advanced compatibility option.                                                          |
 | `HYPERLOOM_`<br>`ENABLE`<br>`_PATCH`                          | `1`                                                                    | Set to `0` to skip the in-place server patch step (useful when the upstream is already pre-patched).                                                    |
@@ -863,7 +991,7 @@ optional; defaults are safe for standard single-node deployments.
 |---|---|---|
 | `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD` | Unset (`0`) | Set to `1` to completely disable Rung-5 auto-escalation.  When set, compiled-gap failures proceed to the stall gate without attempting a build.  Useful when the compile toolchain is unavailable or the session budget is too tight. |
 | `INFERENCE_`<br>`OPTIMIZER_`<br>`AITER_JIT_DIR` | Aiter default | Per-attempt override set automatically to `<attempt_root>/aiter_jit` by each targeted build.  Override manually only when you need the global JIT cache to point at a pre-built location; leaving it unset lets each build use its own isolated directory. |
-| `PYTORCH_ROCM_ARCH` | Detected | Explicit GPU target architecture (e.g. `gfx942`, `gfx950`) injected into each compile.  Set automatically from the session `--gpu-type`; operator-override applies to bare-metal installs outside the session.  **Compile target only — it does not participate in architecture detection.**  It names the archs a wheel is *built* for, not the installed device, so provenance ignores it entirely and resolves `gfx_arch` from `HYPERLOOM_GFX_ARCH`, then `--gpu-type`, then `rocminfo`. |
+| `PYTORCH_ROCM_ARCH` | Detected | Explicit GPU target architecture (e.g. `gfx942`, `gfx950`) injected into each compile.  Set automatically to the arch of the session's card; operator-override applies to bare-metal installs outside the session.  **Compile target only — it does not participate in architecture detection.**  It names the archs a wheel is *built* for, not the installed device, so provenance ignores it entirely and resolves `gfx_arch` from `HYPERLOOM_GFX_ARCH`, then the session's card (see [GPU card](#gpu-card)). |
 | `MAX_JOBS` | `8` | Parallelism cap for cmake/hipcc compile steps inside a targeted build.  Reduce on memory-constrained nodes (`MAX_JOBS=4` for a 64 GB compile node).  The default `8` is conservative enough for MI300X/MI355X nodes with 512 GB+. |
 | `HYPERLOOM_`<br>`FRAMEWORK_PYTHON` | Unset | Explicit interpreter that launches the server for a from-source build (the venv Python the artifact was compiled against).  Set automatically from `FrameworkRuntime.runtime_python_exe` through `apply_runtime_override` into the per-variant YAML `benchmark.envs`.  Both backends export that mapping to the server env; the bypass backend additionally uses this value as the `python -m` interpreter.  Operators normally do not set this by hand. |
 
@@ -912,7 +1040,7 @@ Only an agent launched through the chooser is isolated: every specialist (the di
 agent runner). Agents started elsewhere run as the app and can read what it can, in a hosted run too:
 
 - the orchestration role (`inference_optimizer/cli/backends.py`, `_build_orchestration_backend`), on whichever agent
-  CLI it runs: on Codex, the backend every non-critic role gets when the only credential is OpenAI's
+  CLI it runs: on Codex, the backend every role gets when the only credential is OpenAI's
   (`orchestrator/roles/codex.py`, `CodexBackend._session_for`), its shell commands run in Codex's own sandbox, which
   limits writes, not reads, and takes `bwrap` from `PATH`; on the DeepSeek Harness (`orchestrator/roles/deepseek.py`,
   named only by `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) the harness's read-only mode likewise limits writes; on Claude it
@@ -927,7 +1055,7 @@ agent runner). Agents started elsewhere run as the app and can read what it can,
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
   runs only with `--quantize` and `HYPERLOOM_QUANTIZE_ENABLED` set; no hosted spec field sets `--quantize`.
 
-The critic and the one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
+The one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
 `hyperloom-multibranch hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and
 also ends the run, naming which and why, when the agent runner would start its specialists unconfined or refuse them.
 
@@ -955,9 +1083,8 @@ WARNING: nothing else such a server reads is bound unless the confinement shows 
 directory its workload's model is served from, those model directories of its base launch and that
 `server_options.json`, the files its worktree links and its branch's own dev lease area,
 `branch-sandboxes/<branch>` of a local toolbox or the branch's `dev` directory of a hosted one, so it applies a Forge
-patch from its lease's root and sees no other branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths `HYPERLOOM_STATE_DIR`,
-`HYPERLOOM_BUILD_STORE` and `HYPERLOOM_BUILD_TRUST` name are masked wherever a bind would show them (a hosted run's
-entry, which takes `HYPERLOOM_STATE_DIR` out of its environment, registers its state directory so it stays masked). The `claude` CLI
+patch from its lease's root and sees no other branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths
+`HYPERLOOM_BUILD_STORE` and `HYPERLOOM_BUILD_TRUST` name are masked wherever a bind would show them. The `claude` CLI
 runs there only with a login in its environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
 `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token` prints one), or `CLAUDE_CODE_USE_BEDROCK=1` with `AWS_ACCESS_KEY_ID`
 and `AWS_SECRET_ACCESS_KEY`, or with `AWS_SHARED_CREDENTIALS_FILE` or `AWS_CONFIG_FILE` naming a file, which is then
@@ -1002,8 +1129,7 @@ the specialist started: a specialist that writes its workspace can leave a link 
 which the app's git and patch write would otherwise follow. Otherwise no patch, harvested, scanned or claimed, is
 taken from the run, a link at that path is removed, and the task's error says `worktree_refused: <path> ...`. While
 the specialist runs, its checkpoint in the worktree (`specialist_done.partial.json`) is read only through that same
-directory, and none is read while the path names another; the session's resource record gives no disk use
-(`worktree_disk_bytes: null`) for a worktree path that is a link.
+directory, and none is read while the path names another.
 
 Where neither works, a launch that must be isolated refuses, naming the reasons of both tiers: every launch through the
 chooser in a hosted run (its entry calls `require_agent_isolation()` once at start-up, so a host where neither works refuses before
@@ -1118,9 +1244,9 @@ fail instead.
 
 ---
 
-## Critic / knowledge base (KB)
+## Knowledge base (KB)
 
-The following variables configure the Critic and knowledge base components.
+The following variables configure the knowledge base components.
 
 | Variable                              | Default                | Description                                                                                                                          |
 |---------------------------------------|------------------------|--------------------------------------------------------------------------------------------------------------------------------------|
@@ -1130,8 +1256,6 @@ The following variables configure the Critic and knowledge base components.
 | `KB_STORE_TOKEN`                      | Unset                  | KB Store bearer token. Required when `KNOWLEDGE_STORE_MODE=remote`; transport failures during the final write are non-fatal. |
 | `KB_DRAFT_DIR`                        | Runtime-generated      | Internal remote-mode handoff where each Recipe column (`config`, `patch`, `kernel`) stages its knowledge and files before CLOSE merges them. Hyperloom creates and exports it; operators must not set it. A Recipe cannot be built without it. |
 | `KB_WARM_START_DIR`                   | Runtime-generated      | Internal remote-mode handoff pointing agents at the downloaded `recipe.json + files/` selected Recipe View. Hyperloom creates and exports it; operators must not set it. |
-| `CRITIC_AGENT_ROOT`                   | Derived from `REPO_ROOT` | Override location of the critic-agent runtime.                                                                                    |
-| `CRITIC_AGENT_`<br>`MAX_COMPLETION_TOKENS` | `32000`           | Output-token cap for one critic review call. A reply cut off at the cap is retried once at twice this value and then fails the turn, so the cap is a ceiling rather than a budget: unused headroom is never billed, while a truncated reply bills the whole call and yields nothing. Lower it for a model whose own output limit is smaller. A non-positive or unparseable value logs a warning and falls back to the default. |
 
 ---
 
@@ -1155,7 +1279,7 @@ Primary switch (default **off**) for live Langfuse trace push.
 - **Live push**: when set to `1/true/yes/on` and the three `LANGFUSE_*` credentials are present, every in-process LLM call is mirrored into Langfuse while the run is live. A session-end flush backfills calls still missing their token or text half, the recipe-KB, specialist-intel, Forge-step, GEMM-tuning and trajectory logs, and KEEP/REVERT decision Scores.
 - **Local ledger**: `reports/trace/*.jsonl` is always written regardless of this flag. If the SDK is unavailable, live push degrades to a no-op.
 - **Correlation**: the Langfuse trace ID and `session_id` grouping are derived from `claw_session_id` (env `CLAW_SESSION_ID`), falling back to the internal session ID for standalone runs. Live push and the offline `backfill_langfuse` CLI collapse onto one trace per Primus-Claw session.
-- **Span layout**: `trace → phase span (PRELUDE/ENABLEMENT/FRAMEWORK_AGENT/KERNEL_AGENT/CYCLE_END/…) → agent span (component: orchestration/kernel/specialist/critic/geak/forge/…) → Generation`. Each KEEP/REVERT/`gain_pct` Score attaches to the agent span that produced the decision, with a trace-level fallback when no matching span exists.
+- **Span layout**: `trace → phase span (PRELUDE/ENABLEMENT/FRAMEWORK_AGENT/KERNEL_AGENT/CYCLE_END/…) → agent span (component: orchestration/kernel/specialist/geak/forge/…) → Generation`. Each KEEP/REVERT/`gain_pct` Score attaches to the agent span that produced the decision, with a trace-level fallback when no matching span exists.
 - **Recipe-KB spans**: under the `recipe_kb` agent span, local reads/writes and remote KB Store publish attempts are recorded from `runtime/recipe_snapshot/.audit.jsonl`. Read spans use `kb:recipe_snapshot:<method>`; write spans use `kb:recipe_write:<generator>`, where the generator distinguishes normal `close` from `t4_fallback`. Remote rows report `written`, `skipped`, or `error` without recording credentials or payload bodies.
 - **Receipt**: every session records a `langfuse` section in `session_breakdown.json` (and `reports/trace/langfuse_receipt.json`) noting:
   - Whether push was enabled (or the `disabled_reason`)
@@ -1201,8 +1325,7 @@ Primary switch (default **off**) for live Langfuse trace push.
   recipe-KB audit, specialist intel, forge steps and GEMM tuning logs. A call
   sends only the rows past that count, advancing it one row at a time and
   stopping at the first row it could not send, so that row is retried by the
-  next call or the next leg. A v1.1.3 receipt carries the trajectory shard
-  counts as `trajectory_rows_sent`, which is still read. `decision_trace.jsonl` is rewritten ts-sorted on
+  next call or the next leg. `decision_trace.jsonl` is rewritten ts-sorted on
   every export, so decision scores are tracked by the `decision_id` its writer
   stamps on each row instead (`decisions_sent`). Both record what was handed to
   the Langfuse SDK: its flush does not report a failed export, so a row lost in
@@ -1218,7 +1341,11 @@ Primary switch (default **off**) for live Langfuse trace push.
   `complete` before treating a package as the whole selection; it is `false`
   whenever anything selected is absent, and the reason is itemized in
   `dropped_files` (the bundle caps at 5000 files / 256 MB and a very long
-  session can stop it short, alongside `truncated: true`), `failed_files`
+  session can stop it short, alongside `truncated: true`; the files in
+  `reserved_paths` are outside those caps and share a ceiling of 64 MB, and
+  one that does not fit is dropped with `reserved_overflow: true`, as
+  `storage/coordinator.db` is once a session of about three days has grown it
+  past that), `failed_files`
   (the write failed) or `refused_files` (the entry was not a regular file
   inside the session — see below). The zip and the loose tree are written
   independently and each carries a manifest describing its own contents.
@@ -1252,7 +1379,7 @@ Each call then carries, on headers that gateway understands:
 |-------|-------|
 | `application` | Always `hyperloom`, to separate this product's spend on a shared gateway. |
 | `session` | `CLAW_SESSION_ID`, the same id `session_breakdown.json` records — this is what joins the two accounts. |
-| `component` | The producer, e.g. `orchestration`, `kernel`, `critic`, `specialist`. |
+| `component` | The producer, e.g. `orchestration`, `kernel`, `specialist`. |
 | `phase` | The phase the run had reached. |
 | `type` | The action executing inside that phase, e.g. `kernel_opt`. |
 | `operation` | What the individual call was for, e.g. `generate_candidate`. |
@@ -1326,7 +1453,6 @@ scriptable frameworks (xDiT, custom) keep output-throughput grading.
 | `HYPERLOOM_PERF_METRIC`        | `intvty_v1` for AgentX, else output tput | `intvty_v1` grades E2E normalised interactivity P50 (median) as the primary objective, with the P90 slow tail and total token throughput each held as a guard. Reported in the final summary as `grading mode`. |
 | `HYPERLOOM_PERF_NOISE_PCT`     | `5.0`                         | Noise band in percent applied to the guards. A candidate whose slow tail or total token throughput sits within this band of the anchor is not considered worse on that axis; the median has its own fixed bar and is not subject to the band. The default is the top of the 1–5% run-to-run noise upstream records for this workload. An unparseable value raises `EnvValueError` naming the variable, rather than grading against a band nobody chose. |
 | `HYPERLOOM_AGENTX_EARLY_STOP`  | `enforce`                     | AgentX checkpoint after 1800 s of profiling: the round's median interactivity over the requests finished by then, against the reference's own first 1800 s. The ruling is written to `agentx_checkpoint.json` in the round's slot. `enforce` stops an explore decision round that trails by more than 2% and records it as REVERT; `shadow` only writes the ruling; `off` skips the checkpoint. Any other value raises `EnvValueError`. A reference measured without a checkpoint median is never compared. `hyperloom-multibranch run` reads it once at session start with `shadow` as its default, keeps the mode in `MB-manifest.json`, and judges only explore tests under `p50_interactivity`; see [Run a multi-branch session](../how-to/run-multibranch.md#environment). |
-| `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC` | `7200` | Initial server-boot budget written by the persistent-server lifecycle configuration helper. Actual benchmark launches synchronize this field to `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC`; this variable is not an additional benchmark deadline or a way to extend one. Non-benchmark lifecycle callers that do not perform that synchronization retain their own boot budget. |
 
 ### MLPerf agentic backend
 
@@ -1367,7 +1493,7 @@ harness requests, on the round's `PORT`, which the harness is given.
 | `MLPERF_TOKENIZER_DIR` | — (required) | Kimi-K3 fast-tokenizer directory the harness counts tokens with. Checked at preflight. |
 | `MLPERF_AGENTIC_FLOW` | `smoke_test` | `run_agentic.sh` flow: `smoke_test` (150 trajectories) or `full` (613). |
 | `AGENTIC_NUM_TRAJECTORIES` | Derived from the flow | Overrides the trajectory count. Sizes the benchmark timeout. |
-| `MLPERF_AGENTIC_HARDWARE` | `mi355x` | Hardware key passed to `run_agentic.sh`. |
+| `MLPERF_AGENTIC_HARDWARE` | The session's GPU type (`$GPU_TYPE`) | Hardware key passed to `run_agentic.sh`. With neither set, the point is refused in suite config. |
 
 Preflight also refuses a non-SGLang framework and a model path that is not
 Kimi. With `INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC` unset, the benchmark cap
@@ -1418,29 +1544,9 @@ See [Optimize an AgentX workload](../how-to/optimize.md#optimize-an-agentx-workl
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `INFERENCE_OPTIMIZER_CYCLE_HOURS` | Optional | `24.0` | Duration of one macro-cycle in hours. Multiplied by 60 to obtain `cycle_minutes` on the first session start. A malformed value raises `EnvValueError`. |
-| `INFERENCE_OPTIMIZER_BACKEND_ERROR_STREAK_THRESHOLD` | Optional | `5` | Consecutive backend errors per agent role before a `backend_unhealthy` event is recorded. A malformed value raises `EnvValueError`. |
 | `INFERENCE_OPTIMIZER_CYCLE_RELOOP_MIN_REMAINING_SEC` | Optional | `10800` | Absolute minimum remaining session seconds to justify opening a new macro-cycle. For bounded sessions the effective floor is `min(this, max_minutes * 60 * 0.15)` so shorter sessions are not unconditionally blocked. |
 | `INFERENCE_OPTIMIZER_KERNEL_IDLE_MAX_TICKS` | Optional | `3` | Consecutive no-work KERNEL_AGENT ticks before the phase winds down to CYCLE_END. Values below `1` are treated as `3`. A malformed value raises `EnvValueError`. |
 | `INFERENCE_OPTIMIZER_KERNEL_IDLE_MIN_SECONDS` | Optional | `600` | Wall-clock seconds a KERNEL idle streak must last before winding down to CYCLE_END. Values at or below `0` are treated as `600`. A malformed value raises `EnvValueError`. |
-
----
-
-## Plug selection
-
-Which implementation serves each plug socket (today `events`, progress reporting, and `native_builds`, the builds of a
-framework server that is built from its checkout) is chosen by layering, lowest
-first: the built-in `local` profile, the `plugs.resolved.json` of the session being resumed, `--plug-profile`,
-the manifest (`--manifest` or `HYPERLOOM_MANIFEST`), `HYPERLOOM_MANIFEST_OVERRIDES`, then `--plug` and `--plug-config`.
-With none of these set, a run uses the `local` profile, writes nothing to the session and prints nothing. See
-[Select plug implementations](../how-to/optimize.md#select-plug-implementations).
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `HYPERLOOM_MANIFEST` | Unset (the `local` profile) | Path of a JSON plug manifest (`"schema": "hyperloom.plugs/v1"`) laid over the profile. `--manifest` wins over it. An exported value changes which implementations every run in that shell uses, and a selection is recorded in the session and re-applied on resume. |
-| `HYPERLOOM_MANIFEST_OVERRIDES` | Unset (no overrides) | Path of a JSON file of the same shape laid over the manifest; only `--plug` and `--plug-config` win over it. Meant for a host that must adjust a run without editing the manifest. |
-
-A path that does not exist, a malformed file, an unknown socket or implementation, or a `${VAR}` that is unset and has no
-default stops the run with exit code 2 before any session is opened or changed.
 
 ---
 
@@ -1464,22 +1570,21 @@ bounds the session together with the spec's `budget.max_hours`; see
 | `HYPERLOOM_RUN_ID` | Always | Run identifier, no whitespace. |
 | `HYPERLOOM_RUN_CREATED_AT` | Always | Run creation time, ISO 8601 with a UTC offset or `Z`. |
 | `HYPERLOOM_STATE_DIR` | Always | Absolute path of the run's state directory on shared storage; must exist. |
-| `HYPERLOOM_MCP_PUBLIC_URL` | When sub-runs call back into the run | `http(s)` URL under which sub-runs reach the run's MCP server. No credentials, query or fragment. |
-| `HYPERLOOM_SANDBOX_TEMPLATES` | When a sandbox is hosted | JSON object of each role's templates by card count (a decimal key; the name is opaque), for example `{"measurement": {"1": "t1", "8": "t8"}, "dev": {"1": "d1", "8": "d8"}}`. `runner` is accepted as the older name of `measurement`. |
+| `HYPERLOOM_SANDBOX_TEMPLATES` | When a sandbox is hosted | JSON object of each role's templates by card count (a decimal key; the name is opaque), for example `{"measurement": {"1": "t1", "8": "t8"}, "dev": {"1": "d1", "8": "d8"}}`. |
 | `E2B_API_URL`<br>`E2B_SANDBOX_URL` | When a sandbox is hosted | Control-plane and data-plane `http(s)` URLs of the sandbox service, without credentials, query or fragment. |
-| `HYPERLOOM_SANDBOX_KEY_MEASUREMENT`<br>`HYPERLOOM_SANDBOX_KEY_SUBRUN`<br>`HYPERLOOM_SANDBOX_KEY_DEV` | Per hosted role | The sandbox API key of each role. Credentials. |
-| `HYPERLOOM_RESULT_ARCHIVE` | No | Unset means results are archived on the shared storage, in a directory the application chooses. Otherwise `s3://<bucket>/<prefix>`; the prefix may be empty and has no empty, `.` or `..` segment. A local path (`/x`, `file://...`) is refused: local means unset. |
-| `AWS_ACCESS_KEY_ID`<br>`AWS_SECRET_ACCESS_KEY` | When `HYPERLOOM_RESULT_ARCHIVE` is `s3://`, and always as a pair | Archive credentials. `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3` (an `http(s)` URL) and `AWS_REGION` (not a credential) are optional. |
+| `HYPERLOOM_SANDBOX_KEY_MEASUREMENT`<br>`HYPERLOOM_SANDBOX_KEY_DEV` | Per hosted role | The sandbox API key of each role. Credentials. |
 | `HYPERLOOM_GRANT_LIMITS` | No | JSON object of the totals the host granted the run: `max_sandboxes`, `max_gpus`, `max_runtime_sec` (whole numbers) and `gpu_hours` (a number), each at least 0 and each optional; other keys are ignored. A multi-branch session needs all four totals or none, and one that lends dev sandboxes or runs autonomous agents needs them. Removed from the environment once read. |
-| `HYPERLOOM_SANDBOX_WORKSPACE` | When a SaFE key reaches the sandbox service directly and its user is in more than one workspace; always for a `system-admin` key | The workspace every sandbox is created in, sent on each create as the metadata `agent-sandbox.io/workspace`; a create whose own metadata names a workspace keeps its own. Without it the service refuses such a key's creates with `workspace_required`, reported as `SandboxDenied` naming this variable. A Claw grant's key names its own workspace, so a Claw host leaves it unset and the creates are unchanged. Checked on every hosted run when set: whitespace or a control character refuses the run. Not a credential; removed from the environment once read, like every host-only input here. |
 | `HYPERLOOM_SOURCE_REPO`<br>`HYPERLOOM_SOURCE_SHA` | When the run starts measurement sandboxes (the application bootstrap always needs them) | The repository (`OWNER/NAME` or a git URL, no whitespace) and the full lowercase 40-hex commit id of the version the run executes; the sandbox runners fetch the same version. Checked when set; removed from the environment once read (the bootstrap script has already used them). |
-| `NODE_NAME`<br>`CLAW_SESSION_ID` | No | Physical node name and session id, read when set. |
+| `NODE_NAME`<br>`CLAW_SESSION_ID` | No | Physical node name and session id. The host-input reader leaves them in the environment for the code that reads them. |
 
 Once read, every host-only input above is removed from the process environment (`take_host_info`), so a child process started
 without an explicit `env=` does not inherit it; `HostInfo` holds the values and code passes them on. `NODE_NAME` and `CLAW_SESSION_ID`
-stay, because other code reads them. The sandbox keys and the archive credentials are held in an object that prints as
+stay, because other code reads them. The sandbox keys are held in an object that prints as
 `Secret(<redacted>)`, and are also on the credential list in `hyperloom.common.env_safety`. `HYPERLOOM_EVENTS_DIR`,
-`HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and `HYPERLOOM_MCP_TOKEN`, inputs of the retired single-session flow, are no longer
+`HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and `HYPERLOOM_MCP_TOKEN`, inputs of the retired single-session flow, and
+`HYPERLOOM_MCP_PUBLIC_URL`, `HYPERLOOM_SANDBOX_KEY_SUBRUN`, `HYPERLOOM_RESULT_ARCHIVE`, `AWS_ACCESS_KEY_ID`,
+`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and `HYPERLOOM_SANDBOX_WORKSPACE`, which no
+hosted run uses (a Claw grant's sandbox key names its own workspace), are no longer
 read or checked; a host that still sets them is harmless, since they are removed from the environment with the others and no
 child process inherits them.
 
@@ -1494,11 +1599,9 @@ output in `$HYPERLOOM_STATE_DIR/install.log` (a new file of each leg's, mode 066
 
 Each leg of a run may be another host account than the one before it, the accounts of the run sharing one group. Set up `HYPERLOOM_STATE_DIR` and `USER_DATA_PATH` as directories of that group with the setgid bit (`chmod 2775`), so that what is made below them takes the group; the entry warns on stderr, naming each, when one is not setgid. Before anything else, `app_bootstrap.sh` and then the entry check that this account can create and remove a file in each of them; one it cannot ends the run with `{"final": true, "returncode": 2, "error": ...}` naming the directory, the errno and the directory's owner and mode, except that a `HYPERLOOM_STATE_DIR` this account cannot write is said on stderr only, since `exit.json` cannot be written there. The session directory, its parent and the directories of its skeleton are made mode 2775 whatever the umask, and an existing one is never chmodded. What a leg creates in the session for the next leg to use is made 2775 for directories and 664 for files below storage set up to be shared (a setgid directory the group can write and others cannot), whatever the umask, and as the umask leaves it anywhere else (the session lock, the session's own `runtime/`, the coordinator database, `manifest.json`, the journal, the breakdown fragments, and the recipe KB below `USER_DATA_PATH/knowledge`); an existing file is opened or replaced by rename, never chmodded. A workspace that `make_session_dir` has to create gets its root and the install-owned `USER_DATA_PATH/runtime/` (where the installer writes what a run sources and runs) mode 2755, and so shares nothing below them: the group can enter them, only their owner can change what is in them. In a workspace ops set up, `runtime/` is made 2755 and `logs` 2775, and `runtime/recipe_kb` is ops's to make 2775. `manifest.json`, the journal, the breakdown fragments, `state.json`, the bring-up and timeline records and the coordinator database are 600 instead of 664 while they hold a credential (the operator's `--extra-env` or `--server-args`, a URL with userinfo included, can put one in `state.json` and `manifest.json`, and the message bus stores the launches that carry them; the pins are those the state records and those the run exports), and a leg of another account then cannot resume the session. While the session holds a credential (the pins the state records or the run exports), the coordinator database and the `-wal`, `-shm` and `-journal` files SQLite keeps beside it are not in the session directory: SQLite reaches a database by path, and any directory on that path in which another account of the group can rename entries would let it put a database of its own there while one is opened. They live in `${TMPDIR:-/tmp}/hyperloom-ledger-<uid>/<session id>-<hash of the id>/` (the id is the one `manifest.json` records, else `state.json`, else the name of the session directory: the ledger does not depend on the path the session is mounted at, and no earlier key needs migrating, since this ledger location is new), a directory of this account's mode 0700 (files 600), below directories only root or this account can write in (a sticky one, as `/tmp` is, counts). A `TMPDIR` that is not such a place (one the group can write in without the sticky bit, or another account's), a directory of that name that is another account's or wider, a link in the chain (a link that is there when the path is resolved is followed once, and the path used from then on is the resolved one; a link that appears after that, such as another account making the not yet existing `hyperloom-ledger-<uid>` a link of its own, is refused, never judged by its target), or a database or side file in it that is another account's, a link or cannot be narrowed, ends the open with `DatabaseNotPrivate` naming the entry, its owner and its mode; nothing is made before that, and what was made is removed. Each account has its own database: an account resuming a session with a credential starts with an empty one, so what the earlier legs' database recorded (the bus events, the task and lease records, the cursors) is not carried over, and a session that has run before is not resumed that way when no database is left in the session directory either: the resume is refused, naming `HYPERLOOM_LEDGER_DIR` (see that variable), and when one is left there (a leg without a credential made it) the resume guard inspects it, the run goes on on the empty ledger, and a log warning says the earlier database, which stays where it is, is not read; `state.json` carries the optimization state, and a database another account kept in its own temporary directory cannot be seen at all, which is why such a resume is refused. The database lives as long as that temporary directory does (a new container has none, and a resume of a session that has run is then refused), unless `HYPERLOOM_LEDGER_DIR` names a directory of this account's that outlives the container: see that variable, which also says what a one-id container needs for that. Only a session whose `--extra-env` or `--server-args` hold a credential gets this database; every other session keeps `storage/coordinator.db` in the session directory. A session with a credential does not package its database. A resume by another account is refused, naming the file, when it cannot read `manifest.json`, `state.json`, the journal or the database in the session directory, and a journal it cannot read is never replaced by a fresh one. A directory below `USER_DATA_PATH` that this account cannot create in (the model directory of a session, say) is refused with its path, owner and mode; it needs group write and the setgid bit (`chmod 2775`). A session an earlier release made keeps its 0700/0600 entries, which only their owner or root can open up. A hosted leg sets `HYPERLOOM_RUNTIME_DIR`, unless the host sets it, to a new mode-0700 directory below the container's temporary directory: the installer writes files there that later steps source and run, which must not be where another account of the group can replace them.
 
-`src/hyperloom/hosted/app_bootstrap.sh` starts a hosted run in an image without Hyperloom. It installs into the framework Python's environment when the account the app runs as can write it: the framework Python is asked whether this account can write `sys.prefix` and the `purelib`, `platlib` and `scripts` directories (each, or the nearest existing directory above it; `access()` says no on a read-only file system, root included). Otherwise (a uid other than root, an image mounted read-only) it installs into a virtual environment beside it, `${TMPDIR:-/tmp}/hyperloom-venv`, made by the framework Python with `--without-pip` and a `hyperloom-framework.pth` that adds the framework Python's site directories with `site.addsitedir`, so the venv sees the image's torch and ROCm stack that `install.sh` requires (`--system-site-packages` would not, for a framework that is itself a venv such as `/opt/venv`); the venv's own packages come first, and the framework's environment is not written. The stamp `.hyperloom-install` is in the environment the wheel went into, and that environment's Python runs the entry: the framework's, or the venv's, whose `bin` then leads `PATH` ahead of the framework's `bin` and which is `VIRTUAL_ENV`; the entry hands it to `install.sh`, which installs the runtime dependencies there. A restart of the same commit reuses the venv; another commit makes it anew (`venv --clear`). Nothing removes it: it goes with the container. The run ends with a final `exit.json` naming the cause when `TMPDIR` cannot be written, when `hyperloom-venv` there is not this account's own directory (a symlink, another owner), or when the framework Python cannot make the venv or the `.pth` file; a framework Python that does not run at all exits 1 without `exit.json`, as before, and the host restarts the run. `TMPDIR` is taken as it is, with no exec check: one mounted `noexec` still takes the venv and the entry starts, but the console scripts and extension modules installed there cannot run. The script is baked into the image: a change to it needs a rebuild.
+`src/hyperloom/hosted/app_bootstrap.sh` starts a hosted run in an image without Hyperloom. It installs into the framework Python's environment when the account the app runs as can write it: the framework Python is asked whether this account can write `sys.prefix` and the `purelib`, `platlib` and `scripts` directories (each, or the nearest existing directory above it; `access()` says no on a read-only file system, root included). Otherwise (a uid other than root, an image mounted read-only) it installs into a virtual environment beside it, `${TMPDIR:-/tmp}/hyperloom-venv`, made by the framework Python with `--without-pip` and a `hyperloom-framework.pth` that adds the framework Python's site directories with `site.addsitedir`, so the venv sees the image's torch and ROCm stack that `install.sh` requires (`--system-site-packages` would not, for a framework that is itself a venv such as `/opt/venv`); the venv's own packages come first, and the framework's environment is not written. The stamp `.hyperloom-install` is in the environment the wheel went into, and that environment's Python runs the entry: the framework's, or the venv's, whose `bin` then leads `PATH` ahead of the framework's `bin` and which is `VIRTUAL_ENV`; the entry hands it to `install.sh`, which installs the runtime dependencies there. A restart of the same commit reuses the venv; another commit makes it anew (`venv --clear`). Nothing removes it: it goes with the container. The run ends with a final `exit.json` naming the cause when `TMPDIR` cannot be written, when `hyperloom-venv` there is not this account's own directory (a symlink, another owner), or when the framework Python cannot make the venv or the `.pth` file; a framework Python that does not run at all exits 1 without `exit.json`, as before, and the host restarts the run. `TMPDIR` is taken as it is, with no exec check: one mounted `noexec` still takes the venv and the entry starts, but the console scripts and extension modules installed there cannot run. The script ships in the hosting layer (below): a change to it needs a new layer.
 
-`scripts/hosted_app_image/build.sh --tag <ref> [--base <image>] [--claude-version V] [--push]` builds that image: a framework base image (`--base`), the script as the image's command, the `hl-specialist` account for `HYPERLOOM_SPECIALIST_USER`, and the claude CLI that specialists spawn (`/usr/local/bin/claude` -> `/opt/claude-code`). The CLI's version is `--claude-version`; when it is not passed the build takes `latest`, so two builds of one tag can carry different CLI versions. Pass a version to pin it. The codex CLI is not installed separately: it comes with the wheel (`openai-codex-cli-bin`).
-
-The image is not required. `scripts/hosted_app_image/build_layer.sh --out <dir> [--claude-version V] [--ca-file PEM]` builds a layer directory `<dir>/<short sha>-claude<version>/` (`start.sh`, `app_bootstrap.sh`, `bin/claude`, and `ca.pem` with `--ca-file`), and `scripts/hosted_app_image/Dockerfile.layer` makes it a small image (the directory is its build context; the content is under `/layer`). The image also carries `/layer/bin/bwrap`, bubblewrap built from a pinned, checksummed source tarball and linked statically (musl), not setuid: it runs on any framework image and needs only unprivileged user namespaces; `build_layer.sh` itself does not put it in the directory. Neither of them puts `bin/unshare` in the layer: where the container's root mount is unbindable and the app is not root (an apptainer pool), the layer's bubblewrap runs only under `<layer>/bin/unshare`, a static util-linux `unshare` whose `--help` lists `--user`, `--map-current-user`, `--mount` and `--propagation`, which the deployment adds to the layer directory (see the `Can't bind mount ... Invalid argument` row under [Agent isolation](#agent-isolation)); without it the specialists are refused there. An application pod copies `/layer` into a volume with an init container (`cp -a /layer/. /opt/hyperloom-host/` into an `emptyDir`), and the main container runs `sh /opt/hyperloom-host/start.sh` on any framework image, unchanged. `start.sh` runs as the container's user (root, where it makes the specialist account) and reads only its own directory (the layer may be mounted read-only): it creates `hl-specialist` (uid/gid 2000) when missing where a process there can become that account, and otherwise makes no account and leaves the specialists to the layer's bubblewrap (below), names its own directory in `HYPERLOOM_HOST_LAYER`, puts `bin/claude` on `PATH`, writes a CA bundle (the image's plus `ca.pem`) to `${TMPDIR:-/tmp}/hyperloom-host/ca-bundle.pem` (directory 0755, file 0644, local to the container; nothing goes to the state dir) for `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` and `GIT_SSL_CAINFO`, makes the container's root mount private once, after the account is decided and right before the bootstrap (`mount --make-rprivate /`, so `bwrap` can bind `/` where the runtime marks the root unbindable; when that fails or the image has no `mount`, one line goes to stderr and the start goes on), and execs `app_bootstrap.sh`. The image must already have `git` and `bash`; `start.sh` refuses by name when one is missing and installs nothing. It makes the account only where it runs as root, the image has `setpriv`, the container's user namespace maps uid and gid 2000 (it reads `/proc/self/uid_map` and `/proc/self/gid_map`, and refuses, naming the map, one it cannot read) and root holds `CAP_KILL`, `CAP_SETGID` and `CAP_SETUID` (the capability bounding set in `/proc/self/status`, which is root's effective set in the application); uid 2000 must then not belong to another account. Where one of those does not hold (a container that maps only its root cannot switch the specialists to any other account), `start.sh` unsets `HYPERLOOM_SPECIALIST_USER`, says why in one line on stderr, and the specialists run under the layer's `bin/bwrap`, which the entry probes before anything runs (see [Agent isolation](#agent-isolation)); where the layer has no `bin/bwrap` either (a `build_layer.sh` directory alone has none), `start.sh` refuses, naming both reasons.
+`scripts/hosted_app_image/build_layer.sh --out <dir> [--claude-version V] [--ca-file PEM]` builds a layer directory `<dir>/<short sha>-claude<version>/` (`start.sh`, `app_bootstrap.sh`, `bin/claude`, and `ca.pem` with `--ca-file`), and `scripts/hosted_app_image/Dockerfile.layer` makes it a small image (the directory is its build context; the content is under `/layer`). The codex CLI is not installed separately: it comes with the wheel (`openai-codex-cli-bin`). The image also carries `/layer/bin/bwrap`, bubblewrap built from a pinned, checksummed source tarball and linked statically (musl), not setuid: it runs on any framework image and needs only unprivileged user namespaces; `build_layer.sh` itself does not put it in the directory. Neither of them puts `bin/unshare` in the layer: where the container's root mount is unbindable and the app is not root (an apptainer pool), the layer's bubblewrap runs only under `<layer>/bin/unshare`, a static util-linux `unshare` whose `--help` lists `--user`, `--map-current-user`, `--mount` and `--propagation`, which the deployment adds to the layer directory (see the `Can't bind mount ... Invalid argument` row under [Agent isolation](#agent-isolation)); without it the specialists are refused there. An application pod copies `/layer` into a volume with an init container (`cp -a /layer/. /opt/hyperloom-host/` into an `emptyDir`), and the main container runs `sh /opt/hyperloom-host/start.sh` on any framework image, unchanged. `start.sh` runs as the container's user (root, where it makes the specialist account) and reads only its own directory (the layer may be mounted read-only): it creates `hl-specialist` (uid/gid 2000) when missing where a process there can become that account, and otherwise makes no account and leaves the specialists to the layer's bubblewrap (below), names its own directory in `HYPERLOOM_HOST_LAYER`, puts `bin/claude` on `PATH`, writes a CA bundle (the image's plus `ca.pem`) to `${TMPDIR:-/tmp}/hyperloom-host/ca-bundle.pem` (directory 0755, file 0644, local to the container; nothing goes to the state dir) for `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS` and `GIT_SSL_CAINFO`, makes the container's root mount private once, after the account is decided and right before the bootstrap (`mount --make-rprivate /`, so `bwrap` can bind `/` where the runtime marks the root unbindable; when that fails or the image has no `mount`, one line goes to stderr and the start goes on), and execs `app_bootstrap.sh`. The image must already have `git` and `bash`; `start.sh` refuses by name when one is missing and installs nothing. It makes the account only where it runs as root, the image has `setpriv`, the container's user namespace maps uid and gid 2000 (it reads `/proc/self/uid_map` and `/proc/self/gid_map`, and refuses, naming the map, one it cannot read) and root holds `CAP_KILL`, `CAP_SETGID` and `CAP_SETUID` (the capability bounding set in `/proc/self/status`, which is root's effective set in the application); uid 2000 must then not belong to another account. Where one of those does not hold (a container that maps only its root cannot switch the specialists to any other account), `start.sh` unsets `HYPERLOOM_SPECIALIST_USER`, says why in one line on stderr, and the specialists run under the layer's `bin/bwrap`, which the entry probes before anything runs (see [Agent isolation](#agent-isolation)); where the layer has no `bin/bwrap` either (a `build_layer.sh` directory alone has none), `start.sh` refuses, naming both reasons.
 
 | Variable | Required | Description |
 |----------|----------|-------------|

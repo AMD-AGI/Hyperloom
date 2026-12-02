@@ -12,10 +12,9 @@ import os
 import shlex
 import sys
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Iterator
+from typing import TYPE_CHECKING, Any
 
 from hyperloom_common.coerce import to_unix
 from hyperloom_common.env import forge_explicitly_enabled
@@ -27,16 +26,6 @@ from hyperloom.common.perf_metric import (
     recorded_prompt_dataset,
 )
 from hyperloom_common.timeutil import now_iso
-from hyperloom.plugs import (
-    ManifestSources,
-    PlugError,
-    PlugHost,
-    ResolvedManifest,
-    activated,
-    builtin_registry,
-    resolve_manifest,
-)
-from hyperloom.plugs.resolved import read_resolved, write_resolved
 from hyperloom.orchestrator.phases.machine_state import bank_phase_segment
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.common.workload_defaults import (
@@ -68,57 +57,6 @@ _SYNTHETIC_MODE = "synthetic"
 _RESEARCH_SCOUT_INTERVAL = 3
 
 
-def resolve_plug_manifest(args: argparse.Namespace) -> ResolvedManifest:
-    """Resolve the plug manifest for this run and check it can start; exit 2 on a configuration error.
-
-    Reads and writes nothing in a session: it runs before the session is opened or seeded, so a refused flag leaves
-    nothing behind. On a resume, the ``plugs.resolved.json`` of the ``--resume-from`` directory is read back
-    before any flag is applied.
-    """
-    resume_from = getattr(args, "resume_from", None)
-    registry = builtin_registry()
-    try:
-        sources = ManifestSources(
-            profile=getattr(args, "plug_profile", None),
-            manifest_path=getattr(args, "plug_manifest", None) or os.environ.get("HYPERLOOM_MANIFEST") or None,
-            overrides_path=os.environ.get("HYPERLOOM_MANIFEST_OVERRIDES") or None,
-            cli_plugs=tuple(getattr(args, "plug", None) or ()),
-            cli_configs=tuple(getattr(args, "plug_config", None) or ()),
-            resumed=read_resolved(Path(resume_from).expanduser().resolve()) if resume_from else None,
-        )
-        manifest = resolve_manifest(registry, sources)
-        PlugHost(manifest, registry, session_dir=None).plan()
-    except PlugError as exc:
-        print(f"ERROR: plug configuration refused: {exc}", file=sys.stderr)
-        sys.exit(2)
-    return manifest
-
-
-def open_plug_host(manifest: ResolvedManifest, session_dir: Path) -> PlugHost:
-    """Bind a resolved ``manifest`` to the opened session.
-
-    A run that selects nothing (the built-in local profile) writes nothing to the session and prints nothing. A run
-    that selects something records the outcome in ``plugs.resolved.json`` and prints the ``Plugs`` line.
-    """
-    host = PlugHost(manifest, builtin_registry(), session_dir=session_dir)
-    host.plan()
-    if not manifest.is_builtin_default:
-        write_resolved(session_dir, manifest, host.fingerprint())
-        print(f"Plugs           : profile={manifest.profile} fingerprint={host.fingerprint()}")
-    return host
-
-
-@contextmanager
-def running_plug_host(host: PlugHost) -> Iterator[PlugHost]:
-    """Start ``host``, make it the process's current host, and close it on the way out."""
-    with activated(host):
-        try:
-            host.start()
-            yield host
-        finally:
-            host.close()
-
-
 def warn_without_target_gpu(args: argparse.Namespace) -> None:
     """Say on stderr that no target GPU was given, so the target analysis writes only its marker file."""
     if (getattr(args, "compare_against_gpu", None) or "").strip():
@@ -148,13 +86,6 @@ def resolve_model_display_name(args: argparse.Namespace) -> str:
     if override:
         return override
     return Path(str(getattr(args, "model", "") or "")).name
-
-
-# Bump when a change makes previously recorded measurements incomparable. Epoch 2 is the move of every round onto
-# inference_suite; epoch 3 judges AgentX evidence by the report mapper's ``valid_measurement`` constraint field. The
-# MLPerf client is a different AgentX workload, but it is opt-in: the backend name is what resume compares for it, so
-# a bump does not invalidate unchanged sessions of the other client.
-MEASUREMENT_EPOCH = 3
 
 
 def _requested_framework(args: Any) -> str:
@@ -212,7 +143,6 @@ def seed_grading(framework: str, benchmark_mode: str) -> dict[str, Any]:
 def fresh_measurement_fields(state: Any) -> dict[str, Any]:
     """The fields ``measurement_state_is_stale`` reads, for a blank state that keeps measuring like *state*."""
     return {
-        "measurement_epoch": MEASUREMENT_EPOCH,
         "benchmark_mode": str(getattr(state, "benchmark_mode", "") or ""),
         "agentx_backend": str(getattr(state, "agentx_backend", "") or ""),
         "prompt_dataset": recorded_prompt_dataset(state),
@@ -221,16 +151,9 @@ def fresh_measurement_fields(state: Any) -> dict[str, Any]:
 
 def measurement_state_is_stale(state: Any) -> str:
     """Return why a resumed session's measurements cannot anchor this run, or ``\"\"``."""
-    had_epoch = int(getattr(state, "measurement_epoch", 0) or 0)
-    if had_epoch < MEASUREMENT_EPOCH:
-        return (
-            f"session carries measurement epoch {had_epoch}, this build measures "
-            f"epoch {MEASUREMENT_EPOCH}; the recorded results come from a different "
-            "measurement path and cannot anchor or be compared against"
-        )
     want_mode = _benchmark_mode()
     had_mode = str(getattr(state, "benchmark_mode", "") or "")
-    if had_mode and had_mode != want_mode:
+    if had_mode != want_mode:
         return (
             f"session was measured in benchmark_mode={had_mode!r} but this run is "
             f"{want_mode!r}; the KEEP ledger keys on server args only, so the two "
@@ -921,7 +844,6 @@ def _seed_shared_state(
         **_phase_toggle_fields(args),
         conc_sweep_enabled=args.enable_conc_sweep,
         benchmark_mode=benchmark_mode,
-        measurement_epoch=MEASUREMENT_EPOCH,
         agentx_backend=agentx_backend,
         agentx_accuracy=not getattr(args, "no_agentx_accuracy", False),
         grading=seed_grading(framework, benchmark_mode),

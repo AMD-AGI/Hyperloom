@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import argparse
 import os
 import tempfile
 import unittest
@@ -21,10 +20,6 @@ from hyperloom.orchestrator.trace_analysis._kernel_classification import (
     _reusable_roots,
     classify_patchability,
     source_type_for,
-)
-from hyperloom.orchestrator.trace_analysis._kernel_roofline import (
-    _flydsl_kernel_params,
-    enrich_candidates_with_runtime_metadata,
 )
 
 
@@ -234,115 +229,6 @@ class TestKernelCategoryDerivation(unittest.TestCase):
         )
 
 
-class TestFlyDSLKernelParams(unittest.TestCase):
-    """FlyDSL-specific metadata enrichment for GEAK prompt construction."""
-
-    def _write_source(self, body: str) -> str:
-        tmp = tempfile.NamedTemporaryFile(
-            "w",
-            suffix=".py",
-            delete=False,
-            encoding="utf-8",
-        )
-        self.addCleanup(os.unlink, tmp.name)
-        tmp.write(body)
-        tmp.flush()
-        tmp.close()
-        return tmp.name
-
-    def test_env_passthrough(self) -> None:
-        env = {
-            "FLYDSL_AUTOTUNE_CACHE_DIR": "/tmp/flydsl-cache",
-            "FLYDSL_RUNTIME_ENABLE_CACHE": "1",
-        }
-        with mock.patch.dict(os.environ, env):
-            params = _flydsl_kernel_params("", "mi355x")
-            self.assertEqual(params["FLYDSL_AUTOTUNE_CACHE_DIR"], "/tmp/flydsl-cache")
-            self.assertEqual(params["FLYDSL_RUNTIME_ENABLE_CACHE"], "1")
-
-    def test_source_smem_marker_detected(self) -> None:
-        path = self._write_source(
-            "import flydsl.compiler as flyc\n"
-            "from flydsl.utils.smem_allocator import SmemAllocator\n"
-            "@flyc.kernel\n"
-            "def k(): pass\n"
-        )
-        params = _flydsl_kernel_params(path, "mi355x")
-        self.assertTrue(params.get("FLYDSL_USES_SMEM"))
-
-    def test_source_buffer_load_marker_detected(self) -> None:
-        path = self._write_source(
-            "import flydsl.expr as fx\nfrom flydsl.expr import rocdl\nx = fx.rocdl.make_buffer_tensor(In)\n"
-        )
-        params = _flydsl_kernel_params(path, "mi355x")
-        self.assertTrue(params.get("FLYDSL_USES_BUFFER_LOAD"))
-
-    def test_source_without_markers_omits_fields(self) -> None:
-        path = self._write_source("import flydsl.compiler as flyc\n@flyc.kernel\ndef k(): pass\n")
-        params = _flydsl_kernel_params(path, "mi355x")
-        self.assertNotIn("FLYDSL_USES_SMEM", params)
-        self.assertNotIn("FLYDSL_USES_BUFFER_LOAD", params)
-
-    def test_missing_source_does_not_raise(self) -> None:
-        params = _flydsl_kernel_params("/no/such/path.py", "mi355x")
-        self.assertEqual(params.get("FLYDSL_TARGET_ARCH"), "gfx950")
-        self.assertNotIn("FLYDSL_USES_SMEM", params)
-
-    def test_enrich_attaches_flydsl_params_only_for_flydsl(self) -> None:
-        path = self._write_source(
-            "import flydsl.compiler as flyc\n"
-            "from flydsl.utils.smem_allocator import SmemAllocator\n"
-            "@flyc.kernel\n"
-            "def k(): pass\n"
-        )
-        args = argparse.Namespace(
-            framework="sglang",
-            model_name="",
-            target_platform="mi355x",
-        )
-        flydsl_cand = {
-            "name": "k",
-            "source_file": path,
-            "source_type": "flydsl",
-        }
-        triton_cand = {
-            "name": "t",
-            "source_file": path,
-            "source_type": "triton",
-        }
-        enrich_candidates_with_runtime_metadata([flydsl_cand, triton_cand], args)
-        self.assertEqual(
-            flydsl_cand["kernel_params"]["FLYDSL_TARGET_ARCH"],
-            "gfx950",
-        )
-        self.assertTrue(flydsl_cand["kernel_params"]["FLYDSL_USES_SMEM"])
-        self.assertFalse(
-            any(k.startswith("FLYDSL_") for k in triton_cand["kernel_params"]),
-        )
-
-
-class TestCandidateEnvForwarding(unittest.TestCase):
-    """``FLYDSL_*`` env vars must be forwarded to GEAK candidate metadata."""
-
-    def setUp(self) -> None:
-        from hyperloom.orchestrator.actions.executors import trace_analyze
-
-        self.h = trace_analyze
-
-    def test_flydsl_and_existing_prefixes_allowed(self) -> None:
-        self.assertIn("FLYDSL_", self.h._CANDIDATE_ENV_PREFIXES)
-        for name in ("FLYDSL_AUTOTUNE_CACHE_DIR", "FLYDSL_RUNTIME_ENABLE_CACHE", "SGLANG_FOO", "TRITON_BAR"):
-            self.assertTrue(self.h._candidate_env_allowed(name), name)
-
-    def test_sensitive_keys_still_blocked(self) -> None:
-        self.assertFalse(self.h._candidate_env_allowed("FLYDSL_API_KEY"))
-        self.assertFalse(self.h._candidate_env_allowed("FLYDSL_SECRET_TOKEN"))
-
-    def test_unrelated_envs_still_rejected(self) -> None:
-        self.assertFalse(self.h._candidate_env_allowed("HOME"))
-        self.assertFalse(self.h._candidate_env_allowed("PATH"))
-
-
 class TestOrchestratorReusableRootsInSync(unittest.TestCase):
     """Orchestrator-side allowlist must stay in sync with the classifier."""
 
@@ -372,23 +258,6 @@ class TestFlyDSLPseudoOpIdentification(unittest.TestCase):
             source_type_for("pseudo_op::moe_fused_aiter", ""),
             "unknown",
         )
-
-
-class TestFlyDSLTargetArch(unittest.TestCase):
-    """FLYDSL_TARGET_ARCH comes from the shared board table, not a copy in this tool."""
-
-    def test_every_supported_board_gets_the_table_arch(self) -> None:
-        from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
-
-        for product, board in AMD_GPU_BOARDS.items():
-            self.assertEqual(
-                _flydsl_kernel_params("", product).get("FLYDSL_TARGET_ARCH"),
-                board.gfx,
-                product,
-            )
-
-    def test_an_unsupported_board_gets_no_arch(self) -> None:
-        self.assertNotIn("FLYDSL_TARGET_ARCH", _flydsl_kernel_params("", "mi250x"))
 
 
 if __name__ == "__main__":

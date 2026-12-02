@@ -11,7 +11,6 @@ analysis route resolves it.
 
 from __future__ import annotations
 
-import asyncio
 import shlex
 import stat
 from pathlib import Path
@@ -32,7 +31,7 @@ from hyperloom_multibranch.toolbox.local_hosted import (
     build_local_toolbox,
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req
+from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _Analysis
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom_multibranch.toolbox.tests.test_local_hosted import _require_tool_checkout
@@ -90,10 +89,7 @@ def _toolbox(tmp_path: Path, blackboard: LocalBlackboard, commit: str, repo: Pat
 
 async def _profile(toolbox: LocalHostedToolbox) -> TestResult:
     request_id = await toolbox.submit_test(req(kind=TestKind.PROFILE, purpose=Purpose.PROFILE))
-    await asyncio.wait_for(toolbox.drain(), 120)
-    entry = toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
-    return TestResult.from_document(entry.outcome["result"])
+    return await settled_result(toolbox, request_id, 120)
 
 
 @pytest.fixture

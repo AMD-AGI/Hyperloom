@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.coerce import to_str_list
+from hyperloom_common.coerce import first_text, to_str_list
 from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.common.perf_metric import (
     VERDICT_KEEP,
@@ -25,11 +25,13 @@ from hyperloom.orchestrator.measurement.runtime_findings import (
     CORRECTNESS_FIX_MAX_DROP_PCT,
     correctness_fix_refusal,
     load_runtime_findings,
+    restores_disabled_path,
 )
 
 from ....enablement.lane import takes_enablement_round
-from ....policy.gate import INTEGRATE_PATCH_PERMISSIVE_VERDICTS
+from ....knowledge.static_recon_checklist import STATIC_RECON_GAP_PREFIX
 from ....specialists.patch_safety import patch_targets_missing
+from ..patching._patch_sources import _done_field
 
 
 def _derive_lane(params: dict[str, Any]) -> str:
@@ -101,6 +103,34 @@ def _preflight_missing_targets(
     return records
 
 
+UNSWITCHED_BRIDGE_ADVISORY = (
+    "Put the relaxed gate behind its own environment switch that defaults OFF, so the tree behaves exactly as before "
+    "with no switch set, and declare it in framework_switches (switch, target, evidence)."
+)
+
+
+def _unswitched_bridge_refusal(
+    params: Mapping[str, Any],
+    done_payload: dict[str, Any] | None,
+    *,
+    patch_paths: list[Path],
+    switch_manifest: list[dict[str, Any]],
+) -> str:
+    """What makes this round an un-switched bridge patch; empty when it is no bridge or its bridge is switch-gated.
+
+    A bridge relaxes a gate that switches a path off. Behind a default-off switch, one that does not clear the KEEP
+    gate stays in the tree dormant as a lever explore can turn on next to later changes; without one it is reverted.
+    An enablement round is judged on runnability alone, so it is never refused here.
+    """
+    if not patch_paths or switch_manifest or params.get("enablement"):
+        return ""
+    finding = first_text(_done_field(done_payload, "resolves_finding"))
+    if restores_disabled_path(finding):
+        return f"it restores {finding}"
+    gap = first_text(params.get("gap_canonical_id"), _done_field(done_payload, "gap_canonical_id"))
+    return f"it bridges {gap}" if gap.startswith(STATIC_RECON_GAP_PREFIX) else ""
+
+
 _FIX_ACCURACY_UNAVAILABLE = "accuracy result unavailable"
 
 
@@ -168,35 +198,6 @@ def _fix_accuracy_refusals(accuracy_pass: bool | None) -> list[str]:
     if accuracy_pass is not True:
         return ["accuracy eval failed"]
     return []
-
-
-def _enforce_critic_gate(
-    shared_state: Any,
-    subject: str,
-) -> "dict[str, Any] | None":
-    """Enforce a permissive Critic verdict on ``subject`` before any side
-    effect; returns a ``rejected_by_critic`` dict on failure, else ``None``
-    when no SharedState is available or the verdict is permissive."""
-    if shared_state is None:
-        return None
-    try:
-        recorded = shared_state.get_specialist_patch_verdict(subject)
-    except AttributeError:
-        recorded = ""
-    if (recorded or "").lower() not in INTEGRATE_PATCH_PERMISSIVE_VERDICTS:
-        _detail = f"verdict {recorded!r}" if recorded else "no Critic verdict on record"
-        # No side effect has occurred yet; reject cleanly (nothing to revert).
-        return {
-            "status": "rejected_by_critic",
-            "specialist_task_id": subject,
-            "patches_applied": [],
-            "patches_reverted": [],
-            "reason": (
-                f"integrate_patch requires a permissive Critic verdict "
-                f"(approve/advise) for {subject!r}; {_detail}. Refusing to run."
-            ),
-        }
-    return None
 
 
 def _enablement_lane_closed_skip(params: Mapping[str, Any], shared_state: Any) -> "dict[str, Any] | None":

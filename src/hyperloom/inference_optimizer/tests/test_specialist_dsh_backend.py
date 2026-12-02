@@ -458,27 +458,21 @@ def _dsh_request(tmp_path: Path) -> dsh_launch.DshLaunchRequest:
     )
 
 
-def test_the_output_token_cap_reaches_the_dsh_specialist_patch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("raw", "cap"), [("64000", 64000), (None, None)])
+def test_the_output_token_cap_reaches_the_dsh_specialist_patch(
+    raw: str | None, cap: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A routed model whose output limit is below the harness default needs the cap on every request."""
     _pin_provider_env(monkeypatch, _OPENAI_ENV)
-    monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", "64000")
+    if raw is None:
+        monkeypatch.delenv("HYPERLOOM_DSH_MAX_TOKENS", raising=False)
+    else:
+        monkeypatch.setenv("HYPERLOOM_DSH_MAX_TOKENS", raw)
 
     launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
 
     patch = Path(launch.cmd[launch.cmd.index("--patch") + 1]).read_text(encoding="utf-8")
-    assert _gateway_model(patch)["maxTokens"] == 64000
-
-
-def test_the_dsh_specialist_patch_keeps_the_harness_default_cap_when_none_is_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pin_provider_env(monkeypatch, _OPENAI_ENV)
-    monkeypatch.delenv("HYPERLOOM_DSH_MAX_TOKENS", raising=False)
-
-    launch = dsh_launch.build_dsh_launch(_dsh_request(tmp_path), dict(_OPENAI_ENV))
-
-    patch = Path(launch.cmd[launch.cmd.index("--patch") + 1]).read_text(encoding="utf-8")
-    assert "maxTokens" not in _gateway_model(patch)
+    assert _gateway_model(patch).get("maxTokens") == cap
 
 
 def test_the_dsh_specialist_reaches_the_gateway_over_the_anthropic_messages_protocol(
@@ -515,9 +509,10 @@ def test_an_invalid_output_token_cap_fails_the_dsh_task(
 
 
 def _start_harness(
-    tmp_path: Path, env: dict[str, str], *, model: str = "claude-opus-5.5"
+    tmp_path: Path, env: dict[str, str], *, model: str = "claude-opus-5.5", **launch: Any
 ) -> tuple[dict[str, Any], str]:
-    """Start a harness runtime on a fake SDK; return what it was constructed with and its gateway route patch."""
+    """Start a harness runtime on a fake SDK, its launch naming ``launch`` beside the defaults; return what it was
+    constructed with and its gateway route patch."""
     from hyperloom_common.llm import deepseek_session
 
     seen: dict[str, Any] = {}
@@ -538,6 +533,7 @@ def _start_harness(
             reasoning_effort="high",
             env=env,
             request_timeout_sec=30.0,
+            **launch,
         ),
     )
     route_patch = next(Path(p) for p in seen["patches"] if Path(p).name == "hyperloom-gateway-route.yml")
@@ -586,24 +582,103 @@ def test_the_harness_runtime_is_routed_to_the_gateway_over_the_anthropic_message
     assert "gateway-key" not in text
 
 
-def test_the_output_token_cap_is_passed_to_the_harness_runtime(tmp_path: Path) -> None:
+def test_the_output_token_cap_rides_on_the_route_patch_only(tmp_path: Path) -> None:
+    """The runtime caps a request at the route's ``maxTokens`` and ignores the SDK's ``max_tokens`` beside it."""
     seen, text = _start_harness(
         tmp_path, {**_GATEWAY, "HYPERLOOM_DSH_MAX_TOKENS": "64000", "HYPERLOOM_DSH_CONTEXT_WINDOW": "1000000"}
     )
 
-    assert seen["max_tokens"] == 64000
     assert _gateway_model(text)["maxTokens"] == 64000
+    assert "max_tokens" not in seen
+
+
+def test_a_runtime_boots_the_profile_and_the_patches_its_launch_names_over_its_own_two(
+    tmp_path: Path,
+) -> None:
+    env = {"DEEPSEEK_BASE_URL": "https://gateway.invalid/v1", "HYPERLOOM_DSH_CONTEXT_WINDOW": "1000000"}
+    own = ["hyperloom-compaction.yml", "hyperloom-gateway-route.yml"]
+
+    seen, _ = _start_harness(tmp_path, env)
+    assert seen["profile"] == "sdk" and [Path(patch).name for patch in seen["patches"]] == own
+
+    extra = tmp_path / "extra.yml"
+    seen, _ = _start_harness(tmp_path, env, profile="sdk-minimal", patches=(extra,))
+    assert seen["profile"] == "sdk-minimal"
+    assert seen["patches"] == (*(str(tmp_path / "home" / name) for name in own), str(extra))
+
+
+#: The gateway a conversation's runtime is started with, as the environment of its launcher names it, and the model's
+#: window stated, so the gateway's model table is not read.
+_SESSION_GATEWAY = {
+    "OPENAI_BASE_URL": "https://gateway.invalid/v1",
+    "OPENAI_API_KEY": "gateway-key",
+    "HYPERLOOM_DSH_CONTEXT_WINDOW": "1000000",
+}
+
+
+def test_a_conversation_s_home_keeps_the_sessions_a_later_process_resumes(tmp_path: Path) -> None:
+    home = tmp_path / "workspace" / ".dsh"
+    kept = home / "sessions" / "ws" / "session-0" / "session.v4.jsonl"
+    kept.parent.mkdir(parents=True)
+    kept.write_text('{"type": "session"}\n', encoding="utf-8")
+    request = dsh_launch.DshSessionHome(home, "deepseek-v4-flash", "be careful", disabled=("tool-ask-user",))
+
+    boot = dsh_launch.prepare_session_home(request, {**_SESSION_GATEWAY, "HYPERLOOM_DSH_MAX_TOKENS": "64000"})
+
+    assert kept.read_text(encoding="utf-8") == '{"type": "session"}\n' and boot.env_additions == {}
+    assert (home / "AGENTS.md").read_text(encoding="utf-8") == "be careful"
+    assert oct(home.stat().st_mode & 0o777) == "0o700" and oct(boot.patch.stat().st_mode & 0o777) == "0o600"
+    text = boot.patch.read_text(encoding="utf-8")
+    rows = _patch_rows(text)
+    assert rows["session-persistence-jsonl"]["config"]["compression"] == "none"
+    assert rows["agent-default-model"]["config"]["model"] == "deepseek-v4-flash"
+    assert rows["agent-instructions"]["config"]["maxBytes"] > len("be careful")
+    assert rows["tool-ask-user"]["disabled"] is True
+    # The patch is laid over the runtime's own, so it declares the gateway route again, with the same cap.
+    assert _gateway_model(text)["maxTokens"] == 64000
+    with pytest.raises(SpecialistAgentUnavailableError, match="OPENAI_BASE_URL"):
+        dsh_launch.prepare_session_home(request, {})
+
+
+@pytest.mark.parametrize(("asked", "declared"), [("long", "long"), ("", None)])
+def test_a_conversation_s_route_keeps_a_prompt_cached_for_as_long_as_its_home_asks(
+    tmp_path: Path, asked: str, declared: str | None
+) -> None:
+    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", cache_retention=asked)
+
+    boot = dsh_launch.prepare_session_home(request, _SESSION_GATEWAY)
+
+    route = _patch_rows(boot.patch.read_text(encoding="utf-8"))["llm-pi-ai"]["config"]["providers"]["gateway"]
+    assert route.get("cacheRetention") == declared
+
+
+def test_a_conversation_s_mcp_servers_read_their_headers_from_variables_only_the_runtime_sees(
+    tmp_path: Path,
+) -> None:
+    server = {"type": "http", "url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer ${MCP_TOKEN}"}}
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"hyperloom": server}}), encoding="utf-8")
+    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", mcp_config_path=str(config))
+
+    boot = dsh_launch.prepare_session_home(request, {**_SESSION_GATEWAY, "MCP_TOKEN": "s3cret"})
+
+    text = boot.patch.read_text(encoding="utf-8")
+    assert boot.env_additions == {"HYPERLOOM_DSH_MCP_ENV_0": "Bearer s3cret"} and "s3cret" not in text
+    row = _patch_rows(text)["mcp-hyperloom"]
+    assert (row["config"]["serverName"], row["config"]["url"]) == ("hyperloom", "http://127.0.0.1:9/mcp")
+    with pytest.raises(SpecialistAgentUnavailableError, match="unset environment variable 'MCP_TOKEN'"):
+        dsh_launch.prepare_session_home(request, _SESSION_GATEWAY)
 
 
 def test_the_harness_route_declares_the_window_and_cap_the_gateway_reports_for_the_model(
     tmp_path: Path, gateway_reads: list[tuple[str, str]]
 ) -> None:
     """Compaction triggers on the declared window, so a 200K model must not be declared with 1M."""
-    seen, text = _start_harness(tmp_path, dict(_GATEWAY), model="claude-sonnet-5.5")
+    _, text = _start_harness(tmp_path, dict(_GATEWAY), model="claude-sonnet-5.5")
 
     model = _gateway_model(text)
     # The deployment that reports less wins.
-    assert (model["contextWindow"], model["maxTokens"], seen["max_tokens"]) == (200_000, 64_000, 64_000)
+    assert (model["contextWindow"], model["maxTokens"]) == (200_000, 64_000)
     assert gateway_reads == [("https://gateway.invalid/Unified/model/info", "gateway-key")]
 
 
@@ -624,10 +699,10 @@ def test_a_stated_window_and_cap_are_declared_without_reading_the_gateway(
 def test_a_stated_cap_wins_over_the_cap_the_gateway_reports(
     tmp_path: Path, gateway_reads: list[tuple[str, str]]
 ) -> None:
-    seen, text = _start_harness(tmp_path, {**_GATEWAY, "HYPERLOOM_DSH_MAX_TOKENS": "32000"}, model="claude-sonnet-5.5")
+    _, text = _start_harness(tmp_path, {**_GATEWAY, "HYPERLOOM_DSH_MAX_TOKENS": "32000"}, model="claude-sonnet-5.5")
 
     model = _gateway_model(text)
-    assert (model["contextWindow"], model["maxTokens"], seen["max_tokens"]) == (200_000, 32_000, 32_000)
+    assert (model["contextWindow"], model["maxTokens"]) == (200_000, 32_000)
 
 
 @pytest.mark.parametrize("model", ["glm-5.3-flash", "not-served"])
@@ -791,7 +866,6 @@ def test_the_specialist_executor_pins_the_dsh_cli_for_a_deepseek_selection(
         claude_model="claude-opus-4-6",
         codex_model="gpt-5.5",
         specialist_model=None,
-        specialist_max_turns=3,
         specialist_mcp_config=None,
     )
 
@@ -816,7 +890,6 @@ def test_the_specialist_executor_refuses_to_start_without_a_dsh_cli(
         claude_model="claude-opus-4-6",
         codex_model="gpt-5.5",
         specialist_model=None,
-        specialist_max_turns=3,
         specialist_mcp_config=None,
     )
 

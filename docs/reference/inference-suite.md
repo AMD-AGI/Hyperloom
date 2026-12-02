@@ -32,7 +32,21 @@ gives the base:
 3. the framework's cookbook: the SGLang cookbook, the vLLM recipes site, or
    ATOM's catalog (fixed workloads only);
 4. for a fixed workload only, the default table shipped in
-   `src/inference_suite/recipe/defaults/table.yaml`.
+   `src/inference_suite/recipe/defaults/table.yaml`: the framework's row for the
+   architecture the session's card reports (the query's `gfx`), else the
+   framework's fallback row (`--trust-remote-code` alone), with a warning that
+   names the architecture no row was tuned for, or that the architecture is
+   unknown when the session read no card.
+
+A recipe serves only the board it was tuned on, compared by name: an InferenceX
+point whose runner stands for that board, an SGLang cookbook cell or AgentX
+launch whose `hw` is that board, an SGLang page block whose nearest heading
+naming exactly one board (of those the cookbook's cells name, and the session's)
+names it, a whole word in any case, an ATOM catalog entry whose runner label has
+it as one of its dash-separated words, and an ATOM page block whose nearest
+heading naming an MI board names it. A recipe tuned on another board, however
+alike, is not taken; to run it, write it as a launch script and pass that as
+`--reference-script`.
 
 An AgentX session that no recipe and no `--reference-script` serves is refused.
 When a source cannot be read, a fixed session runs the default table, unless
@@ -71,9 +85,16 @@ two (`-tp 8`, `--tp 8`).
 
 A launch script, frozen base or default row that needs more GPUs than `--gpus` is
 refused, naming both counts.
-A frozen base resolved for another model, workload or framework, or for a board
-of another architecture or HBM capacity than the session's, is refused, naming both
-values.
+A frozen base resolved for another model, workload or framework is refused,
+naming both values. So is one resolved for another board, unless both its query
+and the session's record the card they ran on (`gfx` and `memory_mib`) and the two
+agree; a base frozen before queries recorded the card serves its own board alone.
+
+The query (`query` in `base_launch.json`, and `resolve --query`) names the model,
+framework, board, workload, concurrencies, TP, EP and sequence shape, and the card
+the session read: its architecture `gfx` and memory size `memory_mib`, both `null`
+when the session read no card. A query written before those two keys existed reads
+them as `null`. The query is not part of the digest.
 
 An InferenceX entry of the session's model that its config cannot place (a runner
 on no board label, a missing key) is that entry's miss; entries of other models are
@@ -156,7 +177,9 @@ that set each flag and environment variable and what it overrode:
    A round whose test has a boot budget (`deadlines.boot_budget_sec`, from a
    run's `--boot-budget-sec`) sets it to the budget plus 3600 s when that is
    longer, the same headroom over the boot limit, so the 10800 s is not above
-   such a round's boot;
+   such a round's boot; and, for SGLang, `SGLANG_CUDA_COREDUMP_BEFORE_CRASH=0`:
+   a round's processes write no core dump, so the 60 s a crashing server
+   otherwise waits for its workers' GPU core dumps would only hold the cards;
 6. the runner's layer: the environment and floors a host needs, and the
    framework's metrics switch (`--enable-metrics` for SGLang; vLLM and ATOM need none)
    when the round samples KV telemetry;
@@ -165,9 +188,10 @@ that set each flag and environment variable and what it overrode:
 Neither the operator's nor the candidate's layer may set what the guard or the
 runner owns, nor, under a golden layer, what golden owns
 (`golden_owned_touched`); such a layer is refused, not overridden. The ready
-timeout is the exception: recipes raise it for a slow start and a round's
-operator layer re-states its base's environment, so whatever a layer sets, the
-guard's value replaces it and `launch.json` records whose value it replaced.
+timeout and the core-dump switch are the exception: recipes raise the timeout
+for a slow start and a round's operator layer re-states its base's environment,
+so whatever a layer sets, the guard's value replaces it and `launch.json`
+records whose value it replaced.
 
 The golden layer carries a base's golden acceptance length (speculative decoding
 draft and simulation settings) as its own record. An AgentX session runs a GSM8K
@@ -181,6 +205,20 @@ as `--benchmark-duration`. The harness's `agentx` scenario holds the replay to 9
 latency coverage of that duration, so no request count bounds it. Below 900 s, the
 scenario's minimum, the round adds `--unsafe-override`; use 600 s or 900 s for
 quick tests.
+
+Building the replay's dataset (tokenizer, trace corpus, aiperf's mmap files)
+takes the client minutes. While the round boots its server, it runs the same
+client against no server to build the dataset into aiperf's dataset cache,
+`client/aiperf_dataset_cache/` (`AIPERF_DATASET_MMAP_CACHE_DIR`, recorded in the
+client env of `launch.json`), and stops it once the cache holds the dataset or the
+server is ready. The replay then restores the dataset from the cache instead of
+building it while the GPUs wait, and the report's `agentx.dataset_cache_hit` says
+whether it did. A prep that fails or is stopped first leaves no cache, and the
+replay builds the dataset itself as before; the round never fails for it. The
+prep logs to `client/agentx_prep.log`; its scratch directory,
+`client/agentx_prep/`, is removed once it stops. The round removes the cache
+however it ends, completed, failed or cancelled, before or after its server is
+ready, so the run directory it leaves never holds the dataset. A `reuse` or `external` round, which boots no server, runs no prep and leaves the replay on aiperf's own dataset cache.
 
 A fixed round sends InferenceX's random prompts of `ISL` tokens, each answered to
 exactly `OSL` tokens. A point that sets `DATASET_PATH`, an absolute path to a JSONL
@@ -257,9 +295,15 @@ listens on (`port_in_use`) and GPUs that `amd-smi` does not list or that another
 process holds (`gpus_unavailable`, naming each GPU, its amd-smi card and its holder; a
 round's GPU numbers are the machine's card numbers the server gets as
 `ROCR_VISIBLE_DEVICES`, matched to amd-smi cards through their KFD node; the server's
-`HIP_VISIBLE_DEVICES` numbers those cards from 0). A process holds a card when `amd-smi process` reports more than 1 GiB
-of VRAM for it there, or reports none at all: every ROCm process opens all cards and
-keeps up to a few MiB of page tables and runtime context on each, which does not count.
+`HIP_VISIBLE_DEVICES` numbers those cards from 0). A process holds a card when it has
+more than 1 GiB in `/sys/class/kfd/kfd/proc/<pid>/vram_<gpu_id>` for that GPU: every
+ROCm process opens all cards and keeps up to a few MiB of page tables and runtime
+context on each, which does not count. In a container, the GPU nodes whose `gpu_id`
+the kernel refuses are left out and the readable ones are numbered in order.
+`amd-smi process`'s figure, which for a process that opened several cards repeats one
+number on each, decides only when that kernel list cannot be read (the reason is
+logged): then a process holds a card when amd-smi reports more than 1 GiB of VRAM for
+it there, or reports none at all.
 Hyperloom stops
 the session on the first `gpus_unavailable` with `stop_reason=host_gpus_unavailable`.
 
@@ -335,7 +379,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 |---|---|
 | `config.yaml` | The round's config (`inference-suite-config/1`), stored verbatim. |
 | `launch.json` | The exact launch (`inference-suite-launch/1`), with the base it was composed on. |
-| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/2`). Written last. |
+| `report.json` | What the round measured, or the step it failed at (`inference-suite-report/3`). Written last. |
 | `server.log` | The server's log. A `boot` or `reuse` round copies the bytes logged during the round and records their range. |
 | `server_ready_at` | `<ready unix time> <boot seconds>`; `0` boot seconds for a reused server. |
 | `server_boot_active_at` | `<unix time>`: the last time the booting server was seen working without a log line: its processes used at least a quarter of a CPU, or grew their resident memory (`VmRSS`) or the bytes they read (`rchar` + `read_bytes`) by at least 64 MiB per 10 s. The round rewrites it on each such sighting, so a watcher of the run directory sees the boot write. Memory or read growth is progress: it restarts the silence like a log line, and only the boot budget bounds it (memory is read because pre-faulting a file mapped from a network filesystem grows neither IO counter). A boot that neither logs, grows nor uses a quarter of a CPU for `pre_ready_silence_sec` ends as `server_silent_before_ready`; so does one that neither logs nor grows for 3600 s however busy its processes are, as a spinning collective is busy too. A reading that cannot be taken never counts. |
@@ -343,8 +387,8 @@ One round writes one run directory and leaves it unchanged once the round ends.
 | `phase_marks.json` | The instants the round passed from one phase to the next. |
 | `kv_metrics.json`, `agentx_timeline.jsonl` | KV-cache samples and the AgentX request timeline. |
 | `power.json` | Every power reading the node gave over the whole round; see [Power](#power). |
-| `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count. See [Checkpoint prefetch](environment-variables.md#checkpoint-prefetch). |
-| `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
+| `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables.md#checkpoint-prefetch)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables.md#checkpoint-prefetch). |
+| `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
 | `eval/` | `stdout.log`, `stderr.log`, lm-eval's `results_<time>.json`, `hyperloom_eval_probe.json` and `definition.json`. |
 | `profile/` | `torch_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
 
@@ -437,6 +481,7 @@ A round that did not complete names one `failed_step`:
 | Server | `server_exited_before_ready`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |
+| Profile | `profile_refused` |
 | Any | `round_timeout`, `deadline_exhausted`, `cancelled`, `teardown_incomplete` |
 
 Every metric key is fixed: a metric nobody measured is `null`, never `0`. An eval
@@ -446,6 +491,5 @@ An AgentX round's counts are recounted from `profile_export.jsonl`, except
 `context_overflow`: the profiling requests aiperf skipped because the server
 refused them as longer than the context it serves. aiperf keeps those out of the
 export and every metric, so the count is read from its summary,
-`profile_export_aiperf.json`. A report of the previous schema,
-`inference-suite-report/1`, still reads, with `context_overflow` `null`.
+`profile_export_aiperf.json`.
 

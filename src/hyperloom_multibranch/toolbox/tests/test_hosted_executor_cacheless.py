@@ -5,18 +5,16 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 
-import pytest
 
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestResult, Validity
-from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig
+from hyperloom.measure.tests.hosted_fixtures import Rig
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import build, req
+from hyperloom_multibranch.toolbox.tests.helpers import build, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from inference_suite.contracts import RunLayout
 from inference_suite.tests.test_compose import _launch
@@ -49,14 +47,6 @@ class _LoggingBackend:
         return outcome
 
 
-@pytest.fixture
-def rig(tmp_path: Path):
-    made = make_rig(tmp_path)
-    yield made
-    made.backend.close()
-    made.provider.close()
-
-
 async def _run(
     tmp_path: Path, r: Rig, log: str, kind: WorkloadKind, purpose: Purpose, report: str | None = None
 ) -> TestResult:
@@ -66,10 +56,7 @@ async def _run(
     tb = build(tmp_path, executor=executor, planner=PointPlanner(point), policy=POLICY, workload_kind=kind)
     await tb.toolbox.start()
     request_id = await tb.toolbox.submit_test(req(purpose=purpose))
-    await asyncio.wait_for(tb.toolbox.drain(), 60)
-    entry = tb.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None
-    return TestResult.from_document(entry.outcome["result"])
+    return await settled_result(tb.toolbox, request_id)
 
 
 async def test_an_agentx_baseline_on_a_cacheless_server_is_refused(tmp_path: Path, rig) -> None:

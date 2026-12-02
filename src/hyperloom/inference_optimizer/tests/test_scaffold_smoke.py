@@ -13,7 +13,6 @@ import pytest
 import hyperloom.inference_optimizer
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection, open_connection
-from hyperloom.orchestrator.bus.storage.schema import SCHEMA_VERSION, ensure_schema
 
 
 def test_package_version_matches_metadata():
@@ -66,21 +65,8 @@ def test_open_connection_applies_wal_and_schema(tmp_path):
         assert mode.lower() == "wal"
         cur = conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
         tables = {row["name"] for row in cur.fetchall()}
-        for required in ("leases", "events", "cursors", "tasks", "schema_version"):
+        for required in ("leases", "events", "cursors", "tasks"):
             assert required in tables, f"missing table: {required}"
-        (version,) = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
-        assert version == SCHEMA_VERSION
-    finally:
-        conn.close()
-
-
-def test_ensure_schema_is_idempotent(tmp_path):
-    db = _new_db(tmp_path)
-    conn = open_connection(db)
-    try:
-        ensure_schema(conn)
-        ensure_schema(conn)
-        assert [row[0] for row in conn.execute("SELECT version FROM schema_version")] == [SCHEMA_VERSION]
     finally:
         conn.close()
 
@@ -111,7 +97,7 @@ async def test_sqlite_connection_async_transaction_atomic(tmp_path):
         async with sc.transaction() as cur:
             cur.execute(
                 "INSERT INTO events(msg_id, from_agent, to_agent, topic, payload, ts) VALUES (?,?,?,?,?,?)",
-                ("m-tx", "Critic", "Orchestration", "review_verdict", "{}", "t"),
+                ("m-tx", "Coordinator", "Orchestration", "delegated_result", "{}", "t"),
             )
             cur.execute(
                 "INSERT INTO cursors(agent, last_processed_seq) VALUES (?,?)",

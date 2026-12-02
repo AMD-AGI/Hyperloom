@@ -78,8 +78,7 @@ async def test_a_result_the_blackboard_refused_is_kept_and_written_after_the_res
         return sinks[0]
 
     rig = build(tmp_path, wrap_sink=wrap)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     assert (await rig.blackboard.record(request_id)).result is None
     entry = rig.toolbox._log.get(request_id)
     assert entry is not None and entry.unwritten
@@ -99,8 +98,7 @@ async def test_tick_retries_an_outcome_the_blackboard_refused_earlier(tmp_path: 
         return sinks[0]
 
     rig = build(tmp_path, wrap_sink=wrap)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     sinks[0].down = False
     await rig.toolbox.tick()
     assert (await rig.blackboard.record(request_id)).result is not None
@@ -127,8 +125,7 @@ async def test_the_quarantine_list_is_read_back_from_the_blackboard_on_start(tmp
 
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "bad"), lambda j: ok(j, "good")])
     rig = build(tmp_path, executor=executor)
-    await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    await rig.submit_drain(req())
     again = build(tmp_path)
     await again.toolbox.start()
     assert again.toolbox.quarantined == {"bad"}

@@ -25,24 +25,26 @@ The session directory is created under `USER_DATA_PATH` and its path is printed 
 ## Environment
 
 Every variable below is checked before anything is created: a missing or malformed one fails the command with no
-session directory left behind. One step runs later, in the new session before PRELUDE: on a local session the publish
-of the inference_suite staging into the runner cache, which fails the command (exit 1) with the session directory left
-behind when that directory cannot be written.
+session directory left behind. Two steps run later, in the new session before PRELUDE: the read of
+the session's card (from the machine, or the recording `HYPERLOOM_RUNNER_GPU_CARD` names with `--measurement
+hosted`), which fails the command (exit 1) with the session directory left behind when the cards cannot be described
+or are not one kind; and on a local session the publish of the inference_suite staging into the runner cache, which
+fails it the same way when that directory cannot be written.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `HYPERLOOM_RSI_ARCHIVE` | yes | Writable shared directory the session reads its predecessors from and archives its search tree in. No default. |
 | `HYPERLOOM_RUNNER_CACHE` | with `--measurement hosted` | This host's runner cache directory, which holds the inference_suite staging every test runs. Hosted: an absolute path on storage the measurement sandboxes mount, no default. Local: `/runner-cache` when unset, and it must be writable. |
+| `HYPERLOOM_RUNNER_GPU_CARD` | with `--measurement hosted` | A recording of `amd-smi static --json` on a node the measurement sandboxes run on, which the session takes its card from (see `--gpu-type` below and [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md#app-host)). Read in the new session, as said above. A local session reads its own cards and ignores it. |
 | `INFERENCE_SUITE_TOOL_CACHE` | no | The tool cache `install.sh` staged the pinned InferenceX client in, which every test runs. Default `inference-suite-tools` under the dependency cache. Without a staging there that verifies, the command fails, naming `python -m inference_suite stage --tool-cache <dir>`. |
 | `KB_STORE_URL`, `KB_STORE_TOKEN` | no | Both set: PRELUDE reads warm-start leads from the Recipe KB and CLOSE writes the final recipe back. Neither set: no Recipe KB. Only one set is refused. |
 | `HYPERLOOM_KB_URL`, `HYPERLOOM_KB_TOKEN` | no | The Experience KB: the workspace's loopback service, whose URL and token `hyperloom-setup` writes into the workspace `.env`. Export them as the other variables here: `hyperloom-multibranch` reads no `.env`. Set: the briefs and the learnings tool recall past sessions' tests and learnings from it, and CLOSE writes this session's there; what the service does not take waits in the spool beside its data. A loopback service that is not serving is started before the session and left serving after it; one serving with other settings is not restarted. A service that cannot start, or a URL without its token, logs a warning and the session runs without it. Unset: no Experience KB. |
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
-The short-prompt and long-context consistency checks are on by default and, when a test runs them, run on its own
-server, reading a prompt set staged in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_SHORT_PROMPTS`
-names the short-prompt set's key and `HYPERLOOM_LONG_CONTEXT` the long-context set's; `off` turns that check off.
-Unset, each uses the session model's own set: the local measurement stages it when it is missing, `--measurement
+The long-context check is on by default and, when a test runs it, runs on its own server, reading a prompt set staged
+in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_LONG_CONTEXT` names the set's key; `off` turns the
+check off. Unset, it uses the session model's own set: the local measurement stages it when it is missing, `--measurement
 hosted` runs the check only when it is already staged. A named set that is not staged refuses the measurement before
 any test starts.
 
@@ -63,6 +65,21 @@ throughput verdict.
 agent CLI the specialists run must be installed: on `PATH`, or, for `claude`, in `~/.local/bin`, where `install.sh`
 puts it (only a shell that sourced the kernel-agent env file has that on `PATH`). `--measurement hosted` also needs the grant variables its help lists
 (see [Hosted run inputs](../reference/environment-variables.md#hosted-run-inputs)).
+
+The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
+names one, as it does for `hyperloom optimize`. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
+onboarding of an autonomous branch's agent, on the DeepSeek Harness: it needs the `deepseek` extra and the
+`OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
+specialist's harness runtime is the one the extra installs. A harness specialist works as a `claude` one does: one
+conversation across turns, woken with what arrives for its branch, resumed after a crash or an idle end from the
+session log its runtime keeps in the branch's `session/.dsh`, with the session's tools as its MCP server and its token
+spend priced at the harness model's rates. It runs with the harness's own sandbox off, in the sandbox its launch is
+given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
+agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
+checkout. The judge, the patch resolver, the fix critic and the playbook author of a harness session ask the same model
+at the same gateway, so the session needs the harness's configuration alone; a session on `claude` or `codex` asks
+them on the Anthropic line (`CLAUDE_MODEL`). A harness session whose gateway is not configured is refused before
+anything is created.
 
 Before a test that carries patches is given a sandbox or cards, its toolbox byte-compiles every Python file the patch
 stack changes and imports each patched component on CPU, with no GPU visible (the merge smoke). A file that does not
@@ -153,6 +170,13 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
+- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes, the Recipe KB, the
+  TraceLens arch spec the analyses read), in any case; any name is accepted. The facts come from the card itself: when
+  the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
+  the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
+  that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the
+  session before PRELUDE (exit 1), naming each kind. A `--gpu-type` other than the card's own label (`mi355x` for an
+  AMD Instinct MI355X) is kept and logged as a warning that names both.
 - **AgentX objective:** `--agentx-objective p50_interactivity|total_token_throughput` (default
   `p50_interactivity`) names the round metric an AgentX session keeps on: `e2e_norm_intvty_p50`, or
   `total_token_throughput` (per server; a session's TP is fixed, so it ranks changes as the per-GPU figure does). A
@@ -181,8 +205,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   gives a launch file.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4). A negative or non-finite limit is a usage error.
-- **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default 2; a
-  specialist's branch only, the integration branch's K is bounded by `--max-parallel-tests`),
+- **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
+  `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
+  raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
   `--dev-leases`, `--judge-interval-sec` (default 600, must be positive), `--measurement local|hosted`.
 - **Concurrency sweep:** `--[no-]enable-conc-sweep` (on by default), `--conc-sweep-concs C1,C2,...` and
   `--conc-sweep-parallel N` (see [Concurrency sweep after CLOSE](#concurrency-sweep-after-close)).
@@ -222,8 +247,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
   the session recorded no baseline, was to stop once its map was made, already spent the GPU hours EXPLORE has under
   `--max-gpu-hours`, or is past that deadline; the restart then finishes it with `final-only`. It is refused too,
-  with one warning naming the field, when the baseline was measured on another build, `MEASUREMENT_EPOCH`, image,
-  base launch or runner template card count than the restart would measure on, as recorded in
+  with one warning naming the field, when the baseline was measured on another image, base launch or runner template
+  card count than the restart would measure on, as recorded in
   `MB-toolbox/baseline-environment.json` when the first baseline test was accepted. The application's node and account
   are not compared: a reschedule changes them by design, and the tests run in the grant. The restart ends the
   measurement sandboxes the earlier start left running in the grant before it measures anything, and EXPLORE ends by
@@ -233,12 +258,14 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  ran on another build, is still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
+  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
   any other `run` option is given beside `--resume`.
 
-A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`.
+A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
+tree that wrote it.
 
 ## Concurrency sweep after CLOSE
 

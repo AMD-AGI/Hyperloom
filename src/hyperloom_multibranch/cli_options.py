@@ -12,11 +12,11 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_EP
 from hyperloom.common.concurrencies import parse_concurrencies
-from hyperloom.inference_optimizer.framework_registry import native_component
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
@@ -46,15 +46,9 @@ from inference_suite.contracts import BaseLaunchError
 PROG = "hyperloom-multibranch"
 MAX_PORT = 65535
 DEFAULT_MAX_BRANCHES = 4
-DEFAULT_MAX_K_PER_BRANCH = 2
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
-#: The GPU types a session runs on; the toolbox's environment exports the board itself as ``GPU_TYPE``.
-SESSION_GPU_TYPES = ("mi300x", "mi325x", "mi350x", "mi355x", "r9700", "w7900d")
-#: Those of them a session runs on only when its framework builds its server from a checkout.
-NATIVE_SERVER_GPU_TYPES = ("r9700", "w7900d")
-_GPU_TYPE_HELP = "GPU type, in any case; r9700 and w7900d only with --framework llamacpp."
 #: The options ``run`` requires unless it is given ``--resume``, by their argparse names.
 RUN_REQUIRED = ("model", "framework", "gpu_type", "workload", "tp", "conc", "precision")
 #: The options an inferencex workload requires and an agentx one refuses.
@@ -84,7 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
             "Emergency recovery: run FINAL and CLOSE over a session directory that ended before FINAL, a session"
             " killed with its machine included. It rewrites that session's report, dashboard, breakdown and"
             " manifest, and exits as that session did, so a session that did not run its course still fails."
-            " Refused if the session is still running, already chose in FINAL, or ran on another build than this one."
+            " Refused if the session is still running, already chose in FINAL, or was written by another tree than"
+            " this one."
         ),
     )
     final_only.add_argument("session_dir", type=Path, help="The session directory of the run to finish.")
@@ -150,7 +145,7 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
 
     run.add_argument("--model", help="Model path, or an id found under HL_MODEL_BASE or in the Hugging Face cache.")
     run.add_argument("--framework", help="Inference framework, e.g. vllm or sglang.")
-    run.add_argument("--gpu-type", type=str.lower, choices=SESSION_GPU_TYPES, help=_GPU_TYPE_HELP)
+    run.add_argument("--gpu-type", type=str.lower, help="The label results are filed under, e.g. mi355x, in any case.")
     run.add_argument("--workload", choices=[kind.value for kind in WorkloadKind], help="Workload kind.")
     run.add_argument("--tp", type=int, help="Tensor-parallel size; must fit the machine's cards.")
     run.add_argument(
@@ -246,7 +241,12 @@ def _add_concurrency_options(run: argparse.ArgumentParser) -> None:
         default=None,
         help="Tests running at once; default as many as the machine's cards, or the grant, run at TP.",
     )
-    run.add_argument("--max-k-per-branch", type=int, default=DEFAULT_MAX_K_PER_BRANCH, help="Highest specialist K.")
+    run.add_argument(
+        "--max-k-per-branch",
+        type=int,
+        default=None,
+        help="Highest specialist K, which a specialist's branch opens at; default --max-parallel-tests.",
+    )
     run.add_argument(
         "--dev-leases",
         type=int,
@@ -480,7 +480,12 @@ def _agentx_only_errors(args: argparse.Namespace) -> list[str]:
 def _workload_shape(args: argparse.Namespace) -> InferenceXShape | None:
     if WorkloadKind(args.workload) is WorkloadKind.AGENTX:
         return None
-    return InferenceXShape(args.isl, args.osl, os.environ.get(DATASET_PATH_ENV, "").strip())
+    from hyperloom.inference_optimizer.cli.launch_shape import resolve_run_max_model_len
+
+    dataset = os.environ.get(DATASET_PATH_ENV, "").strip()
+    served = resolve_serving_model_path(args.model)
+    max_model_len, _ = resolve_run_max_model_len(served, args.isl, args.osl, lengths_from_data=bool(dataset))
+    return InferenceXShape(args.isl, args.osl, dataset, max_model_len)
 
 
 def _workload_model(args: argparse.Namespace) -> str:
@@ -652,7 +657,7 @@ def settings_from(
         raise ValueError(f"the following arguments are required: {', '.join(missing)}")
     sizes = tuple(name for name in ("tp", "ep", "conc") if getattr(args, name) is not None)
     errors = _shape_errors(args) + _agentx_only_errors(args) + _positive(args, sizes)
-    errors += _limit_errors(args) + _board_errors(args)
+    errors += _limit_errors(args)
     if errors:
         raise ValueError("; ".join(errors))
     parallel = _parallel_tests(args, tests_that_fit)
@@ -670,7 +675,7 @@ def settings_from(
         AgentXObjective(args.agentx_objective or DEFAULT_AGENTX_OBJECTIVE),
         args.boot_budget_sec,
     )
-    caps = RosterCaps(args.max_branches, args.max_k_per_branch, parallel)
+    caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
     return RunSettings(
         workload,
@@ -750,14 +755,6 @@ def _limit_errors(args: argparse.Namespace) -> list[str]:
     ]
 
 
-def _board_errors(args: argparse.Namespace) -> list[str]:
-    """What is wrong with the session's board: one of :data:`NATIVE_SERVER_GPU_TYPES` under a framework that builds no
-    server from a checkout."""
-    if args.gpu_type not in NATIVE_SERVER_GPU_TYPES or native_component(args.framework) is not None:
-        return []
-    return [f"--gpu-type {args.gpu_type} is taken only with --framework llamacpp"]
-
-
 def _boot_budget_errors(budget: int | None) -> list[str]:
     if budget is None or 0 < budget <= MAX_BOOT_BUDGET_SEC:
         return []
@@ -804,7 +801,6 @@ __all__ = [
     "HOSTED_MEASUREMENT",
     "PROG",
     "SEQUENCE_LENGTHS",
-    "SESSION_GPU_TYPES",
     "build_parser",
     "refuse_options_beside_resume",
     "settings_from",

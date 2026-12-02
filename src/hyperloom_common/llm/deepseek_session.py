@@ -31,7 +31,9 @@ from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harn
 #: the gateway returns; the route is declared by :func:`gateway_route_patch`.
 GATEWAY_PROVIDER_ROUTE = "gateway"
 
-#: Names the harness adapter reads the gateway from; :func:`gateway_env` sets them.
+#: Names the runtime reads the gateway from; :func:`gateway_env` sets them. The
+#: route patch is rendered from the base URL and names the key variable, and the
+#: harness's ``web_search`` tool derives its endpoint from the same pair.
 GATEWAY_BASE_URL_ENV = "DEEPSEEK_BASE_URL"
 GATEWAY_API_KEY_ENV = "DEEPSEEK_API_KEY"
 
@@ -231,27 +233,41 @@ def model_limits(env: Mapping[str, str], model: str) -> ModelLimits:
 
 
 def gateway_env(env: Mapping[str, str]) -> dict[str, str]:
-    """The ``DEEPSEEK_*`` names the harness adapter reads, set from the gateway ``env`` configures.
+    """The ``DEEPSEEK_*`` names the harness runtime reads, set from the gateway ``env`` configures.
 
-    The harness's DeepSeek adapter authenticates from ``DEEPSEEK_*`` only, while
-    this repository configures the gateway on the OpenAI-compatible line.
+    This repository configures the gateway on the OpenAI-compatible line; the
+    harness reaches the same gateway over the Anthropic Messages protocol.
     """
     try:
         gateway = resolve_openai_client_config(env=dict(env))
     except LLMConfigError as exc:
         raise DeepSeekSessionUnavailableError(
-            f"the DeepSeek Harness speaks the OpenAI-compatible protocol and needs "
-            f"OPENAI_BASE_URL and OPENAI_API_KEY: {exc}"
+            f"the DeepSeek Harness takes its gateway from OPENAI_BASE_URL and OPENAI_API_KEY: {exc}"
         ) from exc
     if not gateway.base_url or not gateway.api_key:
         raise DeepSeekSessionUnavailableError(
-            "the DeepSeek Harness speaks the OpenAI-compatible protocol and needs "
-            "both OPENAI_BASE_URL and OPENAI_API_KEY"
+            "the DeepSeek Harness takes its gateway from OPENAI_BASE_URL and OPENAI_API_KEY, and needs both"
         )
     return {GATEWAY_BASE_URL_ENV: gateway.base_url, GATEWAY_API_KEY_ENV: gateway.api_key}
 
 
-def gateway_route_patch(base_url: str, model: str, limits: ModelLimits) -> str:
+def messages_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The Anthropic-side variables one Messages request reaches the harness's gateway with.
+
+    They name the root and the key the runtime itself calls, so a single request is served wherever a harness session
+    is, and needs no Anthropic configuration of its own.
+
+    Raises:
+        DeepSeekSessionUnavailableError: As :func:`gateway_env` does.
+    """
+    gateway = gateway_env(env)
+    return {
+        "ANTHROPIC_BASE_URL": _gateway_root(gateway[GATEWAY_BASE_URL_ENV]),
+        "ANTHROPIC_API_KEY": gateway[GATEWAY_API_KEY_ENV],
+    }
+
+
+def gateway_route_patch(base_url: str, model: str, limits: ModelLimits, *, cache_retention: str = "") -> str:
     """The ``llm-pi-ai`` patch row that declares the gateway route serving ``model``.
 
     ``base_url`` is the OpenAI-compatible gateway root, which ends in ``/v1``; the
@@ -263,6 +279,8 @@ def gateway_route_patch(base_url: str, model: str, limits: ModelLimits) -> str:
         base_url: The gateway root as configured for the OpenAI-compatible line.
         model: The model id the gateway serves.
         limits: The model's context window, on which compaction triggers, and output-token cap.
+        cache_retention: How long the route keeps a prompt cached: ``long`` is an hour;
+            empty leaves the ``llm-pi-ai`` default of 5 minutes.
     """
     root = _gateway_root(base_url)
     model_lines = [
@@ -283,15 +301,11 @@ def gateway_route_patch(base_url: str, model: str, limits: ModelLimits) -> str:
         f"        baseURL: {json.dumps(root)}",
         f"        apiKeyEnv: {GATEWAY_API_KEY_ENV}",
         f"        reasoning: {DEFAULT_REASONING_EFFORT}",
+        *([f"        cacheRetention: {cache_retention}"] if cache_retention else []),
         "        models:",
         *model_lines,
     ]
     return "\n".join(lines) + "\n"
-
-
-def with_deepseek_gateway(env: Mapping[str, str]) -> dict[str, str]:
-    """Return ``env`` with the configured gateway written onto the names the harness adapter reads."""
-    return {**env, **gateway_env(env)}
 
 
 def child_environment(overrides: Mapping[str, str] | None, permission_mode: str) -> dict[str, str]:
@@ -303,7 +317,7 @@ def child_environment(overrides: Mapping[str, str] | None, permission_mode: str)
     base = os.environ.copy()
     if overrides:
         base.update(overrides)
-    env = with_deepseek_gateway(base)
+    env = {**base, **gateway_env(base)}
     env["DSH_PERMISSION_MODE"] = permission_mode
     # These outrank -C and cwd, so a caller that set them to reach one
     # repository would answer every git command the session runs anywhere.
@@ -323,6 +337,12 @@ class HarnessLaunch:
     env: Mapping[str, str]
     request_timeout_sec: float
     initialize_timeout_sec: float = _INITIALIZE_TIMEOUT_SEC
+    #: The profile the runtime boots, and the patch files laid over it after the compaction and gateway patches, in
+    #: order.
+    profile: str = "sdk"
+    patches: tuple[Path, ...] = ()
+    #: The ``compaction-basic`` rows the runtime boots with.
+    compaction: str = COMPACTION_PATCH
 
 
 def start_harness(sdk: Any, launch: HarnessLaunch) -> Any:
@@ -331,14 +351,15 @@ def start_harness(sdk: Any, launch: HarnessLaunch) -> Any:
     Construction is lazy in the SDK, so only the handshake proves the binary
     runs and the model and effort are accepted. The model's context window and
     output-token cap are resolved from ``launch.env``, so every caller that
-    starts a runtime applies them.
+    starts a runtime applies them. They ride on the route patch only: the runtime
+    takes a request's cap from the route's model entry and ignores the SDK's own
+    ``max_tokens`` once the entry names one.
     """
     limits = model_limits(launch.env, launch.model)
-    max_tokens = limits.max_tokens
     workspace = str(launch.cwd)
     launch.dsh_home.mkdir(parents=True, exist_ok=True)
     compaction_patch = launch.dsh_home / _COMPACTION_PATCH_NAME
-    compaction_patch.write_text(COMPACTION_PATCH, encoding="utf-8")
+    compaction_patch.write_text(launch.compaction, encoding="utf-8")
     gateway_patch = launch.dsh_home / _GATEWAY_PATCH_NAME
     gateway_patch.write_text(
         gateway_route_patch(launch.env[GATEWAY_BASE_URL_ENV], launch.model, limits), encoding="utf-8"
@@ -353,11 +374,11 @@ def start_harness(sdk: Any, launch: HarnessLaunch) -> Any:
         provider=GATEWAY_PROVIDER_ROUTE,
         model=launch.model,
         reasoning_effort=launch.reasoning_effort,
-        max_tokens=max_tokens,
         env=dict(launch.env),
         initialize_timeout_seconds=launch.initialize_timeout_sec,
         request_timeout_seconds=launch.request_timeout_sec,
-        patches=(str(compaction_patch), str(gateway_patch)),
+        profile=launch.profile,
+        patches=(str(compaction_patch), str(gateway_patch), *map(str, launch.patches)),
     )
     try:
         harness.start()
@@ -374,7 +395,21 @@ def step_usage(event: Mapping[str, Any]) -> dict[str, int] | None:
     One implementation for every reader of the harness's records: the live
     events of a turn and the records of a session log share this shape.
     """
-    if event.get("type") != "assistant/message":
+    return _reported_usage(event, "assistant/message")
+
+
+def compaction_usage(event: Mapping[str, Any]) -> dict[str, int] | None:
+    """The token counts one ``compaction/summary`` event reports, or ``None`` for any other event and for a
+    compaction that called no model.
+
+    The runtime summarizes the messages it drops from a long conversation with a model call of its own, which no
+    ``assistant/message`` reports.
+    """
+    return _reported_usage(event, "compaction/summary")
+
+
+def _reported_usage(event: Mapping[str, Any], kind: str) -> dict[str, int] | None:
+    if event.get("type") != kind:
         return None
     data = event.get("data")
     usage = data.get("usage") if isinstance(data, dict) else None
@@ -487,12 +522,12 @@ class DeepSeekSession:
     #: system prompt through its plugin composition and its SDK exposes no
     #: per-session field for one, so there is nowhere else to put these.
     instructions: str = ""
-    dsh_home: Path | None = None
     reasoning_effort: str = ""
     permission_mode: str = "read-only"
     env: Mapping[str, str] | None = None
     request_timeout_sec: float = 300.0
 
+    dsh_home: Path = field(init=False)
     _harness: Any = field(default=None, init=False, repr=False)
     _session_id: str = field(default="", init=False, repr=False)
 
@@ -500,8 +535,7 @@ class DeepSeekSession:
         """Resolve the workspace, the model and the harness home before any turn runs."""
         self.model = self.model.strip() or resolve_forge_llm_model(AGENT_BACKEND_DEEPSEEK)
         self.cwd = Path(self.cwd).expanduser().resolve()
-        home = Path(self.dsh_home).expanduser() if self.dsh_home else Path.home() / ".cache" / "hyperloom" / "dsh_home"
-        self.dsh_home = home.resolve()
+        self.dsh_home = (Path.home() / ".cache" / "hyperloom" / "dsh_home").resolve()
 
     def _child_environment(self) -> dict[str, str]:
         """Build the environment the harness runtime subprocess is spawned with."""
@@ -512,7 +546,6 @@ class DeepSeekSession:
         if self._harness is not None:
             return
         sdk = load_harness_sdk()
-        assert self.dsh_home is not None  # set in __post_init__
         try:
             self.dsh_home.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
@@ -524,7 +557,6 @@ class DeepSeekSession:
             raise DeepSeekSessionUnavailableError(f"the DeepSeek Harness runtime failed to start: {exc}") from exc
 
     def _spawn(self, sdk: Any, child_env: dict[str, str]) -> Any:
-        assert self.dsh_home is not None  # set in __post_init__
         return start_harness(
             sdk,
             HarnessLaunch(
@@ -603,10 +635,12 @@ __all__ = [
     "MAX_TOKENS_ENV",
     "ModelLimits",
     "child_environment",
+    "compaction_usage",
     "gateway_env",
     "gateway_route_patch",
     "load_harness_sdk",
     "max_tokens_from_env",
+    "messages_env",
     "model_limits",
     "normalize_run_result",
     "sdk_failures",
@@ -614,5 +648,4 @@ __all__ = [
     "step_usage",
     "turn_end_failure",
     "usage_from_events",
-    "with_deepseek_gateway",
 ]

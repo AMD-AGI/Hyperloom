@@ -44,6 +44,7 @@ from hyperloom.orchestrator.kernel import serving_log_evidence as serving_log_ev
 from hyperloom.orchestrator.kernel import _shape_capture as shape_capture
 from hyperloom.orchestrator.kernel import _untuned_gemm_csv as untuned_gemm_csv
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import LaunchLayer
+from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 
 
 _FUSION_PROVIDER_ENV_KEYS = (
@@ -197,6 +198,25 @@ class TestForgeGemmHelperCoverage:
         # Unreadable / missing config -> auto.
         assert untuned_gemm_csv._resolve_fp8_quant_type(str(tmp_path / "missing")) == "auto"
         assert untuned_gemm_csv._resolve_fp8_quant_type("") == "auto"
+
+    @pytest.mark.parametrize(
+        ("card", "framework", "expected"),
+        [
+            (MI355X_CARD, "sglang", "blockscale_bpreshuffle"),
+            (MI355X_CARD, "vllm", "blockscale"),
+            (MI325X_CARD, "sglang", "blockscale"),
+            (None, "sglang", "blockscale"),
+        ],
+    )
+    def test_a_block_fp8_checkpoint_takes_the_preshuffled_path_on_the_session_gfx950(
+        self, tmp_path, monkeypatch, card, framework, expected
+    ):
+        if card is not None:
+            publish_card(monkeypatch, card)
+        model = self._write_cfg(tmp_path / "block", {"quantization_config": {"weight_block_size": [128, 128]}})
+        state = SharedState(precision="fp8", model_path=model, framework=framework)
+
+        assert forge_gemm_probe._resolve_forge_precision_and_quant(state) == ("fp8", expected)
 
     def test_resolve_fp8_quant_type_logs_malformed_config(self, tmp_path, caplog):
         model_dir = tmp_path / "broken"
@@ -1266,6 +1286,15 @@ class TestForgeGemmHelperCoverage:
         assert "max_tuners" not in payload
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(("card", "gpu_type"), [(MI325X_CARD, "gfx942"), (None, "auto")])
+    async def test_forge_tunes_for_the_session_arch_or_detects_one(self, tmp_path, monkeypatch, card, gpu_type):
+        if card is not None:
+            publish_card(monkeypatch, card)
+        payload = await self._gemm_input_payload(tmp_path, monkeypatch, max_minutes=0)
+
+        assert payload["gpu_type"] == gpu_type
+
+    @pytest.mark.asyncio
     async def test_run_forge_gemm_tuning_rejects_uncached_hf_repo(
         self,
         tmp_path,
@@ -1881,45 +1910,19 @@ class TestCoerceRuntimeValue:
         assert ta._coerce_runtime_value(value) == expected
 
 
-class TestCandidateEnvAllowed:
-    @pytest.mark.parametrize("name", ["AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY"])
-    def test_sensitive_env_blocked(self, name):
-        assert ta._candidate_env_allowed(name) is False
-
-    def test_known_prefix_allowed(self):
-        prefixes = ta._CANDIDATE_ENV_PREFIXES
-        assert prefixes  # registry not empty
-        sample = next(iter(prefixes))
-        assert ta._candidate_env_allowed(sample + "FOO") is True
-
-    def test_explicit_allowlisted_key(self):
-        keys = ta._CANDIDATE_ENV_KEYS
-        if not keys:
-            pytest.skip("no explicit allowlist entries in build")
-        sample = next(iter(keys))
-        assert ta._candidate_env_allowed(sample) is True
-
-
-class TestSplitServerArgs:
-    def test_unterminated_quote_returns_empty(self):
-        # shlex.split raises ValueError on bad input; helper returns [].
-        argv = ta._split_server_args('--foo "unterminated')
-        assert argv == []
-
-
-class TestLoadMaterializedWorkloadMetadata:
+class TestMaterializedWorkload:
     def test_empty_when_no_path(self):
-        assert ta._load_materialized_workload_metadata("") == {}
+        assert ta._materialized_workload("") == {}
 
     def test_empty_when_path_missing(self, tmp_path):
-        assert ta._load_materialized_workload_metadata(str(tmp_path / "no.yaml")) == {}
+        assert ta._materialized_workload(str(tmp_path / "no.yaml")) == {}
 
     def test_empty_when_the_config_has_no_benchmark_block(self, tmp_path):
         cfg = tmp_path / "other.yaml"
         cfg.write_text("other: {}\n")
-        assert ta._load_materialized_workload_metadata(str(cfg)) == {}
+        assert ta._materialized_workload(str(cfg)) == {}
 
-    def test_parses_sglang_metadata(self, tmp_path):
+    def test_reads_the_split_hints_as_numbers(self, tmp_path):
         cfg = tmp_path / "point.yaml"
         cfg.write_text(
             "benchmark:\n"
@@ -1927,98 +1930,12 @@ class TestLoadMaterializedWorkloadMetadata:
             "  model: /weights/m\n"
             "  precision: bf16\n"
             "  envs:\n"
-            "    TP: 1\n"
             "    CONC: 16\n"
-            "    ISL: 1024\n"
             "    OSL: 512\n"
+            "    RANDOM_RANGE_RATIO: '0.5'\n"
             "    EXTRA_SGLANG_ARGS: '--foo 1'\n"
         )
-        out = ta._load_materialized_workload_metadata(str(cfg))
-        runtime = out["runtime_args"]
-        assert (runtime["framework"], runtime["model"], runtime["precision"]) == ("sglang", "/weights/m", "bf16")
-        assert runtime["server_args"] == "--foo 1"
-        assert runtime["server_args_argv"] == ["--foo", "1"]
-        workload = runtime["workload"]
-        assert workload["tp"] == 1
-        assert workload["conc"] == 16
-        assert "TP" in out["env_vars"]
-
-    @pytest.mark.parametrize(
-        "framework,env_name,expected_args",
-        [
-            ("sglang", "EXTRA_SGLANG_ARGS", "--mem-fraction-static=0.8"),
-            ("vllm", "EXTRA_VLLM_ARGS", "--gpu-memory-utilization 0.9"),
-            ("atom", "EXTRA_ATOM_ARGS", "--trust-remote-code --level 2 --enable-expert-parallel"),
-        ],
-    )
-    def test_server_args_read_from_per_framework_env_key(
-        self,
-        tmp_path,
-        framework,
-        env_name,
-        expected_args,
-    ):
-        """The handler reads the per-framework ``EXTRA_<FRAMEWORK>_ARGS`` slot."""
-        cfg = tmp_path / f"point_{framework}.yaml"
-        cfg.write_text(
-            "benchmark:\n"
-            f"  framework: {framework}\n"
-            "  model: /weights/m\n"
-            "  precision: bf16\n"
-            "  envs:\n"
-            "    TP: 4\n"
-            "    CONC: 32\n"
-            "    ISL: 1024\n"
-            "    OSL: 1024\n"
-            f"    {env_name}: '{expected_args}'\n"
-        )
-        out = ta._load_materialized_workload_metadata(str(cfg))
-        runtime = out["runtime_args"]
-        assert runtime["framework"] == framework
-        assert runtime["server_args"] == expected_args, (
-            f"framework={framework!r} expected server_args={expected_args!r}; got {runtime['server_args']!r}."
-        )
-
-    def test_atom_server_args_ignore_stray_sglang_env(self, tmp_path):
-        """When an atom YAML carries both EXTRA_ATOM_ARGS and a stray EXTRA_SGLANG_ARGS, the atom slot wins."""
-        cfg = tmp_path / "point_atom_mixed.yaml"
-        cfg.write_text(
-            "benchmark:\n"
-            "  framework: atom\n"
-            "  model: /weights/m\n"
-            "  precision: fp8\n"
-            "  envs:\n"
-            "    TP: 4\n"
-            "    CONC: 32\n"
-            "    ISL: 1024\n"
-            "    OSL: 1024\n"
-            "    EXTRA_SGLANG_ARGS: '--should-be-ignored'\n"
-            "    EXTRA_ATOM_ARGS: '--trust-remote-code --level 2'\n"
-        )
-        out = ta._load_materialized_workload_metadata(str(cfg))
-        runtime = out["runtime_args"]
-        assert runtime["framework"] == "atom"
-        assert runtime["server_args"] == "--trust-remote-code --level 2"
-        assert "--should-be-ignored" not in runtime["server_args"]
-
-
-class TestEnrichCandidate:
-    def test_enrich_candidate_runtime_metadata_setdefault_semantics(self):
-        candidates = [{"kernel_id": "k", "env_vars": {"TP": "8"}}]
-        metadata = {"env_vars": {"TP": "1", "CONC": "16"}, "runtime_args": {"framework": "sglang"}}
-        ta._enrich_candidate_runtime_metadata(candidates, metadata)
-        assert candidates[0]["env_vars"] == {"TP": "8", "CONC": "16"}
-        assert candidates[0]["runtime_args"]["framework"] == "sglang"
-
-    def test_enrich_candidate_runtime_metadata_ignores_non_dict_items(self):
-        candidates = ["not a dict", {"kernel_id": "x"}]
-        ta._enrich_candidate_runtime_metadata(candidates, {"env_vars": {"A": "B"}})
-        assert candidates[1].get("env_vars") == {"A": "B"}
-
-    def test_enrich_candidate_trace_report_skips_blank_path(self):
-        candidates = [{"kernel_id": "k"}]
-        ta._enrich_candidate_trace_report(candidates, "")
-        assert "trace_report_path" not in candidates[0]
+        assert ta._materialized_workload(str(cfg)) == {"conc": 16, "osl": 512, "random_range_ratio": 0.5}
 
 
 class TestReusableSourceRootsAtom:
@@ -2096,7 +2013,6 @@ class TestRunGemmTuningHandler:
             osl=512,
             max_model_len=4096,
             baseline_config_path=str(baseline_config),
-            baseline_eager_fallback=True,
             current_best={
                 "extra_server_args": "--enforce-eager --port 8888",
                 "extra_envs": {
@@ -2167,8 +2083,6 @@ class TestRunGemmTuningHandler:
         assert "DROP_ME" in task.params["unset_envs"]
         assert not [name for name in task.params["unset_envs"] if name.startswith("PYTORCH_TUNABLEOP_")]
         assert captured["init"]["shared_state"] is not state
-        assert captured["init"]["shared_state"].baseline_eager_fallback is False
-        assert state.baseline_eager_fallback is True
 
         import yaml
 
@@ -3739,7 +3653,8 @@ class TestTracelensRootResolution:
         monkeypatch.setattr(ta, "_maybe_selfheal_tracelens_root", _fake_heal)
         out = asyncio.run(
             ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": route}, session_dir=tmp_path
+                {"trace_input": str(tmp_path / "trace"), "analysis_route": route, "target_platform": "MI355X"},
+                session_dir=tmp_path,
             )
         )
         assert called["n"] == 1  # self-heal was attempted
@@ -3764,7 +3679,8 @@ class TestTracelensRootResolution:
         monkeypatch.setattr(ta, "_maybe_selfheal_tracelens_root", _fake_heal)
         out = asyncio.run(
             ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent"}, session_dir=tmp_path
+                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
+                session_dir=tmp_path,
             )
         )
         assert called["n"] == 1  # self-heal attempted despite the dir existing
@@ -3782,7 +3698,8 @@ class TestTracelensRootResolution:
 
         out = asyncio.run(
             ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent"}, session_dir=tmp_path
+                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
+                session_dir=tmp_path,
             )
         )
 
@@ -3808,7 +3725,8 @@ class TestTracelensRootResolution:
         )
         out = asyncio.run(
             ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent"}, session_dir=tmp_path
+                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
+                session_dir=tmp_path,
             )
         )
         assert out["status"] == "failed"
@@ -3877,7 +3795,8 @@ class TestTracelensRootResolution:
         _stub_tracelens_analysis(monkeypatch, _fail)
         out = asyncio.run(
             ta.trace_analyze_handler(
-                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent"}, session_dir=tmp_path
+                {"trace_input": str(tmp_path / "trace"), "analysis_route": "agent", "target_platform": "MI355X"},
+                session_dir=tmp_path,
             )
         )
 
@@ -3897,6 +3816,12 @@ class TestTracelensRootResolution:
 
         with pytest.raises(RuntimeError, match="heal bug"):
             ta._maybe_selfheal_tracelens_root(tmp_path / "podlocal" / "TraceLens")
+
+    def test_trace_analyze_handler_fails_without_a_gpu_label(self, tmp_path):
+        """Neither the payload nor the session names the GPU: the analysis is not started on a guessed one."""
+        out = asyncio.run(ta.trace_analyze_handler({"trace_input": str(tmp_path / "trace")}, session_dir=tmp_path))
+        assert (out["status"], out["error_class"]) == ("failed", "gpu_label_missing")
+        assert "no GPU label" in out["error"]
 
 
 class TestBuildTraceAnalyzeCmd:
@@ -3937,12 +3862,12 @@ class TestBuildTraceAnalyzeCmd:
             "agent",
             "--tracelens-root",
             "/tl",
+            "--target-platform",
+            "MI300X",
             "--model-name",
             "Qwen",
             "--framework",
             "sglang",
-            "--target-platform",
-            "MI300X",
             # LLM inference flag + splitter hints: payload override wins over workload metadata.
             "--split-llm-inference",
             "--split-conc",

@@ -171,7 +171,7 @@ def test_resolve_workspace_session_dir(tmp_path):
 
 def test_write_helpers_noop_none_workspace():
     workspace_files.append_transcript(None, 0, {"k": "v"})
-    workspace_files.write_heartbeat(None, turn=0, max_turns=1, status="x")
+    workspace_files.write_heartbeat(None, turn=0, status="x")
     workspace_files.write_specialist_done(None, {"a": 1})
 
 
@@ -202,7 +202,7 @@ def test_append_transcript_redacts_nested_metadata(tmp_path):
 
 
 def test_write_heartbeat(tmp_path):
-    workspace_files.write_heartbeat(tmp_path, turn=3, max_turns=10, status="working")
+    workspace_files.write_heartbeat(tmp_path, turn=3, status="working")
     payload = json.loads((tmp_path / "heartbeat.json").read_text(encoding="utf-8"))
     assert payload["turn"] == 3 and payload["status"] == "working"
 
@@ -318,36 +318,6 @@ def test_a_specialist_keeps_only_citations_of_experiences_its_dispatch_showed(tm
     assert written["experience_citations"] == [{**cite, "stance": "adapt"}]
 
 
-def test_finalize_strips_forbidden_fields_before_the_critic_can_see_them(tmp_path):
-    """A self-reported gain field never reaches review; the audit note records what was there."""
-    result, written = _finalize(
-        _runner(),
-        tmp_path,
-        {
-            "proposal_set": [{"name": "v1", "reason": "why", "expected_gain": 8.0, "score": 2}],
-            "summary": "s",
-        },
-    )
-
-    proposal = written["proposal_set"][0]
-    assert "expected_gain" not in proposal
-    assert "score" not in proposal
-    assert proposal["name"] == "v1" and proposal["reason"] == "why"
-    joined = "\n".join(result.notes)
-    assert "patch_safety_forbidden_fields" in joined
-    assert "expected_gain" in joined and "score" in joined
-
-
-def test_finalize_keeps_the_round_level_confidence_the_audit_records(tmp_path):
-    _, written = _finalize(
-        _runner(),
-        tmp_path,
-        {"proposal_set": [{"name": "v1"}], "confidence": 0.6},
-    )
-
-    assert written["confidence"] == 0.6
-
-
 @pytest.mark.asyncio
 async def test_patch_vetting_runs_off_the_event_loop_thread(tmp_path, monkeypatch):
     """``run`` wraps ``_finalize`` in ``to_thread``; vetting must not freeze the loop."""
@@ -380,13 +350,12 @@ async def test_patch_vetting_runs_off_the_event_loop_thread(tmp_path, monkeypatc
             poll_interval_seconds=0.2,
         ),
         session_dir=tmp_path / "session",
-        default_max_turns=2,
     )
     task = Task(
         task_id="t1",
         kind="specialist",
         state="queued",
-        params={"domain": "serving_specialist", "framework": "sglang", "gap_canonical_id": "gap-1", "max_turns": 1},
+        params={"domain": "serving_specialist", "framework": "sglang", "gap_canonical_id": "gap-1"},
         idempotency_key="t1",
         requires_lanes=tuple(),
     )
@@ -566,7 +535,6 @@ def test_record_subprocess_run_emits_one_ledger_row_per_turn(tmp_path):
         workspace=tmp_path,
         system_prompt="sys",
         user_prompt="usr",
-        max_turns=2,
     )
     ctx = SimpleNamespace(task=SimpleNamespace(task_id="t1", params={}), extra={})
     traced: list[int] = []

@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
+from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
 from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_credential_name
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
@@ -43,14 +44,16 @@ from inference_suite import (
     resolve_base,
     scriptable_base,
 )
-from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, Topology, Workload
+from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, SourceKind, Topology, Workload
 
 from ..framework_paths import operator_benchmark_script
 from ..framework_registry import is_scriptable
+from ..model_config_utils import load_model_config_dict
 from ..session.base_launch import write_base_launch
 from .multi_node import _resolve_gpus_per_node
 
 _HTTP_OK = 200
+_QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")
 
 
 def _refuse(message: str) -> NoReturn:
@@ -108,7 +111,8 @@ class SessionLaunch:
         return hf_repo_id(model) or Path(model).name or model
 
     def query(self) -> LaunchQuery:
-        """The session's query; raises :class:`BaseLaunchError` when it is malformed."""
+        """The session's query, with its card's facts; raises :class:`BaseLaunchError` when it is malformed."""
+        card = gpu_card.session_card()
         return LaunchQuery(
             model_id=self.model_id,
             framework=self.framework,
@@ -119,6 +123,8 @@ class SessionLaunch:
             ep=self.ep,
             isl=self.isl,
             osl=self.osl,
+            gfx=card.gfx if card else None,
+            memory_mib=card.memory_mib if card else None,
         )
 
 
@@ -132,7 +138,10 @@ def _session_launch(
     """The command line's session; an AgentX trace replay and a script name no sequence shape."""
     board = (getattr(args, "gpu_type", None) or "").strip()
     if not board:
-        _refuse("the base launch is resolved for the target GPU board, and none was detected; pass --gpu-type")
+        _refuse(
+            "the base launch is resolved for a GPU label, and the session has none because no card was read; "
+            "pass --gpu-type"
+        )
     fixed = workload is Workload.FIXED
     return SessionLaunch(
         model=str(getattr(args, "model", "") or ""),
@@ -207,6 +216,24 @@ def _scriptable_base(launch: SessionLaunch, args: argparse.Namespace) -> BaseLau
     return scriptable_base(query, script, model, Topology(tp=int(args.tp), ep=int(args.ep)))
 
 
+def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
+    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1201 default launch."""
+    if base.source.kind is not SourceKind.DEFAULT_TABLE or base.framework != "sglang" or base.query.gfx != "gfx1201":
+        return base
+    architectures = (load_model_config_dict(base.model.path or "") or {}).get("architectures")
+    if not isinstance(architectures, list) or not architectures or architectures[0] not in _QWEN35_HYBRID_ARCHS:
+        return base
+    return dataclasses.replace(
+        base,
+        args=(*base.args, "--disable-overlap-schedule"),
+        warnings=(
+            *base.warnings,
+            "Qwen3.5 hybrid on gfx1201: using --disable-overlap-schedule to keep radix cache enabled "
+            "without selecting the unsupported Mamba extra_buffer strategy on ROCm",
+        ),
+    )
+
+
 def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
     """The base launch of a server session: the operator's launch file when it names one, else the first recipe source
     that serves it, else, for a fixed workload with InferenceX unpinned, the default table; its credential-named env
@@ -227,7 +254,10 @@ def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
         raise BaseLaunchUnresolved(f"the base launch could not be resolved: {exc}") from exc
     if isinstance(found, Miss):
         raise BaseLaunchUnresolved("no source serves this session's base launch:\n  " + "\n  ".join(found.reasons()))
-    return _frozen_form(dataclasses.replace(found, model=dataclasses.replace(found.model, path=launch.model_path)))
+    base = dataclasses.replace(found, model=dataclasses.replace(found.model, path=launch.model_path))
+    if user_file is None:
+        base = _apply_qwen35_rocm_model_default(base)
+    return _frozen_form(base)
 
 
 def server_session(

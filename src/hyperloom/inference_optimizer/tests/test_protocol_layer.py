@@ -31,6 +31,7 @@ from hyperloom.orchestrator.state.task_registry import (
     TaskSpec,
 )
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
+from ._lease_helpers import lane_holders
 
 
 @pytest.fixture
@@ -41,10 +42,6 @@ def db(tmp_path) -> SqliteConnection:
 
 
 # intent_parser
-def test_intent_type_v06_includes_review_verdict():
-    assert IntentType.REVIEW_VERDICT.value == "review_verdict"
-
-
 def test_intent_type_no_objection_or_vote():
     """Parliament intent types are removed entirely."""
     values = {t.value for t in IntentType}
@@ -59,56 +56,37 @@ def test_validate_envelope_minimal_ok():
     assert intents[0].type == IntentType.SEND_MESSAGE
 
 
-def test_validate_envelope_review_verdict_payload():
-    envelope = {
-        "intents": [
-            {
-                "intent_type": "review_verdict",
-                "payload": {
-                    "target_proposal_msg_id": "abc123",
-                    "verdict": "approve",
-                    "reasoning": "matches KB entry kb-7",
-                },
-            }
-        ]
-    }
-    intents = validate_envelope(envelope)
-    assert intents[0].type == IntentType.REVIEW_VERDICT
-    assert intents[0].payload["verdict"] == "approve"
-
-
-def test_validate_envelope_review_verdict_missing_required_rejected():
-    envelope = {"intents": [{"intent_type": "review_verdict", "payload": {"verdict": "approve"}}]}
-    with pytest.raises(IntentValidationError, match="target_proposal_msg_id"):
-        validate_envelope(envelope)
-
-
 def test_validate_envelope_unknown_intent_rejected():
     envelope = {"intents": [{"intent_type": "objection", "payload": {}}]}
     with pytest.raises(IntentValidationError, match="not in allowed set"):
         validate_envelope(envelope)
 
 
-def test_validate_envelope_propose_action_requires_predicted_gain():
-    envelope = {"intents": [{"intent_type": "propose_action", "payload": {"action_name": "baseline"}}]}
-    with pytest.raises(IntentValidationError, match="predicted_gain_pct"):
-        validate_envelope(envelope)
-
-
 # message_bus
 def test_topic_allowlist_v06_changes():
-    """review_verdict is allowed while objection/vote/parliament topics are removed."""
-    assert "review_verdict" in TOPIC_ALLOWLIST
-    assert "advice" in TOPIC_ALLOWLIST
+    """objection/vote/parliament topics are removed."""
     assert "objection" not in TOPIC_ALLOWLIST
     assert "vote" not in TOPIC_ALLOWLIST
     assert "parliament_open" not in TOPIC_ALLOWLIST
 
 
+def test_topic_allowlist_holds_only_topics_the_coordinator_writes():
+    """No Coordinator literal writes ``decision``, and an agent's message is an ``observation`` whatever it names."""
+    assert TOPIC_ALLOWLIST == {
+        "observation",
+        "event",
+        "alert",
+        "delegated_result",
+        "request",
+        "response",
+        "strategy_change",
+    }
+
+
 @pytest.mark.asyncio
 async def test_message_bus_append_assigns_seq(db):
     bus = MessageBus(db)
-    msg = Message.new("Orchestration", "Kernel", "request", {"target_agent": "kernel_agent", "kind": "trace_analyze"})
+    msg = Message.new("Orchestration", "Kernel", "request", {"target_agent": "kernel_agent", "kind": "integrate"})
     seq = await bus.append_and_seq(msg)
     assert seq >= 1
     assert msg.seq == seq
@@ -123,27 +101,10 @@ async def test_message_bus_unknown_topic_rejected(db):
 
 
 @pytest.mark.asyncio
-async def test_message_bus_tail_filters_by_to_agent_with_broadcast(db):
-    bus = MessageBus(db)
-    await bus.append_and_seq(
-        Message.new("Critic", "Orchestration", "review_verdict", {"target_proposal_msg_id": "p1", "verdict": "approve"})
-    )
-    await bus.append_and_seq(Message.new("Robustness", "*", "alert", {"severity": "high", "summary": "stall"}))
-    await bus.append_and_seq(
-        Message.new("Critic", "Kernel", "review_verdict", {"target_proposal_msg_id": "p2", "verdict": "reject"})
-    )
-    msgs = await bus.tail(to_agent="Orchestration")
-    topics = {(m.from_agent, m.to_agent) for m in msgs}
-    assert ("Critic", "Orchestration") in topics
-    assert ("Robustness", "*") in topics
-    assert ("Critic", "Kernel") not in topics
-
-
-@pytest.mark.asyncio
 async def test_message_bus_replay_for_returns_ascending(db):
     bus = MessageBus(db)
     seqs = []
-    for topic in ("observation", "event", "decision"):
+    for topic in ("observation", "event", "alert"):
         s = await bus.append_and_seq(Message.new("kernel_agent", "orchestration", topic, {}))
         seqs.append(s)
     msgs = await bus.replay_for("orchestration", after_seq=0)
@@ -191,9 +152,9 @@ async def test_resource_lock_acquire_release(db):
         ttl_sec=60,
     )
     assert lease.lanes == ("workspace_mutation",)
-    assert (await locks.lane_holders()).get("workspace_mutation") == 1
+    assert (await lane_holders(locks)).get("workspace_mutation") == 1
     await locks.release(lease)
-    assert await locks.lane_holders() == {}
+    assert await lane_holders(locks) == {}
 
 
 @pytest.mark.asyncio
@@ -217,7 +178,7 @@ async def test_resource_lock_lane_busy_rolls_back(db):
         is None
     )
     # Original lease should still be intact (atomic rollback)
-    assert (await locks.lane_holders()).get("benchmark_lane") == 1
+    assert (await lane_holders(locks)).get("benchmark_lane") == 1
     await locks.release(a)
 
 
@@ -270,9 +231,9 @@ async def test_resource_lock_release_ignores_another_holder(db):
     )
     # Wrong holder release must not delete the row
     await locks.release(type(lease)(holder_id="other", lanes=lease.lanes))
-    assert (await locks.lane_holders()).get("profile_lane") == 1
+    assert (await lane_holders(locks)).get("profile_lane") == 1
     await locks.release(lease)
-    assert await locks.lane_holders() == {}
+    assert await lane_holders(locks) == {}
 
 
 @pytest.mark.asyncio
@@ -286,7 +247,7 @@ async def test_resource_lock_does_not_expire_a_live_owner(db):
         ttl_sec=0,  # expires immediately
     )
     assert await locks.reap_dead_holders() == []
-    assert (await locks.lane_holders())["workspace_mutation"] == 1
+    assert (await lane_holders(locks))["workspace_mutation"] == 1
 
 
 # task_registry
@@ -347,15 +308,15 @@ async def test_cursor_store_empty_default(db):
 @pytest.mark.asyncio
 async def test_cursor_store_advance_forward(db):
     cs = CursorStore(db)
-    await cs.advance("Critic", seq=5)
-    assert (await cs.load("Critic")).last_processed_seq == 5
-    await cs.advance("Critic", seq=10)
-    assert (await cs.load("Critic")).last_processed_seq == 10
+    await cs.advance("Orchestration", seq=5)
+    assert (await cs.load("Orchestration")).last_processed_seq == 5
+    await cs.advance("Orchestration", seq=10)
+    assert (await cs.load("Orchestration")).last_processed_seq == 10
 
 
 @pytest.mark.asyncio
 async def test_cursor_store_never_moves_backwards(db):
     cs = CursorStore(db)
-    await cs.advance("Critic", seq=10)
-    await cs.advance("Critic", seq=3)
-    assert (await cs.load("Critic")).last_processed_seq == 10
+    await cs.advance("Orchestration", seq=10)
+    await cs.advance("Orchestration", seq=3)
+    assert (await cs.load("Orchestration")).last_processed_seq == 10

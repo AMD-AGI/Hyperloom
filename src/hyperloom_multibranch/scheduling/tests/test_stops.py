@@ -18,7 +18,7 @@ import pytest
 from hyperloom_common.proctree import descendants, running
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import MIN_TOKEN_LENGTH, McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.sandbox.reaper import ONE_REAP_SEC
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkRequest
@@ -173,7 +173,7 @@ class Stage:
             self.reserved,
         )
         self.branches = BranchControl(context, self.runtime, self.toolbox, self.repo, SessionBriefs(self.blackboard))
-        self.mcp = McpServer(McpServerConfig(host_token="t" * MIN_TOKEN_LENGTH), campaign="stops")
+        self.mcp = McpServer(McpServerConfig(), campaign="stops")
         self.stopper = SessionStopper(context, self.branches, self.toolbox, self.mcp)
 
     async def opened(self) -> Stage:
@@ -181,7 +181,7 @@ class Stage:
         self.root = await self.repo.init_root(baseline)
         await self.blackboard.record_lineage(LineageEvent(LineageKind.ROOT, INTEGRATION_BRANCH, commit_id=self.root))
         self.roster.add_integration(self.root, k=1)
-        await self.branches.open_branches(2, 1, BatchStart(BranchOrigin.FIRST_BATCH, self.root, HARD_STOP))
+        await self.branches.open_branches(2, BatchStart(BranchOrigin.FIRST_BATCH, self.root, HARD_STOP))
         await asyncio.sleep(SPECIALIST_POLL_SECONDS)
         await self.branches.stop_branch("b02", JUDGE_STOP)
         fork = self.roster.next_branch_id()

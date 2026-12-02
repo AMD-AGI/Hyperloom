@@ -45,11 +45,11 @@ from hyperloom.measure.runner.cache_layout import (
     tree_digest,
 )
 from hyperloom.measure.runner.tests.bootstrap_rig import (
+    CacheRef,
     Rig,
     build_sdist,
     build_wheel,
     commit_edit,
-    copy_cache,
     lock_text,
     rewrite_wheel,
     tripwire,
@@ -309,8 +309,8 @@ def test_a_wheel_the_source_distribution_the_lock_lists_does_not_build_again_is_
     rebuilt_from: list[Path],
     plant: Callable[[Path, Planted], None],
     difference: str,
+    cache: CacheRef,
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     plant(entry, planted)
     assert check_entry(entry, cache.sha, verify_hash=True) == []
@@ -329,9 +329,8 @@ def test_a_wheel_the_source_distribution_the_lock_lists_does_not_build_again_is_
 
 
 def test_an_entry_with_a_wheel_built_from_a_source_distribution_is_reused_after_building_it_again_offline(
-    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rebuilt_from: list[Path]
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, rebuilt_from: list[Path], cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     built = {wheel.name: wheel for wheel in manifest_from_json((entry / MANIFEST_NAME).read_bytes()).wheels}
     assert (built["sdist-pkg"].sdist_file, built["sdist-pkg"].sdist_sha256) == (_SDIST, rig.sdist_pkg_sha256)
@@ -352,10 +351,9 @@ def test_an_entry_with_a_wheel_built_from_a_source_distribution_is_reused_after_
 
 
 def test_a_built_wheel_written_again_with_other_timestamps_and_member_order_is_reused(
-    rig: Rig, tmp_path: Path, rebuilt_from: list[Path]
+    rig: Rig, rebuilt_from: list[Path], cache: CacheRef
 ) -> None:
     """The comparison reads each member's raw name, content and executable bit, not how the zip is laid out."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     before = (entry / WHEELS_DIR / _SDIST_WHEEL).read_bytes()
     _rewrite_built_wheel(entry)
@@ -366,11 +364,10 @@ def test_a_built_wheel_written_again_with_other_timestamps_and_member_order_is_r
 
 
 def test_a_wheel_the_lock_lists_recorded_as_built_from_a_whl_copy_of_itself_is_reused_as_that_wheel(
-    rig: Rig, tmp_path: Path, rebuilt_from: list[Path]
+    rig: Rig, rebuilt_from: list[Path], cache: CacheRef
 ) -> None:
     """pip copies a ``.whl`` it is asked to build, so the comparison is what decides; the wheel it passes installs what
     the wheel the lock lists installs."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     _lock_wheel_recorded_as_built_from_a_copy_of_itself(entry, _LOCK_WHEEL)
     pin = _digest(entry / MANIFEST_NAME)
@@ -420,17 +417,16 @@ def _wheel_recorded_while_another_is_held(entry: Path, planted: Planted) -> None
 def test_a_reuse_builds_only_what_the_commits_lock_lists_and_compares_only_the_wheel_the_manifest_records(
     rig: Rig,
     planted: Planted,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     rebuilt_from: list[Path],
     plant: Callable[[Path, Planted], None],
     difference: str,
+    cache: CacheRef,
 ) -> None:
     """The entry check reads the lock in ``source/`` and the wheels as they lie in the cache, which can change while it
     reads them; here it passes, as a check fooled that way would. The source distribution is checked against the lock
     of the commit the builder made again, not the one in ``source/``, before any of its code runs, and the wheel
     compared is the builder's own copy, checked against the manifest's hash."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     plant(entry, planted)
     assert check_entry(entry, cache.sha, verify_hash=True) != []
@@ -525,11 +521,10 @@ def _second_lock_pkg_entry(behind: bool) -> Callable[[Path, Planted], None]:
 
 @pytest.mark.parametrize("behind", [False, True], ids=["in-front-of-the-real-entry", "behind-the-real-entry"])
 def test_a_manifest_that_lists_a_pin_twice_is_refused_by_the_sandbox_and_the_builder(
-    rig: Rig, planted: Planted, tmp_path: Path, behind: bool
+    rig: Rig, planted: Planted, tmp_path: Path, behind: bool, cache: CacheRef
 ) -> None:
     """The sandbox stages every wheel the manifest lists and pip, given two hashes for one pin, takes either file; so
     one pin listed twice is refused by the check the builder and the sandbox share, and only for that."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry, scratch = cache.root / cache.sha, tmp_path / "scratch"
     _second_lock_pkg_entry(behind)(entry, planted)
     twice = ["the manifest lists lock-pkg==1.0 2 times, and a pin has one wheel"]

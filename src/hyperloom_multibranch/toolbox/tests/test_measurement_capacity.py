@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,7 @@ from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.sandbox.card_occupancy import CardGuard, Holder
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import QuarantineAction
-from hyperloom_multibranch.contracts.toolbox import MeasurementCapacity, WorkloadKind
+from hyperloom_multibranch.contracts.toolbox import MeasurementCapacity, ToolboxError, WorkloadKind
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox
 from hyperloom_multibranch.toolbox.tests.fake_model import Fate, FakeToolboxConfig
@@ -75,174 +76,159 @@ def _local_toolbox(
     )
 
 
+@pytest.fixture
+def blackboard(tmp_path: Path) -> LocalBlackboard:
+    return LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+
+
+@pytest.fixture
+async def toolbox(tmp_path: Path, blackboard: LocalBlackboard) -> AsyncIterator[LocalHostedToolbox]:
+    """The local toolbox over eight cards, started, and closed after the test."""
+    toolbox = _local_toolbox(tmp_path, blackboard)
+    try:
+        await toolbox.start()
+        yield toolbox
+    finally:
+        await toolbox.close()
+
+
 async def _gpu_events(blackboard: LocalBlackboard) -> list[Any]:
     return [event for event in await blackboard.quarantined() if event.gpu_ids]
 
 
-async def test_without_leaks_every_card_is_usable_and_nothing_is_written(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        await toolbox.tick()
-        assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
-        assert await blackboard.quarantined() == ()
-    finally:
-        await toolbox.close()
+async def test_without_leaks_every_card_is_usable_and_nothing_is_written(
+    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+) -> None:
+    await toolbox.tick()
+    assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
+    assert await blackboard.quarantined() == ()
 
 
-async def test_leaked_cards_shrink_usable_and_are_written_once_per_new_set(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.update({5, 3})
-        assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 6)
-        await toolbox.tick()
-        await toolbox.tick()  # nothing new: no second event
-        (event,) = await _gpu_events(blackboard)
-        assert (event.node, event.action, event.reason) == (NODE, QuarantineAction.QUARANTINE, LEAKED_CARDS_REASON)
-        assert event.gpu_ids == (3, 5)
-        toolbox.provider.quarantined.add(1)
-        await toolbox.tick()
-        events = await _gpu_events(blackboard)
-        assert sorted(e.gpu_ids for e in events) == [(1,), (3, 5)]
-        assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 5)
-    finally:
-        await toolbox.close()
+async def test_leaked_cards_shrink_usable_and_are_written_once_per_new_set(
+    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+) -> None:
+    toolbox.provider.quarantined.update({5, 3})
+    assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 6)
+    await toolbox.tick()
+    await toolbox.tick()  # nothing new: no second event
+    (event,) = await _gpu_events(blackboard)
+    assert (event.node, event.action, event.reason) == (NODE, QuarantineAction.QUARANTINE, LEAKED_CARDS_REASON)
+    assert event.gpu_ids == (3, 5)
+    toolbox.provider.quarantined.add(1)
+    await toolbox.tick()
+    events = await _gpu_events(blackboard)
+    assert sorted(e.gpu_ids for e in events) == [(1,), (3, 5)]
+    assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 5)
 
 
-async def test_a_leaked_card_does_not_quarantine_the_node(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.add(2)
-        await toolbox.tick()
-        assert toolbox.quarantined == frozenset()
-        reloaded = Quarantine(blackboard)
-        await reloaded.load()
-        assert reloaded.nodes == frozenset(), "a card event must not read back as a whole-node quarantine"
-    finally:
-        await toolbox.close()
+async def test_a_leaked_card_does_not_quarantine_the_node(
+    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+) -> None:
+    toolbox.provider.quarantined.add(2)
+    await toolbox.tick()
+    assert toolbox.quarantined == frozenset()
+    reloaded = Quarantine(blackboard)
+    await reloaded.load()
+    assert reloaded.nodes == frozenset(), "a card event must not read back as a whole-node quarantine"
 
 
-async def test_a_local_toolbox_is_one_node_and_never_quarantines_it(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        assert toolbox.single_node
-        await toolbox._node_failed(NODE, "infra failure", reproduced=True)
-        await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
-        await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
-        assert toolbox.quarantined == frozenset() and await blackboard.quarantined() == ()
-    finally:
-        await toolbox.close()
+async def test_a_local_toolbox_is_one_node_and_never_quarantines_it(
+    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+) -> None:
+    assert toolbox.single_node
+    await toolbox._node_failed(NODE, "infra failure", reproduced=True)
+    await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
+    await toolbox._node_failed(NODE, "unclear failure", reproduced=False)
+    assert toolbox.quarantined == frozenset() and await blackboard.quarantined() == ()
 
 
-async def test_node_quarantine_leaves_usable_cards_unchanged(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        assert await toolbox._quarantine.add(NODE, "infra failure") is True
-        assert toolbox.quarantined == {NODE}
-        assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
-    finally:
-        await toolbox.close()
+async def test_node_quarantine_leaves_usable_cards_unchanged(toolbox: LocalHostedToolbox) -> None:
+    assert await toolbox._quarantine.add(NODE, "infra failure") is True
+    assert toolbox.quarantined == {NODE}
+    assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
 
 
 async def test_a_refused_write_is_retried_and_the_cards_are_not_marked_reported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch, blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
 ) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.add(4)
-        real = toolbox._quarantine.add_cards
+    toolbox.provider.quarantined.add(4)
+    real = toolbox._quarantine.add_cards
 
-        async def refuse(*args: Any, **kwargs: Any) -> None:
-            raise OSError("blackboard down")
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("blackboard down")
 
-        monkeypatch.setattr(toolbox._quarantine, "add_cards", refuse)
-        await toolbox.tick()
-        assert await _gpu_events(blackboard) == []
-        monkeypatch.setattr(toolbox._quarantine, "add_cards", real)
-        await toolbox.tick()
-        assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(4,)]
-    finally:
-        await toolbox.close()
+    monkeypatch.setattr(toolbox._quarantine, "add_cards", refuse)
+    await toolbox.tick()
+    assert await _gpu_events(blackboard) == []
+    monkeypatch.setattr(toolbox._quarantine, "add_cards", real)
+    await toolbox.tick()
+    assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(4,)]
 
 
 async def test_a_failure_to_record_leaked_cards_that_is_not_the_blackboards_is_raised(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch, toolbox: LocalHostedToolbox
 ) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.add(4)
+    toolbox.provider.quarantined.add(4)
 
-        async def broken(*args: Any, **kwargs: Any) -> None:
-            raise TypeError("add_cards() takes 3 positional arguments")
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise TypeError("add_cards() takes 3 positional arguments")
 
-        monkeypatch.setattr(toolbox._quarantine, "add_cards", broken)
-        with pytest.raises(TypeError, match="positional arguments"):
-            await toolbox.tick()
-        monkeypatch.undo()
-    finally:
-        await toolbox.close()
+    monkeypatch.setattr(toolbox._quarantine, "add_cards", broken)
+    with pytest.raises(TypeError, match="positional arguments"):
+        await toolbox.tick()
+    monkeypatch.undo()
 
 
-async def test_the_tick_loop_logs_an_unexpected_failure_to_record_leaked_cards_and_records_them_next_round(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_an_unexpected_error_in_a_tick_ends_the_loop_and_the_toolbox_refuses_every_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, blackboard: LocalBlackboard
 ) -> None:
-    """A tick records leaked cards: an error there must not end the loop that ticks."""
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+    """A bug in a tick ends the tick loop; the toolbox then raises it rather than run on without ticks, and still tears
+    down its sandboxes when it is closed."""
     toolbox = _local_toolbox(tmp_path, blackboard)
     monkeypatch.setattr(toolbox, "_tick_seconds", 0.01)
-    real, calls = toolbox._quarantine.add_cards, []
+
+    real_add, calls = toolbox._quarantine.add_cards, []
 
     async def broken_once(*args: Any, **kwargs: Any) -> Any:
         calls.append(args)
         if len(calls) == 1:
             raise TypeError("add_cards() takes 3 positional arguments")
-        return await real(*args, **kwargs)
+        return await real_add(*args, **kwargs)
 
     monkeypatch.setattr(toolbox._quarantine, "add_cards", broken_once)
-    try:
-        await toolbox.start()
-        toolbox.provider.quarantined.add(4)
-        for _ in range(500):
-            if await _gpu_events(blackboard):
-                break
-            await asyncio.sleep(0.01)
-        assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(4,)]
-    finally:
-        await toolbox.close()
+    await toolbox.start()
+    toolbox.provider.quarantined.add(4)
+    for _ in range(500):
+        try:
+            await toolbox.queue_state()
+        except ToolboxError as refused:
+            assert "positional arguments" in str(refused)
+            break
+        await asyncio.sleep(0.01)
+    else:
+        pytest.fail("the toolbox went on after its tick loop ended")
+    closed: list[str] = []
+    real_close = toolbox.provider.close
+    monkeypatch.setattr(toolbox.provider, "close", lambda: closed.append("provider") or real_close())
+    await toolbox.close()
+    assert closed == ["provider"]
 
     (logged,) = [record for record in caplog.records if record.exc_info and record.exc_info[0] is TypeError]
-    assert logged.levelname == "ERROR" and "positional arguments" in str(logged.exc_info[1])  # type: ignore[index]
+    assert logged.levelname == "ERROR"
 
 
-async def test_cards_leaked_during_a_test_are_reported_when_it_settles(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
+async def test_cards_leaked_during_a_test_are_reported_when_it_settles(
+    blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+) -> None:
 
-        async def leaking(job: Any) -> TestResult:
-            toolbox.provider.quarantined.add(7)
-            raise RuntimeError("the attempt ended")
+    async def leaking(job: Any) -> TestResult:
+        toolbox.provider.quarantined.add(7)
+        raise RuntimeError("the attempt ended")
 
-        toolbox._executor.run = leaking  # type: ignore[method-assign]
-        await toolbox.submit_test(req())
-        await toolbox.drain()
-        assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(7,)]
-    finally:
-        await toolbox.close()
+    toolbox._executor.run = leaking  # type: ignore[method-assign]
+    await toolbox.submit_test(req())
+    await toolbox.drain()
+    assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(7,)]
 
 
 # --- the fake ------------------------------------------------------------------------------------------------------
@@ -263,8 +249,7 @@ async def test_the_fake_loses_the_cards_of_a_quarantined_node_and_every_test_the
     assert box.results[request_id].validity.value == "measurement_failed"
 
 
-async def test_cards_an_earlier_run_lost_stay_lost_after_a_restart(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+async def test_cards_an_earlier_run_lost_stay_lost_after_a_restart(tmp_path: Path, blackboard: LocalBlackboard) -> None:
     for name in ("one", "two"):
         (tmp_path / name).mkdir()
     first = _local_toolbox(tmp_path / "one", blackboard)
@@ -285,9 +270,10 @@ async def test_cards_an_earlier_run_lost_stay_lost_after_a_restart(tmp_path: Pat
         await second.close()
 
 
-async def test_restoring_lost_cards_works_while_a_process_holds_a_card_that_is_not_lost(tmp_path: Path) -> None:
+async def test_restoring_lost_cards_works_while_a_process_holds_a_card_that_is_not_lost(
+    tmp_path: Path, blackboard: LocalBlackboard
+) -> None:
     """A leak is kept whoever holds the cards: a held card must not stop the toolbox from starting, and stays in the pool."""
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     for name in ("one", "two"):
         (tmp_path / name).mkdir()
     first = _local_toolbox(tmp_path / "one", blackboard)
@@ -311,8 +297,9 @@ async def test_restoring_lost_cards_works_while_a_process_holds_a_card_that_is_n
         await second.close()
 
 
-async def test_cards_leaked_while_shutting_down_are_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+async def test_cards_leaked_while_shutting_down_are_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blackboard: LocalBlackboard
+) -> None:
     toolbox = _local_toolbox(tmp_path, blackboard)
     await toolbox.start()
     real_close = toolbox.provider.close
@@ -342,9 +329,8 @@ def _frees_once(provider: Any, card: int) -> Any:
 
 
 async def test_freed_cards_come_back_and_only_they_are_lifted_in_the_blackboard(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blackboard: LocalBlackboard
 ) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     for name in ("one", "two"):
         (tmp_path / name).mkdir()
     first = _local_toolbox(tmp_path / "one", blackboard)
@@ -370,47 +356,36 @@ async def test_freed_cards_come_back_and_only_they_are_lifted_in_the_blackboard(
 
 
 async def test_a_refused_lift_frees_the_card_and_leaves_it_recorded_lost(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch, blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
 ) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        provider = toolbox.provider
-        provider.quarantined.update(GpuPool.acquire(provider.pool, 1, 0.0))
-        await toolbox.tick()
+    provider = toolbox.provider
+    provider.quarantined.update(GpuPool.acquire(provider.pool, 1, 0.0))
+    await toolbox.tick()
 
-        async def refuse(*args: Any, **kwargs: Any) -> None:
-            raise OSError("blackboard down")
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("blackboard down")
 
-        monkeypatch.setattr(toolbox._quarantine, "return_cards", refuse)
-        monkeypatch.setattr(provider, "release_freed_cards", _frees_once(provider, 0))
-        await toolbox.tick()
-        assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
-        assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(0,)], "a restart would still take it back"
-    finally:
-        await toolbox.close()
+    monkeypatch.setattr(toolbox._quarantine, "return_cards", refuse)
+    monkeypatch.setattr(provider, "release_freed_cards", _frees_once(provider, 0))
+    await toolbox.tick()
+    assert await toolbox.measurement_capacity() == MeasurementCapacity(8, 8)
+    assert [e.gpu_ids for e in await _gpu_events(blackboard)] == [(0,)], "a restart would still take it back"
 
 
-async def test_a_freed_card_lost_again_is_recorded_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _local_toolbox(tmp_path, blackboard)
-    try:
-        await toolbox.start()
-        provider = toolbox.provider
-        provider.quarantined.update(GpuPool.acquire(provider.pool, 2, 0.0))
-        await toolbox.tick()
-        monkeypatch.setattr(provider, "release_freed_cards", _frees_once(provider, 1))
-        await toolbox.tick()
-        provider.quarantined.add(GpuPool.acquire(provider.pool, 1, 0.0)[0])
-        await toolbox.tick()
-        assert sorted(e.gpu_ids for e in await _gpu_events(blackboard)) == [(0,), (1,)]
-    finally:
-        await toolbox.close()
+async def test_a_freed_card_lost_again_is_recorded_again(
+    monkeypatch: pytest.MonkeyPatch, blackboard: LocalBlackboard, toolbox: LocalHostedToolbox
+) -> None:
+    provider = toolbox.provider
+    provider.quarantined.update(GpuPool.acquire(provider.pool, 2, 0.0))
+    await toolbox.tick()
+    monkeypatch.setattr(provider, "release_freed_cards", _frees_once(provider, 1))
+    await toolbox.tick()
+    provider.quarantined.add(GpuPool.acquire(provider.pool, 1, 0.0)[0])
+    await toolbox.tick()
+    assert sorted(e.gpu_ids for e in await _gpu_events(blackboard)) == [(0,), (1,)]
 
 
-async def test_returning_cards_lifts_each_recorded_set_and_keeps_the_rest_lost(tmp_path: Path) -> None:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
+async def test_returning_cards_lifts_each_recorded_set_and_keeps_the_rest_lost(blackboard: LocalBlackboard) -> None:
     quarantine = Quarantine(blackboard)
     await quarantine.add_cards(NODE, (0, 1), LEAKED_CARDS_REASON)
     await quarantine.add_cards(NODE, (4,), LEAKED_CARDS_REASON)

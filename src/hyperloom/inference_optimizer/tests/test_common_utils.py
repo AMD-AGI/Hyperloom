@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
+import socket
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -578,6 +580,79 @@ def test_infera_restart_and_kill_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     assert fanout_calls[-1] == ("kill", ["10.0.1.0", "10.0.1.1"])
 
 
+@pytest.mark.skipif(shutil.which("pgrep") is None, reason="needs pgrep")
+def test_the_frontend_payload_succeeds_only_once_the_port_listens(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from hyperloom.inference_optimizer.multi_node._internal import infera_support
+
+    monkeypatch.setattr(infera_support, "INFERA_FRONTEND_LOG", str(tmp_path / "frontend.log"))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    payload = infera_support.frontend_ensure_payload(port, "/models/m")
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(tmp_path)}
+
+    missing = subprocess.run(["bash", "-s"], input=payload, env=env, capture_output=True, text=True, timeout=60)
+    assert missing.returncode != 0
+    assert f"not listening on :{port}" in missing.stderr
+
+    (tmp_path / "infera").mkdir()
+    (tmp_path / "infera" / "__init__.py").write_text("")
+    (tmp_path / "infera" / "server.py").write_text(
+        "import socket, sys, time\n"
+        "s = socket.socket()\n"
+        "s.bind(('127.0.0.1', int(sys.argv[sys.argv.index('--port') + 1])))\n"
+        "s.listen()\n"
+        "time.sleep(60)\n"
+    )
+    try:
+        started = subprocess.run(["bash", "-s"], input=payload, env=env, capture_output=True, text=True, timeout=60)
+    finally:
+        subprocess.run(["pkill", "-f", f"infera.server --host 0.0.0.0 --port {port} "], check=False)
+    assert started.returncode == 0, started.stderr
+
+
+@pytest.mark.parametrize("resumed", [False, True])
+def test_infera_restart_ensures_the_frontend_and_drops_captures_only_when_it_launches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, resumed: bool
+) -> None:
+    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
+
+    capture = tmp_path / "trace" / "decode" / "graph_capture_profile"
+    capture.mkdir(parents=True)
+    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", str(tmp_path / "trace"))
+
+    state = {
+        "backend": "infera",
+        "framework": "sglang",
+        "nodes": 1,
+        "service_url": "http://wl.ns.svc.cluster.local:21234",
+        "worker_pod_ips": ["10.0.1.0"],
+        "router_pod_ips": ["10.0.0.9"],
+        "router_pods": [{"podIP": "10.0.0.9", "role": "router", "sshPort": 2242}],
+        "ssh_key_path": "/tmp/k",
+        "ssh_port": 2222,
+    }
+    monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state))
+    monkeypatch.setattr(inf._mn_cli, "_save_state", lambda payload: None)
+    monkeypatch.setattr(inf, "_infera_fanout_launch", lambda *a, **kw: (0, [{"ok": True}]))
+    monkeypatch.setattr(inf, "_infera_restart_config_matches", lambda *a, **kw: resumed)
+    monkeypatch.setattr(inf, "_infera_servers_alive", lambda *a, **kw: resumed)
+    sent: list = []
+    monkeypatch.setattr(
+        inf._mn_cli,
+        "_infera_ssh_bash_with_env",
+        lambda st, ip, script, timeout, port: (
+            sent.append((ip, port, script))
+            or subprocess.CompletedProcess([], 0, stdout='{"status": "ok", "action": "running"}', stderr="")
+        ),
+    )
+
+    assert inf._infera_restart_server(_restart_args()) == 0
+    assert [(ip, port) for ip, port, _ in sent] == [("10.0.0.9", 2242)]
+    assert "python3 -m infera.server --host 0.0.0.0 --port 8000 --router-tokenizer-path /models/m" in sent[0][2]
+    assert capture.is_dir() is resumed
+
+
 def test_infera_node_ops_apply_and_revert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import hyperloom.inference_optimizer.multi_node.commands.infera as inf
 
@@ -993,21 +1068,27 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 # orchestrator.roles.base — retry / backoff
 
 
-def test_retry_policy_env_and_on_retry_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_retry_policy_from_env_and_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.orchestrator.roles import base
     from hyperloom.orchestrator.roles.base import RetryPolicy
+    from hyperloom_common.env import EnvValueError
 
     monkeypatch.setenv("HL_RETRY_ATTEMPTS", "0")
-    monkeypatch.setenv("HL_RETRY_BASE_S", "bad")
-    monkeypatch.setenv("HL_RETRY_MAX_S", "inf")
-    monkeypatch.setenv("HL_RETRY_MULT", "-1")
+    monkeypatch.setenv("HL_RETRY_BASE_S", " ")
+    monkeypatch.setenv("HL_RETRY_MULT", "1.5")
     monkeypatch.setenv("HL_RETRY_JITTER_S", "2")
     policy = RetryPolicy.from_env("HL_RETRY")
     assert policy.max_attempts == 1
     assert policy.base_delay_s == 1.0
     assert policy.max_delay_s == 30.0
-    assert policy.multiplier == 2.0
+    assert policy.multiplier == 1.5
     assert policy.jitter_s == 2.0
+
+    for name, raw in (("HL_RETRY_BASE_S", "bad"), ("HL_RETRY_MAX_S", "inf"), ("HL_RETRY_MULT", "-1")):
+        with monkeypatch.context() as scoped:
+            scoped.setenv(name, raw)
+            with pytest.raises(EnvValueError, match=name):
+                RetryPolicy.from_env("HL_RETRY")
 
     monkeypatch.setattr(base.random, "uniform", lambda _lo, _hi: 0.25)
     assert RetryPolicy(base_delay_s=2.0, max_delay_s=3.0, multiplier=10.0, jitter_s=0.5).delay_for(2) == 3.25
@@ -1117,111 +1198,6 @@ def test_multi_node_state_paths_warn_on_permission_failures(monkeypatch: pytest.
     assert "could not chmod runtime dir" in messages[-1]
 
 
-# inference_optimizer.gpu_types
-
-
-def test_gpu_type_autodetect_rocm_and_torch_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer import gpu_types
-
-    class _Completed:
-        stdout = "GPU[0] : Card series: AMD Instinct MI325X"
-
-    def _rocm_ok(cmd, capture_output, text, timeout):
-        assert cmd == ["rocm-smi", "--showproductname"]
-        assert capture_output is True
-        assert text is True
-        assert timeout == 5
-        return _Completed()
-
-    monkeypatch.setattr(subprocess, "run", _rocm_ok)
-    assert gpu_types._autodetect_gpu_type() == "mi325x"
-
-    def _rocm_missing(*_args, **_kwargs):
-        raise FileNotFoundError("rocm-smi")
-
-    fake_torch = SimpleNamespace(
-        cuda=SimpleNamespace(get_device_properties=lambda _idx: SimpleNamespace(gcnArchName="gfx950:sramecc+:xnack-"))
-    )
-    monkeypatch.setattr(subprocess, "run", _rocm_missing)
-    monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    assert gpu_types._autodetect_gpu_type() == "mi355x"
-
-    fake_torch.cuda.get_device_properties = lambda _idx: (_ for _ in ()).throw(RuntimeError("no gpu"))
-    assert gpu_types._autodetect_gpu_type() is None
-
-    fake_torch.cuda.get_device_properties = lambda _idx: (_ for _ in ()).throw(KeyError("device"))
-    with pytest.raises(KeyError, match="device"):
-        gpu_types._autodetect_gpu_type()
-
-
-def test_gpu_type_autodetect_is_none_when_torch_cannot_load_its_library(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer import gpu_types
-
-    def _rocm_missing(*_args, **_kwargs):
-        raise FileNotFoundError("rocm-smi")
-
-    def _loader_failure(fullname, path=None, target=None):
-        if fullname == "torch":
-            raise OSError("libamdhip64.so.6: cannot open shared object file")
-
-    monkeypatch.setattr(subprocess, "run", _rocm_missing)
-    monkeypatch.delitem(sys.modules, "torch", raising=False)
-    monkeypatch.setattr(sys, "meta_path", [SimpleNamespace(find_spec=_loader_failure), *sys.meta_path])
-
-    assert gpu_types._autodetect_gpu_type() is None
-
-
-def test_r9700_autodetect_requires_exact_product_not_gfx1201(monkeypatch: pytest.MonkeyPatch) -> None:
-    from hyperloom.inference_optimizer import gpu_types
-
-    class _Completed:
-        stdout = "GPU[0] : Card series: AMD Radeon AI PRO R9700"
-
-    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: _Completed())
-    assert gpu_types._autodetect_gpu_type() == "r9700"
-
-    _Completed.stdout = "GPU[0] : Card series: AMD Radeon AI PRO R9700S"
-    fake_torch = SimpleNamespace(
-        cuda=SimpleNamespace(get_device_properties=lambda _idx: SimpleNamespace(gcnArchName="gfx1201"))
-    )
-    monkeypatch.setitem(sys.modules, "torch", fake_torch)
-    assert gpu_types._autodetect_gpu_type() is None
-
-
-def test_amd_gpu_type_resolves_explicit_then_env_then_probe_and_rejects_unknown_names(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from hyperloom.inference_optimizer import gpu_types
-
-    monkeypatch.delenv("TARGET_GPU_TYPE", raising=False)
-    monkeypatch.delenv("GPU_TYPE", raising=False)
-    assert gpu_types._resolve_amd_gpu_type("mi308x") == "mi308x"
-    assert gpu_types._resolve_amd_gpu_type("nvidia") is None
-
-    monkeypatch.setenv("GPU_TYPE", " MI325X ")
-    assert gpu_types._resolve_amd_gpu_type() == "mi325x"
-    monkeypatch.setenv("TARGET_GPU_TYPE", "MI325X")
-    monkeypatch.setenv("GPU_TYPE", "mi300x")
-    assert gpu_types._resolve_amd_gpu_type() == "mi325x"
-    monkeypatch.delenv("TARGET_GPU_TYPE")
-    monkeypatch.setenv("GPU_TYPE", "unknown")
-    assert gpu_types._resolve_amd_gpu_type() is None
-
-    monkeypatch.setenv("TARGET_GPU_TYPE", "r9700")
-    monkeypatch.setenv("GPU_TYPE", "gfx12")
-    assert gpu_types._resolve_amd_gpu_type() == "r9700"
-
-    monkeypatch.delenv("TARGET_GPU_TYPE", raising=False)
-    monkeypatch.setenv("GPU_TYPE", "gfx1201")
-    assert gpu_types._resolve_amd_gpu_type() is None
-
-    monkeypatch.delenv("GPU_TYPE", raising=False)
-    monkeypatch.setattr(gpu_types, "_autodetect_gpu_type", lambda: "mi355x")
-    assert gpu_types._resolve_amd_gpu_type() == "mi355x"
-    monkeypatch.setattr(gpu_types, "_autodetect_gpu_type", lambda: "gfx000")
-    assert gpu_types._resolve_amd_gpu_type() is None
-
-
 # orchestrator.specialists.profile
 
 
@@ -1240,20 +1216,23 @@ def test_coerce_bool_and_infer_scope() -> None:
 
 
 def test_parse_quality_gate_paths(tmp_path: Path) -> None:
+    from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
     from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
 
     assert ag.parse_quality_gate(tmp_path)["quality_gate"] is None
 
-    (tmp_path / "benchmark_report.json").write_text("{not valid json", encoding="utf-8")
+    run_dir = tmp_path / "suite_run_0"
+    run_dir.mkdir()
+    (run_dir / "report.json").write_text("{not valid json", encoding="utf-8")
     res = ag.parse_quality_gate(tmp_path)
     assert res["quality_gate"] is None
     assert "parse error" in res["error"]
 
-    (tmp_path / "benchmark_report.json").write_text(json.dumps({"throughput": {}}), encoding="utf-8")
+    write_scriptable_run_dir(run_dir, None)
     res2 = ag.parse_quality_gate(tmp_path)
     assert res2["quality_gate"] is None
 
-    (tmp_path / "benchmark_report.json").write_text(json.dumps({"quality_gate": {"passed": True}}), encoding="utf-8")
+    write_scriptable_run_dir(run_dir, {"passed": True})
     res3 = ag.parse_quality_gate(tmp_path)
     assert res3["quality_gate"] == {"passed": True}
 

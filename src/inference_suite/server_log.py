@@ -80,6 +80,27 @@ READY_MARKERS: tuple[str, ...] = (
     "listening on http://",
 )
 
+#: SGLang's per-rank lines around a model's weight load. Every rank logs both, under its own prefix (``[<time> TP3]``),
+#: and logs ``Load weight end`` before the barrier that waits for the other ranks, so one rank's end says nothing about
+#: the others. vLLM logs its ``Loading weights took`` once per node, from the first rank only and before the others are
+#: done, so it is not used: a vLLM boot's prefetch runs until ready.
+WEIGHT_LOAD_BEGIN_MARKER: str = "Load weight begin"
+WEIGHT_LOAD_END_MARKER: str = "Load weight end"
+
+#: The rank part of an SGLang log prefix, after its timestamp: ``[2026-11-28 10:00:00 DP0 TP3]`` -> `` DP0 TP3``.
+_SGLANG_RANK_PREFIX = re.compile(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?P<rank>[^\]]*)\]")
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _weight_load_event(line: str) -> tuple[str, bool] | None:
+    """``(rank, ended)`` when ``line`` is an SGLang rank's weight-load begin or end line, else ``None``."""
+    ended = WEIGHT_LOAD_END_MARKER in line
+    if not ended and WEIGHT_LOAD_BEGIN_MARKER not in line:
+        return None
+    match = _SGLANG_RANK_PREFIX.match(_ANSI_ESCAPE.sub("", line).lstrip())
+    return (match.group("rank").strip() if match else ""), ended
+
+
 # The benchmark body's own stderr, beside ``server.log`` rather than in it or the parent's pipe.
 _BENCHMARK_LOG_NAME: str = "benchmark_stderr.log"
 
@@ -216,6 +237,8 @@ class LogScan(NamedTuple):
     saw_measured_begin: bool = False
     #: The last whole line a server log gained in this pass, ``None`` when none gained one.
     server_line: str | None = None
+    #: The weight-load begin and end lines the server log gained, in order, as ``(rank, ended)``.
+    weight_loads: tuple[tuple[str, bool], ...] = ()
 
     def including(self, scan: "_IncrementScan", previous_offset: int) -> "LogScan":
         """What this pass has found once one log's increment is folded in."""
@@ -226,6 +249,7 @@ class LogScan(NamedTuple):
             saw_warmup_begin=self.saw_warmup_begin or scan.saw_warmup_begin,
             saw_measured_begin=self.saw_measured_begin or scan.saw_measured_begin,
             server_line=self.server_line,
+            weight_loads=self.weight_loads + scan.weight_loads,
         )
 
 
@@ -241,6 +265,8 @@ class _IncrementScan(NamedTuple):
     #: The last whole line with text that the increment holds, other than a health probe's access line (a monitor's poll
     #: is answered while the engine builds), ``None`` when it holds none.
     last_line: str | None = None
+    #: The weight-load begin and end lines among the increment's whole lines, in order, as ``(rank, ended)``.
+    weight_loads: tuple[tuple[str, bool], ...] = ()
 
 
 #: Access lines for the endpoints monitors poll on their own tick. An HTTP front end whose engine died keeps answering
@@ -333,6 +359,8 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     complete = [line for line in chunk[: tail_at + 1].splitlines() if line.strip()] if tail_at >= 0 else []
     spoken = [line for line in complete if not _HEALTH_PROBE_LINE.search(line)]
     active = not complete or bool(spoken)
+    # Whole lines only: a line split across two reads is counted once, from the read that completes it.
+    weight_loads = tuple(event for event in map(_weight_load_event, complete) if event is not None)
     return _IncrementScan(
         size,
         saw_ready,
@@ -341,11 +369,14 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
         residual=next_residual,
         active=active,
         last_line=spoken[-1] if spoken else None,
+        weight_loads=weight_loads,
     )
 
 
 __all__ = [
     "READY_MARKERS",
+    "WEIGHT_LOAD_BEGIN_MARKER",
+    "WEIGHT_LOAD_END_MARKER",
     "LogCursor",
     "LogScan",
     "cause_line",

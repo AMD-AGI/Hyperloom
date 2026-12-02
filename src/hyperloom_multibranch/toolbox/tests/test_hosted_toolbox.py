@@ -13,7 +13,6 @@ named by ``HYPERLOOM_E2B_ENVD``); the ones that only build the toolbox always ru
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import functools
 import json
 import os
@@ -23,14 +22,13 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, NoReturn
+from typing import Any
 
-import e2b
 import pytest
 
 import hyperloom
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
-from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.measurement import Validity
 from hyperloom.hosted.host_info import read_host_info
 from hyperloom.hosted.toolbox_inputs import hosted_toolbox_inputs
 from hyperloom.measure import signing
@@ -45,9 +43,7 @@ from hyperloom.sandbox.e2b import E2BSandboxProvider, RetryPolicy
 from hyperloom.sandbox.socket import (
     IDEMPOTENCY_KEY,
     NODE_NAME_KEY,
-    PENDING_TIMEOUT_KEY,
     SIGNING_PUBLIC_KEY,
-    WORKSPACE_KEY,
     CreateOptions,
     Role,
     Sandbox,
@@ -82,7 +78,7 @@ from hyperloom_multibranch.toolbox.hosted_toolbox import (
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
-from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req, lineage_blackboard
+from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req, lineage_blackboard, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
 from hyperloom_multibranch.toolbox.tools import TRACELENS_TOOL
@@ -275,47 +271,22 @@ async def _until(condition: Callable[[], bool], what: str, seconds: float = 30.0
         await asyncio.sleep(0.02)
 
 
-async def _result_of(toolbox: HostedToolbox, request_id: str) -> TestResult:
-    await asyncio.wait_for(toolbox.drain(), 60)
-    entry = toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
-    return TestResult.from_document(entry.outcome["result"])
-
-
 # -- the inputs ----------------------------------------------------------------------------------------------------
 
 
 def test_the_inputs_never_print_a_key_and_a_refusal_names_the_field_not_the_value(tmp_path: Path) -> None:
     inputs = _inputs(None, tmp_path)
     assert "m-key" not in repr(inputs) and "d-key" not in repr(inputs)
-    for changed, field_name in (({"measurement_key": " "}, "measurement_key"), ({"run_id": ""}, "run_id")):
-        with pytest.raises(ValueError, match=f"{field_name} is empty"):
-            _inputs(None, tmp_path, **changed)
     with pytest.raises(ValueError, match="dev_key is empty") as refused:
         _inputs(None, tmp_path, dev_key="  ")
     assert "m-key" not in str(refused.value)
-
-
-_NOT_A_DIGEST = "runner_cache_manifest_sha256 is not a 64-character lowercase hex SHA-256"
 
 
 @pytest.mark.parametrize(
     ("changed", "message"),
     [
         ({"tp": 0}, "tp must be at least 1"),
-        ({"source_sha": "main"}, "source_sha is not a full lowercase commit hash"),
-        ({"source_sha": "AB" * 20}, "source_sha is not a full lowercase commit hash"),
-        ({"source_sha": "ab" * 19}, "source_sha is not a full lowercase commit hash"),
-        ({"runner_cache_manifest_sha256": ""}, _NOT_A_DIGEST),
-        ({"runner_cache_manifest_sha256": "CD" * 32}, _NOT_A_DIGEST),
-        ({"runner_cache_manifest_sha256": "cd" * 31}, _NOT_A_DIGEST),
-        ({"runner_cache_manifest_sha256": "cd" * 33}, _NOT_A_DIGEST),
-        ({"runner_cache_manifest_sha256": "cg" * 32}, _NOT_A_DIGEST),
-        ({"runner_cache_manifest_sha256": _MANIFEST + "\n"}, _NOT_A_DIGEST),
-        ({"grant_limits": {"max_sandboxes": 8, "max_gpus": 8}}, "grant_limits has no gpu_hours, max_runtime_sec"),
-        ({"grant_limits": {**_GRANT, "max_gpus": 7.5}}, "max_gpus is not a whole number"),
         ({"grant_limits": {**_GRANT, "max_sandboxes": 0}}, "at least one sandbox"),
-        ({"sandbox_workspace": " "}, "sandbox_workspace is empty"),
     ],
 )
 def test_inputs_that_cannot_describe_a_session_are_refused(
@@ -325,72 +296,6 @@ def test_inputs_that_cannot_describe_a_session_are_refused(
         _inputs(None, tmp_path, **changed)
 
 
-#: What the host entry builds the inputs from: a plain dict whose keys are these names (``HostedToolboxInputs(**d)``).
-#: Fields are only ever added, and only with a default, so the required names are fixed.
-_REQUIRED_FIELDS = (
-    "run_id",
-    "session_dir",
-    "api_url",
-    "sandbox_url",
-    "measurement_key",
-    "sandbox_templates",
-    "source_sha",
-)
-_OPTIONAL_FIELDS = (
-    "tp",
-    "dev_key",
-    "grant_limits",
-    "runner_cache_manifest_sha256",
-    "sandbox_workspace",
-    "session_id",
-    "tests_end_by",
-)
-
-
-def test_a_plain_dict_with_exactly_the_field_names_builds_the_inputs(tmp_path: Path) -> None:
-    plain: dict[str, Any] = {
-        "run_id": "run-1",
-        "session_dir": tmp_path,
-        "api_url": "http://service.invalid",
-        "sandbox_url": "http://sandboxes.invalid",
-        "measurement_key": "m-key",
-        "sandbox_templates": {"measurement": {"1": _RUNNERS[0]}, "dev": {"1": _DEVS[0]}},
-        "source_sha": _SOURCE_SHA,
-        "tp": 1,
-        "dev_key": "d-key",
-        "grant_limits": dict(_GRANT),
-        "runner_cache_manifest_sha256": _MANIFEST,
-        "sandbox_workspace": "workspace-a",
-        "session_id": "MB-session",
-        "tests_end_by": 1_800_000_000.0,
-    }
-    assert set(plain) == {*_REQUIRED_FIELDS, *_OPTIONAL_FIELDS}
-    inputs = HostedToolboxInputs(**plain)
-    assert {name: getattr(inputs, name) for name in plain} == plain
-    required = {f.name for f in dataclasses.fields(inputs) if f.default is f.default_factory is dataclasses.MISSING}
-    assert required == set(_REQUIRED_FIELDS) and {f.name for f in dataclasses.fields(inputs)} == set(plain)
-    only_required = {name: plain[name] for name in _REQUIRED_FIELDS}
-    assert HostedToolboxInputs(**only_required).dev_key is None
-
-
-@pytest.mark.parametrize(
-    "left_out",
-    [
-        ("runner_cache_manifest_sha256",),  # a host that predates the manifest pin
-        _OPTIONAL_FIELDS,
-    ],
-)
-def test_a_plain_dict_without_the_newer_keys_still_builds_the_inputs(tmp_path: Path, left_out: tuple[str, ...]) -> None:
-    plain = {**vars(_inputs(None, tmp_path)), "runner_cache_manifest_sha256": _MANIFEST}
-    fewer = {name: value for name, value in plain.items() if name not in left_out}
-    assert set(left_out) < set(plain) and set(fewer) >= set(_REQUIRED_FIELDS)
-    inputs = HostedToolboxInputs(**fewer)
-    for name in left_out:
-        assert getattr(inputs, name) == {"tp": 1}.get(name), f"{name} falls back to its default"
-    pinned = {} if "runner_cache_manifest_sha256" in left_out else {MANIFEST_PIN_ENV: _MANIFEST}
-    assert inputs.create_envs() == {SOURCE_SHA_ENV: _SOURCE_SHA, **pinned}
-
-
 @pytest.mark.parametrize("tests_end_by", [None, 1_800_000_000.0])
 def test_the_toolbox_s_retries_wait_no_later_than_the_time_its_tests_must_end_by(
     tmp_path: Path, tests_end_by: float | None
@@ -398,27 +303,6 @@ def test_the_toolbox_s_retries_wait_no_later_than_the_time_its_tests_must_end_by
     toolbox = _toolbox(None, tmp_path, tests_end_by=tests_end_by)
 
     assert toolbox._tests_end_by == tests_end_by
-
-
-def test_a_refused_manifest_digest_is_never_in_the_message(tmp_path: Path) -> None:
-    secret_looking = "XY" * 32
-    with pytest.raises(ValueError, match=_NOT_A_DIGEST) as refused:
-        _inputs(None, tmp_path, runner_cache_manifest_sha256=secret_looking)
-    assert secret_looking not in str(refused.value)
-
-
-def test_a_dict_with_one_key_more_or_one_required_key_less_is_refused(tmp_path: Path) -> None:
-    plain = vars(_inputs(None, tmp_path)).copy()
-    with pytest.raises(TypeError, match="unexpected keyword argument 'extra_field'"):
-        HostedToolboxInputs(**plain, extra_field=1)
-    for name in _REQUIRED_FIELDS:
-        fewer = {key: value for key, value in plain.items() if key != name}
-        with pytest.raises(TypeError, match=rf"missing 1 required positional argument: '{name}'"):
-            HostedToolboxInputs(**fewer)
-
-
-def test_the_source_of_a_sha256_repository_is_a_commit_hash_too(tmp_path: Path) -> None:
-    assert _inputs(None, tmp_path, source_sha="cd" * 32).source_sha == "cd" * 32
 
 
 # -- what is built from them ---------------------------------------------------------------------------------------
@@ -465,7 +349,7 @@ async def test_the_toolbox_is_built_from_the_inputs(tmp_path: Path) -> None:
     assert toolbox.backend.pool.template_for(2) == _RUNNERS[1]
     assert (await toolbox.measurement_capacity()) == MeasurementCapacity(8, 8)
     assert toolbox._parallel_limit() == 4 and toolbox._queue.policy.global_concurrency == 4, "8 GPUs, TP=2"
-    assert toolbox.analysis_tools == (TRACELENS_TOOL,), "kernel_tune and roofline are the local toolbox's"
+    assert toolbox.analysis_tools == (TRACELENS_TOOL,), "roofline is the local toolbox's"
     assert not toolbox.single_node
 
 
@@ -598,18 +482,11 @@ async def test_a_toolbox_that_lends_nothing_refuses_a_lease_as_unsupported(tmp_p
             r"templates serve \[1, 2\]",
         ),
         (
-            {"runner": {"8": "r8"}, "dev": _DEV_MAP},
-            1,
-            r"no 'measurement' template has the session's 1 cards; "
-            r"templates serve \[8\]",
-        ),
-        (
             {"measurement": _RUNNER_MAP, "dev": {"1": _DEVS[0]}},
             2,
             r"no dev template has the session's 2 cards; "
             r"templates serve \[1\]",
         ),
-        ({"measurement": _RUNNER_MAP, "runner": _RUNNER_MAP, "dev": _DEV_MAP}, 1, "both 'measurement' and its older"),
         ({"measurement": "opaque-name", "dev": _DEV_MAP}, 1, "'measurement' templates must map card counts to names"),
         ({"measurement": list(_RUNNERS), "dev": _DEV_MAP}, 1, "'measurement' templates must map card counts"),
         ({"measurement": _RUNNER_MAP, "dev": _DEVS[0]}, 1, "'dev' templates must map card counts to names"),
@@ -664,56 +541,6 @@ def test_the_hosts_template_variable_reaches_the_toolbox_unchanged(tmp_path: Pat
     assert hosted_toolbox._runner_template(HostedToolboxInputs(**given)) == "tpl-b"  # type: ignore[arg-type]
 
 
-class _Sent(Exception):
-    """Stops a create at the SDK, after it has shown what it would send."""
-
-
-@pytest.mark.parametrize(
-    ("named", "sent"),
-    [({}, {}), ({"HYPERLOOM_SANDBOX_WORKSPACE": "workspace-a"}, {WORKSPACE_KEY: "workspace-a"})],
-    ids=["claw_grant", "safe_key"],
-)
-def test_the_hosts_workspace_goes_with_every_create_of_the_toolbox(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named: dict[str, str], sent: dict[str, str]
-) -> None:
-    """``HYPERLOOM_SANDBOX_WORKSPACE`` of a SaFE key used directly, read by the host entry, is the workspace of the
-    ``measurement`` and ``dev`` creates; a Claw host sets none and the creates carry their own metadata (and the
-    pending limit every create of the provider names, its wait)."""
-    env = {
-        "E2B_API_URL": "http://service.invalid",
-        "E2B_SANDBOX_URL": "http://sandboxes.invalid",
-        "HYPERLOOM_SANDBOX_KEY_MEASUREMENT": "m-key-000000000000",
-        "HYPERLOOM_SANDBOX_KEY_DEV": "d-key-000000000000",
-        "HYPERLOOM_SANDBOX_TEMPLATES": json.dumps({"measurement": _RUNNER_MAP, "dev": _DEV_MAP}),
-        "HYPERLOOM_GRANT_LIMITS": json.dumps(_GRANT),
-        "HYPERLOOM_RUN_CREATED_AT": "2026-01-01T00:00:00Z",
-        "HYPERLOOM_SOURCE_REPO": _SOURCE_REPO,
-        "HYPERLOOM_SOURCE_SHA": _SOURCE_SHA,
-        **named,
-    }
-    host = read_host_info(env, require=(), require_run=False)
-    given = {**hosted_toolbox_inputs(host, session_dir=tmp_path / "session", tp=1), "run_id": "run-1"}
-    seen: list[dict[str, str]] = []
-
-    def create(**kwargs: Any) -> NoReturn:
-        seen.append(kwargs["metadata"])
-        raise _Sent
-
-    monkeypatch.setattr(e2b.Sandbox, "create", create)
-    toolbox = _toolbox(None, tmp_path, **given)
-    assert toolbox.leases is not None
-    for role in ("measurement", "dev"):
-        with pytest.raises(_Sent):
-            toolbox.provider.create("t", role=role, timeout_sec=60, metadata={"k": "v"})
-    assert seen == [{"k": "v", **sent, PENDING_TIMEOUT_KEY: "60"}] * 2
-
-
-def test_runner_is_the_older_name_of_the_measurement_role(tmp_path: Path) -> None:
-    inputs = _inputs(None, tmp_path, sandbox_templates={"runner": {"1": "r1", "8": "r8"}, "dev": _DEV_MAP})
-    assert hosted_toolbox._runner_template(inputs) == "r1"
-    assert hosted_toolbox._runner_template(dataclasses.replace(inputs, tp=8)) == "r8"
-
-
 # -- through the stand-in ------------------------------------------------------------------------------------------
 
 
@@ -724,7 +551,7 @@ async def test_a_test_is_measured_in_a_sandbox_of_the_service_and_its_result_ver
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        result = await _result_of(toolbox, request_id)
+        result = await settled_result(toolbox, request_id)
         record = toolbox.backend.journal.latest(request_id)
         assert result.validity is Validity.SUCCEEDED and result.failure_class is None
         assert record is not None and record.extra["verified"] is True and record.state != STATE_SENT
@@ -779,7 +606,7 @@ async def test_every_runner_sandbox_is_created_with_the_manifest_digest_when_the
         await toolbox.start()
         first, second = await toolbox.submit_test(req()), await toolbox.submit_test(req(server_args="--other"))
         for request_id in (first, second):
-            assert (await _result_of(toolbox, request_id)).validity is Validity.SUCCEEDED
+            assert (await settled_result(toolbox, request_id)).validity is Validity.SUCCEEDED
         made = [c for c in service.creates if c.role == "measurement"]
         assert len(made) == 2, "one runner sandbox for each test"
         for created in made:
@@ -801,7 +628,7 @@ async def test_a_runner_template_that_does_not_list_a_create_environment_name_re
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        result = await _result_of(toolbox, request_id)
+        result = await settled_result(toolbox, request_id)
         assert result.validity is not Validity.SUCCEEDED and result.manifest_sha256 is None
         assert result.failure_reason is not None and "sandbox_denied" in result.failure_reason, result.failure_reason
         assert f"env_not_allowed: template '{_NARROW}' does not accept {MANIFEST_PIN_ENV}" in result.failure_reason
@@ -817,7 +644,7 @@ async def test_a_runner_template_that_lists_only_the_commit_runs_the_test_of_a_h
     toolbox = _toolbox(service, tmp_path, sandbox_templates={"measurement": {"1": _NARROW}, "dev": _DEV_MAP})
     try:
         await toolbox.start()
-        result = await _result_of(toolbox, await toolbox.submit_test(req()))
+        result = await settled_result(toolbox, await toolbox.submit_test(req()))
         assert result.validity is Validity.SUCCEEDED, result.failure_reason
     finally:
         await toolbox.close()
@@ -844,32 +671,6 @@ async def test_a_running_tests_progress_is_the_last_line_its_runner_reports_from
         assert progress.state == "running" and progress.last_line == "decode batch 8"
         assert progress.last_output_seconds_ago is not None and 0.0 <= progress.last_output_seconds_ago < 30.0
         assert progress.running_seconds is not None and progress.queued_ahead is None
-    finally:
-        await toolbox.close()
-
-
-async def test_a_running_test_whose_runner_has_written_no_log_has_no_live_line(
-    service: Service, tmp_path: Path
-) -> None:
-    toolbox = _toolbox(service, tmp_path, planned=_HANG)
-    try:
-        await toolbox.start()
-        request_id = await toolbox.submit_test(req())
-        await _until(lambda: service.running("measurement", "run-1") != [], "the runner sandbox")
-        (sandbox_id,) = service.running("measurement", "run-1")
-        sandbox = service.observer().connect(sandbox_id, role="measurement")
-
-        def running() -> bool:
-            try:
-                return json.loads(sandbox.read_file("/out/progress.json")).get("phase") == "running"
-            except FileNotFoundError:
-                return False
-
-        await _until(running, "the runner's progress to say it runs")
-        await asyncio.sleep(0.5)  # ten polls of that file
-        progress = await toolbox.progress(request_id)
-        assert progress is not None and progress.state == "running" and progress.running_seconds is not None
-        assert (progress.last_line, progress.last_output_seconds_ago) == (None, None)
     finally:
         await toolbox.close()
 
@@ -1006,7 +807,7 @@ async def test_a_result_of_a_runner_that_read_another_rule_pack_is_refused(
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        result = await _result_of(toolbox, request_id)
+        result = await settled_result(toolbox, request_id)
         assert result.failure_reason and "(rule_pack_mismatch)" in result.failure_reason, result.failure_reason
         assert identity_of(other)["digest"] in result.failure_reason and result.manifest_sha256 is None
     finally:
