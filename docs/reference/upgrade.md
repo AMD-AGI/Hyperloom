@@ -1809,6 +1809,16 @@ Log lines that change:
 * `context_tool pull:` and `context tool handler ... raised` name the tool
   (`get_inbox`) where they named an internal method (`inbox`).
 
+### Optional: a kernel exit after a GEAK error or timeout names the stage GEAK reached
+
+When KERNEL_AGENT exits as `kernel_geak_failed` on a GEAK `error` or `timeout`,
+the `phase_transition` row carries `phase_reached` in its evidence: the
+`phase_reached` GEAK's `result.json` names, such as `search` or `report`. The
+same value is `geak_phase_reached` in the kernel `pending_work` of
+`predicate_inputs` in `session_breakdown.json`. Both are empty when GEAK wrote
+no stage. Sessions written before this change have neither key, and the
+packaged schema accepts a breakdown with or without it.
+
 ## Upgrading from 1.1.5
 
 Finish in-flight sessions under the build that started them. Every session's
