@@ -161,7 +161,6 @@ def _make_runner_ctx(task_id: str = "t-spec-1") -> RunnerContext:
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.test.example",
-            "max_turns": 2,
         },
         idempotency_key=task_id,
         requires_lanes=tuple(),
@@ -376,7 +375,6 @@ async def test_subprocess_path_harvests_done_file(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-done")
 
@@ -411,7 +409,6 @@ async def test_subprocess_run_is_one_specialist_llm_call_on_the_trajectory(
             poll_interval_seconds=0.2,
         ),
         session_dir=session_dir,
-        default_max_turns=2,
     )
     with tt.trajectory_scope(
         session_dir=session_dir,
@@ -475,7 +472,6 @@ async def test_local_specialist_spawn_uses_file_stdin(
             poll_interval_seconds=0.2,
         ),
         session_dir=session_dir,
-        default_max_turns=2,
     )
 
     result = await runner.run(_make_runner_ctx("t-spec-stdin"))
@@ -504,7 +500,6 @@ async def test_subprocess_path_injects_allocated_gpu_env(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-gpu")
     ctx.extra["gpu_ids"] = [2, 3]
@@ -547,7 +542,6 @@ async def test_subprocess_path_injects_llm_stability_env(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-llmenv")
 
@@ -578,7 +572,6 @@ async def test_readonly_research_scout_skips_worktree(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-scout")
     ctx.task.params.update(
@@ -617,7 +610,6 @@ async def test_subprocess_path_collects_patches(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-patch")
 
@@ -651,7 +643,6 @@ async def test_subprocess_crash_falls_back_to_empty_synthesised(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-crash")
 
@@ -681,7 +672,6 @@ async def test_subprocess_path_isolates_writes_to_worktree(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-iso")
 
@@ -714,7 +704,6 @@ async def test_subprocess_recovers_partial_when_no_final(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-partial")
 
@@ -732,7 +721,7 @@ async def test_the_dispatch_deadline_kills_a_hung_specialist(
     tmp_path: Path,
     fake_framework_repo: Path,
 ):
-    """A small Coordinator-injected ``wall_budget_sec`` must kill a hung specialist well before the legacy ``max_turns × per_turn`` ceiling (here 2 × 15 = 30s)."""
+    """A small Coordinator-injected ``wall_budget_sec`` must kill a hung specialist."""
     bin_dir = tmp_path / "bin"
     fake_claude = make_fake_claude(bin_dir, behavior="hang")
     session_dir = tmp_path / "session"
@@ -747,7 +736,6 @@ async def test_the_dispatch_deadline_kills_a_hung_specialist(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-budget")
     ctx.extra["specialist_deadline"] = Deadline.after(1.0)
@@ -1242,7 +1230,6 @@ async def test_partial_checkpoint_published_while_alive(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     seen: list[tuple[dict, float]] = []
 
@@ -1631,7 +1618,6 @@ async def test_demoted_specialist_writes_its_worktree_and_cannot_read_the_apps_f
                 poll_interval_seconds=0.2,
             ),
             session_dir=session_dir,
-            default_max_turns=2,
         )
 
         result = await runner.run(_make_runner_ctx("t-demoted"))
@@ -1885,7 +1871,6 @@ async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app
                 mcp_config_path=str(mcp),
             ),
             session_dir=session_dir,
-            default_max_turns=2,
         )
         for task_id in ("t-one", "t-two"):
             result = await runner.run(_make_runner_ctx(task_id))
@@ -2300,6 +2285,27 @@ def _forge_a_pre_image(worktree: Path, workspace: Path, objects: Path) -> str:
     return commit
 
 
+async def _run_claude_in(tmp_path: Path, base: Path, wt: Path, task_id: str, **spawn: Any) -> Any:
+    """What the dispatcher makes of a stand-in claude that only writes its done file in workspace ``tmp_path / "ws"``
+    over the worktree ``wt`` of ``base``."""
+    cli = make_fake_claude(tmp_path / "bin", behavior="done_only")
+    disp = SpecialistSubprocessDispatcher(
+        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
+    )
+    return await disp.run(
+        SpecialistSpawn(
+            task_id=task_id,
+            workspace=tmp_path / "ws",
+            worktree=wt,
+            worktree_base=base,
+            system_prompt="sys",
+            user_prompt="usr",
+            deadline=Deadline.after(60.0),
+            **spawn,
+        )
+    )
+
+
 async def test_a_retry_in_a_reused_worktree_reads_its_pre_image_through_the_recorded_admin_dir(tmp_path: Path):
     base, wt = _make_git_worktree_pair(tmp_path)
     admin = recorded_admin_dir(base, wt)
@@ -2309,22 +2315,8 @@ async def test_a_retry_in_a_reused_worktree_reads_its_pre_image_through_the_reco
     forged = _forge_a_pre_image(wt, workspace, base / ".git" / "objects")
     assert worktree_head(wt) == forged  # the worktree's .git would hand the app the earlier run's pre-image
     (wt / "mod.py").write_text("new = 2\n", encoding="utf-8")
-    cli = make_fake_claude(tmp_path / "bin", behavior="done_only")
-    disp = SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
-    )
-    spawn = SpecialistSpawn(
-        task_id="t-retry",
-        workspace=workspace,
-        worktree=wt,
-        worktree_base=base,
-        system_prompt="sys",
-        user_prompt="usr",
-        deadline=Deadline.after(60.0),
-        worktree_admin=admin,
-    )
 
-    result = await disp.run(spawn)
+    result = await _run_claude_in(tmp_path, base, wt, "t-retry", worktree_admin=admin)
 
     assert len(result.patches) == 1 and worktree_head(wt, admin=admin) == head
     patch = Path(result.patches[0]).read_text(encoding="utf-8")
@@ -2333,23 +2325,9 @@ async def test_a_retry_in_a_reused_worktree_reads_its_pre_image_through_the_reco
 
 async def test_a_worktree_without_a_recorded_admin_dir_is_not_harvested_by_git(tmp_path: Path):
     base, wt = _make_git_worktree_pair(tmp_path)
-    workspace = tmp_path / "ws"
-    cli = make_fake_claude(tmp_path / "bin", behavior="done_only")
     (wt / "mod.py").write_text("new = 2\n", encoding="utf-8")
-    disp = SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
-    )
-    spawn = SpecialistSpawn(
-        task_id="t-no-admin",
-        workspace=workspace,
-        worktree=wt,
-        worktree_base=base,
-        system_prompt="sys",
-        user_prompt="usr",
-        deadline=Deadline.after(60.0),
-    )
 
-    result = await disp.run(spawn)
+    result = await _run_claude_in(tmp_path, base, wt, "t-no-admin")
 
     assert result.done_payload is not None
     assert result.patches == [] and result.patch_roots == {}

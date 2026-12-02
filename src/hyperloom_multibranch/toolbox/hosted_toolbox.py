@@ -42,7 +42,12 @@ from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom_multibranch.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, INFRA_BACKOFF_SECONDS
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC, HostedExecutor
-from hyperloom_multibranch.toolbox.jit_store import REFUSED_HOSTED, named_jit_store, session_jit_store
+from hyperloom_multibranch.toolbox.jit_store import (
+    JIT_STORE_ENV,
+    REFUSED_HOSTED,
+    named_jit_store,
+    session_jit_store,
+)
 from hyperloom_multibranch.toolbox.merge_smoke import merge_smoke_from
 from hyperloom_multibranch.toolbox.hosted_leases import (
     DevSession,
@@ -58,20 +63,17 @@ from hyperloom_multibranch.toolbox.leased_toolbox import (
     session_tools,
     started_backend,
     with_long_context,
-    with_short_prompts,
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.native_builds import base_bins_env, native_builds, with_native_plan
 from hyperloom_multibranch.toolbox.long_context import environment_long_context, sees_runner_cache
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup, environment_short_prompts
 from hyperloom_multibranch.toolbox.tools import AsyncTool, tracelens_tool
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 
 __all__ = [
     "DEV_TEMPLATES",
     "MEASUREMENT_TEMPLATES",
-    "RUNNER_TEMPLATES",
     "SOURCE_SHA_ENV",
     "HostedOptions",
     "HostedToolbox",
@@ -82,8 +84,8 @@ __all__ = [
 ]
 
 #: The roles of the template list (``HYPERLOOM_SANDBOX_TEMPLATES``) the toolbox reads, named as the grant names them;
-#: the others are the sub-runs'. ``runner`` is the older name of ``measurement``, read when ``measurement`` is absent.
-MEASUREMENT_TEMPLATES, RUNNER_TEMPLATES, DEV_TEMPLATES = "measurement", "runner", "dev"
+#: the others are the sub-runs'.
+MEASUREMENT_TEMPLATES, DEV_TEMPLATES = "measurement", "dev"
 #: What the runner's start-up script installs from: the full commit hash that names its entry of the runner cache. It
 #: and ``MANIFEST_PIN_ENV`` (when the host has the manifest's digest) are the runner template's accepted create
 #: environment, passed on every ``measurement`` create.
@@ -106,7 +108,7 @@ class HostedToolboxInputs:
         sandbox_url: Its data plane (``E2B_SANDBOX_URL``).
         measurement_key: The API key of the ``measurement`` role, as the string itself. Never in ``repr`` or a log.
         sandbox_templates: The template list as the host gave it (``HYPERLOOM_SANDBOX_TEMPLATES``, parsed). The toolbox
-            reads the roles ``measurement`` (or its older name ``runner``, never both) and ``dev``; a role's value maps
+            reads the roles ``measurement`` and ``dev``; a role's value maps
             a card count, a decimal string, to the template name the grant issued for it
             (``{"measurement": {"1": "<name>", "8": "<name>"}}``). A name is opaque: its cards are its key, never read
             from the name, so a role given as a bare name or a list says no card count and is refused.
@@ -127,14 +129,10 @@ class HostedToolboxInputs:
             session keeps after its last test, which the session works out
             (:attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`). An infrastructure retry never
             waits past one typical test before it (:class:`~.toolbox.ToolboxTuning`). ``None``: no such time.
-        sandbox_workspace: The workspace every sandbox is created in (``HYPERLOOM_SANDBOX_WORKSPACE``), sent on each
-            create as ``agent-sandbox.io/workspace``. A SaFE key used directly needs it when its user is in more than
-            one workspace, and a ``system-admin`` key always does; a Claw grant's key names its own, so a Claw host
-            leaves it ``None`` and the creates are as they were.
 
     Raises:
-        ValueError: When ``dev_key`` or ``sandbox_workspace`` is empty, ``tp`` is below one or the limits are not a
-            valid grant; the message names the field, never a value.
+        ValueError: When ``dev_key`` is empty, ``tp`` is below one or the limits are not a valid grant; the message
+            names the field, never a value.
     """
 
     run_id: str
@@ -148,15 +146,12 @@ class HostedToolboxInputs:
     dev_key: str | None = field(default=None, repr=False)
     grant_limits: Mapping[str, float] | None = None
     runner_cache_manifest_sha256: str | None = None
-    sandbox_workspace: str | None = None
     session_id: str | None = None
     tests_end_by: float | None = None
 
     def __post_init__(self) -> None:
         if self.dev_key is not None and not self.dev_key.strip():
             raise ValueError("dev_key is empty; leave it None for a session with no dev sandboxes")
-        if self.sandbox_workspace is not None and not self.sandbox_workspace.strip():
-            raise ValueError("sandbox_workspace is empty; leave it None for a key that names its own workspace")
         if self.tp < 1:
             raise ValueError("tp must be at least 1")
         self.grant()
@@ -186,24 +181,16 @@ class HostedOptions:
     one after a failure that is not the node's (:class:`~.attempts.InfraBackoff`) and ``poll_interval_sec`` how often
     the backend polls a runner sandbox for its result.
     ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, TraceLens: it reads the
-    traces a profile test lands below ``session_dir``. ``kernel_tune`` leases a card of a local pool and the roofline
+    traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool and the roofline
     profiles on host cards, and the hosted toolbox has neither. ``retry`` is how the service client repeats a control-plane
-    call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. ``short_prompts`` is the staged prompt set
-    of the short-prompt consistency check (``acceptance.short_prompts`` of a builder that names it there says the same and
-    must not differ). The set is an entry of the runner cache the runner template mounts (``<cache>/evalsets/<key>``,
-    keyed by a hash of its generator and inputs, its prompts named by their SHA-256 in every sheet): the option is
-    carried as given (a key or hash that is not well formed is refused) and a runner that does not find that set, or finds
-    other prompts under its key, refuses the test, saying so, before it starts a server. ``None`` takes the key in
-    ``HYPERLOOM_SHORT_PROMPTS`` of the host environment, whose hash is read from the manifest of the entry in this host's
-    own view of the runner cache (``HYPERLOOM_RUNNER_CACHE``) and which refuses the build when it is not staged there;
-    ``off`` there runs no check. Without either the check is on with the session model's own set
-    (``short_prompts.default_short_prompts``). A host that sees the runner cache (the directory ``HYPERLOOM_RUNNER_CACHE``
-    names exists here, as it does for a hosted session, which builds the commit's entry there, in the directory the runner
-    sandboxes mount) stages that set there when it is missing, from the model's tokenizer, as the local toolbox does; a
-    host that does not see it stages nothing and the check is off, logged. The long-context check is found the same way
-    from ``acceptance.long_context``, ``HYPERLOOM_LONG_CONTEXT`` and ``long_context.ServedLongContext`` (the model's own
-    set at the context each test's launch serves, staged by a host that sees the runner cache when a test first plans
-    that context; a host that does not see it runs no such check and logs why).
+    call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. The long-context check's prompt set is
+    ``acceptance.long_context``, else the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` there runs no
+    check), else the model's own set at the context each test's launch serves (``long_context.ServedLongContext``). The
+    set is an entry of the runner cache the runner template mounts (``<cache>/evalsets/<key>``, keyed by a hash of its
+    generator and inputs, its prompts named by their SHA-256 in every sheet). A host that sees the runner cache (the
+    directory ``HYPERLOOM_RUNNER_CACHE`` names exists here, as it does for a hosted session, which builds the commit's
+    entry there, in the directory the runner sandboxes mount) stages the model's own set there when a test first plans
+    that context; a host that does not see it runs no such check and logs why.
     ``framework_configs`` is the directory of aiter's tuned tables
     every test reads private copies of, snapshotted below ``session_dir/framework`` as the toolbox is built, where the
     runner sandboxes read it at the same path: the image's when omitted, ``""`` for none. The snapshot is named to every
@@ -216,11 +203,11 @@ class HostedOptions:
     session that lends none builds no branch leases (``HostedToolbox.leases`` is ``None``) and reads no ``dev`` template,
     whatever ``dev`` key the host gave. A hosted session sets it from its ``dev_leases`` and ``agents``
     (:class:`~hyperloom_multibranch.scheduling.hosted_peers.HostedSandboxes`).
-    ``jit_store`` (else ``HYPERLOOM_JIT_STORE``) is the shared compiled-code cache this host checks and prunes as the
-    session starts (:func:`~.jit_store.session_jit_store`, which says what happens to one it refuses). Nothing arrives
-    in it yet: no sandbox runner reads it or stages a contribution, so nothing is published. It belongs on this host's
-    own disk, where no sandbox can write it (a sandbox's code could put snapshots there that later tests load), and the
-    ``measurement`` template must neither mount it nor set ``HYPERLOOM_JIT_CACHE``.
+    ``jit_store`` (else ``HYPERLOOM_JIT_STORE``) is the shared compiled-code cache this host serves its runners from
+    before their server starts (:mod:`hyperloom.measure.jit.serve`), publishes accepted tests' compiles to and prunes as
+    the session starts (:func:`~.jit_store.session_jit_store`, which says what happens to one it refuses). No sandbox
+    reads it: it belongs on this host's own disk, where no sandbox can write it (a sandbox's code could put snapshots
+    there that later tests load), and the ``measurement`` template must neither mount it nor set ``HYPERLOOM_JIT_CACHE``.
     """
 
     policy: QueuePolicy | None = None
@@ -233,7 +220,6 @@ class HostedOptions:
     tools: Sequence[AsyncTool] | None = None
     retry: RetryPolicy = RetryPolicy()
     lease_tuning: LeaseTuning = LeaseTuning()
-    short_prompts: ShortPromptSetup | None = None
     framework_configs: str | None = None
     dev_leases: bool = True
     jit_store: Path | None = None
@@ -368,18 +354,12 @@ def _cards(key: object) -> int | None:
 
 
 def _measurement_templates(templates: Mapping[str, object]) -> dict[int, str]:
-    """The ``measurement`` role's templates, read from ``runner`` when only that older name is given.
+    """The ``measurement`` role's templates.
 
     Raises:
-        ValueError: When both names are given, or neither.
+        ValueError: When the role is missing.
     """
-    if MEASUREMENT_TEMPLATES in templates and RUNNER_TEMPLATES in templates:
-        raise ValueError(
-            f"the template list gives both {MEASUREMENT_TEMPLATES!r} and its older name {RUNNER_TEMPLATES!r}; "
-            "which one the tests run on is ambiguous"
-        )
-    role = RUNNER_TEMPLATES if RUNNER_TEMPLATES in templates else MEASUREMENT_TEMPLATES
-    by_cards = _role_templates(templates, role)
+    by_cards = _role_templates(templates, MEASUREMENT_TEMPLATES)
     if not by_cards:
         raise ValueError(f"the template list has no {MEASUREMENT_TEMPLATES!r} role")
     return by_cards
@@ -398,9 +378,7 @@ def _service_provider(inputs: HostedToolboxInputs, retry: RetryPolicy) -> E2BSan
     keys: dict[Role, str] = {MEASUREMENT_ROLE: inputs.measurement_key}
     if inputs.dev_key is not None:
         keys["dev"] = inputs.dev_key
-    return E2BSandboxProvider(
-        keys, api_url=inputs.api_url, sandbox_url=inputs.sandbox_url, retry=retry, workspace=inputs.sandbox_workspace
-    )
+    return E2BSandboxProvider(keys, api_url=inputs.api_url, sandbox_url=inputs.sandbox_url, retry=retry)
 
 
 def _leases(provider: SandboxProvider, inputs: HostedToolboxInputs, tuning: LeaseTuning) -> HostedBranchLeases | None:
@@ -442,32 +420,38 @@ def parallel_tests_for(grant: GrantLimits | None, tp: int) -> int:
 
 
 def _acceptance_with_prompts(
-    acceptance: AcceptanceSetup, options: HostedOptions, environ: Mapping[str, str], model_dir: Path | None
+    acceptance: AcceptanceSetup, environ: Mapping[str, str], model_dir: Path | None
 ) -> AcceptanceSetup:
-    """``acceptance`` with the short-prompt set the options (else the acceptance setup, else ``HYPERLOOM_SHORT_PROMPTS``)
-    name, and the long-context set the acceptance setup (else ``HYPERLOOM_LONG_CONTEXT``, else the model's own set) names.
+    """``acceptance`` with the long-context set the acceptance setup (else ``HYPERLOOM_LONG_CONTEXT``, else the model's
+    own set) names.
 
     The model's own sets are staged in the runner cache when they are missing and this host sees it
     (:func:`~.long_context.sees_runner_cache`): the runners read that directory, and nothing else puts the sets there.
 
     Raises:
-        ShortPromptsNotStaged: The environment names a key that is not staged in this host's view of the runner cache.
-        LongContextNotStaged: The same for the long-context check.
-        ValueError: The options and the acceptance setup name different sets.
+        LongContextNotStaged: The environment names a key that is not staged in this host's view of the runner cache.
     """
+    if acceptance.long_context is not None:
+        return acceptance
     stage = sees_runner_cache(environ)
-    named = with_short_prompts(acceptance, options.short_prompts)
-    if named.short_prompts is None:
-        named = with_short_prompts(named, environment_short_prompts(environ, model_dir, stage=stage))
-    if named.long_context is None:
-        named = with_long_context(named, environment_long_context(environ, model_dir, stage=stage))
-    return named
+    return with_long_context(acceptance, environment_long_context(environ, model_dir, stage=stage))
 
 
-def _session_jit_store(options: HostedOptions, session_dir: Path) -> DirJitStore | None:
-    """The compiled-code cache this host publishes to, checked and pruned; ``None`` when none is named or it is refused."""
+def _session_jit_store(options: HostedOptions) -> DirJitStore | None:
+    """The compiled-code cache this host serves its runners from and publishes to, checked and pruned; ``None`` when
+    none is named or it is refused.
+
+    The session says which in its log, once: an info line naming the store it serves, or that none is named; a refused
+    one says so in the warning :func:`~.jit_store.session_jit_store` logs.
+    """
     root = named_jit_store(options.jit_store, os.environ)
-    return session_jit_store(root, session_dir, REFUSED_HOSTED) if root is not None else None
+    if root is None:
+        log.info("jit cache: off (%s not set)", JIT_STORE_ENV)
+        return None
+    store = session_jit_store(root, REFUSED_HOSTED)
+    if store is not None:
+        log.info("jit cache: serving runners from %s", store.root)
+    return store
 
 
 def build_hosted_toolbox(
@@ -504,15 +488,14 @@ def build_hosted_toolbox(
         options: Everything else, see :class:`HostedOptions`.
 
     Raises:
-        ShortPromptsNotStaged: ``HYPERLOOM_SHORT_PROMPTS`` names a set that is not staged in this host's runner cache; nothing
-            has been started.
+        LongContextNotStaged: ``HYPERLOOM_LONG_CONTEXT`` names a set that is not staged in this host's runner cache;
+            nothing has been started.
         ValueError: When the templates have no runner template for ``tp`` (or no ``dev`` one, when the session lends
-            ``dev`` sandboxes and the host gave a ``dev`` key and grant limits),
-            the grant cannot run one test, or the options and the acceptance setup name different short-prompt sets.
+            ``dev`` sandboxes and the host gave a ``dev`` key and grant limits), or the grant cannot run one test.
     """
 
     directory = Path(inputs.session_dir)
-    acceptance = _acceptance_with_prompts(acceptance, options, os.environ, spec.model_dir)
+    acceptance = _acceptance_with_prompts(acceptance, os.environ, spec.model_dir)
     native = native_builds(os.environ, spec.blobs, acceptance.active_image_digest or spec.image_digest)
     acceptance = with_native_plan(acceptance, native)
     grant = inputs.grant()
@@ -536,7 +519,7 @@ def build_hosted_toolbox(
         archive=session_archive(options.archive, directory),
         max_parallel_tests=parallel,
         poll_interval_sec=options.poll_interval_sec,
-        jit_store=_session_jit_store(options, directory),
+        jit_store=_session_jit_store(options),
     )
     backend = started_backend(provider, config)
     executor = HostedExecutor(

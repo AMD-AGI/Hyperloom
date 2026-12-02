@@ -176,30 +176,22 @@ def apply_aiter_moe_pin_filter(
     return kept, dropped
 
 
-# Framework / hardware compatibility filter: each entry maps an ``extra_server_args`` substring to a required model
-# class.
-_COMPATIBILITY_FLAG_RULES: tuple[tuple[str, str], ...] = (
-    ("--enable-flashinfer-mla", "mla"),
-    ("--enable-deepep-moe", "moe"),
-    ("--enable-ep-moe", "moe"),
-)
-
-# xDiT (diffusion) do-not-set blacklist — env knobs that crash or regress on FLUX.2-class DiT models with Ulysses SP.
-_XDIT_ENV_BLACKLIST: dict[str, tuple[frozenset[str], str]] = {
-    "XDIT_ATTENTION_BACKEND": (
-        frozenset({"aiter_fp8", "aiter_sage", "aiter_sage_v2"}),
-        "approximate/quantized attention regresses on Ulysses>=4 (attention is ~2% of FLOPS at small tokens/GPU)",
-    ),
-    "XDIT_USE_FP4_GEMMS": (frozenset({"*"}), "precision locked to BF16 (FP4 = different model)"),
-    "XDIT_USE_FP8_GEMMS": (frozenset({"*"}), "precision locked to BF16 (FP8 = different model)"),
-    "RCCL_MSCCL_ENABLE": (frozenset({"*"}), "MSCCL overhead > savings for 2.53MB per-pair A2A"),
-    "PYTORCH_TUNABLEOP_TUNING": (frozenset({"*"}), "GPU memory fault when combined with torch.compile"),
-    "TRITON_HIP_USE_ASYNC_COPY": (frozenset({"*"}), "crashes on MI355X (gfx950)"),
-    "NCCL_PROTO": (frozenset({"ll", "LL"}), "NCCL_PROTO=LL regresses 10-22%; use LL128/SIMPLE"),
+# xDiT (diffusion) precision lock: a quantized GEMM serves a different model than the BF16 baseline.
+_XDIT_PRECISION_LOCKED_ENVS: dict[str, str] = {
+    "XDIT_USE_FP4_GEMMS": "precision locked to BF16 (FP4 = different model)",
+    "XDIT_USE_FP8_GEMMS": "precision locked to BF16 (FP8 = different model)",
 }
 
-# Known crash combinations (all keys present + truthy → drop).
-_XDIT_ENV_COMBO_BLACKLIST: tuple[tuple[tuple[str, ...], str], ...] = (
+
+# xDiT settings measured to crash the server on 8x MI355X (gfx950). A grid's variants start without an agent turn
+# between them, so each one carrying such a setting would cost a server start and a GPU fault.
+_XDIT_CRASHING_ENVS: dict[str, str] = {
+    "PYTORCH_TUNABLEOP_TUNING": "GPU memory fault when combined with torch.compile",
+    "TRITON_HIP_USE_ASYNC_COPY": "crashes on MI355X (gfx950)",
+}
+
+# Crashes when every key is present and truthy.
+_XDIT_CRASHING_ENV_COMBOS: tuple[tuple[tuple[str, ...], str], ...] = (
     (
         ("AMD_DIRECT_DISPATCH", "AMDGCN_USE_BUFFER_OPS"),
         "AMD_DIRECT_DISPATCH=1 + AMDGCN_USE_BUFFER_OPS=1 is a known crash (-28.6%)",
@@ -210,41 +202,15 @@ _XDIT_ENV_COMBO_BLACKLIST: tuple[tuple[tuple[str, ...], str], ...] = (
 def xdit_blacklist_reason(
     extra_envs: dict[str, str] | None,
 ) -> str | None:
-    """Return a drop reason if a variant trips the xDiT do-not-set blacklist."""
+    """Return a drop reason if a variant trips the xDiT precision lock or sets a knob measured to crash."""
     envs = {str(k): str(v) for k, v in (extra_envs or {}).items()}
-    for key, (bad_values, reason) in _XDIT_ENV_BLACKLIST.items():
-        if key not in envs:
-            continue
-        val = envs[key]
-        if "*" in bad_values:
-            if is_truthy(val, default=True):
-                return f"{key}={val}: {reason}"
-        elif val.strip().lower() in {b.lower() for b in bad_values}:
-            return f"{key}={val}: {reason}"
-    for keys, reason in _XDIT_ENV_COMBO_BLACKLIST:
+    for key, reason in {**_XDIT_PRECISION_LOCKED_ENVS, **_XDIT_CRASHING_ENVS}.items():
+        if key in envs and is_truthy(envs[key], default=True):
+            return f"{key}={envs[key]}: {reason}"
+    for keys, reason in _XDIT_CRASHING_ENV_COMBOS:
         if all(k in envs and is_truthy(envs[k], default=True) for k in keys):
             return reason
     return None
-
-
-def _detect_model_class(model_path: str) -> tuple[bool, bool]:
-    """Heuristic detect of (is_mla_model, is_moe_model) from model path."""
-    p = model_path.lower()
-    mla_keys = ("glm-5", "glm5", "deepseek", "kimi-k2", "kimi_k2", "kimi")
-    moe_keys = (
-        "glm-5",
-        "glm5",
-        "deepseek-v2",
-        "deepseek-v3",
-        "deepseek-r1",
-        "kimi",
-        "qwen3-moe",
-        "qwen3_moe",
-        "mixtral",
-    )
-    is_mla = any(k in p for k in mla_keys)
-    is_moe = any(k in p for k in moe_keys)
-    return is_mla, is_moe
 
 
 _UNSAFE_UNIFIED_ATTN_STACK = {
@@ -422,22 +388,6 @@ def _harness_flag_reason(variant: "GridVariant", *, base_server_args: str, args_
     return harness_flag_change_reason(dedupe_extra_server_args(base_server_args), launch_envs.get(args_env, ""))
 
 
-def _model_class_flag_reason(args: str, *, model_path: str, is_mla: bool, is_moe: bool) -> str | None:
-    """Why a flag in ``args`` asks for a model class this model is not recognised as, else ``None``."""
-    for flag, required_class in _COMPATIBILITY_FLAG_RULES:
-        if flag not in args:
-            continue
-        # Model-class predicate
-        if (required_class == "mla" and is_mla) or (required_class == "moe" and is_moe):
-            continue
-        return (
-            f"{flag} requires {required_class.upper()} model; "
-            f"MODEL_PATH={model_path!r} not recognised as "
-            f"{required_class.upper()}-class"
-        )
-    return None
-
-
 def apply_compatibility_filter(
     grid: list["GridVariant"],
     *,
@@ -446,16 +396,12 @@ def apply_compatibility_filter(
     base_envs: Mapping[str, Any] | None = None,
 ) -> tuple[list["GridVariant"], list[dict]]:
     """Skip variants known to be incompatible with current model/framework."""
-    # Cannot detect -> assume compatible.
-    is_mla, is_moe = _detect_model_class(serving.model_path) if serving.model_path else (True, True)
-
     is_xdit = serving.framework.strip().lower() == "xdit"
     unsafe_unified_attn_stack = _matches_unsafe_unified_attn_stack(serving)
 
     kept: list[GridVariant] = []
     dropped: list[dict] = []
     for v in grid:
-        args = v.extra_server_args or ""
         skip_reason: str | None = None
         if unsafe_unified_attn_stack:
             skip_reason = _unsafe_unified_attn_reason(v, base_server_args=base_server_args)
@@ -486,7 +432,6 @@ def apply_compatibility_filter(
         if skip_reason:
             dropped.append({"name": v.name, "source": SERVE_FLAG, "reason": skip_reason})
             continue
-        # xDiT do-not-set blacklist (env-keyed; precision lock + known crashes).
         if is_xdit:
             skip_reason = xdit_blacklist_reason(getattr(v, "extra_envs", None))
         if skip_reason:
@@ -494,16 +439,6 @@ def apply_compatibility_filter(
                 {
                     "name": v.name,
                     "source": "xdit_blacklist",
-                    "reason": skip_reason,
-                }
-            )
-            continue
-        skip_reason = _model_class_flag_reason(args, model_path=serving.model_path, is_mla=is_mla, is_moe=is_moe)
-        if skip_reason:
-            dropped.append(
-                {
-                    "name": v.name,
-                    "source": "compatibility_filter",
                     "reason": skip_reason,
                 }
             )

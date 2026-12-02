@@ -13,10 +13,9 @@ them:
 * ``submit_test``, ``test_result``, ``cancel_test`` and ``queue_state`` go through the toolbox interface;
 * ``wait_test`` blocks on one test of the branch until its record says it is over or the wait runs out, and then
   reports how far it has got (the toolbox's ``progress``);
-* ``start_analysis`` starts one of the analysis tools the toolbox serves (``tracelens``, ``roofline``, ``kernel_tune``:
+* ``start_analysis`` starts one of the analysis tools the toolbox serves (``tracelens``, ``roofline``, ...:
   its :attr:`~.analysis.AnalysisStarter.analysis_tools`, which the tool's schema and description list, no more) on the
-  branch's head commit, or on the landed output of the test ``kernel_tune`` names (an
-  :class:`~.analysis.AnalysisStarter`, the real toolbox);
+  branch's head commit (an :class:`~.analysis.AnalysisStarter`, the real toolbox);
 * ``analysis_result``, served with an analysis tool, reads the result record of a job of the branch from the toolbox,
   in pages when it is over :data:`ANALYSIS_RESULT_MAX_CHARS`: the inbox carries a job's summary, and a specialist's
   sandbox does not show the toolbox's files;
@@ -91,7 +90,6 @@ from hyperloom_multibranch.toolbox.option_reviews import (
     ReviewEntry,
     ReviewRefused,
 )
-from hyperloom_multibranch.toolbox.tools.kernel_tune import KERNEL_TUNE_TOOL
 from hyperloom_multibranch.toolbox.tools.knob_tune import KNOB_TUNE_TOOL
 from hyperloom_multibranch.toolbox.tools.roofline import ROOFLINE_TOOL, TRACELENS_TOOL
 from hyperloom_multibranch.toolbox.tools.upstream_pr import DEFAULT_LIMIT, MAX_LIMIT, UPSTREAM_PR_TOOL
@@ -215,7 +213,6 @@ _SUBMIT_TEST: dict[str, Any] = {
 _ANALYSIS_BLURBS = {
     TRACELENS_TOOL: "analyse a trace",
     ROOFLINE_TOOL: "the kernel roofline of a trace",
-    KERNEL_TUNE_TOOL: "tune GEMM shapes on one card",
     KNOB_TUNE_TOOL: "sweep a compile-time kernel knob on one card",
     UPSTREAM_PR_TOOL: "search upstream pull requests",
 }
@@ -249,16 +246,7 @@ _TEST_RESULT_GUIDE = (
     "each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for; "
     "server_boot.weights_load and its siblings are parts of server_boot. unaccounted_seconds is the part of the wall "
     "time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them. "
-    "short_prompt_consistency is null unless the test ran the short-prompt check (a change touching attention, the KV "
-    "cache or prefill, a baseline, a final candidate, a lead being adopted): short prompts answered greedily by the "
-    "test's own server after its rounds (the check boots no server), compared only with the other tests' servers of the "
-    "same recipe: pooled compares every process of the recipe across its tests (processes names them; counts gives, for "
-    "each, the prompts it answers differently from the consensus, null below two processes), and the rule gate holds "
-    "its largest count to the one the session's baseline recipe measured. first_difference gives the "
-    "process, prompt and token position of the first difference: a difference in the first tokens is corruption, one "
-    "late in the output may be rounding. status incomplete, with a reason, means the test's server did not answer every "
-    "prompt; "
-    "it is not a pass and holds nothing back. The counts are findings, not a verdict. long_context is null unless the test ran the long-context check: "
+    "long_context is null unless the test ran the long-context check: "
     "long synthetic prompts (needle retrieval, multi-key retrieval, variable tracking, common-word extraction) at the "
     "stated length, answered greedily by the candidate's own server and graded by substring match. score is the share "
     "of all n prompts that passed (tasks and prompts give the per-task and per-prompt outcomes); status incomplete, "
@@ -267,31 +255,6 @@ _TEST_RESULT_GUIDE = (
     "score's 95% interval ci_low..ci_high); the rule gate refuses a drop under ci_low of more than the check's sampling noise, "
     "0.5 + 0.3125 * sqrt(n) items (3 of 64, 1.75 of 16). The "
     "scores are findings, not a verdict."
-)
-_KERNEL_TUNE_PARAMS_NOTE = (
-    " For kernel_tune, params.test_request_id is required: a call without it is refused (test_required)."
-)
-_KERNEL_TUNE_GUIDE = (
-    " kernel_tune: params.test_request_id is required, with or without shapes: it names a test whose landed output "
-    "the tool reads, and the test says which model, framework and precision the tuning is for. Its server log reports "
-    "untuned GEMM shapes (aiter's 'not found tuned config' lines), which are what is tuned. params.shapes, a list of "
-    "{env, M, N, K, ...} (env is an AITER_CONFIG_GEMM_* variable), is optional: it replaces the shapes of that log with "
-    "shapes of yours, for that test's model, framework and precision; it does not stand in for test_request_id. "
-    "params.timeout_sec bounds the tuning. params.retune=true tunes the shapes the tables already serve (the log's "
-    "hit lines, which aiter logs only under AITER_LOG_TUNED_CONFIG) when the log reports no miss; it does not go "
-    "with params.shapes, which are tuned as named. The decode "
-    "CUDA-graph batch sizes the test's servers captured are added to the shapes as M. It runs Forge's tuner on one "
-    "card leased for the job, so it is refused (lease_leaves_no_measurement) when no card can be spared from "
-    "measurement, and analysis_result returns its result: per table, the tuned rows as a rows-only CSV for "
-    "put_kernel_artifact(rows_only=true), each row checked against the reference GEMM (a row that failed or could "
-    "not be checked is listed with verified=false and is not in the CSV). By default a row is handed over only with "
-    "a mismatch ratio of at most 0.01 (an asm kernel at a splitK above 1 may instead have a relative-norm error of at "
-    "most 0.01, which its verified_rows entry shows as check=rel_norm_err). params.max_err_ratio (up to 0.05) also "
-    "returns the rows above 0.01 and within "
-    "it as rows_csv_relaxed, listed in relaxed_rows with their err_ratio and verified=false (reason "
-    "err_ratio_above_default): they are not checked rows and are never in rows_csv; using them is your explicit "
-    "choice, and only an end-to-end accuracy check (GSM8K, and the long-context check for attention or KV paths) "
-    "decides whether they stand. Its microseconds are advice only; a test of the rows says whether they help."
 )
 _KNOB_TUNE_GUIDE = (
     " knob_tune: sweeps a compile-time launch parameter of a native kernel of a component the toolbox builds from its "
@@ -344,15 +307,13 @@ def _start_analysis_schema(served: Sequence[str]) -> dict[str, Any]:
     tool: dict[str, Any] = {"type": _STRING, "description": f"One of: {', '.join(served) or 'none served here'}."}
     if served:
         tool["enum"] = list(served)
-    params_note = _KERNEL_TUNE_PARAMS_NOTE if KERNEL_TUNE_TOOL in served else ""
     return {
         "type": _OBJECT,
         "properties": {
             "tool": tool,
             "params": {
                 "type": _OBJECT,
-                "description": "The tool's own parameters. trace_input, commit_id, profile_request_id and landed_dir are set by the server and refused here."
-                + params_note,
+                "description": "The tool's own parameters. trace_input, commit_id and profile_request_id are set by the server and refused here.",
             },
             "profile_request_id": {
                 "type": _STRING,
@@ -373,7 +334,6 @@ def _start_analysis_description(served: Sequence[str]) -> str:
         f"poll_inbox, and {_ANALYSIS_RESULT_TOOL} with the job id returns its result. The commit "
         "analysed is this branch's head, set by the server; with a profile_request_id of any branch's profile test of "
         "its recipe the pointer carries its op shares."
-        + (_KERNEL_TUNE_GUIDE if KERNEL_TUNE_TOOL in served else "")
         + (_KNOB_TUNE_GUIDE if KNOB_TUNE_TOOL in served else "")
         + (_UPSTREAM_PR_GUIDE if UPSTREAM_PR_TOOL in served else "")
     )
@@ -708,7 +668,7 @@ def _slot_fields(slots: BranchSlots) -> dict[str, Any]:
     hint = (
         f"{slots.free} free slot(s): prepare and submit your next candidate"
         if slots.start_now
-        else "prepare your next candidate, a test submitted now only queues"
+        else "no slot free: a test submitted now waits in the queue"
     )
     return {"branch_k": slots.k, "branch_free_slots": slots.free, "free_test_slots": slots.free_tests, "hint": hint}
 

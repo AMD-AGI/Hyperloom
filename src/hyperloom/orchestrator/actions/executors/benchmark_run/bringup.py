@@ -7,10 +7,8 @@ from __future__ import annotations
 
 import gzip
 import logging
-import re
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from hyperloom.inference_optimizer.grid_server_args import with_capture_disabled
@@ -56,14 +54,6 @@ _ATTEMPTS_DIRNAME = "attempts"
 #: that produced no log retains nothing, so the index cannot be counted off the
 #: retained directories.
 _ATTEMPT_COUNTER_NAME = "next_index"
-
-# Both timestamp shapes a served model writes: SGLang stamps a full date,
-# vLLM's default formatter omits the year.
-_SERVER_LOG_CLOCK = re.compile(r"(?:(\d{4})-)?(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
-
-#: Substituted for a year the log did not print. A leap year, so a Feb-29 line
-#: still parses; only the difference between two stamps is used.
-_CLOCK_ASSUMED_YEAR = 2000
 
 
 @dataclass(frozen=True)
@@ -112,40 +102,6 @@ def read_bringup_log(path: Path) -> BringupLog:
         log.warning("bringup: server log %s could not be read (%s)", path, exc)
         return BringupLog("", DEGRADED_UNREADABLE)
     return BringupLog(data.decode("utf-8", "replace"))
-
-
-def server_child_elapsed_sec(server_log_text: str) -> float:
-    """Return how long the server child ran, on the server child's own clock.
-
-    Taken from the log's timestamps rather than the wrapper's spawn-to-return
-    wall-clock, which also covers materialisation, the client and teardown.
-
-    Args:
-        server_log_text: Text read from the server child's log.
-
-    Returns:
-        float: Seconds between the first and last timestamped line, or ``0.0``
-        when fewer than two lines carry a parseable timestamp.
-    """
-    stamps: list[datetime] = []
-    for match in _SERVER_LOG_CLOCK.finditer(server_log_text):
-        year, month, day, hour, minute, second = match.groups()
-        try:
-            stamps.append(
-                datetime(
-                    int(year or _CLOCK_ASSUMED_YEAR),
-                    int(month),
-                    int(day),
-                    int(hour),
-                    int(minute),
-                    int(second),
-                )
-            )
-        except ValueError:
-            continue
-    if len(stamps) < 2:
-        return 0.0
-    return max(0.0, (stamps[-1] - stamps[0]).total_seconds())
 
 
 def open_bringup_attempt(output_dir: Path) -> int:

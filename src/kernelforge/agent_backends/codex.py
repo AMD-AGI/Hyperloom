@@ -685,9 +685,9 @@ class CodexBackend:
             """Run the blocking SDK turn in a bounded daemon thread."""
             try:
                 outcome["result"] = turn.run()
-            except Exception as exc:  # noqa: BLE001 - SDK turn runs in a worker thread
+            except Exception as exc:  # worker thread: the probe raises this error once the turn ends
                 outcome["error"] = exc
-                log.warning("Codex startup probe turn failed: %s", exc)
+                log.warning("Codex startup probe turn failed", exc_info=True)
             finally:
                 completed.set()
 

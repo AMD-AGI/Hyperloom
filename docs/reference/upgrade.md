@@ -45,6 +45,66 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ## Upgrading from 1.2.x
 
+### Required: finish in-flight sessions before upgrading
+
+A session is resumed by the release that wrote it. `hyperloom optimize
+--resume-from`, `hyperloom recover`, `hyperloom-multibranch run --resume` and
+`final-only`, a restart of a hosted run and `kernelforge forge-loop --resume`
+are not supported on a session an earlier release wrote: finish it under that
+release, or start a new one.
+
+`optimize --resume-from` and `recover` refuse a session whose
+`storage/coordinator.db` another release wrote, 1.2.0's included, before
+anything is read from its state or written to it, exit 2:
+
+```text
+ERROR: --resume-from coordinator.db was written by another Hyperloom release (table events: columns in_reply_to differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
+```
+
+Each table of the database is compared with the one this release creates; no
+version is recorded, so the refusal follows any change of a table. The session's
+storage connection raises the same error for such a database and changes none
+of its rows; a tool that reads the file with a plain SQLite connection, such as
+`hyperloom session events`, is not refused. A session recorded at a phase this release does not have is refused with
+the phase machine's message.
+
+`hyperloom-multibranch final-only` and `run --resume` refuse a multi-branch
+session whose `MB-manifest.json` records another tree (`code_version`: the
+package version and the commit), 1.2.0's included, before anything is written
+to it, exit 2:
+
+```text
+hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
+```
+
+A restart of a hosted run that takes such a session over ends the run with the
+same reason in a final `exit.json`, exit 2. The commit is compared because the
+package version alone does not tell two trees apart: it is 1.2.0 at the release
+tag and after it.
+
+Nothing else is compared, so these are not refused:
+
+* A session measured under other measurement semantics whose database this
+  release could have written is admitted, and new candidates are graded against
+  the baseline and the KEEPs the earlier tree measured. 1.2.0 and this release
+  measure alike.
+* A `state.json` another tree wrote beside such a database loads with the keys
+  this release does not know dropped.
+### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
+
+With the kernel phase on, a start or resume on a gfx1100 card now exits with
+code 2, before a new session's directory is created or a resumed session's next
+leg opens, unless the GEAK checkout's `scripts/gpu_identity.py` names the card
+`w7900` on `gfx1100`, as GEAK's own kernel phase requires:
+
+* On a Radeon PRO W7900 with a GEAK from before AMD-AGI/GEAK#629, which names it
+  `unknown`: re-run `install.sh` so it fetches GEAK `main`, or set
+  `GEAK_E2E_RUNNER` to a newer checkout's `interface/run_e2e.py` (it takes
+  precedence over `GEAK_ROOT`).
+* On any other gfx1100 card, which GEAK does not take: pass `--no-kernel`.
+* When the helper itself stops (cards of two kinds, no `rocminfo`): fix what it
+  reports, or pass `--no-kernel`.
+
 ### Required: removed flags
 
 These flags are rejected with `unrecognized arguments`:
@@ -57,6 +117,12 @@ These flags are rejected with `unrecognized arguments`:
   [the Critic agent is removed](#required-the-critic-agent-is-removed).
 * `hyperloom-multibranch run --make-before-break` and `--no-make-before-break`
   (a hosted test now closes its sandbox when it ends): drop them.
+* `--specialist-max-turns` (nothing counted a specialist's turns; the value
+  only reached its prompt and `heartbeat.json`): drop it.
+* `python -m hyperloom.measure.runner.cache_build --python-version`,
+  `--implementation`, `--abi` and `--platform`: name the image's interpreter
+  and platform with `--wheel-target` instead, for example
+  `--wheel-target cp314-manylinux_2_28_x86_64`.
 
 A campaign spec may keep `multibranch.make_before_break`, which is ignored with a
 warning. Where the grant fits three or more tests, a hosted session now runs one more
@@ -64,6 +130,13 @@ test at once than the default did, and each test's sandbox queues for a node.
 
 `INFERENCE_OPTIMIZER_PROPOSAL_SCORER_TIMEOUT_SEC` is no longer read and is
 silently ignored, so drop it.
+
+### Required: `HYPERLOOM_SANDBOX_TEMPLATES` names the `measurement` role
+
+A hosted run no longer reads `runner` as the older name of the `measurement`
+role. A template list that gives only `runner` is refused with "the template
+list has no 'measurement' role": rename the key to `measurement`. Hosts that
+build the list from the grant's roles already send `measurement`.
 
 ### Required: `session_breakdown.json` drops `ensemble_scores`
 
@@ -113,7 +186,7 @@ ran the single-session flow; that default is gone.
   unknown argument, exit 2 with `unrecognized arguments`. Drop them.
   `HYPERLOOM_MANIFEST` and `HYPERLOOM_MANIFEST_OVERRIDES` are no longer read,
   and a session's `plugs.resolved.json` is no longer written or read back on
-  `--resume-from`; an old session that has one resumes and ignores it.
+  `--resume-from`.
 * `HYPERLOOM_EVENTS_DIR`, `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and
   `HYPERLOOM_MCP_TOKEN` are no longer read or checked; a host may stop
   setting them (any value is accepted and removed from the environment of
@@ -151,8 +224,7 @@ empty list on every reviewed phase proposal. Consumers that read it should stop.
 `state.json` no longer carries `policy_denial_history` or
 `policy_denial_streak`, the Orchestration prompt no longer has a
 `=== Recent policy denials ===` block, and the `why_denied` context tool is
-removed. A session written by an earlier release still resumes: the two keys
-are dropped on load. A denial is still recorded where it was read from before:
+removed. A denial is still recorded where it was read from before:
 as a `policy_denied` observation in the denied agent's inbox, as a `denials`
 row on the phase event in `session_breakdown.json`, and as a
 `PolicyGate denied intent` warning in the log. Anything that read the two
@@ -334,6 +406,121 @@ report paths, and adds `partial`, `in_progress` and `cancelled` to `status`.
 Both lineages' shapes are in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 
+### Required: the hosted application image's `Dockerfile` and `build.sh` are removed
+
+`scripts/hosted_app_image/Dockerfile` and `scripts/hosted_app_image/build.sh`
+no longer exist. An application image built from them keeps working. To build a
+new deployment, run `scripts/hosted_app_image/build_layer.sh` and
+`Dockerfile.layer` (see the hosted entry in
+[Environment variables](environment-variables.md)): the layer starts a hosted
+run on any framework image as it is.
+
+### Required: a hosted run no longer reads `HYPERLOOM_SANDBOX_WORKSPACE`
+
+The hosted toolbox no longer names a workspace on its sandbox creates, and
+`HYPERLOOM_SANDBOX_WORKSPACE` is no longer read (it is still removed from the
+environment before any child process starts). A Claw grant's sandbox key names
+its own workspace, so hosts that hand the run a grant need no change. Handing
+the run a SaFE key that reaches the sandbox service directly is not a supported
+hosted deployment: such a key's creates now fail with `workspace_required`.
+Hand the run a Claw grant instead, and drop the variable.
+
+### Required: Python names removed from public packages
+
+Each name below is gone. Passing a removed keyword fails with `TypeError`;
+importing a removed name fails with `ImportError`. Nothing inside Hyperloom
+uses any of them any more.
+
+- `hyperloom.sandbox.e2b.E2BSandboxProvider(workspace=)` and
+  `hyperloom.sandbox.socket.WORKSPACE_KEY`: the provider no longer adds
+  `agent-sandbox.io/workspace` to a create's metadata, and a
+  `workspace_required` refusal is raised as the service's own
+  `SandboxDenied`. A caller whose key must name a workspace puts
+  `agent-sandbox.io/workspace` in its own create metadata.
+- The re-exports at the root of `hyperloom.contracts` (`AccuracyValue`,
+  `AttachmentRef`, `Attempt`, `FailureClass`, `MeasurementError`, `Purpose`,
+  `RoundValue`, `SandboxFacts`, `TestKind`, `TestRequest`, `TestResult`,
+  `Validity`): import them from `hyperloom.contracts.measurement`.
+- `hyperloom_common.fs_utils.append_nofollow` and `file_identity`: no
+  replacement; keep writing to the handle `create_nofollow` returned instead
+  of reopening the file.
+- `hyperloom.measure.compile.compile_environment(recipe, delta, blobs=...,
+  active_image_digest=..., locator=...)`: use
+  `EnvironmentCompiler(blobs, active_image_digest, locator=...).compile(recipe, delta)`.
+- `hyperloom.measure.hosted.HostedConfig` options `allow_unsigned`, `nodes`,
+  `runner_version` and `should_stop`, and `HostedMeasurementBackend(events=)`:
+  drop them. A result is never accepted without a verified signature (the
+  option only ever refused `True`); the other options and the events sink
+  were read by nothing.
+- `hyperloom.hosted.mcp_server.McpServerConfig(host_token=)`: there is no host
+  token any more; issue a token per specialist with
+  `McpServer.issue_token(specialist, branch)`.
+
+### Required: the sandbox socket's `Role` drops `subrun`
+
+`hyperloom.sandbox.socket.Role` is `measurement` or `dev`. A local template
+declared with the `subrun` role is refused: drop it, since no Hyperloom code
+ever created a sub-run sandbox. A host may still list `subrun` in
+`HYPERLOOM_SANDBOX_TEMPLATES`, which a hosted run ignores as before.
+
+### Required: `measurement_spec.v2` narrows the sheet fields nothing wrote
+
+The schema keeps its version, but `environment.runtime`,
+`hardware.power_cap_w` and `hardware.partition_mode` must be `null` and
+`model_hashes` an empty object. The reader and the packaged schema refuse any
+other value, and the runner no longer checks a runtime snapshot, compares the
+GPUs' power cap or partition mode with the sheet, or hashes model files. Every
+sheet Hyperloom writes already carries exactly these values, so spec
+fingerprints and JIT cache keys do not change. A tool outside Hyperloom that
+writes sheets must write these values, and must not rely on the runner to
+enforce them.
+
+### Required: `measurement_result.v2` requires `runner.rule_pack` and `timing.phases`
+
+The schema keeps its version, but a result manifest must state
+`runner.rule_pack` and `timing.phases`, the latter an array (`[]` for none).
+Every runner that writes a v2 manifest already writes both; a manifest without
+them is now refused as invalid instead of being read as one an older runner
+signed. A tool that writes result manifests must write both fields.
+
+### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
+
+Nothing inside Hyperloom read any of these. A removed document field is no
+longer written; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- The result manifest (`measurement_result.v2`) no longer carries
+  `runner.ecc_delta` or `timing.runner_started_unix`,
+  `timing.spec_received_unix`, `timing.server_ready_unix`,
+  `timing.finished_unix`, `timing.jit_compile_sec` and
+  `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
+  version and marks these keys deprecated, and a manifest an older runner
+  signed with them still loads, the keys ignored. For the time a test spent,
+  read `timing.phases`; for its compile seconds, read
+  `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
+  `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
+- A `specialist_resources` record in the session's `agents/resources.jsonl`
+  (and in the breakdown's `specialist_resources`) no longer carries
+  `worktree_disk_bytes` or `selfcheck_venv_disk_bytes`: the agent runner
+  measured paths under the agent's workspace that no launch creates, so both
+  were always `null`. Records written before still carry them.
+  `hyperloom.orchestrator.specialists.resources.dir_usage_bytes`, which only
+  they used, is gone, with no replacement.
+- `hyperloom.measure.jit.native.laying.NamedBuild` is gone, and
+  `hyperloom.measure.spec` no longer defines a `BuildRef` of its own: use
+  `hyperloom.measure.jit.native.needs.BuildRef` (the same three fields,
+  `root_id`, `key` and `manifest_sha256`), which `spec.Environment.builds`,
+  `CompiledEnvironment.build_refs` and `sheet_builds` now hold and take.
+  `spec.BuildRef` still imports, as that same class, but `BuildRef.parse` is
+  gone; parse a sheet with `MeasurementSpec` or `Environment.parse`.
+- `hyperloom.measure.jit.session.Contribution` and `KindReport` are gone:
+  `JitCacheReport.kinds` holds `hyperloom.measure.manifest.JitKindFacts`,
+  whose `contribution` is a `JitContribution`, with the same fields;
+  `KindReport.document()` is `JitKindFacts.to_document()`.
+- `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
+  `server_builds(files)`, which returns the `BuildLog` that was
+  `ColdStart.builds`.
+
 ### Required: `hyperloom session report` is removed
 
 `hyperloom session report` (and `python -m
@@ -369,6 +556,21 @@ round, and that search is removed:
   of its work directory into the files it signs. On a host that reports itself
   multi-node it also no longer writes a merged `gpu_metrics.csv` at the top of
   those files; each round's run directory still gets its own.
+
+### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
+
+A session that enabled a combo no longer writes
+`reports/enablement/enablement_setup.sh`,
+`reports/enablement/enablement_setting.sh` or `reports/enablement/setup_files/`,
+and no longer copies the accepted stack's files to
+`optimization_stack/enablement/`. The schema of `session_breakdown.json` stays
+`v6.1`, but its `enablement` event no longer carries `ext.recipe`, with the
+`replay_sufficiency` verdict under it. Read the enablement from `enablement`
+in `state.json` instead: `kept_rounds` lists the accepted rounds in order, each
+round's patches are under `reports/enablement/<task_id>/patches`,
+`setup_commands` are the installs that ran, and `accepted_config` is the launch
+configuration. The other keys the event drops are listed under Versioning in
+[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 
 ### Recommended: drop `INFERENCE_OPTIMIZER_RESCUE_PATHS` and `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC`
 
@@ -490,20 +692,99 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
 
+### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
+
+No test runs the short-prompt check any more. What it wrote is gone, and
+what asked for it is ignored, so nothing fails; a consumer of yours that reads
+the removed outputs should stop.
+
+* `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
+  it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
+* `python -m hyperloom.measure.short_prompts.build` is removed and fails with
+  `No module named`; drop it from a cluster's setup. Prompt sets it staged in
+  the runner cache (`evalsets/short-prompts-*`) are no longer read and may be
+  deleted.
+* A test result no longer carries `short_prompt_consistency`, its bundle no
+  longer holds `short_prompts/outputs.json`, its phases no longer include
+  `short_prompts`, and the session directory no longer gains
+  `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
+  key ignored.
+* An instruction sheet's `procedure.short_prompts` and a test request's
+  `consistency_check` are read and ignored. The local and hosted toolbox
+  builders no longer take a `short_prompts` option.
+* A retraction (an autonomous branch's import that undoes a change) now
+  counts when its forced long-context check ran to the end; it no longer
+  needs a short-prompt check too.
+* A rule pack named by `HYPERLOOM_RULE_PACK` still loads: the
+  `short_prompt_check` and `short_prompt_touch` entries keep their ids and
+  now say when the long-context check runs. Their `max_new_tokens` and
+  `phase_cap_sec` names are no longer read and may be dropped.
+
+### Required: an AgentX test runs no long-context check; the check server is removed
+
+The local backend no longer runs a long-context check on an AgentX test. An
+instruction sheet that carries `procedure.long_context` for an AgentX point
+now records the check as not held (its prompts `not_run`), as before the
+check server was added, instead of asking the measured server or booting a
+real-acceptance check server. The toolbox never planned that check for an
+AgentX campaign, so only a hand-written sheet changes; the InferenceX
+long-context check is unchanged.
+
+These names are removed:
+
+| Removed | Replacement |
+| --- | --- |
+| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `"server": "held"` still loads, the key ignored; one with `"server": "real_acceptance"`, which only a check server wrote, is refused. |
+| `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
+| `hyperloom.measure.long_context.rounds.CheckServer`, and `run_long_context(..., server=CheckServer(served_context, kind))` | `run_long_context(..., served_context=...)`, the context the point's launch serves (`None` when it states none). |
+| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
+| `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
+
+### Recommended: denial rules, skip reasons and a note that no longer occur
+
+A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
+or `extend_lease_bounds`; an explore result no longer skips a variant as
+`compatibility_filter` for a model-class flag; and a specialist result no
+longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
+
+### Recommended: hosted runners are served the compiled-code cache
+
+A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
+cache to its runners in the grant's measurement sandboxes, and publishes into
+the store what those tests compiled when they succeed, so the store grows from
+hosted tests. A candidate that patches aiter's `csrc` or `hsa`, refused as
+`preflight_mismatch` on a hosted runner until now, is measured when the app
+offered the cache, unless its sheet keeps the aiter cache from being used (it
+sets `AITER_JIT_DIR` itself, say). To deploy:
+
+1. Upgrade the app, so that the `HYPERLOOM_SOURCE_SHA` it passes on every
+   create names this release, with that commit's runner-cache entry built. A
+   hosted runner runs that commit from that entry, so a session's app and its
+   runners always run the same release.
+2. Then remove `HYPERLOOM_JIT_CACHE` from the `measurement` template, with any
+   directory of the store (or an interim path) it mounted or named. A runner
+   with the variable set reads that directory and does not ask the app, and a
+   store a sandbox can write is one a candidate can poison. Do it only after
+   step 1: a runner on the previous release that loses the variable builds
+   cold and refuses `csrc` patches. See
+   [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
+
 ### Required: finish sessions started by 1.2.x before upgrading
 
 The session database loses the `lane_capacity` and `round_events` tables, the
 `in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
 entries below say what replaces each), and there are no in-place migrations.
-`storage/coordinator.db` now records schema version 9, and `--resume-from`
-refuses a session an earlier release wrote before anything is read from its
-state or written to it, exit 2:
+`--resume-from` refuses a session an earlier release wrote before anything is
+read from its state or written to it, exit 2, naming the first table that
+differs:
 
 ```text
-ERROR: --resume-from coordinator.db is at schema version 8, older than this build's 9: sessions created before this release cannot be resumed. Finish the session under the build that started it, or start a new session.
+ERROR: --resume-from coordinator.db was written by another Hyperloom release (table events: columns in_reply_to differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
 ```
 
-`hyperloom recover` refuses such a session with the same reason.
+`hyperloom recover` refuses such a session with the same reason. No version is
+recorded in the database; see *Required: finish in-flight sessions before
+upgrading* above.
 
 ### Recommended: stop matching the `role` and `custom_specialist_only` denial rules
 
@@ -817,7 +1098,6 @@ that acts on it, and none of them is recorded as a failed action.
   phase event in `session_breakdown.json`. The removed check read the running
   tasks at the start of the tick, so it also refused a task that had started
   during the Orchestration turn; that extension is now granted.
-  `extend_lease_bounds` is unchanged.
 * A `delegate` is never denied with rule `execution_order`, which also
   refused the removed `propose_action`. The rule refused `explore`,
   `integrate` and `report`
@@ -1274,9 +1554,8 @@ from the rows of `=== Untested proposals (current cycle) ===`, which start
 
 What changes for a session:
 
-* A specialist `delegate` still needs a `gap_canonical_id`
-  (rule `specialist_dispatch_source`), and any non-empty id is accepted, as
-  before. An id the ledger does not hold gives the dispatch nothing: name the
+* A specialist `delegate` no longer needs a `gap_canonical_id`, and any id
+  is accepted. An id the ledger does not hold gives the dispatch nothing: name the
   `domain` (or `tags`) on the delegate, and pass `gap_symptom`, `gap_layer`
   and `gap_evidence` when the specialist should see them. In 1.2.x a delegate
   that cited one of the removed rows and no domain took the row's domain
@@ -1362,14 +1641,10 @@ Rules that are gone:
 * `specialist_freeform_description_too_long`. A free-form `task_description`
   longer than 8000 characters is accepted. An empty one is still denied
   (`specialist_freeform_empty_description`).
-* The ceiling of 1000 on `max_turns`, one arm of
-  `specialist_dispatch_source`. A `max_turns` above 1000 is accepted and is
-  the turn cap of that specialist; the wall-clock budget still ends it.
-  `--specialist-max-turns` is the cap of a dispatch that names none, as it
-  was: a dispatch's own `max_turns` replaces it, in either direction, and
-  the flag's help now says so. A `max_turns` that is not an integer, or is
-  negative, is still denied with `specialist_dispatch_source`, and an
-  omitted one or `0` still runs with the default cap.
+* The `max_turns` arm of `specialist_dispatch_source`. A dispatch's
+  `max_turns` is not checked and not read: `--specialist-max-turns` is
+  removed (see the removed flags above), and the wall-clock budget still
+  ends a specialist.
 * `warm_replay_patch_missing`, `warm_replay_patch_outside_kb_download`,
   `warm_replay_plan_invalid`, `warm_replay_target_outside_framework_roots`
   and `warm_replay_patch_target_mismatch`. They were only ever the
@@ -1457,9 +1732,8 @@ Smaller changes:
   of the two pools carved at launch, which are the pools a request is
   admitted against. 1.2.x recomputed both from the environment on every
   turn.
-* The `specialist` line of the prompt's action list reads
-  `max_turns?=<int turn cap; omit or 0 for the default>`; 1.2.x wrote
-  `max_turns?=<int<=1000 or 0=unbounded>`.
+* The `specialist` line of the prompt's action list no longer names
+  `max_turns`; 1.2.x wrote `max_turns?=<int<=1000 or 0=unbounded>`.
 * The log line that reports a bench specialist floored to serving TP starts
   `specialist: bench=true with gpu_count=` (1.2.x named the task id) and is
   also written when the delegate is admitted. `specialist dispatch
@@ -1619,20 +1893,9 @@ the tool directly must pass the root its output lands under
 
 ### Required: sessions created before this release do not resume
 
-Every session's `storage/coordinator.db` now records schema version 8, and
-there are no in-place migrations. `optimize --resume-from` on a session whose
-database records an older version, which is every session started by 1.1.5 or
-earlier, exits 2 at resume admission, before `state.json` or the database is
-touched:
-
-```text
-ERROR: --resume-from coordinator.db is at schema version 7, older than this build's 8:
-sessions created before this release cannot be resumed. Finish the session under the
-build that started it, or start a new session.
-```
-
-Opening such a database through the coordinator storage raises the same
-message without writing to it. The legacy shapes the old migrations handled
+The layout of a session's `storage/coordinator.db` changed and there are no
+in-place migrations, so `optimize --resume-from` is not supported on a session
+started by 1.1.5 or earlier. The legacy shapes the old migrations handled
 (`events.priority`, a `leases` table without `owner_scope`, `state.json`
 without `elapsed_charged_sec` or `phase_elapsed_totals`, manifests without
 `workflow_contract_version`) are no longer read. Finish in-flight sessions
@@ -1950,12 +2213,9 @@ For any minor or patch upgrade:
    ```bash
    kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/inference_optimizer/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
    ```
-4. To resume an ongoing session across the upgrade, first check the target
-   release's upgrade section: a release that raises the `coordinator.db`
-   schema version (1.1.x → this release does) refuses sessions started before
-   it, so finish those under the build that started them. Otherwise verify
-   `manifest.json`, `state.json` and `storage/coordinator.db` are intact, then run
-   `python -m hyperloom optimize --resume-from "$SESSION_DIR"`.
+4. Finish ongoing sessions before the upgrade: a session is resumed by the
+   release that wrote it, and resuming one an earlier release wrote is not
+   supported.
 
 Upgrades do not move storage or rewrite historical sessions.
 

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 import urllib.request
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
@@ -149,7 +148,7 @@ async def _stack(
     # b1's head holds a recipe of its own: a profile of it is not the parent's (a profile is keyed by recipe).
     rig.repo.recipes[HEAD] = apply(rig.repo.recipes[PARENT], delta("--head-of-b1"))
     await rig.toolbox.start()
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="analysis")
+    server = McpServer(McpServerConfig(), campaign="analysis")
     root = tmp_path
 
     def blackboards(branch: str) -> LocalBlackboard:
@@ -196,9 +195,7 @@ async def _profile_test(stack: Stack, branch: str = "b1", commit: str = PARENT, 
     request = replace(
         req(branch, purpose=Purpose.PROFILE, kind=TestKind.PROFILE, server_args="--p"), parent_commit=commit
     )
-    request_id = await rig.toolbox.submit_test(request)
-    await rig.toolbox.drain()
-    return request_id
+    return await rig.submit_drain(request)
 
 
 @pytest.mark.parametrize("tool", ["tracelens", "roofline"])
@@ -330,7 +327,7 @@ async def test_any_other_tool_is_refused_with_its_reason(stack: Stack, tool: str
         await stack.rig.toolbox.submit_analysis("b1", tool, {})
     assert (
         raised.value.code == "tool_not_allowed"
-        and "tracelens, roofline, kernel_tune, knob_tune and upstream_pr_search" in raised.value.reason
+        and "tracelens, roofline, knob_tune and upstream_pr_search" in raised.value.reason
     )
     assert stack.tools["profile"].requests == []
 
@@ -396,7 +393,7 @@ async def test_a_toolbox_without_a_tool_executor_refuses_by_name(stack_without_t
 
 async def test_without_an_analysis_starter_the_route_refuses_by_name(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="analysis")
+    server = McpServer(McpServerConfig(), campaign="analysis")
     register_specialist_tools(
         server,
         toolbox=rig.toolbox,
@@ -615,8 +612,7 @@ async def _with_baseline(
     _land_rounds(tmp_path / "session" / BASELINE_LANDED, measured, warmup, listed=listed)
     rig = stack.rig
     rig.executor.script = [lambda job: ok(job, output_dir=BASELINE_LANDED)]
-    test = await rig.toolbox.submit_test(req("b1", purpose=Purpose.BASELINE))
-    await rig.toolbox.drain()
+    test = await rig.submit_drain(req("b1", purpose=Purpose.BASELINE))
     gate = rig.open_blackboard(Role.GATE)
     await gate.write_baseline(BaselineRecord(PARENT, values, {}, {}, (test,)))
 

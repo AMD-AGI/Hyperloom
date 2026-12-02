@@ -353,4 +353,5 @@ class WorkQueue:
             k_by_branch={branch: self.policy.k_for(branch) for branch in branches},
             free_slots_by_branch={branch: self._free_slots(branch) for branch in branches},
             free_test_slots=max(0, self._idle_slots(parallel_limit) - self._startable()),
+            idle_test_slots=max(0, self._idle_slots(parallel_limit)),
         )

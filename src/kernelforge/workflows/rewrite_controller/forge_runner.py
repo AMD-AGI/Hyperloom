@@ -187,14 +187,14 @@ class _CheckpointProbe:
 
     callback: Callable[[], None] | None
     failures: int = 0
-    last_error: Exception | None = None
+    last_error: OSError | subprocess.SubprocessError | None = None
 
     def tick(self) -> None:
         if self.callback is None:
             return
         try:
             self.callback()
-        except Exception as error:  # isolation boundary: one checkpoint-recovery probe tick
+        except (OSError, subprocess.SubprocessError) as error:  # git or workspace I/O failed while publishing
             log.debug("checkpoint recovery probe raised", exc_info=True)
             self.failures += 1
             self.last_error = error

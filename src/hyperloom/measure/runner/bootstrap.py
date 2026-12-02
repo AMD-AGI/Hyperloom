@@ -55,7 +55,7 @@ manifest, and pip installs the copies of the wheels that matched it. A file of t
 wheels it no longer matters who else can write the cache once the check has run. Later in a test the runner reads one
 more thing from the cache:
 
-- The prompts of an evalset (``<cache>/evalsets/<key>``, :mod:`hyperloom.measure.short_prompts.staging`), data and
+- The prompts of an evalset (``<cache>/evalsets/<key>``, :mod:`hyperloom.measure.long_context.staging`), data and
   never code. The check reads the prompts file the entry's manifest names and compares it with the SHA-256 the plan
   names; the test then loads ``data/prompts.jsonl`` from the cache again. So whoever can write the cache can still
   change the prompts a test sends.

@@ -133,18 +133,10 @@
           "minimum": 1
         },
         "power_cap_w": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "type": "null"
         },
         "partition_mode": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 1
+          "type": "null"
         },
         "card": {
           "type": [
@@ -512,29 +504,7 @@
           }
         },
         "runtime": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "snapshot",
-                "manifest_sha256"
-              ],
-              "properties": {
-                "snapshot": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "manifest_sha256": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                }
-              }
-            }
-          ]
+          "type": "null"
         },
         "blob_root": {
           "type": "string",
@@ -572,15 +542,7 @@
     },
     "model_hashes": {
       "type": "object",
-      "propertyNames": {
-        "type": "string",
-        "minLength": 1,
-        "pattern": "^(?!/)(?!.*\\\\)(?!.*(^|/)(\\.|\\.\\.|)(/|$))[^\\x00]+$"
-      },
-      "additionalProperties": {
-        "type": "string",
-        "pattern": "^[0-9a-f]{64}$"
-      }
+      "maxProperties": 0
     },
     "procedure": {
       "type": "object",
@@ -656,52 +618,7 @@
           "description": "The session's frozen base launch (hyperloom-base-launch/1) whole; a reader recomputes its digest and refuses a mismatch. At most 65536 bytes as canonical JSON."
         },
         "short_prompts": {
-          "type": "object",
-          "additionalProperties": false,
-          "description": "The short-prompt consistency check the runner runs after the test's rounds: the test's own server answers a staged set of short prompts greedily; the check boots no server. Absent when the test runs none.",
-          "required": [
-            "prompt_set",
-            "prompts_sha256",
-            "max_new_tokens",
-            "phase_cap_sec",
-            "trigger"
-          ],
-          "properties": {
-            "prompt_set": {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
-            },
-            "prompts_sha256": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            },
-            "max_new_tokens": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 256
-            },
-            "phase_cap_sec": {
-              "type": "number",
-              "minimum": 1
-            },
-            "trigger": {
-              "type": "array",
-              "maxItems": 32,
-              "items": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              }
-            },
-            "recipe": {
-              "type": "string",
-              "pattern": "^sha256:[0-9a-f]{64}$"
-            },
-            "parent_recipe": {
-              "type": "string",
-              "pattern": "^sha256:[0-9a-f]{64}$"
-            }
-          }
+          "description": "Ignored: the short-prompt consistency check a sheet written before its removal may carry. A reader leaves it out."
         },
         "long_context": {
           "type": "object",

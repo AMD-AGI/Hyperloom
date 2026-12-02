@@ -24,7 +24,6 @@ def _spec_args() -> argparse.Namespace:
     return argparse.Namespace(
         claude_model="claude-opus-4-6",
         specialist_model=None,
-        specialist_max_turns=3,
         specialist_mcp_config=None,
     )
 

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The measurement socket: one complete test, and the backend protocol that runs it.
+"""The measurement socket: one complete test, what a backend is handed to run it and what it gives back.
 
 A test is every measurement that shares one inference server: the server start, the optional warmup round, the
 measured round(s), an accuracy round when the caller asked for one, and the teardown. A backend's ``run_test`` blocks;
@@ -14,7 +14,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, FailureClass, PhaseTiming, SandboxFacts
 from hyperloom.measure.checkpoint import CheckpointPlan
@@ -22,12 +22,10 @@ from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.orchestrator.actions.cancel_channel import CancelScope
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from inference_suite.contracts import BaseLaunch, NormalisedManifest
 
 __all__ = [
     "EnvironmentRef",
-    "MeasurementBackend",
     "MeasurementTimeout",
     "RoundOutcome",
     "RoundPlan",
@@ -86,7 +84,6 @@ class EnvironmentRef:
     """Identifies the software stack a test is meant to run on; empty fields mean 'whatever is installed here'."""
 
     image_digest: str | None = None
-    runtime_manifest_sha256: str | None = None
 
     @classmethod
     def current_stack(cls) -> EnvironmentRef:
@@ -101,7 +98,6 @@ class SessionFacts:
     session's frozen base, which the test's own session directory is given so its rounds run on inference_suite.
     """
 
-    reference_unset_envs: tuple[str, ...] = ()
     inferencex_path: str | None = None
     staging: NormalisedManifest | None = None
     base_launch: BaseLaunch | None = None
@@ -123,10 +119,8 @@ class TestCall:
     rounds: RoundPlan = field(default_factory=RoundPlan.from_env)
     accuracy: bool = False
     meta: TestMeta = field(default_factory=TestMeta)
-    server_log_path: str | None = None
     silence_timeout_sec: float | None = None
     on_output: Callable[[], None] | None = None
-    session_deadline_sec: float | None = None
     unset_envs: tuple[str, ...] = ()
     env_overrides: Mapping[str, str] = field(default_factory=dict)
     environment: EnvironmentRef = field(default_factory=EnvironmentRef.current_stack)
@@ -141,9 +135,6 @@ class TestCall:
     #: The shared compiled-code cache this test uses: the backend seeds its directories before the server
     #: starts and stages what the compilers added once a test succeeds. ``None`` runs the test as it always did.
     jit: JitCacheSession | None = None
-    #: The short-prompt consistency check this test runs after its rounds, on the test's own server; it boots none
-    #: (``measure.short_prompts``); ``None`` runs no check. It never changes the test's rounds or its outcome.
-    short_prompts: ShortPromptPlan | None = None
     #: The long-context check this test runs after its rounds, on the test's own server; it boots none
     #: (``measure.long_context``); ``None`` runs no check. It never changes the test's rounds or its outcome.
     long_context: LongContextPlan | None = None
@@ -220,12 +211,3 @@ class MeasurementTimeout(subprocess.TimeoutExpired):
     ) -> None:
         super().__init__(cmd, timeout, output=output)
         self.phases = phases
-
-
-class MeasurementBackend(Protocol):
-    """What a measurement implementation provides."""
-
-    name: str
-
-    def run_test(self, call: TestCall) -> TestOutcome:
-        """Run the test ``call`` describes and return what it produced."""

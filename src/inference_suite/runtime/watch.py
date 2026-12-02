@@ -174,6 +174,8 @@ class ServerWatch:
         self._build: _Build | None = None
         self._built_sec = 0.0
         self.ready_logged = False
+        self._loading_ranks: set[str] = set()
+        self._loads_ended: dict[str, int] = {}
         cpu = self._cpu = readers.cpu
         self._cpu_read_at = now
         self._cpu_used = None if cpu is None else cpu()
@@ -191,12 +193,30 @@ class ServerWatch:
     def advance(self, now: float) -> None:
         scan = self._cursor.advance(self._log)
         self.ready_logged = self.ready_logged or scan.saw_ready
+        self._follow_weight_loads(scan.weight_loads)
         if scan.grew:
             self._last_output = now
         if scan.server_line is not None:
             self._follow_build(scan.server_line, now)
         if not self._live:
             self._sample_cpu(now)
+
+    def _follow_weight_loads(self, events: tuple[tuple[str, bool], ...]) -> None:
+        for rank, end in events:
+            if end:
+                self._loading_ranks.discard(rank)
+                self._loads_ended[rank] = self._loads_ended.get(rank, 0) + 1
+            else:
+                self._loading_ranks.add(rank)
+
+    @property
+    def weight_loads_ended(self) -> int:
+        """How many weight loads every rank that logged a begin line has ended, 0 while any rank is inside one. A rank
+        logs its end before it waits for the others, so one rank's end says nothing about the others; counting per rank
+        keeps one rank's load from passing for another's."""
+        if self._loading_ranks or not self._loads_ended:
+            return 0
+        return min(self._loads_ended.values())
 
     def _sample_cpu(self, now: float) -> None:
         """Read the CPU time every :data:`CPU_SAMPLE_SEC`; a stretch that used :data:`CPU_ACTIVE_SHARE` of a CPU is

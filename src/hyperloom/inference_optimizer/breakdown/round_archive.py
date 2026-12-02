@@ -48,10 +48,6 @@ class ArchivedFile:
     path: str
     role: str
 
-    def to_dict(self) -> dict[str, str]:
-        """Serialize to a JSON-safe dict."""
-        return {"path": self.path, "role": self.role}
-
 
 class RoundArchive:
     """The copies one round's archive holds, in the order they landed."""
@@ -75,20 +71,8 @@ class RoundArchive:
         self._files.append(ArchivedFile(path=dest.relative_to(self._root).as_posix(), role=role))
 
     def path_for(self, role: str) -> str:
-        """Return the session-relative path recorded for a single-valued role.
-
-        Args:
-            role: One of the single-valued ``ROLE_*`` constants;
-                :data:`ROLE_PATCH` repeats and is read from :meth:`to_list`.
-
-        Returns:
-            str: The recorded path, ``""`` when no such copy landed.
-        """
+        """Return the session-relative path of the first copy recorded under ``role``, ``""`` when none landed."""
         return next((f.path for f in self._files if f.role == role), "")
-
-    def to_list(self) -> list[dict[str, str]]:
-        """Serialize every record to a JSON-safe ``{"path", "role"}`` list."""
-        return [f.to_dict() for f in self._files]
 
 
 __all__ = [

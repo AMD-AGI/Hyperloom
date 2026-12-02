@@ -5,10 +5,12 @@
 
 A line is appended, and flushed to disk, before the backend depends on what it says: ``submitted`` before anything is
 written into the sandbox, ``sent`` once the sheet and the ``READY`` marker are in, ``finished`` once the outcome is
-decided. After a restart the newest line of a request tells whether a sandbox may still be measuring it (``sent``:
-re-attach and wait; ``submitted``: re-attach and send the sheet again, it may never have arrived) or the attempt is
-over (``finished``: the next call is the next attempt). The sheet bytes of every attempt are kept beside the journal
-so a re-attached attempt is verified against exactly the sheet that was sent.
+decided; the ``sent`` line also says whether the runner was offered the compiled-code cache (``jit_offered``; ``null``
+when a resend after a restart offered none and an earlier send may have; missing from lines written before it was
+recorded). After a restart the newest line of a request tells whether a sandbox may still be measuring it (``sent``:
+re-attach and wait; ``submitted``: re-attach and send the sheet again, it may never have arrived) or the attempt is over
+(``finished``: the next call is the next attempt). The sheet bytes of every attempt are kept beside the journal so a
+re-attached attempt is verified against exactly the sheet that was sent.
 
 A failed attempt's ``finished`` line also keeps what was said about the failure, since a runner sandbox's ``/out`` goes
 with the sandbox: the runner's own ``status.json`` (only its ``state``, ``error_class`` and ``message``), or that it was

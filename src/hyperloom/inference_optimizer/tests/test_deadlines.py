@@ -25,13 +25,6 @@ from hyperloom.orchestrator.specialists.subprocess_ import (
 from hyperloom.orchestrator.specialists.subprocess_types import UNBOUNDED_REAP_CAP_SEC
 from hyperloom.orchestrator.state.shared_state import SharedState
 
-#: Turn budget the old ceiling multiplied into a duration. Kept here because
-#: the number it produced -- days -- is the whole reason these tests exist.
-_PRODUCTION_MAX_TURNS = 1000
-
-#: The per-turn ceiling it multiplied by, in seconds.
-_LEGACY_PER_TURN_SEC = 600.0
-
 
 def _at(unix: float) -> datetime:
     """Return ``unix`` as an aware UTC datetime, for budget math on fixed times."""
@@ -140,9 +133,6 @@ class TestASpentBudgetTightens:
 
         assert outcome["timed_out"] is True
         assert clock.elapsed <= UNBOUNDED_REAP_CAP_SEC + 30.0
-        # The ceiling that used to stand in for a missing budget was turns
-        # multiplied by a per-turn allowance: over a hundred and sixty hours.
-        assert clock.elapsed < _PRODUCTION_MAX_TURNS * _LEGACY_PER_TURN_SEC / 10.0
 
 
 class TestUnboundedIsNotUnlimited:

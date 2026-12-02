@@ -26,6 +26,7 @@ import pytest
 from hyperloom_common import shared_storage
 from hyperloom_common.shared_storage import make_shared_dirs, setgid_warnings, writable_problems
 from hyperloom_common.tests.shared_accounts import copy_common_modules, other_accounts, theirs
+from hyperloom_common.tests.fs_modes import setgid_dir
 
 _SRC = str(Path(shared_storage.__file__).parents[1])
 
@@ -42,17 +43,9 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(os.lstat(path).st_mode)
 
 
-def _setgid_parent(path: Path) -> Path:
-    path.mkdir()
-    path.chmod(0o2775)
-    if not path.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return path
-
-
 # -- one account --------------------------------------------------------------------------------------------------
 def test_each_directory_made_under_umask_022_is_2775_and_takes_the_setgid_parents_group(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     existing = shared / "existing"
     existing.mkdir()
     existing.chmod(0o2770)
@@ -67,7 +60,7 @@ def test_each_directory_made_under_umask_022_is_2775_and_takes_the_setgid_parent
 
 
 def test_a_new_shared_file_is_664_whatever_the_umask_and_one_already_there_is_replaced_by_rename(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     old = shared / "run.pid"
     old.write_text("previous leg")
     old.chmod(0o600)
@@ -128,7 +121,7 @@ def test_a_directory_this_account_cannot_write_in_is_named_eacces(tmp_path):
 
 def test_a_new_directory_that_did_not_keep_setgid_is_logged_naming_it(tmp_path, monkeypatch, caplog):
     real_fstat = os.fstat
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     set_up = os.stat(shared)
 
     def as_if_not_in_the_group(descriptor):
@@ -145,7 +138,7 @@ def test_a_new_directory_that_did_not_keep_setgid_is_logged_naming_it(tmp_path, 
 
 
 def test_setgid_warnings_name_each_key_directory_without_setgid(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     plain = tmp_path / "plain"
     plain.mkdir()
     warnings = setgid_warnings({"SHARED": shared, "PLAIN": plain, "MISSING": tmp_path / "missing"})
@@ -520,7 +513,7 @@ def test_the_modules_other_accounts_import_need_nothing_but_the_standard_library
 
 
 def test_io_shared_writes_are_664_whatever_the_umask_and_make_their_parents_2775(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     target = shared / "events" / "session.json"
     _here(
         "from hyperloom_common.io import WriteOptions, atomic_write_text\n"
@@ -709,7 +702,7 @@ def test_a_new_shared_file_has_its_mode_before_it_has_its_name(tmp_path, monkeyp
         seen.append(_mode(Path(f"/proc/self/fd/{kwargs['src_dir_fd']}") / source))
         return real_link(source, target, **kwargs)
 
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     monkeypatch.setattr(shared_storage.os, "link", watching_link)
     os.close(shared_storage.open_shared_append(shared / "0000000001.jsonl"))
     assert seen == [0o664]
@@ -728,7 +721,7 @@ def test_a_new_shared_file_never_takes_a_name_that_is_there_and_never_writes_thr
             raise PermissionError(errno.EPERM, "links are not made here")
 
         monkeypatch.setattr(shared_storage.os, "link", no_links)
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     outside = shared / "outside"
     outside.write_text("kept\n")
     taken = shared / "taken.jsonl"
@@ -817,7 +810,7 @@ def _every_helper_under(parent: Path, *, umask: int) -> dict[str, int]:
 
 @pytest.mark.parametrize("umask", [0o022, 0o077])
 def test_below_a_setgid_group_writable_directory_every_helper_widens_whatever_the_umask(tmp_path, umask):
-    modes = _every_helper_under(_setgid_parent(tmp_path / "shared"), umask=umask)
+    modes = _every_helper_under(setgid_dir(tmp_path / "shared"), umask=umask)
     assert modes == {
         "archive": 0o2770,
         "archive.zip": 0o664,
@@ -883,7 +876,7 @@ def test_anywhere_else_every_helper_leaves_what_it_makes_to_the_umask(tmp_path, 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "private"])
 def test_a_link_at_the_final_name_is_refused_or_replaced_never_followed(tmp_path, shared):
     if shared:
-        parent = _setgid_parent(tmp_path / "parent")
+        parent = setgid_dir(tmp_path / "parent")
     else:
         parent = tmp_path / "parent"
         parent.mkdir(mode=0o755)
@@ -914,7 +907,7 @@ def _write_half_then_fail(handle):
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "private"])
 def test_a_replacement_whose_block_raises_leaves_the_file_there_and_no_new_one(tmp_path, shared):
-    parent = _setgid_parent(tmp_path / "parent") if shared else tmp_path
+    parent = setgid_dir(tmp_path / "parent") if shared else tmp_path
     target = parent / "archive.zip"
     target.write_bytes(b"earlier")
     with pytest.raises(RuntimeError, match="writer failed"), shared_storage.replace_shared_file(target) as handle:
@@ -924,7 +917,7 @@ def test_a_replacement_whose_block_raises_leaves_the_file_there_and_no_new_one(t
 
 
 def test_a_link_to_shared_storage_is_not_taken_for_it(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     (tmp_path / "link").symlink_to(shared)
     _here(
         "from pathlib import Path\nfrom hyperloom_common import shared_storage as s\n"
@@ -936,7 +929,7 @@ def test_a_link_to_shared_storage_is_not_taken_for_it(tmp_path):
 
 
 def test_parent_is_shared_judges_the_nearest_existing_directory_as_the_walk_reaches_it(tmp_path, monkeypatch):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     (shared / "dangling").symlink_to(shared / "nowhere")  # its target would be shared storage, were it there
     (tmp_path / "link").symlink_to(shared)
     (shared / "planted").symlink_to(shared)
@@ -954,7 +947,7 @@ def test_parent_is_shared_judges_the_nearest_existing_directory_as_the_walk_reac
 
 @pytest.mark.parametrize("shared", [True, False], ids=["shared", "private"])
 def test_a_directory_just_made_is_shared_only_below_shared_storage_and_never_through_a_link(tmp_path, shared):
-    parent = _setgid_parent(tmp_path / "parent") if shared else tmp_path / "parent"
+    parent = setgid_dir(tmp_path / "parent") if shared else tmp_path / "parent"
     if not shared:
         parent.mkdir(mode=0o755)
     made = Path(tempfile.mkdtemp(prefix="made-", dir=parent))  # 0700, whatever the umask
@@ -973,7 +966,7 @@ def test_a_directory_just_made_is_shared_only_below_shared_storage_and_never_thr
 
 # -- the writers of a run's own logs and published files ------------------------------------------------------------
 def test_a_published_file_is_linked_complete_in_its_mode_below_shared_storage_and_never_twice(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     target = shared / "claims" / "a.json"
     out = _here(
         "from pathlib import Path\n"
@@ -1008,7 +1001,7 @@ def _open_existing_and_close(path, *flags):
 
 
 def test_a_file_cut_in_place_is_opened_only_where_it_is_and_never_through_a_link_at_its_name(tmp_path):
-    shared = _setgid_parent(tmp_path / "shared")
+    shared = setgid_dir(tmp_path / "shared")
     (shared / "log.jsonl").write_bytes(b"whole\ntorn")
     (shared / "link.jsonl").symlink_to(shared / "log.jsonl")
 

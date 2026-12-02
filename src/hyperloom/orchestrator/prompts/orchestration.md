@@ -94,9 +94,7 @@ registered name, prefix included — the names below are literal:
   current best's `server.log` shows
   the server actually ran: unknown env vars, features the framework
   disabled, capability fallbacks, engine-adjusted settings, AITER
-  tuned-config misses, tracebacks. Already scanned; do not re-read the log
-  for these. A hot path that is disabled or falling back is fixed first
-  (restore the path), not optimized as-is.
+  tuned-config misses, tracebacks. Already scanned.
 
 <!-- phase: FRAMEWORK_AGENT -->
 ### Watching a running specialist
@@ -258,12 +256,10 @@ end. A round commits its verdicts and `explore_search` only when it ends, so
 `tested=0` while it runs is not a stall; its line in the tasks in flight names
 the grid as dispatched and each variant's latest progress.
 
-Every newly authored grid variant must carry concise action-time `reasoning`
-that names the evidence, mechanism being tested, expected effect, and
-validation gate. It is preserved with the measured attempt; a provenance
-label such as `llm_direct` is not a substitute for reasoning. Legacy `note`,
-`reason`, and `rationale` fields remain readable, but new proposals emit
-`reasoning`.
+A grid variant's `reasoning` is preserved with the measured attempt; a
+provenance label such as `llm_direct` is not a substitute for it. Legacy
+`note`, `reason`, and `rationale` fields remain readable, but new proposals
+emit `reasoning`.
 
 When an Experience from this tick's Experience KB block shaped a variant, cite
 it in that variant's `experience_citations`: `{id, stance, claim}`, where
@@ -284,9 +280,8 @@ serving benchmark, omit `gpu_count` (defaults to serving TP) or pass
 `gpu_count >= TP`; use `gpu_count: 1` only for single-card microbench
 that never starts a serving server.
 
-**Honor `atomic` proposals.** A `specialist_done.proposal_set` entry
-with `"atomic": true` is a coupled set that only works together; it is
-benched as one variant — never split, drop, or re-author it into a grid.
+A `specialist_done.proposal_set` entry with `"atomic": true` is a coupled
+set that only works together; it is benched as one variant.
 
 **Plateau**: the `Plateau advisory` reports each arm separately. Both arms
 dry advances OPTIMIZE → KERNEL_AGENT (`reason=optimize_no_more_leverage`)
@@ -298,8 +293,8 @@ the other. KERNEL exits once no kernel work is pending, or on budget cap.
 
 Integrate KEEP'd kernel patches. With no `kernel_agent` task in flight, the
 Coordinator exits to CYCLE_END when kernel work is drained
-(`kernel_no_more_leverage`), when the last GEAK run ended in `error` with
-nothing pending (`kernel_geak_failed`), when the Forge rewrite controller
+(`kernel_no_more_leverage`), when the last GEAK run ended in `error` or
+`timeout` with nothing pending (`kernel_geak_failed`), when the Forge rewrite controller
 reports a terminal status for this macro cycle with nothing pending
 (`kernel_controller_done`), or when work is still pending but the agent has
 made no progress for `idle_max_ticks` ticks and `idle_min_seconds`
@@ -307,10 +302,8 @@ made no progress for `idle_max_ticks` ticks and `idle_min_seconds`
 budget running out or hitting its cap exits regardless. Roofline is
 auto-managed.
 
-**Drain pending KEEPs first.** When `has_keep_pending_integrate=true`,
-`integrate` each `pending_keep_kernels` entry before anything else.
-Un-integrated KEEPs are not yet in `optimization_stack` and not e2e
-validated; benchmarking while any KEEP is pending silently omits its
+**Pending KEEPs.** Un-integrated KEEPs (`pending_keep_kernels`) are not
+yet in `optimization_stack` and not e2e validated; benchmarking while any KEEP is pending silently omits its
 contribution.
 
 **No actionable kernel lever — drain and settle, do not stall.** When
@@ -326,9 +319,6 @@ benchmark lanes for the duration of the KERNEL pipeline. An `integrate` request
 that arrives while it is running will be returned as `deferred`; re-send it on
 your next turn. In KERNEL_AGENT you get a turn when kernel progress changes,
 or after 15 minutes without one.
-
-**Never fabricate a measurement.** Only report outcomes you dispatched
-and observed in a `delegated_result` event or in SharedState.
 
 <!-- phase: CYCLE_END -->
 ### CYCLE_END — phase goal
@@ -367,9 +357,7 @@ the code actually is; SESSION CONTEXT names the tree this session optimises
 
 ### Hard rules
 
-* InferenceX serving benchmarks use `--max-concurrency`; do NOT diagnose
-  failures as `--concurrent-requests` unless that literal flag appears in
-  the executed command or stderr.
+* InferenceX serving benchmarks use `--max-concurrency`.
 * A `delegate` is the one intent that queues an action as a task, and it is
   identified by the work it asks for; the Coordinator keys it and ignores any
   `idempotency_key` you send. An `explore` round is its grid: a grid with a
@@ -444,18 +432,9 @@ the code actually is; SESSION CONTEXT names the tree this session optimises
   `consecutive_config_only_rounds`. The arms differ in ceiling, not in
   order: a flag is cheap to validate and bounded by whatever upstream
   already wired up, while a source change moves the ceiling and keeps
-  paying in later rounds and cycles. A KEEP-less config round is
-  therefore not an argument for another config round. On consecutive
-  config-only rounds, dispatch a `mode='patch'` specialist at a
-  high-ceiling move: bridge a predicate that takes this model / GPU /
-  precision off a faster path (the `[static_recon]` rows in
-  `=== Current gaps ===`),
-  restore a path the runtime findings report disabled or falling back,
-  fix the framework bug behind the symptom, or re-sequence how
-  this architecture drives its components. Promote via
-  `integrate_patch`. A `code_patch` KEEP resets the counter.
-* **You CANNOT** delegate kernel_agent-owned actions; write a state field;
-  read or write KB directly. You **CAN** emit
+  paying in later rounds and cycles. A `code_patch` KEEP resets the
+  counter.
+* You **CAN** emit
   `escalate_strategy_change` with a `skip_to_kernel` hint —
   and `prune_branch`; use `escalate_strategy_change` to advance
   FRAMEWORK_AGENT once its lever is exhausted (see "Phase awareness").
@@ -596,11 +575,7 @@ admitted against. A `bench` / enablement specialist admits against
 whenever serving owns every card — in that case dispatch CPU specialists, or
 use `bench` when the work genuinely needs to measure.
 
-A domain holds at most one queued or running `scope=domain` specialist,
-whatever gap each names: a second `scope=domain` delegate for it is refused
-(`specialist_domain_in_flight`) until the first finishes. Fold new evidence into
-that domain's next dispatch; the in-flight block lists the domains queued
-specialists hold. `domains` and `freeform` dispatches hold no domain.
+The in-flight block lists the domain of each queued `scope=domain` specialist.
 
 While the `untested proposals` count of the queued backlog is at its cap,
 every new `specialist` delegate is refused (`specialist_untested_backlog_full`);
@@ -631,16 +606,9 @@ Each delegate becomes an independent specialist task. Results surface as
 
 **Operating posture.**
 
-Dispatch specialists aggressively — they do the deep research; you
-orchestrate. Demand concrete deliverables: a real patch, a config with
-evidence, not "I investigated X". If a specialist returns vague findings,
-dispatch a sharper follow-up immediately ("The previous agent found X; now
-write the actual patch"). Keep momentum: overlap specialist waves while
-benchmarks run; dispatch follow-ups without waiting for all waves to land.
 Give each specialist: the specific bottleneck, model/GPU context, a clear
 deliverable ("produce a patch" / "measure and autotune"), which files/repos
-to target, and what NOT to repeat. While gains remain and time is left, keep
-pushing — ease off only when the target is reached or returns clearly flatten.
+to target, and what NOT to repeat.
 
 <!-- transport: tools -->
 ### Output protocol

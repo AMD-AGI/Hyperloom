@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from kernelforge.workflows.gemm_tune.tuners.vllm_moe_triton import SweepGrid, _generate_sweep_script
 
@@ -119,6 +120,9 @@ def _stub_runtime(root: Path, fused_moe_package: str) -> Path:
     package = root / "vllm" / "model_executor" / "layers" / "fused_moe"
     package.mkdir(parents=True)
     (root / "torch.py").write_text(_FAKE_TORCH, encoding="utf-8")
+    (root / "triton").mkdir()
+    (root / "triton" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "triton" / "errors.py").write_text("class TritonError(Exception):\n    pass\n", encoding="utf-8")
     for part in ("vllm", "vllm/model_executor", "vllm/model_executor/layers"):
         (root / part / "__init__.py").write_text("", encoding="utf-8")
     (package / "__init__.py").write_text(fused_moe_package, encoding="utf-8")
@@ -126,7 +130,7 @@ def _stub_runtime(root: Path, fused_moe_package: str) -> Path:
     return root
 
 
-def _sweep(
+def _run_sweep(
     tmp_path: Path,
     *,
     batch_sizes: list[int],
@@ -134,7 +138,7 @@ def _sweep(
     fused_moe_package: str = _FAKE_FUSED_MOE_KWARG,
     tp: int = 1,
     env_extra: dict[str, str] | None = None,
-) -> tuple[int, dict, dict, dict]:
+) -> tuple[subprocess.CompletedProcess[str], Path]:
     work_dir = tmp_path / "work"
     work_dir.mkdir(parents=True)
     script = _generate_sweep_script(
@@ -156,6 +160,11 @@ def _sweep(
         env=env,
         timeout=120,
     )
+    return proc, work_dir
+
+
+def _sweep(tmp_path: Path, **kwargs: Any) -> tuple[int, dict, dict, dict]:
+    proc, work_dir = _run_sweep(tmp_path, **kwargs)
     summary = json.loads(proc.stdout.strip().splitlines()[-1])
     kept = json.loads((work_dir / "sweep_results.json").read_text(encoding="utf-8"))
     table = json.loads((work_dir / "vllm_config_table.json").read_text(encoding="utf-8"))
@@ -171,20 +180,14 @@ def test_a_config_is_kept_when_the_baseline_was_timed(tmp_path):
     assert kept == {"16": _CANDIDATE}
 
 
-def test_a_shape_whose_baseline_never_ran_is_not_reported_as_a_win(tmp_path):
-    # The default config failing used to stand in as an infinite baseline time, so every candidate came out
-    # infinitely faster and was written to sweep_results.json as a micro KEEP.
-    rc, summary, kept, table = _sweep(
-        tmp_path, batch_sizes=[16], configs=[_CANDIDATE], env_extra={"FAIL_BASELINE": "1"}
-    )
+def test_a_default_config_that_does_not_run_ends_the_sweep_with_its_traceback(tmp_path):
+    # Without the default config's own time no candidate can be judged; a stand-in baseline once wrote every candidate
+    # to sweep_results.json as a micro KEEP.
+    proc, work_dir = _run_sweep(tmp_path, batch_sizes=[16], configs=[_CANDIDATE], env_extra={"FAIL_BASELINE": "1"})
 
-    assert kept == {}
-    assert table == {}
-    assert summary["shape_details"] == []
-    # No shape was timed, so the sweep reports no speedup rather than a 1.00x that reads as a measurement.
-    assert summary["best_speedup"] is None
-    assert any("did not benchmark" in e for e in summary["errors"])
-    assert rc == 1
+    assert proc.returncode == 1
+    assert "Traceback" in proc.stderr
+    assert not (work_dir / "sweep_results.json").exists()
 
 
 def test_a_candidate_the_device_cannot_run_does_not_become_the_next_baseline(tmp_path):
@@ -199,7 +202,6 @@ def test_a_candidate_the_device_cannot_run_does_not_become_the_next_baseline(tmp
         fused_moe_package=_FAKE_FUSED_MOE_CONTEXT,
     )
 
-    assert not any("did not benchmark" in e for e in summary.get("errors", []))
     assert [d["M"] for d in summary["shape_details"]] == [4, 8, 16]
     assert sorted(table, key=int) == ["4", "8", "16"]
 

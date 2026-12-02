@@ -30,6 +30,7 @@ from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtur
     key,
     rig,
 )
+from hyperloom.measure.tests._recipes import write_tree
 
 IMAGE_TABLE = "M,N,K,kernelName\n1,2,3,gemm_k1\n"
 TEST_TABLE = "M,N,K,kernelName\n7,8,9,gemm_k9\n"
@@ -67,10 +68,7 @@ def image(rig: Rig) -> Rig:
         "aiter/jit/module_other.so": IMAGE_MODULE,
         f"aiter/{DEFAULT}": IMAGE_TABLE,
     }
-    for relative, text in files.items():
-        path = rig.bases / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_tree(rig.bases, files)
     return rig
 
 
