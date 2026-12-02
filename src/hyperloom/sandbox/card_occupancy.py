@@ -78,7 +78,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -351,6 +351,8 @@ class CardReading:
         than the tolerance, unless the card passes by a launcher's place. A card with one holder is not looked at here:
         its lone holder passes at any size up to what the processes of this container report on the card plus the
         tolerance (:meth:`_excess_on`).
+        A holder with almost no memory on a card whose process, by the kernel's id, holds more on another card read
+        (:func:`_holding_elsewhere`) is that card's holder, counted there, and is not a holder of this one.
 
         The test's open DRM files on a card's render node do not raise what is allowed there: each rank of a server with
         several reports its whole memory on every render node of the server, while the kernel lists it on its own card
@@ -358,8 +360,15 @@ class CardReading:
         launchers = self._own_launchers(own)
         spare = len(launchers)
         memory = self._own_memory(own)
+        elsewhere = _holding_elsewhere(self.holders)
         residents = {
-            card: [holder for holder in self.holders if holder.card == card and _has_memory(holder)]
+            card: [
+                holder
+                for holder in self.holders
+                if holder.card == card
+                and _has_memory(holder)
+                and (holder.vram > NEGLIGIBLE_VRAM or not elsewhere(holder))
+            ]
             for card in sorted(self.held_cards())
         }
         alone = [listed[0] for listed in residents.values() if len(listed) == 1]
@@ -506,6 +515,18 @@ def _has_memory(holder: Holder) -> bool:
     """Whether ``holder`` counts toward a crowded card: it has more than almost no memory on it (:data:`NEGLIGIBLE_VRAM`),
     or it has some memory and runs work there (queues)."""
     return holder.vram > NEGLIGIBLE_VRAM or (holder.vram > 0 and holder.queues > 0)
+
+
+def _holding_elsewhere(holders: Sequence[Holder]) -> Callable[[Holder], bool]:
+    """Whether a holder's process, by the kernel's id, holds more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on
+    another of the cards read. A rank of a server keeps a context with almost no memory on each peer card of the server
+    and may run work there (a copy to a peer), so the kernel lists it there with a queue beside that card's own rank: it
+    is the same process as the holder of its own card, which is counted there, and not a second holder of this one."""
+    holding: dict[int, set[int]] = {}
+    for holder in holders:
+        if holder.vram > NEGLIGIBLE_VRAM:
+            holding.setdefault(holder.pid, set()).add(holder.card)
+    return lambda holder: bool(holding.get(holder.pid, set()) - {holder.card})
 
 
 def _own_cards(on: Mapping[int, int]) -> frozenset[int]:
