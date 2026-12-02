@@ -61,7 +61,7 @@ class Run:
     boot: BootGuard | None = None
     #: Where the test's phases are stamped: the caller's recorder when the call carries one, else the backend's own.
     phases: PhaseRecorder = field(default_factory=PhaseRecorder)
-    #: Whether the long-context check wrote its outputs on a server (or why a check server gave none).
+    #: Whether the long-context check ran on the test's held server and wrote its outputs there.
     long_context_ran: bool = False
     #: The second tracer that traces the test's server (a profile's); ``None`` when it runs untraced.
     traced: _Tracer | None = None
