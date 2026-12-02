@@ -68,6 +68,7 @@ from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentU
 from hyperloom.orchestrator.specialists.dsh_launch import DshSessionHome, dsh_sdk_version, prepare_session_home
 from hyperloom_common.fs_utils import write_text_nofollow
 from hyperloom_common.llm.deepseek_session import (
+    COMPACTION_PATCH,
     GATEWAY_BASE_URL_ENV,
     DeepSeekSessionError,
     HarnessLaunch,
@@ -130,6 +131,17 @@ READING_PATCH = """\
       name: '@deepseek-ai/dsh-llm-pi-ai'
 """
 READING_PATCH_NAME = "reading_patch.yml"
+#: How a specialist's conversation compacts. It lasts the whole session, and its tool calls that start background
+#: jobs get their results many steps later; a cut is never made between a call and its result, so a retained tail of
+#: a fixed share of the window moved the cut back before the last summary, and each compaction summarized only that
+#: summary and rewrote the cached conversation. Nothing is retained, so a compaction summarizes everything after the
+#: system prompt.
+SESSION_COMPACTION_PATCH = """\
+- id: compaction-basic
+  config:
+    thresholdRatio: 0.25
+    retainTokens: 0
+"""
 #: The variable :data:`READING_PROFILE` reads its system prompt from.
 SYSTEM_PROMPT_ENV = "DSH_SYSTEM_PROMPT"
 #: How the runtime's file sandbox runs: a specialist writes its worktree as a Claude CLI that bypasses permissions
@@ -313,19 +325,21 @@ class Turn:
         usage = {name: count for name, count in (reported or {}).items() if name in _USAGE_NAMES}
         for name, count in usage.items():
             self.usage[name] = self.usage.get(name, 0) + count
-        return _row_usage(usage, self.hour_cache)
+        return self.row_usage(usage)
+
+    def row_usage(self, usage: Mapping[str, int]) -> dict[str, object]:
+        """``usage`` as a row of the turn carries it."""
+        return _hour_long_writes(usage) if self.hour_cache else dict(usage)
 
 
 #: The token counts of a row, by the names an Anthropic ``usage`` block gives them.
 _USAGE_NAMES = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
-def _row_usage(usage: Mapping[str, int], hour_cache: bool) -> dict[str, object]:
-    """``usage`` as a row carries it. The runtime reports one count of cache writes, and a usage block that does not
-    split them is priced as 5-minute writes, so on a route that keeps a prompt for an hour the block says they are
-    hour-long ones."""
-    if not hour_cache:
-        return dict(usage)
+def _hour_long_writes(usage: Mapping[str, int]) -> dict[str, object]:
+    """``usage`` as a row carries it on a route that keeps a prompt for an hour. The runtime reports one count of
+    cache writes, and a usage block that does not split them is priced as 5-minute writes, so the block says they
+    are hour-long ones."""
     written = usage.get("cache_creation_input_tokens", 0)
     return {**usage, "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": written}}
 
@@ -410,7 +424,7 @@ def result_row(turn: Turn, outcome: Any, seconds: float) -> dict[str, object]:
         "num_turns": turn.calls,
         "result": outcome.error or outcome.text,
         "session_id": turn.session_id,
-        "usage": _row_usage({name: turn.usage.get(name, 0) for name in _USAGE_NAMES}, turn.hour_cache),
+        "usage": turn.row_usage({name: turn.usage.get(name, 0) for name in _USAGE_NAMES}),
     }
     if outcome.finish_reason == MAX_TOKENS_FINISH:
         row["stop_reason"] = MAX_TOKENS_STOP
@@ -470,6 +484,7 @@ def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
     its session log uncompressed and its prompt cached for as long as :func:`_hour_cache` says; a reading run's with
     :data:`READING_PATCH`."""
     effort = harness_reasoning_effort(DEFAULT_REASONING_EFFORT)
+    compaction = COMPACTION_PATCH
     try:
         if options.reading:
             overrides = {SYSTEM_PROMPT_ENV: options.role} if options.role else {}
@@ -482,14 +497,27 @@ def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
             env = child_environment(None, FULL_ACCESS)
             instructions = f"{options.role.rstrip()}\n\n{WAITING_NOTE}\n" if options.role else ""
             retention = HOUR_RETENTION if _hour_cache(options, env) else ""
-            request = DshSessionHome(home, options.model, instructions, options.mcp_config, UNATTENDED_OFF, retention)
+            compaction = SESSION_COMPACTION_PATCH
+            request = DshSessionHome(
+                home, options.model, instructions, options.mcp_config, UNATTENDED_OFF, retention, compaction
+            )
             boot = prepare_session_home(request, env)
             env.update(boot.env_additions)
             patch, profile = boot.patch, SESSION_PROFILE
     except (DeepSeekSessionError, SpecialistAgentUnavailableError, OSError) as error:
         raise Refused(str(error)) from error
     env = _runtime_env({**env, "DSH_TELEMETRY_MODE": "DISABLED"})
-    return HarnessLaunch(home, cwd, options.model, effort, env, REQUEST_TIMEOUT_S, profile=profile, patches=(patch,))
+    return HarnessLaunch(
+        home,
+        cwd,
+        options.model,
+        effort,
+        env,
+        REQUEST_TIMEOUT_S,
+        profile=profile,
+        patches=(patch,),
+        compaction=compaction,
+    )
 
 
 class Bridge:

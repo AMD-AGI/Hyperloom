@@ -36,6 +36,12 @@ it.
   `deepseek` without the extra, is refused before the session is created.
   Without the variable nothing changes. See
   [Run a multi-branch session](how-to/run-multibranch.md).
+- **A multi-branch harness specialist keeps no tail when it compacts.** It
+  kept a tail of about 16% of the window; a cut never falls between a tool
+  call and its result, and a background job's result arrives many steps after
+  its call, so each compaction summarized only the previous summary and
+  rewrote the cached conversation on every step. A compaction, still at 25%
+  of the model's window, now summarizes everything after the system prompt.
 - **The short-prompt consistency check is removed; the long-context check
   is unchanged.** No test plans it, answers its prompts or records it any
   more: a result no longer carries `short_prompt_consistency`, a test's

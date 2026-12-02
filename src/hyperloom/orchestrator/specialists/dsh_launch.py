@@ -209,13 +209,13 @@ def _mcp_rows(config_path: str | None, *, source: Mapping[str, str], protected_e
 def _render_patch(
     *,
     model: str,
-    base_url: str,
+    route: str,
     instruction_bytes: int,
     mcp_rows: list[str],
-    max_tokens: int | None = None,
-    cache_retention: str = "",
+    compaction: str = COMPACTION_PATCH,
 ) -> str:
-    """The patch overlay a specialist's ``dsh`` runtime boots with."""
+    """The patch overlay a specialist's ``dsh`` runtime boots with: ``route`` is the gateway route's rows
+    (:func:`gateway_route_patch`), ``compaction`` the ``compaction-basic`` ones."""
     lines = [
         # The shipped headless profile enables a session-title plugin whose
         # implementation package (@deepseek-ai/dsh-session-title-llm) the
@@ -237,8 +237,8 @@ def _render_patch(
         "- id: agent-instructions",
         _PATCH_CONFIG,
         f"    maxBytes: {instruction_bytes + _DEFAULT_INSTRUCTION_BYTES}",
-        *COMPACTION_PATCH.splitlines(),
-        *gateway_route_patch(base_url, model, max_tokens=max_tokens, cache_retention=cache_retention).splitlines(),
+        *compaction.splitlines(),
+        *route.splitlines(),
     ]
     if mcp_rows:
         lines.append("- insert:")
@@ -304,6 +304,7 @@ class DshSessionHome:
         disabled: Rows of the booted profile the conversation runs without.
         cache_retention: How long the gateway route keeps the conversation's prompt cached: ``long`` is an hour;
             empty leaves the route's default of 5 minutes.
+        compaction: The ``compaction-basic`` rows of its patch; the runtime must boot with the same rows.
     """
 
     home: Path
@@ -312,6 +313,7 @@ class DshSessionHome:
     mcp_config_path: str | None = None
     disabled: tuple[str, ...] = ()
     cache_retention: str = ""
+    compaction: str = COMPACTION_PATCH
 
 
 def prepare_session_home(request: DshSessionHome, env: Mapping[str, str]) -> DshSessionBoot:
@@ -334,11 +336,12 @@ def prepare_session_home(request: DshSessionHome, env: Mapping[str, str]) -> Dsh
         raise SpecialistAgentUnavailableError(str(exc)) from exc
     patch = _render_patch(
         model=request.model,
-        base_url=gateway[GATEWAY_BASE_URL_ENV],
+        route=gateway_route_patch(
+            gateway[GATEWAY_BASE_URL_ENV], request.model, max_tokens=max_tokens, cache_retention=request.cache_retention
+        ),
         instruction_bytes=len(request.instructions.encode(_ENCODING)),
         mcp_rows=mcp.rows,
-        max_tokens=max_tokens,
-        cache_retention=request.cache_retention,
+        compaction=request.compaction,
     )
     patch += "".join(f"- id: {row}\n  disabled: true\n" for row in request.disabled)
     with _private_home(request.home):
@@ -386,10 +389,9 @@ def build_dsh_launch(request: DshLaunchRequest, base_env: Mapping[str, str]) -> 
         instructions=instructions,
         patch=_render_patch(
             model=request.model,
-            base_url=gateway[GATEWAY_BASE_URL_ENV],
+            route=gateway_route_patch(gateway[GATEWAY_BASE_URL_ENV], request.model, max_tokens=max_tokens),
             instruction_bytes=len(instructions.encode(_ENCODING)),
             mcp_rows=mcp.rows,
-            max_tokens=max_tokens,
         ),
     )
     env_additions["DSH_HOME"] = str(home)
