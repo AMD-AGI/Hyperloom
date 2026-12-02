@@ -399,7 +399,12 @@ def _add_model_context_arguments(opt: argparse.ArgumentParser) -> None:
         ),
     )
     opt.add_argument("--max-ticks", type=int, default=None, help="Hard tick cap (None = unlimited; mostly for tests)")
-    opt.add_argument("--tick-interval-sec", type=float, default=0.0, help="Sleep between ticks (0 = no sleep)")
+    opt.add_argument(
+        "--tick-interval-sec",
+        type=float,
+        default=0.0,
+        help="Wait after each tick, ended early when a running action finishes or a stop arrives (0 = none)",
+    )
     opt.add_argument("--claude-model", type=str, default=_default_claude_model_env())
     opt.add_argument("--codex-model", type=str, default=_default_codex_model_env())
 

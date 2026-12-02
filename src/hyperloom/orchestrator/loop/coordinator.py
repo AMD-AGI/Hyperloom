@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import os
 import time
@@ -146,7 +145,8 @@ class RunOptions:
 
     Attributes:
         max_minutes: Session wall-clock bound; unbounded when ``None``.
-        tick_interval_sec: Pause between ticks.
+        tick_interval_sec: Wait after each tick, ended early when a running action finishes or a stop is asked
+            for; an idle tick waits up to the dispatcher's poll even when this is lower.
         max_ticks: Stop after this many ticks, when set.
         install_signal_handlers: Whether to arm the stop-signal drain.
         closing_grace_sec: Bound on the closing phase; the default when ``None``.
@@ -157,6 +157,19 @@ class RunOptions:
     max_ticks: int | None = None
     install_signal_handlers: bool = False
     closing_grace_sec: float | None = None
+
+
+@dataclass(frozen=True)
+class TickOutcome:
+    """What a finished tick leaves for the wait before the next.
+
+    Attributes:
+        in_closing: Whether the session was in its closing phase.
+        turn_owed: Whether Orchestration is owed a turn the next tick would take.
+    """
+
+    in_closing: bool
+    turn_owed: bool
 
 
 class Coordinator:
@@ -589,8 +602,8 @@ class Coordinator:
         for _ in range(n):
             await self._tick_once()
 
-    async def _tick_once(self) -> bool:
-        """Run one tick of the loop body; returns whether the session is in its closing phase."""
+    async def _tick_once(self) -> TickOutcome:
+        """Run one tick of the loop body."""
         # Repair before anything is admitted: a round nobody will settle, a task row with no process. Ungated,
         # because a stuck round closes every gate this could sit behind.
         await self.reconciler.run(time.time())
@@ -628,7 +641,10 @@ class Coordinator:
         failure, self._pump_failure = self._pump_failure, None
         if failure is not None:
             raise failure  # the dispatcher pump beside a reactor turn failed; the tick fails as for its own pump
-        return in_closing
+        return TickOutcome(
+            in_closing=in_closing,
+            turn_owed=not in_closing and await self.conversation.admit_turn(time.time()),
+        )
 
     def record_exception(self, *, stage: str, exc: BaseException, agent: str = "") -> None:
         """Record a Coordinator-side exception without killing the session."""
@@ -676,9 +692,27 @@ class Coordinator:
             return None
         return bound.remaining()
 
-    def _backend_retry_wait_sec(self) -> float:
-        """Seconds until the backend's back-off ends, capped at the session bound."""
-        wait = self._backend_retry_at - time.monotonic()
+    async def _wait_for_next_tick(self, options: RunOptions, tick: TickOutcome) -> None:
+        """Hold the loop until its next tick has something to act on, or a stop is asked for.
+
+        No reactor turn paces the loop, so a tick after which nothing is owed waits on running work instead of
+        starting the next at once. Closing waits on its report in :meth:`_closing_phase_spent`.
+        """
+        wait_sec = max(options.tick_interval_sec, 0.0 if tick.in_closing else self._idle_wait_sec(tick.turn_owed))
+        if wait_sec > 0:
+            await self.dispatcher.wait_for_running_work_or_stop(self._stop, timeout=wait_sec)
+
+    def _idle_wait_sec(self, turn_owed: bool) -> float:
+        """How long the loop waits on running work before its next tick, cut at the session bound.
+
+        The next tick has something to act on when Orchestration is owed a turn -- a phase change, a task queued or
+        finished, a message for it, its heartbeat -- or once a running action finishes, which ends the wait. An owed
+        turn waits out only the backend's back-off; otherwise the dispatcher's poll bounds what moves with the clock,
+        and what finishes outside the dispatcher's running actions.
+        """
+        wait = self.dispatcher.poll_sec
+        if turn_owed:
+            wait = min(wait, self._backend_retry_at - time.monotonic())
         bound = self._seconds_until_session_bound()
         if bound is not None:
             wait = min(wait, bound)
@@ -802,8 +836,8 @@ class Coordinator:
             return True
         # Wait on the running work: no reactor turn paces the closing ticks.
         poll_sec = self.dispatcher.poll_sec
-        await self.dispatcher.wait_for_running_work(
-            timeout=min(poll_sec, seconds_until(closing_deadline, unbounded_cap=poll_sec))
+        await self.dispatcher.wait_for_running_work_or_stop(
+            self._stop, timeout=min(poll_sec, seconds_until(closing_deadline, unbounded_cap=poll_sec))
         )
         return False
 
@@ -868,9 +902,10 @@ class Coordinator:
         try:
             while not stop_reason:
                 ticks += 1
-                in_closing = bool(self.shared_state.closing_phase)
+                # A tick that raised owes nothing, so it waits like an idle one instead of failing again at once.
+                tick = TickOutcome(in_closing=bool(self.shared_state.closing_phase), turn_owed=False)
                 try:
-                    in_closing = await self._tick_once()
+                    tick = await self._tick_once()
                 except Exception as exc:
                     tick_failed = True
                     log.exception("Coordinator.run: tick %d body raised", self.shared_state.tick)
@@ -878,32 +913,27 @@ class Coordinator:
                 if self.stop_requested():
                     stop_reason = self._signal_stop_reason()
                     break
-                if self.shared_state.stop_reason and not in_closing:
+                if self.shared_state.stop_reason and not tick.in_closing:
                     stop_reason = self.shared_state.stop_reason
                     break
                 if objective.reached(self.shared_state) and not self.shared_state.target_reached_at:
                     # The phase machine reads the marker; the transition it makes next persists it.
                     self.shared_state.target_reached_at = now_iso()
-                if deadline.expired() and not in_closing:
+                if deadline.expired() and not tick.in_closing:
                     if grace_sec <= 0:
                         stop_reason = "time_exhausted"
                         break
                     self._closing_deadline = await self.phase_close.enter_closing_phase(grace_sec=grace_sec)
                     continue
-                if in_closing and await self._closing_phase_spent(grace_sec=grace_sec):
+                if tick.in_closing and await self._closing_phase_spent(grace_sec=grace_sec):
                     stop_reason = "time_exhausted"
                     break
                 stop_reason = self._budget_stop_reason(options, ticks=ticks)
                 if stop_reason:
                     break
-                # A tick dispatches and books tasks whether or not an agent takes a turn in it, so a backend's
-                # back-off never holds the next tick off for longer than the dispatcher polls.
-                retry_wait_sec = 0.0 if in_closing else min(self._backend_retry_wait_sec(), self.dispatcher.poll_sec)
-                wait_sec = max(options.tick_interval_sec, retry_wait_sec)
-                if wait_sec > 0:
-                    with contextlib.suppress(asyncio.TimeoutError):
-                        await asyncio.wait_for(self._stop.wait(), timeout=wait_sec)
-                        stop_reason = self._signal_stop_reason()
+                await self._wait_for_next_tick(options, tick)
+                if self._stop.is_set():
+                    stop_reason = self._signal_stop_reason()
         finally:
             stop_reason = await self._close_run(
                 stop_reason, ticks=ticks, tick_failed=tick_failed, max_minutes=max_minutes_value

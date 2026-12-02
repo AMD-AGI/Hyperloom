@@ -219,8 +219,9 @@ class FrameworkPhase(
     def _record_advisory_plateau(self) -> None:
         """Record the current per-lever dryness reading on the advisory path.
 
-        Both arms are recorded whether or not either tripped, so the timeline
-        carries the reading as it stood when the advisory was built.
+        Both arms are offered whether or not either tripped; the recorder keeps
+        a reading only when it differs from that arm's last, so the timeline
+        carries each change and not every tick that saw none.
         """
         from hyperloom.inference_optimizer.breakdown.recorder.framework_event import PLATEAU_PATH_ADVISORY
 
