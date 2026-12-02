@@ -45,6 +45,8 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | No | `known_hosts` path; else a relaxed host-key check is used. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | No (recommended) | Ray head IP (Dashboard `:8265`, GCS `:6379`). Enables per-round restarts; omit for benchmark-only. |
 | `HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN` | rayjob | No | Ray Dashboard auth token, only if the dashboard is authenticated. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | No | Router pod IPs (comma-separated). When set, the run reaches the infera deployment's router pods at these addresses. |
+| `HYPERLOOM_MN_NODE_LIST` | atomesh, sglangrouter, infera | atomesh and sglangrouter | JSON node list the platform hands over: the framework, model, service URL, router, each role's hosts, GPUs per node and SSH access. See [Multi-node](../multi-node.md). |
 
 Infera external mode requires `HYPERLOOM_MN_EXT_SSH_KEY` plus at least one
 `*_IPS` list, or the run fails fast at startup. RayJob external mode ignores
