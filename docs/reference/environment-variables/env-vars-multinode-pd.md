@@ -21,7 +21,8 @@ over through the variables below; without a hand-off `--nodes >= 2` exits 2.
 `TOPOLOGY_HANDOFF_FILE` is read first. The file carries `backend` (`rayjob` or
 `infera`), `nodes`, `gpus_per_node`, `service_url`, and the block of that
 backend: `ray` (`head_ip`, `dashboard_token_file`) or `infera` (`ssh_key_file`,
-`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`).
+`ssh_port_base`, `known_hosts_file`, `prefill_ips`, `decode_ips`, `worker_ips`,
+`router_ips`).
 Credentials are file paths; the Ray Dashboard token is read from its file. A set
 variable naming a file that is unreadable, not valid JSON, of an unsupported
 schema major, or missing a required field is an error that names the file and
@@ -37,16 +38,16 @@ that tells the optimizer a cluster is ready; the rest describe how to reach it.
 | Variable | Backend | Required | Description |
 |----------|---------|----------|-------------|
 | `TOPOLOGY_HANDOFF_FILE` | both | No | Path to a TopologyHandoff v1 JSON file (`"schema": "topology-handoff/v1"`) the platform wrote. When set (non-empty) it is the hand-off and the `HYPERLOOM_MN_EXT_*` and `INFERENCE_OPTIMIZER_MN_BACKEND` variables are not read for the fields it carries. The launch flags win over it: `--mn-backend` over `backend`, `--gpus-per-node` over `gpus_per_node`, and `--nodes` over `nodes` (`optimize` exports `INFERENCE_OPTIMIZER_NODES` and `INFERENCE_OPTIMIZER_GPUS_PER_NODE` from the flags, and a value set there is never replaced by the file's); the file fills in `backend` and `gpus_per_node` when their flag is omitted. When unset, the variables below apply unchanged. |
+| `HYPERLOOM_MN_NODE_LIST` | atomesh, sglangrouter, infera | atomesh and sglangrouter | JSON node list the platform hands over: the framework, model, service URL, router, each role's hosts, GPUs per node and SSH access. See [Multi-node](../multi-node.md). |
 | `HYPERLOOM_MN_EXT_SERVICE_URL` | both | yes | Benchmark frontend URL (`http(s)://…`; infera frontend typically `:8000`). Its presence triggers external mode. |
 | `HYPERLOOM_MN_EXT_SSH_KEY` | infera | yes | Private SSH key already authorized on the pods (the platform installs the public half at create time). |
 | `HYPERLOOM_MN_EXT_PREFILL_IPS` / `_DECODE_IPS` | infera | PD | Prefill / decode pod IPs (comma-separated) for PD-disaggregated runs. |
 | `HYPERLOOM_MN_EXT_WORKER_IPS` | infera | aggregated | Worker pod IPs (comma-separated) for aggregated (non-PD) runs. At least one of `_PREFILL_IPS` / `_DECODE_IPS` / `_WORKER_IPS` is required. |
+| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | No | Frontend pod IPs (comma-separated). Each restart starts `python3 -m infera.server` on them unless it already runs, and fails when it does not listen within 120 s; SSH port offset `+20`. |
 | `HYPERLOOM_MN_EXT_SSH_PORT` | infera | No (default `2233`) | SSH base port; decode role is offset `+10`. |
 | `HYPERLOOM_MN_EXT_SSH_KNOWN_HOSTS` | infera | No | `known_hosts` path; else a relaxed host-key check is used. |
 | `HYPERLOOM_MN_EXT_HEAD_IP` | rayjob | No (recommended) | Ray head IP (Dashboard `:8265`, GCS `:6379`). Enables per-round restarts; omit for benchmark-only. |
 | `HYPERLOOM_MN_EXT_RAY_DASHBOARD_TOKEN` | rayjob | No | Ray Dashboard auth token, only if the dashboard is authenticated. |
-| `HYPERLOOM_MN_EXT_ROUTER_IPS` | infera | No | Router pod IPs (comma-separated). When set, the run reaches the infera deployment's router pods at these addresses. |
-| `HYPERLOOM_MN_NODE_LIST` | atomesh, sglangrouter, infera | atomesh and sglangrouter | JSON node list the platform hands over: the framework, model, service URL, router, each role's hosts, GPUs per node and SSH access. See [Multi-node](../multi-node.md). |
 
 Infera external mode requires `HYPERLOOM_MN_EXT_SSH_KEY` plus at least one
 `*_IPS` list, or the run fails fast at startup. RayJob external mode ignores
