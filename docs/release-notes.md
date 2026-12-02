@@ -28,8 +28,8 @@ it.
   `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, the model `DSH_MODEL` names;
   `HYPERLOOM_DSH_MAX_TOKENS` applies). The judge, the patch resolver, the fix
   critic and the playbook author of a harness session ask the same model at
-  the same gateway, so the session needs the harness's configuration alone
-  and reads no Claude setting. The extra now requires
+  the same gateway, so the session needs the harness's configuration alone.
+  The extra now requires
   `deepseek-harness-sdk` 0.2.2rc2 or later. A harness specialist keeps one
   conversation across turns, is woken with what arrives for its branch, and is
   resumed after a crash or an idle end, as a `claude` one is; its session log

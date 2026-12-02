@@ -5,7 +5,7 @@
 whichever backend that is.
 
 The socket isolates, launches and supervises a CLI. What one CLI needs on its command line, in its environment and in
-its workspace is its backend's to say, so the socket names no backend.
+its workspace is its backend's to say, so the socket decides nothing by a backend's name.
 """
 
 from __future__ import annotations
