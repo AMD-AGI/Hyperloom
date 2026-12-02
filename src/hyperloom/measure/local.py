@@ -27,7 +27,6 @@ import dataclasses
 import json
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import time
@@ -52,28 +51,14 @@ from hyperloom.common.outside_facts import (
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, LONG_CONTEXT_REAL_ACCEPTANCE
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.measure.attachments import AttachmentError, place_attachments, substitute
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
-from hyperloom.measure.compile import CompiledEnvironment, LocalBlobStore
-from hyperloom.measure.jit.native.config import store_from_environment
-from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.failures import (
     Disposition,
     decides_test,
 )
 from hyperloom.measure.farm import (
     FarmError,
-    build_farm,
-    built_roots,
-    inherited_environment,
-    lay_profile_patch,
-    patched_sources,
-    patches_aiter_sources,
-    place_farm,
     place_host_copies,
-    record_unpatched,
-    server_python,
-    verify_farm,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.rows import RowsOnlyRefused
@@ -106,7 +91,6 @@ from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, RO
 from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
-from hyperloom.measure.spec import Attachment, EnvRoot as SpecEnvRoot
 from hyperloom.orchestrator.actions.executors import (
     BOOT_BUDGET_ENV,
     CHECK_SERVER_ENVS,
@@ -236,7 +220,6 @@ def _measure(call: TestCall, phases: PhaseRecorder, tracer: _Tracer | None, note
     """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
     profile, when it can be given the points (a note says why not)."""
     with (
-        _rebuilt_environment(call, notes) as call,
         _framework_tables(call) as private,
         _patched_server(private.call) as call,
     ):
@@ -374,75 +357,6 @@ def _patched_server(call: TestCall) -> Iterator[TestCall]:
         yield dataclasses.replace(call, points=points)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-
-# --- the rebuilt environment --------------------------------------------------------------------------------------
-
-
-@contextlib.contextmanager
-def _rebuilt_environment(call: TestCall, notes: list[str]) -> Iterator[TestCall]:
-    """The call to run: when its environment is a compiled one with changes, the points name a rebuilt framework.
-
-    The farm and the attachments are made the way the runner makes them, from the same blob store the compile wrote
-    to, so a patched test measures the rebuilt framework here as it does in a sandbox. A test on the image as it is
-    runs unchanged. A profile whose patch cannot be laid in the rebuilt framework says so in ``notes`` and its points.
-    """
-    environment = call.environment
-    if not isinstance(environment, CompiledEnvironment) or environment.is_base:
-        yield call
-        return
-    work = Path(tempfile.mkdtemp(prefix="hl-farm-"))
-    try:
-        yield _rebuilt_call(call, environment, work, notes)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-
-def _rebuilt_call(call: TestCall, environment: CompiledEnvironment, work: Path, notes: list[str]) -> TestCall:
-    if call.jit is None and patches_aiter_sources(environment.roots):
-        raise TestCallRefused(
-            "the patch changes aiter's csrc or hsa, which is measured only by building the modules it touches in the "
-            "test's own JIT directory (a runner's JIT session), and this call has none: the image's prebuilt modules "
-            "would run instead"
-        )
-    store = LocalBlobStore(environment.blob_root)
-
-    def read_blob(address: str) -> bytes:
-        return store.get(address.removeprefix("sha256:"))
-
-    try:
-        attachments = [Attachment(a.id, a.kind, f"sha256:{a.sha256}", "0" * 64) for a in environment.attachments]
-        placed = place_attachments(attachments, work / "attach", read_blob)
-        python = server_python(_point_config(call.points[0]), default=sys.executable)
-        roots = [SpecEnvRoot.parse(root.to_document(), "environment.roots") for root in environment.roots]
-        inherited = inherited_environment(os.environ, call.env_overrides, call.unset_envs)
-        roots = built_roots(roots, _builds(environment))
-        farm = build_farm(roots, work / "farm", python=python, read_blob=read_blob, inherited=inherited)
-        unpatched = lay_profile_patch(farm, _point_config(call.points[0])) if call.kind == _PROFILE else None
-        if unpatched and unpatched not in notes:
-            notes.append(unpatched)
-        points = []
-        for index, point in enumerate(call.points):
-            config = yaml.safe_load(substitute(Path(point).read_text(encoding=_UTF8), placed)) or {}
-            target = work / f"point_{index}.yaml"
-            target.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_UTF8)
-            if unpatched:
-                record_unpatched(target)
-            if farm is not None:
-                verify_farm(farm, place_farm(target, farm, inherited), python=python, cwd=work)
-            points.append(target)
-    except (AttachmentError, FarmError, NativeLayError, OSError, ValueError) as exc:
-        raise TestCallRefused(f"the compiled environment cannot be rebuilt here: {exc}") from exc
-    return dataclasses.replace(
-        call, points=tuple(points), framework_changed=farm is not None, patched_sources=patched_sources(farm)
-    )
-
-
-def _builds(environment: CompiledEnvironment) -> SheetBuilds | None:
-    """The ready builds of the environment's runtime roots, read from the store this process's environment names."""
-    named = environment.build_refs
-    image = environment.base_image_digest.rsplit("@", 1)[-1]
-    return sheet_builds(named, store_from_environment(os.environ) if named else None, image)
 
 
 # --- the process environment --------------------------------------------------------------------------------------

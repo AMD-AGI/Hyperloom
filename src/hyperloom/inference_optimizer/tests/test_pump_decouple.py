@@ -180,8 +180,8 @@ async def test_a_queued_task_holding_a_row_on_a_lane_it_needs_is_dispatched_and_
     )
     stale = "2000-01-01T00:00:00+00:00"
     coord.db.raw.execute(
-        "INSERT INTO leases(lane, holder_id, task_id, action, pid, acquired_at, expires_at) VALUES (?,?,?,?,?,?,?)",
-        ("benchmark_lane", task.task_id, task.task_id, "slow_action", 0, stale, stale),
+        "INSERT INTO leases(lane, holder_id, task_id, action, pid, expires_at) VALUES (?,?,?,?,?,?)",
+        ("benchmark_lane", task.task_id, task.task_id, "slow_action", 0, stale),
     )
     coord.db.raw.commit()
 
