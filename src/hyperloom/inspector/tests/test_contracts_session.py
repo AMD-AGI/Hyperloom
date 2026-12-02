@@ -48,7 +48,6 @@ def test_inspector_reads_the_paths_session_paths_names(tmp_path: Path) -> None:
     pairs = {
         "paths.shared_db_path_for": (watcher.db.path, paths.shared_db_path_for(session)),
         "session_paths.llm_calls_path": (watcher._llm_tail.path, session_paths.llm_calls_path(session)),
-        "session_paths.sbd_v6_timeline_dir": (watcher._timeline_files.root, session_paths.sbd_v6_timeline_dir(session)),
     }
     for producer, (inspector, written) in pairs.items():
         assert inspector == written, contract_message(producer, _WATCHER, f"Inspector reads {inspector}, not {written}")
@@ -327,7 +326,7 @@ _LEGACY_KINDS = frozenset({"kernel_opt", "kernel", "framework_agent", "framework
 # The node each LLM component of the ledger's closed vocabulary (llm_trace.VALID_COMPONENTS) is drawn on when its row
 # names no task; a component the vocabulary gains fails until it is placed here.
 _NODE_OF_COMPONENT = {
-    "orchestration": "orchestration",
+    "orchestration": graph.ORCHESTRATION,
     "kernel_agent": graph.KERNEL_AGENT,
     "framework": graph.FRAMEWORK_AGENT,
     "specialist": "specialist",

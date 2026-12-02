@@ -42,7 +42,7 @@ def test_crashed_specialists_that_landed_as_succeeded_are_flagged(session_dir):
 def test_snapshot_graph_and_budget(session_dir):
     snap = _live(session_dir).snapshot()
     edges = {(e["source"], e["target"], e["label"]): e["count"] for e in snap["graph"]["edges"]}
-    assert edges[("critic", "orchestration", "review_verdict")] == 1
+    assert edges[("orchestration", "bus", "observation")] == 1
     assert edges[("coordinator", "bus", "delegated_result")] == 4
     assert snap["budget"]["pct"] == 25.0
     assert (snap["summary"]["tick"], snap["budget"]["used_sec"]) == (42, 1800)

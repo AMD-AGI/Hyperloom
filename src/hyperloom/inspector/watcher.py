@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.session.session_paths import session_failures_dir, state_path
+from hyperloom.inference_optimizer.session.session_paths import sbd_v6_timeline_dir, session_failures_dir, state_path
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
 from hyperloom.inspector.collectors import (
@@ -193,7 +193,7 @@ class Watcher:
         self.db = CoordinatorDb(db_path)
         reports = self.session_dir / _REPORTS_DIR
         self._llm_tail = JsonlTail(reports / "trace" / "llm_calls.jsonl")
-        self._timeline_files = ChangedFiles(reports / "sbd_v6" / "timeline", "*.json")
+        self._timeline_files = ChangedFiles(sbd_v6_timeline_dir(self.session_dir), "*.json")
         self.state: dict = {}
         self.manifest: dict = {}
         self.pod_history: list[dict] = []

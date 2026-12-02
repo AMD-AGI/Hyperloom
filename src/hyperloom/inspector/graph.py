@@ -17,6 +17,9 @@ from collections import Counter
 from pathlib import PurePosixPath
 
 COORDINATOR = "coordinator"
+# The one LLM agent that takes turns (the orchestrator's ``ORCHESTRATION_AGENT``); the component contract test holds
+# the two equal.
+ORCHESTRATION = "orchestration"
 BUS = "bus"
 SESSION = "session"
 KERNEL_AGENT = "agent:kernel"
@@ -117,7 +120,7 @@ def producer_for(rel_path: str, task_nodes: dict[str, str]) -> tuple[str, str | 
 
 
 def _node(node_id: str) -> dict:
-    if node_id in LLM_ROLES:
+    if node_id == ORCHESTRATION:
         group, label = "llm", node_id
     elif node_id in (COORDINATOR, BUS):
         group, label = "core", ("broadcast" if node_id == BUS else node_id)
@@ -154,7 +157,7 @@ class _Graph:
     def __init__(self) -> None:
         self.nodes: dict[str, dict] = {}
         self.edges: Counter = Counter()
-        for base in (COORDINATOR, *LLM_ROLES):
+        for base in (COORDINATOR, ORCHESTRATION):
             self.node(base)
 
     def node(self, node_id: str) -> dict:
