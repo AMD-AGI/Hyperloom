@@ -10,7 +10,8 @@ import socket
 import sqlite3
 import time
 
-from hyperloom.inspector import artifacts, digest, session_layout
+from hyperloom.inference_optimizer.session import paths
+from hyperloom.inspector import artifacts, digest
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, T0, iso
 from hyperloom.inspector.watcher import Clock, Stream, Watcher, WatchOptions
 
@@ -42,7 +43,7 @@ def test_snapshot_badges_graph_and_budget(session_dir):
     snap = _live(session_dir).snapshot()
     assert "2 task(s) crashed" in snap["badges"][0]["text"]
     edges = {(e["source"], e["target"], e["label"]): e["count"] for e in snap["graph"]["edges"]}
-    assert edges[("critic", "orchestration", "review_verdict")] == 1
+    assert edges[("orchestration", "bus", "observation")] == 1
     assert edges[("coordinator", "bus", "delegated_result")] == 4
     assert snap["budget"]["pct"] == 25.0
     assert (snap["summary"]["tick"], snap["budget"]["used_sec"]) == (42, 1800)
@@ -97,21 +98,6 @@ def test_a_live_run_gone_quiet_ends_the_timeline_and_token_chart_at_its_last_act
     assert snap["timeline"]["end"] is None
     assert snap["tokens"]["series"]["end"] > w.clock.now() - 5
     assert _replay_at(session_dir, T0 + 305).snapshot()["timeline"]["end"] is None
-
-
-def test_a_finished_live_run_s_quiet_badges_do_not_grow_with_the_clock(session_dir, monkeypatch):
-    w = _live(session_dir)
-    now = w.clock.now()
-
-    def ages_at(t):
-        monkeypatch.setattr(w.clock, "now", lambda: t)
-        return {a["agent"]: a["age_sec"] for a in w.snapshot()["agents"]}
-
-    end = w.snapshot()["timeline"]["end"]
-    quiet = {"orchestration": round(max(0.0, end - (T0 + 720))), "critic": round(max(0.0, end - (T0 + 640)))}
-    assert ages_at(now) == ages_at(now + 86_400) == quiet
-    monkeypatch.setattr(w, "optimizer_status", lambda: {"alive": True})
-    assert ages_at(now + 60)["critic"] == round(now + 60 - (T0 + 640))
 
 
 def test_an_optimizer_on_this_host_is_alive_while_its_process_runs(session_dir):
@@ -306,8 +292,11 @@ def test_best_throughput_falls_back_to_results_when_state_has_none(session_dir):
 def test_accuracy_from_state_appears_once_the_clock_passes_it(session_dir):
     state = json.loads((session_dir / "state.json").read_text())
     state["baseline_accuracy"] = 0.968
-    accepted = [{"name": "k7", "accuracy": 0.962, "ts": iso(T0 + 700)}, {"name": "ungated", "accuracy": None}]
-    state["explore_search"] = {"accepted": accepted}
+    state["optimization_stack"] = [
+        {"action": "explore", "variant_name": "k7", "accuracy": 0.962, "ts": iso(T0 + 700)},
+        {"action": "explore", "variant_name": "ungated", "accuracy": None, "ts": iso(T0 + 710)},
+        {"action": "integrate_patch", "variant_name": "patch", "accuracy": 0.95, "ts": iso(T0 + 720)},
+    ]
     (session_dir / "state.json").write_text(json.dumps(state))
     live = _live(session_dir).snapshot()["summary"]["accuracy"]
     assert live == {"baseline": 0.968, "variants": [{"variant": "k7", "value": 0.962, "t": T0 + 700}]}
@@ -401,29 +390,50 @@ def test_snapshot_masks_what_hyperloom_masks(session_dir):
 
 
 def test_a_private_ledger_another_account_keeps_is_reported_not_read(session_dir, tmp_path, monkeypatch):
-    monkeypatch.setenv(session_layout.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
-    (session_dir / session_layout.LEDGER_MARK).parent.mkdir(exist_ok=True)
-    (session_dir / session_layout.LEDGER_MARK).write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(paths.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
+    paths.ledger_mark_path(session_dir).parent.mkdir(exist_ok=True)
+    paths.ledger_mark_path(session_dir).write_text("{}", encoding="utf-8")
     snap = _live(session_dir).snapshot(include_streams=False)
     assert snap["tasks"] == [], "the database left in the session is stale once the ledger moved out"
     assert snap["run"]["coordinator_db"]["problem"] and snap["badges"][0]["level"] == "error"
     assert "private ledger" in snap["badges"][0]["text"] and "HYPERLOOM_LEDGER_DIR" in snap["badges"][0]["text"]
 
 
+def test_a_relative_ledger_dir_is_reported_not_guessed(session_dir, monkeypatch):
+    monkeypatch.setenv(paths.ENV_LEDGER_DIR, "ledgers")
+    paths.ledger_mark_path(session_dir).parent.mkdir(exist_ok=True)
+    paths.ledger_mark_path(session_dir).write_text("{}", encoding="utf-8")
+    snap = _live(session_dir).snapshot(include_streams=False)
+    assert snap["tasks"] == [] and "must be an absolute path" in snap["run"]["coordinator_db"]["problem"]
+
+
 def test_the_ledger_is_followed_when_it_moves_out_of_the_session(session_dir, tmp_path, monkeypatch):
-    monkeypatch.setenv(session_layout.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
+    monkeypatch.setenv(paths.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
     w = _live(session_dir)
-    shared = session_dir / session_layout.SHARED_DB
+    shared = paths.shared_db_path_for(session_dir)
     assert w.db.path == shared and w.tasks
-    private = session_layout.private_db_path(session_dir)
+    private = paths.private_db_path_for(session_dir)
     private.parent.mkdir(parents=True)
     shutil.copyfile(shared, private)
     conn = sqlite3.connect(shared)
     conn.execute("DELETE FROM tasks")
     conn.commit()
     conn.close()
-    (session_dir / session_layout.LEDGER_MARK).parent.mkdir(exist_ok=True)
-    (session_dir / session_layout.LEDGER_MARK).write_text("{}", encoding="utf-8")
+    paths.ledger_mark_path(session_dir).parent.mkdir(exist_ok=True)
+    paths.ledger_mark_path(session_dir).write_text("{}", encoding="utf-8")
     w.poll()
     snap = w.snapshot(include_streams=False)
     assert w.db.path == private and snap["tasks"] and snap["run"]["coordinator_db"]["problem"] is None
+
+
+def test_a_coordinator_db_the_inspector_cannot_query_is_reported_not_shown_empty(session_dir, caplog):
+    conn = sqlite3.connect(paths.shared_db_path_for(session_dir))
+    conn.execute("ALTER TABLE events RENAME COLUMN topic TO kind")
+    conn.commit()
+    conn.close()
+    snap = _live(session_dir).snapshot(include_streams=False)
+    error = snap["run"]["coordinator_db"]["error"]
+    assert error and "no such column: topic" in error
+    assert {"level": "error", "text": error} in snap["badges"]
+    assert snap["tasks"], "the table that still matches is read"
+    assert any(r.exc_info for r in caplog.records), "the failure is logged with its traceback"

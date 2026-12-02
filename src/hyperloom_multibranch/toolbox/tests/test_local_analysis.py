@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -84,15 +83,15 @@ def _shares(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(op_shares_module, "read_op_shares", lambda result: dict(SHARES))
 
 
-@pytest.fixture
-async def local(tmp_path: Path) -> AsyncIterator[Local]:
+async def serve(tmp_path: Path, campaign: str, tracelens: _Analysis, **options: Any) -> AsyncIterator[Local]:
+    """The started local toolbox (``options`` are its factory's) behind an MCP server of ``campaign`` with the
+    specialist tools registered, both stopped after the test."""
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
     repo = FakeRepo()
     repo.heads["b1"] = PARENT
-    tracelens = _Analysis("tracelens")
-    toolbox = _toolbox(tmp_path, blackboard, repo, tools=[tracelens])
+    toolbox = _toolbox(tmp_path, blackboard, repo, **options)
     await toolbox.start()
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="analysis")
+    server = McpServer(McpServerConfig(), campaign=campaign)
     register_specialist_tools(
         server,
         toolbox=toolbox,
@@ -106,6 +105,13 @@ async def local(tmp_path: Path) -> AsyncIterator[Local]:
     finally:
         server.stop()
         await toolbox.close()
+
+
+@pytest.fixture
+async def local(tmp_path: Path) -> AsyncIterator[Local]:
+    tracelens = _Analysis("tracelens")
+    async for served in serve(tmp_path, "analysis", tracelens, tools=[tracelens]):
+        yield served
 
 
 async def test_a_specialist_analyses_the_trace_of_its_profile_test_on_the_real_local_toolbox(local: Local) -> None:
@@ -189,8 +195,8 @@ async def test_the_default_options_serve_every_analysis_tool(tmp_path: Path) -> 
     toolbox = _toolbox(tmp_path, blackboard, FakeRepo())
     try:
         assert toolbox._tools is not None
-        assert toolbox._tools.tool_names == ("kernel_tune", "roofline", "tracelens", "upstream_pr_search")
-        assert toolbox.analysis_tools == ("tracelens", "roofline", "kernel_tune", "upstream_pr_search")
+        assert toolbox._tools.tool_names == ("roofline", "tracelens", "upstream_pr_search")
+        assert toolbox.analysis_tools == ("tracelens", "roofline", "upstream_pr_search")
     finally:
         await toolbox.close()
 

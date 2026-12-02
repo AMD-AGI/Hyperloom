@@ -7,19 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import os
-import secrets
-import sys
 import time
 from pathlib import Path
 
 from hyperloom.hosted.mcp_server import SPECIALIST_KIND, McpServer, McpServerConfig
-from hyperloom.orchestrator.specialists.agent_runner import (
-    DEFAULT_MCP_TOKEN_ENV,
-    LOST_AFTER_SEC,
-    AgentLaunchSpec,
-    LocalAgentRunner,
-    McpEndpoint,
-)
+from hyperloom.orchestrator.specialists.agent_runner import DEFAULT_MCP_TOKEN_ENV, LOST_AFTER_SEC, McpEndpoint
+from hyperloom.orchestrator.specialists.tests._agent_fixtures import make_runner, make_spec
 
 # A stand-in for the agent CLI: it reads the MCP file the runner passed with --mcp-config, expands ${VAR} in the
 # header from its own environment the way the CLIs do, and makes one blocking tool call.
@@ -39,9 +32,7 @@ pathlib.Path("specialist_done.json").write_text("{}")
 
 
 async def test_the_mcp_services_beat_keeps_a_session_in_a_call_from_being_judged_lost(tmp_path: Path) -> None:
-    server = McpServer(
-        McpServerConfig(host_token="host-" + secrets.token_hex(12)), campaign="camp", heartbeat_seconds=0.1
-    )
+    server = McpServer(McpServerConfig(), campaign="camp", heartbeat_seconds=0.1)
     server.register(
         "block",
         schema={"type": "object"},
@@ -50,23 +41,14 @@ async def test_the_mcp_services_beat_keeps_a_session_in_a_call_from_being_judged
     )
     server.start()
     workspace = tmp_path / "w"
-    workspace.mkdir()
-    (workspace / "prompt.md").write_text("go\n", encoding="utf-8")
-    runner = LocalAgentRunner(
-        session_dir=tmp_path / "session", poll_interval_seconds=0.05, version_probe=lambda a, e: "x"
-    )
+    runner = make_runner(tmp_path / "session")
     try:
         token = server.issue_token("s1", "s1")
-        spec = AgentLaunchSpec(
+        spec = make_spec(
+            workspace,
             task_id="s1",
-            workspace=workspace,
-            argv=(sys.executable, "-c", AGENT),
+            code=AGENT,
             env={"PATH": os.environ.get("PATH", ""), DEFAULT_MCP_TOKEN_ENV: token},
-            cwd=workspace,
-            gpus=0,
-            deadline_unix=time.time() + 6 * 3600,
-            done_paths=(workspace / "specialist_done.json",),
-            heartbeat_path=workspace / "heartbeat.json",
             mcp_servers=(McpEndpoint("tools", server.url, DEFAULT_MCP_TOKEN_ENV),),
             heartbeat_sink=lambda beat: server.attach_heartbeat("s1", beat),
         )

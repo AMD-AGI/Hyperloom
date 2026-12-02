@@ -78,8 +78,8 @@ _POINT_ENV = {
     "ROCR_VISIBLE_DEVICES": "4,5",
     "HIP_VISIBLE_DEVICES": "0,1",
 }
-#: The guard's hold on each framework's own ready timeout; ATOM has none.
-_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC)}
+#: The guard's hold on each framework's own ready timeout, and on SGLang's wait for core dumps; ATOM has neither.
+_SGLANG_READY = {"SGLANG_WARMUP_TIMEOUT": str(READY_TIMEOUT_SEC), "SGLANG_CUDA_COREDUMP_BEFORE_CRASH": "0"}
 _VLLM_READY = {"VLLM_ENGINE_READY_TIMEOUT_S": str(READY_TIMEOUT_SEC)}
 #: (server command under the framework python, argv after it, server environment) per framework and board.
 _LAUNCH = {
@@ -130,7 +130,8 @@ def _seeded(point: dict, base: BaseLaunch) -> dict:
 
 def _base(framework: str, board: str = "mi355x", tp: int = 2) -> BaseLaunch:
     snapshot = SourceSnapshot(None, 1_793_000_000, unread=UnreadSource("InferenceX", "offline"))
-    query = LaunchQuery(_MODEL_ID, framework, board, Workload.FIXED, (64,), isl=1024, osl=1024, tp=tp)
+    gfx = {"mi300x": "gfx942", "mi355x": "gfx950"}[board]
+    query = LaunchQuery(_MODEL_ID, framework, board, Workload.FIXED, (64,), isl=1024, osl=1024, tp=tp, gfx=gfx)
     base = resolve_base(query, snapshot, gpus=8)
     assert isinstance(base, BaseLaunch), base
     return base

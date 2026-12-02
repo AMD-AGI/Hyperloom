@@ -38,7 +38,7 @@ from hyperloom.measure.runner.cache_layout import (
     stage_entry,
     tree_digest,
 )
-from hyperloom.measure.runner.tests.bootstrap_rig import Rig, copy_cache
+from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig
 
 _REPO_ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "pyproject.toml").is_file())
 _HASH = "a" * 64
@@ -151,8 +151,7 @@ def test_a_manifest_that_cannot_be_read_is_refused(text: str, message: str) -> N
         manifest_from_json(text)
 
 
-def test_a_manifest_that_is_not_text_is_refused_by_the_check(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_a_manifest_that_is_not_text_is_refused_by_the_check(cache: CacheRef) -> None:
     assert check_cache(cache.root, cache.sha) == []
     (cache.root / cache.sha / MANIFEST_NAME).write_bytes(b"\xff\xfe")
     (problem,) = check_cache(cache.root, cache.sha)
@@ -186,8 +185,7 @@ def test_the_checker_reports_a_cache_it_cannot_read_as_a_problem(
     assert "could not be read: denied" in capsys.readouterr().out
 
 
-def test_the_checker_runs_as_a_script_read_from_stdin_and_prints_what_is_wrong(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_the_checker_runs_as_a_script_read_from_stdin_and_prints_what_is_wrong(cache: CacheRef) -> None:
     for wheel in (cache.root / cache.sha / "wheels").iterdir():
         wheel.unlink()
     script = Path(cache_layout.__file__).read_text(encoding="utf-8")
@@ -217,16 +215,14 @@ def _edit_manifest(entry: Path, edit: Callable[[dict[str, dict[str, str]]], None
     ],
 )
 def test_a_wheel_that_is_not_or_was_not_built_from_a_file_the_lock_lists_is_refused(
-    rig: Rig, tmp_path: Path, edit: Callable[[dict[str, dict[str, str]]], None], named: str
+    edit: Callable[[dict[str, dict[str, str]]], None], named: str, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     _edit_manifest(cache.root / cache.sha, edit)
     problems = check_cache(cache.root, cache.sha)
     assert [problem for problem in problems if named in problem and "a file the lock lists for it" in problem]
 
 
-def test_a_wheel_the_lock_does_not_pin_or_a_pin_without_a_wheel_is_refused(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_a_wheel_the_lock_does_not_pin_or_a_pin_without_a_wheel_is_refused(cache: CacheRef) -> None:
     _edit_manifest(cache.root / cache.sha, lambda wheels: wheels["lock-pkg"].update(name="other-pkg"))
     assert check_cache(cache.root, cache.sha) == [
         "no wheel for lock-pkg==1.0 in the manifest",
@@ -246,9 +242,8 @@ def _staged(scratch: Path) -> list[str]:
 
 
 def test_the_checker_stages_the_source_wheels_and_requirements_only_for_a_cache_that_checks_out(
-    rig: Rig, tmp_path: Path
+    rig: Rig, tmp_path: Path, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry, scratch = cache.root / cache.sha, tmp_path / "scratch"
     assert cache_layout.main([str(cache.root), cache.sha, str(scratch)]) == 0
     assert _staged(scratch) == sorted([LOCAL_SOURCE_DIR, LOCAL_WHEELS_DIR, REQUIREMENTS_FILE])
@@ -265,10 +260,9 @@ def test_the_checker_stages_the_source_wheels_and_requirements_only_for_a_cache_
 
 
 def test_a_manifest_swapped_after_it_was_read_does_not_reach_the_requirements(
-    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: CacheRef
 ) -> None:
     """The requirements pip enforces come from the manifest the check read, not from a second read of the file."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     checked = _manifest(rig)
     swapped = dataclasses.replace(
@@ -312,11 +306,10 @@ def _tar(members: Iterable[Member]) -> bytes:
 
 
 def test_the_source_is_unpacked_from_the_bytes_that_were_hashed_not_from_the_cache_file_again(
-    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: CacheRef
 ) -> None:
     """``source.tar`` rewritten in the cache right after it was hashed, with an archive that is valid but another one:
     the check passes on the pinned manifest and what it unpacked is the archive it hashed."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry, scratch = cache.root / cache.sha, tmp_path / "scratch"
     archive = entry / SOURCE_ARCHIVE
     pin = hashlib.sha256((entry / MANIFEST_NAME).read_bytes()).hexdigest()
@@ -362,12 +355,11 @@ def _link(name: str, target: str) -> Member:
     ids=["parent", "link-out", "absolute"],
 )
 def test_an_archive_member_that_would_land_outside_the_staged_source_never_does(
-    rig: Rig, tmp_path: Path, escape: Callable[[Path], list[Member]], refused: bool
+    tmp_path: Path, escape: Callable[[Path], list[Member]], refused: bool, cache: CacheRef
 ) -> None:
     """An archive the manifest records (no pin) whose extra member climbs out of ``hl-source``, through ``..`` or a
     link, is refused and nothing is staged; an absolute member name is staged inside ``hl-source`` (the data filter
     strips its leading ``/``). In no case is anything written outside the scratch directory."""
-    cache = copy_cache(rig, tmp_path / "cache")
     entry, scratch = cache.root / cache.sha, tmp_path / "scratch"
     raw = _tar([*_members((entry / SOURCE_ARCHIVE).read_bytes()), *escape(tmp_path)])
     (entry / SOURCE_ARCHIVE).write_bytes(raw)

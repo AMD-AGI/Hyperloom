@@ -35,7 +35,7 @@ def test_task_node(task, node):
     [
         ("*", "bus"),
         ("", "bus"),
-        ("critic", "critic"),
+        ("orchestration", "orchestration"),
         ("framework_worker", "agent:framework"),
         ("kernel", "agent:kernel"),
     ],
@@ -51,11 +51,10 @@ def test_agent_node(name, node):
         ("runs/specialist/t-9/prompt.md", ("spec:specialist", "t-9")),
         ("runs/baseline/t-2.attempt1/server.log", ("exec:baseline", "t-2")),
         ("runs/roofline/t-3/x.yaml", ("exec:roofline", "t-3")),
-        ("agents/critic/system_prompt.md", ("critic", None)),
+        ("agents/orchestration/system_prompt.md", ("orchestration", None)),
         ("agents/kernel_agent/notes/plan.md", ("agent:kernel", None)),
         ("agents/resources.jsonl", ("session", None)),
         ("agents/notes.md", ("session", None)),
-        ("critic-workdir/3/out.json", ("critic", None)),
         ("kernel-agent/log.txt", ("agent:kernel", None)),
         ("state.json", ("coordinator", None)),
         ("reports/summary.md", ("session", None)),
@@ -95,13 +94,12 @@ def test_build_graph_edges_counts_and_health():
         {"node": "exec:baseline", "health": "running"},
     ]
     events = [
-        {"from_agent": "orchestration", "to_agent": "critic", "topic": "proposal"},
-        {"from_agent": "critic", "to_agent": "orchestration", "topic": "review_verdict"},
-        {"from_agent": "critic", "to_agent": "orchestration", "topic": "review_verdict"},
+        {"from_agent": "orchestration", "to_agent": "coordinator", "topic": "request"},
+        {"from_agent": "orchestration", "to_agent": "coordinator", "topic": "request"},
         {"from_agent": "coordinator", "to_agent": "*", "topic": "observation"},
     ]
     calls = [
-        {"component": "critic", "input_tokens": 3, "output_tokens": 1},
+        {"component": "orchestration", "input_tokens": 3, "output_tokens": 1},
         {"component": "specialist", "task_id": "t1"},
         {"component": "specialist", "task_id": "gone"},
     ]
@@ -114,11 +112,11 @@ def test_build_graph_edges_counts_and_health():
     assert nodes["exec:baseline"]["health"] == "running" and nodes["exec:baseline"]["tasks"] == {"ok": 1, "running": 1}
     assert nodes["exec:baseline"]["artifacts"] == 1 and nodes["session"]["artifacts"] == 1
     assert nodes["exec:baseline"]["trees"] == {"runs/baseline/t1/tree": 3}
-    assert nodes["critic"]["llm_calls"] == 1 and nodes["critic"]["llm_tokens"] == 4
+    assert nodes["orchestration"]["llm_calls"] == 1 and nodes["orchestration"]["llm_tokens"] == 4
     assert nodes["spec:research_scout"]["llm_calls"] == 1 and nodes["specialist"]["llm_calls"] == 1
     assert nodes["coordinator"]["health"] == "idle"
     assert edges[("coordinator", "exec:baseline", "dispatch")] == 2
-    assert edges[("critic", "orchestration", "review_verdict")] == 2
+    assert edges[("orchestration", "coordinator", "request")] == 2
     assert edges[("coordinator", "bus", "observation")] == 1
     layers = [n["layer"] for n in g["nodes"]]
     assert layers == sorted(layers)

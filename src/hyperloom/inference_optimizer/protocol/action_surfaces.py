@@ -58,6 +58,12 @@ COORDINATOR_OWNED_KERNEL_REQUEST_KINDS: frozenset[str] = frozenset(
 )
 
 
+# Request kinds an agent may send the kernel agent: every kind the tables above name, less the Coordinator's own lanes.
+AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS: frozenset[str] = (
+    frozenset(REQUEST_KIND_TO_OWNED_ACTION) - COORDINATOR_OWNED_KERNEL_REQUEST_KINDS
+)
+
+
 # Coordinator-managed actions that agents should not directly propose.
 COORDINATOR_INTERNAL_ACTIONS: frozenset[str] = frozenset(
     {
@@ -104,7 +110,6 @@ class ActionMetadata:
     name: str
     family: str
     pipeline_phase: str
-    verdict_class: str
     expected_gain_pct: tuple[float, float]
     accuracy_risk: float
     crash_risk: float
@@ -120,7 +125,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="baseline",
             family="prep",
             pipeline_phase="measure",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.05,
@@ -133,7 +137,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="explore",
             family="shallow",
             pipeline_phase="explore",
-            verdict_class="exploration",
             expected_gain_pct=(2.0, 12.0),
             accuracy_risk=0.0,
             crash_risk=0.1,
@@ -149,7 +152,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="gemm_tuning",
             family="deep_kernel",
             pipeline_phase="deep",
-            verdict_class="exploration",
             expected_gain_pct=(5.0, 20.0),
             accuracy_risk=0.1,
             crash_risk=0.1,
@@ -166,7 +168,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="integrate",
             family="deep_kernel",
             pipeline_phase="deep",
-            verdict_class="promotion",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.15,
             crash_risk=0.15,
@@ -181,7 +182,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="integrate_patch",
             family="shallow",
             pipeline_phase="explore",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 12.0),
             accuracy_risk=0.1,
             crash_risk=0.15,
@@ -200,7 +200,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="kernel_agent",
             family="deep_kernel",
             pipeline_phase="deep",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 30.0),
             accuracy_risk=0.05,
             crash_risk=0.05,
@@ -217,7 +216,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="profile",
             family="analysis",
             pipeline_phase="analysis",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.05,
@@ -233,7 +231,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="replay_warm_recipe",
             family="prep",
             pipeline_phase="measure",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 25.0),
             accuracy_risk=0.0,
             crash_risk=0.05,
@@ -249,7 +246,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="report",
             family="shallow",
             pipeline_phase="finalize",
-            verdict_class="archival",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.0,
@@ -265,7 +261,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="roofline",
             family="analysis",
             pipeline_phase="analysis",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.05,
@@ -281,7 +276,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="session_breakdown",
             family="shallow",
             pipeline_phase="finalize",
-            verdict_class="archival",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.0,
@@ -296,7 +290,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="specialist",
             family="creative",
             pipeline_phase="explore",
-            verdict_class="exploration",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.0,
@@ -312,7 +305,6 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
             name="target_analysis",
             family="prep",
             pipeline_phase="prep",
-            verdict_class="archival",
             expected_gain_pct=(0.0, 0.0),
             accuracy_risk=0.0,
             crash_risk=0.0,
@@ -331,6 +323,7 @@ ACTION_CATALOGUE: Mapping[str, ActionMetadata] = MappingProxyType(
 __all__ = [
     "ACTION_CATALOGUE",
     "ActionMetadata",
+    "AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS",
     "COORDINATOR_INTERNAL_ACTIONS",
     "FULL_ENABLED_ACTIONS",
     "KERNEL_ACTION_REQUEST_KINDS",

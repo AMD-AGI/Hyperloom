@@ -9,7 +9,7 @@ backend-path = ["build_backend"]
 [project]
 name = "hyperloom-inference_optimizer"
 version = "1.2.0"
-description = "Inference Optimizer — two-role (Orchestration/Critic) autonomous LLM inference optimization runtime for AMD GPU platforms. Kernel optimization is handled by programmatic Python handlers."
+description = "Inference Optimizer — autonomous LLM inference optimization runtime for AMD GPU platforms, driven by an Orchestration agent. Kernel optimization is handled by programmatic Python handlers."
 readme = "README.md"
 requires-python = ">=3.10"
 # PEP 639 SPDX expression. The former ``{ text = "MIT" }`` table is deprecated
@@ -29,7 +29,7 @@ Changelog = "https://github.com/AMD-AGI/Hyperloom/releases"
 Security = "https://github.com/AMD-AGI/Hyperloom/security/policy"
 
 [project.optional-dependencies]
-# LLM backend SDKs, lazy-imported by the Claude/Codex/critic roles.
+# LLM backend SDKs, lazy-imported by the Claude/Codex roles.
 # ``openai-codex`` is the agent runtime for the OpenAI side: Hyperloom makes no
 # bare LLM API calls, so an OpenAI-only deployment needs it to run at all.
 llm = [
@@ -42,12 +42,7 @@ llm = [
 # out of ``llm`` because no role selects it on credentials alone: it is reachable
 # only by naming it, so a deployment that does not is not made to carry it.
 deepseek = [
-    "deepseek-harness-sdk>=0.1.5rc1",
-]
-# Critic-agent web tools (web_search / web_fetch).
-web = [
-    "markdownify>=0.11",
-    "cachetools>=5.3",
+    "deepseek-harness-sdk>=0.2.2rc2",
 ]
 # The Experience KB service on a PostgreSQL server (``HYPERLOOM_KB_DATABASE_URL``), as a global KB runs; a workspace's
 # service keeps its database in SQLite and needs none of this. The connection pool checks each connection it hands
@@ -60,7 +55,7 @@ kb-service = [
 # Full runtime dependency set installed by the packaged install.sh.
 runtime = [
     "PyYAML>=6.0",
-    "hyperloom-inference_optimizer[llm,web,forge]",
+    "hyperloom-inference_optimizer[llm,forge]",
 ]
 # Built-in kernel-opt agent (``kernelforge``). ``torch`` is deliberately absent:
 # the ROCm build is supplied by the container image and a bare specifier would
@@ -70,7 +65,7 @@ runtime = [
 # lazy-import ``claude_agent_sdk`` and ``openai_codex`` at the first agent turn,
 # so a ``[forge]``-only install imports cleanly and then fails minutes into a
 # campaign. It only looked self-contained because ``runtime`` happens to pull
-# ``[llm,web,forge]`` together.
+# ``[llm,forge]`` together.
 forge = [
     "click>=8.0",
     "PyYAML>=6.0",
@@ -107,7 +102,9 @@ forge-profiling = [
 ]
 # Hosted measurement: Ed25519 signing (``cryptography``, imported on first use by ``hyperloom.measure.signing``) and the
 # E2B sandbox SDK, imported only by ``hyperloom.sandbox.e2b``. ``e2b`` 2.53 is the first SDK whose ``connect`` sends the
-# ``E2b-Sandbox-Id`` header the data-plane router needs and whose errors carry a ``status_code``.
+# ``E2b-Sandbox-Id`` header the data-plane router needs and whose errors carry a ``status_code``. 2.67 reads
+# ``pausedRetentionSeconds`` and ``expiresAt`` from every sandbox detail without a default, so the sandbox service must
+# send both (null is enough).
 hosted = [
     "cryptography>=42",
     "e2b>=2.53.1,<3",
@@ -156,6 +153,8 @@ ci = [
     # Cross-job sharding for the coverage matrix (``--splits``/``--group``).
     "pytest-split>=0.8",
     "tomli>=2.0.1; python_version < '3.11'",
+    # The datasets cache tests load through the real library; the runner lock's pin.
+    "datasets==5.1.0",
 ]
 # Opt-in Langfuse trace sink (HYPERLOOM_LANGFUSE_ENABLE=1).
 trace = [
@@ -279,7 +278,6 @@ exclude = [
 
 [tool.setuptools.package-data]
 hyperloom = [
-    "plugs/profiles/*.json",
     "contracts/*.json",
     "hosted/*.sh",
     "orchestrator/prompts/*.md",
@@ -312,20 +310,9 @@ hyperloom = [
     "assets/slurm/*.sh.in",
     "references/*.md",
 ]
-# Critic LLM skill assets, loaded into the Critic prompt preamble by CriticAgentBackend.
-"hyperloom.agents.critic" = [
-    "SKILL.md",
-    "README.md",
-    "actions/*.md",
-]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
     "README.md",
-]
-# Vendor-operator-playbook registry (see trace_analysis/_vendor_operator_playbooks.py):
-# read at runtime by classify_patchability(), so it must ship.
-"hyperloom.orchestrator.trace_analysis" = [
-    "vendor_operator_playbooks.json",
 ]
 # Breakdown skill assets; the only SKILL.md under src/ that did not ship.
 "hyperloom.inference_optimizer.breakdown" = [
@@ -366,6 +353,7 @@ hyperloom_kb = [
 hyperloom_multibranch = [
     "blackboard/knowledge/declarations/*.yaml",
     "blackboard/knowledge/mappings/*.yaml",
+    "specialist/backends/*.yml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).
@@ -433,6 +421,9 @@ omit = [
     # tests do run (``scripts/tests`` is in ``testpaths``); it is the measured
     # denominator they stay out of, not the suite.
     "scripts/*",
+    # The host-side PD driver: sent over SSH and run by ``python3 -`` on each host, and it ptraces the server it
+    # replaces, so its tests run it in a subprocess the coverage run does not follow.
+    "src/inference_suite/multinode/remote_driver.py",
     # CLI drivers.
     "src/hyperloom/inference_optimizer/cli/__init__.py",
     "src/hyperloom/inference_optimizer/cli/session_resume.py",
@@ -447,8 +438,6 @@ omit = [
     "src/hyperloom/orchestrator/actions/executors/_subprocess_kill.py",
     "src/hyperloom/orchestrator/actions/executors/serving/_multi_node_server_lifecycle.py",
     "src/hyperloom/orchestrator/actions/executors/_multi_node_env.py",
-    # Breakdown LLM HTTP client.
-    "src/hyperloom/inference_optimizer/breakdown/reporters/llm_client.py",
     # Kernel tools that need real traces or a live framework install.
     "src/hyperloom/orchestrator/trace_analysis/tracelens_analysis.py",
     "src/hyperloom/orchestrator/trace_analysis/tracelens_skill_runner.py",
@@ -474,11 +463,10 @@ omit = [
     # TraceLens server patcher (git apply / patch --fuzz subprocess pipeline).
     "src/hyperloom/orchestrator/actions/executors/_server_patcher.py",
     "src/hyperloom/orchestrator/actions/executors/patching/_patch_laying.py",
-    # Breakdown collectors — exercised end-to-end by the reporter tests.
+    # Breakdown collectors — exercised end-to-end by the breakdown export tests.
     "src/hyperloom/inference_optimizer/breakdown/collectors/*",
     # Operator CLIs, not library code.
     "src/hyperloom/inference_optimizer/tools/*",
-    "src/hyperloom/orchestrator/roles/critic_agent.py",
     # Subprocess-heavy benchmark drivers.
     "src/hyperloom/orchestrator/actions/executors/profile.py",
     "src/hyperloom/orchestrator/actions/executors/baseline.py",
@@ -739,7 +727,6 @@ ignorelist = ["aiter"]
 "src/hyperloom/orchestrator/specialists/runner.py" = ["E402"]
 "src/hyperloom/inference_optimizer/roofline_ceiling.py" = ["E402"]
 "src/hyperloom/orchestrator/prompts/specialist_prompt_builder.py" = ["E402"]
-"src/hyperloom/agents/critic/runtime/decision_reviewer.py" = ["E402"]
 # The import sits under the comment block explaining why the attribute name is
 # shared with kernelforge.agent_backends rather than redeclared here.
 "src/kernelforge/workflows/forge_fusion/llm_failure.py" = ["E402"]
@@ -764,7 +751,6 @@ ignorelist = ["aiter"]
 # what an unconfigured process prints.
 "src/hyperloom/inference_optimizer/cli/model_gate.py" = ["LOG015"]
 "src/hyperloom/inference_optimizer/model_config_utils.py" = ["LOG015"]
-"src/hyperloom/orchestrator/actions/executors/_geak_sweep.py" = ["LOG015"]
 
 # Markdown formatting in Ruff is still preview/experimental; keep ``ruff format``
 # scoped to Python so CI ``ruff format --check`` does not rewrite docs/skills.

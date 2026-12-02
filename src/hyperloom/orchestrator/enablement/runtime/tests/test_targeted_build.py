@@ -22,7 +22,7 @@ from hyperloom.orchestrator.enablement.runtime.targeted_build import (
 
 
 def _spawn(cmd, root):
-    action = TargetedBuildAction(gap_id="g", framework="vllm", component="aiter", capability="fp4_moe")
+    action = TargetedBuildAction(framework="vllm", component="aiter", capability="fp4_moe")
     return spawn_build(action, attempt_root=str(root), command=list(cmd))
 
 

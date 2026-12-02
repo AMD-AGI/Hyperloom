@@ -21,13 +21,10 @@ FAILURE_CLASSES: tuple[str, ...] = (
     "ok",
     "preflight_disk",
     "preflight_toolchain",
-    "preflight_budget",
     "timeout",
     "abi_mismatch",
     "compile_error",
-    "symbol_missing",
     "boot_failed",
-    "correctness_failed",
 )
 
 
@@ -41,7 +38,6 @@ def normalize_failure_class(value: Any) -> str:
 class TargetedBuildAction:
     """One compiled-component build the enablement loop may run."""
 
-    gap_id: str
     framework: str
     component: str
     capability: str
@@ -55,7 +51,6 @@ class TargetedBuildAction:
     def to_state(self) -> dict[str, Any]:
         """Serialize to a plain dict for task params / shared state."""
         return {
-            "gap_id": self.gap_id,
             "framework": self.framework,
             "component": self.component,
             "capability": self.capability,
@@ -75,7 +70,6 @@ class TargetedBuildAction:
         if component not in _COMPONENTS:
             component = "aiter"
         return cls(
-            gap_id=str(d.get("gap_id") or ""),
             framework=str(d.get("framework") or "").strip().lower(),
             component=component,
             capability=str(d.get("capability") or ""),
@@ -152,7 +146,7 @@ _ISSUE_REF_RE = _re.compile(r"^issues?:(\d+)$", _re.IGNORECASE)
 
 
 def resolve_build_ref(candidate: str, default_repo_url: str) -> tuple[str, str, str]:
-    """Resolve a discovered candidate string to ``(repo_url, ref, source_pr_url)``."""
+    """Resolve the ref or PR URL a build names to ``(repo_url, ref, source_pr_url)``."""
     s = candidate.strip()
     if not s:
         return ("", "", "")

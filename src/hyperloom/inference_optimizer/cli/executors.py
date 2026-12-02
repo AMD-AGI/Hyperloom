@@ -38,7 +38,7 @@ _REAL_EXECUTORS_FULL: dict[str, Any] = {
     "baseline": baseline_executor,
     # replay_warm_recipe reuses BaselineExecutor, applying warm_start_recipe.best_config.
     "replay_warm_recipe": baseline_executor,
-    # profile: Coordinator-internal; PolicyGate denies LLM-proposed delegate.
+    # profile: Coordinator-internal; no phase offers it to an agent.
     "profile": profile_executor,
     "explore": explore_executor,
     "report": report_executor,
@@ -127,10 +127,7 @@ def _build_specialist_executor(
     """
     from hyperloom.orchestrator.specialists.mcp_config import write_specialist_mcp_config
     from hyperloom.orchestrator.specialists.runner import SpecialistRunner
-    from hyperloom.orchestrator.specialists.domains import DEFAULT_SPECIALIST_MAX_TURNS
     from hyperloom.orchestrator.specialists.subprocess_ import SpecialistSubprocessConfig
-
-    max_turns = int(getattr(args, "specialist_max_turns", DEFAULT_SPECIALIST_MAX_TURNS) or DEFAULT_SPECIALIST_MAX_TURNS)
 
     framework_source_roots = tuple(resolve_kernel_search_roots())
     # Operator --specialist-mcp-config wins; else auto-generate one from the
@@ -150,7 +147,6 @@ def _build_specialist_executor(
             mcp_config_path=mcp_config_path,
         ),
         session_dir=session_dir,
-        default_max_turns=max_turns,
     )
 
     async def _executor(ctx: Any) -> dict:

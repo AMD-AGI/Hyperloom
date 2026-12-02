@@ -6,58 +6,34 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import sqlite3
 import time
 import uuid
-from collections.abc import Mapping
 from typing import Any, NamedTuple
 
-from hyperloom.common.framework_arm import is_upstream_pr_prescreen, review_row_id
-from hyperloom.orchestrator.lever import (
-    patch_lever_kind,
-    patch_owner_phase,
-)
+from hyperloom.orchestrator.lever import patch_owner_phase
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom_common.timeutil import format_exc_brief
-from .verdicts import (
-    CriticRuling,
-    collapse_verdict_map,
-    serialize_verdict_advisory,
-)
-from hyperloom_common.coerce import to_int, to_unix
+from hyperloom_common.coerce import to_int, to_mapping, to_unix
+from ..actions.executors.integrate._integrate_vocabulary import PATCH_SOURCE_UPSTREAM_PR, resolve_patch_source
 from ..bus.message_bus import Message
+from ..policy.bringup_round import bringup_round_denial
 from ..policy.denial import PolicyDenied
-from ..policy.validators import (
-    PRUNE_BRANCH_SCOPE_FAMILY,
-    PRUNE_BRANCH_SCOPE_QUEUED,
-)
 from ..specialists.wall_budget import grant_wall_budget_extension
 from ..state.shared_state import inject_stack_base_params
-from ..state.analysis_failures import remember_trace_failure
 from ..state.experience_citations import merge_citations, normalize_citations, shown_ids
-from ..state.task_registry import TERMINAL_STATES, IllegalTransition, TaskNotFound, TaskSpec, create_on_free_key
+from ..state.task_registry import TERMINAL_STATES, IllegalTransition, TaskNotFound, confirmed_result
 from hyperloom.inference_optimizer.trace.trajectory_trace import (
     EVENT_INTENT,
-    EVENT_PROPOSAL,
-    STATUS_CANCELLED,
-    STATUS_COMPLETED,
     record_event,
     trajectory_scope,
-    trajectory_span,
 )
 from ..kernel.request_handlers import KERNEL_REQUEST_HANDLERS
 from ..collaborator import CoordinatorCollaborator
-from .kernel_request import (
-    KernelRequest,
-    KernelRequestOutcome,
-    remembered_outcome,
-    run_kernel_handler,
-)
+from .kernel_request import KernelRequest, remembered_outcome, run_kernel_handler
 from ._escalate_hint import escalate_hint_denial
 from .message_delivery import publish_send_message
-from .intent_review import patch_verdict_subject, record_critic_review, record_review_outcome, variant_review_rows
+from .proposals import record_config_proposal
 
 # ``Coordinator`` is intentionally NOT imported (avoids a module-level import cycle with coordinator.py); it is held
 # as a back-reference and the annotation below is a deferred string.
@@ -67,6 +43,9 @@ log = __import__("logging").getLogger(__name__)
 #: Reply source marking an answer the Coordinator wrote itself, refusing a request before any handler ran.
 _AUTO_REJECT = "coordinator_auto_reject"
 
+#: The ``prune_branch`` scope that retires the family for the rest of the run; every other scope only drains its queue.
+_PRUNE_SCOPE_FAMILY = "family"
+
 
 class DelegateRequest(NamedTuple):
     """A delegated action, with the task params being assembled for it."""
@@ -75,14 +54,6 @@ class DelegateRequest(NamedTuple):
     intent: Intent
     action_name: str
     params: dict[str, Any]
-
-
-def _is_specialist_wave(action_name: str, params: Mapping[str, Any]) -> bool:
-    """A specialist delegate carrying ``params.tasks`` fans out into one freeform specialist task per entry.
-
-    Each goes out through the normal SpecialistRunner + TaskRegistry + lease + reap path.
-    """
-    return action_name == "specialist" and isinstance(params.get("tasks"), list) and bool(params["tasks"])
 
 
 def _relayed_specialist_citations(state: Any) -> dict[str, list[dict[str, str]]]:
@@ -142,16 +113,6 @@ def _stamp_kb_exposure(
 class IntentRouter(CoordinatorCollaborator):
     """Validates and dispatches agent-emitted intents on behalf of a Coordinator."""
 
-    def settle_dropped_proposal(self, pending: Any, reason: str) -> None:
-        """Settle a denied proposal as dropped on the framework timeline: it never reaches a bench."""
-        proposal_id = review_row_id(pending.payload or {}, fallback_msg_id=pending.proposal_msg_id)
-        recorder = self._coord.phase_framework.timeline()
-        if not proposal_id or recorder is None:
-            return
-        from hyperloom.inference_optimizer.breakdown.recorder.framework_event import DISPOSITION_DROPPED
-
-        recorder.settle_proposal(proposal_id, disposition=DISPOSITION_DROPPED, reason=reason)
-
     def _resolve_primatune_mandate(self, params: dict[str, Any]) -> PolicyDenied | None:
         """Swap a queued predictor mandate in for the ``primatune_mandate_id`` that cites it.
 
@@ -198,7 +159,7 @@ class IntentRouter(CoordinatorCollaborator):
             await self.record_policy_denied(source, intent, refused, action_name="specialist")
             return False
         # Capture proposal ownership at dispatch.
-        self._stamp_specialist_owner(params)
+        self._coord.specialist_dispatch.stamp_owner(params)
         return True
 
     def _consume_primatune_mandate(self, action_name: str, params: dict[str, Any], task_id: str) -> None:
@@ -209,70 +170,72 @@ class IntentRouter(CoordinatorCollaborator):
 
         mark_mandate_consumed(self.shared_state, params.get("primatune_mandate_id"), task_id)
 
-    def _stamp_specialist_owner(self, params: dict[str, Any]) -> str:
-        """Freeze patch ownership when a specialist task is created."""
-        lever = patch_lever_kind(params)
-        if lever:
-            params["lever_kind"] = lever
-        owner = patch_owner_phase(params)
-        if not owner:
-            from ..specialists.profile import MODE_PATCH, resolve_specialist_profile
+    async def _resolve_deliverable(self, params: dict[str, Any]) -> PolicyDenied | None:
+        """Put the deliverable of the specialist an agent's integrate_patch names onto ``params``.
 
-            gap_layer = str(params.get("gap_layer") or "").strip().lower()
-            active_phase = str(self.shared_state.phase or "").strip().upper()
-            # Layer first, phase last: both lanes share one phase, so the live phase does not say which lever a
-            # specialist moves.
-            if gap_layer == "framework":
-                owner = "FRAMEWORK_AGENT"
-            elif gap_layer in {"explore", "perf_explore"} or params.get("domain"):
-                owner = "EXPLORE"
-            # A patch-mode dispatch with no layer names no phase of its own, and integrate_patch is
-            # booked to the framework agent, so that is the owner its patch would be attributed to.
-            elif resolve_specialist_profile(params).mode == MODE_PATCH or active_phase in {
-                "FRAMEWORK",
-                "FRAMEWORK_AGENT",
-            }:
-                owner = "FRAMEWORK_AGENT"
-        if owner:
-            params["source_phase"] = owner
-        return owner
-
-    async def _stamp_integrate_patch_owner(
-        self,
-        params: dict[str, Any],
-    ) -> str:
-        """Copy immutable author ownership from the originating specialist."""
-        owner = patch_owner_phase(params)
-        if owner:
-            params["source_phase"] = owner
-            return owner
+        The Coordinator queues a finished specialist's deliverable itself, so an agent's request for it is a repeat
+        or a retry, and is the same task: the deliverable's own params, with whatever else the agent sent beside
+        them. Refused when it names no specialist, a specialist that has not ended with a result, or one that left
+        nothing to integrate.
+        """
+        if resolve_patch_source(params) == PATCH_SOURCE_UPSTREAM_PR:
+            return PolicyDenied(
+                "integrate_patch with patch_source='upstream_pr' fetches a diff no specialist wrote",
+                rule="integrate_patch_upstream_pr",
+                hint=(
+                    "The FRAMEWORK_AGENT phase lands the upstream PRs it discovers itself. Name the "
+                    "specialist_task_id of a finished specialist to land its deliverable."
+                ),
+            )
         specialist_task_id = str(params.get("specialist_task_id") or "").strip()
         if not specialist_task_id:
-            return ""
+            return PolicyDenied(
+                "integrate_patch names no specialist",
+                rule="integrate_patch_no_specialist",
+                hint="Set params.specialist_task_id to the task_id of the finished specialist whose deliverable to land.",
+            )
+        unfinished = PolicyDenied(
+            f"integrate_patch: {specialist_task_id!r} is not a specialist that has ended with a result",
+            rule="integrate_patch_specialist_unfinished",
+            hint=(
+                "Wait for the specialist's delegated_result event. The Coordinator queues the integrate_patch "
+                "of what it delivers."
+            ),
+        )
         try:
             specialist = await self.tasks.get(specialist_task_id)
         except TaskNotFound:
-            return ""
-        specialist_params = dict(getattr(specialist, "params", None) or {})
-        owner = patch_owner_phase(specialist_params)
+            return unfinished
+        outcome = confirmed_result(specialist) if specialist.state in TERMINAL_STATES else None
+        if outcome is None:
+            return unfinished
+        deliverable = self._coord.phase_framework.specialist_deliverable(
+            specialist, to_mapping(outcome.get("specialist_done"))
+        )
+        if deliverable is None:
+            return PolicyDenied(
+                f"integrate_patch: specialist {specialist_task_id!r} left nothing to integrate",
+                rule="integrate_patch_no_deliverable",
+                hint="Its specialist_done names no patch or artifact that exists in its workspace.",
+            )
+        refused = self._coord.proposals.deliverable_path_denial(deliverable.params)
+        if refused is not None:
+            return refused
+        params.update(deliverable.params)
+        return None
+
+    async def _admit_integrate_patch(self, source: str, intent: Intent, params: dict[str, Any]) -> bool:
+        """Resolve the deliverable an agent's integrate_patch lands and its owner; ``False`` once it is refused."""
+        refused = await self._resolve_deliverable(params)
+        if refused is not None:
+            await self.record_policy_denied(source, intent, refused, action_name="integrate_patch")
+            return False
+        owner = patch_owner_phase(params)
         if not owner:
-            return ""
-        for key in (
-            "domain",
-            "provenance",
-            "gap_canonical_id",
-            "gap_layer",
-            "framework_agent_authoring",
-            "framework_agent_candidate_id",
-            # The lever the specialist was dispatched against; the patch that lands is the same lever, so it is copied
-            # rather than re-derived.
-            "lever_kind",
-        ):
-            value = specialist_params.get(key)
-            if value not in (None, "", [], {}):
-                params.setdefault(key, value)
+            await self._reject_missing_patch_owner(source, params)
+            return False
         params["source_phase"] = owner
-        return owner
+        return True
 
     async def handle_intent(self, source: str, intent: Intent) -> None:
         """Validate an emitted intent through PolicyGate, then route it under its trajectory event."""
@@ -293,10 +256,7 @@ class IntentRouter(CoordinatorCollaborator):
     async def _route_intent(self, source: str, intent: Intent) -> None:
         """Run the handler for an admitted intent; a handler failure is recorded, never raised."""
         try:
-            it = intent.type
             handlers: dict[IntentType, Any] = {
-                IntentType.PROPOSE_ACTION: self._handle_propose_action,
-                IntentType.REVIEW_VERDICT: self._handle_review_verdict,
                 IntentType.DELEGATE: self.handle_delegate,
                 IntentType.REQUEST: self._handle_request,
                 IntentType.EXTEND_LEASE: self._handle_extend_lease,
@@ -305,16 +265,7 @@ class IntentRouter(CoordinatorCollaborator):
                 IntentType.SEND_MESSAGE: self._handle_send_message,
                 IntentType.ALERT: self._handle_alert,
             }
-            handler = handlers.get(it)
-            if handler is not None:
-                await handler(source, intent)
-            else:
-                # Unknown / unhandled intent — record for replay.
-                await self.bus.record_observation(
-                    source,
-                    "observation",
-                    {"intent": it.value, "payload": intent.payload},
-                )
+            await handlers[intent.type](source, intent)
         except (asyncio.CancelledError, KeyboardInterrupt):
             raise
         except Exception as exc:  # isolation boundary: one routed intent
@@ -346,13 +297,13 @@ class IntentRouter(CoordinatorCollaborator):
             meta is not None and self.shared_state.is_pruned(meta.family)
         )
 
-    async def _note_pruned_advisory(self, source: str, action_name: str, kind: str) -> None:
-        """Tell the proposer the action sits in a pruned family; the action is still admitted."""
+    async def _note_pruned_advisory(self, source: str, action_name: str) -> None:
+        """Tell the delegator the action sits in a pruned family; the action is still admitted."""
         await self.bus.record_observation(
             "coordinator",
             "observation",
             {
-                "kind": kind,
+                "kind": "delegate_pruned_advisory",
                 "from": source,
                 "action": action_name,
                 "hint": (
@@ -364,221 +315,22 @@ class IntentRouter(CoordinatorCollaborator):
             },
         )
 
-    async def _reject_missing_patch_owner(
-        self, source: str, action_name: str, params: dict[str, Any], kind: str
-    ) -> None:
-        """Record that an integrate_patch intent was rejected because no author phase owns its patch."""
+    async def _reject_missing_patch_owner(self, source: str, params: dict[str, Any]) -> None:
+        """Record that an integrate_patch delegate was rejected because no author phase owns its patch."""
         await self.bus.record_observation(
             "coordinator",
             "observation",
             {
-                "kind": kind,
+                "kind": "delegate_rejected",
                 "reason": "integrate_patch_owner_missing",
                 "from_agent": source,
-                "action_name": action_name,
+                "action_name": "integrate_patch",
                 "specialist_task_id": str(params.get("specialist_task_id") or ""),
             },
         )
 
-    async def _handle_propose_action(self, source: str, intent: Intent) -> None:
-        """Gate a proposed action and enqueue it for Critic Review."""
-        action_name = intent.payload["action_name"]
-        # Pruned families are advisory: proposal still queues with an advisory note.
-        if self._is_pruned_action(action_name):
-            await self._note_pruned_advisory(source, action_name, "proposal_pruned_advisory")
-        denied = self._coord.dispatcher.admission_denial_for_action(action_name, params=intent.payload.get("params"))
-        if denied is not None:
-            await self.record_policy_denied(source, intent, denied)
-            return
-        payload = dict(intent.payload)
-        _stamp_kb_exposure(self, payload, source=source)
-        if action_name == "integrate_patch":
-            params = dict(payload.get("params") or {})
-            if not await self._stamp_integrate_patch_owner(params):
-                await self._reject_missing_patch_owner(source, action_name, params, "proposal_rejected")
-                return
-            payload["params"] = params
-        from .proposals import record_proposal
-
-        await record_proposal(
-            self._coord,
-            from_agent=source,
-            action_name=action_name,
-            predicted_gain_pct=float(intent.payload.get("predicted_gain_pct", 0.0)),
-            payload=payload,
-        )
-
-    async def _handle_review_verdict(self, source: str, intent: Intent) -> None:
-        """Apply a Critic ``review_verdict`` to its target proposal."""
-        target = intent.payload["target_proposal_msg_id"]
-        pending = self.state.pending_proposals.get(target)
-        verdict_map = intent.payload.get("verdict_map")
-        single_verdict = intent.payload.get("verdict")
-        if pending is None:
-            await self.bus.record_observation(
-                "coordinator",
-                "observation",
-                {
-                    "kind": "verdict_for_unknown_proposal",
-                    "target": target,
-                    "verdict": single_verdict or "",
-                    "verdict_map": bool(verdict_map),
-                },
-            )
-            return
-        verdict = str(single_verdict or "").strip()
-        approved_variant_names: set[str] | None = None
-        if not verdict and isinstance(verdict_map, dict) and verdict_map:
-            verdict_by_name = {
-                str(name): str((entry or {}).get("verdict") or "").strip() for name, entry in verdict_map.items()
-            }
-            verdict, approved_variant_names = collapse_verdict_map(verdict_by_name)
-            self._log_mixed_verdict_map_collapse(target, verdict, verdict_by_name)
-        await self._handle_single_verdict(
-            source=source,
-            pending=pending,
-            ruling=CriticRuling(
-                verdict=verdict,
-                reasoning=str(intent.payload.get("reasoning") or ""),
-                advisory=serialize_verdict_advisory(intent.payload),
-                approved_variant_names=approved_variant_names,
-                payload=intent.payload,
-                variant_verdicts=variant_review_rows(intent.payload),
-            ),
-        )
-
-    def _log_mixed_verdict_map_collapse(
-        self,
-        target: str,
-        verdict: str,
-        verdict_by_name: dict[str, str],
-    ) -> None:
-        """Log when a mixed map still proceeds, for traceability."""
-        sub_verdicts = list(verdict_by_name.values())
-        if verdict in ("approve", "advise") and any(sv in ("reject", "needs_review") for sv in sub_verdicts):
-            log.warning(
-                "review_verdict collapse: target=%s collapsed to %r (sub_verdicts=%r)",
-                target,
-                verdict,
-                sub_verdicts,
-            )
-
-    async def _handle_single_verdict(
-        self,
-        *,
-        source: str,
-        pending: Any,
-        ruling: CriticRuling,
-    ) -> None:
-        """Apply one collapsed verdict: approve/advise materialise, reject may rearm.
-
-        ``ruling.verdict`` is one of approve / advise / reject / needs_review.
-        ``ruling.approved_variant_names`` restricts an explore grid to the named
-        variants; ``None`` keeps the full proposal.
-        """
-        verdict = ruling.verdict
-        self.state.pending_proposals.pop(pending.proposal_msg_id, None)
-        if is_upstream_pr_prescreen(pending.action_name, pending.payload):
-            await self.bus.record_observation(
-                "coordinator",
-                "observation",
-                {
-                    "kind": "framework_agent_verdict_received",
-                    "proposal_msg_id": pending.proposal_msg_id,
-                    "candidate_id": str((pending.payload or {}).get("framework_agent_candidate_id") or ""),
-                    "verdict": verdict,
-                },
-            )
-        await self._rebroadcast_verdict(source, pending, ruling)
-        # Mirror specialist / integrate_patch verdicts onto SharedState so PolicyGate's integrate_patch gate can
-        # consult them on the next tick.
-        try:
-            pa_params = pending.payload.get("params") or {}
-        except AttributeError:
-            pa_params = {}
-        sid_candidate = patch_verdict_subject(pending, pa_params)
-        if sid_candidate and verdict:
-            try:
-                self.shared_state.record_specialist_patch_verdict(
-                    sid_candidate,
-                    verdict,
-                )
-                self.shared_state.save(self.session_dir)
-            except OSError:
-                log.exception(
-                    "failed to mirror critic verdict for specialist task=%s",
-                    sid_candidate,
-                )
-        record_critic_review(self, pending, ruling)
-        record_review_outcome(
-            self,
-            pending,
-            materialized=verdict in ("approve", "advise"),
-            denied=verdict == "reject",
-            reauthored=verdict == "needs_review",
-            patch_verdict_key=sid_candidate if verdict else "",
-        )
-        with trajectory_span(
-            EVENT_PROPOSAL,
-            span_id=pending.proposal_msg_id,
-            attributes={"name": pending.action_name, "verdict": verdict},
-        ) as proposal_span:
-            await self._apply_verdict_outcome(
-                pending,
-                ruling=ruling,
-                pa_params=pa_params,
-                sid_candidate=sid_candidate,
-            )
-            proposal_span.finish(
-                STATUS_COMPLETED if verdict in ("approve", "advise") else STATUS_CANCELLED,
-                task_id=pending.task_id,
-            )
-
-    async def _rebroadcast_verdict(self, source: str, pending: Any, ruling: CriticRuling) -> None:
-        """Re-publish the collapsed verdict as a ``review_verdict`` reply to the proposal's author."""
-        rebroadcast_payload: dict[str, Any] = {
-            "target_proposal_msg_id": pending.proposal_msg_id,
-            "verdict": ruling.verdict,
-            "reasoning": ruling.reasoning,
-        }
-        if ruling.advisory:
-            rebroadcast_payload.update(ruling.advisory)
-        await self.bus.append_and_seq(
-            Message.new(
-                source,
-                pending.from_agent,
-                "review_verdict",
-                rebroadcast_payload,
-                in_reply_to=pending.proposal_msg_id,
-            )
-        )
-
-    async def _apply_verdict_outcome(
-        self,
-        pending: Any,
-        *,
-        ruling: CriticRuling,
-        pa_params: Mapping[str, Any],
-        sid_candidate: str,
-    ) -> None:
-        """Materialise, deny, or send back a proposal according to its collapsed verdict."""
-        verdict = ruling.verdict
-        if verdict in ("approve", "advise"):
-            await self._coord.proposals.materialize_approved_proposal(
-                pending,
-                approved_variant_names=ruling.approved_variant_names,
-            )
-        elif verdict == "reject" and is_upstream_pr_prescreen(pending.action_name, pending.payload):
-            await self._coord.phase_framework.record_critic_denial(pending, ruling.reasoning)
-        elif verdict == "reject" and pending.action_name == "integrate_patch" and bool(pa_params.get("enablement")):
-            await self._coord.enablement_lane.maybe_rearm_enablement(
-                {"enablement": True, "status": "reverted", "reason": "critic_rejected"}
-            )
-        elif verdict == "needs_review":
-            await self._coord.phase_framework.maybe_reauthor_from_critic_feedback(pending, ruling.advisory)
-
     def _seed_grid_params(self, request: DelegateRequest) -> None:
-        """Seed an explore delegate with the params an approved proposal would have carried."""
+        """Seed an explore delegate with what its executor reads from the session."""
         if request.action_name != "explore":
             return
         # Baseline's materialized YAML, which the delegator may override.
@@ -588,7 +340,7 @@ class IntentRouter(CoordinatorCollaborator):
         self._coord.proposals.inject_explore_runtime_params(request.params)
         self._coord.proposals.credit_predictor_proposals(request.params)
 
-    async def _prepare_specialist_dispatch(self, request: DelegateRequest, nested_idempotency_key: Any) -> bool:
+    async def _prepare_specialist_dispatch(self, request: DelegateRequest) -> bool:
         """Warm a specialist delegate's params through the KnowledgePlane.
 
         False when it is a patch specialist with no git source tree to write into.
@@ -597,44 +349,32 @@ class IntentRouter(CoordinatorCollaborator):
             return True
         dispatch = self._coord.specialist_dispatch
         await dispatch.warm_specialist_params(request.params)
-        task_id = str(request.intent.payload.get("idempotency_key") or nested_idempotency_key or "")
-        return not dispatch.refuse_patch_without_source(request.params, task_id=task_id)
+        return not dispatch.refuse_patch_without_source(request.params)
 
-    async def _create_delegated_task(self, request: DelegateRequest, raw_key: Any) -> Any | None:
-        """Register the delegate as a task, stepping its idempotency key past terminated twins.
+    async def _admit_under_free_key(self, request: DelegateRequest, key: str) -> str | None:
+        """Admit the delegate under the key its task takes: ``key`` stepped past ended twins that measured nothing.
 
-        Returns None once a live twin, or an exhausted retry budget, policy-denied the delegate.
+        None once a live twin, a twin that measured it, or an exhausted retry budget policy-denied the delegate.
         """
-        lanes, ttl = self._coord.dispatcher.registry_lanes_ttl(request.action_name)
-        if request.action_name == "specialist":
-            from ..specialists.profile import requires_gpu, specialist_lanes
-
-            lanes = tuple(specialist_lanes(request.params, list(lanes)))
-            if requires_gpu(request.params):
-                ttl = self._coord.dispatcher.gpu_lease_ttl_sec(int(ttl or 0), params=request.params)
-        created = await create_on_free_key(
-            self.tasks,
-            TaskSpec(
-                kind=request.action_name,
-                params=request.params,
-                idempotency_key=str(raw_key),
-                requires_lanes=lanes,
-                lease_ttl_sec=ttl,
-                dispatch_class="llm",
-            ),
-            spent=lambda twin: twin.state in TERMINAL_STATES,
-        )
-        if created is not None and not created[1]:
-            return created[0]
+        unspent = await self._coord.proposals.unspent_key(request.action_name, key)
+        if unspent is not None and unspent.holder is None:
+            return unspent.key
         action = f"delegate{{action_name={request.action_name!r}}} duplicate"
-        if created is None:
+        if unspent is None:
             denied = PolicyDenied(
-                f"{action} idempotency_key exhausted retries for {raw_key!r}",
+                f"{action} idempotency_key exhausted retries for {key!r}",
                 rule="duplicate_idempotency_key",
-                hint=f"every retry key of {raw_key!r} names a terminated task; send new content or a new key",
+                hint=f"every retry key of {key!r} names a terminated task; send new content",
+            )
+        elif unspent.holder.state in TERMINAL_STATES:
+            task = unspent.holder
+            denied = PolicyDenied(
+                f"{action} idempotency_key={task.idempotency_key!r}",
+                rule="duplicate_idempotency_key",
+                hint=f"task {task.task_id} already measured this; read its delegated_result event.",
             )
         else:
-            task = created[0]
+            task = unspent.holder
             denied = PolicyDenied(
                 f"{action} idempotency_key={task.idempotency_key!r}",
                 rule="duplicate_idempotency_key_running",
@@ -670,60 +410,54 @@ class IntentRouter(CoordinatorCollaborator):
         """Validate and enqueue a delegated action as a TaskRegistry task."""
         action_name = intent.payload["action_name"]
         if self._is_pruned_action(action_name):
-            await self._note_pruned_advisory(source, action_name, "delegate_pruned_advisory")
-        denied = self._coord.dispatcher.admission_denial_for_action(action_name, params=intent.payload.get("params"))
+            await self._note_pruned_advisory(source, action_name)
+        denied = await bringup_round_denial(action_name, self.rounds)
+        if denied is None:
+            denied = self._coord.dispatcher.admission_denial_for_action(
+                action_name, params=intent.payload.get("params")
+            )
         if denied is not None:
             await self.record_policy_denied(source, intent, denied, action_name=action_name)
             return
-        # delegate explore runs variants directly (no Critic pre-review).
         payload = dict(intent.payload)
         _stamp_kb_exposure(self, payload, source=source)
         params = dict(payload.get("params") or {})
+        # The work names its task: a key the agent wrote is not part of the work.
+        params.pop("idempotency_key", None)
         request = DelegateRequest(source, intent, action_name, params)
         if action_name == "integrate_patch":
-            if not await self._stamp_integrate_patch_owner(params):
-                await self._reject_missing_patch_owner(source, action_name, params, "delegate_rejected")
+            if not await self._admit_integrate_patch(source, intent, params):
                 return
-            self._coord.proposals.floor_keep_threshold(params)
+            self._coord.proposals.seed_integrate_patch_params(params)
         if action_name == "specialist" and not await self._admit_specialist(source, intent, params):
             return
-        # idempotency_key is top-level per schema; strip a nested compat alias.
-        nested_idempotency_key = params.pop("idempotency_key", None)
         self._seed_grid_params(request)
-        if _is_specialist_wave(action_name, params):
-            await self._coord.specialist_dispatch.fan_out_specialist_wave(source, intent, params)
-            return
-        if not await self._prepare_specialist_dispatch(request, nested_idempotency_key):
-            return
-        content_fp = hashlib.sha1(
-            json.dumps(params, sort_keys=True, default=str).encode(), usedforsecurity=False
-        ).hexdigest()[:10]
-        # An explore round is the grid it measures, so it is keyed by that alone. Other delegates take the top-level
-        # key, then the nested compat alias, then a tick-scoped content key.
-        raw_key = (
-            f"explore:{content_fp}"
-            if action_name == "explore"
-            else intent.payload.get("idempotency_key")
-            or nested_idempotency_key
-            or f"{source}:{action_name}:t{int(self.shared_state.tick or 0)}:{content_fp}"
-        )
+        # Read before a specialist is warmed with this dispatch's context and before a grid's join id goes in,
+        # so an identical re-emit lands on the task that already holds the work.
+        key = self._coord.proposals.action_key(action_name, params)
         if await self._explore_grid_covered(action_name, source, intent, params):
             return
-        # The grid's attempts join its proposal row through this id, as an approved proposal's do. Added after the
-        # key is derived, so an identical re-emit still lands on the task already running.
+        free_key = await self._admit_under_free_key(request, key)
+        if free_key is None:
+            return
+        # Past the duplicate check: the warm-up reads the Experience KB and records the injection it carries.
+        if not await self._prepare_specialist_dispatch(request):
+            return
+        # The grid's attempts join its proposal row through this id.
         proposal_id = uuid.uuid4().hex if action_name == "explore" else ""
         if proposal_id:
             params["proposal_msg_id"] = proposal_id
-        task = await self._create_delegated_task(request, raw_key)
-        if task is None:
-            return
-        self.shared_state.reset_policy_denial_streak(action_name)
+        task = await self._coord.proposals.create_task(action_name, params, free_key)
+        # Every task that takes over an open enablement round comes through the hand-off.
+        await self._coord.enablement_lane.handoff_enablement_round(task)
         # Only once a task exists, so a dispatch that bailed out above leaves the mandate on offer.
         self._consume_primatune_mandate(action_name, params, task.task_id)
-        from .proposals import record_config_proposal
-
         record_config_proposal(
-            self._coord, proposal_id, action_name, {**payload, "params": params}, outcome="delegated"
+            self._coord.phase_framework.timeline(),
+            proposal_id,
+            action_name,
+            {**payload, "params": params},
+            outcome="delegated",
         )
         await self.bus.append_and_seq(
             Message.new(
@@ -739,46 +473,6 @@ class IntentRouter(CoordinatorCollaborator):
         self.shared_state.record_action_failure(action=kind, task_id=request_msg_id, result=result)
         self.shared_state.save(self.session_dir)
 
-    def _record_trace_analyze_outcome(self, payload: dict[str, Any], result: dict[str, Any]) -> None:
-        """Cache a successful analysis of a trace, or remember a failure the same trace reproduces."""
-        if result.get("status") in ("ok", "succeeded"):
-            self.shared_state.record_trace_analyze(payload, result)
-        else:
-            remember_trace_failure(self.shared_state, payload, result)
-
-    def _record_trace_analyze_on_timeline(
-        self,
-        *,
-        request_msg: Any,
-        source: str,
-        payload: dict[str, Any],
-        result: dict[str, Any],
-        cache_hit: bool,
-    ) -> None:
-        """Mirror a bus-requested analysis onto the visit that was running.
-
-        An analysis dispatched this way opens no roofline event of its own, so
-        without this the snapshot counter it advanced has nothing on the
-        timeline to account for it.
-        """
-        from hyperloom.inference_optimizer.breakdown.recorder.kernel_event_rows import record_trace_analyze_request
-        from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import TraceAnalyzeRun
-
-        record_trace_analyze_request(
-            macro_cycle=int(self.shared_state.macro_cycle or 0),
-            run=TraceAnalyzeRun(
-                run_id=str(getattr(request_msg, "msg_id", "") or ""),
-                status=str(result.get("status") or ""),
-                result=result,
-                requested_by=source,
-                request_msg_id=str(getattr(request_msg, "msg_id", "") or ""),
-                trace_input=str(payload.get("trace_path") or payload.get("trace_input") or ""),
-                top_k=payload.get("top_k"),
-                snapshot=self.shared_state.last_trace_analyze,
-                cache_hit=cache_hit,
-            ),
-        )
-
     async def _reply(self, request_msg: Message, result: dict[str, Any], *, source: str) -> None:
         """Answer a request on the bus with *result*, logging it for FAILURE RECOVERY when it failed.
 
@@ -792,13 +486,11 @@ class IntentRouter(CoordinatorCollaborator):
                 request_msg.from_agent,
                 "response",
                 {
-                    "in_reply_to": request_msg.msg_id,
                     "kind": f"{kind}_done",
                     "status": status,
                     "result": result,
                     "source": source,
                 },
-                in_reply_to=request_msg.msg_id,
             )
         )
         if status.lower() in ("failed", "error"):
@@ -821,17 +513,6 @@ class IntentRouter(CoordinatorCollaborator):
         )
         await self.bus.append_and_seq(request_msg)
 
-        if target_agent != "kernel_agent":
-            await self._reply(
-                request_msg,
-                {
-                    "status": "failed",
-                    "error_class": "unknown_target_agent",
-                    "error": f"no handler registered for target_agent={target_agent!r}",
-                },
-                source=_AUTO_REJECT,
-            )
-            return
         if not bool(self.shared_state.kernel_enabled):
             await self._reply(
                 request_msg,
@@ -843,19 +524,7 @@ class IntentRouter(CoordinatorCollaborator):
                 source=_AUTO_REJECT,
             )
             return
-        handler = KERNEL_REQUEST_HANDLERS.get(kind)
-        if handler is None:
-            await self._reply(
-                request_msg,
-                {
-                    "status": "failed",
-                    "error_class": "unknown_kernel_kind",
-                    "error": f"no programmatic handler for kind={kind!r}",
-                    "valid_kinds": sorted(KERNEL_REQUEST_HANDLERS),
-                },
-                source=_AUTO_REJECT,
-            )
-            return
+        handler = KERNEL_REQUEST_HANDLERS[kind]
         params = intent.payload.get("params") or {}
         request = KernelRequest(request_msg, kind, {**intent.payload, **params})
         outcome = remembered_outcome(self, request)
@@ -864,24 +533,10 @@ class IntentRouter(CoordinatorCollaborator):
             if outcome is None:
                 return
         await self._reply(request_msg, outcome.result, source=outcome.reply_source)
-        await self._record_kernel_outcome(request, outcome, requested_by=source)
+        await self._record_kernel_outcome(request, outcome.result)
 
-    async def _record_kernel_outcome(
-        self, request: KernelRequest, outcome: KernelRequestOutcome, *, requested_by: str
-    ) -> None:
-        """Fold what a kernel request produced back into shared state and onto the trajectory timeline."""
-        result = outcome.result
-        if request.kind == "trace_analyze":
-            if not outcome.from_cache:
-                self._record_trace_analyze_outcome(request.payload, result)
-                self.shared_state.save(self.session_dir)
-            self._record_trace_analyze_on_timeline(
-                request_msg=request.message,
-                source=requested_by,
-                payload=request.payload,
-                result=result,
-                cache_hit=outcome.from_cache,
-            )
+    async def _record_kernel_outcome(self, request: KernelRequest, result: dict[str, Any]) -> None:
+        """Fold what a kernel request produced back into shared state."""
         if request.kind != "integrate":
             return
         if result.get("status") != "skipped":
@@ -942,11 +597,11 @@ class IntentRouter(CoordinatorCollaborator):
         )
 
     async def _handle_prune_branch(self, source: str, intent: Intent) -> None:
-        """Cancel a family's queued tasks and, unless ``scope`` is ``queued``, retire the family; running tasks continue."""
+        """Cancel a family's queued tasks and, for ``scope='family'`` (the default), retire it; running tasks continue."""
         family = intent.payload["family"]
         reason = str(intent.payload.get("reason") or "prune_branch")
-        scope = str(intent.payload.get("scope") or PRUNE_BRANCH_SCOPE_FAMILY).strip()
-        drain_only = scope == PRUNE_BRANCH_SCOPE_QUEUED
+        scope = str(intent.payload.get("scope") or _PRUNE_SCOPE_FAMILY).strip()
+        drain_only = scope != _PRUNE_SCOPE_FAMILY
         if not drain_only and self.shared_state.add_pruned_family(family):
             self.shared_state.save(self.session_dir)
         # A catalogue family names its member actions; any other value names a single action kind.
@@ -991,7 +646,7 @@ class IntentRouter(CoordinatorCollaborator):
             await self.record_policy_denied(source, intent, denied)
             return
         # Deferred: the next compute_next_phase acts on the hint.
-        self.shared_state.set_pending_escalate_hint(hint)
+        self.shared_state.pending_escalate_hint = hint
         self.shared_state.save(self.session_dir)
 
     async def _handle_send_message(self, source: str, intent: Intent) -> None:
@@ -1019,9 +674,8 @@ class IntentRouter(CoordinatorCollaborator):
     ) -> None:
         """Record a PolicyGate denial.
 
-        Publishes a ``policy_denied`` observation and records the denial streak.
-        The streak is a fact for LLM self-correction only: there is no
-        auto-prune and no ``policy_loop`` stop triggered from it.
+        Logs it, publishes a ``policy_denied`` observation to the denied agent
+        and files a denial row on the open phase event.
 
         Args:
             source (str): The agent whose intent was denied.
@@ -1054,26 +708,13 @@ class IntentRouter(CoordinatorCollaborator):
             )
         )
         resolved_action = action_name or str((intent.payload or {}).get("action_name") or "")
-        # Streak counter is a fact for LLM self-correction only; the system does not auto-prune or stop on it.
-        self.shared_state.record_policy_denial(
-            action_name=resolved_action,
-            rule=str(denied.rule or ""),
-            hint=str(denied.hint or ""),
-            intent_type=intent.type.value,
-            intent_payload=intent.payload,
-        )
         from hyperloom.inference_optimizer.breakdown.recorder import phase_event
         from hyperloom.inference_optimizer.breakdown.recorder.phase_records import PhaseCycle, PhaseDenial
 
-        payload = intent.payload or {}
-        proposal_msg_id = (
-            payload.get("proposal_msg_id") or payload.get("target_proposal_msg_id") or payload.get("proposal_id")
-        )
         phase_event.record_denial(
             PhaseDenial(
                 at=PhaseCycle(str(self.shared_state.phase or ""), int(self.shared_state.macro_cycle or 0)),
                 actor=source,
-                proposal_msg_id=str(proposal_msg_id) if proposal_msg_id else None,
                 action=resolved_action,
                 rule=str(denied.rule or ""),
                 hint=str(denied.hint or ""),

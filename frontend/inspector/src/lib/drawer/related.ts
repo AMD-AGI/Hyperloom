@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The records related to a drawer selection: a task's bus events, specialist round and journal entries; an event's
-// parent, replies and critic verdicts; a node's traffic and tasks.
+// task; a node's traffic and tasks.
 
 import type { StreamItems } from "../streams";
 import type { Round } from "../tabs/rows";
@@ -30,22 +30,10 @@ export function taskRelated(id: string, view: View, streams: StreamItems): TaskR
   };
 }
 
-export interface EventRelated {
-  parent: StreamItem | null;
-  replies: StreamItem[];
-  reviews: StreamItem[];
-  task: Task | null;
-}
-
-export function eventRelated(e: StreamItem, view: View, streams: StreamItems): EventRelated {
-  const id = e.msg_id;
+/** The task a bus event's payload names, if the view has it. */
+export function eventTask(e: StreamItem, view: View): Task | null {
   const tid = payloadTask(e);
-  return {
-    parent: e.in_reply_to ? (streams.event.find((x) => x.msg_id === e.in_reply_to) ?? null) : null,
-    replies: id ? streams.event.filter((x) => x.in_reply_to === id) : [],
-    reviews: id ? streams.review.filter((r) => r.target_proposal_msg_id === id) : [],
-    task: tid ? (view.tasks.find((t) => t.task_id === tid) ?? null) : null,
-  };
+  return tid ? (view.tasks.find((t) => t.task_id === tid) ?? null) : null;
 }
 
 export interface NodeRelated {

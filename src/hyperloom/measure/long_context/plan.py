@@ -11,16 +11,17 @@ the toolbox asked for it.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from hyperloom.measure.docs import SHA256_RE, DocumentError, Reader
-from hyperloom.measure.short_prompts.plan import KEY_RE
 
 __all__ = [
     "DEFAULT_CONCURRENCY",
     "DEFAULT_MAX_NEW_TOKENS",
     "DEFAULT_PHASE_CAP_SEC",
+    "KEY_RE",
     "LENGTH_BOUND",
     "LONG_CONTEXT_DIR",
     "MAX_LENGTH",
@@ -48,6 +49,8 @@ LENGTH_BOUND = 131072
 _MAX_CONCURRENCY = 64
 _MAX_TRIGGER_LINES = 32
 _MAX_TRIGGER_CHARS = 200
+#: A prompt set's key: the name of its entry in the runner cache, a plain name and never a path.
+KEY_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 
 def _trigger_line(value: Any, path: str) -> str:

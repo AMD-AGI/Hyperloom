@@ -31,12 +31,11 @@ from ._subprocess_kill import (
     RoundWatch,
     run_with_session_kill,
 )
-from .benchmark_result import harvest_leaked_artifacts
 from .workload._agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME, AgentxCheckpoint
 from .workload._agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS, refuse_cacheless_agentx_baseline
 from ._failed_step import failed_step_error_class
 from ._round_folder import RoundFolder, is_round_folder, read_round_launch
-from ._suite.config import CHECK_SERVER_ENVS, fixed_workload
+from ._suite.config import fixed_workload
 from ._suite.rounds import (
     SERVER_CPUS_ENV,
     TOOL_CACHE_ENV,
@@ -67,7 +66,6 @@ __all__ = [
     "is_patched_copy",
     "lay_tracelens_patch",
     "CONTEXT_COPY_REFUSAL",
-    "CHECK_SERVER_ENVS",
     "BenchmarkTarget",
     "COOPERATIVE_REAP_BUDGET_SEC",
     "GridLaunch",
@@ -99,7 +97,6 @@ __all__ = [
     "external_agentx_config",
     "fixed_workload",
     "grid_run_dirs",
-    "harvest_leaked_artifacts",
     "is_executable",
     "is_round_folder",
     "materialize_benchmark_config",

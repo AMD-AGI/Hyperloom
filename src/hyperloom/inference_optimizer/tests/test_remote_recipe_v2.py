@@ -53,8 +53,8 @@ from hyperloom.orchestrator.knowledge.remote_recipe.values import (
     has_replay_material,
 )
 from hyperloom.orchestrator.knowledge.recipe_journal import RecipeJournalCollaborator
+from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
 from hyperloom.orchestrator.knowledge.remote_publish import remote_result_type
-from hyperloom.orchestrator.loop.writeback import WritebackCollaborator
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.inference_optimizer.breakdown.recorder import close_out as _close_out
 from hyperloom_common import kb_store
@@ -195,7 +195,6 @@ def _state(tmp_path: Path) -> SimpleNamespace:
                 "tput": 130.0,
             },
         ],
-        gemm_tuning_attempts=[{"status": "failed", "decision": "REVERT", "error": "must not be persisted"}],
         last_gemm_tuning={"status": "ok", "decision": "KEEP", "tuned_file": str(tuned)},
         last_fusion={
             "status": "ok",
@@ -245,7 +244,6 @@ def test_build_remote_knowledge_publishes_config_and_kernel_from_state(tmp_path:
     assert not any(item.path.startswith("files/") for item in bundle.artifacts)
     assert isinstance(value["kernel"]["gemm"], dict)
     assert len(value["kernel"]["gemm"]["optimizations"]) == 1
-    assert "must not be persisted" not in json.dumps(value["kernel"]["gemm"])
     assert isinstance(value["kernel"]["fusion"], dict)
     assert len(value["kernel"]["fusion"]["items"]) == 1
     assert isinstance(value["kernel"]["rewrite"], dict)
@@ -2313,19 +2311,6 @@ def test_non_overlay_owner_patch_ref_fails_before_publish(
         )
 
 
-def test_missing_workspace_does_not_scan_current_directory(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "unrelated.diff").write_text("unrelated", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-
-    sources, missing = WritebackCollaborator._keep_patch_sources({}, None)
-
-    assert sources == []
-    assert missing == []
-
-
 def test_orphaned_required_staged_file_fails_close(tmp_path: Path) -> None:
     patch = tmp_path / "orphan.patch"
     patch.write_text("orphan", encoding="utf-8")
@@ -2835,7 +2820,7 @@ def test_remote_adapter_pages_history_then_materializes_l2_donor(
     assert patch_kb.read_patches() == [patch_ref]
 
 
-def test_remote_adapter_forwards_hardware_in(tmp_path: Path) -> None:
+def test_remote_adapter_search_translates_the_labels_it_is_given(tmp_path: Path) -> None:
     class _Remote:
         def __init__(self) -> None:
             self.kwargs = {}
@@ -2850,16 +2835,18 @@ def test_remote_adapter_forwards_hardware_in(tmp_path: Path) -> None:
         tmp_path / "unused",
     )
 
-    assert (
-        adapter.search(
-            label_match={"framework_name": "sglang"},
-            hardware_in=["mi300x", "mi325x"],
-        )
-        == []
-    )
-    assert remote.kwargs["hardware_in"] == ["mi300x", "mi325x"]
+    assert adapter.search(label_match={"framework_name": "sglang"}) == []
+    assert set(remote.kwargs) == {"scheme", "match", "offset", "limit"}
     assert remote.kwargs["match"] == {"framework_name": "sglang"}
     assert remote.kwargs["scheme"] == "inference"
+
+
+def test_build_remote_knowledge_records_the_session_cards_gfx_arch(tmp_path: Path, monkeypatch) -> None:
+    publish_card(monkeypatch, MI325X_CARD)
+    bundle = _build(_state(tmp_path), tmp_path / "files")
+
+    assert bundle.knowledge["gfx_arch"] == "gfx942"
+    assert knowledge_to_warm_recipe({"knowledge": bundle.knowledge})["gfx_arch"] == "gfx942"
 
 
 def test_remote_adapter_searches_agentx_identity_scheme(tmp_path: Path) -> None:

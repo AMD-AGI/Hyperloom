@@ -26,8 +26,7 @@ async def test_an_agentx_session_plans_points_through_the_agentx_launch_override
         workload_kind=WorkloadKind.AGENTX,
     )
 
-    await rig.toolbox.submit_test(req(server_args="--max-running-requests 77", concurrency=(8, 64)))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(server_args="--max-running-requests 77", concurrency=(8, 64)))
 
     points = [yaml.safe_load(path.read_text()) for path in rig.executor.jobs[0].environment.points]
     assert [point["benchmark"]["envs"]["CONC"] for point in points] == [8, 64]

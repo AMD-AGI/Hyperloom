@@ -247,7 +247,6 @@ def test_token_tab_chart_and_download(page):
     chart = page.locator(TOKENS.chart)
     expect(chart.locator("path")).not_to_have_count(0)
     expect(page.locator(TOKENS.agents)).to_contain_text("orchestration")
-    expect(page.locator(TOKENS.agents)).to_contain_text("critic")
     assert page.locator(TOKENS.download).get_attribute("href") == "api/tokens?download=1"
     expect(page.locator(TOKENS.download)).to_have_text("Download receipt in JSON")
     expect(page.locator(TOKENS.cost)).to_contain_text("0.016")

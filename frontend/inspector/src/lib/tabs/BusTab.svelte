@@ -18,7 +18,6 @@
     { head: "time", text: (e) => fmtTime(tsOf(e)) },
     { head: "from → to", text: (e) => `${e.from_agent} → ${e.to_agent}` },
     { head: "topic", text: (e) => e.topic },
-    { head: "reply to", text: (e) => e.in_reply_to, cls: "mono" },
     { head: "payload", text: (e) => preview(e.payload), cls: "trunc mono" },
   ];
 </script>

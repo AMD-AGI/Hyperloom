@@ -1,6 +1,6 @@
 <!-- SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc. -->
 <!-- SPDX-License-Identifier: MIT -->
-<!-- The prompt and response of one LLM call. Orchestration and critic calls are looked up by call id; specialist
+<!-- The prompt and response of one LLM call. Orchestration calls are looked up by call id; specialist
      calls by task and turn, which the server resolves from conversations.jsonl or the specialist's process.log. -->
 <script lang="ts">
   import { fade } from "svelte/transition";

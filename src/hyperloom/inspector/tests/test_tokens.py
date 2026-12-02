@@ -193,7 +193,7 @@ def test_ledger_rows_sit_at_request_time_in_their_phase(session_dir):
     got = [(e["call_id"], e["t"], e["node"], e["phase"], e["total"], e["status"]) for e in events]
     assert got == [
         ("c1", T0 + 606, "orchestration", "PRELUDE", 1200, "ok"),
-        ("c2", T0 + 632, "critic", "PRELUDE", 900, "ok"),
+        ("c2", T0 + 632, "orchestration", "PRELUDE", 900, "ok"),
         ("c3", T0 + 718, "orchestration", "SYSTEM", 550, "error"),
     ]
     assert events[-1]["cumulative"]["total"] == 2650
@@ -258,13 +258,13 @@ def test_view_series_adds_up_and_replay_cuts_at_the_clock(session_dir):
     assert view["by_node"]["spec:perf_model"]["calls"] == 3
     assert view["by_component"]["orchestration"] == {
         **dict.fromkeys(KINDS, 0),
-        "input": 1500,
-        "output": 250,
-        "total": 1750,
-        "calls": 2,
+        "input": 2300,
+        "output": 350,
+        "total": 2650,
+        "calls": 3,
         "errors": 1,
         "web_searches": 0,
-        "cost_usd": round((1500 * 4 + 250 * 20) / 1e6, 6),
+        "cost_usd": round((2300 * 4 + 350 * 20) / 1e6, 6),
         "unpriced": 0,
         "no_model": 0,
         "no_price": 0,
@@ -560,15 +560,17 @@ def test_the_writer_tells_whether_a_row_counts_by_the_openai_protocol(tmp_path, 
 
 
 def test_a_model_with_no_price_is_unpriced_and_the_rest_still_cost(session_dir):
-    _add_ledger(session_dir, [{"component": "critic", "model": "Qwen3.8-27B", "input_tokens": 70, "ts": iso(T0 + 640)}])
+    _add_ledger(
+        session_dir, [{"component": "orchestration", "model": "Qwen3.8-27B", "input_tokens": 70, "ts": iso(T0 + 640)}]
+    )
     w = _live(session_dir)
     view = w.snapshot()["tokens"]
     assert view["totals"]["cost_usd"] == pytest.approx(LEDGER_USD)
     assert view["totals"]["unpriced"] == 1
     qwen = view["by_model"]["Qwen3.8-27B"]
     assert (qwen["cost_usd"], qwen["no_price"], qwen["no_model"]) == (None, 1, 0)
-    critic = view["by_node"]["critic"]
-    assert (critic["cost_usd"], critic["unpriced"]) == (pytest.approx((800 * 4 + 100 * 20) / 1e6), 1)
+    orchestration = view["by_node"]["orchestration"]
+    assert (orchestration["cost_usd"], orchestration["unpriced"]) == (pytest.approx(LEDGER_USD), 1)
     assert view["totals"]["no_price"] == 1 and view["totals"]["no_model"] == 0
     assert view["pricing"]["unpriced"] == {"Qwen3.8-27B": {"calls": 1, "total": 70}}
     assert w.token_document()["events"][-1]["cumulative"]["cost_usd"] == pytest.approx(LEDGER_USD)

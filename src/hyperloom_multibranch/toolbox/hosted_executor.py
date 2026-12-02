@@ -87,7 +87,6 @@ from hyperloom_multibranch.toolbox.attempts import (
     carries_request_classes,
 )
 from hyperloom_multibranch.toolbox.reverify import (
-    first_consistency_difference,
     first_hash_difference,
     first_request_classes_difference,
     first_value_difference,
@@ -95,7 +94,6 @@ from hyperloom_multibranch.toolbox.reverify import (
 )
 from hyperloom_multibranch.toolbox import long_context
 from hyperloom_multibranch.toolbox.merge_smoke import MERGE_SMOKE, SMOKE_NOT_RUN, MergeSmoke, SmokeNotRun
-from hyperloom_multibranch.toolbox.short_prompts import consistency_of, rederive
 from hyperloom_multibranch.toolbox.table_hits import read_table_hits, runtime_findings
 from hyperloom_multibranch.toolbox.timing_lines import read_test_timing_lines
 from inference_suite import StagingError, normalised_manifest
@@ -232,7 +230,6 @@ class HostedExecutor:
         result = self._result(request, accepted, call, outcome, _Span(started, self._clock()))
         result = await self._with_table_hits(result, accepted, call)
         result = await self._with_timing_lines(result, call)
-        result = await self._with_short_prompts(result, accepted, call)
         result = await self._with_long_context(result, accepted, call)
         return await self._with_request_classes(result, request, outcome, call)
 
@@ -301,7 +298,6 @@ class HostedExecutor:
             return (
                 _unlike_bundle(result, derived, landed)
                 or _unlike_classes(result, derived, landed)
-                or _unlike_consistency(result, landed)
                 or _unlike_long_context(result, landed)
                 or _unlike_checkpoint(result, landed)
                 or _unlike_jit_cache(result, derived)
@@ -358,7 +354,6 @@ class HostedExecutor:
             ),
             avoid_nodes=tuple(job.avoid_nodes),
             attachments=request.attachments if request.kind is TestKind.REPRO else (),
-            short_prompts=accepted.short_prompts,
             long_context=accepted.long_context,
             checkpoint=accepted.checkpoint,
             session_facts=self._session_facts,
@@ -436,18 +431,6 @@ class HostedExecutor:
         component = native_component(self._session_facts.base_launch.framework)
         lines = await asyncio.to_thread(read_test_timing_lines, component, Path(call.output_dir))
         return replace(result, timing_lines=lines)
-
-    async def _with_short_prompts(
-        self, result: TestResult, accepted: AcceptedMeasurement, call: TestCall
-    ) -> TestResult:
-        """``result`` with the short-prompt consistency check the test ran, read from its landed outputs (its processes
-        compared with each other); a test that asked for none, or did not succeed, carries none. An incomplete check is
-        recorded as it is and leaves the test's validity alone."""
-        plan = accepted.short_prompts
-        if plan is None or result.validity is not Validity.SUCCEEDED:
-            return result
-        check = await asyncio.to_thread(consistency_of, plan, Path(call.output_dir))
-        return replace(result, short_prompt_consistency=check)
 
     async def _with_long_context(self, result: TestResult, accepted: AcceptedMeasurement, call: TestCall) -> TestResult:
         """``result`` with the long-context check the test ran, read from its landed outputs; a test that asked for none, or
@@ -625,15 +608,6 @@ def _ruling(request_id: str, call: TestCall, landed: Path | None) -> AgentxCheck
     if ruling is None:
         log.warning("agentx_checkpoint: %s ran under the checkpoint and it ruled on none", request_id)
     return ruling
-
-
-def _unlike_consistency(result: TestResult, landed: Path) -> str | None:
-    """The first field of the short-prompt check ``result`` records that the verified bundle's outputs do not support.
-
-    A record that holds none is not checked: it makes no claim.
-    """
-    recorded = result.short_prompt_consistency
-    return None if recorded is None else first_consistency_difference(result, rederive(recorded, landed))
 
 
 def _unlike_long_context(result: TestResult, landed: Path) -> str | None:
@@ -894,7 +868,7 @@ def _round_measurement(round_dir: Path) -> dict[str, Any] | None:
     if not is_round_folder(round_dir):
         return None
     try:
-        return extract_benchmark_measurement(None, workspace=round_dir)
+        return extract_benchmark_measurement(round_dir)
     except (OSError, ValueError):
         return None
 

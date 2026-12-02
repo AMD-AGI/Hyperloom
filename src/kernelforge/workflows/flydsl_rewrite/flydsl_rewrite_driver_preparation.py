@@ -372,6 +372,8 @@ async def _run_agent(
         backend.run(run_spec, usage=usage),
         timeout=watchdog_timeout_sec(turn.timeout_sec),
     )
+    if result.end_reason != "agent_stopped":
+        raise RuntimeError(f"the driver authoring session did not finish normally: {result.end_reason or 'unknown'}")
     return result.text.strip()
 
 
@@ -575,7 +577,7 @@ class _DriverAuthoring:
                     )
                     turn = _AuthoringTurn(stage, stage_driver, set(evidence), prompt, timeout_sec, [])
                     record = self.audit / f"attempt_{attempt:02d}"
-                    await self._author(turn, record)
+                    agent_failure = await self._author(turn, record)
                     crossed = _restore_write_boundary(stage, stage_driver, evidence)
                     if crossed:
                         self.prior_failure = (
@@ -590,6 +592,8 @@ class _DriverAuthoring:
                     result = self._preflight_staged_driver(attempt, record, stage_driver)
                     if result is not None:
                         return result
+                    if agent_failure:
+                        self.prior_failure = f"{agent_failure}; {self.prior_failure}"
         except (OSError, RuntimeError, ValueError) as error:
             _restore_driver(self.destination, self.original)
             return self._failure(DRIVER_PREPARATION_FAILED, f"could not prepare the isolated driver workspace: {error}")
@@ -650,8 +654,11 @@ class _DriverAuthoring:
         _ensure_agent_git_workspace(stage)
         return evidence
 
-    async def _author(self, turn: _AuthoringTurn, record: Path) -> None:
-        """Run one authoring session, recording its prompt, the driver before and after it, and how the agent ended."""
+    async def _author(self, turn: _AuthoringTurn, record: Path) -> str:
+        """Run one authoring session, recording its prompt, the driver before and after it, and how the agent ended.
+
+        Returns the failure of a session that raised, or an empty string.
+        """
         _audit_text(record, "prompt.md", turn.prompt)
         _audit_text(record, "system_prompt.md", _SYSTEM_PROMPT)
         _audit_driver(record, "driver_before.py", turn.stage_driver)
@@ -667,9 +674,11 @@ class _DriverAuthoring:
             _audit_json(
                 record, "agent_event.json", {"status": "error", "type": type(error).__name__, "error": str(error)}
             )
+            return f"the previous attempt's authoring session failed with {type(error).__name__}: {error}"
         finally:
             _audit_text(record, "agent_progress.txt", "\n".join(turn.progress_log))
             _audit_driver(record, "driver_after_agent.py", turn.stage_driver)
+        return ""
 
     def _failure(self, failure_class: str, error: str) -> DriverPreparationResult:
         return DriverPreparationResult(

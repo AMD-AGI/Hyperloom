@@ -8,8 +8,10 @@ and the environment of the server. This module reads those facts, asks :mod:`hyp
 each kind and hands the backend a :class:`~hyperloom.measure.jit.session.JitCacheSession`. Nothing here is a reason
 for a test to fail: a fact that cannot be read switches the kind that needs it off, with a note, and the test builds cold.
 
-``HYPERLOOM_JIT_CACHE`` names the cache's directory, for a runner on the store's own machine (the local toolbox sets it);
-a hosted ``measurement`` template must not set it. Without it there is no cache.
+A hosted runner never sees the store: its host serves the snapshots it asks for into the sandbox
+(:mod:`hyperloom.measure.jit.serve`), and the session reads the directory they were unpacked in (``Surroundings.served``).
+``HYPERLOOM_JIT_CACHE`` names a store the runner reads directly instead, for a runner on the store's own machine (the
+local toolbox); a hosted ``measurement`` template must not set it. Without either there is no cache.
 """
 
 from __future__ import annotations
@@ -24,7 +26,6 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from hyperloom.common.aiter_layout import image_aiter_meta
-from hyperloom_common.gpu_identity import gfx_arch_for_gpu_type
 from hyperloom.common.outside_facts import AITER_META_DIR_ENV, AITER_META_WHEEL_DIR
 from hyperloom.measure.farm import (
     Farm,
@@ -63,14 +64,13 @@ from hyperloom.measure.jit.modules import (
     touched_modules,
 )
 from hyperloom.measure.jit.native.config import BuildStoreConfigError, store_from_environment
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, sheet_builds
+from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.jit.native.needs import PACKAGE_ROOT
 from hyperloom.measure.jit.native.record import COMPILE_ENV_PREFIX, BuildRecord
 from hyperloom.measure.jit.prewarmed import unlike_prewarmed
 from hyperloom.measure.jit.session import GivenModules, JitCacheSession, KindPlan, files_below
 from hyperloom.measure.framework.table_modules import file_identity, stale_table_modules
 from hyperloom.measure.jit.store import DirJitStore
-from hyperloom.measure.round_marks import boot_parts
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
@@ -80,12 +80,11 @@ __all__ = [
     "FRAMEWORK_PYTHON_ENV",
     "JIT_CACHE_ENV",
     "STAGING_DIR",
-    "ColdStart",
     "Surroundings",
     "build_session",
     "card_arch",
-    "cold_start",
     "interpreter_identity",
+    "server_builds",
 ]
 
 JIT_CACHE_ENV = "HYPERLOOM_JIT_CACHE"
@@ -118,6 +117,8 @@ class Surroundings:
     staging: Path
     read_blob: Callable[[str], bytes]
     notes: list[str]
+    #: The directory the snapshots the host serves are unpacked in, when the host offered to serve the cache.
+    served: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -146,8 +147,10 @@ class _ModuleBuild:
 
 
 def card_arch(spec: MeasurementSpec, gpu: GpuFacts | None) -> str | None:
-    """The architecture of the card the test runs on: the one the card reports, else the sheet's GPU type's."""
-    return (gpu.gfx_arch if gpu else None) or gfx_arch_for_gpu_type(spec.hardware.gpu_type)
+    """The architecture of the card the test runs on: the one the card reports, else that of the sheet's card."""
+    if gpu is not None:
+        return gpu.card.gfx
+    return spec.hardware.card.gfx if spec.hardware.card is not None else None
 
 
 def build_session(
@@ -159,10 +162,14 @@ def build_session(
     be what runs. It is refused (``preflight_mismatch``) when this runner cannot give the test its own JIT directory.
     """
     needs_jit_dir = patches_aiter_sources(spec.environment.roots)
-    root = around.environ.get(JIT_CACHE_ENV, "").strip()
+    root = around.environ.get(JIT_CACHE_ENV, "").strip() or (str(around.served) if around.served else "")
     arch = card_arch(spec, gpu)
     if not root or arch is None:
-        why = f"{JIT_CACHE_ENV} is not set" if not root else "the GPU architecture is not known"
+        why = (
+            f"{JIT_CACHE_ENV} is not set and the host serves no cache"
+            if not root
+            else "the GPU architecture is not known"
+        )
         if needs_jit_dir:
             raise RunnerFailure(_PREFLIGHT_MISMATCH, _NEEDS_JIT_DIR.format(why=why))
         if root:
@@ -173,7 +180,7 @@ def build_session(
     inherited = {name: value for name, value in around.environ.items() if name not in spec.unset_envs}
     environment = {**inherited, **sheet}
     servers = (environment, *({**inherited, **_sheet_environment(spec, _point(path))} for path in points[1:]))
-    machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, spec.hardware.partition_mode)
+    machine = Machine(spec.image.digest, arch, spec.hardware.gpu_type, None)
     python = server_python(config, default="python3")
     inputs = _Inputs(spec, machine, environment, sheet, farm, python, around, servers, _module_build(spec, around))
     plans, disabled = _plans(inputs)
@@ -201,9 +208,7 @@ def _module_build(spec: MeasurementSpec, around: Surroundings) -> _ModuleBuild |
         raise RunnerFailure(_SPEC_REJECTED, f"{foreign[0]}: a package root whose modules no CPU build makes")
     try:
         store = store_from_environment(around.environ)
-        builds = sheet_builds(
-            tuple(NamedBuild(r.root_id, r.key, r.manifest_sha256) for r in named), store, spec.image.digest
-        )
+        builds = sheet_builds(tuple(named), store, spec.image.digest)
         record = builds.module_record(named[0].root_id)  # type: ignore[union-attr]  # sheet_builds refused None
     except (BuildStoreConfigError, NativeLayError) as exc:
         raise RunnerFailure(_SPEC_REJECTED, str(exc)) from None
@@ -296,8 +301,7 @@ def _flydsl_plan(inputs: _Inputs) -> KindPlan | str:
         for e in root.entries
         if flydsl_covers(root.import_name, e.path)
     ]
-    runtime = environment.runtime.manifest_sha256 if environment.runtime is not None else None
-    key = flydsl_key(inputs.machine, tree_identity(covered, runtime, ()), inputs.servers or (inputs.environment,))
+    key = flydsl_key(inputs.machine, tree_identity(covered, ()), inputs.servers or (inputs.environment,))
     return KindPlan(FLYDSL, key, prebuilt, _patched_read_only(inputs, "FlyDSL's"))
 
 
@@ -485,10 +489,9 @@ def _tree(inputs: _Inputs, names: frozenset[str]) -> _Tree:
     meta_roots = [root for root in environment.roots if root.import_name == AITER_META_WHEEL_DIR]
     overlay = [(e.path, e.op, e.blob or "", e.mode or "") for root in aiter_roots for e in root.entries]
     overlay += [(root.id, e.path, e.op, e.blob or "", e.mode or "") for root in meta_roots for e in root.entries]
-    runtime = environment.runtime.manifest_sha256 if environment.runtime is not None else None
     others = [root for root in environment.roots if root.import_name not in (AITER_PACKAGE, AITER_META_WHEEL_DIR)]
     touching, uncovered = _framework_patches(others, names, inputs.around.read_blob)
-    return _Tree(tree_identity(overlay, runtime, touching), uncovered)
+    return _Tree(tree_identity(overlay, touching), uncovered)
 
 
 def _framework_patches(
@@ -510,17 +513,6 @@ def _framework_patches(
     return touching, other
 
 
-@dataclass(frozen=True)
-class ColdStart:
-    """What the server's logs (``logs`` of them) say of its start: what aiter built and how long loading the weights took."""
-
-    builds: BuildLog
-    model_load_sec: float | None
-    logs: int
-
-
-def cold_start(files: Path) -> ColdStart:
-    """Read the server logs under ``files`` for the two parts of a start that the result states beside its phases."""
-    logs = server_logs(files)
-    loads = [seconds for log in logs if (seconds := boot_parts(log).weights_load) is not None]
-    return ColdStart(scan_builds(logs), max(loads, default=None), len(logs))
+def server_builds(files: Path) -> BuildLog:
+    """What the server logs under ``files`` say aiter built while the server started and ran."""
+    return scan_builds(server_logs(files))

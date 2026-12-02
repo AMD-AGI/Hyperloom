@@ -4,13 +4,13 @@
 """Compose a round's launch from its frozen base and the config's layers.
 
 The order is fixed: base, user removals, user additions, candidate removals, candidate additions, the golden layer (when
-the round applies it, or applies it less its acceptance simulation: ``real_acceptance``), the guard (the round's model path, address, GPU mask and the framework's own ready timeout), the runner's layer (with the
-framework's metrics flag when the round scrapes ``/metrics``), then the profiler layer of a profile round. A layer's
-flag beats every earlier group of the same flag; a later alias of it wins only because the engine applies the last
-one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
+the round applies it), the guard (the round's model path, address, GPU mask, the framework's own ready timeout and its crash-dump switch), the runner's layer
+(with the framework's metrics flag when the round scrapes ``/metrics``), then the profiler layer of a profile round. A
+layer's flag beats every earlier group of the same flag; a later alias of it wins only because the engine applies the
+last one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
 golden owns; such a layer is refused, not overridden, so the refusal names whose layer it was. The framework's own
-ready timeout is the exception: recipes raise it for a slow start, and a round's user layer re-states its base's
-environment, so the guard's value replaces whatever a layer below set.
+ready timeout and crash-dump switch are the exception: recipes raise the timeout for a slow start, and a round's user
+layer re-states its base's environment, so the guard's value replaces whatever a layer below set.
 
 The server runs as the framework's server module under ``server.framework_python``, the interpreter the version probe
 and the parser check run, never the base's entrypoint through ``PATH``; a native server (llama.cpp's) runs as its
@@ -26,7 +26,13 @@ import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, normalize_argv, parse_removal_specs
+from inference_suite.argv import (
+    argv_flag_occurrences,
+    canonical_flag_name,
+    is_flag,
+    normalize_argv,
+    parse_removal_specs,
+)
 from inference_suite.contracts.base_launch import BaseLaunch, EnvValue, RunnerOwned
 from inference_suite.contracts.config import GoldenUse, LaunchDelta, RunnerLayer, ServerConfig, SuiteConfig
 from inference_suite.contracts.launch import (
@@ -43,13 +49,15 @@ from inference_suite.contracts.launch import (
     VersionCheck,
 )
 from inference_suite.contracts.report import FailedStep
-from inference_suite.frameworks import Framework, ModelFileError, ServerCommand, ServerFlags, framework_facts
-from inference_suite.golden import (
-    GOLDEN_OWNED_ENV_PREFIXES,
-    golden_owned_settings,
-    is_golden_owned_flag,
-    real_acceptance,
+from inference_suite.frameworks import (
+    Framework,
+    FrameworkFacts,
+    ModelFileError,
+    ServerCommand,
+    ServerFlags,
+    framework_facts,
 )
+from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, golden_owned_settings, is_golden_owned_flag
 
 #: The mask that names the server's cards, by their machine numbers. ROCr enumerates only these, so no process of the
 #: server opens another card: under a HIP mask alone ROCr opens every GPU and keeps memory on each, which a test running
@@ -161,7 +169,7 @@ def _groups(tokens: Iterable[str]) -> list[tuple[str, tuple[str, ...]]]:
     """``tokens`` as flag groups: each flag with the values that follow it."""
     groups: list[tuple[str, list[str]]] = []
     for token in tokens:
-        if argv_flag_occurrences([token]):
+        if is_flag(token):
             groups.append((token, []))
         elif groups:
             groups[-1][1].append(token)
@@ -263,7 +271,7 @@ def _guard(
     server: ServerConfig,
     server_flags: ServerFlags,
     model: str,
-    ready_timeout_env: str | None,
+    spec: FrameworkFacts,
     boot_budget_sec: float | None,
 ) -> tuple[tuple[str, ...], dict[str, EnvValue]]:
     args = [server_flags.model, model, server_flags.host, server.host, server_flags.port, str(server.port)]
@@ -273,19 +281,12 @@ def _guard(
         GPU_MASK_ENV: ",".join(map(str, server.gpus)),
         HIP_MASK_ENV: ",".join(map(str, range(len(server.gpus)))),
     }
-    if ready_timeout_env is not None:
-        env[ready_timeout_env] = str(ready_timeout_sec(boot_budget_sec))
+    if spec.ready_timeout_env is not None:
+        env[spec.ready_timeout_env] = str(ready_timeout_sec(boot_budget_sec))
+    if spec.crash_dump_env is not None:
+        # A round's processes write no core dump (``runtime.process``): the wait would only hold the round's cards.
+        env[spec.crash_dump_env] = "0"
     return tuple(args), env
-
-
-def _golden_layer(use: GoldenUse, base: BaseLaunch) -> tuple[tuple[str, ...], Mapping[str, str]] | None:
-    """The golden layer's args and env as the round's golden ``use`` applies them on ``base``; ``None`` for none."""
-    golden = base.golden_al
-    if golden is None or use is GoldenUse.EXCLUDE:
-        return None
-    if use is GoldenUse.REAL_ACCEPTANCE:
-        return real_acceptance(golden.args, golden.env)
-    return golden.args, golden.env
 
 
 def _entrypoint_refusal(base: BaseLaunch, framework: Framework, command: ServerCommand) -> Refusal | None:
@@ -328,16 +329,15 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
     composer = _Composer(base)
     composer.apply_delta(server.user, LayerSource.USER)
     composer.apply_delta(server.candidate, LayerSource.CANDIDATE)
-    golden = _golden_layer(server.golden, base)
-    if golden is not None:
-        composer.add_args(golden[0], LayerSource.GOLDEN)
-        composer.set_env(golden[1], LayerSource.GOLDEN)
+    if server.golden is GoldenUse.APPLY and base.golden_al is not None:
+        composer.add_args(base.golden_al.args, LayerSource.GOLDEN)
+        composer.set_env(base.golden_al.env, LayerSource.GOLDEN)
     try:
         guard_args, guard_env = _guard(
             server,
             server_flags,
             spec.served_model(server.model_path),
-            spec.ready_timeout_env,
+            spec,
             config.deadlines.boot_budget_sec,
         )
     except ModelFileError as error:

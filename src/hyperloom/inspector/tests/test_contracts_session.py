@@ -42,16 +42,13 @@ _GRAPH = "graph.py"
 
 def test_inspector_reads_the_paths_session_paths_names(tmp_path: Path) -> None:
     from hyperloom.inference_optimizer.session import paths, session_paths
-    from hyperloom.inspector import session_layout
 
     session = producers.new_session(tmp_path)
     watcher = producers.watch(session)
     pairs = {
         "paths.shared_db_path_for": (watcher.db.path, paths.shared_db_path_for(session)),
         "session_paths.llm_calls_path": (watcher._llm_tail.path, session_paths.llm_calls_path(session)),
-        "session_paths.sbd_v6_timeline_dir": (watcher._timeline_files.root, session_paths.sbd_v6_timeline_dir(session)),
         "session_paths.runs_root": (watcher._benchmarks.root, session_paths.runs_root(session)),
-        "session_paths.state_path": (session / session_layout.STATE_FILE, session_paths.state_path(session)),
     }
     for producer, (inspector, written) in pairs.items():
         assert inspector == written, contract_message(producer, _WATCHER, f"Inspector reads {inspector}, not {written}")
@@ -71,16 +68,19 @@ async def test_coordinator_db_written_by_bus_and_registry_is_read(tmp_path: Path
     session = producers.new_session(tmp_path)
     async with producers.coordinator_db(session) as coord:
         task = await producers.run_task(coord, producers.TaskRun(kind="baseline", params={"domain": "d"}))
-        await producers.announce_result(coord, task, {"status": "succeeded", "output_throughput": 10.0})
+        await producers.announce_result(coord, task)
         db = CoordinatorDb(session / "storage" / "coordinator.db")
         events, tasks = db.new_events(), db.tasks()
+        writer_open = Path(f"{coord.path}-wal").exists()
     where = "collectors.py (CoordinatorDb)"
+    assert writer_open, "read while the Coordinator's connection holds the database open in WAL mode"
+    assert db.error is None, contract_message("tasks / events DDL", where, db.error)
     assert [t["task_id"] for t in tasks] == [task.task_id], contract_message("TaskRegistry", where, f"tasks: {tasks}")
     assert set(tasks[0]) <= {f.name for f in fields(Task)}, contract_message("Task / tasks DDL", where, tasks[0])
     assert tasks[0]["params"] == {"domain": "d"} and tasks[0]["history"], contract_message("Task", where, tasks[0])
     assert set(events[0]) == {f.name for f in fields(Message)}, contract_message("Message / events DDL", where, events)
     payload = events[0]["payload"]
-    assert payload["task_id"] == task.task_id and payload["result"]["output_throughput"] == 10.0, contract_message(
+    assert payload["task_id"] == task.task_id, contract_message(
         "MessageBus.append_and_seq", where, f"payload not decoded: {payload!r}"
     )
 
@@ -91,7 +91,7 @@ async def test_session_with_private_ledger_is_read_or_reported(tmp_path: Path, m
     state = producers.new_state(operator_extra_env={"HF_TOKEN": "hf_" + "a" * 30})
     async with producers.coordinator_db(session, state) as coord:
         state.save(session)
-        await producers.run_task(coord, producers.TaskRun(kind="baseline", states=()))
+        await producers.queue_task(coord, producers.TaskRun(kind="baseline"))
     watcher = producers.watch(session)
     badges = [b["text"] for b in watcher.snapshot(include_streams=False)["badges"]]
     assert watcher.tasks or any("ledger" in b for b in badges), contract_message(
@@ -110,55 +110,16 @@ async def test_session_with_private_ledger_is_read(tmp_path: Path, monkeypatch) 
     state = producers.new_state(operator_extra_env={"HF_TOKEN": "hf_" + "a" * 30})
     async with producers.coordinator_db(session, state) as coord:
         state.save(session)
-        await producers.run_task(coord, producers.TaskRun(kind="baseline", states=()))
+        await producers.queue_task(coord, producers.TaskRun(kind="baseline"))
     db_path = coord.path
     watcher = producers.watch(session)
-    where = "watcher.py (session_layout.coordinator_db)"
+    where = "collectors.py (coordinator_db)"
     assert watcher.db.path == paths.db_path_for(session) == db_path, contract_message(
         "paths.db_path_for", where, f"Inspector reads {watcher.db.path}, Hyperloom writes {db_path}"
     )
     assert [t["kind"] for t in watcher.tasks] == ["baseline"], contract_message(
         "paths.db_path_for", where, watcher.tasks
     )
-
-
-@pytest.mark.parametrize("ledger_dir", ["named", "tmpdir"])
-@pytest.mark.parametrize("recorded", ["manifest", "state", "none"])
-def test_the_inspector_s_private_db_path_is_hyperloom_s(
-    tmp_path: Path, monkeypatch, ledger_dir: str, recorded: str
-) -> None:
-    from hyperloom.inference_optimizer.session import paths
-    from hyperloom.inspector import session_layout
-
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "tmp"))
-    if ledger_dir == "named":
-        monkeypatch.setenv(paths.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
-    else:
-        monkeypatch.delenv(paths.ENV_LEDGER_DIR, raising=False)
-    session = producers.new_session(tmp_path)
-    if recorded == "manifest":
-        producers.write_manifest(session, "/models/Qwen3-8B")
-    elif recorded == "state":
-        producers.new_state().save(session)
-    pairs = {
-        "paths.private_db_path_for": (session_layout.private_db_path(session), paths.private_db_path_for(session)),
-        "paths.ledger_mark_path": (session / session_layout.LEDGER_MARK, paths.ledger_mark_path(session)),
-        "paths.ENV_LEDGER_DIR": (session_layout.ENV_LEDGER_DIR, paths.ENV_LEDGER_DIR),
-    }
-    for producer, (inspector, hyperloom) in pairs.items():
-        assert inspector == hyperloom, contract_message(producer, "session_layout.py", f"{inspector} != {hyperloom}")
-
-
-def test_a_relative_ledger_dir_is_refused_as_hyperloom_refuses_it(tmp_path: Path, monkeypatch) -> None:
-    from hyperloom.inference_optimizer.session import paths
-    from hyperloom.inspector import session_layout
-
-    monkeypatch.setenv(paths.ENV_LEDGER_DIR, "ledgers")
-    with pytest.raises(ValueError):
-        paths.private_db_path_for(tmp_path)
-    with pytest.raises(ValueError):
-        session_layout.private_db_path(tmp_path)
 
 
 # A credential of each shape Hyperloom's ``env_safety.redact_secret_values`` masks, as (text, the secret in it).
@@ -216,18 +177,6 @@ def test_redact_masks_every_hyperloom_secret_env_name() -> None:
     as_text = [n for n in sorted(BENCHMARK_SECRET_ENV_NAMES) if _VALUE in redact_text(f"{n}={_VALUE}")]
     assert not as_key and not as_text, contract_message(
         "env_safety.BENCHMARK_SECRET_ENV_NAMES", _REDACT, f"unmasked as a key: {as_key}; as NAME=value: {as_text}"
-    )
-
-
-@pytest.mark.parametrize(
-    "field", ["env", "extra_envs", "launch_env", "operator_extra_env", "environment", "environ", "envoy", "ENV", "x"]
-)
-def test_the_inspector_s_environment_fields_are_hyperloom_s(field: str) -> None:
-    from hyperloom.common.env_safety import _is_env_field
-    from hyperloom.inspector.redact import is_env_field
-
-    assert is_env_field(field) == _is_env_field(field), contract_message(
-        "env_safety._is_env_field", _REDACT, f"{field!r}: {is_env_field(field)}"
     )
 
 
@@ -318,24 +267,6 @@ def test_artifact_index_leaves_out_private_session_dirs(tmp_path: Path) -> None:
     assert not private, contract_message("paths.PRIVATE_SESSION_SUBDIRS", "artifacts.py", f"served: {private}")
 
 
-def test_the_inspector_s_private_subdirs_are_hyperloom_s() -> None:
-    from hyperloom.inference_optimizer.session import paths
-    from hyperloom.inspector import session_layout
-
-    assert session_layout.PRIVATE_SESSION_SUBDIRS == paths.PRIVATE_SESSION_SUBDIRS, contract_message(
-        "paths.PRIVATE_SESSION_SUBDIRS", "session_layout.py", session_layout.PRIVATE_SESSION_SUBDIRS
-    )
-
-
-def test_the_inspector_s_session_files_are_hyperloom_s() -> None:
-    from hyperloom.inference_optimizer.session import paths
-    from hyperloom.inspector import session_layout
-
-    assert session_layout.SESSION_FILES == paths.SESSION_FILES, contract_message(
-        "paths.SESSION_FILES", "session_layout.py (cli._is_session)", session_layout.SESSION_FILES
-    )
-
-
 def test_agent_resource_readings_are_not_an_agent() -> None:
     from hyperloom.inference_optimizer.session.session_paths import RESOURCES_RELATIVE_PATH
     from hyperloom.inspector import graph
@@ -361,11 +292,11 @@ _VARIANT_NAMES = ["mnbt_8192", "max-num-seqs=64 tp=2", "a/b", "ünï.cödé", "x
 
 @pytest.mark.parametrize("name", _VARIANT_NAMES)
 def test_variant_dir_names_are_the_grid_runner_s(name: str) -> None:
-    from hyperloom.inspector.session_layout import variant_dir_name
+    from hyperloom.inspector.watcher import variant_dir_name
     from hyperloom.orchestrator.actions.executors.grid._grid_base import _safe
 
     assert variant_dir_name(name) == _safe(name), contract_message(
-        "_grid_base._safe", "session_layout.py (variant_dir_name)", variant_dir_name(name)
+        "_grid_base._safe", "watcher.py (variant_dir_name)", variant_dir_name(name)
     )
 
 
@@ -396,8 +327,7 @@ _LEGACY_KINDS = frozenset({"kernel_opt", "kernel", "framework_agent", "framework
 # The node each LLM component of the ledger's closed vocabulary (llm_trace.VALID_COMPONENTS) is drawn on when its row
 # names no task; a component the vocabulary gains fails until it is placed here.
 _NODE_OF_COMPONENT = {
-    "orchestration": "orchestration",
-    "critic": "critic",
+    "orchestration": graph.ORCHESTRATION,
     "kernel_agent": graph.KERNEL_AGENT,
     "framework": graph.FRAMEWORK_AGENT,
     "specialist": "specialist",
@@ -468,29 +398,35 @@ def test_llm_components_map_to_deliberate_nodes() -> None:
 def test_llm_components_the_inspector_branches_on_are_written() -> None:
     from hyperloom.inference_optimizer.trace.llm_trace import VALID_COMPONENTS
 
-    branched = {*graph.LLM_ROLES, tokens._SPECIALIST, *tokens._OPENAI_WRITERS, *tokens._OPENAI_WHEN_REASONING}
+    branched = {graph.ORCHESTRATION, tokens._SPECIALIST, *tokens._OPENAI_WRITERS, *tokens._OPENAI_WHEN_REASONING}
     unknown = sorted(branched - VALID_COMPONENTS - _LEGACY_COMPONENTS)
     assert not unknown, contract_message("llm_trace.VALID_COMPONENTS", "tokens.py, graph.py", unknown)
 
 
-def test_state_keys_are_shared_state_fields() -> None:
+def test_state_keys_the_inspector_reads_are_shared_state_fields() -> None:
     from dataclasses import fields
 
     from hyperloom.orchestrator.state.shared_state import SharedState
 
-    unwritten = sorted(set(derive.STATE_KEYS) - {f.name for f in fields(SharedState)})
-    assert not unwritten, contract_message("SharedState", "derive.py (STATE_KEYS)", f"never written: {unwritten}")
+    state = producers.RecordingDict({"session_id": producers.SESSION_ID})
+    derive.state_summary(state)
+    unwritten = sorted(state.read - {f.name for f in fields(SharedState)})
+    assert not unwritten, contract_message("SharedState", "derive.py (state_summary)", f"never written: {unwritten}")
+
+
+def test_failure_packets_written_by_write_failure_are_counted(tmp_path: Path) -> None:
+    session = producers.new_session(tmp_path)
+    producers.write_failure_packet(session, "f1")
+    producers.write_failure_packet(session, "f2")
+    count = producers.watch(session).summary_at(float("inf"))["failures_count"]
+    assert count == 2, contract_message("failure_packets.write_failure", "watcher.py (_failures_by)", count)
 
 
 def test_bus_vocabulary() -> None:
-    from hyperloom.orchestrator.bus.message_bus import ROLE_SUBSCRIPTIONS, TOPIC_ALLOWLIST
+    from hyperloom.orchestrator.bus.message_bus import TOPIC_ALLOWLIST
 
     assert "delegated_result" in TOPIC_ALLOWLIST, contract_message(
-        "message_bus.TOPIC_ALLOWLIST", "watcher.py (_poll_db), explain.py", sorted(TOPIC_ALLOWLIST)
-    )
-    known = {graph.COORDINATOR, *graph.LLM_ROLES}
-    assert set(ROLE_SUBSCRIPTIONS) <= known, contract_message(
-        "message_bus.ROLE_SUBSCRIPTIONS", "graph.py (LLM_ROLES, agent_node)", sorted(set(ROLE_SUBSCRIPTIONS) - known)
+        "message_bus.TOPIC_ALLOWLIST", "explain.py", sorted(TOPIC_ALLOWLIST)
     )
 
 
@@ -583,17 +519,18 @@ _TOKENS = "tokens.py (TokenTracker)"
 _NOT_FROM_THE_LEDGER = frozenset({"web_searches"})
 
 
-# LLM components the Inspector branches on that VALID_COMPONENTS dropped: proposal_scorer left it in e9112d101 and only
-# older sessions write it (B7). Kept so their rows are still split by the OpenAI protocol.
-_LEGACY_COMPONENTS = frozenset({"proposal_scorer"})
+# LLM components the Inspector branches on that VALID_COMPONENTS dropped: proposal_scorer left it in e9112d101 and the
+# critic left it with the Critic role; only older sessions write them. Kept so their rows are still split by the
+# OpenAI protocol.
+_LEGACY_COMPONENTS = frozenset({"proposal_scorer", "critic"})
 
 
 def _write_ledger(session: Path) -> None:
     counts = {"input_tokens": 10, "output_tokens": 5}
     producers.append_ledger_row(session, component="orchestration", call_id="c1", latency_ms=2000, **counts)
-    producers.append_ledger_row(session, component="critic", model="gpt-5", reasoning_output_tokens=2, **counts)
+    producers.append_ledger_row(session, component="framework", model="gpt-5", reasoning_output_tokens=2, **counts)
     producers.append_ledger_row(session, component="specialist", task_id="t-sp", turn=1, model="m", **counts)
-    producers.append_ledger_row(session, component="critic", status="error", error_type="Timeout")
+    producers.append_ledger_row(session, component="framework", status="error", error_type="Timeout")
 
 
 def test_ledger_rows_written_by_append_llm_call_are_counted(tmp_path: Path) -> None:
@@ -602,15 +539,15 @@ def test_ledger_rows_written_by_append_llm_call_are_counted(tmp_path: Path) -> N
     watcher = producers.watch(session)
     view = watcher.tokens.view(float("inf"))
     totals = {k: view["totals"][k] for k in ("calls", "errors", "input", "output", "reasoning")}
-    # The critic row that reports reasoning is counted by the OpenAI protocol: its 2 reasoning tokens are in its 5.
+    # The framework row on a Codex model is counted by the OpenAI protocol: its 2 reasoning tokens are in its 5.
     assert totals == {"calls": 4, "errors": 1, "input": 30, "output": 13, "reasoning": 2}, contract_message(
         "llm_trace.append_llm_call / LLMCallRecord.to_row", _TOKENS, totals
     )
-    assert set(view["by_component"]) == {"orchestration", "critic", "specialist"}, contract_message(
+    assert set(view["by_component"]) == {"orchestration", "framework", "specialist"}, contract_message(
         "LLMCallRecord.component", _TOKENS, sorted(view["by_component"])
     )
     llm = derive.llm_summary(watcher.streams["llm_call"].items)
-    assert llm["critic"]["errors"] == 1 and llm["orchestration"]["latency_ms_avg"] == 2000, contract_message(
+    assert llm["framework"]["errors"] == 1 and llm["orchestration"]["latency_ms_avg"] == 2000, contract_message(
         "LLMCallRecord.status / latency_ms", "derive.py (llm_summary)", llm
     )
 
@@ -659,8 +596,37 @@ def _third_party(modules: list[str]) -> set[str]:
     return {t for t in tops if t not in sys.stdlib_module_names and t not in ours and not t.startswith("_")}
 
 
-def test_the_inspector_command_line_loads_only_the_stdlib_and_itself() -> None:
-    # ``hyperloom --help`` and ``python -m hyperloom.inspector --help`` import this; the rest waits for run_inspect.
+# What the Inspector may load from this source tree: itself, and the owners of what it reads. A pod copy carries
+# exactly these (``__main__.py``, README "In a pod"); ``hyperloom`` and ``hyperloom.inference_optimizer`` are their
+# packages' ``__init__``.
+_OWN_PACKAGES = (
+    "hyperloom.inspector",
+    "hyperloom.common",
+    "hyperloom.inference_optimizer.session",
+    "hyperloom.inference_optimizer.protocol",
+    "hyperloom_common",
+)
+
+
+def _outside_the_pod_copy(modules: list[str]) -> list[str]:
+    return [
+        m
+        for m in modules
+        if m.split(".")[0] in ("hyperloom", "hyperloom_common", "kernelforge", "inference_suite")
+        and m not in ("hyperloom", "hyperloom.inference_optimizer")
+        and not m.startswith(_OWN_PACKAGES)
+    ]
+
+
+def test_the_inspector_loads_only_what_a_pod_copy_carries() -> None:
+    loaded = _loaded_modules("hyperloom.inspector.__main__", "hyperloom.inspector.server")
+    assert not _outside_the_pod_copy(loaded), contract_message(
+        "(the Inspector's own promise)", "__main__.py", f"loads: {_outside_the_pod_copy(loaded)}"
+    )
+
+
+def test_the_inspector_command_line_loads_only_the_stdlib_the_session_layout_and_itself() -> None:
+    # ``hyperloom inspect --help`` and ``python -m hyperloom.inspector --help`` import this; the rest waits for run_inspect.
     # What the interpreter loads before any import of the probe's (``__main__``, ``sitecustomize``, the modules a
     # ``.pth`` file pulls in, such as setuptools' ``_distutils_hack``) is no import of the Inspector's.
     bare = set(_loaded_modules())
@@ -670,8 +636,8 @@ def test_the_inspector_command_line_loads_only_the_stdlib_and_itself() -> None:
         for m in loaded
         if m.split(".")[0] not in sys.stdlib_module_names
         and m not in bare
-        and m != "hyperloom"
-        and not m.startswith("hyperloom.inspector")
+        and m not in ("hyperloom", "hyperloom.inference_optimizer")
+        and not m.startswith(("hyperloom.inspector", "hyperloom.inference_optimizer.session", "hyperloom_common"))
     ]
     assert not others, contract_message("(the Inspector's own promise)", "cli.py, __main__.py", f"loads: {others[:8]}")
 

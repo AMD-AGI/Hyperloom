@@ -20,6 +20,7 @@ from hyperloom.inspector.collectors import (
     specialist_turn,
     tail_file,
 )
+from hyperloom.inspector.tests import producers
 
 
 def test_parse_ts_forms():
@@ -78,7 +79,18 @@ def test_coordinator_db_reads_incrementally(session_dir):
 
 def test_coordinator_db_missing_file_is_empty(tmp_path):
     db = CoordinatorDb(tmp_path / "none.db")
-    assert db.new_events() == [] and db.tasks() == []
+    assert db.new_events() == [] and db.tasks() == [] and db.error is None
+
+
+async def test_reading_a_cleanly_closed_wal_database_writes_nothing_beside_it(tmp_path):
+    session = producers.new_session(tmp_path)
+    async with producers.coordinator_db(session) as coord:
+        await producers.queue_task(coord, producers.TaskRun(kind="baseline"))
+    storage = coord.path.parent
+    before = sorted(p.name for p in storage.iterdir())
+    assert before == [coord.path.name], f"the writer left side files: {before}"
+    assert [t["kind"] for t in CoordinatorDb(coord.path).tasks()] == ["baseline"]
+    assert sorted(p.name for p in storage.iterdir()) == before
 
 
 @pytest.mark.parametrize("rel", ["../x", "/etc/passwd", ".env", "runs/.env.local", "runs/../../x"])

@@ -54,7 +54,7 @@ Editable installs never build the UI: run `npm run build` by hand.
 
 ```bash
 hyperloom inspect --session-dir "$SESSION_DIR"
-# the same, needing only the inspector package:
+# the same, from a source tree that holds only what the Inspector imports (see "In a pod"):
 python3 -m hyperloom.inspector --session-dir "$SESSION_DIR"
 ```
 
@@ -64,7 +64,9 @@ Options:
 
 - `--session-dir DIR`: a session directory, or a directory above sessions (`$USER_DATA_PATH/<model>`), where the
   newest session is used.
-- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`.
+- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication: bound to
+  any other address (`0.0.0.0` included) it serves the session's prompts, logs and artifacts to anyone who can reach
+  that address, and it says so with a warning at start-up. Keep `127.0.0.1` and reach it with `kubectl port-forward`.
 - `--replay [--speed N]`: replay the session on a virtual clock from its first record, with a scrubber. Default
   speed 1.0.
 - `--history-dir DIR`: where memory and GPU samples are kept, so a restarted Inspector backfills its chart; never
@@ -78,8 +80,7 @@ Options:
 - `--llm-env-file FILE`: with `--narrate`, a dotenv file to take the narrator's LLM settings from. Without
   `--narrate` it is not read.
 - `--no-llm`: never call an LLM. Contradicts `--narrate`, and the Inspector refuses to start with both.
-- `--verbose`, `-v`: `hyperloom inspect` only. `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP
-  request.
+- `--verbose`, `-v`: `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP request.
 
 Memory and GPU samples are taken only while an Inspector runs live, and only on the optimizer's host: when the
 session's lock names another host, the Inspector samples nothing, as its own machine's figures would not be the run's.
@@ -95,7 +96,9 @@ Inspector and forward its port:
 
 ```bash
 tar -c --exclude=__pycache__ --exclude='.env*' \
-    src/hyperloom/__init__.py src/hyperloom/inspector src/hyperloom/common src/hyperloom_common \
+    src/hyperloom/__init__.py src/hyperloom/inspector src/hyperloom/common \
+    src/hyperloom/inference_optimizer/__init__.py src/hyperloom/inference_optimizer/session \
+    src/hyperloom/inference_optimizer/protocol src/hyperloom_common \
   | kubectl -n <namespace> exec -i deploy/<deployment> -- \
       sh -c 'mkdir -p /tmp/hl-insp && tar -x -C /tmp/hl-insp'
 kubectl -n <namespace> exec deploy/<deployment> -- sh -c \
@@ -104,10 +107,11 @@ kubectl -n <namespace> exec deploy/<deployment> -- sh -c \
 kubectl -n <namespace> port-forward deploy/<deployment> 8765:8765
 ```
 
-`src/hyperloom/common` holds the secret masking the Inspector applies before it serves anything, and
-`src/hyperloom_common` the price sheet the Tokens tab is priced by and the narrator's LLM client. For a replay
-next to the live view, start a second Inspector with `--port 8766 --replay --speed 600` and forward `8766:8766` as
-well.
+`src/hyperloom/common` holds the secret masking the Inspector applies before it serves anything,
+`src/hyperloom/inference_optimizer/session` the session layout it reads (where Hyperloom puts the session files and the
+coordinator database; its `protocol` package is what that imports), and `src/hyperloom_common` what both import, the
+price sheet the Tokens tab is priced by and the narrator's LLM client. For a replay next to the live view, start a
+second Inspector with `--port 8766 --replay --speed 600` and forward `8766:8766` as well.
 
 A session whose operator pins hold a credential keeps its coordinator database outside the session directory, in the
 running account's private ledger: below `HYPERLOOM_LEDGER_DIR`, else below `TMPDIR`. To see its tasks, run the
@@ -159,14 +163,22 @@ typed afterwards is about the same item until you remove its chip.
 
 - **Run information**: model, GPU, TP/EP, workload, framework and stack fingerprint, budget, phase, baseline and best
   tok/s, start and resume history, and health badges, such as a task that crashed but was recorded as succeeded, or
-  tasks that cannot be read because the coordinator database is in another account's private ledger.
-- **Harness graph**: the Coordinator, the LLM roles, executors and specialists as nodes; bus traffic, dispatch and
+  an error badge when the tasks cannot be read: the coordinator database is in another account's private ledger, or
+  a query on it fails. The failure is logged with its traceback and appears as `run.coordinator_db.error` in the
+  snapshot until the table reads again.
+- **Harness graph**: the Coordinator, the LLM agent, executors and specialists as nodes; bus traffic, dispatch and
   LLM calls as edges. A layered or force layout. Clicking a node filters the other views.
 - **Timeline**: a lane per node with task bars by health, phase bands, bus, LLM and lifecycle markers, resumes, and a
   memory and GPU strip. Idle stretches are compressed.
 - **Artifacts**: every file grouped by the node and task that produced it, with a viewer for JSON, JSONL, text and
   live-following logs, and a side-by-side diff of two text files. Profiler traces show metadata only. The list
   stops at 20,000 files, and the page says so when a session holds more.
+  - JSON and JSONL are always parsed and masked by key, whatever `mode` a request asks for; an unknown `mode` is a
+    400 error.
+  - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
+    masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
+    refused, not shown, and the `note` says so.
+  - A diff is limited to 3000 lines per file.
 - **Drawer**: graph nodes, timeline bars, tasks, bus events and LLM calls open the raw record, related records,
   artifacts and, for LLM calls, the prompt and response.
 - **Tabs** for tasks, bus events, LLM calls and the throughput journal.
@@ -203,9 +215,9 @@ What is counted:
   like) is added when the specialist ends.
 - **Token types**: `input` (uncached), `cache_write`, `cache_read`, `output` and `reasoning`. Calls over the OpenAI
   protocol report cached input inside input and reasoning inside output; the Inspector takes them out before pricing.
-  Which calls those are follows from what wrote the row: the proposal scorer always, the critic when it reports
-  reasoning, and roles and specialists on a Codex backend (models `gpt-`, `o1`, `o3`, `o4`, `codex`). A model such
-  as Kimi counts either way, depending on which of them called it.
+  Which calls those are follows from what wrote the row: agents and specialists on a Codex backend (models `gpt-`,
+  `o1`, `o3`, `o4`, `codex`) and, in older sessions, the proposal scorer always and the critic when it reports
+  reasoning. A model such as Kimi counts either way, depending on which of them called it.
 - **Model**: each call is priced as the model that answered it, so a sub-agent's turn is priced at its own model's
   rates.
 - **Time**: each call is placed when its request was sent.
@@ -245,7 +257,11 @@ Limits:
 
 ## Security
 
-- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound host.
+- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound host. It has no
+  authentication, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported
+  as "all interfaces".
+- `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
+  allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
 - Everything it serves, and everything it sends to the LLM, is redacted: secret-shaped keys and tokens are masked.
 - The narrator's POST endpoints need a JSON body of at most 4 KB, so another web page can't trigger a paid call.

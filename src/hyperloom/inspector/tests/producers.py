@@ -17,6 +17,7 @@ fails the test with its own message ("re-point this fixture"), unlike a broken c
 from __future__ import annotations
 
 import argparse
+import functools
 import importlib
 import os
 import sqlite3
@@ -61,6 +62,10 @@ _CONNECTION = Upstream("hyperloom.orchestrator.bus.storage.connection")
 _MESSAGE_BUS = Upstream("hyperloom.orchestrator.bus.message_bus")
 _TASK_REGISTRY = Upstream("hyperloom.orchestrator.state.task_registry")
 _LLM_TRACE = Upstream("hyperloom.inference_optimizer.trace.llm_trace")
+_TASK_PROGRESS = Upstream("hyperloom.inference_optimizer.trace.task_progress")
+_SUB_AGENT_RUNNER = Upstream("hyperloom.orchestrator.loop.sub_agent_runner")
+_RESOURCE_LOCK = Upstream("hyperloom.orchestrator.bus.resource_lock")
+_ROUND_STORE = Upstream("hyperloom.orchestrator.state.round_store")
 
 
 def contract_message(producer: str, inspector_file: str, detail: str) -> str:
@@ -145,37 +150,50 @@ async def coordinator_db(session_dir: Path, state: Any = None):
 
 @dataclass
 class TaskRun:
-    """One delegated task as the dispatcher runs it: created, moved through its states, its progress noted."""
+    """One delegated task: its executor reports *progress* notes while it runs and returns *result*."""
 
     kind: str
     params: dict = field(default_factory=dict)
-    states: tuple[str, ...] = ("running", "succeeded")
     progress: list[dict] = field(default_factory=list)
+    result: dict = field(default_factory=dict)
     task_id: str | None = None
 
 
-async def run_task(coord: Coordinator, run: TaskRun) -> Any:
-    """Create the task with ``TaskRegistry.create_or_return_existing``, record its progress notes with
-    ``record_progress`` once running, and move it through ``transition``; returns the final ``Task``."""
+async def queue_task(coord: Coordinator, run: TaskRun) -> Any:
+    """Create the task, still ``queued``, with ``TaskRegistry.create_or_return_existing``; returns the ``Task``."""
     key = f"contract-{run.kind}-{run.task_id or len(run.params)}"
     task, _ = await coord.tasks.create_or_return_existing(
         _TASK_REGISTRY.TaskSpec(kind=run.kind, params=run.params, idempotency_key=key, task_id=run.task_id)
     )
-    for i, state in enumerate(run.states):
-        task = await coord.tasks.transition(task.task_id, state)
-        if i == 0:
-            for note in run.progress:
-                await coord.tasks.record_progress(task.task_id, note=note)
+    return task
+
+
+async def run_task(coord: Coordinator, run: TaskRun) -> Any:
+    """Queue the task and run it with ``SubAgentRunner.run_task``, as the dispatcher does: its executor reports the
+    progress notes with ``task_progress.report_progress`` and returns ``run.result``, and the runner writes the outcome
+    on the task row. Returns the final ``Task``."""
+    task = await queue_task(coord, run)
+
+    async def executor(_ctx: Any) -> dict:
+        for note in run.progress:
+            await _TASK_PROGRESS.report_progress(**note)
+        return run.result
+
+    runner = _SUB_AGENT_RUNNER.SubAgentRunner(
+        _RESOURCE_LOCK.SqliteLeaseBackend(coord.db), coord.tasks, _ROUND_STORE.RoundStore(coord.db)
+    )
+    runner.register_executor(run.kind, executor)
+    await runner.run_task(task)
     return await coord.tasks.get(task.task_id)
 
 
-async def announce_result(coord: Coordinator, task: Any, result: dict, error: str | None = None) -> None:
+async def announce_result(coord: Coordinator, task: Any) -> None:
     """Put the ``delegated_result`` announcement on the bus with ``MessageBus.append_and_seq``.
 
     The payload is built as ``orchestrator/loop/dispatcher.py`` builds it after a task settles; that dict is a literal
     there, with no function to call.
     """
-    announcement = {"task_id": task.task_id, "kind": task.kind, "state": task.state, "result": result, "error": error}
+    announcement = {"task_id": task.task_id, "kind": task.kind, "state": task.state}
     await coord.bus.append_and_seq(_MESSAGE_BUS.Message.new("coordinator", "*", "delegated_result", announcement))
 
 
@@ -220,6 +238,11 @@ def write_journal(session_dir: Path, entries: list[dict]) -> Any:
     return journal
 
 
+def write_failure_packet(session_dir: Path, failure_id: str) -> None:
+    """One ``reports/failures/<failure_id>.json`` packet through ``failure_packets.write_failure``."""
+    Upstream("hyperloom.orchestrator.state.failure_packets").write_failure(session_dir, {"failure_id": failure_id})
+
+
 def acquire_lock(session_dir: Path) -> Any:
     """``runtime/optimizer.lock`` and ``runtime/pod_history.jsonl`` through ``SessionLock.acquire``; release it."""
     return Upstream("hyperloom.inference_optimizer.session.lock").SessionLock(session_dir).acquire()
@@ -254,10 +277,17 @@ def promote_baseline(state: Any, result: dict) -> None:
     mixin._promote_anchor_run_facts(argparse.Namespace(shared_state=state), result, {})
 
 
-def accept_variant(state: Any, name: str, accuracy: float | None) -> None:
-    """A kept variant's ``explore_search.accepted`` row through ``SharedState.record_explore_accepted``, the variant
-    carrying the keys the explore executor's KEEP row gives it (a literal in ``explore.py``), stamped now."""
-    state.record_explore_accepted({"name": name, "fingerprint": f"fp-{name}", "accuracy": accuracy})
+def keep_variant(state: Any, name: str, accuracy: float | None) -> None:
+    """A kept explore variant's ``optimization_stack`` row through ``CurrentBestLiftMixin._append_stack_entry``, the
+    stack's one append, its *accuracy* the promoting lane's verdict (``None``: not gated), stamped now. The mixin's
+    request and launch tuples are private; they are what ``_lift_current_best`` builds."""
+    lift = Upstream("hyperloom.orchestrator.loop._current_best_lift")
+    mixin = lift.CurrentBestLiftMixin
+    host = argparse.Namespace(shared_state=state)
+    host._stack_entry = functools.partial(mixin._stack_entry, host)
+    host._variant_authorship = functools.partial(mixin._variant_authorship, host)
+    request = lift._LiftRequest("explore", 1000.0, {"name": name, "accuracy": accuracy}, "", {})
+    mixin._append_stack_entry(host, request, lift._ResolvedLaunch(name, "", "", "", False), None)
 
 
 def record_baseline(session_dir: Path, task_id: str, measured: dict) -> None:

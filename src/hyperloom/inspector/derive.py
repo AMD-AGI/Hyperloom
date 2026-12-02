@@ -36,7 +36,6 @@ STATE_KEYS = (
     "precision",
     "framework",
     "framework_version",
-    "agent_last_active",
     "cumulative_gain_validated",
 )
 
@@ -45,6 +44,8 @@ _CRASHED = "crashed"
 _FAILED = "failed"
 _RUNNING = "running"
 _BASELINE = "baseline"
+# The task kind whose kept variants carry the accuracy the uplift panel shows.
+_EXPLORE_ACTION = "explore"
 # Severity levels of the top-of-page badges.
 _LEVEL_ERROR = "error"
 _LEVEL_WARN = "warn"
@@ -69,7 +70,6 @@ def state_summary(state: dict | None) -> dict:
     out = {k: state.get(k) for k in STATE_KEYS if k in state}
     best = state.get("current_best") or {}
     out["current_best"] = {k: best.get(k) for k in ("action", "hot_tput", "cold_tput", "e2el_mean_ms")}
-    out["failures_count"] = len(state.get("failures") or [])
     out["model_warnings"] = [
         w.get("detail", w) if isinstance(w, dict) else w for w in (state.get("model_warnings") or [])
     ][:10]
@@ -133,6 +133,20 @@ def task_health(
     if health == "ok" and specialist_reason and _subprocess_failed(specialist_reason):
         health, reason = _CRASHED, specialist_reason
     return {"health": health, "reason": reason}
+
+
+def recorded_result(history: list | None, parse_ts) -> dict | None:
+    """What a task's executor returned and when it was recorded, ``{"result", "t"}``; ``None`` before it ended.
+
+    The runner records the outcome as the ``evidence`` of a history entry (``task_registry.recorded_outcome`` reads it
+    the same way: the latest entry that has one).
+    """
+    for entry in reversed(history or []):
+        evidence = entry.get("evidence") if isinstance(entry, dict) else None
+        outcome = evidence.get("outcome") if isinstance(evidence, dict) else None
+        if isinstance(outcome, dict):
+            return {"result": outcome.get("result"), "t": parse_ts(entry.get("ts"))}
+    return None
 
 
 def task_state_at(task: dict, clock: float, parse_ts) -> dict | None:
@@ -232,16 +246,6 @@ def budget(summary: dict) -> dict:
     used = float(summary.get("elapsed_charged_sec") or 0.0)
     total = float(summary.get("max_minutes") or 0.0) * 60.0
     return {"used_sec": used, "total_sec": total, "pct": round(100.0 * used / total, 1) if total else None}
-
-
-def agent_staleness(summary: dict, now: float, stale_after_sec: float) -> list[dict]:
-    """Each agent's quiet time at *now* (the clock, or the run's end once it has ended), stale past *stale_after_sec*."""
-    out = []
-    for agent, ts in (summary.get("agent_last_active") or {}).items():
-        if isinstance(ts, (int, float)):
-            age = max(0.0, now - ts)
-            out.append({"agent": agent, "age_sec": round(age), "stale": age > stale_after_sec})
-    return out
 
 
 def throughput_series(journal: dict | None) -> list[dict]:
@@ -367,14 +371,14 @@ def baseline_point(timeline: Any, parse_ts, read_raw) -> dict | None:
 
 def accuracy_results(state: dict, parse_ts) -> dict:
     """The accuracy a run's state.json records, as fractions: the baseline's (``baseline_accuracy``, 0 until one is
-    measured) and each kept variant's with the time it was measured (the ``explore_search.accepted`` rows; a variant
-    that was never gated has none). Reverted variants' accuracy is not kept there."""
+    measured) and each kept variant's with the time it was kept (the ``explore`` rows of ``optimization_stack``; a
+    variant that was never gated has none). Reverted variants' accuracy is not kept there."""
     base = state.get("baseline_accuracy")
-    rows = (state.get("explore_search") or {}).get("accepted") or []
+    rows = state.get("optimization_stack") or []
     variants = [
-        {"variant": row.get("name"), "value": float(row["accuracy"]), "t": parse_ts(row.get("ts"))}
+        {"variant": row.get("variant_name"), "value": float(row["accuracy"]), "t": parse_ts(row.get("ts"))}
         for row in rows
-        if isinstance(row, dict) and _numbers(row.get("accuracy"))
+        if isinstance(row, dict) and row.get("action") == _EXPLORE_ACTION and _numbers(row.get("accuracy"))
     ]
     return {"baseline": float(base) if _numbers(base) and base > 0 else None, "variants": variants}
 
@@ -414,7 +418,7 @@ def best_throughput(current: dict, results: list[tuple[str, Any]], series: list[
     return {**current, "hot_tput": tput, "action": action, "source": source}
 
 
-def health_badges(summary: dict, tasks: list[dict], memory: dict, agents: list[dict]) -> list[dict]:
+def health_badges(summary: dict, tasks: list[dict], memory: dict) -> list[dict]:
     """Top-of-page warnings, most severe first."""
     badges = []
     crashed = [t for t in tasks if t.get("health") == _CRASHED]
@@ -442,7 +446,4 @@ def health_badges(summary: dict, tasks: list[dict], memory: dict, agents: list[d
         badges.append({"level": _LEVEL_WARN, "text": f"crash_count={summary['crash_count']}"})
     if summary.get("degraded_mode"):
         badges.append({"level": _LEVEL_INFO, "text": "degraded mode (model warnings)"})
-    stale = [a["agent"] for a in agents if a.get("stale")]
-    if stale and not summary.get("stop_reason"):
-        badges.append({"level": _LEVEL_WARN, "text": "agents idle: " + ", ".join(stale)})
     return badges

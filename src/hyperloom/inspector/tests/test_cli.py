@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 
 import pytest
 
-from hyperloom.inference_optimizer.cli.parser import _build_parser
-from hyperloom.inspector.cli import resolve_session_dir, run_inspect
+from hyperloom.inspector.cli import add_inspect_arguments, resolve_session_dir, run_inspect
 
 
 def _session(path, mtime):
@@ -49,8 +49,10 @@ def test_no_session_is_an_error(tmp_path):
 
 
 def test_parser_defaults_and_missing_session(tmp_path, capsys):
-    args = _build_parser().parse_args(["inspect", "--session-dir", str(tmp_path)])
-    assert (args.command, args.host, args.port, args.replay, args.speed) == ("inspect", "127.0.0.1", 8765, False, 1.0)
+    parser = argparse.ArgumentParser()
+    add_inspect_arguments(parser)
+    args = parser.parse_args(["--session-dir", str(tmp_path)])
+    assert (args.host, args.port, args.replay, args.speed, args.verbose) == ("127.0.0.1", 8765, False, 1.0, 0)
     assert (args.history_dir, args.no_history) == (None, False)
     assert (args.token_dir, args.no_token_file) == (None, False)
     assert run_inspect(args) == 2
@@ -59,8 +61,10 @@ def test_parser_defaults_and_missing_session(tmp_path, capsys):
 
 @pytest.mark.parametrize("flag", ["--prices", "--prices-header", "--prices-patch", "--price", "--prices-merge"])
 def test_inspect_takes_no_price_flags(tmp_path, capsys, flag):
+    from hyperloom.inspector.__main__ import main
+
     with pytest.raises(SystemExit) as info:
-        _build_parser().parse_args(["inspect", "--session-dir", str(tmp_path), flag, "https://gw.example/"])
+        main(["--session-dir", str(tmp_path), flag, "https://gw.example/"])
     assert info.value.code == 2 and flag in capsys.readouterr().err
 
 
@@ -71,18 +75,19 @@ def test_module_entry_point_shares_the_options(tmp_path, capsys):
     assert "no session" in capsys.readouterr().err
 
 
-def test_optimizer_cli_runs_the_inspect_subcommand(tmp_path, capsys):
-    from hyperloom.inference_optimizer.cli import main
+def test_hyperloom_command_runs_the_inspect_subcommand(tmp_path, capsys):
+    from hyperloom.cli import main
 
     assert main(["inspect", "--session-dir", str(tmp_path), "--port", "0", "-v"]) == 2
     assert "no session" in capsys.readouterr().err
 
 
-def test_hyperloom_command_runs_the_inspect_subcommand(tmp_path, capsys):
+def test_hyperloom_inspect_help_names_the_command(capsys):
     from hyperloom.cli import main
 
-    assert main(["inspect", "--session-dir", str(tmp_path), "--port", "0"]) == 2
-    assert "no session" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exit_:
+        main(["inspect", "--help"])
+    assert exit_.value.code == 0 and "usage: hyperloom inspect" in capsys.readouterr().out
 
 
 def test_hyperloom_help_lists_the_inspect_command(capsys):

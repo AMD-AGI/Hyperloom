@@ -4,7 +4,7 @@
 // Shapes of the Inspector API (src/hyperloom/inspector/watcher.py). Only the fields the page reads are typed; the
 // server sends more, and every record is redacted server-side.
 
-export const STREAM_NAMES = ["event", "llm_call", "journal", "review", "metrics", "benchmark"] as const;
+export const STREAM_NAMES = ["event", "llm_call", "journal", "metrics", "benchmark"] as const;
 export type StreamName = (typeof STREAM_NAMES)[number];
 
 /** A stream record; `_t` is its release time in epoch seconds. */
@@ -208,7 +208,6 @@ export interface View {
   llm: Record<string, Record<string, unknown>>;
   tokens: TokenView;
   badges: { level: string; text: string }[];
-  agents: { agent: string; age_sec: number; stale: boolean }[];
   artifact_count: number;
   /** Where the artifact list stops when the session holds more files than the index lists; null when it is whole. */
   artifacts_cut_at: number | null;

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyItems } from "../streams";
 import type { Artifact, StreamItem, Task, View } from "../types";
-import { commonDir, eventRelated, nodeRelated, producerArtifacts, taskRelated } from "./related";
+import { commonDir, eventTask, nodeRelated, producerArtifacts, taskRelated } from "./related";
 
 const task = (task_id: string, node: string) => ({ task_id, node, kind: "k", state: "s", health: "ok", label: node });
 const view = {
@@ -22,11 +22,9 @@ const ev = (seq: number, extra: Record<string, unknown>): StreamItem => ({ _t: s
 
 describe("drawer relations", () => {
   const streams = emptyItems();
-  const proposal = ev(1, { msg_id: "m1", topic: "proposal" });
-  const verdict = ev(2, { msg_id: "m2", in_reply_to: "m1", topic: "review_verdict" });
+  const request = ev(1, { msg_id: "m1", topic: "request" });
   const result = ev(3, { msg_id: "m3", topic: "delegated_result", payload: { task_id: "t1" } });
-  streams.event = [proposal, verdict, result];
-  streams.review = [{ _t: 2, target_proposal_msg_id: "m1", verdict: "approve" }];
+  streams.event = [request, result];
   streams.journal = [
     { _t: 4, task_id: "t1" },
     { _t: 5, task_id: "t2" },
@@ -44,12 +42,9 @@ describe("drawer relations", () => {
     expect(r.calls).toEqual([streams.llm_call[0]]);
   });
 
-  it("links an event to its parent, replies, verdicts and task", () => {
-    expect(eventRelated(proposal, view, streams)).toMatchObject({ parent: null, replies: [verdict], task: null });
-    expect(eventRelated(proposal, view, streams).reviews).toHaveLength(1);
-    expect(eventRelated(verdict, view, streams).parent).toBe(proposal);
-    expect(eventRelated(result, view, streams).task?.task_id).toBe("t1");
-    expect(eventRelated(ev(9, {}), view, streams)).toEqual({ parent: null, replies: [], reviews: [], task: null });
+  it("links an event to the task its payload names", () => {
+    expect(eventTask(result, view)?.task_id).toBe("t1");
+    expect(eventTask(request, view)).toBeNull();
   });
 
   it("gives a node its traffic and tasks", () => {

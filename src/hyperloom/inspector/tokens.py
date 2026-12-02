@@ -83,8 +83,9 @@ _MODEL_USAGE = {
     "web_searches": "webSearchRequests",
 }
 # Which rows count by the OpenAI protocol (cached input inside input, reasoning inside output) is the writer's: the
-# proposal scorer only talks it; the critic talks it or the Anthropic one, and only its OpenAI path reports reasoning;
-# roles and specialists on a Codex backend leave only their model to tell, a Codex one (normalized id prefixes).
+# proposal scorer only talks it; the critic talks it or the Anthropic one, and only its OpenAI path reports reasoning
+# (both are gone, and only older sessions hold their rows); roles and specialists on a Codex backend leave only their
+# model to tell, a Codex one (normalized id prefixes).
 _OPENAI_WRITERS = ("proposal_scorer",)
 _OPENAI_WHEN_REASONING = ("critic",)
 _CODEX_MODELS = ("gpt-", "o1", "o3", "o4", "codex")

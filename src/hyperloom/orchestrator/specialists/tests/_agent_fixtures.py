@@ -19,13 +19,14 @@ from hyperloom.orchestrator.specialists.agent_runner import (
     RunnerHost,
     McpEndpoint,
 )
+from hyperloom_multibranch.specialist.backends import BACKENDS
 
 TOKEN = "tok-" + secrets.token_hex(12)  # built at run time: no key-shaped literal in the repo
 TOKEN_ENV = "HYPERLOOM_SPECIALIST_MCP_TOKEN"
 
 
 def child_argv(code: str) -> tuple[str, ...]:
-    """A python child standing in for the agent CLI (its argv[0] is not codex, so it is a claude backend)."""
+    """A python child standing in for the agent CLI."""
     return (sys.executable, "-c", code)
 
 
@@ -39,6 +40,7 @@ def make_spec(
     mcp: bool = True,
     **overrides: Any,
 ) -> AgentLaunchSpec:
+    """A launch of the stand-in CLI as the backend named ``backend`` wires it, claude unless one is named."""
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "worktree").mkdir(exist_ok=True)
     (workspace / "prompt.md").write_text("do the task\n", encoding="utf-8")
@@ -57,13 +59,14 @@ def make_spec(
         "mcp_servers": (McpEndpoint("tools", "http://127.0.0.1:9/mcp", TOKEN_ENV),) if mcp else (),
     }
     fields.update(overrides)
+    fields["backend"] = BACKENDS[fields.get("backend", "claude")]
     return AgentLaunchSpec(**fields)
 
 
 def make_runner(session_dir: Path, **kwargs: Any) -> LocalAgentRunner:
     kwargs.setdefault("poll_interval_seconds", 0.05)
     kwargs.setdefault("version_probe", lambda argv0, env: "test-1.0")
-    host_keys = ("monotonic", "wall", "popen", "cgroup_root", "proc_root", "sleep")
+    host_keys = ("monotonic", "wall", "popen", "cgroup_root", "sleep")
     host = {key: kwargs.pop(key) for key in host_keys if key in kwargs}
     host.setdefault("cgroup_root", session_dir / "no-cgroup")
     kwargs["host"] = RunnerHost(**host)
