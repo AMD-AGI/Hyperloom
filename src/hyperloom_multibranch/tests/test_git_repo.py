@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: MIT
 
 import asyncio
-import os
 import stat
 import subprocess
 from typing import NoReturn
@@ -28,6 +27,7 @@ from hyperloom_multibranch.contracts.repo import BranchMoved, ExperimentRepo
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.layout import create_session
+from hyperloom_common.tests.fs_modes import umasked
 
 VLLM = "https://github.com/vllm-project/vllm"
 BASELINE = Recipe(
@@ -76,13 +76,10 @@ async def test_a_session_in_a_shared_workspace_gets_a_repository_the_group_write
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     workspace.chmod(0o2775)
-    old = os.umask(0o022)
-    try:
+    with umasked(0o022):
         layout = create_session(workspace, "Llama-3-8B", Clock())
         repo = await _rooted(layout.repo, blobs)
         await repo.create_branch("b01", await repo.root())
-    finally:
-        os.umask(old)
 
     for made in (layout.repo / "objects", layout.repo / "refs" / "heads"):
         assert stat.S_IMODE(made.stat().st_mode) & stat.S_IWGRP, made
@@ -95,12 +92,9 @@ async def test_the_repository_is_the_group_s_to_write_only_below_shared_storage(
     parent = tmp_path / "session"
     parent.mkdir()
     parent.chmod(parent_mode)
-    old = os.umask(0o022)
-    try:
+    with umasked(0o022):
         repo = await _rooted(parent / "experiments.git", blobs)
         await repo.create_branch("b01", await repo.root())
-    finally:
-        os.umask(old)
 
     for made in (parent / "experiments.git" / "objects", parent / "experiments.git" / "refs" / "heads"):
         assert not stat.S_IMODE(made.stat().st_mode) & stat.S_IWGRP, made
@@ -112,12 +106,9 @@ async def test_below_shared_storage_the_group_reads_but_cannot_change_what_git_r
     parent = tmp_path / "session"
     parent.mkdir()
     parent.chmod(0o2775)
-    old = os.umask(0o022)
-    try:
+    with umasked(0o022):
         repo = await _rooted(parent / "experiments.git", blobs)
         await repo.create_branch("b01", await repo.root())
-    finally:
-        os.umask(old)
 
     top = parent / "experiments.git"
     assert stat.S_IMODE(top.stat().st_mode) & (stat.S_IWGRP | stat.S_ISVTX) == stat.S_IWGRP | stat.S_ISVTX
@@ -149,12 +140,9 @@ async def test_below_shared_storage_only_objects_and_refs_are_the_group_s(tmp_pa
     replaces nothing of its maker's), its config and ``HEAD`` ``0644``, ``info`` and ``hooks`` ``2755``, and the
     objects and refs, what the next account's commit writes, ``2775``."""
     path = _session(tmp_path, 0o2775) / "experiments.git"
-    previous = os.umask(mask)
-    try:
+    with umasked(mask):
         repo = await _rooted(path, blobs)
         await repo.create_branch("b01", await repo.root())
-    finally:
-        os.umask(previous)
 
     assert _mode(path) == 0o3775
     assert {name: _mode(path / name) for name in ("config", "HEAD", "info", "hooks")} == {
@@ -172,11 +160,8 @@ async def test_below_shared_storage_only_objects_and_refs_are_the_group_s(tmp_pa
 async def test_off_shared_storage_nothing_in_the_repository_is_the_group_s_to_write(tmp_path, blobs, mask):
     """Off shared storage the umask decides, but never gives the group write: the config is ``0644`` under ``002``."""
     path = _session(tmp_path, 0o755) / "experiments.git"
-    previous = os.umask(mask)
-    try:
+    with umasked(mask):
         await _rooted(path, blobs)
-    finally:
-        os.umask(previous)
 
     assert _mode(path / "config") == 0o666 & ~(mask | 0o022)
     assert not _mode(path) & 0o022
@@ -226,11 +211,8 @@ async def test_below_shared_storage_what_git_makes_later_no_other_account_writes
     root = await repo.root()
     await repo.create_branch("s1", root)
     before = set((path / "objects").iterdir())
-    previous = os.umask(0)
-    try:
+    with umasked(0):
         await repo.commit("s1", root, CHUNKED, "made under umask 000")
-    finally:
-        os.umask(previous)
 
     made = [entry for entry in (path / "objects").iterdir() if entry not in before]
     assert made, "the commit made object directories of its own"

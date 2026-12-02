@@ -36,6 +36,7 @@ from hyperloom_multibranch.scheduling.layout import SESSION_SUBDIRS, create_sess
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom_multibranch.toolbox.submission_log import append_line, complete_lines
+from hyperloom_common.tests.fs_modes import setgid_dir
 
 WORKLOAD_ARGS = [
     "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "2", "--isl", "1024", "--osl", "512",
@@ -60,10 +61,7 @@ def _umask() -> int:
 @pytest.fixture
 def shared(tmp_path: Path) -> Path:
     """``tmp_path`` set up to be shared: setgid, group-writable, closed to others."""
-    tmp_path.chmod(0o2775)
-    if not tmp_path.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return tmp_path
+    return setgid_dir(tmp_path)
 
 
 def test_the_session_directory_and_each_of_its_subdirectories_are_the_group_s(shared: Path) -> None:

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -124,19 +125,22 @@ def _backoff(time: _FakeTime, latest: float | None = None) -> InfraBackoff:
     return InfraBackoff(INFRA_BACKOFF_SECONDS, lambda _request: latest, clock=time, sleep=time.sleep)
 
 
-async def _run(
-    reason: str | tuple[str, ...], latest: float | None = None
-) -> tuple[TestResult, _ScriptedExecutor, list[str]]:
-    executor = _ScriptedExecutor(reason)
+def _runner(executor: Any, **options: Any) -> tuple[AttemptRunner, list[str]]:
+    """A runner over ``executor`` that avoids no node of its own (``options`` are the runner's), and the nodes it
+    reports failed, in order."""
     reported: list[str] = []
 
     async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
         reported.append(node)
 
-    backoff = _backoff(executor.clock, latest)
-    runner = AttemptRunner(
-        executor, avoid=frozenset, on_node_failure=on_node_failure, max_infra_retries=3, backoff=backoff
-    )
+    return AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, **options), reported
+
+
+async def _run(
+    reason: str | tuple[str, ...], latest: float | None = None
+) -> tuple[TestResult, _ScriptedExecutor, list[str]]:
+    executor = _ScriptedExecutor(reason)
+    runner, reported = _runner(executor, max_infra_retries=3, backoff=_backoff(executor.clock, latest))
     return await runner.run(_job()), executor, reported
 
 
@@ -199,12 +203,7 @@ class _SucceedsAfter(_ScriptedExecutor):
 
 async def test_a_retry_after_cards_a_process_outside_the_test_held_waits_and_carries_no_avoid_for_that_node() -> None:
     executor = _SucceedsAfter((FOREIGN_REASON,))
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
+    runner, reported = _runner(executor, backoff=_backoff(executor.clock))
     result = await runner.run(_job())
     assert result.validity is Validity.SUCCEEDED
     assert [job.avoid_nodes for job in executor.jobs] == [(), ()]
@@ -213,12 +212,7 @@ async def test_a_retry_after_cards_a_process_outside_the_test_held_waits_and_car
 
 async def test_a_success_after_a_node_held_failure_ran_away_from_that_node() -> None:
     executor = _SucceedsAfter((PORT_REASON,))
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
+    runner, reported = _runner(executor, backoff=_backoff(executor.clock))
     result = await runner.run(_job())
     assert result.validity is Validity.SUCCEEDED and len(result.attempts) == 2
     assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",)]
@@ -309,18 +303,7 @@ class _PlacingExecutor(_ScriptedExecutor):
 
 async def _place(failures: dict[str, list[str]]) -> tuple[TestResult, _PlacingExecutor, list[str]]:
     executor = _PlacingExecutor(("n1", "n2"), failures)
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(
-        executor,
-        avoid=frozenset,
-        on_node_failure=on_node_failure,
-        max_infra_retries=3,
-        backoff=_backoff(executor.clock),
-    )
+    runner, reported = _runner(executor, max_infra_retries=3, backoff=_backoff(executor.clock))
     return await runner.run(_job()), executor, reported
 
 
@@ -378,11 +361,7 @@ async def test_the_node_of_an_unclear_failure_stays_avoided_but_the_list_does_no
     """After the unclear failure on n1, each later attempt avoids n1 and only the node just before it: the fourth avoids
     n1 and n3, not n2, and runs on n2 again, whose one failure is spent."""
     executor = _UnclearOnExecutor(("n1", "n2", "n3", "n4"), {"n2": [PORT_REASON], "n3": [PORT_REASON]}, unclear="n1")
-
-    async def on_node_failure(_node: str, _reason: str, _reproduced: bool) -> None:
-        return None
-
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
+    runner, _ = _runner(executor, backoff=_backoff(executor.clock))
     result = await runner.run(_job())
     assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), ("n1", "n2"), ("n1", "n3")]
     assert result.validity is Validity.SUCCEEDED and result.sandbox.node_name == "n2"
@@ -628,15 +607,10 @@ class _TimedOutExecutor(_ScriptedExecutor):
 async def test_a_sweep_that_ran_out_of_time_is_not_rerun(kind, runs, validity) -> None:
     executor = _TimedOutExecutor(TEST_TIMEOUT_REASON)
     time = _FakeTime()
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
+    runner, reported = _runner(executor, backoff=_backoff(time))
     job = _job()
     concs = (4, 8, 16) if kind is TestKind.SWEEP else ()
     job = replace(job, request=replace(job.request, kind=kind, concurrency=concs))
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(time))
     result = await runner.run(job)
     assert len(executor.jobs) == runs and len(result.attempts) == runs
     assert time.waits == [], "an unclear rerun does not wait"
@@ -671,12 +645,7 @@ class _ClassifyingExecutor(_ScriptedExecutor):
 
 async def _profile(log: str, step: StepFailure | None = None) -> tuple[TestResult, _ClassifyingExecutor, list[str]]:
     executor = _ClassifyingExecutor(log, step)
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, max_infra_retries=3)
+    runner, reported = _runner(executor, max_infra_retries=3)
     job = _job()
     job = replace(job, request=replace(job.request, kind=TestKind.PROFILE, purpose=Purpose.PROFILE))
     return await runner.run(job), executor, reported

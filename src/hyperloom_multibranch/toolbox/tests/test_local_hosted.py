@@ -66,6 +66,7 @@ from hyperloom_multibranch.toolbox.tests.helpers import (
     pinned_runner_python,
     req,
     stage_runner_cache,
+    settled_result,
 )
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 
@@ -734,10 +735,7 @@ async def test_the_factory_builds_a_toolbox_that_runs_a_test_end_to_end(
         assert toolbox._queue.policy.global_concurrency == 8, "the policy is held to 8 / TP"
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         # No GPU here, so the shipped runner cannot serve a model: what this proves is the wiring. The real runner
         # started from the local template, signed a bundle, the backend verified it, and the toolbox took the cause
         # the suite's framework probe names, quoted (no sglang package in an image the test did not rebuild) as the
@@ -778,10 +776,7 @@ async def test_every_test_of_the_session_reads_private_copies_of_the_tables_the_
         assert snapshot.source == configs and "AITER_CONFIG_GEMM" in snapshot.variables
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         landed = json.loads((session / result.output_dir / FRAMEWORK_BASE_FILE).read_text())
         assert landed["isolation"] == "private_copies" and landed["matches_session"] is True
         assert landed["session_sha256"] == snapshot.sha256 and landed["framework_base_changed"] is False
@@ -828,10 +823,7 @@ async def test_every_test_of_a_session_runs_with_the_rule_pack_the_session_names
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         assert result.manifest_sha256
         assert toolbox.backend.journal.latest(request_id).extra["verified"] is True  # type: ignore[union-attr]
         archived = DirResultArchive(session / "archive").bundle_path(request_id, result.manifest_sha256)
@@ -858,10 +850,7 @@ async def test_a_result_of_a_runner_that_read_another_pack_than_the_session_is_n
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry.outcome
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
         assert result.failure_reason and "(rule_pack_mismatch)" in result.failure_reason, result.failure_reason
         assert identity_of(other)["digest"] in result.failure_reason
