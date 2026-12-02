@@ -252,33 +252,36 @@ def _related_work(snapshot: BlackboardSnapshot, intent: Intent, elsewhere: Seque
 
     if _replays(intent):
         return []
-    intents, branch = snapshot.intents, intent.branch
-    claims = sorted(
-        (
-            claim
-            for claim in snapshot.claims
-            if claim.holder != branch
-            and claim.status is ClaimStatus.HELD
-            and claim.request_id is None
-            and not _replays(claim.intent)
-        ),
-        key=lambda claim: claim.acquired_at,
-        reverse=True,
-    )
+    intents = snapshot.intents
     tested = _newest(record for record in elsewhere if _shown(record, intents))
     listed = {record.request_id for record in tested}
     theirs = [
         record
         for record in snapshot.records
-        if record.request.branch != branch and record.request_id not in listed and _shown(record, intents)
+        if record.request.branch != intent.branch and record.request_id not in listed and _shown(record, intents)
     ]
     found = [
         *(_test_line(record, intents) for record in tested),
-        *(f"- {claim.holder} claimed {_named(claim.intent, claim.key.parent_commit)}" for claim in claims),
+        *(_claim_line(claim) for claim in _live_claims(snapshot, intent.branch)),
         *(_test_line(record, intents) for record in _newest(record for record in theirs if record.in_flight)),
         *(_test_line(record, intents) for record in _newest(record for record in theirs if record.measured)),
     ]
     return [clip(line, LINE_CHARS) for line in found[:RELATED_WORK]]
+
+
+def _live_claims(snapshot: BlackboardSnapshot, branch: str) -> list[Claim]:
+    """The other branches' held claims no test carries yet, that are no replay, the newest first."""
+
+    live = (
+        claim
+        for claim in snapshot.claims
+        if claim.holder != branch and claim.status is ClaimStatus.HELD and claim.request_id is None
+    )
+    return sorted((claim for claim in live if not _replays(claim.intent)), key=lambda c: c.acquired_at, reverse=True)
+
+
+def _claim_line(claim: Claim) -> str:
+    return f"- {claim.holder} claimed {_named(claim.intent, claim.key.parent_commit)}"
 
 
 def render_ops(shares: OpShares) -> str:
