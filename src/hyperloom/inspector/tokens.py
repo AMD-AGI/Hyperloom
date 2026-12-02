@@ -581,7 +581,9 @@ class TokenTracker:
         self._times: list[float] = []
         self._dirty = True
         self._unsaved = True
-        self._last_save = 0.0
+        # Never saved: the monotonic clock can be below write_every on a freshly booted host, so 0.0 would throttle
+        # the first save.
+        self._last_save = float("-inf")
 
     # ----- inputs --------------------------------------------------------------------------------------------
 
