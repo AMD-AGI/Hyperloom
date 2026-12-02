@@ -20,6 +20,16 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A session is resumed by the release that wrote it.** `optimize
+  --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
+  `final-only`, a restart of a hosted run and `forge-loop --resume` are not
+  supported on a session an earlier release wrote: finish it under that
+  release or start a new one. `optimize --resume-from` and `recover` refuse a
+  session whose `coordinator.db` another release wrote, naming the table that
+  differs, before anything is read or written; other measurement semantics are
+  not checked. `hyperloom-multibranch final-only`, `run --resume` and a restart
+  of a hosted run refuse a multi-branch session whose manifest records another
+  package version or commit, exit 2. See [Upgrade](reference/upgrade.md).
 - **The short-prompt consistency check is removed; the long-context check
   is unchanged.** No test plans it, answers its prompts or records it any
   more: a result no longer carries `short_prompt_consistency`, a test's
@@ -400,8 +410,8 @@ it.
 - **A session started by 1.2.x is not resumed.** The session database loses
   two tables, a column and a kind of lease row, and nothing migrates a
   database: `--resume-from` and `hyperloom recover` refuse such a session at
-  once, naming schema version 8 against this build's 9. Finish in-flight
-  sessions before upgrading; see the upgrade guide.
+  once, naming the first table that differs. Finish in-flight sessions before
+  upgrading; see the upgrade guide.
 - **The session database keeps every event and task.** The Coordinator no
   longer deletes rows from `storage/coordinator.db`. Every maintenance pass
   and every macro-cycle start used to delete all `events` but the newest 5,000
@@ -796,8 +806,12 @@ it.
 - **The default table is keyed by the card's arch and has a fallback row per
   framework** (`--trust-remote-code` only). An arch without a tuned row, or a
   session without a card, runs the fallback with a warning (`the default table
-  has no sglang launch tuned for gfx1201, so its fallback launch runs it`)
-  instead of exiting with `it has no sglang row for r9700 (gfx1201)`.
+  has no sglang launch tuned for gfx1100, so its fallback launch runs it`)
+  instead of exiting with `it has no sglang row for w7900 (gfx1100)`.
+  On gfx1201 (R9700 and R9600D), SGLang uses its tuned architecture default
+  when no recipe serves the workload. For Qwen3.5 hybrid checkpoints on that
+  path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
+  without selecting the unsupported Mamba `extra_buffer` strategy on ROCm.
 - **Arch-dependent behaviour follows the card's arch, not the board name.**
   ENABLEMENT attempts targeted builds on every arch (Radeon boards were
   refused). `mxfp4` schemes run on any gfx950 card, so an MI350X can use them.

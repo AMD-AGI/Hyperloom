@@ -93,7 +93,6 @@ class MachinePhase(CoordinatorCollaborator):
         if current == _phase_state.PHASE_CLOSE:
             self._reopen_a_session_that_was_left_closed()
         elif not current:
-            # Fresh start; pre-phase-machine resume state is treated as fresh.
             _phase_state.record_phase_transition(
                 state,
                 to_phase=_phase_state.PHASE_PRELUDE,

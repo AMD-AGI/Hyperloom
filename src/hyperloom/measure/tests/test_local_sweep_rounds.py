@@ -19,11 +19,13 @@ import yaml
 
 from hyperloom.contracts.recipe import KernelArtifact, KernelKind, RecipeDelta
 from hyperloom.measure import local
+from hyperloom.measure.attachments import place_attachments, substitute
 from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, LocalBlobStore, PackageBase
 from hyperloom.measure.framework.base import framework_envs
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.points import default_canonical, generate_points
 from hyperloom.measure.socket import EnvironmentRef, RoundPlan, TestCall
+from hyperloom.measure.spec import Attachment
 from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
 from hyperloom.measure.tests.framework_fixtures import make_framework
 from hyperloom.rounds.grid.grid_base import VariantResult
@@ -157,6 +159,18 @@ def _sweep(
     )
 
 
+def _placed(call: TestCall, environment: CompiledEnvironment, tmp_path: Path) -> TestCall:
+    """``call`` with its points naming the environment's attachments where they are placed, as a runner hands them."""
+    store = LocalBlobStore(environment.blob_root)
+    attachments = [Attachment(a.id, a.kind, f"sha256:{a.sha256}", "0" * 64) for a in environment.attachments]
+    placed = place_attachments(
+        attachments, tmp_path / "attach", lambda address: store.get(address.removeprefix("sha256:"))
+    )
+    for point in call.points:
+        point.write_text(substitute(point.read_text(encoding="utf-8"), placed), encoding="utf-8")
+    return call
+
+
 @pytest.mark.parametrize("accuracy", [False, True])
 def test_a_sweep_boots_small_then_measures_every_level_on_that_server_and_evaluates_once_last(
     rounds, tmp_path, monkeypatch, accuracy
@@ -228,7 +242,7 @@ def test_a_put_kernel_table_has_one_path_in_every_round_of_a_sweep_arm(
     )
     environment = _environment(tmp_path, RecipeDelta(add_kernels=(table,)))
 
-    LocalMeasurementBackend().run_test(_sweep(tmp_path, environment=environment))
+    LocalMeasurementBackend().run_test(_placed(_sweep(tmp_path, environment=environment), environment, tmp_path))
 
     boot, *measured = rounds.rounds
     assert boot["boot"] and [r["name"] for r in measured] == ["c64", "c16", "c4"]
