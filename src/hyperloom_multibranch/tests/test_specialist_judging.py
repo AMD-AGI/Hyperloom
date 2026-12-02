@@ -45,7 +45,6 @@ from hyperloom_multibranch.rulegate.rules import RETRACTION_ID, InferenceXRule
 from hyperloom_multibranch.specialist.fix_check import FixChecking, declares_fix
 from hyperloom_multibranch.specialist.judging import NOTICE, BranchJudge, Judging
 from hyperloom.contracts.tests.long_context_checks import long_context_check
-from hyperloom_multibranch.tests.short_prompt_checks import short_prompt_check
 from hyperloom_multibranch.tests.fakes import (
     InMemoryRepo,
     RecordingScheduler,
@@ -92,13 +91,10 @@ def _request(
 
 
 class _Checked(LocalBlackboard):
-    """The toolbox's blackboard, every result of which ran both consistency checks to the end."""
+    """The toolbox's blackboard, every result of which ran the long-context check to the end."""
 
     async def write_result(self, result):
-        checked = replace(
-            result, short_prompt_consistency=short_prompt_check(), long_context=long_context_check(64, 64)
-        )
-        return await super().write_result(checked)
+        return await super().write_result(replace(result, long_context=long_context_check(64, 64)))
 
 
 class _Session:
@@ -439,9 +435,9 @@ RETRACTION = AttachmentRef(RETRACTION_ID, "file", hashlib.sha256(RETRACTION_DOCU
 
 
 def _retraction(change: RecipeDelta) -> TestRequest:
-    """An autonomous branch's import of a retraction: marked, with both consistency checks forced."""
+    """An autonomous branch's import of a retraction: marked, with the long-context check forced."""
     explore = _request(BRANCH, Purpose.EXPLORE, change)
-    return replace(explore, attachments=(RETRACTION,), consistency_check=True, long_context_check=True)
+    return replace(explore, attachments=(RETRACTION,), long_context_check=True)
 
 
 async def _retraction_session(tmp_path, driver=BranchDriver.AUTONOMOUS, **config) -> _Session:

@@ -491,7 +491,5 @@ An AgentX round's counts are recounted from `profile_export.jsonl`, except
 `context_overflow`: the profiling requests aiperf skipped because the server
 refused them as longer than the context it serves. aiperf keeps those out of the
 export and every metric, so the count is read from its summary,
-`profile_export_aiperf.json`. A report of the first schema,
-`inference-suite-report/1`, still reads, with `context_overflow` `null`; a report
-of it or of `inference-suite-report/2` reads with `dataset_cache_hit` `null`.
+`profile_export_aiperf.json`.
 

@@ -39,7 +39,8 @@ The following table lists the minimum requirements for running Hyperloom.
 +=====================+========================================================+
 | AMD Instinct™ GPU   | MI300X, MI325X, MI355X                                 |
 +---------------------+--------------------------------------------------------+
-| AMD Radeon™ GPU     | Radeon AI PRO R9700 (gfx1201), vLLM and llama.cpp;     |
+| AMD Radeon™ GPU     | Radeon AI PRO R9700 (gfx1201), vLLM, SGLang, llama.cpp;|
+|                     | Radeon AI PRO R9600D (gfx1201), vLLM and SGLang;       |
 |                     | Radeon PRO W7900D (gfx1100), vLLM and llama.cpp        |
 +---------------------+--------------------------------------------------------+
 | Operating System    | Ubuntu 24.04 (recommended); Ubuntu 22.04 (legacy)      |
@@ -58,6 +59,10 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 
 .. note::
+
+  The R9700 and R9600D SGLang entries and the R9600D vLLM entry are based on
+  downstream single-GPU runs of Qwen3.5-9B in BF16 at concurrency 15. These runs
+  do not validate this revision on both boards or cover other workloads.
 
   Hyperloom keeps no list of supported GPUs. It reads each card's architecture,
   compute units, memory and clocks from ``amd-smi static`` at session start, so

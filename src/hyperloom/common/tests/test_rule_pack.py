@@ -57,7 +57,7 @@ _SGLANG_CUDA_GRAPH_CAPTURE_END = r"""(?ix)
 Capture \s+ (?: [a-z]+ \s+ )*? cuda \s+ graph \s+ end \. \s+ (?: Time \s+ )? elapsed (?: : \s* | = \s*)
 (\d+(?:\.\d+)?) \s* s\b"""
 
-_SHORT_PROMPT_TOUCH = r"""(?ix) ^ (?:
+_LONG_CONTEXT_TOUCH = r"""(?ix) ^ (?:
     arg \s+ --(?: block-size | max-num-batched-tokens | num-continuous-decode-steps ) \b
   | arg \s+ --(?! mm- ) [a-z0-9-]*? (?<![a-z0-9])
                (?: atten | attn | f?mha | mla | kv | prefill | radix | prefix-cach | page | hicache
@@ -149,6 +149,8 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
         "type_prefix": "GGML_TYPE_",
         "activation_type": "F32",
     },
+    "LONG_CONTEXT_CHECK": {"always_purposes": "baseline final"},
+    "LONG_CONTEXT_TOUCH": _LONG_CONTEXT_TOUCH,
     "NATIVE_AUX_MODEL_FLAGS": {"llamacpp": ["--spec-draft-model", "-md", "--model-draft"]},
     "NATIVE_SERVING": {
         "llamacpp": {
@@ -167,12 +169,6 @@ _LITERALS: dict[str, str | list[str] | dict[str, str]] = {
     "ROCR_VISIBLE_DEVICES_ENV": "ROCR_VISIBLE_DEVICES",
     "SGLANG_CUDA_GRAPH_CAPTURE_END": _SGLANG_CUDA_GRAPH_CAPTURE_END,
     "SGLANG_IMAGE_AITER_CONFIGS": "/sgl-workspace/aiter/aiter/configs",
-    "SHORT_PROMPT_CHECK": {
-        "max_new_tokens": "32",
-        "phase_cap_sec": "1200",
-        "always_purposes": "baseline final",
-    },
-    "SHORT_PROMPT_TOUCH": _SHORT_PROMPT_TOUCH,
     "SGLANG_IMAGE_WORKSPACE": "/sgl-workspace",
     "TRANSFORMERS_DOES_NOT_RECOGNIZE": "Transformers does not recognize",
     "TRANSFORMERS_UNKNOWN_ARCHITECTURE": "does not recognize this architecture",

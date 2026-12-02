@@ -18,6 +18,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from hyperloom.inference_optimizer.session.coordinator_db import DDL, DatabaseFromAnotherRelease
 from hyperloom.inference_optimizer.session.paths import db_path_for
 from hyperloom.inference_optimizer.session.resume_guard import ResumeBlocked, ensure_resume_safe
 from hyperloom.orchestrator.state.task_registry import TaskSpec
@@ -26,7 +27,7 @@ from ._lease_helpers import lane_holders
 
 def test_real_coordinator_database_path_is_checked_before_resume(tmp_path):
     path = _database(tmp_path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, '')")
+    _lease(path)
     before = path.read_bytes()
 
     with pytest.raises(ResumeBlocked, match="holder-1"):
@@ -35,19 +36,16 @@ def test_real_coordinator_database_path_is_checked_before_resume(tmp_path):
     assert path.read_bytes() == before
 
 
-def _database(tmp_path):
+def _database(tmp_path, before=()):
     path = db_path_for(tmp_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path)) as db:
-        db.executescript(
-            "CREATE TABLE leases (lane TEXT, holder_id TEXT, task_id TEXT, pid INTEGER,"
-            " owner_scope TEXT NOT NULL DEFAULT '');"
-            "CREATE TABLE tasks (task_id TEXT, state TEXT, requires_lanes TEXT, history TEXT, params TEXT,"
-            " updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00+00:00');"
-            "CREATE TABLE bringup_rounds (round_id TEXT, state TEXT, holder_task_id TEXT);"
-            "CREATE TABLE gpu_leases (gpu_id INTEGER, holder_id TEXT, task_id TEXT);"
-        )
+    with closing(sqlite3.connect(path)) as db, db:
+        for statement in (*before, *DDL):
+            db.execute(statement)
     return path
+
+
+_RECORDED_AT = "2026-01-01T00:00:00+00:00"
 
 
 def _execute(path, sql, values=()):
@@ -59,16 +57,49 @@ def _task(path, *, state="running", evidence=None, task_id="task-1"):
     history = [] if evidence is None else [{"from": "running", "to": state, "evidence": evidence}]
     _execute(
         path,
-        "INSERT INTO tasks (task_id, state, requires_lanes, history, params) VALUES (?, ?, ?, ?, ?)",
-        (task_id, state, '["benchmark_lane"]', json.dumps(history), '{"api_key": "never-print-this-secret"}'),
+        "INSERT INTO tasks (task_id, kind, state, params, idempotency_key, requires_lanes, history, created_at,"
+        " updated_at) VALUES (?, 'baseline', ?, ?, ?, ?, ?, ?, ?)",
+        (
+            task_id,
+            state,
+            '{"api_key": "never-print-this-secret"}',
+            task_id,
+            '["benchmark_lane"]',
+            json.dumps(history),
+            _RECORDED_AT,
+            _RECORDED_AT,
+        ),
     )
+
+
+_INSERT_LEASE = (
+    "INSERT INTO leases (lane, holder_id, task_id, action, pid, owner_scope, expires_at) "
+    f"VALUES (?, ?, ?, 'baseline', ?, ?, '{_RECORDED_AT}')"
+)
+
+
+def _lease(path, lane="benchmark_lane", holder="holder-1", *, task="task-1", pid=123, scope=""):
+    _execute(path, _INSERT_LEASE, (lane, holder, task, pid, scope))
+
+
+def _open_round(path, holder_task="task-1"):
+    _execute(
+        path,
+        "INSERT INTO bringup_rounds (round_id, state, holder_task_id, opened_unix, renewed_unix, expires_unix) "
+        "VALUES ('round-1', 'open', ?, 1, 1, 2)",
+        (holder_task,),
+    )
+
+
+def _gpu_lease(path, gpu_id=0, holder="worker-0", *, task="task-1"):
+    _execute(path, "INSERT INTO gpu_leases (gpu_id, holder_id, task_id) VALUES (?, ?, ?)", (gpu_id, holder, task))
 
 
 @pytest.mark.parametrize("scope", ["", "foreign-boot:pidns"])
 def test_unknown_lease_scope_blocks_without_mutating_database(tmp_path, scope):
     path = _database(tmp_path)
     _task(path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, ?)", (scope,))
+    _lease(path, scope=scope)
     before = path.read_bytes()
 
     with pytest.raises(ResumeBlocked) as exc:
@@ -84,7 +115,7 @@ def test_unknown_lease_scope_blocks_without_mutating_database(tmp_path, scope):
 def test_matching_scope_is_left_for_existing_reaper(tmp_path):
     path = _database(tmp_path)
     _task(path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, 'local')")
+    _lease(path, scope="local")
     before = path.read_bytes()
 
     ensure_resume_safe(tmp_path, owner_scope="local")
@@ -127,9 +158,9 @@ def test_running_task_without_lease_is_not_proof_of_exit(tmp_path):
 def test_unobserved_terminal_holder_keeps_open_round_blocked(tmp_path, with_lease):
     path = _database(tmp_path)
     _task(path, state="cancelled", evidence={"reason": "cancelled_in_flight"})
-    _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+    _open_round(path)
     if with_lease:
-        _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, 'local')")
+        _lease(path, scope="local")
     before = path.read_bytes()
 
     with pytest.raises(ResumeBlocked) as exc:
@@ -144,7 +175,7 @@ def test_unobserved_terminal_holder_keeps_open_round_blocked(tmp_path, with_leas
 def test_completed_or_unstarted_holder_without_resources_can_resume(tmp_path, state):
     path = _database(tmp_path)
     _task(path, state=state, evidence={"reason": "completed"})
-    _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+    _open_round(path)
 
     ensure_resume_safe(tmp_path, owner_scope="local")
 
@@ -166,7 +197,7 @@ def test_open_round_uses_latest_cleanup_outcome(tmp_path, state, appended, confi
             history.append({"ts": "2026-09-18T00:00:00Z", "evidence": evidence})
             history.append({"progress": {"message": "completion recorded"}})
             db.execute("UPDATE tasks SET history=?", (json.dumps(history),))
-    _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+    _open_round(path)
     before = path.read_bytes()
 
     if confirmed:
@@ -179,7 +210,7 @@ def test_open_round_uses_latest_cleanup_outcome(tmp_path, state, appended, confi
 
 def test_open_round_without_holder_record_is_blocked(tmp_path):
     path = _database(tmp_path)
-    _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'missing-task')")
+    _open_round(path, holder_task="missing-task")
     with pytest.raises(ResumeBlocked, match="missing-task"):
         ensure_resume_safe(tmp_path, owner_scope="local")
 
@@ -187,8 +218,8 @@ def test_open_round_without_holder_record_is_blocked(tmp_path):
 def test_gpu_lease_does_not_infer_worker_exit_from_coordinator_scope(tmp_path):
     path = _database(tmp_path)
     _task(path)
-    _execute(path, "INSERT INTO leases VALUES ('gpu_research_lane', 'coord-1', 'task-1', 123, 'local')")
-    _execute(path, "INSERT INTO gpu_leases VALUES (7, 'worker-1', 'task-1')")
+    _lease(path, "gpu_research_lane", "coord-1", scope="local")
+    _gpu_lease(path, 7, "worker-1")
     before = path.read_bytes()
 
     with pytest.raises(ResumeBlocked) as exc:
@@ -198,17 +229,17 @@ def test_gpu_lease_does_not_infer_worker_exit_from_coordinator_scope(tmp_path):
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("pid", [0, -1, None, "invalid"])
+@pytest.mark.parametrize("pid", [0, -1, "invalid"])
 def test_unobservable_pid_cannot_use_matching_scope(tmp_path, pid):
     path = _database(tmp_path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', ?, 'local')", (pid,))
+    _lease(path, pid=pid, scope="local")
     with pytest.raises(ResumeBlocked, match="holder-1"):
         ensure_resume_safe(tmp_path, owner_scope="local")
 
 
 def test_missing_local_scope_does_not_match_unknown_lease(tmp_path):
     path = _database(tmp_path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, '')")
+    _lease(path)
     with pytest.raises(ResumeBlocked):
         ensure_resume_safe(tmp_path, owner_scope="")
 
@@ -216,11 +247,7 @@ def test_missing_local_scope_does_not_match_unknown_lease(tmp_path):
 def test_diagnostics_are_bounded_and_escape_control_characters(tmp_path):
     path = _database(tmp_path)
     for index in range(50):
-        _execute(
-            path,
-            "INSERT INTO leases VALUES ('benchmark_lane', ?, ?, 123, 'foreign')",
-            (f"holder-{index}\n" + "x" * 2000, f"task-{index}"),
-        )
+        _lease(path, holder=f"holder-{index}\n" + "x" * 2000, task=f"task-{index}", scope="foreign")
     with pytest.raises(ResumeBlocked) as exc:
         ensure_resume_safe(tmp_path, owner_scope="local")
     message = str(exc.value)
@@ -236,6 +263,69 @@ def test_corrupt_database_fails_closed_without_sqlite_details(tmp_path):
     with pytest.raises(ResumeBlocked, match="cannot inspect"):
         ensure_resume_safe(tmp_path, owner_scope="local")
     assert path.read_bytes() == b"not a database"
+
+
+_LEASES_WITH_ACQUIRED_AT = (
+    "CREATE TABLE leases (lane TEXT NOT NULL, holder_id TEXT NOT NULL, task_id TEXT NOT NULL, action TEXT NOT NULL,"
+    " pid INTEGER NOT NULL, owner_scope TEXT NOT NULL DEFAULT '', acquired_at TEXT NOT NULL, expires_at TEXT NOT NULL,"
+    " PRIMARY KEY (lane, holder_id))"
+)
+_SCHEMA_VERSION = "CREATE TABLE schema_version (version INTEGER)"
+_OF_ANOTHER_RELEASE = pytest.mark.parametrize(
+    "statement,named",
+    [(_LEASES_WITH_ACQUIRED_AT, ["table leases", "acquired_at"]), (_SCHEMA_VERSION, ["table schema_version"])],
+    ids=["leases-with-another-column", "table-this-release-lacks"],
+)
+
+
+def _tables(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute("SELECT name, sql FROM sqlite_master ORDER BY name").fetchall()
+
+
+@_OF_ANOTHER_RELEASE
+def test_database_of_another_release_blocks_resume_naming_what_differs_and_is_left_unchanged(
+    tmp_path, statement, named
+):
+    path = _database(tmp_path, before=[statement])
+    before = path.read_bytes()
+
+    with pytest.raises(ResumeBlocked, match="another Hyperloom release") as exc:
+        ensure_resume_safe(tmp_path, owner_scope="local")
+
+    assert all(name in str(exc.value) for name in named)
+    assert path.read_bytes() == before
+
+
+@_OF_ANOTHER_RELEASE
+def test_database_of_another_release_takes_no_cleanup_confirmation_and_is_left_unchanged(tmp_path, statement, named):
+    from hyperloom.inference_optimizer.session.resume_guard import CleanupConfirmationError, confirm_task_stopped
+
+    path = _database(tmp_path, before=[statement])
+    _task(path)
+    before = path.read_bytes()
+
+    with pytest.raises(CleanupConfirmationError) as exc:
+        confirm_task_stopped(tmp_path, task_id="task-1", reason=_CONFIRMATION_REASON)
+
+    assert all(name in str(exc.value) for name in named)
+    assert path.read_bytes() == before
+
+
+@_OF_ANOTHER_RELEASE
+def test_connection_refuses_database_of_another_release_and_writes_nothing_to_it(tmp_path, statement, named):
+    from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
+
+    path = _database(tmp_path, before=[statement])
+    before, tables = path.read_bytes(), _tables(path)
+
+    with pytest.raises(DatabaseFromAnotherRelease) as exc:
+        SqliteConnection(path)
+
+    assert all(name in str(exc.value) for name in named)
+    assert path.read_bytes() == before
+    assert _tables(path) == tables
+    assert sorted(entry.name for entry in path.parent.iterdir()) == [path.name]
 
 
 @pytest.mark.parametrize("state", ["queued", "succeeded", "failed"])
@@ -331,7 +421,7 @@ async def test_current_handoff_to_unstarted_holder_remains_resumable(tmp_path):
 
 def test_gpu_zero_diagnostic_keeps_actual_resource_id(tmp_path):
     path = _database(tmp_path)
-    _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker-0', 'task-0')")
+    _gpu_lease(path, task="task-0")
     with pytest.raises(ResumeBlocked) as exc:
         ensure_resume_safe(tmp_path, owner_scope="local")
     assert "gpu_id='0'" in str(exc.value)
@@ -340,7 +430,7 @@ def test_gpu_zero_diagnostic_keeps_actual_resource_id(tmp_path):
 def test_unicode_diagnostics_stay_bounded(tmp_path):
     path = _database(tmp_path)
     for index in range(30):
-        _execute(path, "INSERT INTO leases VALUES (?, ?, ?, 123, '')", ("☃" * 200, "☃" * 200, f"task-{index}"))
+        _lease(path, "☃" * 200, "☃" * 200 + str(index), task=f"task-{index}")
     with pytest.raises(ResumeBlocked) as exc:
         ensure_resume_safe(tmp_path, owner_scope="local")
     assert len(str(exc.value)) < 6000
@@ -351,7 +441,7 @@ def test_terminal_without_history_is_not_completion_proof_for_open_round(tmp_pat
     path = _database(tmp_path)
     _task(path, state="cancelled")
     if with_round:
-        _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+        _open_round(path)
         with pytest.raises(ResumeBlocked, match="task-1"):
             ensure_resume_safe(tmp_path, owner_scope="local")
     else:
@@ -368,7 +458,7 @@ def test_terminal_evidence_must_be_recorded_for_open_round(tmp_path, evidence_ki
         transition["evidence"] = {"null": None, "malformed": [], "empty": {}}[evidence_kind]
     _execute(path, "UPDATE tasks SET history=?", (json.dumps([transition]),))
     if with_round:
-        _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+        _open_round(path)
     before = path.read_bytes()
 
     if with_round and evidence_kind != "empty":
@@ -383,7 +473,7 @@ def test_wal_ownership_is_seen_without_changing_database_or_history(tmp_path):
     path = _database(tmp_path)
     with closing(sqlite3.connect(path)) as writer:
         writer.execute("PRAGMA journal_mode=WAL")
-        writer.execute("INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, 'foreign')")
+        writer.execute(_INSERT_LEASE, ("benchmark_lane", "holder-1", "task-1", 123, "foreign"))
         writer.commit()
         before = path.read_bytes()
         wal_path = path.with_name(path.name + "-wal")
@@ -395,7 +485,7 @@ def test_wal_ownership_is_seen_without_changing_database_or_history(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="CLI imports require POSIX fcntl")
-@pytest.mark.parametrize("residual", ["foreign", "cancelled", "matching", "older_schema"])
+@pytest.mark.parametrize("residual", ["foreign", "cancelled", "matching", "another-release"])
 def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkeypatch, capsys, residual):
     import hyperloom.inference_optimizer.cli as cli
     from hyperloom.inference_optimizer.cli import session_resume
@@ -405,17 +495,16 @@ def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkey
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
     session_dir = tmp_path / "session"
     session_dir.mkdir()
-    path = _database(session_dir)
-    if residual == "cancelled":
+    path = _database(session_dir, before=[_LEASES_WITH_ACQUIRED_AT] if residual == "another-release" else [])
+    if residual == "another-release":
+        pass
+    elif residual == "cancelled":
         _task(path, state="cancelled", evidence={"reason": "cancelled_in_flight"})
-        _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
-    elif residual == "older_schema":
-        _execute(path, "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-        _execute(path, "INSERT INTO schema_version VALUES (6, '2026-10-01 00:00:00')")
+        _open_round(path)
     else:
         _task(path)
         scope = "local" if residual == "matching" else "foreign"
-        _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder-1', 'task-1', 123, ?)", (scope,))
+        _lease(path, scope=scope)
     state_path = session_dir / "state.json"
     state_path.write_text('{"stop_reason":"signal","crash_count":2}', encoding="utf-8")
     before_db = path.read_bytes()
@@ -454,14 +543,8 @@ def test_cli_checks_ownership_before_state_changes_or_execution(tmp_path, monkey
         lock.release.assert_called_once()
         install.assert_not_called()
         err = capsys.readouterr().err
-        if residual == "older_schema":
-            assert (
-                "ERROR: --resume-from coordinator.db is at schema version 6, older than this build's 9: sessions "
-                "created before this release cannot be resumed. Finish the session under the build that started "
-                "it, or start a new session."
-            ) in err.splitlines()
-        else:
-            assert "task-1" in err
+        assert "--resume-from" in err
+        assert ("acquired_at" if residual == "another-release" else "task-1") in err
     coordinator.assert_not_called()
     resume_leg.assert_not_called()
     assert path.read_bytes() == before_db
@@ -586,10 +669,10 @@ def test_confirmation_clears_only_target_execution_with_durable_audit(tmp_path):
         ("benchmark_lane", "execution-1", "task-1"),
         ("other_lane", "execution-2", "other-task"),
     ]:
-        _execute(path, "INSERT INTO leases VALUES (?, ?, ?, 123, '')", (lane, holder, task))
-    _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
-    _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker-0', 'task-1')")
-    _execute(path, "INSERT INTO gpu_leases VALUES (1, 'worker-1', 'other-task')")
+        _lease(path, lane, holder, task=task)
+    _open_round(path)
+    _gpu_lease(path)
+    _gpu_lease(path, 1, "worker-1", task="other-task")
     before_rounds = _rows(path, "bringup_rounds")
     before_other = _rows(path, "tasks")[1]
     with pytest.raises(ResumeBlocked):
@@ -628,7 +711,7 @@ def test_confirmation_preserves_terminal_history_payload_and_timestamp(tmp_path,
     path = _database(tmp_path)
     old_evidence = {"cleanup_confirmed": False, "outcome": {"state": "succeeded", "result": {"secret": "old-result"}}}
     _task(path, state=state, evidence=old_evidence)
-    _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker-0', 'task-1')")
+    _gpu_lease(path)
     old_history = json.loads(_rows(path, "tasks")[0]["history"])
 
     _confirm_in_sqlite(path)
@@ -641,7 +724,7 @@ def test_confirmation_preserves_terminal_history_payload_and_timestamp(tmp_path,
     if state in {"queued", "running"}:
         assert task["state"] == "cancelled" and task["updated_at"] == _CONFIRMED_AT
     else:
-        assert task["state"] == state and task["updated_at"] == "2026-01-01T00:00:00+00:00"
+        assert task["state"] == state and task["updated_at"] == _RECORDED_AT
         assert set(history[-1]) == {"ts", "evidence"}
 
 
@@ -650,7 +733,7 @@ def test_confirmation_without_execution_leases_can_resolve_uncertain_owner(tmp_p
     path = _database(tmp_path)
     _task(path, state=state, evidence={"reason": "cancelled_in_flight"})
     if state == "cancelled":
-        _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+        _open_round(path)
     result = _confirm_in_sqlite(path)
     assert result == dict(status="confirmed", task_id="task-1", released_leases=0, released_gpu_leases=0)
     ensure_resume_safe(tmp_path, owner_scope="local")
@@ -662,7 +745,7 @@ def test_confirmation_does_not_cancel_clean_or_unstarted_task(tmp_path, state, o
     path = _database(tmp_path)
     _task(path, state=state, evidence={"reason": "completed"})
     if open_round:
-        _execute(path, "INSERT INTO bringup_rounds VALUES ('round-1', 'open', 'task-1')")
+        _open_round(path)
     before = path.read_bytes()
     result = _confirm_in_sqlite(path)
     assert result == dict(status="nothing_to_confirm", task_id="task-1", released_leases=0, released_gpu_leases=0)
@@ -675,9 +758,9 @@ def test_confirmation_rejects_any_nonempty_or_invalid_target_scope(tmp_path, sco
 
     path = _database(tmp_path)
     _task(path)
-    _execute(path, "INSERT INTO leases VALUES ('other_lane', 'empty-owner', 'task-1', 123, '')")
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'owner', 'task-1', 123, ?)", (scope,))
-    _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker-0', 'task-1')")
+    _lease(path, "other_lane", "empty-owner")
+    _lease(path, "benchmark_lane", "owner", scope=scope)
+    _gpu_lease(path)
     before = path.read_bytes()
     with pytest.raises(CleanupConfirmationError, match="scope"):
         _confirm_in_sqlite(path)
@@ -697,9 +780,9 @@ def test_confirmation_is_idempotent_but_cannot_authorize_later_work(tmp_path, la
     assert second == dict(status="already_confirmed", task_id="task-1", released_leases=0, released_gpu_leases=0)
     assert path.read_bytes() == before
     if later_work == "gpu":
-        _execute(path, "INSERT INTO gpu_leases VALUES (0, 'new-worker', 'task-1')")
+        _gpu_lease(path, holder="new-worker")
     elif later_work == "lease":
-        _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'new-holder', 'task-1', 123, '')")
+        _lease(path, holder="new-holder")
     else:
         _execute(path, "UPDATE tasks SET state='running'")
     before = path.read_bytes()
@@ -732,7 +815,7 @@ def test_confirmation_rejects_evidence_after_prior_manual_confirmation(tmp_path,
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("bad_history", [None, "{broken", "{}", "null", '"text"'])
+@pytest.mark.parametrize("bad_history", ["{broken", "{}", "null", '"text"'])
 def test_confirmation_rejects_unreadable_history_without_changes(tmp_path, bad_history):
     from hyperloom.inference_optimizer.session.resume_guard import CleanupConfirmationError
 
@@ -753,7 +836,10 @@ def test_confirmation_requires_existing_valid_task(tmp_path, missing):
     if missing == "tasks":
         _execute(path, "DROP TABLE tasks")
     elif missing == "state":
-        _task(path, state="invalid")
+        _task(path)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("PRAGMA ignore_check_constraints=ON")  # the table admits no such state otherwise
+            db.execute("UPDATE tasks SET state='invalid'")
     before = path.read_bytes()
     with pytest.raises(CleanupConfirmationError, match="task|state"):
         _confirm_in_sqlite(path)
@@ -764,8 +850,8 @@ def test_confirmation_requires_existing_valid_task(tmp_path, missing):
 def test_confirmation_sql_failure_rolls_back_history_and_all_releases(tmp_path, failed_table):
     path = _database(tmp_path)
     _task(path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'owner', 'task-1', 123, '')")
-    _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker', 'task-1')")
+    _lease(path, holder="owner")
+    _gpu_lease(path, holder="worker")
     _execute(
         path,
         f"CREATE TRIGGER reject_delete BEFORE DELETE ON {failed_table} "
@@ -897,8 +983,8 @@ def test_confirmation_cli_real_unscoped_ledger_then_normal_resume_admission(tmp_
 
     path = _database(tmp_path)
     _task(path)
-    _execute(path, "INSERT INTO leases VALUES ('benchmark_lane', 'holder', 'task-1', 123, '')")
-    _execute(path, "INSERT INTO gpu_leases VALUES (0, 'worker', 'task-1')")
+    _lease(path, holder="holder")
+    _gpu_lease(path, holder="worker")
     with pytest.raises(ResumeBlocked):
         ensure_resume_safe(tmp_path, owner_scope="local")
     recover = _recover_module()
@@ -923,17 +1009,3 @@ def test_confirmation_cli_real_unscoped_ledger_then_normal_resume_admission(tmp_
     entry = json.loads(_rows(path, "tasks")[0]["history"])[-1]
     assert entry["evidence"]["operator"] == pwd.getpwuid(os.getuid()).pw_name
     assert datetime.fromisoformat(entry["ts"]).utcoffset() == timedelta(0)
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="Confirmation requires a real POSIX flock")
-def test_confirmation_public_refuses_older_schema_without_changes(tmp_path):
-    from hyperloom.inference_optimizer.session.resume_guard import CleanupConfirmationError, confirm_task_stopped
-
-    path = _database(tmp_path)
-    _task(path)
-    _execute(path, "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
-    _execute(path, "INSERT INTO schema_version VALUES (6, '2026-10-01 00:00:00')")
-    before = path.read_bytes()
-    with pytest.raises(CleanupConfirmationError, match="schema version 6"):
-        confirm_task_stopped(tmp_path, task_id="task-1", reason=_CONFIRMATION_REASON)
-    assert path.read_bytes() == before

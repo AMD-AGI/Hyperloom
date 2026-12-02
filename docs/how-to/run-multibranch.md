@@ -42,10 +42,9 @@ fails it the same way when that directory cannot be written.
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
-The short-prompt and long-context consistency checks are on by default and, when a test runs them, run on its own
-server, reading a prompt set staged in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_SHORT_PROMPTS`
-names the short-prompt set's key and `HYPERLOOM_LONG_CONTEXT` the long-context set's; `off` turns that check off.
-Unset, each uses the session model's own set: the local measurement stages it when it is missing, `--measurement
+The long-context check is on by default and, when a test runs it, runs on its own server, reading a prompt set staged
+in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_LONG_CONTEXT` names the set's key; `off` turns the
+check off. Unset, it uses the session model's own set: the local measurement stages it when it is missing, `--measurement
 hosted` runs the check only when it is already staged. A named set that is not staged refuses the measurement before
 any test starts.
 
@@ -233,8 +232,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
   the session recorded no baseline, was to stop once its map was made, already spent the GPU hours EXPLORE has under
   `--max-gpu-hours`, or is past that deadline; the restart then finishes it with `final-only`. It is refused too,
-  with one warning naming the field, when the baseline was measured on another build, `MEASUREMENT_EPOCH`, image,
-  base launch or runner template card count than the restart would measure on, as recorded in
+  with one warning naming the field, when the baseline was measured on another image, base launch or runner template
+  card count than the restart would measure on, as recorded in
   `MB-toolbox/baseline-environment.json` when the first baseline test was accepted. The application's node and account
   are not compared: a reschedule changes them by design, and the tests run in the grant. The restart ends the
   measurement sandboxes the earlier start left running in the grant before it measures anything, and EXPLORE ends by
@@ -244,12 +243,14 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  ran on another build, is still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
+  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
   any other `run` option is given beside `--resume`.
 
-A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`.
+A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
+tree that wrote it.
 
 ## Concurrency sweep after CLOSE
 

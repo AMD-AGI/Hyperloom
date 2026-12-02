@@ -11,9 +11,10 @@ import pytest
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
-from hyperloom_multibranch.specialist.agent_onboard import ALLOWED_TOOLS, TOOLS, cli_onboard, onboard_argv
+from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_onboarding import AttemptFailed, GatewayDown, ModelRefused
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
+from hyperloom_multibranch.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
 
 MODEL = "claude-sonnet-5-5"
 SUB_MODEL = "claude-haiku-5-5"
@@ -127,7 +128,7 @@ async def test_an_answer_is_the_run_s_result_and_its_calls_are_the_branch_s_spen
 
 
 def test_a_run_reads_and_nothing_else() -> None:
-    argv = onboard_argv(AgentCommand("claude", "claude", MODEL))
+    argv = AgentCommand("claude", "claude", MODEL).onboard_argv()
 
     assert argv[:5] == ("claude", "--print", "--output-format", "stream-json", "--verbose")
     assert argv[argv.index("--model") + 1] == MODEL
@@ -138,7 +139,7 @@ def test_a_run_reads_and_nothing_else() -> None:
     assert not [tool for tool in allowed if tool.startswith(("Bash(git log", "Bash(git show"))]
     assert "--strict-mcp-config" in argv and "--mcp-config" not in argv and "--restricted" in argv
     assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
-    assert "--model" not in onboard_argv(AgentCommand("claude", "claude"))
+    assert "--model" not in AgentCommand("claude", "claude").onboard_argv()
 
 
 def test_codex_is_refused() -> None:

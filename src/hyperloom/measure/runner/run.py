@@ -382,7 +382,6 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         session_facts=SessionFacts(inferencex_path=str(inferencex), staging=ctx.staging, base_launch=p.base_launch),
         attachments=_case_attachments(spec),
         phases=ctx.phases,
-        short_prompts=p.short_prompts,
         long_context=p.long_context,
         checkpoint=p.checkpoint,
     )

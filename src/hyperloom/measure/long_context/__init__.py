@@ -9,7 +9,7 @@ token length (needle retrieval, multi-key retrieval, variable tracking, common-w
 substring match; the toolbox states the scores and never says pass or fail.
 
 Modules: ``plan`` (what the sheet asks for), ``tasks`` (the generators), ``staging`` and ``resolve`` (the frozen set and
-its offline entry, on ``measure.short_prompts.staging``), ``build`` (the command that makes an entry), ``client`` (greedy
-completions of text prompts), ``rounds`` (the pass and the file it leaves), ``outputs`` (that file), ``grade`` (the
-match), ``held`` (both accuracy checks on the test's own server, before its teardown).
+its offline entry), ``build`` (the command that makes an entry), ``client`` (greedy completions of text prompts),
+``rounds`` (the pass and the file it leaves), ``outputs`` (that file), ``grade`` (the match), ``held`` (the check on the
+test's own server, before its teardown).
 """

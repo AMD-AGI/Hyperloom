@@ -353,7 +353,7 @@ def _retracted(request: TestRequest, judgement: Judgement) -> str:
     retraction = f"{request.request_id} landed on your branch as a retraction at {judgement.gain_pct:+.2f}%"
     return (
         f"{retraction} over {request.parent_commit}, held to the rule's errors, guards, accuracy and, where its tests "
-        "run them, consistency checks, not its speed"
+        "run it, its long-context check, not its speed"
     )
 
 
