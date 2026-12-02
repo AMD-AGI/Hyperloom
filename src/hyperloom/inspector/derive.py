@@ -36,7 +36,6 @@ STATE_KEYS = (
     "precision",
     "framework",
     "framework_version",
-    "agent_last_active",
     "cumulative_gain_validated",
 )
 
@@ -64,7 +63,6 @@ def state_summary(state: dict | None) -> dict:
     out = {k: state.get(k) for k in STATE_KEYS if k in state}
     best = state.get("current_best") or {}
     out["current_best"] = {k: best.get(k) for k in ("action", "hot_tput", "cold_tput", "e2el_mean_ms")}
-    out["failures_count"] = len(state.get("failures") or [])
     out["model_warnings"] = [
         w.get("detail", w) if isinstance(w, dict) else w for w in (state.get("model_warnings") or [])
     ][:10]
@@ -128,6 +126,20 @@ def task_health(
     if health == "ok" and specialist_reason and _subprocess_failed(specialist_reason):
         health, reason = _CRASHED, specialist_reason
     return {"health": health, "reason": reason}
+
+
+def recorded_result(history: list | None, parse_ts) -> dict | None:
+    """What a task's executor returned and when it was recorded, ``{"result", "t"}``; ``None`` before it ended.
+
+    The runner records the outcome as the ``evidence`` of a history entry (``task_registry.recorded_outcome`` reads it
+    the same way: the latest entry that has one).
+    """
+    for entry in reversed(history or []):
+        evidence = entry.get("evidence") if isinstance(entry, dict) else None
+        outcome = evidence.get("outcome") if isinstance(evidence, dict) else None
+        if isinstance(outcome, dict):
+            return {"result": outcome.get("result"), "t": parse_ts(entry.get("ts"))}
+    return None
 
 
 def task_state_at(task: dict, clock: float, parse_ts) -> dict | None:

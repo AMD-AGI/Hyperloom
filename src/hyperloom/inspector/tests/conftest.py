@@ -35,9 +35,13 @@ def _write(path: Path, data) -> None:
     path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
 
 
-def _task(task_id, kind, state, created, transitions, domain=None):
+def _task(task_id, kind, state, created, transitions, domain=None, result=None):
+    """A ``tasks`` row; *result* is recorded on its last transition as the runner records an executor's outcome."""
     params = {"domain": domain} if domain else {}
     history = [{"from": a, "to": b, "ts": iso(t)} for a, b, t in transitions]
+    if result is not None:
+        outcome = {"task_id": task_id, "state": state, "result": result, "error": None, "error_class": ""}
+        history[-1]["evidence"] = {"outcome": outcome, "cleanup_confirmed": True}
     updated = transitions[-1][2] if transitions else created
     return (
         task_id,
@@ -55,7 +59,12 @@ def _task(task_id, kind, state, created, transitions, domain=None):
 
 TASKS = [
     _task(
-        "t-base", "baseline", "succeeded", T0 + 10, [("queued", "running", T0 + 12), ("running", "succeeded", T0 + 600)]
+        "t-base",
+        "baseline",
+        "succeeded",
+        T0 + 10,
+        [("queued", "running", T0 + 12), ("running", "succeeded", T0 + 600)],
+        result={"runner_status": "ok", "throughput": 1685.16},
     ),
     _task(
         "t-scout",
@@ -64,6 +73,7 @@ TASKS = [
         T0 + 20,
         [("queued", "running", T0 + 21), ("running", "succeeded", T0 + 300)],
         "research_scout",
+        result={"runner_status": "stale"},
     ),
     _task(
         "t-recon",
@@ -72,6 +82,7 @@ TASKS = [
         T0 + 20,
         [("queued", "running", T0 + 22), ("running", "succeeded", T0 + 310)],
         "static_recon_specialist",
+        result={"runner_status": "stale"},
     ),
     _task(
         "t-perf",
@@ -80,42 +91,23 @@ TASKS = [
         T0 + 20,
         [("queued", "running", T0 + 23), ("running", "succeeded", T0 + 400)],
         "perf_model",
+        result={"runner_status": "ok", "proposals": 2},
     ),
     _task("t-roof", "roofline", "running", T0 + 700, [("queued", "running", T0 + 710)]),
 ]
 
+
+def _settled(task_id, kind):
+    return {"task_id": task_id, "kind": kind, "state": "succeeded"}
+
+
 EVENTS = [
     ("coordinator", "*", "observation", {"note": "baseline started"}, T0 + 12),
-    (
-        "coordinator",
-        "*",
-        "delegated_result",
-        {"task_id": "t-scout", "state": "succeeded", "result": {"runner_status": "stale"}},
-        T0 + 300,
-    ),
-    (
-        "coordinator",
-        "*",
-        "delegated_result",
-        {"task_id": "t-recon", "state": "succeeded", "result": {"runner_status": "stale"}},
-        T0 + 310,
-    ),
-    (
-        "coordinator",
-        "*",
-        "delegated_result",
-        {"task_id": "t-perf", "state": "succeeded", "result": {"runner_status": "ok", "proposals": 2}},
-        T0 + 400,
-    ),
-    ("orchestration", "*", "proposal", {"change": "--max-num-seqs 64"}, T0 + 620),
-    ("critic", "orchestration", "review_verdict", {"verdict": "approve"}, T0 + 640),
-    (
-        "coordinator",
-        "*",
-        "delegated_result",
-        {"task_id": "t-base", "state": "succeeded", "result": {"runner_status": "ok", "throughput": 1685.16}},
-        T0 + 600,
-    ),
+    ("coordinator", "*", "delegated_result", _settled("t-scout", "specialist"), T0 + 300),
+    ("coordinator", "*", "delegated_result", _settled("t-recon", "specialist"), T0 + 310),
+    ("coordinator", "*", "delegated_result", _settled("t-perf", "specialist"), T0 + 400),
+    ("orchestration", "*", "observation", {"change": "--max-num-seqs 64"}, T0 + 620),
+    ("coordinator", "*", "delegated_result", _settled("t-base", "baseline"), T0 + 600),
 ]
 
 LLM_CALLS = [
@@ -130,7 +122,7 @@ LLM_CALLS = [
         "ts": iso(T0 + 610),
     },
     {
-        "component": "critic",
+        "component": "orchestration",
         "model": "claude-opus-5-5",
         "input_tokens": 800,
         "output_tokens": 100,
@@ -195,7 +187,6 @@ STATE = {
             "completed_at": iso(T0 + 400),
         },
     ],
-    "agent_last_active": {"orchestration": T0 + 720, "critic": T0 + 640},
     "api_key": FAKE_KEY,
 }
 
@@ -259,10 +250,6 @@ def session_dir(tmp_path: Path) -> Path:
             ]
         },
     )
-    _write(
-        root / "critic-workdir" / "turn-0001" / "review.json",
-        {"review_verdicts": [{"target_proposal_msg_id": "m4", "verdict": "approve", "reasoning": "fine"}]},
-    )
     runs = root / "runs"
     _write(runs / "baseline" / "t-base" / "server.log", "INFO started\nINFO throughput 1685.16\n")
     _write(runs / "baseline" / "t-base" / "baseline_config.with_envs.yaml", "tp: 4\nenv:\n  A: '1'\n")
@@ -280,7 +267,6 @@ def _set_mtimes(root: Path) -> None:
     special = {
         "runs/baseline": T0 + 600,
         "runs/specialist": T0 + 300,
-        "critic-workdir": T0 + 640,
     }
     for path in root.rglob("*"):
         if path.is_file():

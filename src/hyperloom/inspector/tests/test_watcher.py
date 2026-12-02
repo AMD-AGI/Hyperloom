@@ -266,3 +266,16 @@ def test_the_ledger_is_followed_when_it_moves_out_of_the_session(session_dir, tm
     w.poll()
     snap = w.snapshot(include_streams=False)
     assert w.db.path == private and snap["tasks"] and snap["run"]["coordinator_db"]["problem"] is None
+
+
+def test_a_coordinator_db_the_inspector_cannot_query_is_reported_not_shown_empty(session_dir, caplog):
+    conn = sqlite3.connect(session_dir / session_layout.SHARED_DB)
+    conn.execute("ALTER TABLE events RENAME COLUMN topic TO kind")
+    conn.commit()
+    conn.close()
+    snap = _live(session_dir).snapshot(include_streams=False)
+    error = snap["run"]["coordinator_db"]["error"]
+    assert error and "no such column: topic" in error
+    assert {"level": "error", "text": error} in snap["badges"]
+    assert snap["tasks"], "the table that still matches is read"
+    assert any(r.exc_info for r in caplog.records), "the failure is logged with its traceback"

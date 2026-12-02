@@ -27,6 +27,8 @@ PRIVATE_SESSION_SUBDIRS: tuple[str, ...] = ("archive",)
 STATE_FILE = "state.json"
 #: Files whose presence means a directory holds a session that was started (``paths.SESSION_FILES``).
 SESSION_FILES: tuple[str, ...] = ("manifest.json", STATE_FILE)
+#: The session's failure evidence, one ``<failure_id>.json`` per failure (``session_paths.session_failures_dir``).
+FAILURES_DIR = "reports/failures"
 
 _DB_NAME = "coordinator.db"
 #: The coordinator database every account of the group opens (``paths.shared_db_path_for``).

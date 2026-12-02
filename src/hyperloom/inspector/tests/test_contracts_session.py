@@ -65,16 +65,19 @@ async def test_coordinator_db_written_by_bus_and_registry_is_read(tmp_path: Path
     session = producers.new_session(tmp_path)
     async with producers.coordinator_db(session) as coord:
         task = await producers.run_task(coord, producers.TaskRun(kind="baseline", params={"domain": "d"}))
-        await producers.announce_result(coord, task, {"status": "succeeded", "output_throughput": 10.0})
+        await producers.announce_result(coord, task)
         db = CoordinatorDb(session / "storage" / "coordinator.db")
         events, tasks = db.new_events(), db.tasks()
+        writer_open = Path(f"{coord.path}-wal").exists()
     where = "collectors.py (CoordinatorDb)"
+    assert writer_open, "read while the Coordinator's connection holds the database open in WAL mode"
+    assert db.error is None, contract_message("tasks / events DDL", where, db.error)
     assert [t["task_id"] for t in tasks] == [task.task_id], contract_message("TaskRegistry", where, f"tasks: {tasks}")
     assert set(tasks[0]) <= {f.name for f in fields(Task)}, contract_message("Task / tasks DDL", where, tasks[0])
     assert tasks[0]["params"] == {"domain": "d"} and tasks[0]["history"], contract_message("Task", where, tasks[0])
     assert set(events[0]) == {f.name for f in fields(Message)}, contract_message("Message / events DDL", where, events)
     payload = events[0]["payload"]
-    assert payload["task_id"] == task.task_id and payload["result"]["output_throughput"] == 10.0, contract_message(
+    assert payload["task_id"] == task.task_id, contract_message(
         "MessageBus.append_and_seq", where, f"payload not decoded: {payload!r}"
     )
 
@@ -85,7 +88,7 @@ async def test_session_with_private_ledger_is_read_or_reported(tmp_path: Path, m
     state = producers.new_state(operator_extra_env={"HF_TOKEN": "hf_" + "a" * 30})
     async with producers.coordinator_db(session, state) as coord:
         state.save(session)
-        await producers.run_task(coord, producers.TaskRun(kind="baseline", states=()))
+        await producers.queue_task(coord, producers.TaskRun(kind="baseline"))
     watcher = producers.watch(session)
     badges = [b["text"] for b in watcher.snapshot(include_streams=False)["badges"]]
     assert watcher.tasks or any("ledger" in b for b in badges), contract_message(
@@ -104,7 +107,7 @@ async def test_session_with_private_ledger_is_read(tmp_path: Path, monkeypatch) 
     state = producers.new_state(operator_extra_env={"HF_TOKEN": "hf_" + "a" * 30})
     async with producers.coordinator_db(session, state) as coord:
         state.save(session)
-        await producers.run_task(coord, producers.TaskRun(kind="baseline", states=()))
+        await producers.queue_task(coord, producers.TaskRun(kind="baseline"))
     db_path = coord.path
     watcher = producers.watch(session)
     where = "watcher.py (session_layout.coordinator_db)"
@@ -391,7 +394,6 @@ _LEGACY_KINDS = frozenset({"kernel_opt", "kernel", "framework_agent", "framework
 # names no task; a component the vocabulary gains fails until it is placed here.
 _NODE_OF_COMPONENT = {
     "orchestration": "orchestration",
-    "critic": "critic",
     "kernel_agent": graph.KERNEL_AGENT,
     "framework": graph.FRAMEWORK_AGENT,
     "specialist": "specialist",
@@ -456,33 +458,23 @@ def test_llm_components_map_to_deliberate_nodes() -> None:
     assert not wrong, contract_message("llm_trace.VALID_COMPONENTS", "graph.py (agent_node)", wrong)
 
 
-def test_llm_components_the_inspector_branches_on_are_written() -> None:
-    from hyperloom.inference_optimizer.trace.llm_trace import VALID_COMPONENTS
-
-    branched = {*graph.LLM_ROLES}
-    unknown = sorted(branched - VALID_COMPONENTS)
-    assert not unknown, contract_message("llm_trace.VALID_COMPONENTS", "graph.py", unknown)
-
-
-def test_state_keys_are_shared_state_fields() -> None:
+def test_state_keys_the_inspector_reads_are_shared_state_fields() -> None:
     from dataclasses import fields
 
     from hyperloom.orchestrator.state.shared_state import SharedState
 
-    unwritten = sorted(set(derive.STATE_KEYS) - {f.name for f in fields(SharedState)})
-    assert not unwritten, contract_message("SharedState", "derive.py (STATE_KEYS)", f"never written: {unwritten}")
+    state = producers.RecordingDict({"session_id": producers.SESSION_ID})
+    derive.state_summary(state)
+    unwritten = sorted(state.read - {f.name for f in fields(SharedState)})
+    assert not unwritten, contract_message("SharedState", "derive.py (state_summary)", f"never written: {unwritten}")
 
 
-def test_bus_vocabulary() -> None:
-    from hyperloom.orchestrator.bus.message_bus import ROLE_SUBSCRIPTIONS, TOPIC_ALLOWLIST
-
-    assert "delegated_result" in TOPIC_ALLOWLIST, contract_message(
-        "message_bus.TOPIC_ALLOWLIST", "watcher.py (_poll_db)", sorted(TOPIC_ALLOWLIST)
-    )
-    known = {graph.COORDINATOR, *graph.LLM_ROLES}
-    assert set(ROLE_SUBSCRIPTIONS) <= known, contract_message(
-        "message_bus.ROLE_SUBSCRIPTIONS", "graph.py (LLM_ROLES, agent_node)", sorted(set(ROLE_SUBSCRIPTIONS) - known)
-    )
+def test_failure_packets_written_by_write_failure_are_counted(tmp_path: Path) -> None:
+    session = producers.new_session(tmp_path)
+    producers.write_failure_packet(session, "f1")
+    producers.write_failure_packet(session, "f2")
+    count = producers.watch(session).summary_at(float("inf"))["failures_count"]
+    assert count == 2, contract_message("failure_packets.write_failure", "watcher.py (_failures_by)", count)
 
 
 async def test_task_history_written_by_registry_drives_progress(tmp_path: Path) -> None:
@@ -569,9 +561,9 @@ def test_journal_fields_the_inspector_reads_are_journal_entry_fields(tmp_path: P
 def _write_ledger(session: Path) -> None:
     counts = {"input_tokens": 10, "output_tokens": 5}
     producers.append_ledger_row(session, component="orchestration", call_id="c1", latency_ms=2000, **counts)
-    producers.append_ledger_row(session, component="critic", model="gpt-5", reasoning_output_tokens=2, **counts)
+    producers.append_ledger_row(session, component="framework", model="gpt-5", reasoning_output_tokens=2, **counts)
     producers.append_ledger_row(session, component="specialist", task_id="t-sp", turn=1, model="m", **counts)
-    producers.append_ledger_row(session, component="critic", status="error", error_type="Timeout")
+    producers.append_ledger_row(session, component="framework", status="error", error_type="Timeout")
 
 
 def test_ledger_rows_written_by_append_llm_call_are_counted(tmp_path: Path) -> None:
@@ -579,7 +571,7 @@ def test_ledger_rows_written_by_append_llm_call_are_counted(tmp_path: Path) -> N
     _write_ledger(session)
     watcher = producers.watch(session)
     llm = derive.llm_summary(watcher.streams["llm_call"].items)
-    assert llm["critic"]["errors"] == 1 and llm["orchestration"]["latency_ms_avg"] == 2000, contract_message(
+    assert llm["framework"]["errors"] == 1 and llm["orchestration"]["latency_ms_avg"] == 2000, contract_message(
         "LLMCallRecord.status / latency_ms", "derive.py (llm_summary)", llm
     )
 

@@ -9,7 +9,6 @@ import os
 import pytest
 
 from hyperloom.inspector.collectors import (
-    ChangedFiles,
     CoordinatorDb,
     JsonlTail,
     first_exception,
@@ -19,6 +18,7 @@ from hyperloom.inspector.collectors import (
     resolve_inside,
     specialist_turn,
 )
+from hyperloom.inspector.tests import producers
 
 
 def test_parse_ts_forms():
@@ -57,16 +57,6 @@ def test_jsonl_tail_restarts_when_the_file_shrinks(tmp_path):
     assert tail.read_new() == [{"n": 3}]
 
 
-def test_changed_files_reports_only_new_or_modified(tmp_path):
-    (tmp_path / "a.json").write_text('{"v": 1}', encoding="utf-8")
-    watch = ChangedFiles(tmp_path, "*.json")
-    assert [d for _, d in watch.read_changed()] == [{"v": 1}]
-    assert watch.read_changed() == []
-    (tmp_path / "a.json").write_text('{"v": 2}', encoding="utf-8")
-    os.utime(tmp_path / "a.json", (1, 1))
-    assert [d for _, d in watch.read_changed()] == [{"v": 2}]
-
-
 def test_coordinator_db_reads_incrementally(session_dir):
     db = CoordinatorDb(session_dir / "storage" / "coordinator.db")
     first = db.new_events()
@@ -77,7 +67,18 @@ def test_coordinator_db_reads_incrementally(session_dir):
 
 def test_coordinator_db_missing_file_is_empty(tmp_path):
     db = CoordinatorDb(tmp_path / "none.db")
-    assert db.new_events() == [] and db.tasks() == []
+    assert db.new_events() == [] and db.tasks() == [] and db.error is None
+
+
+async def test_reading_a_cleanly_closed_wal_database_writes_nothing_beside_it(tmp_path):
+    session = producers.new_session(tmp_path)
+    async with producers.coordinator_db(session) as coord:
+        await producers.queue_task(coord, producers.TaskRun(kind="baseline"))
+    storage = coord.path.parent
+    before = sorted(p.name for p in storage.iterdir())
+    assert before == [coord.path.name], f"the writer left side files: {before}"
+    assert [t["kind"] for t in CoordinatorDb(coord.path).tasks()] == ["baseline"]
+    assert sorted(p.name for p in storage.iterdir()) == before
 
 
 @pytest.mark.parametrize("rel", ["../x", "/etc/passwd", ".env", "runs/.env.local", "runs/../../x"])

@@ -3,7 +3,7 @@
 
 """Node ids for the harness's agents: which agents exist and what they produced.
 
-Node ids are stable strings: ``coordinator``, the LLM roles (``orchestration``, ``critic``),
+Node ids are stable strings: ``coordinator``, the LLM agent (``orchestration``),
 ``exec:<task kind>`` for programmatic executors, ``spec:<domain>`` for
 specialists, ``bus`` for broadcast traffic and ``session`` for session-wide
 reports.
@@ -15,20 +15,16 @@ import re
 from pathlib import PurePosixPath
 
 COORDINATOR = "coordinator"
-CRITIC = "critic"
 BUS = "bus"
 SESSION = "session"
 KERNEL_AGENT = "agent:kernel"
 FRAMEWORK_AGENT = "agent:framework"
-LLM_ROLES = ("orchestration", CRITIC)
 _SPECIALIST = "specialist"
 
 # The ``-<n>`` that ``session_paths.unique_runs_dir`` appends to the workspace of a retried task.
 _RETRY_SUFFIX = re.compile(r"-[0-9]+$")
 
 _ROOT_PRODUCERS = {
-    "critic-workdir": CRITIC,
-    "critic-session-memory": CRITIC,
     "target_analysis": "exec:target_analysis",
     "kernel-agent": KERNEL_AGENT,
     "kernel-agent-workspace": KERNEL_AGENT,
@@ -76,8 +72,6 @@ def agent_node(name: str) -> str:
     """Bus agent name -> node id."""
     if name in ("*", ""):
         return BUS
-    if name in (COORDINATOR, *LLM_ROLES):
-        return name
     if name.startswith("framework"):
         return FRAMEWORK_AGENT
     if name.startswith("kernel"):
