@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Which recipe changes run the short-prompt check: an attention or prefill patch by the files it
+"""Which recipe changes run the long-context check: an attention or prefill patch by the files it
 changes, read from the patch itself; the launch variables of attention, the KV layout and aiter's attention backend, and
 not aiter's all-reduce, GEMM tables or MoE sorting."""
 
@@ -13,16 +13,17 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.common.outside_facts import SHORT_PROMPT_TOUCH
+from hyperloom.common.outside_facts import LONG_CONTEXT_TOUCH
 from hyperloom.contracts.recipe import ComponentChange, ComponentPatches, LaunchConfig, PatchRef, Recipe, RecipeDelta
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.tests._recipes import git_patch, put_patch
 from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup, blob_patch_files, decide, no_patch_files
+from hyperloom_multibranch.toolbox.check_triggers import blob_patch_files, no_patch_files
+from hyperloom_multibranch.toolbox.long_context import LongContextSetup, decide
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req
 
-SETUP = ShortPromptSetup("short-prompts-test", "a" * 64)
+SETUP = LongContextSetup("long-context-test", "a" * 64, 2048)
 SGLANG = ("sglang", "https://example.invalid/sglang", "4" * 40)
 VLLM = ("vllm", "https://example.invalid/vllm", "5" * 40)
 AITER = ("aiter", "https://example.invalid/aiter", "6" * 40)
@@ -85,7 +86,7 @@ def test_an_sglang_patch_runs_the_check_by_an_attention_file_it_changes(tmp_path
     plan = decide(req(), parent, candidate, SETUP, blob_patch_files(blobs))
 
     assert plan is not None and plan.trigger == (f"patch-file sglang {ATTENTION_FILE}",)
-    assert not re.search(SHORT_PROMPT_TOUCH, f"patch sglang {patch.path}"), "the hashed path alone says nothing"
+    assert not re.search(LONG_CONTEXT_TOUCH, f"patch sglang {patch.path}"), "the hashed path alone says nothing"
 
 
 #: Files whose patch changes what attention, the KV cache or prefill computes: a model's attention forward, the
@@ -175,11 +176,11 @@ def _accepted_trigger(tmp_path: Path, path: str, *, named: bool) -> tuple[str, .
     patch = put_patch(blobs, "sglang/edit.patch", git_patch(tmp_path / "patch", {path: "a\n"}, {path: "b\n"}))
     repo = FakeRepo(Recipe(base_image_digest=IMAGE, components=(ComponentPatches(*SGLANG),)))
     acceptance = Acceptance(
-        AcceptanceSetup(repo, _Planner(blobs if named else None), IMAGE, short_prompts=SETUP),  # type: ignore[arg-type]
+        AcceptanceSetup(repo, _Planner(blobs if named else None), IMAGE, long_context=SETUP),  # type: ignore[arg-type]
         is_accepted=lambda _id: True,
     )
     change = RecipeDelta(components=(ComponentChange("sglang", add_patches=(patch,)),))
-    plan = asyncio.run(acceptance.prepare(req(change=change))).environment.short_prompts
+    plan = asyncio.run(acceptance.prepare(req(change=change))).environment.long_context
     return None if plan is None else plan.trigger
 
 

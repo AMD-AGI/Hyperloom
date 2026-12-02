@@ -587,17 +587,6 @@ class _VllmBuild(_TargetedRecipe):
         failed = self.preflight()
         if failed is not None:
             return failed
-        # ABI-match guard: log an advisory when the torch ABI reports a different Python version; the build continues and
-        # runtime_python_exe points to the attempt venv python so the server uses the correct interpreter.
-        host_pyver = f"{sys.version_info.major}.{sys.version_info.minor}"
-        abi_pyver = str(self.abi.get("python_version") or "").strip()
-        if abi_pyver and not abi_pyver.startswith(host_pyver):
-            log.info(
-                "vLLM source build: torch ABI python %s != host %s; "
-                "runtime_python_exe will be set to the attempt venv interpreter",
-                abi_pyver,
-                host_pyver,
-            )
         return self.prepare() or self.install()
 
     def install(self) -> BuildResult:

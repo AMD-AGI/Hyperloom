@@ -18,7 +18,7 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_co
 from hyperloom_common.env import EnvValueError
 from hyperloom_common.shared_storage import setgid_warnings, writable_problems
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.measure.short_prompts.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient, RemoteRecipeConfigurationError
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind

@@ -11,6 +11,7 @@ output directory or its outcome may depend on the check.
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -27,42 +28,79 @@ from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
 from hyperloom.measure.long_context.outputs import read_outputs
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR
-from hyperloom.measure.long_context.tests.support import PROMPTS, FakeServer, staged_plan
-from hyperloom.measure.phases import LONG_CONTEXT, SHORT_PROMPTS
-from hyperloom.measure.short_prompts.outputs import read_outputs as short_outputs
-from hyperloom.measure.short_prompts.tests.support import staged_plan as short_plan
+from hyperloom.measure.long_context.tests.support import PROMPTS, FakeServer, free_port, staged_plan
+from hyperloom.measure.phases import LONG_CONTEXT
 from hyperloom.measure.socket import SessionFacts
 from hyperloom.orchestrator.actions.executors import CHECK_SERVER_ENVS
 from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.tests.test_base_launch_contract import _base
-from hyperloom.measure.tests.test_local_backend import _agentx_point, _call, _point
-from hyperloom.measure.tests.test_local_short_prompts import _CheckGrid as _ShortGrid
-from hyperloom.measure.tests.test_local_short_prompts import _Servers as _ShortServers
-from hyperloom.measure.tests.test_local_short_prompts import cache  # noqa: F401 - fixtures
+from hyperloom.measure.tests.test_local_backend import _agentx_point, _call, _Grid, _point
 
 SKIPPED = "long_context_check skipped: test failed"
 CONTEXT_FLAG_ENV = framework_registry.FRAMEWORKS["sglang"].extra_args_env
 
 
-class _Servers(_ShortServers):
-    """The test's server: a real HTTP server the held round brings up (the lifecycle stubs are the short-prompt tests')."""
+class _Servers:
+    """The servers rounds bring up, each a real HTTP server; ``started`` names the rounds that booted one, and ``asked``
+    the requests each server had when it was stopped.
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.asked: list[int] = []  # the requests each server had when it was stopped
+    ``port`` is the lifecycle's own pick, a free port; a server listens where the round's ``server_lifecycle`` says, as a
+    real one would."""
+
+    def __init__(self, monkeypatch, *, eligible: bool = True, framework: str = "sglang") -> None:
+        self.port = free_port()
+        self.live: FakeServer | None = None
+        self.started: list[str] = []
+        self.asked: list[int] = []
+        self.teardowns = 0
+        self.flushes = 0
+        self._lock = threading.Lock()
+        monkeypatch.setattr(
+            local,
+            "resolve_lifecycle_params",
+            lambda path: {"eligible": eligible, "port": self.port, "framework": framework, "reason": "not eligible"},
+        )
+        monkeypatch.setattr(local, "teardown_variant_server", lambda slot: self.stop() or [])
 
     def start(self, name: str, port: int) -> None:
         self.live = FakeServer(port=port).__enter__()
         self.started.append(name)
 
     def stop(self) -> None:
-        if self.live is not None:
-            self.asked.append(len(self.live.requests))
-        super().stop()
+        with self._lock:
+            self.teardowns += 1
+            if self.live is not None:
+                self.asked.append(len(self.live.requests))
+                self.flushes += self.live.flushes
+                self.live.__exit__(None, None, None)
+                self.live = None
 
 
-def _grid(monkeypatch, tmp_path: Path, **servers: Any) -> _ShortGrid:
-    grid = _ShortGrid(tmp_path, _Servers(monkeypatch, **servers))
+class _CheckGrid(_Grid):
+    """``run_grid`` that brings a server up for a round that holds one when none is up; a round with a scripted answer
+    brings none up."""
+
+    def __init__(self, tmp_path: Path, servers: _Servers) -> None:
+        super().__init__(tmp_path)
+        self.servers = servers
+
+    async def __call__(self, **kwargs: Any):
+        name = kwargs["grid"][0].name
+        lifecycle = kwargs["launch"].server_lifecycle
+        if lifecycle and self.servers.live is None and name not in self.answers:
+            self.servers.start(name, lifecycle["port"])
+        return await super().__call__(**kwargs)
+
+
+@pytest.fixture
+def cache(monkeypatch, tmp_path: Path) -> Path:
+    root = tmp_path / "runner-cache"
+    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(root))
+    return root
+
+
+def _grid(monkeypatch, tmp_path: Path, **servers: Any) -> _CheckGrid:
+    grid = _CheckGrid(tmp_path, _Servers(monkeypatch, **servers))
     monkeypatch.setattr(local, "run_grid", grid)
     return grid
 
@@ -107,17 +145,6 @@ def test_the_check_adds_a_phase_for_its_questions_and_the_phases_still_tile_the_
     assert names.index(LONG_CONTEXT) < names.index("teardown"), "the check runs before the server's teardown"
     for earlier, later in zip(outcome.phases, outcome.phases[1:]):
         assert earlier.started_at + earlier.seconds == pytest.approx(later.started_at, abs=1e-6), "no time is lost"
-
-
-def test_both_checks_share_the_held_server_and_one_flush(monkeypatch, tmp_path, cache):
-    grid = _grid(monkeypatch, tmp_path)
-
-    outcome = _run(tmp_path, cache, short_prompts=short_plan(cache))
-
-    assert [kwargs["grid"][0].name for kwargs in grid.calls] == ["test"] and grid.servers.flushes == 1
-    names = [p.name for p in outcome.phases]
-    assert names.index(SHORT_PROMPTS) < names.index(LONG_CONTEXT) < names.index("teardown")
-    assert [e.status for e in read_outputs(tmp_path / "out").prompts] == [PROMPT_OK] * PROMPTS
 
 
 def test_a_test_whose_round_failed_runs_no_check(monkeypatch, tmp_path, cache):
@@ -169,7 +196,7 @@ def test_a_framework_that_cannot_hold_a_server_up_leaves_the_prompts_unrun_with_
     assert len(grid.calls) == 1 and grid.servers.started == [] and outcome.returncode == 0
 
 
-class _ReapingGrid(_ShortGrid):
+class _ReapingGrid(_CheckGrid):
     """``run_grid`` that also takes a round's server down when its lifecycle asks for cleanup, as the real one does."""
 
     async def __call__(self, **kwargs: Any):
@@ -181,7 +208,7 @@ class _ReapingGrid(_ShortGrid):
 
 
 def _agentx_run(monkeypatch, tmp_path: Path, cache: Path, *, golden: bool, answers: dict[str, dict] | None = None):
-    """An AgentX test that plans both checks, on a session base with or without a golden layer; its grid and outcome."""
+    """An AgentX test that plans the check, on a session base with or without a golden layer; its grid and outcome."""
     grid = _ReapingGrid(tmp_path, _Servers(monkeypatch))
     monkeypatch.setattr(local, "run_grid", grid)
     for name, fields in (answers or {}).items():
@@ -194,7 +221,6 @@ def _agentx_run(monkeypatch, tmp_path: Path, cache: Path, *, golden: bool, answe
         tmp_path,
         _agentx_point(tmp_path, monkeypatch),
         long_context=staged_plan(cache),
-        short_prompts=short_plan(cache),
         session_facts=SessionFacts(base_launch=base),
     )
     outcome = LocalMeasurementBackend().run_test(call)
@@ -202,7 +228,7 @@ def _agentx_run(monkeypatch, tmp_path: Path, cache: Path, *, golden: bool, answe
     return grid, outcome
 
 
-def _names(grid: _ShortGrid) -> list[str]:
+def _names(grid: _CheckGrid) -> list[str]:
     return [kwargs["grid"][0].name for kwargs in grid.calls]
 
 
@@ -216,10 +242,8 @@ def test_an_agentx_test_without_a_golden_layer_asks_its_measured_server_before_i
     assert grid.servers.started == ["test"] and grid.servers.asked == [PROMPTS] and grid.servers.flushes == 1
     found = read_outputs(tmp_path / "out")
     assert [e.status for e in found.prompts] == [PROMPT_OK] * PROMPTS and found.server == LONG_CONTEXT_HELD
-    short = short_outputs(tmp_path / "out")
-    assert "the test's server was not held up for the check" in short.processes[0].reason, "short prompts stay unheld"
     names = [p.name for p in outcome.phases]
-    assert names.index(LONG_CONTEXT) < names.index("teardown") and SHORT_PROMPTS not in names
+    assert names.index(LONG_CONTEXT) < names.index("teardown")
     assert (outcome.returncode, outcome.failure_class) == (0, None)
 
 
@@ -284,7 +308,6 @@ def test_an_agentx_test_that_plans_no_long_context_check_holds_no_server_past_it
     call = _call(
         tmp_path,
         _agentx_point(tmp_path, monkeypatch),
-        short_prompts=short_plan(cache),
         session_facts=SessionFacts(base_launch=_base(golden_al=None)),
     )
 
@@ -292,7 +315,7 @@ def test_an_agentx_test_that_plans_no_long_context_check_holds_no_server_past_it
 
     assert _names(grid) == ["test"] and grid.calls[0]["launch"].server_lifecycle["cleanup"] is True
     assert grid.servers.asked == [0] and grid.servers.flushes == 0
-    assert "the test's server was not held up for the check" in short_outputs(tmp_path / "out").processes[0].reason
+    assert not (tmp_path / "out" / LONG_CONTEXT_DIR).exists()
     assert outcome.returncode == 0
 
 

@@ -497,9 +497,8 @@ advances to the next round to repair that gap.
 A specialist's build request names its ref: a PR reference becomes a checkout
 of that PR's head, not just a released-tag autoselect. This makes support that
 exists only in an unreleased PR or branch reachable. When a PR ref drives the
-build, the source PR URL is recorded as build provenance in the session
-breakdown's `installed_versions` map (`source_pr_url`); see the
-[`enablement` section](../reference/session-breakdown.md#enablement--admission-round-lifecycle-builds--attempt-runtimes).
+build, the source PR URL is recorded as build provenance in `state.json`,
+under `enablement.build_manifest` (`source_pr_url`).
 An auto-escalated build names no PR: it builds the ref of the runtime the
 session already kept, and otherwise names no ref. With no ref, the AITER build
 takes the newest tag that builds and imports; sgl-kernel and vLLM build the
@@ -629,7 +628,8 @@ look very different from Orchestration's side:
   whole-pipeline GEAK e2e run, which then sets the
   `kernel_no_more_leverage` exit. When the run produces no win, the phase machine
   exits immediately and the phase closes without Orchestration ever
-  taking a turn in it.
+  taking a turn in it. A run that ends in `error` or `timeout` exits as
+  `kernel_geak_failed`, with its status in the evidence.
 - **On a GEAK win**, the same `kernel_agent` task re-measures the candidate on
   the orchestrator's own harness under the lanes it already holds, and writes
   the headline from that measurement before it returns. A candidate whose

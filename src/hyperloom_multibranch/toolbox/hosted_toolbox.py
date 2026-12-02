@@ -42,7 +42,12 @@ from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom_multibranch.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, INFRA_BACKOFF_SECONDS
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC, HostedExecutor
-from hyperloom_multibranch.toolbox.jit_store import REFUSED_HOSTED, named_jit_store, session_jit_store
+from hyperloom_multibranch.toolbox.jit_store import (
+    JIT_STORE_ENV,
+    REFUSED_HOSTED,
+    named_jit_store,
+    session_jit_store,
+)
 from hyperloom_multibranch.toolbox.merge_smoke import merge_smoke_from
 from hyperloom_multibranch.toolbox.hosted_leases import (
     DevSession,
@@ -58,13 +63,11 @@ from hyperloom_multibranch.toolbox.leased_toolbox import (
     session_tools,
     started_backend,
     with_long_context,
-    with_short_prompts,
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
 from hyperloom_multibranch.toolbox.native_builds import base_bins_env, native_builds, with_native_plan
 from hyperloom_multibranch.toolbox.long_context import environment_long_context, sees_runner_cache
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup, environment_short_prompts
 from hyperloom_multibranch.toolbox.tools import AsyncTool, tracelens_tool
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, ToolboxTuning
 
@@ -180,22 +183,14 @@ class HostedOptions:
     ``tools`` are the asynchronous tools ``start_analysis`` may reach; ``None`` is the hosted set, TraceLens: it reads the
     traces a profile test lands below ``session_dir``. ``knob_tune`` leases a card of a local pool and the roofline
     profiles on host cards, and the hosted toolbox has neither. ``retry`` is how the service client repeats a control-plane
-    call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. ``short_prompts`` is the staged prompt set
-    of the short-prompt consistency check (``acceptance.short_prompts`` of a builder that names it there says the same and
-    must not differ). The set is an entry of the runner cache the runner template mounts (``<cache>/evalsets/<key>``,
-    keyed by a hash of its generator and inputs, its prompts named by their SHA-256 in every sheet): the option is
-    carried as given (a key or hash that is not well formed is refused) and a runner that does not find that set, or finds
-    other prompts under its key, refuses the test, saying so, before it starts a server. ``None`` takes the key in
-    ``HYPERLOOM_SHORT_PROMPTS`` of the host environment, whose hash is read from the manifest of the entry in this host's
-    own view of the runner cache (``HYPERLOOM_RUNNER_CACHE``) and which refuses the build when it is not staged there;
-    ``off`` there runs no check. Without either the check is on with the session model's own set
-    (``short_prompts.default_short_prompts``). A host that sees the runner cache (the directory ``HYPERLOOM_RUNNER_CACHE``
-    names exists here, as it does for a hosted session, which builds the commit's entry there, in the directory the runner
-    sandboxes mount) stages that set there when it is missing, from the model's tokenizer, as the local toolbox does; a
-    host that does not see it stages nothing and the check is off, logged. The long-context check is found the same way
-    from ``acceptance.long_context``, ``HYPERLOOM_LONG_CONTEXT`` and ``long_context.ServedLongContext`` (the model's own
-    set at the context each test's launch serves, staged by a host that sees the runner cache when a test first plans
-    that context; a host that does not see it runs no such check and logs why).
+    call, ``lease_tuning`` the lifetime and waits of a branch's ``dev`` sandbox. The long-context check's prompt set is
+    ``acceptance.long_context``, else the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` there runs no
+    check), else the model's own set at the context each test's launch serves (``long_context.ServedLongContext``). The
+    set is an entry of the runner cache the runner template mounts (``<cache>/evalsets/<key>``, keyed by a hash of its
+    generator and inputs, its prompts named by their SHA-256 in every sheet). A host that sees the runner cache (the
+    directory ``HYPERLOOM_RUNNER_CACHE`` names exists here, as it does for a hosted session, which builds the commit's
+    entry there, in the directory the runner sandboxes mount) stages the model's own set there when a test first plans
+    that context; a host that does not see it runs no such check and logs why.
     ``framework_configs`` is the directory of aiter's tuned tables
     every test reads private copies of, snapshotted below ``session_dir/framework`` as the toolbox is built, where the
     runner sandboxes read it at the same path: the image's when omitted, ``""`` for none. The snapshot is named to every
@@ -208,11 +203,11 @@ class HostedOptions:
     session that lends none builds no branch leases (``HostedToolbox.leases`` is ``None``) and reads no ``dev`` template,
     whatever ``dev`` key the host gave. A hosted session sets it from its ``dev_leases`` and ``agents``
     (:class:`~hyperloom_multibranch.scheduling.hosted_peers.HostedSandboxes`).
-    ``jit_store`` (else ``HYPERLOOM_JIT_STORE``) is the shared compiled-code cache this host checks and prunes as the
-    session starts (:func:`~.jit_store.session_jit_store`, which says what happens to one it refuses). Nothing arrives
-    in it yet: no sandbox runner reads it or stages a contribution, so nothing is published. It belongs on this host's
-    own disk, where no sandbox can write it (a sandbox's code could put snapshots there that later tests load), and the
-    ``measurement`` template must neither mount it nor set ``HYPERLOOM_JIT_CACHE``.
+    ``jit_store`` (else ``HYPERLOOM_JIT_STORE``) is the shared compiled-code cache this host serves its runners from
+    before their server starts (:mod:`hyperloom.measure.jit.serve`), publishes accepted tests' compiles to and prunes as
+    the session starts (:func:`~.jit_store.session_jit_store`, which says what happens to one it refuses). No sandbox
+    reads it: it belongs on this host's own disk, where no sandbox can write it (a sandbox's code could put snapshots
+    there that later tests load), and the ``measurement`` template must neither mount it nor set ``HYPERLOOM_JIT_CACHE``.
     """
 
     policy: QueuePolicy | None = None
@@ -225,7 +220,6 @@ class HostedOptions:
     tools: Sequence[AsyncTool] | None = None
     retry: RetryPolicy = RetryPolicy()
     lease_tuning: LeaseTuning = LeaseTuning()
-    short_prompts: ShortPromptSetup | None = None
     framework_configs: str | None = None
     dev_leases: bool = True
     jit_store: Path | None = None
@@ -426,32 +420,38 @@ def parallel_tests_for(grant: GrantLimits | None, tp: int) -> int:
 
 
 def _acceptance_with_prompts(
-    acceptance: AcceptanceSetup, options: HostedOptions, environ: Mapping[str, str], model_dir: Path | None
+    acceptance: AcceptanceSetup, environ: Mapping[str, str], model_dir: Path | None
 ) -> AcceptanceSetup:
-    """``acceptance`` with the short-prompt set the options (else the acceptance setup, else ``HYPERLOOM_SHORT_PROMPTS``)
-    name, and the long-context set the acceptance setup (else ``HYPERLOOM_LONG_CONTEXT``, else the model's own set) names.
+    """``acceptance`` with the long-context set the acceptance setup (else ``HYPERLOOM_LONG_CONTEXT``, else the model's
+    own set) names.
 
     The model's own sets are staged in the runner cache when they are missing and this host sees it
     (:func:`~.long_context.sees_runner_cache`): the runners read that directory, and nothing else puts the sets there.
 
     Raises:
-        ShortPromptsNotStaged: The environment names a key that is not staged in this host's view of the runner cache.
-        LongContextNotStaged: The same for the long-context check.
-        ValueError: The options and the acceptance setup name different sets.
+        LongContextNotStaged: The environment names a key that is not staged in this host's view of the runner cache.
     """
+    if acceptance.long_context is not None:
+        return acceptance
     stage = sees_runner_cache(environ)
-    named = with_short_prompts(acceptance, options.short_prompts)
-    if named.short_prompts is None:
-        named = with_short_prompts(named, environment_short_prompts(environ, model_dir, stage=stage))
-    if named.long_context is None:
-        named = with_long_context(named, environment_long_context(environ, model_dir, stage=stage))
-    return named
+    return with_long_context(acceptance, environment_long_context(environ, model_dir, stage=stage))
 
 
-def _session_jit_store(options: HostedOptions, session_dir: Path) -> DirJitStore | None:
-    """The compiled-code cache this host publishes to, checked and pruned; ``None`` when none is named or it is refused."""
+def _session_jit_store(options: HostedOptions) -> DirJitStore | None:
+    """The compiled-code cache this host serves its runners from and publishes to, checked and pruned; ``None`` when
+    none is named or it is refused.
+
+    The session says which in its log, once: an info line naming the store it serves, or that none is named; a refused
+    one says so in the warning :func:`~.jit_store.session_jit_store` logs.
+    """
     root = named_jit_store(options.jit_store, os.environ)
-    return session_jit_store(root, session_dir, REFUSED_HOSTED) if root is not None else None
+    if root is None:
+        log.info("jit cache: off (%s not set)", JIT_STORE_ENV)
+        return None
+    store = session_jit_store(root, REFUSED_HOSTED)
+    if store is not None:
+        log.info("jit cache: serving runners from %s", store.root)
+    return store
 
 
 def build_hosted_toolbox(
@@ -488,15 +488,14 @@ def build_hosted_toolbox(
         options: Everything else, see :class:`HostedOptions`.
 
     Raises:
-        ShortPromptsNotStaged: ``HYPERLOOM_SHORT_PROMPTS`` names a set that is not staged in this host's runner cache; nothing
-            has been started.
+        LongContextNotStaged: ``HYPERLOOM_LONG_CONTEXT`` names a set that is not staged in this host's runner cache;
+            nothing has been started.
         ValueError: When the templates have no runner template for ``tp`` (or no ``dev`` one, when the session lends
-            ``dev`` sandboxes and the host gave a ``dev`` key and grant limits),
-            the grant cannot run one test, or the options and the acceptance setup name different short-prompt sets.
+            ``dev`` sandboxes and the host gave a ``dev`` key and grant limits), or the grant cannot run one test.
     """
 
     directory = Path(inputs.session_dir)
-    acceptance = _acceptance_with_prompts(acceptance, options, os.environ, spec.model_dir)
+    acceptance = _acceptance_with_prompts(acceptance, os.environ, spec.model_dir)
     native = native_builds(os.environ, spec.blobs, acceptance.active_image_digest or spec.image_digest)
     acceptance = with_native_plan(acceptance, native)
     grant = inputs.grant()
@@ -520,7 +519,7 @@ def build_hosted_toolbox(
         archive=session_archive(options.archive, directory),
         max_parallel_tests=parallel,
         poll_interval_sec=options.poll_interval_sec,
-        jit_store=_session_jit_store(options, directory),
+        jit_store=_session_jit_store(options),
     )
     backend = started_backend(provider, config)
     executor = HostedExecutor(

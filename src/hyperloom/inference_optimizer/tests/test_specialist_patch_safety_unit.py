@@ -1,9 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for the universal patch-safety contract (diff structural checks, git grounding, missing-target detection,
-and the forbidden-field strip).
-"""
+"""Unit tests for the universal patch-safety contract (diff structural checks, git grounding, missing-target detection)."""
 
 from __future__ import annotations
 
@@ -161,14 +159,12 @@ def test_patch_safety_report_notes():
             {"path": "p2", "verdict": ps.GROUND_MISSING_TARGET, "detail": "miss"},
         ],
         grounding={"p3": ps.GROUND_STALE},
-        forbidden_fields=["confidence"],
     )
     notes = rep.notes()
     joined = "\n".join(notes)
     assert "patch_safety_ungrounded" in joined
     assert "patch_safety_missing_target" in joined
     assert "patch_safety_stale" in joined
-    assert "patch_safety_forbidden_fields" in joined
 
 
 # ---- proposals whose env files are not on disk -------------------------------
@@ -214,7 +210,6 @@ def test_admit_payload_books_the_gate_and_reports_the_env_drops(tmp_path):
     missing = str(tmp_path / "never_written.csv")
     payload = {
         "summary": "s",
-        "expected_gain_pct": 12,
         "proposal_set": [{"name": "tuned-gemm", "extra_envs": {"AITER_CONFIG_GEMM_BF16": missing}}],
     }
     vetted = (
@@ -224,66 +219,12 @@ def test_admit_payload_books_the_gate_and_reports_the_env_drops(tmp_path):
         False,
     )
     report = ps.admit_payload(payload, vetted, {"a.patch": "/src/vllm", "b.patch": "/src/vllm"})
-    assert payload["proposal_set"] == [] and "expected_gain_pct" not in payload
+    assert payload["proposal_set"] == []
     assert payload["patches_written"] == ["a.patch"] and payload["patch_roots"] == {"a.patch": "/src/vllm"}
     assert payload["patches_ungrounded"] == ["missing_target: b"]
     assert len(payload["proposals_env_ungrounded"]) == 1 and "patches_span_multiple_roots" not in payload
-    assert any("expected_gain_pct" in f for f in report.forbidden_fields)
     assert report.env_ungrounded == payload["proposals_env_ungrounded"]
     assert any(n.startswith("proposal_env_file_missing:") for n in report.notes())
-
-
-# ---- strip_forbidden_proposal_fields --------------------------------------
-def test_round_level_confidence_is_not_a_per_proposal_gain_claim():
-    """The output schema asks for a round-level self-assessment and the round audit records it, so stripping it at the top level only made our own template a violation."""
-    payload = {"confidence": 0.6, "proposal_set": [{"confidence": 0.4}]}
-
-    assert ps.strip_forbidden_proposal_fields(payload) == ["confidence"]
-    assert payload["confidence"] == 0.6
-    assert payload["proposal_set"][0] == {}
-
-
-def test_forbidden_fields_are_stripped_from_the_payload_and_every_proposal():
-    payload = {
-        "expected_gain": 9.0,
-        "confidence": 0.6,
-        "summary": "keep me",
-        "proposal_set": [
-            {"name": "v1", "confidence": 0.4, "score": 3, "reason": "keep me too"},
-            "not-a-dict",
-        ],
-    }
-
-    removed = ps.strip_forbidden_proposal_fields(payload)
-
-    assert set(removed) == {"expected_gain", "confidence", "score"}
-    assert "expected_gain" not in payload
-    assert payload["confidence"] == 0.6  # round-level self-assessment survives
-    assert payload["summary"] == "keep me"
-    assert payload["proposal_set"][0] == {"name": "v1", "reason": "keep me too"}
-    assert payload["proposal_set"][1] == "not-a-dict"
-
-
-def test_a_gain_claim_under_the_coordinators_own_field_name_is_stripped_too():
-    """``predicted_gain_pct`` is the name a delegator's own estimate travels under, which is exactly what made it a convenient place for a specialist to put a number the guard was meant to strip."""
-    payload = {"proposal_set": [{"name": "v1", "predicted_gain_pct": 12.0, "reason": "keep me"}]}
-
-    removed = ps.strip_forbidden_proposal_fields(payload)
-
-    assert removed == ["predicted_gain_pct"]
-    assert payload["proposal_set"][0] == {"name": "v1", "reason": "keep me"}
-
-
-def test_stripping_a_clean_payload_changes_nothing():
-    payload = {"proposal_set": [{"name": "v1", "reason": "why"}]}
-
-    assert ps.strip_forbidden_proposal_fields(payload) == []
-    assert payload == {"proposal_set": [{"name": "v1", "reason": "why"}]}
-
-
-@pytest.mark.parametrize("payload", [None, [], "", 0])
-def test_stripping_tolerates_a_payload_that_is_not_a_dict(payload):
-    assert ps.strip_forbidden_proposal_fields(payload) == []
 
 
 # ---- vet_patches ----------------------------------------------------------

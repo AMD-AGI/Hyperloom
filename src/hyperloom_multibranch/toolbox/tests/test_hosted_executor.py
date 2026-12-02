@@ -609,8 +609,8 @@ async def test_the_staging_is_read_once_for_the_session_not_for_every_test(tmp_p
 
 
 def test_a_long_refusal_keeps_what_was_refused_and_what_the_backend_added() -> None:
-    said = "spec_rejected: the short-prompt set short-prompts-0 cannot be used: " + "x" * 400 + " (the sheet is v2)"
+    said = "spec_rejected: the long-context set long-context-0 cannot be used: " + "x" * 400 + " (the sheet is v2)"
     kept = _both_ends(said, 300)
     assert len(kept) <= 300
-    assert kept.startswith("spec_rejected: the short-prompt set short-prompts-0") and kept.endswith("(the sheet is v2)")
+    assert kept.startswith("spec_rejected: the long-context set long-context-0") and kept.endswith("(the sheet is v2)")
     assert _both_ends("short", 300) == "short"

@@ -10,116 +10,6 @@ from typing import Any, Literal, TypedDict
 from .schema import V6Failure, V6GradedAxes
 
 
-class V6ArchivedFile(TypedDict, total=False):
-    """One copy an enablement round's archive holds, and what it is.
-
-    ``role`` is a ``round_archive.ROLE_*`` value. It distinguishes a patch
-    the round applied from one it refused, which the round's own result cannot.
-    """
-
-    path: str
-    role: str
-
-
-class V6EnablementAttempt(TypedDict, total=False):
-    """One authoring round of the enablement lane, keyed by its specialist.
-
-    The dispatch and the settlement are recorded onto the same row from
-    different ticks, so a round the session was killed between the two is on
-    the timeline as a round that was dispatched and never ruled -- which a
-    counter could not express at all.
-
-    The gap a round faced and the gap it revealed are separate fields.
-    ``launch_log_excerpt`` is what the round was pointed at;
-    ``next_launch_log_excerpt`` is what its patch uncovered underneath, which
-    is the gap the *next* round will be pointed at. The projection kept one
-    ``launch_log`` for the whole lane and every advance overwrote it, so the
-    export published the newest gap as the reason the lane had opened.
-
-    ``files`` paths are session-relative and name only copies the round's
-    archive took, which is a weaker claim than "fetchable":
-    ``reports/enablement/**`` is packaged outside ``RESERVED_PATHS``, so a
-    session that hit the file or byte cap ships a truncated package and a
-    consumer must tolerate a miss. ``patches_applied`` and
-    ``artifacts_applied[].target`` are the workspace originals the round
-    reported, which are never packaged -- they are identity, not a way to
-    fetch. The round's accepted config is its ``files`` entry with role
-    ``launch_config``; note the asymmetry with
-    ``V6EnablementResult.accepted_config_path``, which stays absolute because
-    the revalidation baseline opens that one directly."""
-
-    attempt: int
-    task_id: str
-    failure_kind: str
-    dispatched_at: str
-    launch_log_excerpt: str | None
-    settled_at: str
-    status: str
-    advanced: bool
-    reason: str
-    landed: bool
-    validation_pending: bool
-    stall_streak_after: int
-    patches_applied: list[str]
-    artifacts_applied: list[dict[str, Any]]
-    setup_commands_applied: list[str]
-    patches_dropped_by_grounding: list[str]
-    patches_span_multiple_roots: bool
-    framework_root: str | None
-    files: list[V6ArchivedFile]
-    effective_config: dict[str, Any] | None
-    stack_action: dict[str, Any] | None
-    runtime: dict[str, Any] | None
-    next_launch_log_excerpt: str | None
-
-
-class V6EnablementBuild(TypedDict, total=False):
-    """One targeted build the enablement lane ran, keyed by its task id.
-
-    ``ok`` is absent, rather than false, on a row that only records an enqueue:
-    a build with no verdict yet has not failed."""
-
-    task_id: str
-    recorded_at: str
-    component: str
-    ref: str
-    gpu_arch: str
-    max_jobs: int
-    installed_versions: dict[str, str]
-    build_probes: list[str]
-    build_log_path: str | None
-    attempt_root: str | None
-    novelty_key: str
-    ok: bool
-    failure_class: str
-    failure_summary: str
-
-
-class V6EnablementRevalidation(TypedDict, total=False):
-    """One eval-origin revalidation window, keyed by its generation.
-
-    An eval-origin KEEP is provisional: the patch passed the gate's own bench,
-    but accuracy is only official once a genuine baseline re-measures it under
-    the frozen eval contract. The window is what holds the lane open until that
-    happens, and its generation is what keeps a fresh enqueue from resolving to
-    a spent task row.
-
-    A window the run stopped is recorded with a ``reason`` and no
-    ``error_class``: it measured nothing, so it is not a failed revalidation
-    and the lane is not charged a stall for it."""
-
-    generation: int
-    opened_at: str
-    task_id: str
-    config_path: str
-    reason: str
-    closed_at: str
-    promoted: bool
-    accuracy: float | None
-    accuracy_floor: float | None
-    error_class: str
-
-
 class V6EnablementExt(TypedDict, total=False):
     """The ``enablement`` timeline event's ``ext``: one repair lane per session.
 
@@ -138,15 +28,11 @@ class V6EnablementExt(TypedDict, total=False):
 
     mode: str
     origin: str
-    engaged: bool
     trigger: dict[str, Any] | None
     attempts: dict[str, Any]
-    builds: dict[str, Any]
     revalidations: dict[str, Any]
-    human_review: dict[str, Any]
     result: dict[str, Any] | None
     failure: V6Failure | None
-    recipe: dict[str, Any] | None
 
 
 class V6PhaseSegment(TypedDict, total=False):
@@ -332,11 +218,7 @@ class V6StackExt(TypedDict, total=False):
 
 
 __all__ = [
-    "V6ArchivedFile",
-    "V6EnablementAttempt",
-    "V6EnablementBuild",
     "V6EnablementExt",
-    "V6EnablementRevalidation",
     "V6PhaseAction",
     "V6PhaseExt",
     "V6PhaseMarker",

@@ -45,6 +45,21 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ## Upgrading from 1.2.x
 
+### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
+
+With the kernel phase on, a start or resume on a gfx1100 card now exits with
+code 2, before a new session's directory is created or a resumed session's next
+leg opens, unless the GEAK checkout's `scripts/gpu_identity.py` names the card
+`w7900` on `gfx1100`, as GEAK's own kernel phase requires:
+
+* On a Radeon PRO W7900 with a GEAK from before AMD-AGI/GEAK#629, which names it
+  `unknown`: re-run `install.sh` so it fetches GEAK `main`, or set
+  `GEAK_E2E_RUNNER` to a newer checkout's `interface/run_e2e.py` (it takes
+  precedence over `GEAK_ROOT`).
+* On any other gfx1100 card, which GEAK does not take: pass `--no-kernel`.
+* When the helper itself stops (cards of two kinds, no `rocminfo`): fix what it
+  reports, or pass `--no-kernel`.
+
 ### Required: removed flags
 
 These flags are rejected with `unrecognized arguments`:
@@ -57,6 +72,8 @@ These flags are rejected with `unrecognized arguments`:
   [the Critic agent is removed](#required-the-critic-agent-is-removed).
 * `hyperloom-multibranch run --make-before-break` and `--no-make-before-break`
   (a hosted test now closes its sandbox when it ends): drop them.
+* `--specialist-max-turns` (nothing counted a specialist's turns; the value
+  only reached its prompt and `heartbeat.json`): drop it.
 * `python -m hyperloom.measure.runner.cache_build --python-version`,
   `--implementation`, `--abi` and `--platform`: name the image's interpreter
   and platform with `--wheel-target` instead, for example
@@ -496,6 +513,21 @@ round, and that search is removed:
   multi-node it also no longer writes a merged `gpu_metrics.csv` at the top of
   those files; each round's run directory still gets its own.
 
+### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
+
+A session that enabled a combo no longer writes
+`reports/enablement/enablement_setup.sh`,
+`reports/enablement/enablement_setting.sh` or `reports/enablement/setup_files/`,
+and no longer copies the accepted stack's files to
+`optimization_stack/enablement/`. The schema of `session_breakdown.json` stays
+`v6.1`, but its `enablement` event no longer carries `ext.recipe`, with the
+`replay_sufficiency` verdict under it. Read the enablement from `enablement`
+in `state.json` instead: `kept_rounds` lists the accepted rounds in order, each
+round's patches are under `reports/enablement/<task_id>/patches`,
+`setup_commands` are the installs that ran, and `accepted_config` is the launch
+configuration. The other keys the event drops are listed under Versioning in
+[`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
+
 ### Recommended: drop `INFERENCE_OPTIMIZER_RESCUE_PATHS` and `INFERENCE_OPTIMIZER_BASELINE_SERVER_READY_SEC`
 
 Both are no longer read and are silently ignored. Since 1.2.0 the first has
@@ -615,6 +647,63 @@ only to fill the removed `kernel_params` and `kernel_contract`.
   with each row's own `gpu_pct`; the group sum and its 10% floor are gone.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
+
+### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
+
+No test runs the short-prompt check any more. What it wrote is gone, and
+what asked for it is ignored, so nothing fails; a consumer of yours that reads
+the removed outputs should stop.
+
+* `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
+  it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
+* `python -m hyperloom.measure.short_prompts.build` is removed and fails with
+  `No module named`; drop it from a cluster's setup. Prompt sets it staged in
+  the runner cache (`evalsets/short-prompts-*`) are no longer read and may be
+  deleted.
+* A test result no longer carries `short_prompt_consistency`, its bundle no
+  longer holds `short_prompts/outputs.json`, its phases no longer include
+  `short_prompts`, and the session directory no longer gains
+  `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
+  key ignored.
+* An instruction sheet's `procedure.short_prompts` and a test request's
+  `consistency_check` are read and ignored. The local and hosted toolbox
+  builders no longer take a `short_prompts` option.
+* A retraction (an autonomous branch's import that undoes a change) now
+  counts when its forced long-context check ran to the end; it no longer
+  needs a short-prompt check too.
+* A rule pack named by `HYPERLOOM_RULE_PACK` still loads: the
+  `short_prompt_check` and `short_prompt_touch` entries keep their ids and
+  now say when the long-context check runs. Their `max_new_tokens` and
+  `phase_cap_sec` names are no longer read and may be dropped.
+
+### Recommended: denial rules, skip reasons and a note that no longer occur
+
+A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
+or `extend_lease_bounds`; an explore result no longer skips a variant as
+`compatibility_filter` for a model-class flag; and a specialist result no
+longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
+
+### Recommended: hosted runners are served the compiled-code cache
+
+A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
+cache to its runners in the grant's measurement sandboxes, and publishes into
+the store what those tests compiled when they succeed, so the store grows from
+hosted tests. A candidate that patches aiter's `csrc` or `hsa`, refused as
+`preflight_mismatch` on a hosted runner until now, is measured when the app
+offered the cache, unless its sheet keeps the aiter cache from being used (it
+sets `AITER_JIT_DIR` itself, say). To deploy:
+
+1. Upgrade the app, so that the `HYPERLOOM_SOURCE_SHA` it passes on every
+   create names this release, with that commit's runner-cache entry built. A
+   hosted runner runs that commit from that entry, so a session's app and its
+   runners always run the same release.
+2. Then remove `HYPERLOOM_JIT_CACHE` from the `measurement` template, with any
+   directory of the store (or an interim path) it mounted or named. A runner
+   with the variable set reads that directory and does not ask the app, and a
+   store a sandbox can write is one a candidate can poison. Do it only after
+   step 1: a runner on the previous release that loses the variable builds
+   cold and refuses `csrc` patches. See
+   [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
 
 ### Required: finish sessions started by 1.2.x before upgrading
 
@@ -943,7 +1032,6 @@ that acts on it, and none of them is recorded as a failed action.
   phase event in `session_breakdown.json`. The removed check read the running
   tasks at the start of the tick, so it also refused a task that had started
   during the Orchestration turn; that extension is now granted.
-  `extend_lease_bounds` is unchanged.
 * A `delegate` is never denied with rule `execution_order`, which also
   refused the removed `propose_action`. The rule refused `explore`,
   `integrate` and `report`
@@ -1400,9 +1488,8 @@ from the rows of `=== Untested proposals (current cycle) ===`, which start
 
 What changes for a session:
 
-* A specialist `delegate` still needs a `gap_canonical_id`
-  (rule `specialist_dispatch_source`), and any non-empty id is accepted, as
-  before. An id the ledger does not hold gives the dispatch nothing: name the
+* A specialist `delegate` no longer needs a `gap_canonical_id`, and any id
+  is accepted. An id the ledger does not hold gives the dispatch nothing: name the
   `domain` (or `tags`) on the delegate, and pass `gap_symptom`, `gap_layer`
   and `gap_evidence` when the specialist should see them. In 1.2.x a delegate
   that cited one of the removed rows and no domain took the row's domain
@@ -1488,14 +1575,10 @@ Rules that are gone:
 * `specialist_freeform_description_too_long`. A free-form `task_description`
   longer than 8000 characters is accepted. An empty one is still denied
   (`specialist_freeform_empty_description`).
-* The ceiling of 1000 on `max_turns`, one arm of
-  `specialist_dispatch_source`. A `max_turns` above 1000 is accepted and is
-  the turn cap of that specialist; the wall-clock budget still ends it.
-  `--specialist-max-turns` is the cap of a dispatch that names none, as it
-  was: a dispatch's own `max_turns` replaces it, in either direction, and
-  the flag's help now says so. A `max_turns` that is not an integer, or is
-  negative, is still denied with `specialist_dispatch_source`, and an
-  omitted one or `0` still runs with the default cap.
+* The `max_turns` arm of `specialist_dispatch_source`. A dispatch's
+  `max_turns` is not checked and not read: `--specialist-max-turns` is
+  removed (see the removed flags above), and the wall-clock budget still
+  ends a specialist.
 * `warm_replay_patch_missing`, `warm_replay_patch_outside_kb_download`,
   `warm_replay_plan_invalid`, `warm_replay_target_outside_framework_roots`
   and `warm_replay_patch_target_mismatch`. They were only ever the
@@ -1583,9 +1666,8 @@ Smaller changes:
   of the two pools carved at launch, which are the pools a request is
   admitted against. 1.2.x recomputed both from the environment on every
   turn.
-* The `specialist` line of the prompt's action list reads
-  `max_turns?=<int turn cap; omit or 0 for the default>`; 1.2.x wrote
-  `max_turns?=<int<=1000 or 0=unbounded>`.
+* The `specialist` line of the prompt's action list no longer names
+  `max_turns`; 1.2.x wrote `max_turns?=<int<=1000 or 0=unbounded>`.
 * The log line that reports a bench specialist floored to serving TP starts
   `specialist: bench=true with gpu_count=` (1.2.x named the task id) and is
   also written when the delegate is admitted. `specialist dispatch

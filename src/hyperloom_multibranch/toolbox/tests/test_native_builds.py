@@ -60,7 +60,7 @@ from hyperloom_multibranch.toolbox.planner import HostedPlanner
 from hyperloom_multibranch.toolbox.store_builds import StoreBuildDriver
 from hyperloom_multibranch.toolbox.tests import native_support as fake
 from hyperloom_multibranch.toolbox.tests.helpers import FakeRepo, build, req
-from hyperloom_multibranch.toolbox.tests import test_short_prompts_option as options_tests
+from hyperloom_multibranch.toolbox.tests import option_builders as options_tests
 
 BUILDER = "sha256:" + "c" * 64
 #: The compile's own process, for the stand-in: a deployment isolates it (``local_isolation``).

@@ -757,11 +757,15 @@ never says so, as vLLM does not (it logs its load time from one rank only)
 launch's flags (every spelling argparse accepts, prefixes such as
 `--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
 `config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
-`NEXTN`, `EAGLE3` or `STANDALONE`, so the reads go on until the draft is
-loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, is one of these);
+`NEXTN`, `EAGLE3`, `STANDALONE` or `DSPARK` (whatever its
+`--speculative-dspark-block-size`), so the reads go on until the draft is
+loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, and a DSpark draft
+are among these; with `--pp-size` above 1 a `DSPARK` launch builds its draft
+on the last stage only, the other stages log one load, and the reads go on
+until ready);
 `1 + --speculative-num-steps` with `--enable-multi-layer-eagle`, one draft
 runner per step. The reads go on until ready, never stopping at a load end,
-when the count is not known from the launch: `DFLASH`, `DSPARK` or another
+when the count is not known from the launch: `DFLASH` or another
 algorithm; multi-layer EAGLE without `--speculative-num-steps` or with
 `--speculative-adaptive`; `EAGLE` or `NEXTN` on a checkpoint whose
 `config.json` names an architecture SGLang switches to multi-layer EAGLE

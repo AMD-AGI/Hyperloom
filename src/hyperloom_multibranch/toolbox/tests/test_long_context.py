@@ -22,11 +22,10 @@ from hyperloom.contracts.long_context import (
 )
 from hyperloom.contracts.measurement import Purpose, TestKind
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE
-from hyperloom.measure.long_context.rounds import CheckServer, run_long_context
+from hyperloom.measure.long_context.rounds import CheckServer, Serving, run_long_context
 from hyperloom.measure.long_context.prompts import PER_TASK
 from hyperloom.measure.long_context.tests.support import LENGTH, PROMPTS, FakeServer, prompt_set, staged_plan
 from hyperloom.measure.points import AcceptedMeasurement
-from hyperloom.measure.short_prompts.rounds import Serving
 from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom_multibranch.toolbox.leased_toolbox import with_long_context
 from hyperloom_multibranch.toolbox.long_context import (
@@ -40,9 +39,9 @@ from hyperloom_multibranch.toolbox.long_context import (
     rederive,
     staged_long_context,
 )
-from hyperloom_multibranch.toolbox.short_prompts import no_patch_files
+from hyperloom_multibranch.toolbox.check_triggers import no_patch_files
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req
-from hyperloom_multibranch.toolbox.tests.test_short_prompts import PARENT, _accepted, _Planner
+from hyperloom_multibranch.toolbox.tests.test_check_lines import PARENT, _accepted, _Planner
 
 SETUP = LongContextSetup("long-context-test", "a" * 64, LENGTH)
 NIAH = ("niah_single", "niah_multikey")
@@ -121,7 +120,7 @@ def test_acceptance_hands_the_executor_the_plan_with_the_accepted_measurement(tm
 
     environment = prepared.environment  # type: ignore[attr-defined]
     assert isinstance(environment, AcceptedMeasurement) and environment.long_context is not None
-    assert environment.short_prompts is None and environment.points == (tmp_path / "point.yaml",)
+    assert environment.points == (tmp_path / "point.yaml",)
     assert _Accept.prepare(req(), SETUP, _accepted(tmp_path)).environment.long_context is None  # type: ignore[attr-defined]
     assert _Accept.prepare(req(long_context_check=True), None, _accepted(tmp_path)).environment.long_context is None  # type: ignore[attr-defined]
 

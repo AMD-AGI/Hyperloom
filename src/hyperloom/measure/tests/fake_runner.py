@@ -28,9 +28,6 @@ checks}`` signs what the runner says of its cards into the manifest; ``fake_note
 ``fake_phases: [[name, seconds], ...]`` states those phases, back to back, in the manifest's timing (``fake_phases_at``
 is the unix time the first begins, on this fake runner's own clock: 9000 by default); a runner that states none is
 the default.
-``fake_short_prompts: good`` leaves the outputs of a short-prompt check whose one process, the test's own server, behaves
-so, when the sheet asks for the check (``bad``: wrong for short prompts, ``drift``: one long prompt differs late, ``fail``:
-did not answer).
 ``fake_long_context: {broken: [family, ...], served: N}`` leaves the outputs of a long-context check whose server loses those
 task families (``niah``, ``tracking``, ``words``) and serves ``served`` tokens, when the sheet asks for the check.
 ``fake_reads_prompt_sets: true`` reads the prompt sets the sheet's checks name as the runner does before it starts a server
@@ -55,7 +52,9 @@ round's slot (the directory above :data:`ROUND_DIR`), where a round the checkpoi
 signs it into the manifest as a test that compiled it would; ``fake_jit_swap: true`` changes the staged list after the
 signing, as something that can write ``/out`` could. ``fake_jit: read_only`` signs the kind as a test given the cache
 read only does (a hit, no contribution) while the same files lie staged, as the code of a test the key does not cover
-could leave them there.
+could leave them there. ``fake_jit_want: true`` asks the host for the aiter kind under :data:`JIT_KEY` as the runner does
+(:func:`hyperloom.measure.jit.serve.ask`) when the host offered the cache, reads what was served as a session does and
+lists, in :data:`JIT_RECEIVED`, whether it was offered, whether the read found a snapshot and the module's bytes.
 """
 
 from __future__ import annotations
@@ -74,15 +73,14 @@ from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure import signing
 from hyperloom.measure.attachments import place_attachments, substitute
 from hyperloom.measure.repro import REPRO_DIR, find_case, run_case
+from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit_kinds import AITER_JIT
-from hyperloom.measure.jit.store import Snapshot, StoredFile
+from hyperloom.measure.jit.store import DirJitStore, Snapshot, StoredFile
 from hyperloom.measure.manifest import RESULT_SCHEMA, encode_manifest
 from hyperloom.measure.runner.service import Progress
 from hyperloom.measure.local import TestCallRefused, _validate_checks
 from hyperloom.measure.long_context import staging as long_context_staging
 from hyperloom.measure.long_context.tests.support import outputs_files as long_context_outputs
-from hyperloom.measure.short_prompts.staging import load_prompt_set
-from hyperloom.measure.short_prompts.tests.support import outputs_files
 from hyperloom.measure.socket import TestCall
 from hyperloom.measure.tests.run_dirs import run_dir_report
 from hyperloom.measure.spec import MeasurementSpec, fingerprint, spec_sha256
@@ -276,6 +274,22 @@ def _stage_jit(out: Path, read_only: bool = False) -> dict[str, Any]:
     return {"kinds": [kind], "builds_seen": 1, "jit_compile_sec": 3.0}
 
 
+JIT_RECEIVED = "jit_received.json"
+
+
+def _receive_jit(root: Path, inbox: Path, out: Path, progress: Progress) -> bytes:
+    """Ask the host for the aiter kind as the runner does, read what came as a session does, and say what that was."""
+    if not jit_serve.offered(inbox):
+        return json.dumps({"offered": False}).encode()
+    served, private = root / "jit-served", root / "jit-private"
+    notes = jit_serve.ask(inbox, out, [(AITER_JIT, JIT_KEY)], served, progress.phase)
+    private.mkdir()
+    fetched = DirJitStore(served).fetch(AITER_JIT, JIT_KEY, private)
+    module = private / "module_fake.so"
+    found = module.read_bytes().decode("latin-1") if module.is_file() else None
+    return json.dumps({"offered": True, "hit": fetched.snapshot is not None, "module": found, "notes": notes}).encode()
+
+
 def _timing(config: dict[str, Any]) -> dict[str, Any]:
     at = float(config.get("fake_phases_at", 9000.0))
     phases = []
@@ -324,18 +338,6 @@ def _manifest(
     return document
 
 
-def _short_prompt_files(out: Path, spec: MeasurementSpec, config: dict[str, Any]) -> dict[str, bytes]:
-    """The outputs of the short-prompt check the sheet asks for, as the test's own server would leave them when it behaves
-    as ``fake_short_prompts`` (``good``, ``bad``, ``drift`` or ``fail``) says."""
-    plan = spec.procedure.short_prompts
-    if plan is None or "fake_short_prompts" not in config:
-        return {}
-    files = outputs_files(plan, config["fake_short_prompts"])
-    for relative, data in files.items():
-        _atomic(out / "files" / relative, data)
-    return files
-
-
 def _long_context_files(out: Path, spec: MeasurementSpec, config: dict[str, Any]) -> dict[str, bytes]:
     """The outputs of the long-context check the sheet asks for, as ``fake_long_context`` says its server behaved."""
     plan = spec.procedure.long_context
@@ -366,15 +368,10 @@ def _read_prompt_sets(spec: MeasurementSpec, root: Path) -> bytes:
         cwd=str(root),
         task_id=spec.request_id,
         kind=spec.kind,  # type: ignore[arg-type]
-        short_prompts=procedure.short_prompts,
         long_context=procedure.long_context,
     )
     _validate_checks(call)
     read: dict[str, Any] = {"cache": os.environ.get("HYPERLOOM_RUNNER_CACHE")}
-    if procedure.short_prompts is not None:
-        plan = procedure.short_prompts
-        prompts = load_prompt_set(plan, os.environ)
-        read["short_prompts"] = {"key": plan.prompt_set, "sha256": plan.prompts_sha256, "prompts": len(prompts)}
     if procedure.long_context is not None:
         plan = procedure.long_context
         prompts = long_context_staging.load_prompt_set(plan, os.environ)
@@ -383,15 +380,23 @@ def _read_prompt_sets(spec: MeasurementSpec, root: Path) -> bytes:
 
 
 def _publish(
-    out: Path, spec: MeasurementSpec, raw: bytes, config: dict[str, Any], mode: str, read: bytes | None = None
+    out: Path,
+    spec: MeasurementSpec,
+    raw: bytes,
+    config: dict[str, Any],
+    mode: str,
+    read: bytes | None = None,
+    received: bytes | None = None,
 ) -> None:
     key = signing.load_private_key(Path(os.environ["HYPERLOOM_SIGNING_KEY_FILE"]))
     files = _write_files(out, config, mode)
-    files.update(_short_prompt_files(out, spec, config))
     files.update(_long_context_files(out, spec, config))
     if read is not None:
         _atomic(out / "files" / PROMPT_SETS_READ, read)
         files[PROMPT_SETS_READ] = read
+    if received is not None:
+        _atomic(out / "files" / JIT_RECEIVED, received)
+        files[JIT_RECEIVED] = received
     if config.get("fake_repro"):
         files.update(_repro_files(spec, Path(os.environ["HYPERLOOM_SANDBOX_ROOT"]), out))
     if config.get("fake_attached_env"):
@@ -461,7 +466,8 @@ def main() -> int:
                 state = {"state": "failed", "error_class": "spec_rejected", "message": str(exc)}
                 _atomic(out / "status.json", json.dumps(state).encode())
                 return 0
-        _publish(out, spec, raw, config, mode, read)
+        received = _receive_jit(root, inbox, out, progress) if config.get("fake_jit_want") else None
+        _publish(out, spec, raw, config, mode, read, received)
     return 0
 
 

@@ -66,6 +66,7 @@ from hyperloom.measure.hosted_log import (
 )
 from hyperloom.measure.hosted_spec import SpecContext, SpecRefused, build_spec
 from hyperloom.measure.jit.prune import note_used
+from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.publish import PublishTally, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.manifest import ResultManifest
@@ -167,8 +168,9 @@ class HostedConfig:
     of the rule pack the session reads: a result whose runner did not read a pack with that digest is rejected
     (``rule_pack_mismatch``); ``None`` accepts any pack. ``create_envs`` is the environment every authoritative sandbox is
     created with; the service's sealed runner template must accept those names (``accepted_envs``). ``jit_store`` is the
-    shared compiled-code cache: the compiled files a signed result says its test added are published to it
-    after the result is accepted; ``None`` publishes nothing.
+    compiled-code cache on this host, out of every sandbox's reach: runners are served from it before their server
+    starts (:mod:`~hyperloom.measure.jit.serve`) and the compiled files a signed result says its test added are published
+    to it after the result is accepted; ``None`` for neither.
     """
 
     session_dir: Path
@@ -258,6 +260,7 @@ class _Attempt:
     started_unix: float
     stop: threading.Event
     timeline: HostTimeline
+    jit_served: bool = False  # the compiled-code cache was served to the runner (``jit.serve``)
 
 
 def _outcome(
@@ -495,13 +498,23 @@ class HostedMeasurementBackend:
         )
         self._send(attempt)
 
-    def _send(self, attempt: _Attempt) -> None:
-        """Blobs, then the sheet, then the marker; every write replaces what is there, so sending again is safe."""
+    def _send(self, attempt: _Attempt, *, resend: bool = False) -> None:
+        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe.
+
+        The ``sent`` line says whether the runner was offered the cache (``jit_offered``). A resend that offers none
+        cannot tell: an earlier process may have written the offer before it stopped, and the host cannot read ``/in``
+        back nor remove the file, so it records ``None`` then.
+        """
         handle = _handle(attempt.runner)
         self._upload_blobs(handle, attempt.spec)
+        offered: bool | None = self._config.jit_store is not None
+        if offered:
+            handle.write_file(jit_serve.SERVING_PATH, b"")
+        elif resend:
+            offered = None
         handle.write_file(SPEC_PATH, attempt.spec_raw)
         handle.write_file(READY_PATH, b"")
-        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix})
+        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix, "jit_offered": offered})
 
     def _upload_blobs(self, handle: Sandbox, spec: MeasurementSpec) -> None:
         """Every attachment and overlay file goes to ``/in/blobs/<sha256>`` before the sheet that refers to it."""
@@ -546,7 +559,7 @@ class HostedMeasurementBackend:
                     call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
                 )
             if previous.state == STATE_SUBMITTED:
-                self._send(attempt)
+                self._send(attempt, resend=True)
             return self._finish(attempt)
         except SandboxError as exc:
             return self._lost(call, runner, f"{type(exc).__name__}: {exc}")
@@ -594,7 +607,7 @@ class HostedMeasurementBackend:
                 # none never will.
                 exited = _startup_exit(handle)
                 status = _read_status(handle)
-                last_output = self._report_progress(handle, call, last_output, silence)
+                last_output = self._report_progress(handle, attempt, last_output, silence)
                 unreachable_since = None
             except (SandboxGone, SandboxUnavailable):
                 unreachable_since = unreachable_since or self._clock()
@@ -633,17 +646,20 @@ class HostedMeasurementBackend:
     def _timed_out(self, attempt: _Attempt) -> bool:
         return self._clock() - attempt.started_unix >= attempt.call.timeout_sec
 
-    def _report_progress(self, handle: Sandbox, call: TestCall, last_output: float, silence: PreReadySilence) -> float:
+    def _report_progress(self, handle: Sandbox, at: _Attempt, last_output: float, silence: PreReadySilence) -> float:
         try:
             progress = _read_json(handle, PROGRESS_PATH)
         except (ValueError, KeyError):
             return last_output
+        if (progress or {}).get("phase") == jit_serve.WAIT_PHASE and not at.jit_served:
+            at.jit_served = True  # once per attempt; a re-attached one serves again, its writes replace
+            jit_serve.serve(self._config.jit_store, handle, at.request_id)
         silence.observe(progress, self._clock())
-        self._live.note(call.task_id, progress)
-        self._seen.note(call.task_id, progress, self._clock())
+        self._live.note(at.request_id, progress)
+        self._seen.note(at.request_id, progress, self._clock())
         latest = finite_number((progress or {}).get("last_output_unix")) or 0.0
-        if latest > last_output and call.on_output is not None:
-            call.on_output()
+        if latest > last_output and at.call.on_output is not None:
+            at.call.on_output()
         return max(latest, last_output)
 
     def _lost(self, call: TestCall, runner: RunnerSandbox, detail: str) -> TestOutcome:

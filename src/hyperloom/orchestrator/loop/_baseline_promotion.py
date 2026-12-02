@@ -278,7 +278,6 @@ class BaselinePromotionMixin:
                 tracked_tid,
             )
             enablement.origin = ""
-            enablement.pending = False
             return
         accuracy = result.get("accuracy")
         floor = float(getattr(enablement, "accuracy_floor", 0.0) or 0.0)
