@@ -4,7 +4,8 @@
 """Adapt one persistent DeepSeek Harness SDK conversation to the specialist stream-json protocol.
 
 The bridge emits Claude-compatible init, message, usage, retry, compaction, liveness and result rows. It supports
-durable resume and a one-shot read-only mode for onboarding.
+durable resume and a one-shot read-only mode for onboarding. One result row ends each prompt; what the model does
+when the runtime wakes it between two prompts is logged as it happens and counted by the next prompt's row.
 """
 
 from __future__ import annotations
@@ -117,7 +118,12 @@ class Rows:
 
 @dataclass
 class Turn:
-    """Accumulate one root turn and its descendants into stream-json rows."""
+    """Write what the conversation and its sub-agents do as stream-json rows, and count what a result row reports.
+
+    A result row ends a prompt's answer, and a session counts one for each message it sent. The runtime also wakes
+    the root on its own, when a background job of an earlier turn ends. What the root does then gets no result row:
+    its rows are written as they come, and its calls are counted by the next prompt's result row.
+    """
 
     rows: Rows
     session_id: str
@@ -148,36 +154,25 @@ class Turn:
         data = data if isinstance(data, dict) else {}
         session = str(payload.get("sessionId") or self.session_id)
         if session == self.session_id:
-            self._events.append(event)
-            if kind == _ASSISTANT_MESSAGE:
-                message = data.get("message")
-                if isinstance(message, dict):
-                    self._final_response = _text(message.get("content"))
-            elif kind == _TURN_END:
-                reason = data.get("reason")
-                self._finish_reason = str(reason.get("kind") or "") if isinstance(reason, dict) else ""
+            self._root(event, kind, data)
         self._flight(kind, session)
         self._tool_flight(kind, session, data)
-        row: dict[str, object] | None = None
-        if kind == _ASSISTANT_MESSAGE:
-            self.calls += 1
-            row = self._assistant(event, data)
-        elif kind == _ASSISTANT_ATTEMPT:
-            self.calls += 1
-        elif kind == _COMPACTION_SUMMARY:
-            row = self._compaction(event, data)
-        elif kind == "tool/result":
-            row = _tool_result(data)
-        elif kind == "llm/retry":
-            row = _retry(data)
-        elif kind == _TURN_END and session == self.session_id:
-            reason = data.get("reason")
-            error = reason.get("error") if isinstance(reason, dict) else None
-            self.failure = error if isinstance(error, dict) else {}
+        row = self._row(event, kind, data)
         if row is not None:
             if session != self.session_id:
                 row["parent_tool_use_id"] = session
             self.rows.write({**row, "session_id": self.session_id})
+
+    def prompted(self) -> None:
+        """Start the answer to a prompt: the result row says how that ends, and counts every call since the last."""
+        self._events.clear()
+        self._final_response = self._finish_reason = ""
+        self.failure = {}
+        self._done.clear()
+
+    def counted(self) -> None:
+        """Forget the calls a result row has counted; the calls in flight and the sub-agents at work stay known."""
+        self.calls, self.usage = 0, {}
 
     def wait(self) -> None:
         self._done.wait()
@@ -204,10 +199,32 @@ class Turn:
             started = {MODEL_REQUEST: self._in_flight.values(), TOOL_CALL: self._tools.values()}
             return {what: now - min(since) for what, since in started.items() if since}
 
-    def ended(self) -> None:
-        with self._lock:
-            self._in_flight.clear()
-            self._tools.clear()
+    def _root(self, event: dict[str, object], kind: str, data: Mapping[str, object]) -> None:
+        self._events.append(event)
+        if kind == _ASSISTANT_MESSAGE:
+            message = data.get("message")
+            if isinstance(message, dict):
+                self._final_response = _text(message.get("content"))
+        elif kind == _TURN_END:
+            reason = data.get("reason")
+            reason = reason if isinstance(reason, dict) else {}
+            error = reason.get("error")
+            self._finish_reason = str(reason.get("kind") or "")
+            self.failure = error if isinstance(error, dict) else {}
+
+    def _row(self, event: Mapping[str, object], kind: str, data: Mapping[str, object]) -> dict[str, object] | None:
+        if kind == _ASSISTANT_MESSAGE:
+            self.calls += 1
+            return self._assistant(event, data)
+        if kind == _ASSISTANT_ATTEMPT:
+            self.calls += 1
+        elif kind == _COMPACTION_SUMMARY:
+            return self._compaction(event, data)
+        elif kind == _TOOL_RESULT:
+            return _tool_result(data)
+        elif kind == "llm/retry":
+            return _retry(data)
+        return None
 
     def _progress(self, method: str, payload: Mapping[str, object]) -> None:
         self._notification_index += 1
@@ -463,18 +480,20 @@ class Bridge:
         self._session_id = options.session_id or str(uuid.uuid4())
         self._harness: Any = None
         self._session: Any = None
-        self._turn: Turn | None = None
+        self._turn = Turn(rows, self._session_id)
+        # Held while a notification is noted, and while a result row is written and its calls are forgotten, so
+        # every call is counted by exactly one result row.
+        self._noting = threading.Lock()
         self._subscription: Any = None
         self._listener: threading.Thread | None = None
         self._listener_error: BaseException | None = None
-        self._hour_cache = False
         self._closed = threading.Event()
 
     def start(self, cwd: Path) -> None:
         """Open a fresh or restored conversation and write its init row."""
         options = self._options
         launch = _launch(options, _home(), cwd)
-        self._hour_cache = _hour_cache(options, launch.env)
+        self._turn.hour_cache = _hour_cache(options, launch.env)
         try:
             sdk = load_harness_sdk()
             self._harness = start_harness(sdk, launch)
@@ -491,9 +510,6 @@ class Bridge:
             self.close()
             what = f"cannot resume conversation {self._session_id}" if options.resume else "the runtime did not start"
             raise Refused(f"{what}: {error}") from error
-        self._listener = threading.Thread(target=self._listen, name="dsh-session-notifications", daemon=True)
-        self._listener.start()
-        threading.Thread(target=self._say_calls_in_flight, name="dsh-calls-in-flight", daemon=True).start()
         self._rows.write(
             {
                 "type": _SYSTEM,
@@ -506,23 +522,27 @@ class Bridge:
                 "mcp_servers": [] if options.reading else _mcp_servers(options.mcp_config),
             }
         )
+        self._listener = threading.Thread(target=self._listen, name="dsh-session-notifications", daemon=True)
+        self._listener.start()
+        threading.Thread(target=self._say_calls_in_flight, name="dsh-calls-in-flight", daemon=True).start()
 
     def turn(self, prompt: str) -> bool:
-        """Run and report one prompt after all descendant activity becomes idle."""
+        """Run one prompt and write its result row once the root and the sub-agents it started are idle."""
         if self._listener_error is not None:
             raise Refused(f"the runtime failed between turns: {self._listener_error}")
-        turn = self._turn = Turn(self._rows, self._session_id, self._hour_cache)
+        turn = self._turn
+        with self._noting:
+            turn.prompted()
         started = _clock()
         try:
             done = self._session.run(prompt)
             turn.wait()
         except sdk_failures() as error:
             raise Refused(f"the runtime failed in a turn: {error}") from error
-        finally:
-            turn.ended()
-        outcome = turn.outcome(done)
-        self._rows.write(result_row(turn, outcome, _clock() - started))
-        self._turn = None
+        with self._noting:
+            outcome = turn.outcome(done)
+            self._rows.write(result_row(turn, outcome, _clock() - started))
+            turn.counted()
         return not outcome.error
 
     def close(self) -> None:
@@ -540,22 +560,18 @@ class Bridge:
         try:
             while not self._closed.is_set():
                 notification = self._subscription.next()
-                turn = self._turn
-                if turn is not None:
-                    turn.note(notification)
+                with self._noting:
+                    self._turn.note(notification)
         except sdk_failures() as error:
             if not self._closed.is_set():
                 self._listener_error = error
-                turn = self._turn
-                if turn is not None:
-                    turn.fail(error)
+                self._turn.fail(error)
 
     def _say_calls_in_flight(self) -> None:
         while not self._closed.wait(IN_FLIGHT_ROW_S / 4):
-            turn = self._turn
-            if turn is None or _clock() - self._rows.written_at < IN_FLIGHT_ROW_S:
+            if _clock() - self._rows.written_at < IN_FLIGHT_ROW_S:
                 continue
-            vouched = [(what, waited) for what, waited in turn.in_flight().items() if waited <= IN_FLIGHT_MAX_S]
+            vouched = [(what, waited) for what, waited in self._turn.in_flight().items() if waited <= IN_FLIGHT_MAX_S]
             if vouched:
                 what, waited = vouched[0]
                 row = {"type": _SYSTEM, "subtype": what, "session_id": self._session_id, "waited_s": int(waited)}

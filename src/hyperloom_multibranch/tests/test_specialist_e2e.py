@@ -530,6 +530,53 @@ def test_the_deepseek_harness_is_not_silent_while_its_own_waiting_tool_blocks(tm
     assert "tool_call" not in kinds[kinds.index("user") :]
 
 
+@needs_harness
+def test_the_deepseek_harness_logs_what_its_model_does_when_a_background_job_wakes_it_between_two_messages(
+    tmp_path, monkeypatch
+):
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+
+    def step(body: dict) -> tuple[str, dict] | str:
+        said = [block for message in body["messages"] for block in _blocks(message)]
+        if not any("tool_use_id" in block for block in said):
+            job = {"command": "sleep 4; echo job-finished", "description": "Wait, then print a word"}
+            return "bash", {**job, "run_in_background": True}
+        if any("tool_use_id" in block for block in _blocks(body["messages"][-1])):
+            return "started the job"
+        asked = any("Anything new" in str(block.get("text", "")) for block in said)
+        return "asked again" if asked else "saw the job end"
+
+    model = _ScriptedModel(step)
+    for name, value in {**model.env(tmp_path / "home"), "DSH_HOME": str(tmp_path / "session" / ".dsh")}.items():
+        monkeypatch.setenv(name, value)
+    out = io.StringIO()
+    options = dsh_cli.Options(model=HARNESS.model, session_id="c0ffee00-0000-4000-8000-000000000003")
+    bridge = dsh_cli.Bridge(options, dsh_cli.Rows(out))
+    try:
+        bridge.start(worktree)
+        assert bridge.turn("Start the job, then end your turn.")
+        # No message of the session opens the turn the job's end wakes the model for.
+        deadline = time.monotonic() + 60
+        while "saw the job end" not in out.getvalue() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert bridge.turn("Anything new?")
+    finally:
+        bridge.close()
+        model.stop()
+
+    rows = [json.loads(line) for line in out.getvalue().splitlines()]
+    results = [index for index, row in enumerate(rows) if row["type"] == "result"]
+    said = [index for index, row in enumerate(rows) if row["type"] == "assistant"]
+    woken = next(index for index in said if "saw the job end" in json.dumps(rows[index]["message"]))
+    # One result row for each message, as a session counts its turns; the model's own turn lies between them.
+    assert len(results) == 2 and results[0] < woken < results[1]
+    last = rows[results[1]]
+    # The second message's result counts the call the model made on its own.
+    assert (last["result"], last["num_turns"], last["usage"]["output_tokens"]) == ("asked again", 2, 2 * 30)
+    assert sum(rows[index]["message"]["usage"]["output_tokens"] for index in said) == 4 * 30
+
+
 class _Spend:
     def __init__(self) -> None:
         self.recorded = []

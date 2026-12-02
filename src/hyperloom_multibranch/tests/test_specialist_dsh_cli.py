@@ -6,6 +6,7 @@ import json
 import os
 import queue
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -193,8 +194,6 @@ def test_a_model_call_is_in_flight_from_its_step_s_start_to_its_reply_by_session
     assert turn.in_flight() == {}
     turn.note(_event("llm/retry-started", {"retry": 1}, CHILD))
     assert turn.in_flight() == {"model_request": 0.0}
-    turn.ended()
-    assert turn.in_flight() == {}
 
 
 def _compaction(**usage: int) -> SimpleNamespace:
@@ -297,8 +296,6 @@ def test_a_tool_call_is_in_flight_from_its_call_to_its_result_or_the_end_of_its_
     turn.note(_event("step/start", {"turn": 1, "step": 2}, CHILD))
     clock.now = 230.0
     assert turn.in_flight() == {"model_request": 30.0, "tool_call": 30.0}
-    turn.ended()
-    assert turn.in_flight() == {}
 
 
 def test_a_stream_json_user_message_is_its_text_and_any_other_line_is_the_prompt_itself() -> None:
@@ -320,7 +317,7 @@ class _Subscription:
         self.notifications: queue.Queue[object] = queue.Queue()
 
     def next(self):
-        item = self.notifications.get(timeout=5)
+        item = self.notifications.get()
         if isinstance(item, BaseException):
             raise item
         return item
@@ -546,6 +543,48 @@ def test_a_turn_waits_for_a_background_sub_agent_and_counts_its_late_events(
     result = rows[-1]
     assert (result["type"], result["result"], result["num_turns"]) == ("result", "parent done", 3)
     assert result["usage"]["output_tokens"] == 6
+
+
+def _until(seen, seconds: float = 5.0) -> bool:
+    """Whether ``seen`` came true within ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while not seen() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return seen()
+
+
+def test_what_the_model_does_between_two_turns_is_logged_and_counted_with_the_next_turn(
+    home: Path, tmp_path: Path
+) -> None:
+    out = io.StringIO()
+    bridge = dsh_cli.Bridge(dsh_cli.Options(model=MODEL, session_id=SID), Rows(out))
+    bridge.start(Path.cwd())
+    try:
+        assert bridge.turn("start the job")
+        # A background job the turn started ends: the runtime tells the model on its own, with no message of the
+        # session to open a turn.
+        woken = [
+            SimpleNamespace(method="session.status", payload={"sessionId": SID, "status": "running"}),
+            _call([{"type": "text", "text": "the job ended"}], ident="w1", inputTokens=40, outputTokens=4),
+            _event("turn/end", {"turn": 2, "reason": {"kind": "completed"}}),
+            SimpleNamespace(method="session.status", payload={"sessionId": SID, "status": "idle"}),
+        ]
+        for notification in woken:
+            _Harness.made[0].client.emit(notification)
+        assert _until(lambda: '"w1"' in out.getvalue())
+        assert bridge.turn("a result arrived")
+    finally:
+        bridge.close()
+
+    rows = _rows(out)
+    assert [row["type"] for row in rows] == ["system", "assistant", "result", "assistant", "assistant", "result"]
+    # A session counts a result row as the end of the turn its last message began, so the model's own turn ends with
+    # none, and the next result counts its call.
+    assert (rows[-1]["result"], rows[-1]["num_turns"], rows[-1]["usage"]["output_tokens"]) == ("reply 2", 2, 4 + 2)
+    log = tmp_path / "process.log"
+    log.write_text(out.getvalue(), encoding="utf-8")
+    assert TurnLog(log).ended() == 2
+    assert dict(launch_usage(log).tokens) == {MODEL: TokenCounts(10 + 40 + 20, 1 + 4 + 2, 100 + 100)}
 
 
 def _compaction_config(path: str) -> dict:
