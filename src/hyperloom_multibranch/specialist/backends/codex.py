@@ -1,51 +1,76 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``codex exec`` as the agent CLI a specialist runs: it reads one prompt and ends, keeps no conversation a session
-names, and has no read-only headless run to onboard with."""
+"""Codex as the agent CLI a specialist runs: its app-server, driven through the Codex SDK by the bridge
+:mod:`~hyperloom_multibranch.specialist.backends.codex_cli`, which keeps one thread across turns and reads and writes
+what a Claude CLI does. It has no read-only headless run to onboard with. A session's single questions are asked on
+the same model over the gateway's chat completions."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX
-from hyperloom_multibranch.specialist.backends.base import AgentBackend, SingleCall
-from hyperloom_multibranch.specialist.backends.claude import anthropic_single_call
+from hyperloom.orchestrator.specialists.launch_env import CODEX_BYPASS_FLAG
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_CODEX, provider_model_defaults, resolve_forge_llm_model
+from hyperloom_multibranch.specialist.backends.base import (
+    CHAT_COMPLETIONS,
+    AgentBackend,
+    BackendUnavailable,
+    SingleCall,
+)
+from hyperloom_multibranch.specialist.backends.dsh import bridge_env
 
 if TYPE_CHECKING:
     from hyperloom.orchestrator.specialists.agent_backend import Wiring
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
+#: The module a session runs as its CLI: ``python -m`` this.
+MODULE = "hyperloom_multibranch.specialist.backends.codex_cli"
 #: The home a launch gives the CLI, in the task's workspace.
 HOME_DIRNAME = ".codex"
 
 
 class Codex(AgentBackend):
     name = AGENT_BACKEND_CODEX
-    interactive = False
+
+    def executable(self, env: Mapping[str, str]) -> str:
+        """The Python the specialists run the bridge on: this one, whose Codex SDK ships the app-server. Raises
+        :class:`BackendUnavailable` when the SDK is not installed or ``env`` configures no gateway Codex can call."""
+        from hyperloom.common.codex_session import CodexSessionUnavailableError, load_codex_sdk
+
+        try:
+            load_codex_sdk()
+        except CodexSessionUnavailableError as exc:
+            raise BackendUnavailable(f"the Codex the specialists run cannot start: {exc}") from exc
+        self.single_call(env)
+        return sys.executable
+
+    def launch_env(self, env: Mapping[str, str]) -> dict[str, str]:
+        return bridge_env(env)
 
     def session_argv(
         self, command: AgentCommand, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = ""
     ) -> tuple[str, ...]:
-        model = ("-m", command.model) if command.model else ()
-        return (
-            command.executable,
-            "exec",
-            "--json",
-            "--skip-git-repo-check",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "-C",
-            str(worktree),
-            *model,
-            *command.extra_args,
-            "-",
-        )
+        model = ("--model", command.model) if command.model else ()
+        conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
+        role = ("--system-prompt-file", str(role_file))
+        # The bridge works in the directory it is started in, which the socket makes the worktree.
+        return (command.executable, "-m", MODULE, *role, *model, *conversation, CODEX_BYPASS_FLAG, *command.extra_args)
 
     def single_call(self, env: Mapping[str, str]) -> SingleCall:
-        """A codex session asks its single questions on the Anthropic line: ``codex exec`` takes none."""
-        return anthropic_single_call(env)
+        """The specialists' model, over the chat completions of the gateway Codex calls, so a codex session needs the
+        OpenAI side alone. Raises :class:`BackendUnavailable` when ``env`` configures no such gateway."""
+        from hyperloom.common.codex_session import CodexSessionUnavailableError, resolve_codex_provider_config
+
+        try:
+            resolve_codex_provider_config(env=dict(env))
+        except CodexSessionUnavailableError as exc:
+            raise BackendUnavailable(f"the Codex the specialists run cannot reach a model: {exc}") from exc
+        model = resolve_forge_llm_model(self.name, env={**env, **provider_model_defaults(env)})
+        return SingleCall(model, protocol=CHAT_COMPLETIONS)
 
     def wire(self, wiring: Wiring) -> None:
         """Give the CLI a home private to the task, as the dispatcher does, with the MCP servers as tables of its
@@ -59,5 +84,12 @@ class Codex(AgentBackend):
         if codex_sandbox_off(wiring.isolation):
             wiring.argv[:] = without_codex_sandbox(wiring.argv)
 
+    def version(self, probe: Callable[[], str]) -> str:
+        """The installed SDK's: the launch's program is the Python that runs the bridge, and the app-server it starts
+        is the SDK's."""
+        from hyperloom.common.codex_session import codex_sdk_version
 
-__all__ = ["Codex"]
+        return codex_sdk_version()
+
+
+__all__ = ["MODULE", "Codex"]

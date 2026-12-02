@@ -29,7 +29,7 @@ import yaml
 from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.staging import INFERENCEX_REQUIRED
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path, is_agentx
-from hyperloom.common import agent_isolation
+from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
@@ -511,21 +511,49 @@ def test_a_backend_nobody_knows_is_a_usage_error(tmp_path: Path) -> None:
         specialist_command({"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "gemini"})
 
 
+CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "dummy"}
+
+
+@pytest.fixture
+def codex_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Codex SDK counts as installed, whatever this environment holds."""
+    monkeypatch.setattr(codex_session, "load_codex_sdk", lambda: SimpleNamespace())
+
+
+@pytest.mark.usefixtures("codex_sdk")
 def test_a_backend_the_operator_names_wins_over_the_one_the_credentials_pick(tmp_path: Path) -> None:
-    cli = tmp_path / "codex"
-    cli.write_text("#!/bin/sh\nexit 0\n")
-    cli.chmod(0o755)
+    # Codex runs as its bridge on this Python, with no codex program on PATH.
     env = {
+        **CODEX_ENV,
         "PATH": str(tmp_path),
         "ANTHROPIC_API_KEY": "dummy",
-        "OPENAI_API_KEY": "dummy",
         "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex",
         "CODEX_MODEL": "gpt-6-astra",
     }
 
     command = specialist_command(env)
 
-    assert (command.backend, command.executable, command.model) == ("codex", str(cli), "gpt-6-astra")
+    assert (command.backend, command.executable, command.model) == ("codex", sys.executable, "gpt-6-astra")
+
+
+def test_codex_without_its_sdk_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> None:
+        raise codex_session.CodexSessionUnavailableError("openai_codex is not installed")
+
+    monkeypatch.setattr(codex_session, "load_codex_sdk", missing)
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot start: openai_codex is not installed"):
+        specialist_command({**CODEX_ENV, "PATH": str(tmp_path)})
+
+
+@pytest.mark.usefixtures("codex_sdk")
+def test_codex_without_a_gateway_url_refuses_the_peers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "LLM_GATEWAY_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    env = {"PATH": str(tmp_path), "INFERENCE_OPTIMIZER_AGENT_BACKEND": "codex", "OPENAI_API_KEY": "dummy"}
+
+    with pytest.raises(PeersUnavailable, match="Codex the specialists run cannot reach a model: .*OPENAI_BASE_URL"):
+        specialist_command(env)
 
 
 @pytest.mark.usefixtures("harness_sdk")
