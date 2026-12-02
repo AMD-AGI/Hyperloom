@@ -38,15 +38,6 @@ from hyperloom.contracts._validate import (
     _strings,
     _text,
 )
-from hyperloom.contracts.consistency import (
-    COMPARED_BY,
-    SHORT_PROMPTS_COMPLETE,
-    SHORT_PROMPTS_INCOMPLETE,
-    SHORT_PROMPTS_STATUSES,
-    OutputCounts,
-    OutputDifference,
-    ShortPromptConsistency,
-)
 from hyperloom.contracts.long_context import (
     LONG_CONTEXT_COMPLETE,
     LONG_CONTEXT_INCOMPLETE,
@@ -187,7 +178,8 @@ class TestRequest:
 
     ``request_id`` is empty until the toolbox accepts the request; :meth:`accepted` returns the accepted copy.
     ``priority`` of ``None`` lets the toolbox pick the default of ``purpose``. ``concurrency`` empty means the active
-    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request.
+    main operating point. ``diff_ref`` points at the stored diff the blackboard shows for the request. A document written
+    while the short-prompt consistency check existed may carry ``consistency_check``; ``from_document`` leaves it out.
     """
 
     __test__ = False
@@ -206,7 +198,6 @@ class TestRequest:
     attachments: tuple[AttachmentRef, ...] = ()
     request_id: str | None = None
     diff_ref: str = ""
-    consistency_check: bool | None = None
     long_context_check: bool | None = None
 
     def __post_init__(self) -> None:
@@ -219,8 +210,6 @@ class TestRequest:
         _optional_text(self.retest_of, "retest_of")
         if not isinstance(self.delta, RecipeDelta):
             raise MeasurementError(f"delta must be a RecipeDelta, got {self.delta!r}")
-        if self.consistency_check is not None:
-            _bool(self.consistency_check, "consistency_check")
         if self.long_context_check is not None:
             _bool(self.long_context_check, "long_context_check")
         self._check_priority()
@@ -255,13 +244,6 @@ class TestRequest:
             raise MeasurementError("a 'repro' test needs the reproduction case as an attachment")
         if len(self.concurrency) > 1 and self.kind not in (TestKind.TEST, TestKind.SWEEP):
             raise MeasurementError(f"several concurrency values are only for 'test' requests, not {self.kind.value!r}")
-
-    @property
-    def forces_consistency_check(self) -> bool:
-        """Whether the caller asks for the short-prompt consistency check: ``True`` forces it; ``None`` and ``False`` leave
-        it to the toolbox's rule, because a caller may add the check but never remove one the rule demands."""
-
-        return self.consistency_check is True
 
     @property
     def forces_long_context_check(self) -> bool:
@@ -302,8 +284,6 @@ class TestRequest:
             "request_id": self.request_id,
             "diff_ref": self.diff_ref,
         }
-        if self.consistency_check is not None:
-            document["consistency_check"] = self.consistency_check
         if self.long_context_check is not None:
             document["long_context_check"] = self.long_context_check
         return document
@@ -326,7 +306,6 @@ class TestRequest:
             attachments=tuple(map(AttachmentRef.from_document, _items(f.get("attachments", ()), "attachments"))),
             request_id=f.get("request_id"),
             diff_ref=f.get("diff_ref", ""),
-            consistency_check=_optional_bool(f.get("consistency_check"), "consistency_check"),
             long_context_check=_optional_bool(f.get("long_context_check"), "long_context_check"),
         )
 
@@ -918,9 +897,6 @@ class TestResult:
     time. It is negative when the phases outrun the wall time, as the runner phases of a test this process re-attached
     to do, and it is ``None`` exactly when the result has no phases (a document written before they existed, a result
     no measurement made).
-    ``short_prompt_consistency`` is the check of a test the toolbox asked it for (``None`` for any other test): a frozen set
-    of short prompts answered by the test's own server, compared with the other tests' of its recipe, as counts and
-    positions only.
     ``long_context`` is the check of a test the toolbox asked it for (``None`` for any other test): a frozen set of long
     synthetic prompts answered by the candidate's own server and graded by substring match, as per-task and total scores,
     per-prompt outcomes and, when it did not answer every prompt, the reason it is ``incomplete``; a candidate's carries
@@ -965,7 +941,6 @@ class TestResult:
     request_classes: tuple[RequestClasses, ...] = ()
     phases: tuple[PhaseTiming, ...] = ()
     unaccounted_seconds: float | None = None
-    short_prompt_consistency: ShortPromptConsistency | None = None
     long_context: LongContextResult | None = None
     builds: tuple[BuildCharge, ...] = ()
     agentx_checkpoint: AgentxCheckpointRuling | None = None
@@ -1012,7 +987,6 @@ class TestResult:
     def _check_findings(self) -> None:
         """The checks the test ran beside its rounds, and the checkpoint's ruling on them."""
         for name, kind in (
-            ("short_prompt_consistency", ShortPromptConsistency),
             ("long_context", LongContextResult),
             ("agentx_checkpoint", AgentxCheckpointRuling),
         ):
@@ -1073,8 +1047,6 @@ class TestResult:
             "phases": [value.to_document() for value in self.phases],
             "unaccounted_seconds": self.unaccounted_seconds,
         }
-        if self.short_prompt_consistency is not None:
-            document["short_prompt_consistency"] = self.short_prompt_consistency.to_document()
         if self.long_context is not None:
             document["long_context"] = self.long_context.to_document()
         if self.builds:
@@ -1090,7 +1062,7 @@ class TestResult:
     @classmethod
     def from_document(cls, document: object) -> TestResult:
         f = _mapping(document, "a test result")
-        sandbox, failure, consistency = f.get("sandbox"), f.get("failure_class"), f.get("short_prompt_consistency")
+        sandbox, failure = f.get("sandbox"), f.get("failure_class")
         long_context, checkpoint = f.get("long_context"), f.get("agentx_checkpoint")
         return cls(
             request_id=f.get("request_id"),
@@ -1121,7 +1093,6 @@ class TestResult:
             ),
             phases=tuple(map(PhaseTiming.from_document, _items(f.get("phases", ()), "phases"))),
             unaccounted_seconds=f.get("unaccounted_seconds"),
-            short_prompt_consistency=None if consistency is None else ShortPromptConsistency.from_document(consistency),
             long_context=None if long_context is None else LongContextResult.from_document(long_context),
             builds=tuple(map(BuildCharge.from_document, _items(f.get("builds", ()), "builds"))),
             agentx_checkpoint=None if checkpoint is None else AgentxCheckpointRuling.from_document(checkpoint),
@@ -1145,7 +1116,6 @@ __all__ = [
     "TABLE_NOT_EXERCISED",
     "TABLE_NOT_OBSERVABLE",
     "TABLE_STATUSES",
-    "COMPARED_BY",
     "LONG_CONTEXT_COMPLETE",
     "LONG_CONTEXT_INCOMPLETE",
     "LONG_CONTEXT_STATUSES",
@@ -1153,9 +1123,6 @@ __all__ = [
     "PROMPT_NOT_RUN",
     "PROMPT_OK",
     "PROMPT_STATUSES",
-    "SHORT_PROMPTS_COMPLETE",
-    "SHORT_PROMPTS_INCOMPLETE",
-    "SHORT_PROMPTS_STATUSES",
     "AccuracyValue",
     "AgentxCheckpointRuling",
     "AttachmentRef",
@@ -1169,14 +1136,11 @@ __all__ = [
     "LongContextTask",
     "MAX_PHASE_SECONDS",
     "MeasurementError",
-    "OutputCounts",
-    "OutputDifference",
     "PhaseTiming",
     "Purpose",
     "RequestClasses",
     "RoundValue",
     "SandboxFacts",
-    "ShortPromptConsistency",
     "TableHits",
     "TestKind",
     "TestRequest",

@@ -3,7 +3,7 @@
 
 """A merge test and a FINAL test each boot exactly one server: the one their rounds run on, which then answers the check.
 
-Acceptance plans each test's short-prompt check, and the real local backend runs the test with ``run_grid`` replaced by a
+Acceptance plans each test's long-context check, and the real local backend runs the test with ``run_grid`` replaced by a
 stand-in that brings a real HTTP server up on the port the round's lifecycle names whenever a round holds a server and
 none is up. Every such start is a server boot; the check may add none.
 """
@@ -16,15 +16,16 @@ from typing import Any
 import pytest
 import yaml
 
+from hyperloom.contracts.long_context import PROMPT_OK
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend
-from hyperloom.measure.short_prompts.outputs import OK, read_outputs
-from hyperloom.measure.short_prompts.tests.support import FakeServer, free_port, staged_plan
+from hyperloom.measure.long_context.outputs import read_outputs
+from hyperloom.measure.long_context.tests.support import PROMPTS, FakeServer, free_port, staged_plan
 from hyperloom.measure.socket import TestCall
 from hyperloom.orchestrator.actions.executors import VariantResult
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup
-from hyperloom_multibranch.toolbox.tests.test_short_prompts import _accepted, _prepare, _purposed
+from hyperloom_multibranch.toolbox.long_context import LongContextSetup
+from hyperloom_multibranch.toolbox.tests.test_check_lines import _accepted, _prepare, _purposed
 
 
 class _Booting:
@@ -68,7 +69,7 @@ def _booting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Booting:
 
 @pytest.mark.parametrize(
     ("purpose", "fields"),
-    [(Purpose.INTEGRATION, {"consistency_check": True}), (Purpose.FINAL, {})],
+    [(Purpose.INTEGRATION, {"long_context_check": True}), (Purpose.FINAL, {})],
     ids=["merge", "final"],
 )
 def test_a_merge_test_and_a_final_test_each_boot_exactly_one_server_which_answers_the_check(
@@ -77,10 +78,10 @@ def test_a_merge_test_and_a_final_test_each_boot_exactly_one_server_which_answer
     cache = tmp_path / "cache"
     monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(cache))
     staged = staged_plan(cache)
-    setup = ShortPromptSetup(staged.prompt_set, staged.prompts_sha256)
+    setup = LongContextSetup(staged.prompt_set, staged.prompts_sha256, staged.length)
     plan = _prepare(
         _purposed(purpose, **fields), "", setup=setup, accepted=_accepted(tmp_path)
-    ).environment.short_prompts
+    ).environment.long_context
     booting = _booting(tmp_path, monkeypatch)
     point = tmp_path / "point.yaml"
     point.write_text(
@@ -92,12 +93,12 @@ def test_a_merge_test_and_a_final_test_each_boot_exactly_one_server_which_answer
         timeout_sec=900,
         cwd=str(tmp_path),
         task_id="t-1",
-        short_prompts=plan,
+        long_context=plan,
     )
 
     outcome = LocalMeasurementBackend().run_test(call)
 
     assert booting.boots == ["test"] and booting.teardowns == 1, "one server, the test's own, torn down once"
     assert booting.rounds == [("test", False)], "no boot-only round for the check"
-    assert [(e.index, e.status) for e in read_outputs(tmp_path / "out").processes] == [(0, OK)]
+    assert [e.status for e in read_outputs(tmp_path / "out").prompts] == [PROMPT_OK] * PROMPTS
     assert outcome.returncode == 0

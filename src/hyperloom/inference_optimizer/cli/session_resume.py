@@ -24,6 +24,7 @@ from .bootstrap import (
     _resume_budget_lines,
 )
 from .custom_specialist import _apply_custom_specialist_resume
+from .geak_target import check_geak_target
 from .launch_shape import (
     _positive_env_int,
     _resolve_precision,
@@ -172,6 +173,7 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
     # Read again rather than restored: the facts are the machine's this leg runs on.
     nodes = max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1))
     gpu_card.publish_session_card(read_session_card(nodes))
+    check_geak_target(args, nodes=nodes)
 
 
 def _reexport_session_environment(

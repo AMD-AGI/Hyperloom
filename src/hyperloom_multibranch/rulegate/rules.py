@@ -14,7 +14,6 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 from hyperloom.common.perf_metric import GRADED_ERROR_RATE
-from hyperloom.contracts.consistency import SHORT_PROMPTS_COMPLETE
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, refuses
 from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest, TestResult
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement, Verdict
@@ -44,7 +43,7 @@ RETRACTION_ID = "retraction"
 class Rule(Protocol):
     """How the session's workload is judged; ``accuracy_round`` says whether its tests run the eval it reads, and
     ``speed_gates`` are the refusals that say only that a candidate is not faster than its parent;
-    ``runs_consistency_checks`` whether its tests can hold their server for the consistency checks.
+    ``runs_consistency_checks`` whether its tests can hold their server for the long-context check.
 
     PRELUDE submits ``baseline_tests`` root tests, and the baseline needs ``min_baselines`` of them measured.
     ``confirms_ahead`` says whether a test is short enough to submit its confirming retest before the judgement asks
@@ -125,7 +124,7 @@ class AgentXRule(Rule):
     objective: agentx.AgentXObjective
     accuracy_round = False
     speed_gates = agentx.SPEED_GATES
-    # An AgentX test holds no server for them (BenchmarkPoint.holds_accuracy_checks), so both checks end incomplete.
+    # An AgentX test holds no server for it (BenchmarkPoint.holds_accuracy_checks), so the check is not read.
     runs_consistency_checks = False
     baseline_tests = 1
     min_baselines = 1
@@ -161,18 +160,16 @@ def ran_accuracy(request: TestRequest, rule: Rule) -> bool:
 
 def retracts(record: TestRecord, rule: Rule) -> bool:
     """Whether the test undoes a change its own agent found invalid: it carries an attachment under
-    :data:`RETRACTION_ID`, forced both consistency checks, as an autonomous branch's import of a retraction does, and,
-    under a rule whose tests can run them, both ran to the end. Only the judge of an autonomous branch reads it: a
+    :data:`RETRACTION_ID`, forced the long-context check, as an autonomous branch's import of a retraction does, and,
+    under a rule whose tests can run it, it ran to the end. Only the judge of an autonomous branch reads it: a
     specialist's own request never counts."""
     request, result = record.request, record.result
-    forced = request.forces_consistency_check and request.forces_long_context_check
-    if not (_marked(request) and forced):
+    if not (_marked(request) and request.forces_long_context_check):
         return False
     if not rule.runs_consistency_checks:
         return True
-    short, long = (None, None) if result is None else (result.short_prompt_consistency, result.long_context)
-    checked = short is not None and short.status == SHORT_PROMPTS_COMPLETE
-    return checked and long is not None and long.status == LONG_CONTEXT_COMPLETE
+    long = None if result is None else result.long_context
+    return long is not None and long.status == LONG_CONTEXT_COMPLETE
 
 
 def _marked(request: TestRequest) -> bool:
@@ -181,8 +178,8 @@ def _marked(request: TestRequest) -> bool:
 
 def lands_as_retraction(record: TestRecord, judgement: Judgement, rule: Rule) -> bool:
     """Whether a retraction the rule did not find faster lands all the same: undoing a change is slower by
-    construction, so only the rule's errors, guards and accuracy, and a consistency check that ran, hold it back. Under
-    a rule whose tests cannot run the consistency checks (AgentX) none ran, so consistency is not tested. A final verdict whose every refusal is one of the
+    construction, so only the rule's errors, guards and accuracy, and a long-context check that ran, hold it back. Under
+    a rule whose tests cannot run that check (AgentX) none ran, so it is not tested. A final verdict whose every refusal is one of the
     rule's speed gates, on measurements whose accuracy passed, and a long-context check that shows no drop, which the
     AgentX rule does not read for any other test."""
     final = judgement.verdict in (Verdict.FLAT, Verdict.REGRESSED)
@@ -198,9 +195,8 @@ def repeats(retest: TestRecord, first: TestRecord, rule: Rule) -> bool:
 
 
 def retest_request(first: TestRecord, rule: Rule) -> TestRequest:
-    """The confirming retest of ``first``: the same change and files on the same parent, off the node that measured it,
-    with the short-prompt check ``first`` was forced to run, so both results record it. One asked before
-    ``first`` has a result runs on any node."""
+    """The confirming retest of ``first``: the same change and files on the same parent, off the node that measured it.
+    One asked before ``first`` has a result runs on any node."""
     sandbox = first.result.sandbox if first.result is not None else None
     node = sandbox.node_name if sandbox is not None else None
     return TestRequest(
@@ -214,7 +210,6 @@ def retest_request(first: TestRecord, rule: Rule) -> TestRequest:
         accuracy=rule.accuracy_round,
         concurrency=first.request.concurrency,
         attachments=first.request.attachments,
-        consistency_check=first.request.consistency_check,
     )
 
 
