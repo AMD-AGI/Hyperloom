@@ -66,4 +66,4 @@ the workspace when lanes run side by side), a merge session combines what
 several lanes left, the driver-owned complete
 correctness suite validates the result, and three independent benchmarks decide
 whether to commit or restore the candidate.
-See {doc}`Autonomous overnight loop </kernelforge/how-to/autonomous-loop>`.
+See {doc}`Autonomous overnight loop </components/kernelforge/how-to/autonomous-loop>`.
