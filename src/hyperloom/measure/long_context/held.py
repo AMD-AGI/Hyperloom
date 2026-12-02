@@ -34,7 +34,7 @@ from hyperloom.measure.eval_context import eval_context, served_context
 from hyperloom.measure.long_context import staging as long_context_staging
 from hyperloom.measure.long_context.outputs import clean_reason
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.long_context.rounds import CheckServer, PassFailed, PassHost, Serving, run_long_context
+from hyperloom.measure.long_context.rounds import PassFailed, PassHost, Serving, run_long_context
 from hyperloom.measure.phases import LONG_CONTEXT, OTHER, PhaseRecorder
 
 __all__ = [
@@ -142,4 +142,4 @@ async def long_context_unheld(checks: HeldChecks, reason: str) -> None:
 
 async def _long_context(plan: LongContextPlan, checks: HeldChecks, host: PassHost) -> None:
     prompts = long_context_staging.load_prompt_set(plan, os.environ)
-    await run_long_context(plan, prompts, host, checks.output_dir, server=CheckServer(checks.served_context))
+    await run_long_context(plan, prompts, host, checks.output_dir, served_context=checks.served_context)

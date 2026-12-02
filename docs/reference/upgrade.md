@@ -638,6 +638,28 @@ the removed outputs should stop.
   now say when the long-context check runs. Their `max_new_tokens` and
   `phase_cap_sec` names are no longer read and may be dropped.
 
+### Recommended: the unused real-acceptance check server is removed
+
+No release planned a long-context check on an AgentX test, so the server it
+would have booted for that check never ran. Its names are removed:
+
+* A long-context result no longer carries `server`, and
+  `hyperloom.contracts.long_context` no longer exports `LONG_CONTEXT_HELD`,
+  `LONG_CONTEXT_REAL_ACCEPTANCE` or `LONG_CONTEXT_SERVERS`. A test's
+  `long_context/outputs.json` no longer holds `server`; a file an earlier build
+  wrote (`"server": "held"`) still loads, the key ignored.
+* InferenceSuite drops the golden use `real_acceptance` (`GoldenUse`
+  keeps `apply` and `exclude`) and `inference_suite.golden` no longer exports
+  `real_acceptance` or `SIMULATED_SPEC_CONFIG_KEYS`; a config that names
+  `golden: real_acceptance` is refused.
+* `HYPERLOOM_RUN_PHASE=check_server` no longer selects a check-server boot,
+  and `hyperloom.orchestrator.actions.executors` no longer exports
+  `CHECK_SERVER_ENVS`.
+
+An AgentX test that carries a long-context plan records the check as not held,
+as before the check server was added. The InferenceX long-context check is
+unchanged.
+
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 
 A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
