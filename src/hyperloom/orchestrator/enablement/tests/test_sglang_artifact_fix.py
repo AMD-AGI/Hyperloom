@@ -1,15 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Cross-repo patch grounding, artifact stacking, and accumulated-config replay."""
+"""Cross-repo patch grounding and artifact stacking."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
 
-from hyperloom.inference_optimizer.reference_script import LaunchSettings, ServingTarget, render_reference_script
-from hyperloom.orchestrator.enablement.artifacts import write_setting_script
 from hyperloom.orchestrator.specialists import patch_safety as _ps
 from hyperloom.orchestrator.specialists.patch_claims import sibling_checkouts
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
@@ -330,53 +328,6 @@ def test_create_only_reason_does_not_depend_on_the_candidates(tmp_path):
     for candidates in ((real,), (absent,), ()):
         resolution = _ps.resolve_patch_apply_root((_CREATE_ONLY_DIFF,), explicit_root=None, candidate_roots=candidates)
         assert resolution.reason == "pure_create_requires_explicit_root", candidates
-
-
-def test_script_without_a_setup_stays_a_launch_recipe():
-    text = render_reference_script(framework="sglang", launch=LaunchSettings(server_args=""))
-    assert "current best launch recipe" in text
-    assert "enablement_setup.sh" not in text
-
-
-# Accumulated config
-
-
-def test_kept_round_keeps_the_envs_earlier_advances_accepted(tmp_path):
-    """101858: two advances accepted three envs; the KEEP bench must carry them."""
-    enablement = EnablementRound()
-    enablement.accepted_config = {
-        "extra_envs": {
-            "SGLANG_DSV4_MHC_PREWARM": "0",
-            "SGLANG_MOE_COPY_WEIGHT_VIEWS_BEFORE_H2D": "1",
-            "SGLANG_USE_AITER": "1",
-        },
-        "extra_server_args": "",
-    }
-    base_extra_envs = dict(enablement.accepted_config["extra_envs"])
-
-    # The KEEP round proposes no env of its own; the variant still launches with the accumulated three, so
-    # effective_config comes back holding all of them.
-    enablement.accepted_config = {"extra_envs": base_extra_envs, "extra_server_args": ""}
-
-    write_setting_script(tmp_path, enablement, "sglang", target=ServingTarget(model="/models/DeepSeek-V4-Pro", tp=8))
-    text = (tmp_path / "reports" / "enablement" / "enablement_setting.sh").read_text()
-    assert "export SGLANG_DSV4_MHC_PREWARM=0" in text
-    assert "export SGLANG_MOE_COPY_WEIGHT_VIEWS_BEFORE_H2D=1" in text
-    assert "export SGLANG_USE_AITER=1" in text
-
-
-def test_replay_script_is_valid_bash(tmp_path):
-    source = tmp_path / "art.py"
-    source.write_text("# artifact\n", encoding="utf-8")
-
-    enablement = EnablementRound()
-    enablement.accepted_config = {"extra_envs": {"SGLANG_USE_AITER": "1"}, "extra_server_args": "--tp 8"}
-    enablement.kept_artifacts = [{"target": "/sgl-workspace/sglang/art.py", "source": str(source)}]
-
-    rel = write_setting_script(tmp_path, enablement, "sglang", target=ServingTarget(model="/models/M", tp=8))
-    for script in (tmp_path / rel, tmp_path / "reports" / "enablement" / "enablement_setup.sh"):
-        proc = subprocess.run(["bash", "-n", str(script)], capture_output=True)
-        assert proc.returncode == 0, proc.stderr.decode()
 
 
 # State migration

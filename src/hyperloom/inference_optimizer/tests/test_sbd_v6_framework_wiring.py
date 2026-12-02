@@ -20,7 +20,7 @@ from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.orchestrator.actions.executors.integrate._integrate_vocabulary import RESULT_BENCHED
-from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator
+from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, RunOptions
 from hyperloom.orchestrator.phases.machine import Transition
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, MockTurn, ScriptedPlan
 from hyperloom.orchestrator.phases.framework_records import ProgressStamp
@@ -477,7 +477,7 @@ def test_config_attempts_record_the_pair_and_the_verbatim_outcome(session_dir: P
 
 @pytest.mark.asyncio
 async def test_a_raising_pump_is_named_on_the_event(session_dir: Path, monkeypatch):
-    """The pump must not take the tick down, but it cannot vanish either: an entry
+    """A raising pump fails the tick, and the tick's record names it on the open entry: an entry
     whose pump raised every tick otherwise closes on whatever it managed to dispatch."""
     from hyperloom.orchestrator.phases.framework import FrameworkPhase
 
@@ -490,16 +490,13 @@ async def test_a_raising_pump_is_named_on_the_event(session_dir: Path, monkeypat
     coord.shared_state.phase = "FRAMEWORK_AGENT"
     coord.phase_framework._open_framework_timeline()
 
-    await coord.phase_framework.pump()
-    coord.phase_framework.close_framework_timeline(_tr("optimize_budget_cap"))
+    await coord.run(options=RunOptions(max_ticks=1))
 
     event = _events(session_dir)[0]
     assert event["status"] == "failed"
-    assert event["ext"]["failure"]["stage"] == "framework_pump"
+    assert event["ext"]["failure"]["stage"] == "tick_body"
     assert event["ext"]["failure"]["error_class"] == "RuntimeError"
     assert "task store went away" in event["ext"]["failure"]["message"]
-    # The exit evidence still stands: the fault did not close the entry.
-    assert event["ext"]["exit"]["reason"] == "optimize_budget_cap"
     # Filed against the session as well, the way every coordinator-side stage is.
     assert coord.shared_state.crash_count == 1
 

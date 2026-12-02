@@ -91,11 +91,8 @@ BROAD_NOQA, BROAD_UNRECORDED = "broad-noqa", "broad-unrecorded"
 _BROAD_NOQA = re.compile(r"#\s*noqa:\s*(?:[A-Z]+[0-9]+\s*,\s*)*BLE001\b(?:\s*,\s*[A-Z]+[0-9]+)*(?P<reason>.*)")
 _REASON_PUNCTUATION = " \t-:#\u2014"
 _BROAD_TYPES = frozenset({"Exception", "BaseException"})
-#: Calls that record an error: logger methods, ``print``, ``err`` / ``warn`` helpers.
-_RECORD_CALLS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "log", "print", "err"})
-_RECORD_MODULES = frozenset({"traceback", "warnings"})
-#: A helper named for logging (``_log``, ``append_log``, ``logger``) or for raising (``_raise_failure``).
-_RECORD_NAME, _RAISE_NAME = re.compile(r"(?:^|_)log(?:_|ger|$)"), re.compile(r"_*raise(?:_(?!for_|if_)|$)")
+#: A helper named for raising (``_raise_failure``).
+_RAISE_NAME = re.compile(r"_*raise(?:_(?!for_|if_)|$)")
 _OWN_SCOPE_STOP = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 #: What makes a module test code: a ``tests`` package on its path, or a ``test_`` file name.
 _TESTS, _TEST_PREFIX, _CONFTEST = "tests", "test_", "conftest"
@@ -300,7 +297,7 @@ def broad_noqa_problems(path: str, text: str, added: set[int], removed: Iterable
 
 def broad_unrecorded_problems(path: str, text: str, added: set[int], removed: Iterable[str] = ()) -> list[Problem]:
     """Refusals for each broad ``except`` that ``added`` puts into a non-test ``text`` and that neither re-raises
-    nor records the error; ``removed`` is the text this file lost."""
+    nor records the error with its traceback; ``removed`` is the text this file lost."""
     if is_test_path(path):
         return []
     lines, moved = text.splitlines(), {_without_comment(line) for line in removed}
@@ -315,7 +312,9 @@ def broad_unrecorded_problems(path: str, text: str, added: set[int], removed: It
             continue
         if _reraises_or_records(node, _raised_names(node, owner)):
             continue
-        problems.append(Problem(BROAD_UNRECORDED, path, node.lineno, "broad `except` neither re-raises nor records"))
+        problems.append(
+            Problem(BROAD_UNRECORDED, path, node.lineno, "broad `except` neither re-raises nor records the traceback")
+        )
     return sorted(problems, key=lambda p: p.line)
 
 
@@ -340,11 +339,12 @@ def _raised_names(handler: ast.ExceptHandler, owner: dict[ast.AST, ast.AST]) -> 
 
 
 def _reraises_or_records(handler: ast.ExceptHandler, raised: set[str]) -> bool:
-    """Whether the handler's own body (nested defs aside) raises, keeps the error for a later ``raise``, or records it."""
+    """Whether the handler's own body (nested defs aside) raises, keeps the error for a later ``raise``, or records
+    it with its traceback."""
     pending: list[ast.AST] = [node for node in handler.body if not isinstance(node, _OWN_SCOPE_STOP)]
     while pending:
         node = pending.pop()
-        if isinstance(node, ast.Raise) or (isinstance(node, ast.Call) and _records_or_raises(node.func)):
+        if isinstance(node, ast.Raise) or (isinstance(node, ast.Call) and _records_or_raises(node)):
             return True
         if _keeps_for_raise(node, handler.name, raised):
             return True
@@ -359,13 +359,16 @@ def _keeps_for_raise(node: ast.AST, error: str | None, raised: set[str]) -> bool
     return all(isinstance(target, ast.Name) and target.id in raised for target in node.targets)
 
 
-def _records_or_raises(func: ast.expr) -> bool:
-    """A call that records the error (a logger method, ``print``, a ``*log*`` helper) or raises it (``*raise*``)."""
+def _records_or_raises(call: ast.Call) -> bool:
+    """A call that records the error with its traceback (``*.exception``, ``exc_info=``, a ``traceback`` function) or
+    raises it (``*raise*``). A message without the traceback does not count: it cannot show where the error came from."""
+    func = call.func
     name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
     module = func.value.id if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) else ""
-    lowered = name.lower()
-    named = _RECORD_NAME.search(lowered) or _RAISE_NAME.match(lowered)
-    return name in _RECORD_CALLS or named is not None or module in _RECORD_MODULES
+    exc_info = any(
+        k.arg == "exc_info" and not (isinstance(k.value, ast.Constant) and not k.value.value) for k in call.keywords
+    )
+    return exc_info or name == "exception" or module == "traceback" or _RAISE_NAME.match(name.lower()) is not None
 
 
 def _comment_text_problems(path: str, row: int, comment: str) -> list[Problem]:

@@ -162,6 +162,8 @@ def test_a_recovery_defect_on_a_borrowed_tree_still_releases_the_tree(
         )
 
     assert released == borrowed
+    state = TaskStateStore(task_dir).load()
+    assert state is not None and state.status == "failed", "the task is not left running"
 
 
 def test_a_git_failure_in_the_last_recovery_keeps_the_result_and_releases_the_tree(

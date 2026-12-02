@@ -31,6 +31,7 @@ from typing import Any
 
 from hyperloom_common.jsonio import extract_last_json_with_key
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
+from hyperloom_multibranch.contracts.llm import CompletionFailed
 from hyperloom_multibranch.blackboard.learning_search import word_overlap, words
 from hyperloom_multibranch.blackboard.local.blackboard import LEARNING_MAX_CHARS, LEARNING_MIN_CHARS
 from hyperloom_multibranch.blackboard.rsi.archive import NO_ARCHIVE, SKIPPED, TreeArchive
@@ -307,7 +308,7 @@ async def curate_lessons(
         return CloseStep(SKIPPED, NO_LESSONS)
     try:
         answer = await complete(CURATION_SYSTEM_PROMPT, curation_prompt(snapshot, found))
-    except Exception as exc:
+    except CompletionFailed as exc:
         log.warning("CLOSE could not ask the LLM to curate the lessons: %s", exc, exc_info=True)
         return CloseStep(FAILED, f"{type(exc).__name__}: {exc}")
     writer = _Writer(pool, curator_author(profile.session_id, model), profile.session_id, snapshot.taken_at)
