@@ -9,15 +9,16 @@ import contextlib
 import os
 import shutil
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom_common.llm.deepseek_session import MAX_TOKENS_ENV, DeepSeekSessionUnavailableError, gateway_env
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK
-from hyperloom_multibranch.specialist.backends.base import AgentBackend, BackendUnavailable
+from hyperloom_common.llm.deepseek_session import MAX_TOKENS_ENV, DeepSeekSessionUnavailableError, messages_env
+from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forge_llm_model
+from hyperloom_multibranch.specialist.backends.base import AgentBackend, BackendUnavailable, SingleCall
 
 if TYPE_CHECKING:
+    from hyperloom.orchestrator.specialists.agent_backend import Wiring
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
 MODULE = "hyperloom_multibranch.specialist.backends.dsh_cli"
@@ -48,11 +49,32 @@ class DeepSeekHarness(AgentBackend):
     def executable(self, env: Mapping[str, str]) -> str:
         """The Python the specialists run the bridge on: this one. Raises :class:`BackendUnavailable` when ``env``
         configures no gateway the harness can call."""
+        self.single_call(env)
+        return sys.executable
+
+    def single_call(self, env: Mapping[str, str]) -> SingleCall:
+        """The harness's model on the gateway its runtime calls, over the protocol the runtime speaks to it, so a
+        session on the harness needs the harness's configuration alone. Raises :class:`BackendUnavailable` when
+        ``env`` configures no gateway."""
         try:
-            gateway_env(env)
+            return SingleCall(resolve_forge_llm_model(self.name, env=env), messages_env(env))
         except DeepSeekSessionUnavailableError as exc:
             raise BackendUnavailable(f"the DeepSeek Harness the specialists run cannot reach a model: {exc}") from exc
-        return sys.executable
+
+    def wire(self, wiring: Wiring) -> None:
+        """Name the task's private harness home, where the runtime keeps the conversation a later launch resumes, and
+        hand the bridge the MCP config, which it turns into rows of the runtime's own configuration."""
+        from hyperloom.orchestrator.specialists.dsh_launch import dsh_home
+
+        wiring.env[HOME_ENV] = str(dsh_home(wiring.spec.workspace))
+        wiring.name_mcp_config()
+
+    def version(self, probe: Callable[[], str]) -> str:
+        """The installed SDK's: the launch's program is the Python that runs the bridge, and the runtime it boots is
+        the SDK's."""
+        from hyperloom.orchestrator.specialists.dsh_launch import dsh_sdk_version
+
+        return dsh_sdk_version()
 
     def launch_env(self, env: Mapping[str, str]) -> dict[str, str]:
         return bridge_env(env)

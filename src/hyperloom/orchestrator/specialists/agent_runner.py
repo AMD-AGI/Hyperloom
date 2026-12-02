@@ -43,6 +43,7 @@ import tempfile
 import time
 from concurrent.futures import CancelledError as ScopeCancelled
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Literal, Mapping, Protocol
 
@@ -63,29 +64,19 @@ from hyperloom_common.fs_utils import (
     rewrite_lines_nofollow,
     write_text_nofollow,
 )
-from hyperloom_common.llm.llm_config import (
-    AGENT_BACKEND_CHOICES,
-    AGENT_BACKEND_CLAUDE,
-    AGENT_BACKEND_CODEX,
-    AGENT_BACKEND_DEEPSEEK,
-)
 
+from .agent_backend import AgentConfigError, LaunchBackend, Wiring
 from .agent_cli_config import _build_specialist_env as build_specialist_env
-from .agent_cli_config import SpecialistAgentUnavailableError
-from .dsh_launch import dsh_home, dsh_sdk_version
 from .launch_env import (
     LaunchPlace,
     PreparedLaunch,
     SandboxedProcess,
     Spawn,
     agent_pid,
-    claude_login_isolation,
-    codex_sandbox_off,
     prepare_launch,
     resolve_launch_isolation,
     stage_mcp_config,
     stamp_reap_mark,
-    without_codex_sandbox,
 )
 from .mcp_config import SPECIALIST_MCP_CONFIG_FILENAME
 from .reap_watch import PROCESS_LOG_NAME, cli_alive, newest_activity
@@ -120,6 +111,7 @@ __all__ = [
     "McpEndpoint",
     "RunnerHost",
     "build_specialist_env",
+    "wire_codex_mcp",
 ]
 
 #: How long a CLI may stay silent. Past it with no tool call in flight, the reap loop ends the CLI and ``poll`` reports
@@ -132,7 +124,6 @@ DEFAULT_MCP_TOKEN_ENV = "HYPERLOOM_SPECIALIST_MCP_TOKEN"
 #: Tree CPU seconds gained in one sampling period that count as "still working".
 ACTIVITY_CPU_SECONDS = 0.1
 
-CLAUDE_CONFIG_DIRNAME = ".claude-config"
 PROMPT_FILE = "prompt.md"
 ISOLATED = "isolated"
 UNKNOWN = "unknown"
@@ -140,16 +131,10 @@ STATE_LOST = "lost"
 UTF8 = "utf-8"
 PRIVATE_FILE_MODE = 0o600
 AGENT_RUNTIME_FILENAME = "agent_runtime.json"
-_PLUGIN_ENV_PREFIXES = ("CLAUDE_CODE_PLUGIN", "CLAUDE_PLUGIN")
 _MCP_BLOCK_BEGIN = "# >>> hyperloom agent_runner mcp"
 _MCP_BLOCK_END = "# <<< hyperloom agent_runner mcp"
-_MCP_CONFIG_FLAG = "--mcp-config"
 _SERVER_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-class AgentConfigError(ValueError):
-    """The launch spec cannot be turned into a safe session."""
 
 
 class AgentEnded(RuntimeError):
@@ -188,10 +173,10 @@ class AgentLaunchSpec:
     """Absolute wall-clock end of the session."""
     done_paths: tuple[Path, ...]
     heartbeat_path: Path
+    backend: LaunchBackend
+    """The agent CLI ``argv`` runs: what it needs wired before it starts, and how it is recorded."""
     mcp_servers: tuple[McpEndpoint, ...] = ()
     claude_config_dir: Literal["isolated", "inherit"] = ISOLATED
-    backend: str = ""
-    """``claude``, ``codex`` or ``deepseek``; empty infers ``claude`` or ``codex`` from ``argv[0]``."""
     heartbeat_sink: HeartbeatSink | None = None
     """Called once at launch with the session's ``beat`` function; an error it raises fails the launch."""
     stdin_open: bool = False
@@ -254,15 +239,6 @@ class InteractiveAgentRunner(AgentRunner, Protocol):
         """Close the session's stdin; its CLI ends once it has read what was sent."""
 
 
-def _infer_backend(spec: AgentLaunchSpec) -> str:
-    backend = spec.backend.strip().lower()
-    if not backend:
-        backend = AGENT_BACKEND_CODEX if "codex" in Path(spec.argv[0]).name.lower() else AGENT_BACKEND_CLAUDE
-    if backend not in AGENT_BACKEND_CHOICES:
-        raise AgentConfigError(f"backend {backend!r} is not claude, codex or deepseek")
-    return backend
-
-
 def _validate_spec(spec: AgentLaunchSpec, now_unix: float) -> None:
     if not spec.argv:
         raise AgentConfigError("argv is empty")
@@ -322,7 +298,7 @@ def _strip_mcp_block(text: str) -> str:
     return "\n".join(out)
 
 
-def _wire_codex(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -> None:
+def wire_codex_mcp(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -> None:
     """Append the ``[mcp_servers.*]`` tables to the task's private Codex home and add the private header variables."""
     lines, additions = _codex_mcp_config(
         str(mcp_json), source=dict(env), child_env=dict(env), protected_env_names=frozenset()
@@ -340,34 +316,6 @@ def _wire_codex(spec: AgentLaunchSpec, env: dict[str, str], mcp_json: Path) -> N
         mcp_lines=[*existing.splitlines(), "", *block],
     )
     env.update(additions)
-
-
-def _name_mcp_config(argv: list[str], mcp_json: Path | None) -> None:
-    """Name the MCP config written for the launch on the command line of a CLI that reads ``--mcp-config``."""
-    if mcp_json is not None:
-        if _MCP_CONFIG_FLAG in argv:
-            raise AgentConfigError("argv already carries --mcp-config; pass the servers through spec.mcp_servers")
-        argv.extend([_MCP_CONFIG_FLAG, str(mcp_json)])
-
-
-def _wire_claude(spec: AgentLaunchSpec, env: dict[str, str], argv: list[str], mcp_json: Path | None) -> None:
-    _name_mcp_config(argv, mcp_json)
-    for name in [key for key in env if key.startswith(_PLUGIN_ENV_PREFIXES)]:
-        del env[name]
-    if spec.claude_config_dir == ISOLATED:
-        config_dir = spec.workspace / CLAUDE_CONFIG_DIRNAME
-        config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        settings = config_dir / "settings.json"
-        if not settings.exists():
-            write_text_nofollow(config_dir, (settings.name,), json.dumps({"enabledPlugins": {}}) + "\n")
-        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
-
-
-def _wire_dsh(spec: AgentLaunchSpec, env: dict[str, str], argv: list[str], mcp_json: Path | None) -> None:
-    """Name the task's private harness home, where the runtime keeps the conversation a later launch resumes, and
-    hand the harness's bridge the MCP config, which it turns into rows of the runtime's own configuration."""
-    env["DSH_HOME"] = str(dsh_home(spec.workspace))
-    _name_mcp_config(argv, mcp_json)
 
 
 def _read_init_message(process_log: Path) -> dict[str, Any] | None:
@@ -401,7 +349,6 @@ def _probe_version(argv0: str, env: Mapping[str, str]) -> str:
 @dataclass
 class _Session:
     spec: AgentLaunchSpec
-    backend: str
     proc: Any
     env_tokens: tuple[str, ...]
     sampler: ProcessTreeSampler
@@ -529,21 +476,18 @@ class LocalAgentRunner:
     # Socket interface
     async def launch(self, spec: AgentLaunchSpec) -> AgentHandle:
         _validate_spec(spec, self._wall())
-        backend = _infer_backend(spec)
         _refuse_stale_done_paths(spec)
         clear_wall_budget_extension(spec.task_id)  # an extension left by an earlier run must not move this deadline
-        isolation = _launch_isolation()
         env = dict(spec.env)
         argv = list(spec.argv)
-        if backend == AGENT_BACKEND_CLAUDE:
-            isolation = _claude_isolation(isolation, env)
-        claim = self._prepare(spec, backend, env, argv, isolation)
+        isolation = spec.backend.isolation(_launch_isolation(), env)
+        claim = self._prepare(spec, env, argv, isolation)
         try:
-            spawned = await self._spawned(spec, backend, argv, env, isolation)
+            spawned = await self._spawned(spec, argv, env, isolation)
         except BaseException:
             self._release(claim)
             raise
-        session = self._session(spec, backend, spawned, claim)
+        session = self._session(spec, spawned, claim)
         try:
             self._write_runtime(session, plugins=None)
             if spec.heartbeat_sink is not None:
@@ -557,18 +501,13 @@ class LocalAgentRunner:
         )
 
     async def _spawned(
-        self, spec: AgentLaunchSpec, backend: str, argv: list[str], env: dict[str, str], isolation: AgentIsolation
+        self, spec: AgentLaunchSpec, argv: list[str], env: dict[str, str], isolation: AgentIsolation
     ) -> _Spawned:
         spec.workspace.mkdir(parents=True, exist_ok=True)
         tokens = tuple(env[e.token_env] for e in spec.mcp_servers)
         reap_mark = stamp_reap_mark(env)  # after the caller's env, so a mark it carried cannot join two launches
-        if backend == AGENT_BACKEND_DEEPSEEK:
-            # ``argv[0]`` is the Python that runs the harness's bridge; the runtime it boots is the installed SDK's.
-            version = dsh_sdk_version() or UNKNOWN
-        else:
-            version = await asyncio.to_thread(
-                self._version_probe, spec.argv[0], {k: v for k, v in env.items() if v not in tokens}
-            )
+        probe = partial(self._version_probe, spec.argv[0], {k: v for k, v in env.items() if v not in tokens})
+        version = await asyncio.to_thread(spec.backend.version, probe) or UNKNOWN
         private = (spec.workspace / PROMPT_FILE, spec.workspace / PROCESS_LOG_NAME)
         # The child works in ``cwd``, so that is the tree it must be able to write. The MCP config written for it
         # names the servers its network reaches, for either backend: codex takes them from its private config.toml,
@@ -591,14 +530,13 @@ class LocalAgentRunner:
             raise
         return _Spawned(proc, tokens, reap_mark, prepared, version)
 
-    def _session(self, spec: AgentLaunchSpec, backend: str, spawned: _Spawned, claim: str | None) -> _Session:
+    def _session(self, spec: AgentLaunchSpec, spawned: _Spawned, claim: str | None) -> _Session:
         """The session of the CLI just ``spawned``, not yet supervised."""
         proc = spawned.proc
         started_mono = self._monotonic()
         started_unix = self._wall()
         return _Session(
             spec=spec,
-            backend=backend,
             proc=proc,
             env_tokens=spawned.tokens,
             sampler=ProcessTreeSampler(proc.pid),
@@ -707,26 +645,17 @@ class LocalAgentRunner:
 
     # Internals
     def _prepare(
-        self, spec: AgentLaunchSpec, backend: str, env: dict[str, str], argv: list[str], isolation: AgentIsolation
+        self, spec: AgentLaunchSpec, env: dict[str, str], argv: list[str], isolation: AgentIsolation
     ) -> str | None:
-        claim: str | None = None
-        if backend == AGENT_BACKEND_CLAUDE and spec.claude_config_dir == ISOLATED:
-            claim = str((spec.workspace / CLAUDE_CONFIG_DIRNAME).resolve())
+        private = spec.backend.private_dir(spec)
+        claim = None if private is None else str(private.resolve())
+        if claim is not None:
             if claim in self._claims:
-                raise AgentConfigError(f"Claude Code config dir {claim} is already used by a live session")
+                raise AgentConfigError(f"the CLI's private directory {claim} is already used by a live session")
             self._claims.add(claim)
         try:
             mcp_json = _write_mcp_json(spec) if spec.mcp_servers else None
-            if backend == AGENT_BACKEND_CODEX:
-                env["CODEX_HOME"] = str(spec.workspace / ".codex")  # always private to this task, as in the dispatcher
-                if mcp_json is not None:
-                    _wire_codex(spec, env, mcp_json)
-                if codex_sandbox_off(isolation):
-                    argv[:] = without_codex_sandbox(argv)
-            elif backend == AGENT_BACKEND_DEEPSEEK:
-                _wire_dsh(spec, env, argv, mcp_json)
-            else:
-                _wire_claude(spec, env, argv, mcp_json)
+            spec.backend.wire(Wiring(spec, env, argv, mcp_json, isolation))
             stage_mcp_config(isolation, spec.workspace, argv)
             if spec.gpus == 0:
                 for name in GPU_MASK_ENV_NAMES:
@@ -901,10 +830,10 @@ class LocalAgentRunner:
     def _write_runtime(self, session: _Session, *, plugins: dict[str, Any] | None) -> None:
         spec = session.spec
         payload: dict[str, Any] = {
-            "backend": session.backend,
+            "backend": spec.backend.name,
             "executable": Path(spec.argv[0]).name,
             "version": session.version,
-            "config_dir_mode": spec.claude_config_dir if session.backend == AGENT_BACKEND_CLAUDE else None,
+            "config_dir_mode": spec.backend.config_dir_mode(spec),
             "plugins": UNKNOWN,
             "mcp_servers": [endpoint.name for endpoint in spec.mcp_servers],
         }
@@ -938,7 +867,7 @@ class LocalAgentRunner:
         return {
             "kind": SPECIALIST_RECORD_KIND,
             "task_id": spec.task_id,
-            "backend": session.backend,
+            "backend": spec.backend.name,
             "location": "local",
             "gpus": spec.gpus,
             "wall_seconds": round(end - session.started_mono, 3),
@@ -962,15 +891,6 @@ class LocalAgentRunner:
             "max_concurrent_specialists": self._max_concurrent,
             "ts_unix": self._wall(),
         }
-
-
-def _claude_isolation(isolation: AgentIsolation, env: Mapping[str, str]) -> AgentIsolation:
-    """How to isolate a claude CLI launched with ``env``: unconfined where a sandbox could not log it in and need not
-    be used, refused where it must be (:func:`~.launch_env.claude_login_isolation`)."""
-    try:
-        return claude_login_isolation(isolation, env)
-    except SpecialistAgentUnavailableError as exc:
-        raise AgentConfigError(str(exc)) from exc
 
 
 def _read_prompt(path: Path) -> bytes | None:

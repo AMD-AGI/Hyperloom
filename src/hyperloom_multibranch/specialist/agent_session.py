@@ -804,7 +804,7 @@ class AgentSession:
             done_paths=(done,),
             heartbeat_path=workspace / HEARTBEAT_FILE,
             mcp_servers=(McpEndpoint(MCP_SERVER, grant.url, grant.token_env),),
-            backend=setup.command.backend,
+            backend=setup.command.cli,
             heartbeat_sink=self._sink(grant.heartbeat_sink),
             stdin_open=setup.command.interactive,
             readable=(*setup.readable, *self._place.worktree.linked, *self._lease_area()),

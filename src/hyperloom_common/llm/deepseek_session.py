@@ -161,6 +161,28 @@ def gateway_env(env: Mapping[str, str]) -> dict[str, str]:
     return {GATEWAY_BASE_URL_ENV: gateway.base_url, GATEWAY_API_KEY_ENV: gateway.api_key}
 
 
+def _messages_root(base_url: str) -> str:
+    """The root the Anthropic Messages client appends ``/v1/messages`` to: the OpenAI-compatible ``base_url``, which
+    ends in ``/v1``, without that segment."""
+    return base_url.strip().rstrip("/").removesuffix("/v1")
+
+
+def messages_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The Anthropic-side variables one Messages request reaches the harness's gateway with.
+
+    They name the root and the key the runtime itself calls, so a single request is served wherever a harness session
+    is, and needs no Anthropic configuration of its own.
+
+    Raises:
+        DeepSeekSessionUnavailableError: As :func:`gateway_env` does.
+    """
+    gateway = gateway_env(env)
+    return {
+        "ANTHROPIC_BASE_URL": _messages_root(gateway[GATEWAY_BASE_URL_ENV]),
+        "ANTHROPIC_API_KEY": gateway[GATEWAY_API_KEY_ENV],
+    }
+
+
 def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = None, cache_retention: str = "") -> str:
     """The ``llm-pi-ai`` patch row that declares the gateway route serving ``model``.
 
@@ -176,8 +198,7 @@ def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = N
         cache_retention: How long the route keeps a prompt cached: ``long`` is an hour;
             empty leaves the ``llm-pi-ai`` default of 5 minutes.
     """
-    root = base_url.strip().rstrip("/")
-    root = root.removesuffix("/v1")
+    root = _messages_root(base_url)
     model_lines = [
         f"          - id: {json.dumps(model, ensure_ascii=False)}",
         f"            contextWindow: {_GATEWAY_CONTEXT_WINDOW}",
@@ -532,6 +553,7 @@ __all__ = [
     "gateway_route_patch",
     "load_harness_sdk",
     "max_tokens_from_env",
+    "messages_env",
     "normalize_run_result",
     "sdk_failures",
     "start_harness",

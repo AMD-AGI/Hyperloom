@@ -11,7 +11,6 @@ the usage sink the critic is built on as the critic's spend, with no branch.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import Mapping
@@ -20,9 +19,8 @@ from typing import Protocol
 
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom_multibranch.contracts.judgement import Judgement
-from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.interfaces import UsageSink
-from hyperloom_multibranch.contracts.llm import Completion, CompletionFailed, CompletionReply
+from hyperloom_multibranch.contracts.llm import Completion, CompletionFailed
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT, DIAGNOSIS_FILE, FixCase
@@ -158,40 +156,6 @@ def _verdict(reply: str) -> CriticVerdict:
     return CriticVerdict(reachable, reason.strip())
 
 
-def anthropic_critic(model: str, *, component: str) -> Completion:
-    """A :data:`Completion` over ``llm_config``'s Anthropic transport, tagged with ``component``, each reply
-    priced at ``model``'s rates, or unpriced when the price sheet does not list it."""
-
-    price = price_of(model)
-
-    async def complete(system: str, user: str) -> CompletionReply:
-        # Imported when called: what the multi-branch command imports must not load the LLM stack with it.
-        import httpx
-        from claude_agent_sdk import ClaudeSDKError
-
-        from hyperloom_common.llm.llm_config import AnthropicCompletionRequest, aanthropic_completion
-
-        # The HTTP transport raises RuntimeError on a bad status or body (LLMConfigError is one) and httpx errors on
-        # the wire; the SDK transport raises the SDK's own errors and TimeoutError, which before Python 3.11 is not
-        # asyncio's.
-        transport_errors = (RuntimeError, OSError, TimeoutError, asyncio.TimeoutError, httpx.HTTPError, ClaudeSDKError)
-        try:
-            request = AnthropicCompletionRequest(
-                model=model,
-                messages=[{"role": "user", "content": user}],
-                max_tokens=CRITIC_MAX_TOKENS,
-                system=system,
-                timeout_s=CRITIC_TIMEOUT_SECONDS,
-            )
-            result = await aanthropic_completion(request=request, component=component, operation="fix_critic")
-        except transport_errors as exc:
-            raise CompletionFailed(f"{type(exc).__name__}: {exc}") from exc
-        tokens = TokenCounts.from_anthropic_usage(result.usage if isinstance(result.usage, Mapping) else {})
-        return CompletionReply(result.text, tokens, None if price is None else price.cost_usd(tokens))
-
-    return complete
-
-
 __all__ = [
     "CRITIC_ATTEMPTS",
     "CRITIC_MAX_TOKENS",
@@ -202,5 +166,4 @@ __all__ = [
     "FixReviewer",
     "LlmCritic",
     "ReproVerdicts",
-    "anthropic_critic",
 ]

@@ -58,6 +58,7 @@ from hyperloom_common.llm.llm_config import (
     ANTHROPIC_CREDENTIAL_ENV_ORDER,
     DEFAULT_CLAUDE_MODEL,
     DEFAULT_CODEX_MODEL,
+    DEFAULT_DEEPSEEK_HARNESS_MODEL,
 )
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT
@@ -105,7 +106,9 @@ from hyperloom_multibranch.scheduling import lifecycle
 from hyperloom_multibranch.scheduling.resumption import PersistedRun, ResumeRefused, persisted_run
 from hyperloom_multibranch.scheduling.session_types import COMPLETED_REASONS, SessionOutcome
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
+from hyperloom_multibranch.scheduling import llm as llm_module
 from hyperloom_multibranch.scheduling import local_peers
 from hyperloom.orchestrator.actions.executors import TOOL_CACHE_ENV
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation, launch_isolation
@@ -1336,7 +1339,43 @@ def test_a_deepseek_harness_without_a_gateway_fails_like_the_other_start_up_refu
     assert (
         "cannot run a session, the DeepSeek Harness the specialists run cannot reach a model" in capsys.readouterr().err
     )
-    assert agent_cli == []
+    assert agent_cli == [] and not any(tmp_path.iterdir())
+
+
+def test_every_single_question_of_a_deepseek_harness_session_goes_to_the_harness_s_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The judge, the patch resolver, the fix critic and the playbook author run on the harness's model at its
+    gateway, whatever Claude configuration stands beside it."""
+
+    monkeypatch.setenv(AGENT_BACKEND_ENV, "deepseek")
+    monkeypatch.setattr(llm_config, "deepseek_harness_sdk_installed", lambda: True)
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "gateway-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://claude.invalid")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-key")
+    monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
+    monkeypatch.delenv("DSH_MODEL", raising=False)
+    asked: dict[str, tuple[object, ...]] = {}
+
+    async def transport(*, request, env=None, component="", operation="") -> SimpleNamespace:
+        asked[operation] = (request.model, env, request.max_tokens, request.timeout_s)
+        return SimpleNamespace(text="reply", stop_reason="end_turn", usage={})
+
+    monkeypatch.setattr(llm_module, "aanthropic_completion", transport)
+    services = cli.session_services(None)
+    [critic] = services.critic.args
+
+    for completion in (services.judge_completion, services.resolver_completion, critic, services.author_completion):
+        asyncio.run(completion("the system", "the user"))
+
+    gateway = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
+    assert set(asked) == {"judge", "patch_resolve", "fix_critic", "rsi_authoring"}
+    assert {(model, tuple(sorted(env.items()))) for model, env, _cap, _wait in asked.values()} == {
+        (DEFAULT_DEEPSEEK_HARNESS_MODEL, tuple(sorted(gateway.items())))
+    }
+    assert asked["fix_critic"][2:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
+    assert (services.author_model, services.resolver_model) == (DEFAULT_DEEPSEEK_HARNESS_MODEL,) * 2
 
 
 @pytest.mark.usefixtures("ready_environment")

@@ -1184,7 +1184,7 @@ async def test_a_deepseek_harness_conversation_is_named_at_launch_and_resumed_af
     await asyncio.wait_for(running, 1)
 
     first, second = (spec.argv for spec in rig.runner.specs)
-    assert crashed.resumable and rig.runner.specs[0].stdin_open and rig.runner.specs[0].backend == "deepseek"
+    assert crashed.resumable and rig.runner.specs[0].stdin_open and rig.runner.specs[0].backend.name == "deepseek"
     assert _flag(second, "--resume") == _flag(first, "--session-id") == rig.runner.states[1]["session_id"]
     assert "--session-id" not in second and "exited 1" in rig.runner.prompts[1]
 

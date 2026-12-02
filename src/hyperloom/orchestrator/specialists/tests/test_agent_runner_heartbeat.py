@@ -19,6 +19,7 @@ from hyperloom.orchestrator.specialists.agent_runner import (
     LocalAgentRunner,
     McpEndpoint,
 )
+from hyperloom_multibranch.specialist.backends import BACKENDS
 
 # A stand-in for the agent CLI: it reads the MCP file the runner passed with --mcp-config, expands ${VAR} in the
 # header from its own environment the way the CLIs do, and makes one blocking tool call.
@@ -64,6 +65,7 @@ async def test_the_mcp_services_beat_keeps_a_session_in_a_call_from_being_judged
             deadline_unix=time.time() + 6 * 3600,
             done_paths=(workspace / "specialist_done.json",),
             heartbeat_path=workspace / "heartbeat.json",
+            backend=BACKENDS["claude"],
             mcp_servers=(McpEndpoint("tools", server.url, DEFAULT_MCP_TOKEN_ENV),),
             heartbeat_sink=lambda beat: server.attach_heartbeat("s1", beat),
         )

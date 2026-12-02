@@ -76,7 +76,10 @@ session log its runtime keeps in the branch's `session/.dsh`, with the session's
 spend priced at the harness model's rates. It runs with the harness's own sandbox off, in the sandbox its launch is
 given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
 agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
-checkout.
+checkout. The judge, the patch resolver, the fix critic and the playbook author of a harness session ask the same model
+at the same gateway, so the session needs the harness's configuration alone; a session on `claude` or `codex` asks
+them on the Anthropic line (`CLAUDE_MODEL`). A harness session whose gateway is not configured is refused before
+anything is created.
 
 Before a test that carries patches is given a sandbox or cards, its toolbox byte-compiles every Python file the patch
 stack changes and imports each patched component on CPU, with no GPU visible (the merge smoke). A file that does not

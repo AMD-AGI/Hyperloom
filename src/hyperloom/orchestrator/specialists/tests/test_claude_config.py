@@ -210,7 +210,6 @@ async def test_codex_refuses_a_server_the_config_already_defines(tmp_path: Path)
         ({"env": {TOKEN_ENV: "tok\nen"}}, "holds a line break"),
         ({"deadline_unix": 1.0}, "already in the past"),
         ({"argv": ()}, "argv is empty"),
-        ({"backend": "gemini"}, "is not claude, codex or deepseek"),
         (
             {"mcp_servers": (McpEndpoint("bad name", "http://x", TOKEN_ENV),)},
             "is not a letter followed by",
