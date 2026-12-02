@@ -348,8 +348,8 @@ def test_a_plain_explore_skips_accuracy_and_its_request_records_the_skip_when_ex
     assert accepted.accuracy is False
 
 
-def test_an_explore_that_adopts_a_lead_with_the_consistency_check_still_runs_accuracy() -> None:
-    request = req(purpose=Purpose.EXPLORE, consistency_check=True)
+def test_an_explore_that_forces_the_long_context_check_still_runs_accuracy() -> None:
+    request = req(purpose=Purpose.EXPLORE, long_context_check=True)
 
     assert _skipping_explore().with_required_accuracy(request).accuracy is True
 

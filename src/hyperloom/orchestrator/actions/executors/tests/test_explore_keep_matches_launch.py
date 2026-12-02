@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from hyperloom.inference_optimizer.grid_server_args import server_arg_groups
+from hyperloom.rounds.agentx_point import LaunchChanges, apply_launch_changes
 from hyperloom.orchestrator.actions.executors.explore import _ExploreRound
 from hyperloom.rounds.grid.grid_runner import GridRecipe, GridVariant, build_variant_yaml
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
@@ -93,3 +95,51 @@ def test_a_replace_variant_on_a_replacing_stack_still_drops_what_it_removes(tmp_
 
     assert server_arg_groups(recorded) == server_arg_groups(_launched(tmp_path, rnd, variant))
     assert "--speculative-config" not in recorded
+
+
+def _agentx_round(args: str) -> _ExploreRound:
+    rnd = _round(args, "replace", [])
+    rnd.point = SimpleNamespace(agentx=True)
+    rnd.envs, rnd.unset_envs = {}, []
+    rnd.grade_on_intvty = False
+    rnd.round_id = "round-1"
+    return rnd
+
+
+def _keep_on(rnd: _ExploreRound, variant: GridVariant) -> None:
+    row = {"fingerprint": variant.name, "provenance": "test", "gain_pct": 1.0, "graded_objective": "output"}
+    rnd._keep(
+        variant,
+        variant,
+        SimpleNamespace(workspace="", launch_evidence={}, launch_evidence_path=None),
+        {**row, "gates": [], "tput": 0.0},
+        {},
+    )
+
+
+def _agentx_launched(rnd: _ExploreRound, variant: GridVariant) -> str:
+    benchmark: dict = {"agentx": {"enabled": True}}
+    apply_launch_changes(
+        benchmark, LaunchChanges(rnd.args, {}, list(rnd.remove_args), [], rnd.args_mode == "replace"), accepted=True
+    )
+    apply_launch_changes(
+        benchmark,
+        LaunchChanges(variant.extra_server_args, {}, variant.remove_args, [], variant.args_mode == "replace"),
+    )
+    return " ".join(benchmark["agentx"]["launch_overrides"]["append_args"])
+
+
+def test_an_agentx_round_keeps_a_flag_a_keep_removed_and_set_again():
+    rnd = _agentx_round("--max-num-seqs 64 --gpu-memory-utilization 0.9")
+    _keep_on(rnd, GridVariant(name="seqs32", extra_server_args="--max-num-seqs 32", remove_args=["--max-num-seqs"]))
+    variant = GridVariant(name="gmu95", extra_server_args="--gpu-memory-utilization 0.95")
+
+    launched = _agentx_launched(rnd, variant)
+
+    assert server_arg_groups(launched) == server_arg_groups(
+        rnd._next_effective_args(variant, rnd._run_remove_args(variant))
+    )
+    assert "--max-num-seqs 32" in launched
+    assert server_arg_groups(rnd._composed_args(rnd.args, rnd.remove_args)) == server_arg_groups(
+        "--max-num-seqs 32 --gpu-memory-utilization 0.9"
+    )

@@ -114,7 +114,6 @@ from hyperloom_multibranch.scheduling.local_peers import (
     machine_cards,
     machine_parallel_tests,
     measurement_host,
-    PROMPT_CACHE_TTL_ENV,
     model_backed_sessions,
     native_trees,
     render_nodes,
@@ -144,6 +143,7 @@ from hyperloom_multibranch.specialist import model_sessions as model_sessions_mo
 from hyperloom_multibranch.specialist import worktree as worktree_module
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
 from hyperloom_multibranch.specialist.agent_sessions import LocalAgentSandboxes, RemoteAgentSandboxes
+from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_ENV
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
@@ -1584,8 +1584,10 @@ async def test_a_session_without_agents_reads_no_canonical(built: _Built, monkey
     assert clients == [None]
 
 
-def _specialist_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload) -> AgentSetup:
-    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload``."""
+def _specialist_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, backend: str = "claude"
+) -> AgentSetup:
+    """The setup ``model_backed_sessions`` builds every branch's specialist from, on ``workload`` and ``backend``."""
     built: list[AgentSetup] = []
 
     def sessions(setup: AgentSetup, **_: object) -> ModelSessions:
@@ -1626,7 +1628,7 @@ def _specialist_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload:
         agent_sandboxes=None,
         base=BASE,
     )
-    model_backed_sessions(AgentCommand("claude", "claude"))(wiring)
+    model_backed_sessions(AgentCommand(backend, backend))(wiring)
     [setup] = built
     return setup
 
@@ -1665,6 +1667,17 @@ def test_the_operator_s_prompt_cache_ttl_reaches_the_specialist_on_either_worklo
     env = _specialist_setup(tmp_path, monkeypatch, workload).env
 
     assert (env.get("CLAUDE_CODE_PROMPT_CACHE_TTL"), env.get("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")) == ("5m", "1h")
+
+
+def test_a_codex_specialist_is_not_told_the_claude_cli_s_prompt_cache_ttl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in PROMPT_CACHE_TTL_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+    env = _specialist_setup(tmp_path, monkeypatch, WORKLOAD, "codex").env
+
+    assert [env.get(name) for name in PROMPT_CACHE_TTL_ENV] == [None, None]
 
 
 async def test_the_specialists_are_told_of_and_give_back_the_dev_sandboxes_the_session_lends(

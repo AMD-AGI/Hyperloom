@@ -108,7 +108,7 @@ from .grid._grid_variant_filter import (
     resolve_skip_spec,
 )
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, server_args_env_name
-from hyperloom.inference_optimizer.grid_server_args import compose_server_args
+from hyperloom.inference_optimizer.grid_server_args import compose_server_args, removals_absent_from_args
 from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL
 
 from .workload._launch_restatement import observed_launch_after
@@ -969,7 +969,9 @@ class _ExploreRound:
         # The variant KEEPs on the round that graded it.
         self.args = next_effective_args if persist else next_stack_args
         self.envs = dict(run_gv.extra_envs)
-        self.remove_args = list(run_remove_args)
+        # A replace snapshot already carries the removals it ran with; an AgentX launch applies the stack's removals
+        # to that snapshot, so one naming a flag the snapshot sets would drop it from the rest of the round.
+        self.remove_args = removals_absent_from_args(self.args, run_remove_args) if persist else list(run_remove_args)
         self.unset_envs = list(run_gv.unset_envs)
         self.args_mode = "replace" if persist else "append"
         if row["tput"] and row["tput"] > 0:

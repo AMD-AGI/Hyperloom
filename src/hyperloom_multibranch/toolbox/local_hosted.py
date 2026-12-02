@@ -16,18 +16,12 @@ compiled code, so a link there, a directory that is not this account's own or th
 one that cannot be made or checked are not used: the session then runs without the cache, as
 :func:`~.jit_store.session_jit_store` says (:data:`~.jit_store.REFUSED_LOCAL`).
 
-The short-prompt consistency check is on by default: ``LocalOptions.short_prompts``, or the key named by
-``HYPERLOOM_SHORT_PROMPTS`` in the host environment when the option is not given (``off`` turns it off), else the set
-for the session model's tokenizer, staged here at the build when it is missing (``short_prompts.default_short_prompts``;
-a failure leaves the check off with a warning that says why). The set is read in the runner cache of
-this host (``HYPERLOOM_RUNNER_CACHE``, where ``python -m hyperloom.measure.short_prompts.build`` staged it) before the
-toolbox is built, and the runners are told that directory; one that is not staged there refuses the build.
-
-The long-context check is on by default the same way: ``LocalOptions.long_context``, or the key named by
-``HYPERLOOM_LONG_CONTEXT`` (``off`` turns it off), else the set ``python -m hyperloom.measure.long_context.build`` makes for
-the session model at the context the test's launch serves, staged here when acceptance first plans a test of that context
-and it is missing (``long_context.ServedLongContext``). It runs under the short-prompt check's triggers, on the test's own
-server.
+The long-context check is on by default: ``LocalOptions.long_context``, or the key named by
+``HYPERLOOM_LONG_CONTEXT`` in the host environment when the option is not given (``off`` turns it off), else the set
+``python -m hyperloom.measure.long_context.build`` makes for the session model at the context the test's launch serves,
+staged here when acceptance first plans a test of that context and it is missing (``long_context.ServedLongContext``).
+A named set is read in the runner cache of this host (``HYPERLOOM_RUNNER_CACHE``) before the toolbox is built, and the
+runners are told that directory; one that is not staged there refuses the build. It runs on the test's own server.
 
 A test's server runs a branch's patches, so where bubblewrap can sandbox it, every sandbox runs confined
 (:mod:`hyperloom.sandbox.confined`): it writes its own tree and reads its toolchain, its own signing key and what
@@ -72,10 +66,10 @@ from hyperloom.measure.framework.base import (
 )
 from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
 from hyperloom.measure.local_templates import host_hf_env, host_prefetch_env, image_env, local_runner_template
+from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
+from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
-from hyperloom.measure.short_prompts.staging import CACHE_ENV as RUNNER_CACHE_ENV
-from hyperloom.measure.short_prompts.staging import cache_root
 from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
 from hyperloom.sandbox.card_occupancy import (
     CARD_GUARD_ENV,
@@ -111,7 +105,6 @@ from hyperloom_multibranch.toolbox.leased_toolbox import (
     session_tools,
     started_backend,
     with_long_context,
-    with_short_prompts,
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, staged_long_context
@@ -121,7 +114,6 @@ from hyperloom_multibranch.toolbox.native_builds import (
     native_builds,
     with_native_plan,
 )
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup, staged_short_prompts
 from hyperloom_multibranch.toolbox.tools import (
     AsyncTool,
     UpstreamPrSearch,
@@ -387,17 +379,13 @@ class LocalOptions:
     setting. ``card_holders`` says who holds some cards, which the pool asks before it hands a card out: the kernel's list
     of the machine unless a test of this module says otherwise; ``card_memory`` lists what the kernel has on some cards,
     which a released lease and an ended test's sandbox wait on before their cards go back
-    (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). ``short_prompts`` is the
-    staged prompt set of the
-    short-prompt consistency check (``acceptance.short_prompts`` of a builder that names it there says the same and must
-    not differ); ``None`` takes the key in ``HYPERLOOM_SHORT_PROMPTS`` of the host environment (``off`` for no check),
-    and without either the set for the session model's tokenizer, staged at the build when missing. It is read in this
-    host's runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset) and the build refuses one that is not staged
-    there; the runners read the same directory (``HYPERLOOM_RUNNER_CACHE`` in
-    their template, which therefore wins over the same name in ``runner_envs``), the branches' sandboxes are not told.
-    ``long_context`` is the staged prompt set of the long-context check, named, found and read the same way (``None`` takes
-    the key in ``HYPERLOOM_LONG_CONTEXT``, ``off`` for no check, and without either the model's own set at the context
-    each test's launch serves). ``tests_end_by`` is when every test of the session must have ended, Unix seconds, in a
+    (:func:`~hyperloom.sandbox.card_occupancy.read_listed` unless a test says otherwise). ``long_context`` is the
+    staged prompt set of the long-context check (``acceptance.long_context`` of a builder that names it there says the
+    same and must not differ); ``None`` takes the key in ``HYPERLOOM_LONG_CONTEXT`` of the host environment (``off`` for
+    no check), and without either the model's own set at the context each test's launch serves. It is read in this
+    host's runner cache (``HYPERLOOM_RUNNER_CACHE``, ``/runner-cache`` when unset) and the build refuses one that is not
+    staged there; the runners read the same directory (``HYPERLOOM_RUNNER_CACHE`` in their template, which therefore
+    wins over the same name in ``runner_envs``), the branches' sandboxes are not told. ``tests_end_by`` is when every test of the session must have ended, Unix seconds, in a
     hosted run measured on this container's cards (the grant's
     :attr:`~hyperloom_multibranch.scheduling.hosted_run.GrantEnd.tests_end_by`): no infrastructure retry, FINAL's on
     the integration branch included, waits past the time a test of its kind can still end by it; ``None`` for no such
@@ -419,7 +407,6 @@ class LocalOptions:
     card_guard: CardGuard | None = None
     card_holders: Callable[[Sequence[int]], CardReading] = read_holders
     card_memory: Callable[[Sequence[int]], CardReading] = read_listed
-    short_prompts: ShortPromptSetup | None = None
     long_context: LongContextSetup | None = None
     tests_end_by: float | None = None
 
@@ -727,20 +714,15 @@ def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:
 def _acceptance_with_prompts(
     acceptance: AcceptanceSetup, options: LocalOptions, environ: Mapping[str, str], model_dir: Path | None
 ) -> AcceptanceSetup:
-    """``acceptance`` with the short-prompt set the options (else the acceptance setup, else ``HYPERLOOM_SHORT_PROMPTS``)
+    """``acceptance`` with the long-context set the options (else the acceptance setup, else ``HYPERLOOM_LONG_CONTEXT``)
     name, read in this host's runner cache: the runners read the same files.
 
     Raises:
-        ShortPromptsNotStaged: A set is asked for and is not staged there.
+        LongContextNotStaged: A set is asked for and is not staged there.
         ValueError: The options and the acceptance setup name different sets.
     """
-    named = with_short_prompts(acceptance, options.short_prompts).short_prompts
-    long_named = with_long_context(acceptance, options.long_context).long_context
-    return replace(
-        acceptance,
-        short_prompts=staged_short_prompts(named, environ, model_dir, stage=True),
-        long_context=staged_long_context(long_named, environ, model_dir, stage=True),
-    )
+    named = with_long_context(acceptance, options.long_context).long_context
+    return replace(acceptance, long_context=staged_long_context(named, environ, model_dir, stage=True))
 
 
 def build_local_toolbox(
@@ -764,10 +746,9 @@ def build_local_toolbox(
         options: Everything else, see :class:`LocalOptions`.
 
     Raises:
-        ShortPromptsNotStaged: The short-prompt check is asked for (the option or ``HYPERLOOM_SHORT_PROMPTS``) and its
-            set is not staged in this host's runner cache; nothing has been started.
-        LongContextNotStaged: The same for the long-context check (the option or ``HYPERLOOM_LONG_CONTEXT``).
-        ValueError: The options and the acceptance setup name different short-prompt or long-context sets.
+        LongContextNotStaged: The long-context check is asked for (the option or ``HYPERLOOM_LONG_CONTEXT``) and its set
+            is not staged in this host's runner cache; nothing has been started.
+        ValueError: The options and the acceptance setup name different long-context sets.
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test; nothing has been started.
     """
 

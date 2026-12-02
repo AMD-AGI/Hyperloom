@@ -109,6 +109,7 @@ from ..session.paths import ENV_USER_DATA_PATH, asset_system_prompts_dir, make_s
 
 log = logging.getLogger("hyperloom.inference_optimizer.cli")
 
+from .geak_target import check_geak_target
 from .gpu_power_apply import gpu_power_restore_guard
 from .stack_dump import dump_thread_stacks_on_sigusr1
 from .custom_specialist import (
@@ -604,6 +605,7 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     os.environ["MODEL_PATH"] = resolve_serving_model_path(str(args.model)) or str(args.model)
     # Before the quantization prelude, which offers a scheme only where the card's arch supports it.
     _resolve_target_gpu(args, nodes=nodes_resolved)
+    check_geak_target(args, nodes=nodes_resolved)
 
     # Quantization prelude (one-shot, before any session/baseline work): if --quantize was passed, quantize the
     # source model now and rewrite args.model to the exported quantized model.

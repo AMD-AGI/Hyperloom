@@ -13,7 +13,14 @@ from contextlib import contextmanager
 import pytest
 
 from hyperloom.measure.hosted import STOPPED_RETURNCODE
-from hyperloom.measure.hosted_log import STATE_FINISHED, STATE_SUBMITTED, JournalCorrupt, MeasurementJournal, Record
+from hyperloom.measure.hosted_log import (
+    STATE_FINISHED,
+    STATE_SENT,
+    STATE_SUBMITTED,
+    JournalCorrupt,
+    MeasurementJournal,
+    Record,
+)
 
 
 @contextmanager
@@ -101,3 +108,16 @@ def test_off_shared_storage_the_journal_stays_owner_only_whatever_the_umask(tmp_
         journal.append(_record("a", 2))
 
     assert stat.S_IMODE(journal.path.stat().st_mode) == 0o600
+
+
+def test_a_sent_line_written_before_the_cache_offer_was_recorded_still_reads(tmp_path) -> None:
+    journal = MeasurementJournal(tmp_path)
+    journal.path.write_text(
+        '{"attempt":1,"output_dir":"/out","request_id":"r1","sandbox_id":"sbx-1","state":"sent",'
+        '"submitted_unix":1.5,"task_id":"task"}\n'
+    )
+
+    (record,) = journal.records()
+
+    assert (record.state, record.sandbox_id, record.extra) == (STATE_SENT, "sbx-1", {"submitted_unix": 1.5})
+    assert "jit_offered" not in record.extra and journal.latest("r1") == record
