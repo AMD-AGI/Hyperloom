@@ -1308,6 +1308,9 @@ def test_an_agentx_boot_pins_nothing(grid, server, tmp_path, monkeypatch):
     assert boot["recipe"].base.extra_envs == {}
 
 
+COLD_SWEEP_NOTE = "server restarted per level: every level sends the same requests"
+
+
 @pytest.mark.parametrize("levels", [(8, 4, 2), (4,)], ids=["levels", "one-level"])
 def test_an_agentx_sweep_boots_a_server_of_its_own_for_each_level(grid, tmp_path, monkeypatch, levels):
     """Every level replays one trace corpus with one seed: on a server a level before it warmed, it reads its cache."""
@@ -1321,8 +1324,21 @@ def test_an_agentx_sweep_boots_a_server_of_its_own_for_each_level(grid, tmp_path
     assert [c["grid"][0].name for c in grid.calls] == [f"c{level}" for level in levels]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
     assert [(r.point, r.phase) for r in outcome.rounds] == [(i, "measure") for i in range(len(levels))]
-    assert "server restarted per level: an AgentX replay is cache-sensitive" in outcome.stderr
+    assert COLD_SWEEP_NOTE in outcome.stderr
     assert outcome.returncode == 0 and torn_down == []
+
+
+def test_a_dataset_sweep_boots_a_server_of_its_own_for_each_level(grid, server, tmp_path):
+    """Every level sends the whole prompt file with one seed: on a server a level before it fed, it reads what that
+    level left."""
+    points = [_point(tmp_path, f"c{level}", conc=level, DATASET_PATH="/data/prompts.jsonl") for level in (8, 4)]
+
+    outcome = _run(_call(tmp_path, *points, prep="conc_sweep"))
+
+    assert [c["grid"][0].name for c in grid.calls] == ["c8", "c4"]
+    assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
+    assert COLD_SWEEP_NOTE in outcome.stderr
+    assert outcome.returncode == 0 and server.teardowns == []
 
 
 def test_a_round_the_lifecycle_holds_runs_from_the_point_itself_on_the_lifecycles_port(grid, server, tmp_path):

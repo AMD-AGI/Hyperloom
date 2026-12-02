@@ -15,6 +15,8 @@ from typing import Any, Mapping
 import yaml
 
 BENCHMARK_CONFIG_ENV = "HYPERLOOM_BENCHMARK_CONFIG"
+#: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
+DATASET_PATH_ENV = "DATASET_PATH"
 
 _BLOCK = "benchmark"
 _AGENTX = "agentx"
@@ -122,10 +124,12 @@ class BenchmarkPoint:
     def sweeps_on_cold_servers(self) -> bool:
         """Whether each level of a concurrency sweep of this point runs on a server booted for that level alone.
 
-        An AgentX replay sends every level the same trace corpus with the same seed, so a level benched on a server
-        another level warmed reads its prefix and KV cache, and is not comparable with a test that booted its own.
+        An AgentX replay sends every level the same trace corpus with the same seed, and a point that names a
+        ``DATASET_PATH`` sends every level the whole prompt file with one seed. A level benched on a server another
+        level fed reads what that level left (its prefix cache, a draft's n-gram table), and is not comparable with a
+        test that booted its own.
         """
-        return self.agentx
+        return self.agentx or bool(str(self.envs.get(DATASET_PATH_ENV) or "").strip())
 
     @property
     def holds_accuracy_checks(self) -> bool:

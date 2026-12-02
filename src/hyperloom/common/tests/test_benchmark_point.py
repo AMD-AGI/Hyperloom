@@ -219,3 +219,19 @@ def test_a_block_reads_as_the_document_holding_it() -> None:
     block = {"framework": "sglang", "envs": {"TP": 2}, "agentx": "enable"}
 
     assert BenchmarkPoint.from_block(block) == BenchmarkPoint.from_document({"benchmark": block})
+
+
+@pytest.mark.parametrize(
+    ("block", "cold"),
+    [
+        ({"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, True),
+        ({"agentx": True}, True),
+        ({"envs": {"DATASET_PATH": " "}}, False),
+        ({"envs": {"TP": 1}}, False),
+    ],
+    ids=["dataset", "agentx", "blank-dataset", "random"],
+)
+def test_a_sweep_runs_each_level_on_a_cold_server_when_every_level_sends_the_same_requests(
+    block: dict[str, object], cold: bool
+) -> None:
+    assert BenchmarkPoint.from_block(block).sweeps_on_cold_servers is cold
