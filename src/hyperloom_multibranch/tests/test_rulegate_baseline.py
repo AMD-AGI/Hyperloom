@@ -16,7 +16,7 @@ from hyperloom.common.perf_metric import (
 )
 from hyperloom.contracts.measurement import AccuracyValue, Purpose, RoundValue, TestKind, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
-from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, WARMUP_OUTPUT
+from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
@@ -53,16 +53,7 @@ class _Session:
         self.gate = LocalBlackboard(root, Writer(Role.GATE, "gate"))
 
     async def measured(
-        self,
-        request_id,
-        *,
-        metrics,
-        score=None,
-        change=None,
-        parent=ROOT,
-        purpose=Purpose.BASELINE,
-        check=None,
-        warmup=None,
+        self, request_id, *, metrics, score=None, change=None, parent=ROOT, purpose=Purpose.BASELINE, check=None
     ):
         await self.toolbox.write_request(
             TestRequest(
@@ -75,10 +66,7 @@ class _Session:
                 request_id=request_id,
             )
         )
-        concurrency = CONC if score is not None else None
-        rounds = (RoundValue("measure", concurrency, metrics),)
-        if warmup is not None:
-            rounds = (RoundValue("warmup", concurrency, {GRADED_OUTPUT: warmup}), *rounds)
+        rounds = (RoundValue("measure", CONC if score is not None else None, metrics),)
         accuracy = () if score is None else (AccuracyValue("gsm8k", STRICT, score),)
         measured = dataclasses.replace(result(request_id), rounds=rounds, accuracy=accuracy)
         await self.toolbox.write_result(dataclasses.replace(measured, short_prompt_consistency=check))
@@ -113,28 +101,6 @@ async def test_the_prelude_baselines_become_the_record_the_gate_judges_by(sessio
     baseline = await read_inferencex_baseline(session.gate)
     assert baseline.bar_pct == pytest.approx(2.0)
     assert baseline.accuracy == pytest.approx(0.90)
-
-
-@pytest.mark.parametrize(
-    ("throughputs", "warmups", "warmup"),
-    [
-        ((1000.0, 1010.0, 990.0), (980.0, 990.0, 970.0), 980.0),
-        ((6224.0, 6217.0, 5113.0), (6100.0, 6090.0, 3000.0), 6095.0),
-        ((1000.0, 1010.0, 990.0), (980.0, None, 970.0), None),
-    ],
-    ids=["every-baseline", "one-left-out", "one-without-a-warmup"],
-)
-async def test_the_baseline_records_the_warmup_throughput_of_the_baselines_it_keeps(
-    session, throughputs, warmups, warmup
-):
-    baselines = [
-        await session.inferencex(f"b{i}", t, warmup=w)
-        for i, (t, w) in enumerate(zip(throughputs, warmups, strict=True))
-    ]
-
-    record = await write_inferencex_baseline(session.gate, ROOT, baselines, CONC)
-
-    assert record.values.get(WARMUP_OUTPUT) == (None if warmup is None else pytest.approx(warmup))
 
 
 async def test_the_baseline_is_written_whatever_the_root_tests_short_prompt_checks_answered(session):

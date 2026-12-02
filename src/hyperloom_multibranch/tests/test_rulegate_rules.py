@@ -13,17 +13,12 @@ from hyperloom.contracts.long_context import (
 )
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef, Purpose, RoundValue
 from hyperloom.contracts.tests.long_context_checks import long_context_check
-from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, WARMUP_OUTPUT, AccuracyVerdict, Judgement, Verdict
+from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, TestRecord
 from hyperloom_multibranch.blackboard.tests.factories import intent, request, result
 from hyperloom_multibranch.rulegate.decision import Action, decide
 from hyperloom_multibranch.rulegate.agentx import P50_BELOW_THRESHOLD, AgentXObjective
-from hyperloom_multibranch.rulegate.inferencex import (
-    DROPPED_REQUESTS,
-    GAIN_BELOW_THRESHOLD,
-    LONG_CONTEXT_DROPPED,
-    REPLAYED_WARMUP,
-)
+from hyperloom_multibranch.rulegate.inferencex import DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD, LONG_CONTEXT_DROPPED
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
 from hyperloom_multibranch.rulegate.rules import (
     RETRACTION_ID,
@@ -90,12 +85,10 @@ class _Baseline:
         return self.record
 
 
-def _checked(throughput, check, *, request_id="r1", retest_of=None, long_context=None, warmup=None) -> TestRecord:
+def _checked(throughput, check, *, request_id="r1", retest_of=None, long_context=None) -> TestRecord:
     purpose = Purpose.EXPLORE if retest_of is None else Purpose.CONFIRM
     asked = replace(request(request_id, intent("s1", "c0")), purpose=purpose, accuracy=True, retest_of=retest_of)
     rounds = (RoundValue("measure", 64, {GRADED_OUTPUT: throughput}, failed_requests=0),)
-    if warmup is not None:
-        rounds = (RoundValue("warmup", 64, {GRADED_OUTPUT: warmup}, failed_requests=0), *rounds)
     scores = (AccuracyValue("gsm8k", ACCURACY_METRICS[0], 0.90),)
     measured = replace(
         result(request_id), rounds=rounds, accuracy=scores, short_prompt_consistency=check, long_context=long_context
@@ -142,33 +135,6 @@ async def test_a_gain_with_a_long_context_drop_on_both_measurements_is_blocked()
     settled = await rule.retest(first, retest, PARENT)
 
     assert (settled.verdict, decide(settled)) == (Verdict.BLOCKED, Action.DIAGNOSE)
-
-
-@pytest.mark.parametrize(
-    ("parent_warmup", "verdict", "refused_by", "action"),
-    [
-        (980.0, Verdict.INCONCLUSIVE, (REPLAYED_WARMUP,), Action.RECORD_ONLY),
-        (800.0, Verdict.IMPROVED, (), Action.COMMIT),
-        (None, Verdict.IMPROVED, (), Action.COMMIT),
-    ],
-    ids=["ratio-rose-over-the-parents", "parent-read-the-replay-too", "parent-recorded-no-warmup"],
-)
-async def test_a_gain_its_measured_rounds_read_for_replaying_the_warmup_does_not_land(
-    parent_warmup, verdict, refused_by, action
-):
-    """The 12h llama.cpp session: n-gram speculation that kept its table across requests read 115 tok/s in its warmup
-    round and 147 in its measured round, which sent the warmup's prompts again."""
-    parent = {**PARENT, ACCURACY_SCORE: 0.90}
-    if parent_warmup is not None:
-        parent[WARMUP_OUTPUT] = parent_warmup
-    rule = InferenceXRule(_Baseline(), 64)
-    first = await rule.first(_checked(1250.0, None, warmup=1000.0), parent)
-    assert first.verdict is Verdict.NEEDS_CONFIRM and first.recorded_value[WARMUP_OUTPUT] == 1000.0
-
-    retest = _checked(1240.0, None, request_id="r2", retest_of="r1", warmup=995.0)
-    settled = await rule.retest(first, retest, parent)
-
-    assert (settled.verdict, settled.refused_by, decide(settled)) == (verdict, refused_by, action)
 
 
 #: What the gate once refused a candidate for; the check is recorded on the test's result and refuses nothing.

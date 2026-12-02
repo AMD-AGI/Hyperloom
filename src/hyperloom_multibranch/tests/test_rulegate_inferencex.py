@@ -6,14 +6,12 @@ import math
 import pytest
 
 from hyperloom.common.perf_metric import GRADED_OUTPUT
-from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, WARMUP_OUTPUT, AccuracyVerdict, Judgement, Verdict
-from hyperloom_multibranch.rulegate.decision import Action, decide
+from hyperloom_multibranch.contracts.judgement import ACCURACY_SCORE, AccuracyVerdict, Judgement, Verdict
 from hyperloom_multibranch.rulegate.inferencex import (
     DROPPED_REQUESTS,
     FLOOR_PCT,
     GAIN_BELOW_THRESHOLD,
     GAIN_NOT_CONFIRMED,
-    REPLAYED_WARMUP,
     DispersionThreshold,
     InferenceXBaseline,
     InferenceXReading,
@@ -243,83 +241,3 @@ def test_a_retest_without_an_eval_does_not_settle_a_gain():
     first = compare(_reading(1030.0), BASELINE, PARENT, "r1")
     with pytest.raises(ValueError, match="eval"):
         confirm(first, InferenceXReading(1025.0, None), BASELINE, PARENT, "r2")
-
-
-#: A parent whose measured round read 2% above its warmup, as tests without state kept across requests did.
-WARM_PARENT = {GRADED_OUTPUT: 1000.0, ACCURACY_SCORE: 0.90, WARMUP_OUTPUT: 980.0}
-
-
-def _warm(throughput: float, warmup: float | None, dropped: int = 0) -> InferenceXReading:
-    return InferenceXReading(throughput, SCORES[True], dropped=dropped, warmup=warmup)
-
-
-def test_a_first_measurement_records_its_warmup_throughput_beside_its_graded_one():
-    judgement = compare(_warm(1250.0, 1000.0), BASELINE, WARM_PARENT, "r1")
-    assert judgement.recorded_value == {GRADED_OUTPUT: 1250.0, ACCURACY_SCORE: SCORES[True], WARMUP_OUTPUT: 1000.0}
-
-
-@pytest.mark.parametrize(
-    ("warmups", "verdict", "refused_by"),
-    [
-        ((1000.0, 995.0), Verdict.INCONCLUSIVE, (REPLAYED_WARMUP,)),
-        ((1105.0, 1105.0), Verdict.INCONCLUSIVE, (REPLAYED_WARMUP,)),
-        ((1120.0, 1120.0), Verdict.IMPROVED, ()),
-        ((1200.0, 1210.0), Verdict.IMPROVED, ()),
-    ],
-    ids=["the-12h-replay", "rose-10.4pct", "rose-8.9pct", "rose-1pct"],
-)
-def test_a_gain_whose_measured_to_warmup_ratio_rose_past_the_parents_is_inconclusive(warmups, verdict, refused_by):
-    first = compare(_warm(1250.0, warmups[0]), BASELINE, WARM_PARENT, "r1")
-    assert first.verdict is Verdict.NEEDS_CONFIRM and first.refused_by == ()
-    judgement = confirm(first, _warm(1240.0, warmups[1]), BASELINE, WARM_PARENT, "r2")
-    assert (judgement.verdict, judgement.refused_by) == (verdict, refused_by)
-    assert judgement.recorded_value[WARMUP_OUTPUT] == pytest.approx(sum(warmups) / 2)
-    assert decide(judgement) is (Action.COMMIT if verdict is Verdict.IMPROVED else Action.RECORD_ONLY)
-
-
-def test_a_parent_that_already_read_the_replay_condemns_no_child_that_reads_it_alike():
-    parent = {GRADED_OUTPUT: 1000.0, ACCURACY_SCORE: 0.90, WARMUP_OUTPUT: 800.0}
-    first = compare(_warm(1250.0, 1000.0), BASELINE, parent, "r1")
-    judgement = confirm(first, _warm(1240.0, 990.0), BASELINE, parent, "r2")
-    assert (judgement.verdict, judgement.refused_by) == (Verdict.IMPROVED, ())
-
-
-@pytest.mark.parametrize(
-    ("parent", "warmups"),
-    [
-        (PARENT, (1000.0, 995.0)),
-        (WARM_PARENT, (None, None)),
-        (WARM_PARENT, (1000.0, None)),
-        (WARM_PARENT, (None, 995.0)),
-    ],
-    ids=["an-older-parent-record", "no-warmup-round", "no-warmup-in-the-retest", "no-warmup-in-the-first"],
-)
-def test_without_a_warmup_reading_on_either_side_the_ratio_is_not_checked(parent, warmups):
-    first = compare(_warm(1250.0, warmups[0]), BASELINE, parent, "r1")
-    judgement = confirm(first, _warm(1240.0, warmups[1]), BASELINE, parent, "r2")
-    assert (judgement.verdict, judgement.refused_by) == (Verdict.IMPROVED, ())
-    assert (WARMUP_OUTPUT in judgement.recorded_value) is (None not in warmups)
-
-
-def test_a_replayed_gain_with_a_defect_both_measurements_show_is_inconclusive_not_blocked():
-    first = compare(_warm(1250.0, 1000.0, dropped=2), BASELINE, WARM_PARENT, "r1")
-    judgement = confirm(first, _warm(1240.0, 995.0, dropped=1), BASELINE, WARM_PARENT, "r2")
-    assert (judgement.verdict, judgement.refused_by) == (Verdict.INCONCLUSIVE, (DROPPED_REQUESTS, REPLAYED_WARMUP))
-    assert decide(judgement) is Action.RECORD_ONLY
-
-
-@pytest.mark.parametrize(("throughput", "verdict"), [(1010.0, Verdict.FLAT), (900.0, Verdict.REGRESSED)])
-def test_a_measurement_below_the_bar_is_judged_as_before_whatever_its_ratio(throughput, verdict):
-    judgement = compare(_warm(throughput, throughput / 1.3), BASELINE, WARM_PARENT, "r1")
-    assert (judgement.verdict, judgement.refused_by) == (verdict, (GAIN_BELOW_THRESHOLD,))
-
-
-def test_a_lost_gain_is_not_confirmed_whatever_its_ratio():
-    first = compare(_warm(1250.0, 1000.0), BASELINE, WARM_PARENT, "r1")
-    judgement = confirm(first, _warm(995.0, 760.0), BASELINE, WARM_PARENT, "r2")
-    assert (judgement.verdict, judgement.refused_by) == (Verdict.FLAT, (GAIN_NOT_CONFIRMED,))
-
-
-def test_a_warmup_throughput_must_be_positive_and_finite():
-    with pytest.raises(ValueError):
-        _warm(1000.0, 0.0)

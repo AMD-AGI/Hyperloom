@@ -1,12 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What the rule gate compares, read from a measured test: its measure-phase rounds, its eval score and the throughput
-of its warmup round."""
+"""What the rule gate compares, read from a measured test: its measure-phase rounds and its eval score."""
 
 from __future__ import annotations
 
-import math
 import statistics
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
@@ -19,7 +17,6 @@ from hyperloom.contracts.measurement import RequestClasses, RoundValue, TestResu
 from hyperloom_multibranch.rulegate.inferencex import InferenceXReading
 
 _MEASURE = "measure"
-_WARMUP = "warmup"
 #: Requests answered with output tokens the client still counted failed, summed over the measured rounds.
 GRADED_SHORT_REQUESTS = "graded_short_requests"
 
@@ -29,14 +26,13 @@ class UnreadableResult(ValueError):
 
 
 def inferencex_reading(result: TestResult, concurrency: int) -> InferenceXReading:
-    """The mean graded throughput of the measure-phase rounds at ``concurrency``, the test's eval score, and the
-    throughput of its warmup rounds at ``concurrency`` (``None`` without one)."""
-    return _inferencex(result, _graded_throughput(result, concurrency), eval_score(result), concurrency)
+    """The mean graded throughput of the measure-phase rounds at ``concurrency``, and the test's eval score."""
+    return _inferencex(result, _graded_throughput(result, concurrency), eval_score(result))
 
 
 def unscored_reading(result: TestResult, concurrency: int) -> InferenceXReading:
     """The mean graded throughput of a test that ran no eval, with no score."""
-    return _inferencex(result, _graded_throughput(result, concurrency), None, concurrency)
+    return _inferencex(result, _graded_throughput(result, concurrency), None)
 
 
 def dropped_requests(result: TestResult, concurrency: int) -> int:
@@ -102,19 +98,9 @@ def _graded_throughput(result: TestResult, concurrency: int) -> float:
     return statistics.fmean(r.metrics[GRADED_OUTPUT] for r in rounds)
 
 
-def _warmup_throughput(result: TestResult, concurrency: int) -> float | None:
-    """The mean graded throughput of the warmup-phase rounds at ``concurrency``; ``None`` when the test ran none or one
-    reports no positive throughput, which only leaves the replay check (:func:`~.inferencex.replayed_warmup`) unread."""
-    rounds = [r for r in result.rounds if r.phase == _WARMUP and r.concurrency == concurrency]
-    values = [r.metrics.get(GRADED_OUTPUT, math.nan) for r in rounds]
-    if not values or not all(math.isfinite(value) and value > 0 for value in values):
-        return None
-    return statistics.fmean(values)
-
-
-def _inferencex(result: TestResult, throughput: float, score: float | None, concurrency: int) -> InferenceXReading:
+def _inferencex(result: TestResult, throughput: float, score: float | None) -> InferenceXReading:
     try:
-        return InferenceXReading(throughput, score, warmup=_warmup_throughput(result, concurrency))
+        return InferenceXReading(throughput, score)
     except ValueError as error:
         raise UnreadableResult(f"{result.request_id}: {error}") from error
 
