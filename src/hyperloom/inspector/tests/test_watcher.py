@@ -98,21 +98,6 @@ def test_a_live_run_gone_quiet_ends_the_timeline_at_its_last_activity(session_di
     assert _replay_at(session_dir, T0 + 305).snapshot()["timeline"]["end"] is None
 
 
-def test_a_finished_live_run_s_quiet_badges_do_not_grow_with_the_clock(session_dir, monkeypatch):
-    w = _live(session_dir)
-    now = w.clock.now()
-
-    def ages_at(t):
-        monkeypatch.setattr(w.clock, "now", lambda: t)
-        return {a["agent"]: a["age_sec"] for a in w.snapshot()["agents"]}
-
-    end = w.snapshot()["timeline"]["end"]
-    quiet = {"orchestration": round(max(0.0, end - (T0 + 720))), "critic": round(max(0.0, end - (T0 + 640)))}
-    assert ages_at(now) == ages_at(now + 86_400) == quiet
-    monkeypatch.setattr(w, "optimizer_status", lambda: {"alive": True})
-    assert ages_at(now + 60)["critic"] == round(now + 60 - (T0 + 640))
-
-
 def test_an_optimizer_on_this_host_is_alive_while_its_process_runs(session_dir):
     lock = {"hostname": socket.gethostname(), "pid": os.getpid()}
     (session_dir / "runtime" / "optimizer.lock").write_text(json.dumps(lock), encoding="utf-8")

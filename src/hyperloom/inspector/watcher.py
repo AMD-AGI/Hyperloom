@@ -535,9 +535,6 @@ class Watcher:
             calls = self.streams["llm_call"].upto(released["llm_call"])
             artifacts = self._artifacts_at(clock)
             memory = self._latest_memory(released[_METRICS_STREAM])
-            # A run that has ended shows how long each agent was quiet before it stopped, not until now.
-            end = self._run_end(clock)
-            agents = derive.agent_staleness(summary, clock if end is None else end, self.stall_after_sec)
             view = {
                 "version": self.version,
                 "clock": self.clock.info(),
@@ -548,8 +545,7 @@ class Watcher:
                 "graph": graph.build_graph(tasks, events, calls, artifacts),
                 "timeline": self.timeline_view(tasks, clock),
                 "llm": derive.llm_summary(calls),
-                "badges": self._db_badges() + derive.health_badges(summary, tasks, memory, agents),
-                "agents": agents,
+                "badges": self._db_badges() + derive.health_badges(summary, tasks, memory),
                 "artifact_count": len(artifacts),
                 "artifacts_cut_at": artifacts_mod.MAX_FILES if self.artifact_index.truncated else None,
                 "released": released,

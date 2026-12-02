@@ -109,7 +109,6 @@ export interface View {
   timeline: Timeline;
   llm: Record<string, Record<string, unknown>>;
   badges: { level: string; text: string }[];
-  agents: { agent: string; age_sec: number; stale: boolean }[];
   artifact_count: number;
   /** Where the artifact list stops when the session holds more files than the index lists; null when it is whole. */
   artifacts_cut_at: number | null;

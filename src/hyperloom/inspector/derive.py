@@ -245,16 +245,6 @@ def budget(summary: dict) -> dict:
     return {"used_sec": used, "total_sec": total, "pct": round(100.0 * used / total, 1) if total else None}
 
 
-def agent_staleness(summary: dict, now: float, stale_after_sec: float) -> list[dict]:
-    """Each agent's quiet time at *now* (the clock, or the run's end once it has ended), stale past *stale_after_sec*."""
-    out = []
-    for agent, ts in (summary.get("agent_last_active") or {}).items():
-        if isinstance(ts, (int, float)):
-            age = max(0.0, now - ts)
-            out.append({"agent": agent, "age_sec": round(age), "stale": age > stale_after_sec})
-    return out
-
-
 def throughput_series(journal: dict | None) -> list[dict]:
     """The journal's entries, oldest first; ``throughput`` is what the entry measured (``throughput_after``)."""
     if not journal:
@@ -313,7 +303,7 @@ def best_throughput(current: dict, results: list[tuple[str, Any]], series: list[
     return {**current, "hot_tput": tput, "action": action, "source": source}
 
 
-def health_badges(summary: dict, tasks: list[dict], memory: dict, agents: list[dict]) -> list[dict]:
+def health_badges(summary: dict, tasks: list[dict], memory: dict) -> list[dict]:
     """Top-of-page warnings, most severe first."""
     badges = []
     crashed = [t for t in tasks if t.get("health") == _CRASHED]
@@ -341,7 +331,4 @@ def health_badges(summary: dict, tasks: list[dict], memory: dict, agents: list[d
         badges.append({"level": _LEVEL_WARN, "text": f"crash_count={summary['crash_count']}"})
     if summary.get("degraded_mode"):
         badges.append({"level": _LEVEL_INFO, "text": "degraded mode (model warnings)"})
-    stale = [a["agent"] for a in agents if a.get("stale")]
-    if stale and not summary.get("stop_reason"):
-        badges.append({"level": _LEVEL_WARN, "text": "agents idle: " + ", ".join(stale)})
     return badges
