@@ -775,8 +775,12 @@ it.
 - **The default table is keyed by the card's arch and has a fallback row per
   framework** (`--trust-remote-code` only). An arch without a tuned row, or a
   session without a card, runs the fallback with a warning (`the default table
-  has no sglang launch tuned for gfx1201, so its fallback launch runs it`)
-  instead of exiting with `it has no sglang row for r9700 (gfx1201)`.
+  has no sglang launch tuned for gfx1100, so its fallback launch runs it`)
+  instead of exiting with `it has no sglang row for w7900 (gfx1100)`.
+  On gfx1201 (R9700 and R9600D), SGLang uses its tuned architecture default
+  when no recipe serves the workload. For Qwen3.5 hybrid checkpoints on that
+  path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
+  without selecting the unsupported Mamba `extra_buffer` strategy on ROCm.
 - **Arch-dependent behaviour follows the card's arch, not the board name.**
   ENABLEMENT attempts targeted builds on every arch (Radeon boards were
   refused). `mxfp4` schemes run on any gfx950 card, so an MI350X can use them.
