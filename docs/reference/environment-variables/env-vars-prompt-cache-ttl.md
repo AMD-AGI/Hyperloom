@@ -11,6 +11,10 @@ waits for its test in the same conversation for longer than the CLI's default 5-
 defaults to `1h` there; on an AgentX workload, whose test outlasts even an hour, it keeps the CLI's default. A
 variable set in the session's environment wins on either workload, and reaches a single-lineage specialist too.
 
+A branch that runs on the DeepSeek Harness follows `CLAUDE_CODE_PROMPT_CACHE_TTL` as well: at `1h` its gateway route
+keeps the prompt cached for an hour (`cacheRetention: long`) and its cache writes are priced as 1-hour writes; at any
+other value, or unset, the route keeps its own 5 minutes.
+
 | Variable | Default | Description |
 |---|---|---|
 | `CLAUDE_CODE_PROMPT_CACHE_TTL` | `1h` on InferenceX; unset (the CLI's `5m`) on AgentX | The TTL of a branch CLI's own prompt cache, `5m` or `1h`. |

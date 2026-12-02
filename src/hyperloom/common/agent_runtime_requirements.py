@@ -21,7 +21,7 @@ _DEFAULT_RUNTIMES: tuple[tuple[str, str], ...] = (
 
 #: Every published DeepSeek Harness SDK release is a pre-release, so the floor names one: pip
 #: admits a pre-release only when the specifier itself does.
-DEEPSEEK_HARNESS_SDK_SPEC = "deepseek-harness-sdk>=0.1.5rc1"
+DEEPSEEK_HARNESS_SDK_SPEC = "deepseek-harness-sdk>=0.2.2rc2"
 
 
 def harness_runtime_requirements(env: Mapping[str, str] | None = None) -> tuple[tuple[str, str], ...]:

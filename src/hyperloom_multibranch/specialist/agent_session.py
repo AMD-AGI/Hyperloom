@@ -38,6 +38,11 @@ refused as too long, and a resumed CLI that crashes again before finishing a tur
 resume the CLI refuses at once is followed by a fresh session in the same run, with a notice and no crash. A
 conversation record that cannot be read means a fresh session and a warning.
 
+The DeepSeek Harness runs behind :mod:`~hyperloom_multibranch.specialist.backends.dsh_cli`, which reads and writes what a
+Claude CLI does, so all that is said here of a Claude CLI holds for it: it lives across turns, logs each model call as
+it ends and a model call in flight every minute, and resumes a conversation from the log its runtime keeps in the
+workspace.
+
 A launch, and the message that wakes a CLI once the integration head moved, say what the integration head holds and
 what of it the branch head lacks (:mod:`~hyperloom_multibranch.specialist.following`). A branch whose specialist asked
 to follow the integration head is moved onto the one the blackboard recorded between turns, once no candidate test of
@@ -210,7 +215,8 @@ class AgentCommand:
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:
-            raise ValueError(f"a specialist runs {' or '.join(BACKENDS)}, not {self.backend!r}")
+            *names, last = BACKENDS
+            raise ValueError(f"a specialist runs {', '.join(names)} or {last}, not {self.backend!r}")
 
     @property
     def cli(self) -> AgentBackend:
@@ -791,14 +797,14 @@ class AgentSession:
             task_id=self._start.branch,
             workspace=workspace,
             argv=setup.command.argv(role_file, worktree, **conversation),
-            env={**setup.env, grant.token_env: grant.token},
+            env={**setup.command.cli.launch_env(setup.env), grant.token_env: grant.token},
             cwd=worktree,
             gpus=0,
             deadline_unix=setup.clock() + setup.session_seconds,
             done_paths=(done,),
             heartbeat_path=workspace / HEARTBEAT_FILE,
             mcp_servers=(McpEndpoint(MCP_SERVER, grant.url, grant.token_env),),
-            backend=setup.command.backend,
+            backend=setup.command.cli,
             heartbeat_sink=self._sink(grant.heartbeat_sink),
             stdin_open=setup.command.interactive,
             readable=(*setup.readable, *self._place.worktree.linked, *self._lease_area()),
@@ -876,7 +882,7 @@ class _Seen:
 
 @dataclass(frozen=True)
 class _CliState:
-    """A Claude CLI's conversation as ``cli_session.json`` keeps it: its id; the turns it finished without an error,
+    """A CLI's conversation as ``cli_session.json`` keeps it: its id; the turns it finished without an error,
     and the tokens its last call read; the resumes since it last finished one; the branch and integration heads and
     the inbox cursor and branch-log entries it had seen at its last finished turn; and whether the next run resumes
     it, with why it stopped and whether that was an idle end. ``resumable`` is set only when a launch crashed or ended
