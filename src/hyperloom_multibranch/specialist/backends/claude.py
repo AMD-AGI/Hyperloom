@@ -17,14 +17,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hyperloom.orchestrator.specialists.agent_backend import AgentConfigError, Wiring
+from hyperloom.orchestrator.specialists.agent_backend import ISOLATED, AgentConfigError, AgentLaunchSpec, Wiring
 from hyperloom_common.fs_utils import write_text_nofollow
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, provider_model_defaults, resolve_forge_llm_model
 from hyperloom_multibranch.specialist.backends.base import AgentBackend, SingleCall
 
 if TYPE_CHECKING:
     from hyperloom.common.agent_isolation import AgentIsolation
-    from hyperloom.orchestrator.specialists.agent_runner import AgentLaunchSpec
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
 #: The config dir a launch that isolates it gives the CLI, in the task's workspace.
@@ -133,8 +132,6 @@ class Claude(AgentBackend):
 
     def private_dir(self, spec: AgentLaunchSpec) -> Path | None:
         """The config dir of a launch that isolates it."""
-        from hyperloom.orchestrator.specialists.agent_runner import ISOLATED
-
         return spec.workspace / CONFIG_DIRNAME if spec.claude_config_dir == ISOLATED else None
 
     def wire(self, wiring: Wiring) -> None:

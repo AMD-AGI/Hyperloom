@@ -65,7 +65,15 @@ from hyperloom_common.fs_utils import (
     write_text_nofollow,
 )
 
-from .agent_backend import AgentConfigError, LaunchBackend, Wiring
+from .agent_backend import (
+    DEFAULT_MCP_TOKEN_ENV,
+    AgentConfigError,
+    AgentLaunchSpec,
+    Beat,
+    HeartbeatSink,
+    McpEndpoint,
+    Wiring,
+)
 from .agent_cli_config import _build_specialist_env as build_specialist_env
 from .launch_env import (
     LaunchPlace,
@@ -118,14 +126,10 @@ __all__ = [
 #: it lost; ``poll`` also counts a beat and the session's start as life within it.
 LOST_AFTER_SEC: float = 300.0
 
-#: Environment variable that carries a specialist's MCP bearer token when its endpoint names no other.
-DEFAULT_MCP_TOKEN_ENV = "HYPERLOOM_SPECIALIST_MCP_TOKEN"
-
 #: Tree CPU seconds gained in one sampling period that count as "still working".
 ACTIVITY_CPU_SECONDS = 0.1
 
 PROMPT_FILE = "prompt.md"
-ISOLATED = "isolated"
 UNKNOWN = "unknown"
 STATE_LOST = "lost"
 UTF8 = "utf-8"
@@ -139,56 +143,6 @@ _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 class AgentEnded(RuntimeError):
     """A message was sent to a session whose CLI has already exited."""
-
-
-#: Refreshes a session's liveness; safe to call from any thread, a no-op once the session is over.
-Beat = Callable[[], None]
-
-#: Receives the session's ``beat`` at launch. The MCP service calls it periodically while a call made with
-#: that session's token is in flight, so ``poll`` does not judge a session lost while it waits on the call. The reap loop
-#: does not read the beat. An error it raises fails the launch, once the CLI it started is ended.
-HeartbeatSink = Callable[[Beat], None]
-
-
-@dataclass(frozen=True)
-class McpEndpoint:
-    name: str
-    """Server name in the CLI configuration."""
-    url: str
-    """MCP service address."""
-    token_env: str = DEFAULT_MCP_TOKEN_ENV
-    """Environment variable holding the bearer token; the token itself lives only there."""
-
-
-@dataclass(frozen=True)
-class AgentLaunchSpec:
-    task_id: str
-    workspace: Path
-    """Holds prompt.md (stdin), system_prompt.md, worktree/, and the per-session CLI config."""
-    argv: tuple[str, ...]
-    env: Mapping[str, str]
-    cwd: Path
-    gpus: int
-    deadline_unix: float
-    """Absolute wall-clock end of the session."""
-    done_paths: tuple[Path, ...]
-    heartbeat_path: Path
-    backend: LaunchBackend
-    """The agent CLI ``argv`` runs: what it needs wired before it starts, and how it is recorded."""
-    mcp_servers: tuple[McpEndpoint, ...] = ()
-    claude_config_dir: Literal["isolated", "inherit"] = ISOLATED
-    heartbeat_sink: HeartbeatSink | None = None
-    """Called once at launch with the session's ``beat`` function; an error it raises fails the launch."""
-    stdin_open: bool = False
-    """Keep the CLI's stdin open after prompt.md, so :meth:`LocalAgentRunner.send` reaches the same session later; the
-    CLI ends once :meth:`LocalAgentRunner.close_stdin` closes it."""
-    readable: tuple[Path, ...] = ()
-    """Paths the CLI reads besides its toolchain (references, a model, a lease area): bound read-only when it runs in
-    a bubblewrap sandbox; nothing changes in another tier."""
-    git_admin: Path | None = None
-    """The admin directory of ``cwd`` when that is a linked worktree, as the repository it was added from records it
-    (:func:`~hyperloom_common.git_safety.recorded_admin_dir`): a bubblewrap sandbox shows that repository read-only,
-    and no git metadata without it."""
 
 
 @dataclass(frozen=True)
