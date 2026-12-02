@@ -345,13 +345,8 @@ FREEFORM_DOMAIN: SpecialistDomain = SpecialistDomain(
 )
 
 
-# Default number of LLM turns a specialist may run.
-DEFAULT_SPECIALIST_MAX_TURNS: int = 1000
-
-
 __all__ = [
     "CUSTOM_SPECIALIST_KEY",
-    "DEFAULT_SPECIALIST_MAX_TURNS",
     "FREEFORM_DOMAIN",
     "KNOWLEDGE_DOMAIN_TAGS",
     "KNOWLEDGE_DOMAIN_TAG_SET",

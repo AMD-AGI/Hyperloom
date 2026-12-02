@@ -318,9 +318,7 @@ def runner_preflight(
     recipe_class: type[SglKernelBuild] | type[VllmBuild], framework: str, component: str, scratch: Path, gfx_arch: str
 ) -> Preflight:
     """A single-lineage recipe's own preflight: disk for one candidate, the ROCm toolchain, a ROCm torch, the arch."""
-    action = TargetedBuildAction(
-        gap_id="native-build", framework=framework, component=component, capability="native", gpu_arch=gfx_arch
-    )
+    action = TargetedBuildAction(framework=framework, component=component, capability="native", gpu_arch=gfx_arch)
     recipe = recipe_class(action, str(scratch / "preflight"), run=subprocess.run, git=None, disk_preflight_fn=None)
     failed = recipe.preflight()
     if failed is not None:

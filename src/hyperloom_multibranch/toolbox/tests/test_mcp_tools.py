@@ -479,7 +479,7 @@ def test_a_later_wait_on_the_same_test_blocks_though_a_slot_is_free(agentx_wait_
 
 
 @pytest.mark.parametrize(("free", "free_test_slots"), [(0, 1), (1, 0)])
-def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_to_prepare_the_next_candidate(
+def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_it_would_wait_in_the_queue(
     agentx_wait_rig: Rig, free: int, free_test_slots: int
 ) -> None:
     _slots(agentx_wait_rig, free, free_test_slots)
@@ -487,7 +487,7 @@ def test_a_wait_where_a_test_submitted_now_would_only_queue_blocks_and_says_to_p
     body = _wait(agentx_wait_rig, request_id="r9", wait_seconds=1)
     assert time.monotonic() - started >= 1
     assert (body["branch_free_slots"], body["free_test_slots"]) == (free, free_test_slots)
-    assert body["hint"] == "prepare your next candidate, a test submitted now only queues"
+    assert body["hint"] == "no slot free: a test submitted now waits in the queue"
 
 
 def test_an_inferencex_wait_blocks_and_tells_nothing_of_the_slots(wait_rig: Rig) -> None:
@@ -660,6 +660,7 @@ def test_jsonable_turns_contract_objects_into_json_data() -> None:
         "k_by_branch": {},
         "free_slots_by_branch": {},
         "free_test_slots": 0,
+        "idle_test_slots": 0,
     }
 
 

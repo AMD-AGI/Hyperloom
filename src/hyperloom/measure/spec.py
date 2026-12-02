@@ -31,7 +31,6 @@ from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.jit.native.needs import BUILT_ROOT_KINDS, EXECUTABLE_ROOT, PACKAGE_ROOT, RUNTIME_ROOT
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS
 from inference_suite.contracts import BASE_LAUNCH_SCHEMA, BaseLaunch, NormalisedError, NormalisedManifest
 from hyperloom.measure.docs import (
@@ -60,7 +59,8 @@ _RUNTIME = "runtime"
 _BUILDS = "builds"
 _MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-_SHORT_PROMPTS = "short_prompts"
+#: The short-prompt check a sheet written before it was removed may carry; read and left out.
+_FORMER_SHORT_PROMPTS = "short_prompts"
 _LONG_CONTEXT = "long_context"
 _CHECKPOINT = "checkpoint"
 _BOOT_BUDGET = "boot_budget_sec"
@@ -446,11 +446,6 @@ class Environment:
         return document
 
 
-def _short_prompts(value: Any, path: str) -> ShortPromptPlan | None:
-    """The sheet's short-prompt check, absent from a sheet that asks for none."""
-    return None if value is None else ShortPromptPlan.parse(value, path)
-
-
 def _long_context(value: Any, path: str) -> LongContextPlan | None:
     """The sheet's long-context check, absent from a sheet that asks for none."""
     return None if value is None else LongContextPlan.parse(value, path)
@@ -492,7 +487,6 @@ class Procedure:
     silence_timeout_sec: float
     deadline_unix: float
     base_launch: BaseLaunch | None = None
-    short_prompts: ShortPromptPlan | None = None
     long_context: LongContextPlan | None = None
     checkpoint: CheckpointPlan | None = None
     #: How long, at least, each round's server may take to be ready (``TestCall.boot_budget_sec``); ``None``: the default
@@ -514,11 +508,11 @@ class Procedure:
             silence_timeout_sec=r.number("silence_timeout_sec", minimum=1) or 1.0,
             deadline_unix=r.number("deadline_unix", minimum=0) or 0.0,
             base_launch=_base_launch(r.optional(_BASE_LAUNCH), r.at(_BASE_LAUNCH)),
-            short_prompts=_short_prompts(r.optional(_SHORT_PROMPTS), r.at(_SHORT_PROMPTS)),
             long_context=_long_context(r.optional(_LONG_CONTEXT), r.at(_LONG_CONTEXT)),
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
         )
+        r.optional(_FORMER_SHORT_PROMPTS)
         r.done()
         return procedure
 
@@ -533,8 +527,6 @@ class Procedure:
         }
         if self.base_launch is not None:
             document[_BASE_LAUNCH] = self.base_launch.to_document()
-        if self.short_prompts is not None:
-            document[_SHORT_PROMPTS] = self.short_prompts.to_document()
         if self.long_context is not None:
             document[_LONG_CONTEXT] = self.long_context.to_document()
         if self.checkpoint is not None:

@@ -20,6 +20,7 @@ toolbox reads the file from the landed bundle, so every field is read strictly.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,13 +29,13 @@ from typing import Any
 from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, LONG_CONTEXT_SERVERS, PROMPT_OK, PROMPT_STATUSES
 from hyperloom.measure.docs import DocumentError, parse_json_object
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE, LongContextPlan
-from hyperloom.measure.short_prompts.outputs import clean_reason
 
 __all__ = [
     "OutputsError",
     "OutputsFile",
     "PromptEntry",
     "RunFacts",
+    "clean_reason",
     "parse_outputs",
     "read_outputs",
     "write_outputs",
@@ -42,6 +43,8 @@ __all__ = [
 
 _SCHEMA = 1
 _UTF8 = "utf-8"
+_REASON_CHARS = 300
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _MAX_BYTES = 8 << 20
 _TOP_KEYS = frozenset(
     (
@@ -90,6 +93,11 @@ class OutputsFile:
     query_seconds: float
     prompts: tuple[PromptEntry, ...]
     server: str
+
+
+def clean_reason(text: str) -> str:
+    """``text`` on one bounded line, safe to put in a result."""
+    return _CONTROL.sub(" ", text).strip()[:_REASON_CHARS]
 
 
 @dataclass(frozen=True)

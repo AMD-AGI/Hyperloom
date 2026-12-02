@@ -485,7 +485,7 @@ async def test_a_tick_while_closing_runs_no_reactor_turn(session_dir):
 
 
 @pytest.mark.asyncio
-async def test_a_phase_advance_that_raises_is_recorded_at_the_session_tick(session_dir, monkeypatch):
+async def test_a_phase_advance_that_raises_fails_the_tick_and_is_recorded_at_the_session_tick(session_dir, monkeypatch):
     c = Coordinator(session_dir, backends=_build_backends({}))
     c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     calls = 0
@@ -500,9 +500,9 @@ async def test_a_phase_advance_that_raises_is_recorded_at_the_session_tick(sessi
     try:
         # A resumed session carries its tick forward; the record uses that clock, not a per-run count.
         c.shared_state.tick = 41
-        await c.tick(1)
+        await c.run(options=RunOptions(max_ticks=1))
         recorded = c.shared_state.last_tick_exception
-        assert (recorded["stage"], recorded["tick"], recorded["message"]) == ("advance_phase", 42, "advance broke")
+        assert (recorded["stage"], recorded["tick"], recorded["message"]) == ("tick_body", 42, "advance broke")
     finally:
         await c.stop()
 
@@ -649,10 +649,9 @@ async def test_unexpected_backend_exception_records_last_tick_exception(session_
     c = Coordinator(session_dir, backends=backends)
     c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
     try:
-        await c.tick(1)
+        await c.run(options=RunOptions(max_ticks=1))
         assert c.shared_state.crash_count == 1
-        assert c.shared_state.last_tick_exception["stage"] == "reactor_pass"
-        assert c.shared_state.last_tick_exception["agent"] == "orchestration"
+        assert c.shared_state.last_tick_exception["stage"] == "tick_body"
         assert c.shared_state.last_tick_exception["type"] == "RuntimeError"
         assert "simulated orchestration unexpected crash" in c.shared_state.last_tick_exception["message"]
 
@@ -1504,7 +1503,6 @@ async def test_handle_unpromotable_baseline_eval_pending_suppresses_stop_single_
         assert c.shared_state.baseline_failure_streak == 3
         assert c.shared_state.stop_reason in ("", None)
         assert c.shared_state.enablement.origin == "eval"
-        assert c.shared_state.enablement.pending is True
         assert c.shared_state.enablement.accuracy_floor == 0.2
         assert c.shared_state.enablement.probe_config_path == "/runs/baseline/materialized.yaml"
         assert c.shared_state.enablement.baseline_eval_kind == "eval_runtime_failure"
@@ -1659,7 +1657,6 @@ async def test_eval_less_baseline_does_not_downgrade_measured_trigger(session_di
         assert st.enablement.launch_observation_path == "/obs/measured.json"
         # ...while the round still registers as an eval-rooted failure.
         assert st.enablement.origin == "eval"
-        assert st.enablement.pending is True
     finally:
         await c.stop()
 

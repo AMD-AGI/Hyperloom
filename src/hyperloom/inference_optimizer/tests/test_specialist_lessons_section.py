@@ -240,7 +240,6 @@ def test_section_pitfalls_empty_falls_back_to_placeholder():
     rows = _section_pitfalls(_make_inp())
     text = "\n".join(rows)
     assert "## 5c. KNOWN PITFALLS" in text
-    assert "do NOT repeat" in text  # negative framing is critical
     assert "(none" in text
 
 

@@ -20,6 +20,57 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The short-prompt consistency check is removed; the long-context check
+  is unchanged.** No test plans it, answers its prompts or records it any
+  more: a result no longer carries `short_prompt_consistency`, a test's
+  bundle no longer holds `short_prompts/outputs.json`, a test's phases no
+  longer include `short_prompts`, and the session directory no longer gains
+  `short_prompt_pool.jsonl`. `HYPERLOOM_SHORT_PROMPTS` is no longer read and
+  is silently ignored, `python -m hyperloom.measure.short_prompts.build` is
+  gone (it fails with `No module named`), and the local and hosted builders
+  no longer take a `short_prompts` option. A test request's
+  `consistency_check` is no longer read: a lead adoption's merge test no
+  longer forces anything, and a retraction now counts when its forced
+  long-context check ran to the end. An instruction sheet that still carries
+  `procedure.short_prompts`, a result that carries `short_prompt_consistency`
+  and a request that carries `consistency_check` still load, the key
+  ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
+  entries keep their ids and now say when the long-context check runs; their
+  `max_new_tokens` and `phase_cap_sec` names are no longer read. See
+  [Upgrade](reference/upgrade.md).
+- **An enablement no longer writes replay scripts, a replay recipe or a byte
+  snapshot.** `reports/enablement/enablement_setup.sh`,
+  `enablement_setting.sh` and `setup_files/` are no longer written, the
+  accepted stack's files are no longer copied to
+  `optimization_stack/enablement/`, and the `enablement` event in
+  `session_breakdown.json` drops `ext.recipe` with its `replay_sufficiency`
+  verdict. See [Upgrade](reference/upgrade.md).
+- **Limits on the agents that had no outside reason are removed.** PolicyGate
+  no longer refuses a second specialist of a domain, a dispatch without
+  `gap_canonical_id`, or an `extend_lease` over 3,600 s;
+  `--specialist-max-turns` is removed. EXPLORE no longer skips a variant for
+  the model's class, or for the xDiT knobs measured as regressions (those
+  measured to crash are still skipped). A specialist's own estimates, the next
+  cycle's directive and the lists handed to an agent are passed whole, so
+  prompts grow with them. See
+  [Upgrade](reference/upgrade.md).
+- **Hosted runners are served the compiled-code cache, and hosted tests add to
+  it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
+  the cache to every test in the grant's measurement sandboxes: before the
+  test's server starts, its runner asks for the keys it needs and the app writes
+  each kind's proved snapshot into the sandbox, where the runner checks every
+  file again; no sandbox reads or mounts the store, and a kind that is not
+  served builds cold. Two things change for such a session. A candidate that
+  patches aiter's `csrc` or `hsa`, which a hosted runner refused as
+  `preflight_mismatch` until now, is measured with a JIT directory of its own
+  when the app offered the cache (even when it had nothing to serve), unless
+  the sheet keeps the aiter cache from being used (it sets `AITER_JIT_DIR`
+  itself, say), which is still refused. And a hosted test that succeeds stages
+  what it compiled for the kinds its patch lets it add to, which the app
+  publishes after the test's signed result verifies, so the store now grows
+  from hosted tests. After upgrading the app (its runners run the same commit,
+  from `HYPERLOOM_SOURCE_SHA`), remove `HYPERLOOM_JIT_CACHE`, and any directory
+  of the store, from the `measurement` template. See [Upgrade](reference/upgrade.md).
 - **The hosted application image's `Dockerfile` and `build.sh` are removed.**
   `scripts/hosted_app_image/` keeps only the hosting layer (`build_layer.sh`
   and `Dockerfile.layer`), which starts a hosted run on any framework image
@@ -458,10 +509,8 @@ it.
   `specialist_gpu_request_invalid` (`gpu_count: 0` means the default),
   `specialist_gpu_pool_disabled` (an empty pool is
   `specialist_gpu_request_exceeds_capacity`, with a reason that says so),
-  `specialist_freeform_description_too_long`, the ceiling of 1000 on
-  `max_turns` (a larger value is the turn cap; a non-integer or negative one
-  is still denied with `specialist_dispatch_source`) and the five
-  `warm_replay_*` rules. The trajectory `intent` event of a delegate refused
+  `specialist_freeform_description_too_long`, the check of `max_turns`
+  (it is no longer read) and the five `warm_replay_*` rules. The trajectory `intent` event of a delegate refused
   by either resource rule now carries `admitted: true`, because both are
   answered after PolicyGate. Two checks run before the work instead of after
   it: a warm-replay kernel item whose files lie outside the session's framework
@@ -732,6 +781,20 @@ it.
   writes `expected_target` and `expected_gfx`. Compute partitions are sized by
   what `amd-smi` reports for the partitioned GPU, never by a board table; where
   it reports no compute units a declared `--compute-partition-mode` is refused.
+- **A kernel phase on a gfx1100 card checks at launch that GEAK names the card
+  `w7900`.** GEAK reads the card with its own `scripts/gpu_identity.py` before
+  its kernel phase and takes a gfx1100 card only as `w7900`, so it refused any
+  other one at the handoff, hours into the run, and a GEAK from before
+  AMD-AGI/GEAK#629 ran a W7900 without the W7900's policy. Once the session has
+  read its card, a start or resume with the kernel phase on now runs that
+  helper from the GEAK checkout the kernel phase will use, and exits `2` unless
+  it names the card `w7900` on `gfx1100`, before a new session's directory is
+  created; that session's install event records the step as
+  `check_geak_target`. `--no-kernel`, a
+  Forge kernel backend and multi-node sessions skip it. The GEAK handoff also
+  carries the perf level the session declared (`--gpu-perf-level`) as
+  `gpu_perf_level`, from which GEAK picks the W7900's hardware-counter set. See
+  [Upgrade](reference/upgrade.md).
 - **Roofline peaks and bandwidth come from the card and TraceLens.** Bandwidth
   is the driver's `vram.max_bandwidth` (6144 GB/s on an MI325X, was 6000). The
   compute peak is the measured `max_achievable_tflops` in TraceLens'
