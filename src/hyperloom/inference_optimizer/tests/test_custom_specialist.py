@@ -36,6 +36,7 @@ from hyperloom.orchestrator.specialists.domains import get_domain
 from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
 from hyperloom.orchestrator.state.objective import build_objective
 from hyperloom.orchestrator.state.shared_state import SharedState
+from ._dispatch_helpers import wait_for_running_action
 
 _PROMPT = "Focus on RCCL all-reduce.\n<keep>```verbatim```</keep>"
 _DESCRIPTION = "Tunes RCCL all-reduce for TP communication."
@@ -477,7 +478,7 @@ async def test_the_coordinator_custom_task_passes_the_dispatch_time_gate_and_run
     coord.sub.register_executor("specialist", _specialist)
     await coord.specialist_dispatch.ensure_custom_specialist()
     await asyncio.wait_for(coord.dispatcher.pump_dispatcher_once(), timeout=5)
-    await asyncio.wait_for(coord.dispatcher.wait_for_running_work(timeout=5), timeout=5)
+    await asyncio.wait_for(wait_for_running_action(coord.dispatcher, timeout=5), timeout=5)
 
     assert ran == ["custom_specialist"]
 

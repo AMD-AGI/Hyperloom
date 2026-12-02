@@ -105,7 +105,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
         # while the execution still writes the terminal row and queues the result;
         # :meth:`owes_result` asks this one. Entries remove themselves when done.
         self._execution_of: dict[str, asyncio.Task[Any]] = {}
-        # Poll cadence of the waits on running dispatched work (closing grace, close steps).
+        # Poll cadence of the waits on running dispatched work (idle ticks, closing grace, close steps).
         self.poll_sec = 10.0
         # Finished executions awaiting bookkeeping; drained only by the pump so
         # bookkeeping never interleaves with a reactor turn.
@@ -392,11 +392,18 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             if not booked:
                 return
 
-    async def wait_for_running_work(self, *, timeout: float) -> None:
-        """Wait until a running action finishes or ``timeout`` elapses; returns at once when none runs."""
+    async def wait_for_running_work_or_stop(self, stop: asyncio.Event, *, timeout: float) -> None:
+        """Wait until a running action finishes, ``stop`` is set, or ``timeout`` elapses, even when none runs.
+
+        Only the handles in :attr:`_inflight_actions` wake it: work outside them -- the predictor's own request, an
+        execution still settling after its caller was cancelled -- is seen when ``timeout`` elapses.
+        """
         running = [entry.atask for entry in self._inflight_actions.values() if not entry.atask.done()]
-        if running:
-            await asyncio.wait(running, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        stopped = asyncio.ensure_future(stop.wait())
+        try:
+            await asyncio.wait([stopped, *running], timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopped.cancel()
 
     async def _admit_lanes(self, task: Task) -> Any:
         """Take the lane lease a queued task needs; ``None`` when it needs none or a lane it needs is at capacity."""
