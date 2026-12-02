@@ -12,7 +12,7 @@ The wire shape follows the progression a proposal moves along rather than the
 arm it belongs to, since the arms differ in content and not in lifecycle:
 ``proposals`` is the main line, ``runs`` holds the dispatch facts those rows
 reference, and ``attempts`` is one uniform row per thing measured, which the
-adoption ledger walks. ``plateau`` is off that progression, and each evaluation
+adoption ledger walks. ``plateau`` is off that progression, and each reading
 records the inputs and thresholds it used because re-deriving them later reads
 a history that has kept growing. A proposal names its producer because the
 orchestration agent, the seed grid and the switch manifest all yield variants
@@ -288,10 +288,11 @@ class GateVerdict:
 class FrameworkEventRecorder:
     """Records one FRAMEWORK_AGENT entry's facts, one fragment per row.
 
-    Holds a sink and the ordinals its keyed gate rows are ordered by. Nothing
-    else it writes is read back until :meth:`finish`, which assembles from the
-    fragments and not from anything remembered, so an entry recorded across a
-    resume assembles from both halves."""
+    Holds a sink, the ordinals its keyed gate rows are ordered by, and each
+    arm's last plateau reading. Nothing else it writes is read back until
+    :meth:`finish`, which assembles from the fragments and not from anything
+    remembered, so an entry recorded across a resume assembles from both
+    halves."""
 
     def __init__(self, sink: EventSink, *, macro_cycle: int = 0):
         """Bind a recorder to the event of one phase entry. ``macro_cycle`` is
@@ -306,6 +307,7 @@ class FrameworkEventRecorder:
         # Only gates are counted: appended rows carry their order in the write
         # itself, while a keyed gate needs a number no other leg has spent.
         self._gate_ordinals = _resume_gate_ordinals(self.event_id)
+        self._last_plateau: dict[str, dict[str, Any]] = {}
         self._sink.record(SECTION_EVENT, {"macro_cycle": int(macro_cycle or 0)})
 
     @property
@@ -362,22 +364,23 @@ class FrameworkEventRecorder:
 
         The inputs and thresholds are recorded beside the verdict rather than
         referenced, because the history they count keeps growing: recomputing
-        at export returns a number the phase never acted on. Every call
-        appends, since two readings that agree are still two readings. A
-        ``triggered`` of ``None`` could not rule, and the phase then behaves as
-        though the arm were live.
+        at export returns a number the phase never acted on. A reading
+        identical to the arm's last one, path included, is not appended: the
+        advisory is evaluated on every Coordinator tick, and only a change is
+        news. A ``triggered`` of ``None`` could not rule, and the phase then
+        behaves as though the arm were live.
         """
-        self._sink.append(
-            SECTION_PLATEAU,
-            {
-                "arm": str(arm or ""),
-                "path": str(path or ""),
-                "evaluated_at": _now_precise(),
-                "triggered": None if triggered is None else bool(triggered),
-                "inputs": dict(_as_dict(inputs)),
-                "thresholds": dict(_as_dict(thresholds)),
-            },
-        )
+        reading = {
+            "arm": str(arm or ""),
+            "path": str(path or ""),
+            "triggered": None if triggered is None else bool(triggered),
+            "inputs": dict(_as_dict(inputs)),
+            "thresholds": dict(_as_dict(thresholds)),
+        }
+        if self._last_plateau.get(reading["arm"]) == reading:
+            return
+        self._last_plateau[reading["arm"]] = reading
+        self._sink.append(SECTION_PLATEAU, {**reading, "evaluated_at": _now_precise()})
 
     # ---- runs ------------------------------------------------------------
 

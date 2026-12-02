@@ -36,6 +36,7 @@ from hyperloom.orchestrator.phases import phase_transitions
 from hyperloom.orchestrator.phases.machine_state import resolve_keep_threshold
 
 from ._booked_results import book_result, record_outcome
+from ._dispatch_helpers import wait_for_running_action
 
 
 def _idle_intent() -> Intent:
@@ -1839,7 +1840,7 @@ async def test_pump_dispatcher_explore_promotes(coord: Coordinator, monkeypatch)
 
     monkeypatch.setattr(coord.sub, "run_task", fake_run)
     await coord.dispatcher.pump_dispatcher_once()
-    await coord.dispatcher.wait_for_running_work(timeout=5)
+    await wait_for_running_action(coord.dispatcher, timeout=5)
     await coord.dispatcher._drain_completions()
     tail = await coord.bus.tail(topic="delegated_result", n=10)
     assert any(m.payload.get("task_id") == task.task_id for m in tail)
@@ -1867,7 +1868,7 @@ async def test_pump_dispatcher_specialist_bookkeeping(coord: Coordinator, monkey
 
     monkeypatch.setattr(coord.sub, "run_task", fake_run)
     await coord.dispatcher.pump_dispatcher_once()
-    await coord.dispatcher.wait_for_running_work(timeout=5)
+    await wait_for_running_action(coord.dispatcher, timeout=5)
     await coord.dispatcher._drain_completions()
     tail = await coord.bus.tail(topic="delegated_result", n=10)
     assert any(m.payload.get("kind") == "specialist" for m in tail)
@@ -2609,7 +2610,7 @@ async def _dispatch_specialist(
 
 async def _end_specialist(coord: Coordinator, finish: asyncio.Event, *, booked: bool = True) -> None:
     finish.set()
-    await coord.dispatcher.wait_for_running_work(timeout=5)
+    await wait_for_running_action(coord.dispatcher, timeout=5)
     if booked:
         await coord.dispatcher._drain_completions()
 
