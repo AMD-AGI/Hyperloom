@@ -26,8 +26,8 @@ Endpoints (all GET unless noted):
 
 The Host header must name a loopback address or the bound host, so a page on
 another origin can't reach the server through DNS rebinding, and a POST that carries an Origin header must carry one
-of those hosts too, so a page on another origin can't move the replay clock. There is no authentication: a bind beyond
-loopback is announced and warned about at start-up.
+of those hosts too, so a page on another origin can't move the replay clock or start a narrator call. There is no
+authentication: a bind beyond loopback is announced and warned about at start-up.
 """
 
 from __future__ import annotations

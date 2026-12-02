@@ -315,7 +315,8 @@ def _log_tail(watcher: Watcher, task: dict, clock: float) -> list[str]:
     path = _main_log(watcher, task, clock)
     if path is None:
         return []
-    lines = tail_file(path, _LOG_BYTES).splitlines()[-_LOG_LINES:]
+    # Masked before a line is clipped: a secret cut by the clip would no longer match a pattern.
+    lines = redact_text(tail_file(path, _LOG_BYTES)).splitlines()[-_LOG_LINES:]
     rel = path.relative_to(watcher.session_dir.resolve()).as_posix()
     if not lines:
         return [f"Log {rel} is empty"]
@@ -364,15 +365,15 @@ def _event(watcher: Watcher, view: dict, ref: dict, clock: float) -> tuple[str, 
     topic, src, dst = event.get("topic"), event.get("from_agent"), event.get("to_agent")
     lines = [f"Bus event #{event.get('seq')}: {topic} from {src} to {dst} at {hms(event.get('_t'))} UTC"]
     lines[0] += f" ({ago(event.get('_t'), clock)})"
-    lines.append(_fields(event, ("msg_id", "in_reply_to")))
+    lines.append(_fields(event, ("msg_id",)))
     payload = event.get("payload")
     task_id = payload.get("task_id") if isinstance(payload, dict) else None
     if task_id:
         task = next((t for t in view.get("tasks") or [] if t.get("task_id") == task_id), None)
         lines.append(f"About task {task_id}" + (f": {_task_line(task, clock)}" if task else ""))
     lines.append("Payload: " + _clip(_compact(payload), _TEXT))
-    if topic == "delegated_result" and isinstance(payload, dict):
-        lines += _result_lines(payload.get("result"))
+    if topic == "delegated_result" and task_id:
+        lines += _result_lines(_result(watcher, task_id, clock))
     return f"{topic} from {src} to {dst}", [x for x in lines if x]
 
 

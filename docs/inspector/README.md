@@ -260,8 +260,9 @@ Limits:
 - It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound host. It has no
   authentication, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported
   as "all interfaces".
-- `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
-  allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
+- Every POST (the replay clock, and the narrator's `/api/narrate` and `/api/ask`) refuses a request whose `Origin`
+  header names anything but `http` on an allowed host, so a page on another site cannot move the clock or start a
+  call; a request without an `Origin` (`curl`) is accepted.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
 - Everything it serves, and everything it sends to the LLM, is redacted: secret-shaped keys and tokens are masked.
 - The narrator's POST endpoints need a JSON body of at most 4 KB, so another web page can't trigger a paid call.

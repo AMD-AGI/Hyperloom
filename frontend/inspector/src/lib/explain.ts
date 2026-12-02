@@ -46,7 +46,7 @@ export function refFor(sel: Selection): ItemRef | null {
   }
 }
 
-/** An LLM call by `call_id` (orchestration, critic), else by specialist task and turn, as /api/conversation. */
+/** An LLM call by `call_id` (orchestration), else by specialist task and turn, as /api/conversation. */
 function callRef(c: StreamItem): ItemRef | null {
   const callId = field(c.call_id);
   if (callId) return { kind: "call", call_id: callId };

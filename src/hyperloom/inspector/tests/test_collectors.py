@@ -111,6 +111,9 @@ def test_tail_file_reads_the_end_of_a_file(session_dir):
     text = tail_file(big, max_bytes=20)
     assert text.endswith("last\n") and "first" not in text
     assert tail_file(session_dir / "missing.log") == ""
+    # A line longer than the window is left out, not cut: a cut secret would slip past the masking.
+    (session_dir / "runs" / "one.log").write_text("x" * 100, encoding="utf-8")
+    assert tail_file(session_dir / "runs" / "one.log", max_bytes=20) == ""
 
 
 def test_newest_mtime(session_dir, tmp_path):

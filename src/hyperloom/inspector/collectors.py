@@ -281,7 +281,8 @@ def tail_file(path: Path, max_bytes: int = 64 * _KIB) -> str:
         return ""
     text = data.decode(_ENCODING, errors=_DECODE_ERRORS)
     if size > max_bytes:
-        text = text.split("\n", 1)[-1]
+        # Whole lines only: the caller masks what it gets, and a secret cut by the window's edge would not match.
+        text = text.partition("\n")[2]
     return text
 
 

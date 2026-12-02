@@ -18,7 +18,7 @@ from hyperloom.inspector.redact import redact_text
 MAX_CHARS = 24_000
 _LINE = 240
 _REPLAY = "replay"
-_EVENTS, _FINISHED, _CALLS, _JOURNAL, _REVIEWS = 25, 12, 10, 10, 5
+_EVENTS, _FINISHED, _CALLS, _JOURNAL = 25, 12, 10, 10
 _CALL_KEYS = ("phase", "status", "latency_ms", "output_tokens", "error_type", "error_message")
 _JOURNAL_KEYS = ("phase", "change", "outcome", "throughput", "gain_pct")
 _GIST_KEYS = ("kind", "state", "domain", "verdict", "decision", "status", "outcome", "reason", "change", "summary")
@@ -86,9 +86,6 @@ def _health(view: dict) -> list[str]:
     optimizer = (view.get("run") or {}).get("optimizer") or {}
     if optimizer.get("alive") is not None:
         lines.append(f"Optimizer process alive: {optimizer.get('alive')}")
-    stale = [a["agent"] for a in view.get("agents") or [] if a.get("stale")]
-    if stale:
-        lines.append("Agents quiet for too long: " + ", ".join(stale))
     return lines
 
 
@@ -160,9 +157,7 @@ def _tasks(view: dict) -> list[str]:
 def _gist(payload: Any) -> str:
     if not isinstance(payload, dict):
         return _clip(_compact(payload), 120) if payload else ""
-    result = payload.get("result")
-    status = _fields(result, ("runner_status",)) if isinstance(result, dict) else ""
-    return _clip(" ".join(p for p in (_fields(payload, _GIST_KEYS), status) if p), 160)
+    return _clip(_fields(payload, _GIST_KEYS), 160)
 
 
 def _events(view: dict, labels: dict[str, str]) -> list[str]:
@@ -213,9 +208,6 @@ def _journal(view: dict, labels: dict[str, str]) -> list[str]:
         task = labels.get(r.get("task_id") or "")
         head = f"Journal {ago(r.get('_t'), clock)}:" + (f" [{task}]" if task else "")
         lines.append(f"{head} {_fields(r, _JOURNAL_KEYS)}")
-    for r in ((view.get("streams") or {}).get("review") or [])[-_REVIEWS:]:
-        body = _compact({k: v for k, v in r.items() if k != "_t"})
-        lines.append(_clip(f"Critic review {ago(r.get('_t'), clock)}: {body}"))
     metrics = (view.get("streams") or {}).get("metrics") or []
     if metrics:
         last = {k: v for k, v in metrics[-1].items() if k != "_t"}

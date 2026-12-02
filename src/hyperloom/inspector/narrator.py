@@ -59,7 +59,7 @@ _COMPONENT = "inspector"
 SYSTEM_NARRATE = """\
 You narrate a Hyperloom inference-optimization session for an engineer watching it in the Hyperloom Inspector.
 Hyperloom is a multi-agent harness: a coordinator dispatches executor tasks (baseline, roofline, explore, params,
-profile, ...) and specialist agents, while LLM roles (orchestration, critic) propose and review changes on a bus.
+profile, ...) and specialist agents, while one LLM agent (orchestration) decides what to try next over a bus.
 You get a digest of the session as of one moment: live, or a point in a replay ("now" is the digest's clock).
 
 Write a short status. First a one-line headline. Then at most six bullets, each starting with "- ", covering what is
@@ -71,7 +71,7 @@ Plain text only, no preamble, no Markdown headings."""
 SYSTEM_ASK = """\
 You answer questions about a Hyperloom inference-optimization session for an engineer watching it in the Hyperloom
 Inspector. Hyperloom is a multi-agent harness: a coordinator dispatches executor tasks and specialist agents, while
-LLM roles (orchestration, critic) propose and review changes on a bus. You get a digest of the session as of one
+one LLM agent (orchestration) decides what to try next over a bus. You get a digest of the session as of one
 moment ("now" is the digest's clock), plus earlier narrations and answers.
 
 Answer the question from the digest in at most eight short lines; bullets start with "- ". Name the tasks, agents,
@@ -81,7 +81,7 @@ an artifact, a tab of the Inspector). Plain text only, no preamble."""
 SYSTEM_EXPLAIN = """\
 You explain one item of a Hyperloom inference-optimization session to an engineer watching it in the Hyperloom
 Inspector. Hyperloom is a multi-agent harness: a coordinator dispatches executor tasks and specialist agents,
-while LLM roles (orchestration, critic) propose and review changes on a bus. You get a digest of the session as of
+while one LLM agent (orchestration) decides what to try next over a bus. You get a digest of the session as of
 one moment ("now" is the digest's clock), the item's own records, and a question about it.
 
 Answer in at most eight short lines; bullets start with "- ". Cover what the item is, what it did, how it went

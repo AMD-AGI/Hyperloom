@@ -57,13 +57,15 @@ def _progress(label, status, tput, t):
 
 
 def _add_explore(session_dir):
-    """An explore task with a two-candidate grid, its progress rows, its result and two journal entries."""
+    """An explore task with a two-candidate grid, its progress rows, its result (on its row, as the runner records
+    it) and two journal entries."""
     params = {"grid": GRID, "base_tput": 1685.16, "keep_threshold_pct": 1.0}
+    outcome = {"task_id": "t-expl", "state": "succeeded", "result": RESULT, "error": None, "error_class": ""}
     history = [
         {"from": "queued", "to": "running", "ts": iso(T0 + 660)},
         _progress("ep", "done", 1650.0, T0 + 680),
         _progress("mtp1", "done", 1900.0, T0 + 700),
-        {"from": "running", "to": "succeeded", "ts": iso(T0 + 750)},
+        {"from": "running", "to": "succeeded", "ts": iso(T0 + 750), "evidence": {"outcome": outcome}},
     ]
     db = sqlite3.connect(session_dir / "storage" / "coordinator.db")
     db.execute(
@@ -72,7 +74,7 @@ def _add_explore(session_dir):
         ("t-expl", "explore", "succeeded", json.dumps(params), "t-expl", "[]", 0, json.dumps(history))
         + (iso(T0 + 655), iso(T0 + 750)),
     )
-    payload = {"task_id": "t-expl", "state": "succeeded", "result": RESULT}
+    payload = {"task_id": "t-expl", "kind": "explore", "state": "succeeded"}
     db.execute(
         "INSERT INTO events (msg_id, from_agent, to_agent, topic, payload, ts) VALUES (?,?,?,?,?,?)",
         ("m-expl", "coordinator", "*", "delegated_result", json.dumps(payload), iso(T0 + 750)),
@@ -159,7 +161,7 @@ def test_event_shows_payload_and_the_result_of_a_delegated_result(session_dir):
     label, text = _section(w, {"kind": "event", "seq": seq})
     assert label == "delegated_result from coordinator to *"
     assert f"Bus event #{seq}: delegated_result" in text and "About task t-perf" in text
-    assert "Result: runner_status=ok" in text and '"proposals":2' in text
+    assert "Result: runner_status=ok" in text
 
 
 def test_call_has_metrics_and_the_redacted_conversation(session_dir):
