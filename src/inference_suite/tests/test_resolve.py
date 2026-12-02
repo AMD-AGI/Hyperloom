@@ -646,7 +646,7 @@ _ROWS = [
      "--trust-remote-code --mem-fraction-static 0.5 --attention-backend triton --disable-cuda-graph",
      {"SGLANG_USE_AITER": "0"}),
     ("sglang", {"gfx1201"},
-     "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton --disable-radix-cache",
+     "--trust-remote-code --mem-fraction-static 0.9 --attention-backend triton",
      {"SGLANG_USE_AITER": "0"}),
     ("sglang", set(), "--trust-remote-code", {}),
     ("vllm", {"gfx942", "gfx950"}, "--trust-remote-code --gpu-memory-utilization 0.95",

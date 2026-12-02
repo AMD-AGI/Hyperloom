@@ -211,6 +211,69 @@ def test_a_model_no_recipe_serves_runs_the_default_table_and_the_banner_says_so(
     )
 
 
+@pytest.mark.parametrize(
+    ("board", "architecture"),
+    [("r9700", "Qwen3_5ForConditionalGeneration"), ("r9600d", "Qwen3_5MoeForConditionalGeneration")],
+)
+def test_gfx1201_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, architecture):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
+    model = tmp_path / "renamed-checkpoint"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
+
+    base = _resolve(tmp_path, _args(model=str(model), gpu_type=board, operator_tp=1))
+
+    assert base.source.kind is SourceKind.DEFAULT_TABLE
+    assert "--disable-overlap-schedule" in base.args
+    assert "--disable-radix-cache" not in base.args
+    assert read_base_launch(tmp_path) == base
+    assert any("Mamba" in warning for warning in base.warnings)
+
+
+@pytest.mark.parametrize(
+    ("gfx", "architecture", "reference"),
+    [
+        ("gfx1201", "Qwen3ForCausalLM", False),
+        ("gfx942", "Qwen3_5ForConditionalGeneration", False),
+        ("gfx1201", "Qwen3_5ForConditionalGeneration", True),
+    ],
+)
+def test_sglang_hybrid_override_leaves_other_launches_alone(
+    tmp_path, fetched, monkeypatch, gfx, architecture, reference
+):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx=gfx))
+    model = tmp_path / "checkpoint"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
+    script = tmp_path / "launch.sh"
+    script.write_text("python3 -m sglang.launch_server --tp-size 1\n")
+
+    base = _resolve(
+        tmp_path,
+        _args(model=str(model), gpu_type="r9700", operator_tp=1, reference_script=str(script) if reference else ""),
+    )
+
+    assert base.source.kind is (SourceKind.USER_FILE if reference else SourceKind.DEFAULT_TABLE)
+    assert "--disable-overlap-schedule" not in base.args
+    assert "--disable-radix-cache" not in base.args
+
+
+def test_sglang_hybrid_override_does_not_change_an_explicit_frozen_default(tmp_path, fetched, monkeypatch):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
+    model = tmp_path / "checkpoint"
+    model.mkdir()
+    args = _args(model=str(model), gpu_type="r9700", operator_tp=1)
+    original = _resolve(tmp_path, args)
+    assert original.source.kind is SourceKind.DEFAULT_TABLE
+    (model / "config.json").write_text(json.dumps({"architectures": ["Qwen3_5ForConditionalGeneration"]}))
+    args.reference_script = str(tmp_path / BASE_LAUNCH_FILE)
+
+    reused = _resolve(tmp_path / "replay", args)
+
+    assert reused.args == original.args
+    assert reused.digest() == original.digest()
+
+
 def test_a_session_that_froze_no_base_has_no_base_launch_warnings_in_its_banner(tmp_path, monkeypatch, capsys):
     assert "base launch" not in _banner_err(tmp_path, monkeypatch, capsys)
 
