@@ -13,7 +13,7 @@ deployments.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV` | Unset (`1`) | Specialist subprocesses inherit the limited provider credential set by default: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_CUSTOM_HEADERS`, and AWS Bedrock credential/config vars. Set to `0` only when the `claude` CLI is authenticated through its own config and env credentials must be suppressed; a specialist in a bubblewrap sandbox cannot read that config, so where bubblewrap would sandbox it the launch runs unconfined, or is refused where it must be isolated (see [Agent isolation](#agent-isolation)). Unrelated secrets such as GitHub and KB tokens remain blocked. |
-| `HYPERLOOM_SPECIALIST_USER` | Unset (no change) | Account name to run specialist subprocesses as (the `claude`, `codex` and `dsh` CLIs), so they cannot read the app's files, `/proc/<pid>/environ` or key files. Needs a Hyperloom process that can start a child as another user and later stop it: root, or all of `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` (`CAP_KILL` is what lets the deadline, stale-heartbeat, done-file and cancel reaps signal the child; without it none of them could be confirmed). The launch fails with a clear error, and no specialist runs, if one of those is missing, the account does not exist, is uid 0, is the app's own user, or belongs to group 0, or its uid, its group or a supplementary group is not mapped in the app's user namespace (`/proc/self/uid_map`, `/proc/self/gid_map`: in a container that maps only its root, a switch to any other id fails with `EINVAL`, or under a fakeroot `LD_PRELOAD` appears to succeed while the child stays root); so does a GPU specialist on the Ray actor path, which cannot be demoted, unless bubblewrap isolates it (see [Agent isolation](#agent-isolation)). The child gets that account's `HOME`, `USER` and `LOGNAME`, supplementary groups, and `umask 007` (group full access, others none); the Hyperloom process's own umask is left alone, and each launch re-shares the workspace and worktree, so files the app rebuilt in between become group-writable again. The child starts through `setpriv` (util-linux, required), which clears its inheritable and ambient capabilities and sets `no_new_privs`, so a non-root app that holds `CAP_SETUID` as an ambient capability does not hand it to the child. Each task's workspace and worktree stay owned by the app but get the account's group with group read-write (setgid directories); the app must be root or a member of that group to do so, and the account must be able to traverse every parent directory of the session directory (the app never changes the modes of those parents), read the checkout the worktree is branched from, and execute the agent CLI. The worktree's `.git` file and its admin directory under the repository's `.git/worktrees` are shared read-only (git inside the worktree works for status, diff and log, not for writes), and a copy of the `--mcp-config` file is staged in the workspace. The app reads and writes the paths the child can rewrite (`specialist_done.json`, `patches/`, the harvested patch, the Codex config, `prompt.md`, `process.log` and its redaction copy, the `dsh` home and session logs) without following symlinks. The agent runner (`LocalAgentRunner`, `orchestrator/specialists/agent_runner.py`) demotes the same way, sharing the session's working directory as the worktree; there an unusable account fails the launch with `AgentConfigError`. For the isolation chooser below, setting the variable also makes a specialist's isolation required (see [Agent isolation](#agent-isolation)). |
+| `HYPERLOOM_SPECIALIST_USER` | Unset (no change) | Account name to run specialist subprocesses as (the `claude`, `codex` and `dsh` CLIs), so they cannot read the app's files, `/proc/<pid>/environ` or key files. Needs a Hyperloom process that can start a child as another user and later stop it: root, or all of `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL` (`CAP_KILL` is what lets the deadline, stale-heartbeat, done-file and cancel reaps signal the child; without it none of them could be confirmed). The launch fails with a clear error, and no specialist runs, if one of those is missing, the account does not exist, is uid 0, is the app's own user, or belongs to group 0, or its uid, its group or a supplementary group is not mapped in the app's user namespace (`/proc/self/uid_map`, `/proc/self/gid_map`: in a container that maps only its root, a switch to any other id fails with `EINVAL`, or under a fakeroot `LD_PRELOAD` appears to succeed while the child stays root). The child gets that account's `HOME`, `USER` and `LOGNAME`, supplementary groups, and `umask 007` (group full access, others none); the Hyperloom process's own umask is left alone, and each launch re-shares the workspace and worktree, so files the app rebuilt in between become group-writable again. The child starts through `setpriv` (util-linux, required), which clears its inheritable and ambient capabilities and sets `no_new_privs`, so a non-root app that holds `CAP_SETUID` as an ambient capability does not hand it to the child. Each task's workspace and worktree stay owned by the app but get the account's group with group read-write (setgid directories); the app must be root or a member of that group to do so, and the account must be able to traverse every parent directory of the session directory (the app never changes the modes of those parents), read the checkout the worktree is branched from, and execute the agent CLI. The worktree's `.git` file and its admin directory under the repository's `.git/worktrees` are shared read-only (git inside the worktree works for status, diff and log, not for writes), and a copy of the `--mcp-config` file is staged in the workspace. The app reads and writes the paths the child can rewrite (`specialist_done.json`, `patches/`, the harvested patch, the Codex config, `prompt.md`, `process.log` and its redaction copy, the `dsh` home and session logs) without following symlinks. The agent runner (`LocalAgentRunner`, `orchestrator/specialists/agent_runner.py`) demotes the same way, sharing the session's working directory as the worktree; there an unusable account fails the launch with `AgentConfigError`. For the isolation chooser below, setting the variable also makes a specialist's isolation required (see [Agent isolation](#agent-isolation)). |
 | `HL_ALLOW_DANGEROUS_AGENT_PERMISSIONS` | Unset (`0`) | Slurm carrier only. Set to `1` only in dedicated internal containers to re-enable legacy Claude/Codex approval and sandbox bypass flags. |
 
 ## Agent isolation
@@ -22,7 +22,7 @@ deployments.
 `choose_agent_isolation()` (a specialist) takes the first tier that works:
 
 1. **Account**: `HYPERLOOM_SPECIALIST_USER` names an account that resolves and passes the checks in the table above,
-   and the process holds `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL`. Never on the Ray GPU actor path, and never for an
+   and the process holds `CAP_SETUID`, `CAP_SETGID` and `CAP_KILL`. Never for an
    agent sandbox's commands (`choose_sandbox_isolation()`), which run as the app's own account.
 2. **bubblewrap**: the agent runs in a sandbox that starts from an empty root (`hyperloom_common/bwrap.py`): only the
    paths its confinement binds exist inside, read-only unless they are its work trees, and the root takes no new name;
@@ -43,11 +43,11 @@ deployments.
    counts as a tree the agent writes. The masks come from the app's own environment and home as well as the child's. Everything under the readable
    system roots (`/etc`, `/opt`, `/usr`) is readable: an image must not keep a credential there.
 
-Only an agent launched through the chooser is isolated: every specialist (the dispatcher, its Ray GPU actor path and the
+Only an agent launched through the chooser is isolated: every specialist (the dispatcher and the
 agent runner). Agents started elsewhere run as the app and can read what it can, in a hosted run too:
 
 - the orchestration role (`inference_optimizer/cli/backends.py`, `_build_orchestration_backend`), on whichever agent
-  CLI it runs: on Codex, the backend every non-critic role gets when the only credential is OpenAI's
+  CLI it runs: on Codex, the backend every role gets when the only credential is OpenAI's
   (`orchestrator/roles/codex.py`, `CodexBackend._session_for`), its shell commands run in Codex's own sandbox, which
   limits writes, not reads, and takes `bwrap` from `PATH`; on the DeepSeek Harness (`orchestrator/roles/deepseek.py`,
   named only by `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek`) the harness's read-only mode likewise limits writes; on Claude it
@@ -62,13 +62,12 @@ agent runner). Agents started elsewhere run as the app and can read what it can,
 - the quantization agent (`agents/quantization/driver/runner.py`: Claude with `Bash`, or the DeepSeek Harness), which
   runs only with `--quantize` and `HYPERLOOM_QUANTIZE_ENABLED` set; no hosted spec field sets `--quantize`.
 
-The critic and the one-shot Claude calls start no agent with tools. A hosted run whose spec's `flow` is `multibranch`
-is handed to `hyperloom-multibranch` before the entry's isolation check (below); `hyperloom-multibranch hosted run`
-makes the same check at its start, with the same layer bubblewrap, and also ends the run, naming which and why, when
-the agent runner would start its specialists unconfined or refuse them.
+The one-shot Claude calls start no agent with tools. `hyperloom hosted run` hands every run to
+`hyperloom-multibranch hosted run`, which makes the isolation check (below) at its start, with the layer bubblewrap, and
+also ends the run, naming which and why, when the agent runner would start its specialists unconfined or refuse them.
 
-Specialists in a bubblewrap sandbox (`orchestrator/specialists/launch_env.py`; the dispatcher, its Ray GPU actor
-path and the agent runner) write their workspace and worktree, and a private `/tmp` and `/dev/shm` (directories of
+**Specialists in a bubblewrap sandbox** (`orchestrator/specialists/launch_env.py`; the dispatcher and the agent
+runner) write their workspace and worktree, and a private `/tmp` and `/dev/shm` (directories of
 mode 0700 on the host's `/tmp` and `/dev/shm`; with a bubblewrap older than 0.12, a fresh tmpfs where the workspace
 lies below `/tmp`). `HOME`, and `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CACHE_HOME` and the compiler caches
 (`TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `AITER_JIT_DIR`, `FLYDSL_RUNTIME_CACHE_DIR`) when they name a
@@ -80,14 +79,19 @@ child's `HF_HOME`, read-only and without its login files, so a model downloaded 
 moved (where that directory is a link, `HF_HOME` names the directory it leads to, which is what the sandbox shows). They read their toolchain, the git metadata of the worktree's repository (the one whose admin directory the
 repository records for the worktree, never the one the worktree's `.git` file names: the agent can rewrite that file,
 and runs as the app's own uid, so no ownership check tells a directory it made from the app's), the framework source
-roots, the task's model when it is a local path, the programs of the stdio MCP servers they start (each named in one
+roots, the task's model when it is a local path, for a framework whose server the session builds from its checkout
+the model directories its base launch names (the directory the served model file links to, and the directory of
+each file a flag the rule pack lists as naming an auxiliary model names, with the one that file links to; a
+directory that holds the session, or is itself a credential location such as a home, is not shown for the file in
+it, which is then shown alone and named in a WARNING) and the `server_options.json` the session keeps of that server, the
+programs of the stdio MCP servers they start (each named in one
 WARNING: nothing else such a server reads is bound unless the confinement shows it), and, for an agent runner launch,
 `AgentLaunchSpec.readable` (a multi-branch specialist's: the session's `MB-reference/<name>` directories, the
-directory its workload's model is served from, the files its worktree links and its branch's own dev lease area,
+directory its workload's model is served from, those model directories of its base launch and that
+`server_options.json`, the files its worktree links and its branch's own dev lease area,
 `branch-sandboxes/<branch>` of a local toolbox or the branch's `dev` directory of a hosted one, so it applies a Forge
-patch from its lease's root and sees no other branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths `HYPERLOOM_STATE_DIR`,
-`HYPERLOOM_BUILD_STORE` and `HYPERLOOM_BUILD_TRUST` name are masked wherever a bind would show them (a hosted run's
-entry, which takes `HYPERLOOM_STATE_DIR` out of its environment, registers its state directory so it stays masked). The `claude` CLI
+patch from its lease's root and sees no other branch's lease); a GPU task gets `/dev/kfd` and `/dev/dri`. The paths
+`HYPERLOOM_BUILD_STORE` and `HYPERLOOM_BUILD_TRUST` name are masked wherever a bind would show them. The `claude` CLI
 runs there only with a login in its environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or
 `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token` prints one), or `CLAUDE_CODE_USE_BEDROCK=1` with `AWS_ACCESS_KEY_ID`
 and `AWS_SECRET_ACCESS_KEY`, or with `AWS_SHARED_CREDENTIALS_FILE` or `AWS_CONFIG_FILE` naming a file, which is then
@@ -100,11 +104,7 @@ cannot map a user namespace inside. bubblewrap ends a sandbox on a SIGTERM of it
 deadline, stale-heartbeat, done-file or cancel kill first TERMs the sandbox's processes that carry the launch's reap
 mark and waits for them, then kills what is left. A sandbox bubblewrap could not set up fails the task with
 bubblewrap's line (`specialist sandbox could not be set up: bwrap: ...`) rather than as the agent's exit, read from
-its `--json-status-fd`; an agent killed by signal `n` exits `128 + n`. A Ray GPU actor's sandbox is built from the
-driver's probe and paths, so it is for a single-node Ray cluster only, and its status goes to a file a shell in the
-actor opens for bubblewrap; the sandbox has `--die-with-parent` there, so it ends when the actor dies (an OOM kill,
-say). The app creates the launch's `process.log` fresh, as for a local launch, and the actor only appends to that
-file: a link or anything else put at the name is refused, never written through.
+its `--json-status-fd`; an agent killed by signal `n` exits `128 + n`.
 
 A specialist's sandbox has a network of its own (`--unshare-net`): nothing that listens on this host or beyond is
 reachable from it. What it needs is relayed in over Unix sockets in its scratch `/tmp` by the app
@@ -195,28 +195,24 @@ in time leaves only that launch's test unconfined: the next sandbox is chosen fo
 cannot swap a link to the app's files in between a check and the open.
 
 A hosted run uses only its hosting layer's bubblewrap, by the path its entry names, never one found on `PATH` (the
-framework image may carry its own); a local run uses the `bwrap` on `PATH`. `hyperloom hosted run` and
-`hyperloom-multibranch hosted run` name `bin/bwrap` in the directory `HYPERLOOM_HOST_LAYER` names (whitespace around it
+framework image may carry its own); a local run uses the `bwrap` on `PATH`. `hyperloom-multibranch hosted run` names
+`bin/bwrap` in the directory `HYPERLOOM_HOST_LAYER` names (whitespace around it
 ignored), which the layer's `start.sh` sets to its own; with the variable unset, blank or relative, no launch of the run
-uses bubblewrap. `hyperloom hosted run` checks before its installer or `optimize` runs: where neither tier
+uses bubblewrap. `hyperloom-multibranch hosted run` checks before anything it launches runs: where neither tier
 works, the run ends with a final `exit.json` (return code 2) whose `error` names both reasons; a probe that gave no
-answer in time ends the leg without one, so the host starts it again. Where the account is chosen, it probes the layer's
-bubblewrap too: the Ray GPU actor path never starts a specialist as an account, so where that bubblewrap cannot confine
-one, one WARNING says so (`specialists run as the account <name>, but the Ray GPU actor path cannot run the specialist
-as another user and bubblewrap cannot confine one here, so that path refuses its specialists: <reason>`), and the run
-goes on. The probe (`python -I -m
+answer in time ends the leg without one, so the host starts it again. The probe (`python -I -m
 hyperloom_common.bwrap probe [--bwrap PATH]`) refuses a setuid bubblewrap and one older than 0.5.0, then runs a canary
-sandbox and checks from inside that its masks, read-only binds, pid namespace, capabilities and `no_new_privs` hold. It
-runs once per process for each binary, interpreter, ids, namespaces and user-namespace sysctls; one that gives no
-answer within 10 s is not kept, and refuses a hosted start-up as transient. A failed probe names the step with
-bubblewrap's own line; the usual causes:
+sandbox and checks from inside that its masks, read-only binds, pid namespace, capabilities and `no_new_privs` hold
+and that `/dev/null` takes a write and reads back empty. It runs once per process for each binary, interpreter, ids,
+namespaces and user-namespace sysctls; one that gives no answer within 10 s is not kept, and refuses a hosted start-up
+as transient. A failed probe names the step with bubblewrap's own line; the usual causes:
 
 | Probe line | Cause |
 |------------|-------|
 | `bwrap: setting up uid map: Permission denied` | The kernel created the user namespace without capabilities: with `kernel.apparmor_restrict_unprivileged_userns=1` it does so for a process without `CAP_SYS_ADMIN`. |
 | `bwrap: Creating new namespace failed: ...` | `user.max_user_namespaces` is 0 or used up, or a seccomp or AppArmor profile denies `unshare`. |
 | `bwrap: Can't mount proc on /newroot/proc: Operation not permitted` | The container's `/proc` has entries mounted over it (masked paths). |
-| `bwrap: Can't bind mount ... Invalid argument` | The root mount is marked unbindable (some container runtimes); the probe retries every launch under `unshare --mount`: the `unshare` on `PATH` for the `bwrap` on `PATH`, and for a `bwrap` named by path (a hosted run's layer's) only an `unshare` beside it, never one from `PATH`. Without one the probe refuses, and the host must make the root mount private first (`mount --make-rprivate /`), as the layer's `start.sh` does. |
+| `bwrap: Can't bind mount ... Invalid argument` | The root mount is marked unbindable (some container runtimes, such as apptainer); the probe runs its canary again with an `unshare`: the one on `PATH` for the `bwrap` on `PATH`, and for a `bwrap` named by path (a hosted run's layer's) only an `unshare` beside it (`<layer>/bin/unshare`), never one from `PATH`. The probe reads the options that `unshare --help` lists (on stdout or stderr), never its version, and tries two tiers in turn; the first whose canary holds becomes the prefix of every launch. First `unshare --mount --propagation private` (`unshare --mount` where the help does not list `--propagation`), which needs `CAP_SYS_ADMIN` (a root app). Where that fails (an app that is not root), and the help lists all four of `--user`, `--map-current-user`, `--mount` and `--propagation`, `unshare --user --map-current-user --mount --propagation private`, which needs the node to let this uid make user namespaces; a static util-linux `unshare` 2.37.2 lists all four. Under this second tier each launch has a user namespace of its own and no launch can join another sandbox's namespaces, so the agent and dev sandboxes and the tests, whose commands join a holder's namespaces, cannot run under bubblewrap: a hosted run measured on the app container's cards is refused at start (`a launch cannot join another sandbox's namespaces here: ...`), a hosted run measured in the grant's sandboxes starts with its specialists confined, and a run that is not hosted confines its specialists while its sandboxes and tests run unconfined, as where bubblewrap is unavailable. Neither the layer image nor `build_layer.sh` builds `bin/unshare`: a deployment whose app is not root on such a node adds a static util-linux `unshare` to the layer directory beside `bin/bwrap`. Without an `unshare`, or where no tier's canary holds, the probe refuses, and the host must make the root mount private first (`mount --make-rprivate /`), as the layer's `start.sh` does where it is root with `CAP_SYS_ADMIN`. |
 
 A native build's compile (`hyperloom.measure.runner.native.isolated`) has its own two tiers, also without a switch:
 user 65534 through `setpriv` (in a network namespace of its own where `unshare --net` works) when the build service is
@@ -230,7 +226,9 @@ aiter module build lays its farm in the work directory, and the image's aiter di
 read-only), it sees only `/sys/devices/system/cpu` of `/sys`, the base `/dev` nodes and no GPU, it has a network of
 its own (outside addresses give `ENETUNREACH`), and the signing key and trust file (registered as the app's private
 paths) are absent, also where a bound tree holds them (that tree is bound entry by entry without them); its environment
-is only `PATH`, `HOME`, `TMPDIR` and `LC_ALL`. The build record's `isolation` entry is `uid+netns`, `uid` or
+is only `PATH`, `HOME`, `TMPDIR`, `LC_ALL` and, where the service's own environment sets it, the service's
+`LD_LIBRARY_PATH` (the image's torch may load a library only that search path names), whose absolute directories are
+bound read-only under bubblewrap. The build record's `isolation` entry is `uid+netns`, `uid` or
 `bwrap+netns`. Where neither tier works, the toolbox refuses at start (`build_preflight`) and each build fails as the
 machine's, naming both reasons as its choice found them; a bubblewrap whose probe gives no answer in time is not
 refused but logged, and each build asks again.
