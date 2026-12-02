@@ -46,10 +46,10 @@ PASSING_CLIENT_ERRORS = frozenset({408, 409, 429})
 #: What the CLI answers when it is too old for the model, whatever status the gateway gave.
 TOO_OLD = "does not support this model"
 _API_ERROR = re.compile(r"^API Error: (\d{3})")
-#: How the CLI words a model call that never reached the gateway.
+#: How the CLI words a model call that never reached the gateway; the DeepSeek Harness names one by its failure code.
 _UNREACHABLE = re.compile(
     r"ERR_PROXY_TUNNEL|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|Connection error|Unable to connect|"
-    r"fetch failed|Request timed out"
+    r"fetch failed|Request timed out|^TRANSPORT: |^TIMEOUT: "
 )
 #: The model of the assistant turn the CLI makes up for a failed call; a turn of any other came from the model.
 SYNTHETIC_MODEL = "<synthetic>"
@@ -67,7 +67,9 @@ def cli_onboard(
     async def onboard(checkout: Path, prompt: str) -> str:
         log = _next_log(checkout.parent)
         try:
-            returncode = await asyncio.wait_for(_run(argv, checkout, env, prompt, log), seconds)
+            with command.cli.onboard_home(log) as home:
+                launched = {**command.cli.launch_env(env), **home}
+                returncode = await asyncio.wait_for(_run(argv, checkout, launched, prompt, log), seconds)
         except asyncio.TimeoutError as error:
             raise _failed(log, f"the onboarding CLI did not answer within {seconds:.0f} s") from error
         finally:

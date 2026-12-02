@@ -20,6 +20,32 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session can run on the DeepSeek Harness.**
+  `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
+  it ignored: `claude` or `codex` pins the specialists' CLI instead of the
+  credential-ranked choice, and `deepseek` runs them, and the onboarding of an
+  autonomous branch's agent, on the harness (the `deepseek` extra, the
+  `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, the model `DSH_MODEL` names;
+  `HYPERLOOM_DSH_MAX_TOKENS` applies). The judge, the patch resolver, the fix
+  critic and the playbook author of a harness session ask the same model at
+  the same gateway, so the session needs the harness's configuration alone.
+  The extra now requires
+  `deepseek-harness-sdk` 0.2.2rc2 or later. A harness specialist keeps one
+  conversation across turns, is woken with what arrives for its branch, and is
+  resumed after a crash or an idle end, as a `claude` one is; its session log
+  is in the branch's `session/.dsh`. Its prompt is cached for as long as a
+  `claude` one's (`CLAUDE_CODE_PROMPT_CACHE_TTL`): an hour on an InferenceX
+  workload, where a branch waits for its test past the 5-minute default. A
+  value that names no backend, `deepseek` without the extra, or the harness
+  without its gateway is refused before the session is created.
+  Without the variable nothing changes. See
+  [Run a multi-branch session](how-to/run-multibranch.md).
+- **A multi-branch harness specialist keeps no tail when it compacts.** It
+  kept a tail of about 16% of the window; a cut never falls between a tool
+  call and its result, and a background job's result arrives many steps after
+  its call, so each compaction summarized only the previous summary and
+  rewrote the cached conversation on every step. A compaction, still at 25%
+  of the model's window, now summarizes everything after the system prompt.
 - **Fields and Python names nothing read are removed.** A result manifest no
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
