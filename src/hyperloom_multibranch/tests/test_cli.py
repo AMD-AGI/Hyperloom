@@ -256,7 +256,7 @@ def test_an_agentx_run_has_no_sequence_lengths_and_is_graded_on_p50_interactivit
     workload = _settings(workload=AGENTX_ARGS).workload
 
     assert workload == Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", KernelOptimizer.FORGE, None)
-    assert (workload.kind, workload.metric, workload.final_concs) == (WorkloadKind.AGENTX, GRADED_INTVTY_P50, (16,))
+    assert (workload.kind, workload.metric, workload.final_sweep_concs) == (WorkloadKind.AGENTX, GRADED_INTVTY_P50, ())
 
 
 @pytest.mark.parametrize("workload", [WORKLOAD_ARGS, AGENTX_ARGS], ids=["inferencex", "agentx"])
