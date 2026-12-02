@@ -227,7 +227,12 @@ sent), sends those prompts instead through `inference_suite.load.dataset_client`
 one user message each to `/v1/chat/completions`, rendered by the server's chat
 template, at temperature 0 with `max_tokens` the `OSL` and EOS honoured.
 Each pass sends its prompt count from the file's lines, shuffled by its seed and
-cycled, so every arm sends the same requests. A measured round's count is the number
+cycled, so every arm sends the same requests. Only a measured pass sends the file: the
+warmup requests before it and a discarded warmup round send InferenceX's random
+prompts of `ISL` tokens, answered to `OSL`, so the measured pass meets no prompt a
+server that keeps state across requests (a prefix cache, a draft's n-gram table) has
+already answered; the served model's path then needs a tokenizer, as a point without a
+dataset does. A measured round's count is the number
 of prompts in the file, so it sends the whole file once at every concurrency level;
 a point without a dataset sends its concurrency times 10, 5, 3 or 2, fewer the
 longer `ISL` + `OSL`. The count is written
