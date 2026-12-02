@@ -783,8 +783,6 @@ def test_codex_is_run_as_its_bridge_with_no_approval_or_sandbox_of_its_own(tmp_p
     assert resumed == (*bridge, "--resume", "a1", CODEX_BYPASS_FLAG)
     # A launch in a bubblewrap sandbox turns Codex's own sandbox off, which the command line already does.
     assert without_codex_sandbox(fresh) == list(fresh)
-    assert codex.interactive
-    assert _text(codex.stdin("ROLE", "PROMPT")) == "PROMPT"
     # Its bridge is a module of this app, which the session's own environment does not say where to import from.
     assert codex.cli.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
     assert (APP_PACKAGES / CODEX_CLI.replace(".", os.sep)).with_suffix(".py").is_file()
@@ -799,8 +797,7 @@ def test_the_deepseek_harness_is_run_as_a_cli_that_takes_message_after_message(t
 
     bridge = (sys.executable, "-m", DSH_CLI, "--system-prompt-file", str(role), "--model", "deepseek-v4-flash")
     assert fresh == (*bridge, "--session-id", "a1") and resumed == (*bridge, "--resume", "a1")
-    assert harness.interactive
-    assert _text(harness.stdin("ROLE", "PROMPT")) == "PROMPT" == _text(harness.message("PROMPT"))
+    assert _text(harness.message("PROMPT")) == "PROMPT"
 
 
 def test_the_deepseek_harness_s_bridge_is_told_where_the_app_it_is_a_module_of_is_imported_from():

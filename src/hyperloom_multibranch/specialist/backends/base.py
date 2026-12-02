@@ -46,8 +46,6 @@ class AgentBackend(LaunchBackend):
 
     #: The name the backend is selected by, which is also its program's.
     name: ClassVar[str]
-    #: Whether one CLI takes message after message on its stdin.
-    interactive: ClassVar[bool] = True
     #: The operator's variables that reach the CLI besides the allowlisted ones.
     operator_env: ClassVar[tuple[str, ...]] = ()
     #: The variables the CLI reads its prompt-cache TTL from.

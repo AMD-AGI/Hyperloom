@@ -479,7 +479,6 @@ def test_the_specialists_run_the_deepseek_harness_when_the_operator_names_it(tmp
     command = specialist_command(env)
 
     assert (command.backend, command.executable, command.model) == ("deepseek", sys.executable, "deepseek-v4-pro")
-    assert command.interactive
     assert specialist_command({**HARNESS_ENV, "PATH": str(tmp_path)}).model == DEFAULT_DEEPSEEK_HARNESS_MODEL
 
 

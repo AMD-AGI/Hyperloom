@@ -222,11 +222,6 @@ class AgentCommand:
     def cli(self) -> AgentBackend:
         return BACKENDS[self.backend]
 
-    @property
-    def interactive(self) -> bool:
-        """Whether one CLI takes message after message on its stdin."""
-        return self.cli.interactive
-
     def argv(self, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = "") -> tuple[str, ...]:
         """The command line of a session; the socket adds the MCP configuration. A CLI that keeps conversations starts
         the conversation ``session_id``, or goes on with ``resume_id``."""
@@ -236,14 +231,9 @@ class AgentCommand:
         """The command line of one headless, read-only run; the prompt goes on stdin."""
         return self.cli.onboard_argv(self)
 
-    def stdin(self, role: str, prompt: str) -> str:
-        """What the CLI reads first: one that reads a single prompt takes no system prompt file, so its role opens the
-        prompt."""
-        return self.message(prompt) if self.interactive else f"{role}\n\n{prompt}"
-
     @staticmethod
     def message(text: str) -> str:
-        """``text`` as one stream-json user message, the line an interactive CLI reads as its next turn."""
+        """``text`` as one stream-json user message, the line the CLI reads as its next turn."""
         content = [{"type": "text", "text": text}]
         return json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
 
@@ -384,8 +374,6 @@ class AgentSession:
             integration_section(holdings),
         )
         seen = _Seen((await self._place.blackboard.poll(branch)).cursor, len(recent), integration=integration)
-        if not self._setup.command.interactive:
-            return _Launch(prompt, seen)
         cli = _CliState(
             str(uuid.uuid4()), head=head, integration=integration, seen_cursor=seen.cursor, logged=seen.logged
         )
@@ -397,8 +385,6 @@ class AgentSession:
 
         The worktree is kept as the CLI left it while the branch head did not move, so its uncommitted edits survive;
         the CLI is shown what arrived from where the conversation's last finished turn had seen up to."""
-        if not self._setup.command.interactive:
-            return None
         cli = await asyncio.to_thread(self._read_cli)
         if cli is None or not cli.resumable:
             return None
@@ -453,13 +439,11 @@ class AgentSession:
 
     async def _run_launch(self, grant: SpecialistGrant, launch: _Launch) -> _Ended | None:
         """Run ``launch``'s CLI to its end; ``None`` when the session was stopped meanwhile."""
-        if launch.cli is not None:
-            await asyncio.to_thread(self._write_cli, launch.cli)
+        await asyncio.to_thread(self._write_cli, launch.cli)
         spec = await asyncio.to_thread(self._spec, grant, launch)
         clock, started = self._setup.clock, self._setup.clock()
         self._recorded, self._launch_resumed = {}, launch.resumed
-        if self._setup.command.interactive:
-            launch.turns = TurnLog(self._place.workspace / PROCESS_LOG_NAME)
+        turns = launch.turns = TurnLog(self._place.workspace / PROCESS_LOG_NAME)
         handle = self._handle = await self._setup.runner.launch(spec)
         self._adopt(handle, spec.argv)
         status = await self._converse(handle, launch)
@@ -469,8 +453,7 @@ class AgentSession:
         await self._finish(handle, cancel=status.state != "exited")
         if self._stopped.is_set():
             return None
-        if launch.turns is not None:
-            await asyncio.to_thread(launch.turns.ended)
+        await asyncio.to_thread(turns.ended)
         return _Ended(status, clock() - started)
 
     async def _ended(self, launch: _Launch, ended: _Ended, last_end: str) -> str:
@@ -491,7 +474,7 @@ class AgentSession:
         """Mark the crashed or ``idle`` launch's conversation for the next run to resume, when it is worth going on
         with: it finished a turn since its last resume, and its context has room left."""
         cli, turns = launch.cli, launch.turns
-        if cli is None or turns is None:
+        if turns is None:
             return False
         resumable = (
             cli.turns_done >= 1
@@ -513,7 +496,7 @@ class AgentSession:
 
     async def _resume_refused(self, launch: _Launch, ended: _Ended) -> None:
         branch = self._start.branch
-        session_id = launch.cli.session_id if launch.cli is not None else ""
+        session_id = launch.cli.session_id
         why = _describe(ended.status, ended.seconds)
         logger.warning(
             "the CLI of %s could not resume conversation %s (%s); a fresh session starts", branch, session_id, why
@@ -546,7 +529,7 @@ class AgentSession:
     async def _turn_finished(self, launch: _Launch) -> None:
         """Record in the conversation record a turn that finished without an error, and what the CLI had seen."""
         cli, turns = launch.cli, launch.turns
-        if cli is None or turns is None or not turns.succeeded:
+        if turns is None or not turns.succeeded:
             return
         launch.cli = replace(
             cli,
@@ -561,7 +544,7 @@ class AgentSession:
         await asyncio.to_thread(self._write_cli, launch.cli)
 
     async def _converse(self, handle: AgentHandle, launch: _Launch) -> AgentStatus:
-        """Wait for the CLI to end; an interactive one whose turn ended is sent what arrived since, or a nudge, and
+        """Wait for the CLI to end; one whose turn ended is sent what arrived since, or a nudge, and
         raises :class:`SessionIdle` once its turns ended idle as many times in a row as it has patiences.
 
         ``launch.seen`` is what the launch's first message showed: what arrives past it is new."""
@@ -787,11 +770,8 @@ class AgentSession:
         done.unlink(missing_ok=True)
         _keep_process_log(workspace)
         role_file = write_text_nofollow(workspace, (ROLE_FILE,), setup.role, mode=_SHARED_MODE)
-        write_text_nofollow(
-            workspace, (PROMPT_FILE,), setup.command.stdin(setup.role, launch.prompt), mode=_SHARED_MODE
-        )
-        cli = launch.cli
-        session_id = cli.session_id if cli is not None else ""
+        write_text_nofollow(workspace, (PROMPT_FILE,), setup.command.message(launch.prompt), mode=_SHARED_MODE)
+        session_id = launch.cli.session_id
         conversation = {"resume_id": session_id} if launch.resumed else {"session_id": session_id}
         return AgentLaunchSpec(
             task_id=self._start.branch,
@@ -806,7 +786,7 @@ class AgentSession:
             mcp_servers=(McpEndpoint(MCP_SERVER, grant.url, grant.token_env),),
             backend=setup.command.cli,
             heartbeat_sink=self._sink(grant.heartbeat_sink),
-            stdin_open=setup.command.interactive,
+            stdin_open=True,
             readable=(*setup.readable, *self._place.worktree.linked, *self._lease_area()),
             git_admin=self._place.worktree.admin,
         )
@@ -914,12 +894,12 @@ class _CliState:
 
 @dataclass
 class _Launch:
-    """One CLI launch: its first message, what that message showed, the conversation it runs (``None`` for codex),
-    whether it resumes that conversation, and the turns of its log once it runs."""
+    """One CLI launch: its first message, what that message showed, the conversation it runs, whether it resumes
+    that conversation, and the turns of its log once it runs."""
 
     prompt: str
     seen: _Seen
-    cli: _CliState | None = None
+    cli: _CliState
     resumed: bool = False
     turns: TurnLog | None = None
 
