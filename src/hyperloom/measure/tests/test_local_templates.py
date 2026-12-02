@@ -5,19 +5,35 @@
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import sys
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
+from hyperloom.measure import local_templates
 from hyperloom.measure.local_templates import (
+    ContainerEnvUnavailable,
+    container_env,
     host_hf_env,
     host_prefetch_env,
     image_env,
     local_runner_command,
     local_runner_template,
 )
+from hyperloom.measure.tests.gpu_free_host import start_container
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
+
+StartContainer = Callable[..., None]
+
+
+@pytest.fixture
+def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StartContainer:
+    """``container(env, same_mount_ns=True)``: this process runs in a container whose first process started with
+    ``env`` (the conftest's is empty)."""
+    return functools.partial(start_container, tmp_path / "container", monkeypatch)
 
 
 def _expanded(command: tuple[str, ...], root: str) -> str:
@@ -114,13 +130,57 @@ def test_the_gpu_masks_are_left_out_even_when_a_prefix_matches() -> None:
     assert image_env({**IMAGE, **masks}) == IMAGE
 
 
-def test_a_template_without_envs_carries_the_image_variables_of_this_process(monkeypatch) -> None:
-    for name, value in IMAGE.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("SGLANG_API_KEY", "k")
-    template = local_runner_template()
-    assert {k: v for k, v in template.envs.items() if k in IMAGE} == IMAGE
-    assert "SGLANG_API_KEY" not in template.envs
+def test_a_template_without_envs_starts_from_the_environment_the_container_started_with(
+    container: StartContainer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every variable the image or the Pod set reaches a test's runner, as it does a hosted one, whatever its name; what
+    the application set later does not."""
+    started = {
+        **IMAGE,
+        "ROCPROFILER_QUEUE_INTERPOSITION": "0",
+        "KINETO_CONFIG": "/app/libkineto.conf",
+        "NCCL_SOCKET_IFNAME": "eth0",
+        "SAFETENSORS_FAST_GPU": "1",
+        "MASTER_ADDR": "10.0.0.2",
+    }
+    container(started)
+    monkeypatch.setenv("SGLANG_USE_AITER", "0")
+    monkeypatch.setenv("SET_BY_THE_APPLICATION", "1")
+
+    envs = local_runner_template().envs
+
+    assert {name: envs[name] for name in started} == started
+    assert "SET_BY_THE_APPLICATION" not in envs
+
+
+def test_what_the_sandbox_or_the_platform_sets_and_credentials_stay_out_of_the_container_environment(
+    container: StartContainer,
+) -> None:
+    """The sandbox's own search paths and home, the platform's names (a template naming one is refused) and the card
+    masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a credential is no one's."""
+    owned = {"PATH": "/usr/bin", "PYTHONPATH": "/app", "HOME": "/root", "SGLANG_JIT_CACHE_DIR": "/cache"}
+    platform = {"NODE_NAME": "node-1", "HIP_VISIBLE_DEVICES": "0,1,2,3", "ROCR_VISIBLE_DEVICES": "0,1,2,3"}
+    credentials = {"ANTHROPIC_API_KEY": "k", "HF_TOKEN": "t", "AWS_ACCESS_KEY_ID": "a"}
+    container({**IMAGE, **owned, **platform, **credentials})
+
+    assert container_env() == IMAGE
+    assert local_runner_template("r", gpus=4).envs.keys() >= IMAGE.keys()
+
+
+@pytest.mark.parametrize("unavailable", ["another mount namespace", "unreadable"])
+def test_a_host_whose_container_environment_cannot_be_read_is_refused(
+    container: StartContainer, unavailable: str
+) -> None:
+    """The first process of another mount namespace is no process of this container: a Pod that shares its
+    processes, or the host's init; its environment is not the one a test should start from."""
+    container(IMAGE, same_mount_ns=unavailable != "another mount namespace")
+    if unavailable == "unreadable":
+        local_templates._INIT_ENVIRON.unlink()
+
+    with pytest.raises(ContainerEnvUnavailable):
+        container_env()
+    with pytest.raises(ContainerEnvUnavailable):
+        local_runner_template()
 
 
 def test_explicit_envs_replace_the_image_variables(monkeypatch) -> None:

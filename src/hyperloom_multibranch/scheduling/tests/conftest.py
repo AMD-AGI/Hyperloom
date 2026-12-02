@@ -16,6 +16,7 @@ import pytest
 
 from hyperloom.measure.tests.gpu_free_host import (  # noqa: F401  (autouse fixtures)
     idle_card_list,
+    machine_in_an_empty_container,
     machine_without_readable_gpus,
 )
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD

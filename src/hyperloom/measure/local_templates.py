@@ -6,6 +6,10 @@
 The local sandbox provider maps no paths: a process inside it gets ``HYPERLOOM_SANDBOX_ROOT`` and finds ``in/``,
 ``out/`` and ``work/`` under it. The runner's defaults are global (``/in``, ``/out``, ``/scratch``), so concurrent
 sandboxes would collide; this template names the sandbox's own directories explicitly.
+
+A hosted runner is its sandbox Pod's main process and starts with the Pod's environment: the image's variables and the
+platform's. The local sandbox starts from an emptied environment, so the local template carries the environment this
+container started with (:func:`container_env`), which holds the same variables and none the application set later.
 """
 
 from __future__ import annotations
@@ -13,11 +17,14 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom.common.env_safety import is_credential_name, is_secret_shaped_env_name
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.sandbox.local import LocalTemplate
+from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
+from hyperloom.sandbox.templates import RESERVED_ENV_NAMES
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 __all__ = [
@@ -25,6 +32,8 @@ __all__ = [
     "IMAGE_ENV_NAMES",
     "IMAGE_ENV_PREFIXES",
     "RUNNER_SCRIPT",
+    "ContainerEnvUnavailable",
+    "container_env",
     "host_hf_env",
     "host_prefetch_env",
     "image_env",
@@ -32,9 +41,9 @@ __all__ = [
     "local_runner_template",
 ]
 
-#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths). A
-#: hosted sandbox gets them from the image and its template; the local sandbox starts from an emptied environment, so
-#: the local template carries them, and a test then runs with the settings it would have in the image.
+#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths), for a
+#: sandbox that must not see the container's whole environment: an agent's, and the aiter prewarm's build. A test's
+#: runner takes the container's environment instead (:func:`container_env`).
 IMAGE_ENV_PREFIXES: Final = ("SGLANG_", "HIP_", "HSA_", "AITER_", "ROCM", "PYTORCH_", "TORCH", "TRITON_")
 IMAGE_ENV_NAMES: Final = frozenset({"LD_LIBRARY_PATH"})
 #: The host's Hugging Face caches, offline switches and mirror. A model named by repo id (a speculative draft, say)
@@ -56,6 +65,40 @@ RUNNER_SCRIPT: Final = (
     ' --spec-wait-sec "$1"'
 )
 _DEFAULT_SPEC_WAIT_SEC = 600
+_INIT_ENVIRON = Path("/proc/1/environ")
+_INIT_MOUNT_NS = Path("/proc/1/ns/mnt")
+_OWN_MOUNT_NS = Path("/proc/self/ns/mnt")
+
+
+class ContainerEnvUnavailable(RuntimeError):
+    """This process cannot read the environment its container started with: it runs in no container of its own, or
+    may not read the container's first process."""
+
+
+def container_env() -> dict[str, str]:
+    """The environment this container's first process started with, as a local test's runner starts from it.
+
+    Names the sandbox sets itself stay out: its search paths, home and JIT cache (:data:`BASE_ENV_NAMES`), the
+    platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name more cards than the sandbox leased.
+    Credential-named variables stay out too. The job topology a Pod may carry is the runner's to remove, as a hosted
+    runner does.
+
+    Raises:
+        ContainerEnvUnavailable: The first process is not in this process's mount namespace (no container, or one
+            that shares a Pod's or the host's processes), or its environment cannot be read.
+    """
+    try:
+        if os.readlink(_INIT_MOUNT_NS) != os.readlink(_OWN_MOUNT_NS):
+            raise ContainerEnvUnavailable(
+                f"{_INIT_ENVIRON} belongs to no process of this container: a local test's runner starts from the "
+                "environment its container started with, so the local toolbox runs only inside a container"
+            )
+        raw = _INIT_ENVIRON.read_bytes()
+    except OSError as exc:
+        raise ContainerEnvUnavailable(f"cannot read the container's environment from {_INIT_ENVIRON}: {exc}") from exc
+    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES
+    pairs = (entry.partition("=") for entry in os.fsdecode(raw).split("\0") if "=" in entry)
+    return {name: value for name, _, value in pairs if name not in dropped and not is_credential_name(name)}
 
 
 def image_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -130,9 +173,12 @@ def local_runner_template(
 ) -> LocalTemplate:
     """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner.
 
-    ``envs`` are the template's fixed variables; when omitted they are the image's variables of this process
-    (:func:`image_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
-    (:func:`host_prefetch_env`), the local stand-in for what a hosted image and template set.
+    ``envs`` are the template's fixed variables; when omitted they are the environment this container started with
+    (:func:`container_env`), this process's Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch
+    switch (:func:`host_prefetch_env`), the local stand-in for what a hosted Pod and template set.
+
+    Raises:
+        ContainerEnvUnavailable: ``envs`` is omitted and the container's environment cannot be read.
     """
     return LocalTemplate(
         name,
@@ -141,5 +187,5 @@ def local_runner_template(
         gpus=gpus,
         sealed=True,
         signing=True,
-        envs={**image_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
+        envs={**container_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
     )

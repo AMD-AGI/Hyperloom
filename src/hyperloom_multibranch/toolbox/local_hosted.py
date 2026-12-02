@@ -65,7 +65,7 @@ from hyperloom.measure.framework.base import (
     load_snapshot,
 )
 from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
-from hyperloom.measure.local_templates import host_hf_env, host_prefetch_env, image_env, local_runner_template
+from hyperloom.measure.local_templates import container_env, host_hf_env, host_prefetch_env, local_runner_template
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
@@ -348,7 +348,7 @@ class LocalOptions:
     """What :func:`build_local_toolbox` may be told besides the session, the blackboard, acceptance and the spec.
 
     ``policy`` is the quota and priority policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
-    ``runner_envs`` add to the image's variables the runner template carries (for example ``INFERENCEX_REPO``) and win
+    ``runner_envs`` add to the container's variables the runner template carries (for example ``INFERENCEX_REPO``) and win
     over the same name in the host's ``INFERENCEX_REPO``, which the template carries when set.
     ``archive`` is the result archive, a directory archive below ``session_dir`` when omitted. ``python`` is the interpreter the
     runner and the measurement run with. ``timeout_sec`` is the timeout of one attempt, ``boot_budget_sec`` how long, at
@@ -610,13 +610,20 @@ def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
 
 
 def _runner_template(session: LocalSession, options: LocalOptions) -> LocalTemplate:
-    """The runner template: the image's variables, the host's Hugging Face settings
+    """The runner template: the environment this container started with
+    (:func:`~hyperloom.measure.local_templates.container_env`), the host's Hugging Face settings
     (:func:`~hyperloom.measure.local_templates.host_hf_env`), its checkpoint prefetch switch
     (:func:`~hyperloom.measure.local_templates.host_prefetch_env`) and tool repositories (:func:`host_tool_repos`),
-    ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to the image's variables, never
+    ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to the container's variables, never
     replace them: without ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner cannot import torch on an image whose ROCm
     libraries are not in the loader's path."""
-    envs = {**image_env(), **host_hf_env(), **host_prefetch_env(), **host_tool_repos(), **(options.runner_envs or {})}
+    envs = {
+        **container_env(),
+        **host_hf_env(),
+        **host_prefetch_env(),
+        **host_tool_repos(),
+        **(options.runner_envs or {}),
+    }
     template = local_runner_template(f"runner-{session.tp}", gpus=session.tp, python=options.python, envs=envs)
     pack = rule_pack_envs(Path(session.session_dir) / _RULE_PACK)
     return replace(template, envs={**template.envs, **pack})
@@ -750,6 +757,8 @@ def build_local_toolbox(
             is not staged in this host's runner cache; nothing has been started.
         ValueError: The options and the acceptance setup name different long-context sets.
         IsolationRefused: In a hosted run, where bubblewrap cannot sandbox a test; nothing has been started.
+        ContainerEnvUnavailable: This host runs no container whose environment a test's runner can start from;
+            nothing has been started.
     """
 
     directory, cards, tp = Path(session.session_dir), tuple(session.cards), session.tp
