@@ -65,7 +65,6 @@ log = logging.getLogger(__name__)
 _RECORD = "record.json"
 _SCRATCH = "scratch"
 _SET_ASIDE_DIR = "set_aside"
-_RECORD_VERSION = 3
 _DURABLE = WriteOptions(fsync=True, fsync_dir=True)
 
 LANDED_STRICT = "strict"
@@ -112,7 +111,7 @@ class ChangeRecord:
     message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return {"version": _RECORD_VERSION, **asdict(self), "phase": self.phase.value}
+        return {**asdict(self), "phase": self.phase.value}
 
     @classmethod
     def from_dict(cls, data: Any) -> ChangeRecord:
@@ -122,8 +121,6 @@ class ChangeRecord:
             ValueError: ``data`` is not a record this build wrote.
         """
         try:
-            if data["version"] != _RECORD_VERSION:
-                raise ValueError(f"change window record of version {data['version']!r}")
             return cls(
                 id=str(data["id"]),
                 owner=str(data["owner"]),

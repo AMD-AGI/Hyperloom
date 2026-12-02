@@ -757,9 +757,10 @@ it.
   then the measured bench and its eval; the eval ran in the discarded round.
   **Breaking:** every throughput such a session measures shifts once, so a
   session started on an earlier build must not be resumed, and results from
-  before and after are not comparable. An eval that fails after the measured
-  bench leaves the throughput standing with `accuracy_stage`
-  (`status: failed`). `hyperloom optimize` no longer reads
+  before and after are not comparable. An eval that fails after a baseline's
+  measured bench leaves the throughput standing with `accuracy_stage`
+  (`status: failed`); a candidate whose eval fails is a failed variant
+  (`eval_failed`). `hyperloom optimize` no longer reads
   `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP`. See [Upgrade](reference/upgrade.md).
 - **A baseline takes its accuracy from its own attempt.** A genuine baseline
   without a usable score of its own no longer continues on a score found under

@@ -19,7 +19,7 @@ from typing import Any, NamedTuple, NoReturn
 
 import yaml
 from inference_suite import stop
-from inference_suite.contracts import RunLayout
+from inference_suite.contracts import FailedStep, RunLayout
 from inference_suite.server_log import death_excerpt
 
 from hyperloom.common.deadline import Deadline
@@ -615,7 +615,7 @@ async def _run_measured_round(
         )
     finally:
         round_survivors = _stop_variant_server(run, at, test)
-    return _BenchmarkPass(proc, started_unix, round_survivors)
+    return _BenchmarkPass(proc, started_unix, round_survivors, in_held_test=held is not None)
 
 
 def _stop_variant_server(run: _GridRun, at: _VariantSlot, test: HeldTest | None) -> tuple[int, ...]:
@@ -656,7 +656,7 @@ def _round_warnings(measurement: dict[str, Any], measured: _MeasuredVariant) -> 
     return warnings
 
 
-def _abort_on_invalid_measurement(run: _GridRun, at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
+def _abort_on_failed_round(run: _GridRun, at: _VariantSlot, outcome: _VariantOutcome) -> NoReturn:
     returncode = outcome.measured.round.proc.returncode
     workspace = outcome.measured.round.proc.run_dir
     server_log = at.path / "server.log"
@@ -697,8 +697,11 @@ def _variant_row(run: _GridRun, at: _VariantSlot, measured: _MeasuredVariant) ->
     unmeasured = run.launch.lifecycle_boot_only or run.launch.evaluation_only
     if unmeasured and measured.round.proc.returncode == 0 and not measurement.get("valid_measurement"):
         return _unmeasured_row(at, outcome, run.launch)
-    if not round_succeeded(measurement):
-        _abort_on_invalid_measurement(run, at, outcome)
+    # A held test's eval follows its measured bench, so a variant asked to evaluate has no result without its score,
+    # whatever the session grades accuracy against. A round the run stopped never gets here.
+    eval_failed = measured.round.in_held_test and measurement.get("failed_step") == FailedStep.EVAL_FAILED.value
+    if not round_succeeded(measurement) or eval_failed:
+        _abort_on_failed_round(run, at, outcome)
     return _measured_row(at, outcome)
 
 

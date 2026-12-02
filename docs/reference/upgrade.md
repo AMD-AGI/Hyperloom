@@ -532,13 +532,16 @@ AgentX, scriptable and profiled rounds run the rounds they ran.
 * **Throughput shifts once.** Do not resume a session started on an earlier
   build, and do not compare sessions, reports or Recipe KB records taken
   before and after the upgrade.
-* An eval that fails or is stopped after the measured bench leaves the bench
-  standing: the result is `succeeded`, carries `accuracy_stage`
-  (`status: failed`) and `post_measure_accuracy_failed`, and has no
-  `accuracy`. A baseline is then ruled as one without a score (next section)
-  unless the session clock stopped the eval. A warm replay without its score
-  fails and is rolled back, also when the budget or the clock keeps its
-  measured round from finishing (`session_time_exhausted`).
+* A baseline, a KERNEL stack validation or a KERNEL integrate re-baseline
+  whose eval fails or is stopped after the measured bench keeps its bench: the
+  result is `succeeded`, carries `accuracy_stage` (`status: failed`) and
+  `post_measure_accuracy_failed`, and has no `accuracy`. A baseline is then
+  ruled as one without a score (next section) unless the session clock stopped
+  the eval. An EXPLORE variant, a FRAMEWORK integrate bench or a specialist's
+  rebench whose eval fails is a failed variant, `error_class: eval_failed`,
+  and is not kept, with or without an accuracy reference. A warm replay
+  without its score fails and is rolled back, also when the budget or the
+  clock keeps its measured round from finishing (`session_time_exhausted`).
 * The KERNEL integrate re-baseline evaluates every candidate, so each costs
   one more eval. It writes no `accuracy_round/` and no longer reads
   `defer_accuracy_until_after_measure`, `post_measure_accuracy_min_tput` and
@@ -582,8 +585,7 @@ whose accuracy round did not run is ruled the same way.
   `warm_replay_outcome` is `true` exactly when there is one.
 * `baseline_accuracy` and its digest in `state.json` are written when a
   baseline is promoted, not when it is measured. A promoted baseline that
-  scored nothing leaves `baseline_accuracy: 0.0`, and candidates are then
-  graded on throughput alone.
+  scored nothing leaves the reference as it was.
 
 ### Required: an enablement no longer writes replay scripts, a replay recipe or a byte snapshot
 

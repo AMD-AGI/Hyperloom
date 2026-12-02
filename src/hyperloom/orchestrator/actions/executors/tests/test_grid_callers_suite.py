@@ -13,7 +13,9 @@ before the variant's accuracy round boots one; explore launches one server once 
 session or phase budget cannot fit, and launches none that only restates the argv or environment of the session's
 base; an explore round the ledger answers whole succeeds without a launch, and
 one left with nothing to run fails and reports its grid exhausted; an integrate bench is a discarded bench that never
-evaluates and then the measured bench with its eval, on one server.
+evaluates and then the measured bench with its eval, on one server; an explore variant and an integrate bench whose
+eval failed after the measured bench are failed under the eval step's class and are not kept, with or without an
+accuracy reference.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from hyperloom.orchestrator.actions.executors.benchmark_run.accuracy import Accu
 from hyperloom.rounds.suite import rounds as suite_rounds
 from hyperloom.rounds.suite.config import MEASURED_SEED, WARMUP_SEED
 from hyperloom.orchestrator.actions.executors import explore as explore_module
+from hyperloom.orchestrator.actions.executors._integrate_attempt import IntegrateAttempt
 from hyperloom.orchestrator.actions.executors.explore import ALREADY_MEASURED, BASELINE_NOOP, ExploreExecutor
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
 from hyperloom.rounds.tests.test_grid_suite_round import _COLD, _HOT, suite  # noqa: F401
@@ -54,6 +57,8 @@ from inference_suite.contracts import FailedStep, LifecycleMode, Workload, Workl
 from inference_suite.tests.test_compose import _launch
 
 _PORT = 30123
+#: A measured bench that served every request it was asked for, which a grid keeps despite a non-zero exit.
+_SERVED_WHOLE = {**_HOT, "requested_requests": _HOT["completed_requests"]}
 
 
 @pytest.fixture
@@ -295,6 +300,25 @@ def test_an_explore_variant_whose_discarded_bench_failed_is_recorded_with_the_st
     assert result["status"] == "failed"
 
 
+def test_an_explore_variant_whose_eval_failed_is_a_failed_variant_in_a_session_with_no_accuracy_reference(
+    monkeypatch, suite, tmp_path
+):
+    state = SharedState.load_or_init(_session(suite))
+    state.baseline_tput = 800.0
+    unscored = LaunchAttempt(outcome=READY, metrics=_SERVED_WHOLE, eval_failed=True)
+    rounds = _scripted(monkeypatch, LaunchAttempt(outcome=READY, metrics=_COLD), unscored)
+    rows = [{"name": "v_knob", "extra_envs": {"HL_KNOB": "1", "RUN_EVAL": "true"}}]
+
+    result, _ = _explore(monkeypatch, suite, tmp_path, rows, state, rounds=rounds)
+
+    assert state.baseline_accuracy == 0.0
+    (row,) = result["explore_search_update"]["tested"].values()
+    assert (row["outcome"], row["status"], row["stage"]) == ("FAILED", "failed", "decision")
+    assert row["error_class"] == failed_step_error_class(FailedStep.EVAL_FAILED)
+    assert result["winners"] == []
+    assert result["status"] == "failed"
+
+
 def test_an_explore_variant_of_an_agentx_point_is_one_round_that_boots_in_its_slot(monkeypatch, suite, tmp_path):
     document = yaml.safe_load(suite.point.read_text(encoding="utf-8"))
     launch = {"replace_args": True, "append_args": list(_base("sglang").args)}
@@ -486,10 +510,8 @@ def test_an_explore_grid_of_nothing_but_restatements_of_the_base_fails_as_exhaus
     assert (result["status"], result["explore_grid_exhausted"]) == ("failed", True)
 
 
-def test_an_integrate_bench_discards_a_bench_then_measures_and_evaluates_once_on_one_server(monkeypatch, suite):
-    """Played through the executor on a bench-only request, which runs the bench every integrate request runs."""
-    measured = LaunchAttempt(outcome=READY, metrics=_HOT, eval_scores={"exact_match,strict-match": 0.9})
-    rounds = _scripted(monkeypatch, LaunchAttempt(outcome=READY, metrics=_COLD), measured)
+def _integrate_bench(suite: SimpleNamespace, rounds: ScriptedRounds) -> tuple[IntegratePatchExecutor, dict]:
+    """Play a bench-only request, which runs the bench every integrate request runs, through the executor."""
     state = SharedState.load_or_init(_session(suite))
     state.phase = "ENABLEMENT"
     params = {
@@ -499,13 +521,17 @@ def test_an_integrate_bench_discards_a_bench_then_measures_and_evaluates_once_on
         "source": "coordinator_internal",
     }
     task = Task(task_id="bench-1", kind="integrate_patch", state="queued", params=params, idempotency_key="bench-1")
-
+    executor = IntegratePatchExecutor(session_dir=_session(suite))
     with installed_clock(rounds.clock):
-        result = asyncio.run(
-            IntegratePatchExecutor(session_dir=_session(suite))(
-                RunnerContext(task=task, lease=None, extra={"shared_state": state})
-            )
-        )
+        result = asyncio.run(executor(RunnerContext(task=task, lease=None, extra={"shared_state": state})))
+    return executor, result
+
+
+def test_an_integrate_bench_discards_a_bench_then_measures_and_evaluates_once_on_one_server(monkeypatch, suite):
+    measured = LaunchAttempt(outcome=READY, metrics=_HOT, eval_scores={"exact_match,strict-match": 0.9})
+    rounds = _scripted(monkeypatch, LaunchAttempt(outcome=READY, metrics=_COLD), measured)
+
+    _, result = _integrate_bench(suite, rounds)
 
     warmup, bench = (call.config for call in rounds.calls)
     assert (warmup.lifecycle.mode, warmup.fixed.seed, warmup.eval.enabled) == (LifecycleMode.BOOT, WARMUP_SEED, False)
@@ -515,3 +541,28 @@ def test_an_integrate_bench_discards_a_bench_then_measures_and_evaluates_once_on
     assert suite.stopped == [Path(bench.lifecycle.pid_dir)]
     assert result["output_throughput"] == pytest.approx(_HOT["output_throughput"])
     assert result["enablement_observed_accuracy"] == 0.9
+
+
+def test_an_integrate_bench_whose_eval_failed_is_a_failed_bench_no_gate_keeps_without_an_accuracy_reference(
+    monkeypatch, suite
+):
+    unscored = LaunchAttempt(outcome=READY, metrics=_SERVED_WHOLE, eval_failed=True)
+    rounds = _scripted(monkeypatch, LaunchAttempt(outcome=READY, metrics=_COLD), unscored)
+
+    executor, result = _integrate_bench(suite, rounds)
+
+    bench = result["bench_result"]
+    assert (bench["status"], bench["error_class"]) == ("failed", failed_step_error_class(FailedStep.EVAL_FAILED))
+    assert bench["output_throughput"] is None
+    state = SharedState(baseline_tput=800.0)
+    attempt = IntegrateAttempt(task_id="t-int", specialist_task_id="t-spec", shared_state=state, output_root=suite.out)
+    verdict = asyncio.run(
+        executor._gate_perf(
+            attempt=attempt,
+            params={"base_tput": 800.0, "keep_threshold_pct": 1.0},
+            bench_result=bench,
+            gate_evidence={"accuracy_pass": None},
+        )
+    )
+    assert state.baseline_accuracy == 0.0
+    assert verdict["status"] == "reverted"

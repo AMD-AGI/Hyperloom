@@ -391,8 +391,8 @@ def test_a_symbolic_link_put_where_the_window_wrote_is_not_followed_by_the_undo(
 
 @pytest.mark.parametrize(
     "record",
-    ["{", json.dumps({"version": 1, "phase": "ready"}), json.dumps({"version": 3, "id": "x", "phase": "applied"})],
-    ids=["not json", "another version", "another shape"],
+    ["{", json.dumps({"phase": "open"}), json.dumps({"id": "x", "owner": "test", "phase": "applied"})],
+    ids=["not json", "fields missing", "an unknown phase"],
 )
 def test_a_record_this_build_did_not_write_is_not_read_as_one(session: Path, repo: Path, record: str) -> None:
     window = open_window(session, "test", "foreign")

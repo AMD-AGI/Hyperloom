@@ -105,12 +105,14 @@ class _BenchmarkPass(NamedTuple):
     """One benchmark pass of one variant, and what it left behind.
 
     ``server_survivors`` are the servers the pass booted that outlived the teardown that
-    followed it; a pass whose servers the next round still needs leaves it empty.
+    followed it; a pass whose servers the next round still needs leaves it empty. ``in_held_test`` is whether the
+    pass ran as a round of a held test, whose measured bench the eval follows.
     """
 
     proc: SuiteRoundExit
     started_unix: float
     server_survivors: tuple[int, ...] = ()
+    in_held_test: bool = False
 
 
 class _MeasuredVariant(NamedTuple):
