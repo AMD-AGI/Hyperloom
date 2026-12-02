@@ -344,6 +344,7 @@ hyperloom_multibranch = [
     "contracts/llm_prices.json",
     "blackboard/knowledge/declarations/*.yaml",
     "blackboard/knowledge/mappings/*.yaml",
+    "specialist/backends/*.yml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).

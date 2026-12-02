@@ -1,14 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The DeepSeek Harness as the agent CLI a specialist runs: how a session launches its bridge
-(:mod:`~hyperloom_multibranch.specialist.backends.dsh_cli`), which reads and writes what a Claude CLI does.
-
-The bridge is a module of this app run by this Python, whose harness SDK ships the runtime, so it is launched on
-:func:`bridge_env`. The harness works in the directory it is started in, which the socket makes the worktree. An
-onboarding run is the bridge's one shot in the composition whose only tools read files, with no shell at all and no
-instructions or skills taken from the checkout, on a home of the run's own that is removed with it.
-"""
+"""Configure the DeepSeek Harness specialist bridge and its one-shot onboarding mode."""
 
 from __future__ import annotations
 
@@ -27,14 +20,10 @@ from hyperloom_multibranch.specialist.backends.base import AgentBackend, Backend
 if TYPE_CHECKING:
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
-#: The module a session runs as its CLI: ``python -m`` this.
 MODULE = "hyperloom_multibranch.specialist.backends.dsh_cli"
-#: The variable that names the runtime's home, which the launcher sets: the conversation's log is kept there.
 HOME_ENV = "DSH_HOME"
-#: The directory this app's packages are imported from, and the variable that names such directories to a Python.
 PACKAGES = Path(__file__).resolve().parents[3]
 IMPORT_PATH_ENV = "PYTHONPATH"
-#: The variable a session tells a Claude CLI its prompt-cache TTL in, which the bridge keeps its prompt cached by.
 CACHE_TTL_ENV = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 
 
@@ -88,15 +77,3 @@ class DeepSeekHarness(AgentBackend):
             yield {HOME_ENV: str(home)}
         finally:
             shutil.rmtree(home, ignore_errors=True)
-
-
-__all__ = [
-    "CACHE_TTL_ENV",
-    "DeepSeekHarness",
-    "HOME_ENV",
-    "IMPORT_PATH_ENV",
-    "MODULE",
-    "PACKAGES",
-    "bridge_env",
-    "other_imports",
-]
