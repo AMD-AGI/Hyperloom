@@ -121,18 +121,26 @@ def machine_without_readable_gpus(
 
 
 def start_container(
-    directory: Path, monkeypatch: pytest.MonkeyPatch, env: Mapping[str, str], *, same_mount_ns: bool = True
+    directory: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: Mapping[str, str],
+    *,
+    same_mount_ns: bool = True,
+    init: str = "bash",
 ) -> None:
     """Point :func:`~hyperloom.measure.local_templates.container_env` at a container in ``directory`` whose first process
-    started with ``env``, and whose first process is in another mount namespace unless ``same_mount_ns``."""
+    is ``init``, started with ``env``, and is in another mount namespace unless ``same_mount_ns``."""
     directory.mkdir(parents=True, exist_ok=True)
     environ = directory / "environ"
     environ.write_bytes(b"".join(f"{name}={value}".encode() + b"\0" for name, value in env.items()))
+    comm = directory / "comm"
+    comm.write_text(f"{init}\n")
     init_ns, own_ns = directory / "init-mnt", directory / "own-mnt"
     for link, target in ((init_ns, "mnt:[1]"), (own_ns, "mnt:[1]" if same_mount_ns else "mnt:[2]")):
         link.unlink(missing_ok=True)
         os.symlink(target, link)
     monkeypatch.setattr(local_templates, "_INIT_ENVIRON", environ)
+    monkeypatch.setattr(local_templates, "_INIT_COMM", comm)
     monkeypatch.setattr(local_templates, "_INIT_MOUNT_NS", init_ns)
     monkeypatch.setattr(local_templates, "_OWN_MOUNT_NS", own_ns)
 

@@ -167,13 +167,18 @@ def test_what_the_sandbox_or_the_platform_sets_and_credentials_stay_out_of_the_c
     assert local_runner_template("r", gpus=4).envs.keys() >= IMAGE.keys()
 
 
-@pytest.mark.parametrize("unavailable", ["another mount namespace", "unreadable"])
+@pytest.mark.parametrize("unavailable", ["another mount namespace", "the host's init", "unreadable"])
 def test_a_host_whose_container_environment_cannot_be_read_is_refused(
     container: StartContainer, unavailable: str
 ) -> None:
     """The first process of another mount namespace is no process of this container: a Pod that shares its
-    processes, or the host's init; its environment is not the one a test should start from."""
-    container(IMAGE, same_mount_ns=unavailable != "another mount namespace")
+    processes. The host's init is none either, though a root shell on a host shares its mount namespace. Neither
+    environment is the one a test should start from."""
+    container(
+        IMAGE,
+        same_mount_ns=unavailable != "another mount namespace",
+        init="systemd" if unavailable == "the host's init" else "bash",
+    )
     if unavailable == "unreadable":
         local_templates._INIT_ENVIRON.unlink()
 

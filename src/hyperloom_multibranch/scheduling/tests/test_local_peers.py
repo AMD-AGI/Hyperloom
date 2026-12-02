@@ -156,6 +156,7 @@ from hyperloom.measure.runner import suite_publish
 from hyperloom.measure.runner.native.server_options import SERVER_OPTIONS_FILE, read_inventory
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.measure.runner.suite_publish import SuitePublishError
+from hyperloom.measure.tests.gpu_free_host import start_container
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.specialists.launch_env import LaunchPlace, specialist_confinement
 from hyperloom.orchestrator.specialists.tests.test_model_dirs import shown
@@ -619,6 +620,20 @@ def test_the_specialists_of_a_session_that_laid_its_option_inventory_are_handed_
     place = LaunchPlace(workspace, workspace / "worktree", readable=handed.readable)
     policy = specialist_confinement(place, sys.executable, {"PATH": "/usr/bin:/bin", REAP_MARK_ENV: "mark-1"}).policy()
     assert shown(policy, inventory) and not shown(policy, inventory.parent / "tests")
+
+
+async def test_a_host_whose_container_environment_cannot_be_read_refuses_the_local_peers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local tests start from the environment the container started with; where that is not this container's (a
+    root shell on a bare host, whose first process is its init) the session is refused as unrunnable, not ended by
+    a traceback."""
+    start_container(tmp_path / "container", monkeypatch, {}, init="systemd")
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+
+    with pytest.raises(PeersUnavailable, match="cannot start from this container's environment"):
+        async with _peers(tmp_path, monkeypatch, WORKLOAD):
+            pass
 
 
 def test_a_session_nobody_names_the_image_of_refuses_the_peers() -> None:

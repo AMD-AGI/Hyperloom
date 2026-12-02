@@ -65,9 +65,14 @@ RUNNER_SCRIPT: Final = (
     ' --spec-wait-sec "$1"'
 )
 _DEFAULT_SPEC_WAIT_SEC = 600
+#: The same file as inference_suite's ``CONTAINER_ENVIRON``, which lives in a module hyperloom may not import.
 _INIT_ENVIRON = Path("/proc/1/environ")
+_INIT_COMM = Path("/proc/1/comm")
 _INIT_MOUNT_NS = Path("/proc/1/ns/mnt")
 _OWN_MOUNT_NS = Path("/proc/self/ns/mnt")
+#: A host's own first process: outside a container, a root shell shares its mount namespace and may read its
+#: environment, which holds none of the framework's settings.
+_HOST_INITS = frozenset({"systemd", "init"})
 
 
 class ContainerEnvUnavailable(RuntimeError):
@@ -84,18 +89,20 @@ def container_env() -> dict[str, str]:
     runner does.
 
     Raises:
-        ContainerEnvUnavailable: The first process is not in this process's mount namespace (no container, or one
-            that shares a Pod's or the host's processes), or its environment cannot be read.
+        ContainerEnvUnavailable: The first process is the host's init or is not in this process's mount namespace
+            (no container, or one that shares a Pod's or the host's processes), or its environment cannot be read.
     """
     try:
-        if os.readlink(_INIT_MOUNT_NS) != os.readlink(_OWN_MOUNT_NS):
-            raise ContainerEnvUnavailable(
-                f"{_INIT_ENVIRON} belongs to no process of this container: a local test's runner starts from the "
-                "environment its container started with, so the local toolbox runs only inside a container"
-            )
+        init = _INIT_COMM.read_text().strip()
+        shares_mounts = os.readlink(_INIT_MOUNT_NS) == os.readlink(_OWN_MOUNT_NS)
         raw = _INIT_ENVIRON.read_bytes()
     except OSError as exc:
         raise ContainerEnvUnavailable(f"cannot read the container's environment from {_INIT_ENVIRON}: {exc}") from exc
+    if init in _HOST_INITS or not shares_mounts:
+        raise ContainerEnvUnavailable(
+            f"{_INIT_ENVIRON} is {init!r}'s, not this container's first process: a local test's runner starts from "
+            "the environment its container started with, so the local toolbox runs only inside a container"
+        )
     dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES
     pairs = (entry.partition("=") for entry in os.fsdecode(raw).split("\0") if "=" in entry)
     return {name: value for name, _, value in pairs if name not in dropped and not is_credential_name(name)}
