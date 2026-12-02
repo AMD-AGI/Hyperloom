@@ -20,6 +20,16 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A session is resumed by the release that wrote it.** `optimize
+  --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
+  `final-only`, a restart of a hosted run and `forge-loop --resume` are not
+  supported on a session an earlier release wrote: finish it under that
+  release or start a new one. `optimize --resume-from` and `recover` refuse a
+  session whose `coordinator.db` another release wrote, naming the table that
+  differs, before anything is read or written; other measurement semantics are
+  not checked. `hyperloom-multibranch final-only`, `run --resume` and a restart
+  of a hosted run refuse a multi-branch session whose manifest records another
+  package version or commit, exit 2. See [Upgrade](reference/upgrade.md).
 - **The short-prompt consistency check is removed; the long-context check
   is unchanged.** No test plans it, answers its prompts or records it any
   more: a result no longer carries `short_prompt_consistency`, a test's
@@ -400,8 +410,8 @@ it.
 - **A session started by 1.2.x is not resumed.** The session database loses
   two tables, a column and a kind of lease row, and nothing migrates a
   database: `--resume-from` and `hyperloom recover` refuse such a session at
-  once, naming schema version 8 against this build's 9. Finish in-flight
-  sessions before upgrading; see the upgrade guide.
+  once, naming the first table that differs. Finish in-flight sessions before
+  upgrading; see the upgrade guide.
 - **The session database keeps every event and task.** The Coordinator no
   longer deletes rows from `storage/coordinator.db`. Every maintenance pass
   and every macro-cycle start used to delete all `events` but the newest 5,000

@@ -129,7 +129,13 @@ doc is the authority on where that boundary lives.
   version control is the archive, and commented-out blocks and `# removed …` tombstones
   rot and mislead. A wrapper, an alias, dual-format parsing or a fallback route kept only
   to preserve an old *internal* shape is the replacement left unfinished. Compatibility is
-  owed to identified consumers — supported public APIs, CLI behaviour, persisted data,
+  owed to identified consumers — supported public APIs, CLI behaviour, persisted data
+  other than what a session keeps for its own resume (a session is resumed only by the
+  release that wrote it, and one another release wrote -- an optimize session by the
+  layout of its database, a multi-branch session by the version and commit its manifest
+  records -- is
+  refused where the resume is admitted, with the reason; what another tool reads from a
+  session directory is still owed),
   plugins, anything deployed separately — so establish that boundary before deleting: a
   file's location in this repo and a text search that found nothing are not evidence that
   an entry point is unused. If the migration has to be staged, name the consumer still on
