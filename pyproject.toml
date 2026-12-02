@@ -40,7 +40,7 @@ llm = [
 # out of ``llm`` because no role selects it on credentials alone: it is reachable
 # only by naming it, so a deployment that does not is not made to carry it.
 deepseek = [
-    "deepseek-harness-sdk>=0.2.1rc2",
+    "deepseek-harness-sdk>=0.2.2rc2",
 ]
 # The Experience KB service on a PostgreSQL server (``HYPERLOOM_KB_DATABASE_URL``), as a global KB runs; a workspace's
 # service keeps its database in SQLite and needs none of this. The connection pool checks each connection it hands
