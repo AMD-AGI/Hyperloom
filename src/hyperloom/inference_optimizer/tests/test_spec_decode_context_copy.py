@@ -31,6 +31,7 @@ from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_cont
 from hyperloom.orchestrator.bus.resource_lock import SqliteLeaseBackend
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext, SubAgentRunner
+from hyperloom.orchestrator.state.round_store import RoundStore
 from hyperloom.orchestrator.state.shared_state import EnablementRound, SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskRegistry, TaskSpec
 from hyperloom.orchestrator.tests._helpers import integrate_extra
@@ -139,14 +140,13 @@ def test_a_copying_draft_switched_through_llama_server_s_environment_is_a_change
 @pytest.fixture
 def sub_agent_runner(tmp_path):
     db = SqliteConnection(tmp_path / "db.db")
-    runner = SubAgentRunner(SqliteLeaseBackend(db), TaskRegistry(db))
+    runner = SubAgentRunner(SqliteLeaseBackend(db), TaskRegistry(db), RoundStore(db))
     yield runner, TaskRegistry(db)
     db.close()
 
 
 @pytest.fixture(autouse=True)
-def _isolate(tmp_path_factory, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_LEAK_ROOTS", str(tmp_path_factory.mktemp("leak_root")))
+def _isolate(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_NOISE_PCT", raising=False)
@@ -325,7 +325,6 @@ async def _integrate(
         framework="vllm",
         benchmark_mode=benchmark_mode,
         current_best={"tput": _BASE_TPUT, "extra_server_args": stack_args},
-        get_specialist_patch_verdict=lambda _sid: "approve",
         save=lambda _path: None,
     )
     return await IntegratePatchExecutor(session_dir=session_dir)(ctx), benched

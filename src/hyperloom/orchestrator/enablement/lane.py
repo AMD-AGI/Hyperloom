@@ -5,13 +5,10 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,18 +19,15 @@ from hyperloom.inference_optimizer.breakdown.stop_reasons import SOURCE_CHANGE_R
 
 from hyperloom.inference_optimizer.framework_paths import point_session_framework_root
 from hyperloom.inference_optimizer.grid_server_args import merge_server_args
-from hyperloom.inference_optimizer.reference_script import ServingTarget
-from ..bringup import ARGV_INVALID, ENV_FAULT, is_argv_invalid, load_boot_observation, observation_summary
+from ..bringup import ENV_FAULT
 from ..collaborator import CoordinatorCollaborator
 from hyperloom.inference_optimizer.breakdown.round_archive import ROLE_LAUNCH_CONFIG, RoundArchive
 from ..phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_ATTEMPTS, PHASE_ENABLEMENT
 from ..loop.offload import offload
 from .params import ENABLEMENT_PARAMS_BUDGET_SEC
-from .artifacts import snapshot_round, write_setting_script
-from ..bringup import recorded_verdict, session_root
-from ..state.round_store import ADVANCED, BOOTED, FAILED, Round, RoundRequest
+from .artifacts import snapshot_round
+from ..state.round_store import ADVANCED, BOOTED, FAILED, Round
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
-from .recipe.section import recipe_for
 
 if TYPE_CHECKING:
     from ..bringup import EnvVerdict
@@ -146,7 +140,6 @@ class EnablementLane(CoordinatorCollaborator):
             label="enablement specialist params",
         )
         if params is None:
-            await self._maybe_record_enablement_human_review(launch_log)
             return ""
         # Any build the previous round's specialist asked for, then an
         # auto-escalation when the residual gap is a compiled miss. Both are
@@ -184,11 +177,7 @@ class EnablementLane(CoordinatorCollaborator):
 
     async def _reached_terminal(self) -> bool:
         """Whether the lane is at one of its terminals, each of which has then written ``stop_reason``."""
-        return (
-            self._check_argv_terminal()
-            or self._check_environment_terminal()
-            or await self._check_source_change_terminal()
-        )
+        return self._check_environment_terminal() or await self._check_source_change_terminal()
 
     async def _check_source_change_terminal(self) -> bool:
         """Stop the run if the last round's fix was a change ``--no-source-changes`` refuses.
@@ -211,29 +200,6 @@ class EnablementLane(CoordinatorCollaborator):
                 "ENABLEMENT: the last round's fix is %s, which --no-source-changes refuses; stopping the run "
                 "rather than authoring another change the session will not keep",
                 ", ".join(refused),
-            )
-        return True
-
-    def _check_argv_terminal(self) -> bool:
-        """Write server_argv_invalid to stop_reason if the last boot was refused by the parser.
-
-        Returns:
-            bool: True when a terminal argv fault was detected; the phase machine
-            routes to CLOSE on the next tick through ``_global_terminal``.
-        """
-        state = self.shared_state
-        loaded = load_boot_observation(state.enablement.launch_observation_path)
-        observation = loaded.observation
-        if observation is None or not is_argv_invalid(observation):
-            return False
-        if not state.stop_reason:
-            state.set_stop_reason(ARGV_INVALID)
-            state.save(self.session_dir)
-            excerpt = observation.excerpt
-            log.error(
-                "ENABLEMENT: the server argv was refused before launch; stopping the run rather than "
-                "authoring a framework patch for it -- %s",
-                (excerpt.text if excerpt is not None else "").replace("\n", " | "),
             )
         return True
 
@@ -323,8 +289,8 @@ class EnablementLane(CoordinatorCollaborator):
 
         acquired = await self.rounds.open(
             _authoring_round_id(holder),
-            RoundRequest(now_unix=time.time(), request_id=holder),
             holder_task_id=holder,
+            now_unix=time.time(),
             lease_sec=float(lease_ttl_sec),
             join=_join,
         )
@@ -351,7 +317,7 @@ class EnablementLane(CoordinatorCollaborator):
             holder: The round's holder task id.
 
         Returns:
-            bool: Whether a task or an undecided proposal still owes a result.
+            bool: Whether a task still owes a result.
         """
         from ..state.task_registry import TaskNotFound
 
@@ -361,13 +327,6 @@ class EnablementLane(CoordinatorCollaborator):
             task = None
         if task is not None and task.state in ("queued", "running"):
             return True
-        # Undecided proposal keeps the round open; once ruled, approve lands the task matched below and reject rearms
-        # directly, so it cannot defer forever.
-        for p in self.state.pending_proposals.values():
-            if p.action_name != "integrate_patch":
-                continue
-            if (p.payload.get("params") or {}).get("specialist_task_id") == holder:
-                return True
         for t in (await self.tasks.queued()) + (await self.tasks.running()):
             if t.kind == "integrate_patch" and t.params.get("specialist_task_id") == holder:
                 return True
@@ -380,12 +339,7 @@ class EnablementLane(CoordinatorCollaborator):
             round_row: The round as the store last reported it.
         """
         lease = max(_MIN_LEASE_SEC, float(round_row.expires_unix) - float(round_row.renewed_unix))
-        now = time.time()
-        await self.rounds.renew(
-            round_row,
-            RoundRequest(now_unix=now, request_id=f"renew:{round_row.round_id}:{round_row.fence}:{now:.0f}"),
-            lease_sec=lease,
-        )
+        await self.rounds.renew(round_row, now_unix=time.time(), lease_sec=lease)
 
     async def handoff_enablement_round(self, task: "Task") -> None:
         """Move the open round onto the integrate that consumes its deliverable.
@@ -409,8 +363,8 @@ class EnablementLane(CoordinatorCollaborator):
             lease = max(_MIN_LEASE_SEC, float(round_row.expires_unix) - float(round_row.renewed_unix))
         moved = await self.rounds.handoff(
             round_row,
-            RoundRequest(now_unix=time.time(), request_id=f"handoff:{task.task_id}"),
             new_holder_task_id=task.task_id,
+            now_unix=time.time(),
             lease_sec=lease,
         )
         if not moved.ok:
@@ -421,7 +375,7 @@ class EnablementLane(CoordinatorCollaborator):
                 moved.reason,
             )
 
-    async def settle_enablement_round(self, outcome: str, *, reason: str = "") -> None:
+    async def settle_enablement_round(self, outcome: str) -> None:
         """End the open round, if one is still open.
 
         A specialist that holds the round and has not started is cancelled: its
@@ -431,20 +385,11 @@ class EnablementLane(CoordinatorCollaborator):
         Args:
             outcome: What the round leaves behind; see the round store's
                 outcomes.
-            reason: Recorded on the settle's outbox row.
         """
         round_row = await self.rounds.held()
         if round_row is None:
             return
-        await self.rounds.settle(
-            round_row,
-            RoundRequest(
-                now_unix=time.time(),
-                request_id=f"settle:{round_row.round_id}:{round_row.fence}",
-                evidence={"reason": reason} if reason else {},
-            ),
-            outcome=outcome,
-        )
+        await self.rounds.settle(round_row, outcome=outcome, now_unix=time.time())
         holder = round_row.holder_task_id
         if await self.tasks.cancel_if_queued(holder, kind="specialist", reason="enablement_round_settled"):
             log.info("ENABLEMENT: cancelled specialist %s; its round was settled before it started", holder)
@@ -465,7 +410,6 @@ class EnablementLane(CoordinatorCollaborator):
             await self.close_booted(reason="baseline anchored")
             return
         state.enablement.origin = ""
-        state.enablement.pending = False
 
     async def close_booted(self, *, reason: str) -> None:
         """End the lane on a combo that boots: mark it succeeded, settle its open round and close its event."""
@@ -474,8 +418,7 @@ class EnablementLane(CoordinatorCollaborator):
         enablement.validation_pending = False
         enablement.revalidation_task_id = ""
         enablement.origin = ""
-        enablement.pending = False
-        await self.settle_enablement_round(BOOTED, reason=reason)
+        await self.settle_enablement_round(BOOTED)
         await self.close_lane_event(outcome=enablement_event.OUTCOME_SUCCEEDED, reason=reason)
 
     async def close_lane_event(self, *, outcome: str, reason: str) -> None:
@@ -485,76 +428,10 @@ class EnablementLane(CoordinatorCollaborator):
             outcome: One of the ``enablement_event.OUTCOME_*`` constants.
             reason: Why the lane ended, recorded on the event.
         """
-        _finish_lane_event(
-            self.shared_state,
-            LaneEnd(outcome=outcome, reason=reason, stall_streak=await self.rounds.consecutive_stalled()),
-            str(self.session_dir or ""),
-        )
-
-    async def _maybe_record_enablement_human_review(self, launch_log: str) -> None:
-        """Record a one-shot ``needs_human_review`` for an UNKNOWN launch failure.
-
-        Deduped per distinct log via a stored hash. No sub-agent is dispatched.
-        A blank log records nothing, and neither does one whose signature is
-        actionable.
-
-        Args:
-            launch_log: The captured launch / traceback text.
-
-        Raises:
-            OSError: When the state carrying the dedupe hash cannot be saved.
-            sqlite3.Error: When the observation cannot be appended to the bus.
-        """
-        text = launch_log.strip()
-        if not text:
-            return
-
-        state = self.shared_state
-        # The round's own filed observation, not a reclassification of the
-        # wrapper text, so an operator triages by the same digest.
-        verdict, loaded = recorded_verdict(
-            state.enablement.launch_observation_path,
-            wrapper_text=text,
-            session_dir=session_root(self),
-        )
-        signature = verdict.signature
-        if signature.is_actionable:
-            return
-        digest = hashlib.sha1(text.encode("utf-8", errors="replace"), usedforsecurity=False).hexdigest()
-        seen = state.enablement.human_review_logged
-        if digest in seen:
-            return
-        seen.append(digest)
-        # Without this the timeline cannot tell a lane that was triggered and
-        # then did nothing from one that was never triggered at all.
-        enablement_event.record_human_review(
-            digest=digest,
-            failure_kind=signature.kind,
-            reason=("baseline launch failure did not match any actionable enablement signature; needs human triage"),
-            signature=signature.to_dict(),
-        )
-        await self.bus.record_observation(
-            "coordinator",
-            "observation",
-            {
-                "kind": "enablement_needs_human_review",
-                "applicability": "needs_human_review",
-                "framework": state.framework.strip().lower(),
-                "model": state.model_name.strip(),
-                "failure_kind": signature.kind,
-                "signature": signature.to_dict(),
-                "observation": observation_summary(verdict.observation),
-                "observation_path": loaded.path,
-                "observation_degraded": loaded.degraded,
-                "reason": (
-                    "baseline launch failure did not match any actionable enablement signature; needs human triage"
-                ),
-            },
-        )
-        state.save(self.session_dir)
-        log.info(
-            "ENABLEMENT: recorded needs_human_review for UNKNOWN failure kind=%s",
-            signature.kind,
+        enablement_event.finish(
+            enablement_event.LaneTerminal(
+                outcome=outcome, reason=reason, stall_streak=await self.rounds.consecutive_stalled()
+            )
         )
 
     async def maybe_rearm_enablement(self, res: dict[str, Any]) -> None:
@@ -604,22 +481,19 @@ class EnablementLane(CoordinatorCollaborator):
         # The ordinal the dispatch filed this round under, read before the
         # settle scores it, so every row of this round meets on the same number.
         attempt = await self.rounds.consecutive_stalled() + 1
-        setting_script = _archive_round(state, res, self.session_dir, attempt)
+        _archive_round(state, res, self.session_dir)
         outcome = await _answered_round_outcome(self.rounds, spec_tid, status=status)
         if outcome:
-            await self.settle_enablement_round(outcome, reason=status)
-        # Recorded after the accepted path is settled, because the row carries
-        # it, and after the round is settled, because the streak the row states
-        # is the one this round's own outcome left behind.
-        _record_enablement_round(
-            state,
-            res,
-            RoundSettlement(
-                setting_script=setting_script,
+            await self.settle_enablement_round(outcome)
+        # Recorded after the round is settled: the streak the row states is the
+        # one this round's own outcome left behind.
+        enablement_event.record_round(
+            enablement_event.AuthoringRound(
+                task_id=_round_task_id(state, res),
                 attempt=attempt,
+                result=res,
                 stall_streak=await self.rounds.consecutive_stalled(),
-            ),
-            str(self.session_dir or ""),
+            )
         )
         state.save(self.session_dir)
         log.info(
@@ -634,8 +508,6 @@ class EnablementLane(CoordinatorCollaborator):
         """ENABLEMENT phase pump — called every tick while in ENABLEMENT."""
         if (self.shared_state.phase or "").strip().upper() != PHASE_ENABLEMENT:
             return
-        # Independently, because a raise in one pump must not skip the rest: the
-        # one that dispatches the next authoring round is the last of them.
         for pump in (
             self._coord.enablement_build.maybe_route_build_outcomes,
             self._coord.enablement_revalidation.maybe_enqueue_enablement_baseline_revalidation,
@@ -643,14 +515,11 @@ class EnablementLane(CoordinatorCollaborator):
         ):
             try:
                 await pump()
-            except Exception as exc:  # isolation boundary: one enablement pump of the tick
-                log.exception("ENABLEMENT %s failed", pump.__name__)
-                stage = f"enablement_pump:{pump.__name__}"
-                # Named here rather than by the coordinator's generic handler:
-                # the lane's event is open for the whole session, so only the
-                # lane knows which exceptions are its own to answer for.
-                enablement_event.record_fault(stage=stage, exc=exc)
-                self._coord.record_exception(stage=stage, exc=exc)
+            except Exception as exc:
+                # Named here rather than by the coordinator's generic handler: the lane's event is open for the whole
+                # session, so only the lane knows which exceptions are its own to answer for. The tick then fails.
+                enablement_event.record_fault(stage=f"enablement_pump:{pump.__name__}", exc=exc)
+                raise
 
 
 def _push_kept_round(state: Any, res: dict[str, Any]) -> None:
@@ -705,7 +574,7 @@ def _rearm_on_kept(state: Any, res: dict[str, Any]) -> None:
     if isinstance(effective, dict) and effective:
         # Replaced, not merged: what the KEEP bench launched already supersedes
         # every advanced round that fed into it.
-        state.enablement.record_accepted_config(effective, source="kept_bench")
+        state.enablement.record_accepted_config(effective)
     state.enablement.record_keep(res)
     # Hold succeeded until the revalidation baseline promotes so every KEEP is
     # validated against a real measurement, not the bench the patch round itself
@@ -721,7 +590,6 @@ def _rearm_on_kept(state: Any, res: dict[str, Any]) -> None:
 def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
     """Stack the progressing round and pivot the mandate to the new gap."""
     _push_kept_round(state, res)
-    state.enablement.record_patch_roots(res.get("enablement_patch_roots", {}))
     state.enablement.stack_setup_commands(res.get("setup_commands_applied", []))
     _stack_kept_runtime(state, res)
     # Accumulated so a later kept round replays every advance, not just patches.
@@ -735,10 +603,7 @@ def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
         # Folded by flag keeping the last value, so this round overrides an earlier one.
         cfg["extra_server_args"] = merge_server_args(str(cfg.get("extra_server_args") or ""), adv_args)
         cfg.setdefault("args_mode", "append")
-        # An advanced round is by construction not booted, so nothing observed
-        # this configuration; the tag is what keeps "verified" and "unverified"
-        # distinguishable at all.
-        state.enablement.record_accepted_config(cfg, source="advanced_merge")
+        state.enablement.record_accepted_config(cfg)
     new_log = str(res.get("enablement_launch_log") or "").strip()
     if new_log:
         # The wall this round advanced to: the next round's before half.
@@ -746,64 +611,6 @@ def _rearm_on_advanced(state: Any, res: dict[str, Any]) -> None:
             log=new_log, observation_path=str(res.get("enablement_observation_path") or "")
         )
     _reset_baseline_failure_backstop(state)
-
-
-@dataclass(frozen=True)
-class LaneEnd:
-    """How the enablement lane ended.
-
-    Attributes:
-        outcome: One of the ``enablement_event.OUTCOME_*`` constants.
-        reason: Why the lane ended, recorded on the event.
-        stall_streak: Consecutive stalled rounds when it ended.
-        setting_script: Session-relative path of the exported setting script.
-    """
-
-    outcome: str
-    reason: str
-    stall_streak: int
-    setting_script: str = ""
-
-
-@dataclass(frozen=True)
-class RoundSettlement:
-    """What the rearm knows about the authoring round it records.
-
-    Attributes:
-        setting_script: Session-relative path of the exported setting script.
-        attempt: The ordinal the dispatch filed the round under.
-        stall_streak: Consecutive stalled rounds after this one settled.
-    """
-
-    setting_script: str
-    attempt: int
-    stall_streak: int
-
-
-def _finish_lane_event(state: Any, end: LaneEnd, session_dir: str) -> None:
-    """Assemble and emit the terminal enablement_event.finish call."""
-    lane = state.enablement
-    enablement_event.finish(
-        enablement_event.LaneTerminal(
-            outcome=end.outcome,
-            reason=end.reason,
-            recipe=recipe_for(
-                lane,
-                session_dir=str(session_dir or ""),
-                mode=str(state.enablement_mode or ""),
-            ),
-            kept_patches=lane.kept_patches,
-            kept_artifacts=lane.kept_artifacts,
-            setup_commands=lane.setup_commands,
-            accepted_config=lane.accepted_config,
-            accepted_config_path=str(lane.accepted_config_path or ""),
-            setting_script=end.setting_script,
-            active_runtime=lane.active_runtime,
-            attempt_runtimes=lane.attempt_runtimes,
-            framework_root=str(lane.framework_root or ""),
-            stall_streak=end.stall_streak,
-        )
-    )
 
 
 def _authoring_round_id(holder: str) -> str:
@@ -849,36 +656,11 @@ def _round_task_id(state: Any, res: dict[str, Any]) -> str:
     return str(res.get("specialist_task_id") or "").strip() or str(state.enablement.last_specialist_task_id or "")
 
 
-def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, attempt: int) -> str:
-    """Archive one round's deliverables, and export the setting script of a round that moved the lane.
-
-    Returns:
-        str: The setting script's session-relative path, ``""`` when none was written.
-    """
-    setting_script = ""
+def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path) -> None:
+    """Archive one round's deliverables and point a KEEP's accepted config at its archived copy."""
     archive = RoundArchive(session_dir)
     try:
         archive = snapshot_round(session_dir, res)
-        # Where the copies come into being, and from the archive rather
-        # than from ``res``. Inside the try so that a snapshot which raised
-        # leaves the row silent instead of claiming nothing landed.
-        enablement_event.record_archive(
-            task_id=_round_task_id(state, res),
-            attempt=attempt,
-            files=archive.to_list(),
-        )
-        if res.get("status") in _MOVED_ROUND_OUTCOMES:
-            setting_script = write_setting_script(
-                session_dir,
-                state.enablement,
-                framework=state.framework or os.environ.get("FRAMEWORK") or "sglang",
-                target=ServingTarget(
-                    model=os.environ.get("MODEL_PATH") or state.model_path,
-                    tp=state.tp or None,
-                    max_model_len=state.max_model_len or None,
-                    gpu_type=state.gpu_type or os.environ.get("GPU_TYPE") or None,
-                ),
-            )
     except (OSError, ValueError):
         log.warning("enablement: artifact write failed", exc_info=True)
     # Absolute and not the session-relative path the archive records: the
@@ -888,46 +670,3 @@ def _archive_round(state: Any, res: dict[str, Any], session_dir: str | Path, att
     archived_config = archive.path_for(ROLE_LAUNCH_CONFIG)
     if res.get("status") == "kept" and archived_config:
         state.enablement.accepted_config_path = str(Path(session_dir) / archived_config)
-    return setting_script
-
-
-def _record_enablement_round(
-    state: Any,
-    res: dict[str, Any],
-    settlement: RoundSettlement,
-    session_dir: str = "",
-) -> None:
-    """Record how one authoring round settled, and close a lane that ended.
-
-    A function of the lane state rather than a method, because it needs nothing
-    of the coordinator: the round's own facts are in ``res`` and the terminal it
-    reached is what the rearm just wrote to ``state``. ``attempt`` is the
-    ordinal the dispatch filed it under.
-    """
-    stall_streak = settlement.stall_streak
-    lane = state.enablement
-    succeeded = bool(lane.succeeded)
-    enablement_event.record_round(
-        enablement_event.AuthoringRound(
-            task_id=_round_task_id(state, res),
-            attempt=int(settlement.attempt or 0),
-            result=res,
-            stall_streak=int(stall_streak or 0),
-            succeeded=succeeded,
-            validation_pending=bool(lane.validation_pending),
-        )
-    )
-    # A KEEP opens a revalidation window, so succeeded is only set by the
-    # promote path, not here.
-    if not succeeded:
-        return
-    _finish_lane_event(
-        state,
-        LaneEnd(
-            outcome=enablement_event.OUTCOME_SUCCEEDED,
-            reason=str(res.get("status") or ""),
-            stall_streak=int(stall_streak or 0),
-            setting_script=settlement.setting_script,
-        ),
-        str(session_dir or ""),
-    )

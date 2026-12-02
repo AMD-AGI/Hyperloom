@@ -183,7 +183,6 @@ class EnablementBuild(CoordinatorCollaborator):
             )
             return
         action = TargetedBuildAction(
-            gap_id=f"gap.enablement.{signature.kind}",
             framework=framework or "vllm",
             component=component,
             capability=signature.offending_symbol or signature.kind,
@@ -287,7 +286,6 @@ class EnablementBuild(CoordinatorCollaborator):
             return None
         reason = first_text(req.get("reason")) or "specialist-requested targeted build"
         return TargetedBuildAction(
-            gap_id=f"gap.enablement.{capability or component}",
             framework=framework,
             component=component,
             capability=capability or component,

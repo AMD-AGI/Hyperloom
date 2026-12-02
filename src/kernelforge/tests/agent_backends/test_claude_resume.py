@@ -119,8 +119,9 @@ def test_stream_error_before_session_id_is_raised():
         stream_error=ConnectionError("failed before init"),
     )
 
-    with pytest.raises(ConnectionError, match="failed before init"):
+    with pytest.raises(ClaudeBackendError, match="failed before init") as raised:
         asyncio.run(backend.run(_spec()))
+    assert isinstance(raised.value.__cause__, ConnectionError)
 
 
 def test_run_does_not_pass_a_resume_option():

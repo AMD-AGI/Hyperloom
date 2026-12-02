@@ -67,6 +67,7 @@ from hyperloom.measure.farm import (
     built_roots,
     inherited_environment,
     lay_profile_patch,
+    patched_sources,
     patches_aiter_sources,
     place_farm,
     place_host_copies,
@@ -441,7 +442,9 @@ def _rebuilt_call(call: TestCall, environment: CompiledEnvironment, work: Path, 
             points.append(target)
     except (AttachmentError, FarmError, NativeLayError, OSError, ValueError) as exc:
         raise TestCallRefused(f"the compiled environment cannot be rebuilt here: {exc}") from exc
-    return dataclasses.replace(call, points=tuple(points), framework_changed=farm is not None)
+    return dataclasses.replace(
+        call, points=tuple(points), framework_changed=farm is not None, patched_sources=patched_sources(farm)
+    )
 
 
 def _builds(environment: CompiledEnvironment) -> SheetBuilds | None:
@@ -463,7 +466,6 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     session = Path(tempfile.mkdtemp(prefix="hl-session-"))
     settings = {
         "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR": str(session),
-        "INFERENCE_OPTIMIZER_LEAK_ROOTS": str(call.cwd),
         "INFERENCE_OPTIMIZER_BENCHMARK_TIMEOUT_SEC": str(int(call.timeout_sec)),
     }
     if call.silence_timeout_sec is not None:
@@ -491,7 +493,7 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
     try:
         if facts is not None and facts.base_launch is not None:
             freeze_base(session, facts.base_launch)
-        yield list(dict.fromkeys([*(facts.reference_unset_envs if facts else ()), *call.unset_envs]))
+        yield list(dict.fromkeys(call.unset_envs))
     finally:
         os.environ.update({key: value for key, value in saved.items() if value is not None})
         for key in [key for key, value in saved.items() if value is None]:
@@ -568,8 +570,8 @@ async def _grid(run: Run, point: int, name: str, *, watch_boot: bool = True, **l
             grid=[GridVariant(name, unset_envs=run.unset_envs)],
             output_root=Path(call.output_dir),
             recipe=GridRecipe(call.points[point], base=LaunchLayer(extra_envs=envs)),
-            launch=GridLaunch(call.result_dir, **launch),
-            stop=GridStop(call.session_deadline_sec, checkpoint=call.checkpoint and call.checkpoint.on(name == _TEST)),
+            launch=GridLaunch(**launch),
+            stop=GridStop(checkpoint=call.checkpoint and call.checkpoint.on(name == _TEST)),
         )
         ended = time.time()
     _stamp_round(run, point, _round_shape(run, point, name, launch, results[0]), (started, ended))

@@ -46,8 +46,35 @@ from .warm_replay_eval import read_replay_eval
 log = _logging.getLogger(__name__)
 
 
+#: A reproduced replay whose throughput is below this fraction of the recipe's recorded throughput is flagged.
+MIN_RECORDED_TPUT_FRACTION = 0.9
+
+
 def _gain_pct(after: float, before: float) -> float:
     return (after / before - 1.0) * 100.0
+
+
+def _record_reproduced_replay(outcome: dict) -> None:
+    """Log an adopted replay and flag it on ``outcome`` when it measured below the recipe's recorded throughput."""
+    gain = to_float(outcome.get("actual_gain_pct"), 0.0)
+    measured = to_float(outcome.get("throughput_after"), 0.0)
+    recorded = to_float(outcome.get("expected_tput"), 0.0)
+    if recorded > 0.0 and measured < recorded * MIN_RECORDED_TPUT_FRACTION:
+        outcome["below_expected_throughput"] = True
+        log.warning(
+            "warm-replay REPRODUCED below the recipe's recorded throughput: measured=%.1f (recorded=%.1f, "
+            "under %.0f%% of it), gain=+%.2f%%; pushed warm_replay onto stack",
+            measured,
+            recorded,
+            MIN_RECORDED_TPUT_FRACTION * 100,
+            gain,
+        )
+        return
+    log.info(
+        "warm-replay REPRODUCED: measured=+%.2f%% (expected=+%.2f%%); pushed warm_replay onto stack",
+        gain,
+        to_float(outcome.get("expected_gain_pct"), 0.0),
+    )
 
 
 class _WarmReplaySettleMixin:
@@ -652,11 +679,7 @@ class _WarmReplaySettleMixin:
         # and the post-ruling mirror agree there is nothing adopted.
         state.warm_replay_outcome = outcome
         self._coord.writeback.validate(float(outcome["throughput_after"]), result, source="warm_replay")
-        log.info(
-            "warm-replay REPRODUCED: measured=+%.2f%% (expected=+%.2f%%); pushed warm_replay onto stack",
-            outcome["actual_gain_pct"],
-            to_float(outcome.get("expected_gain_pct"), 0.0),
-        )
+        _record_reproduced_replay(outcome)
         self._journal_warm_replay(result, task, outcome, warm_args)
         return self._conclude_warm_replay(outcome, Verdict.ADOPTED, clear_pending=True)
 
