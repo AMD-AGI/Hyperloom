@@ -12,14 +12,17 @@ which of them apply.
 Globally, on every backend including the default `geak`:
 
 - **`kernel_opt` and `gemm_tuning` are no longer model-issued.** Orchestration
-  can neither propose either action nor request `run_optimization` /
-  `run_gemm_tuning` of the kernel agent; both are refused as
-  `phase_incompatible`. The Coordinator dispatches each lane once at KERNEL
-  entry from a lane budget, the way the fusion lane already worked. `integrate` stays proposable, so draining the KEEP queue is still the
+  can neither delegate either action nor request `run_optimization` /
+  `run_gemm_tuning` of the kernel agent: a delegate of either action is refused
+  as `phase_incompatible`, and a request for `run_gemm_tuning` or
+  `run_optimization` as `request_kind`: the first is a Coordinator-owned lane
+  and the second has no handler. The Coordinator dispatches each lane
+  once at KERNEL entry from a lane budget, the way the fusion lane already
+  worked. `integrate` stays proposable, so draining the KEEP queue is still the
   model's job.
 
 On the `forge` KERNEL path only (`KERNEL_OPT_BACKEND_ORDER=forge`; the default
-`geak` backend hands to SWEEP before reaching any of these):
+`geak` backend hands to CYCLE_END before reaching any of these):
 
 - **Fusion authors one independent sibling patch per confirmed recipe** rather
   than a single combined patch.
