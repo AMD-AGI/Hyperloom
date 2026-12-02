@@ -280,7 +280,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--max-tokens", type=int, required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--metric-percentiles", required=True)
-    parser.add_argument("--result", type=Path, default=None)
+    parser.add_argument("--result", type=Path, required=True)
     return parser.parse_args(argv)
 
 
@@ -306,8 +306,7 @@ def main(argv: list[str]) -> int:
     args = _parse(argv)
     target = _target(args)
     prompts = request_order(read_prompts(args.dataset), args.num_prompts, args.seed)
-    # A pass that saves no result is the warmup, which sends fewer requests than a high concurrency by design.
-    if args.result is not None and args.max_concurrency > len(prompts):
+    if args.max_concurrency > len(prompts):
         print(
             f"WARNING: this pass sends {len(prompts)} prompts at concurrency {args.max_concurrency}: no more than "
             f"{len(prompts)} requests are ever in flight, so it does not measure that concurrency",
@@ -318,8 +317,7 @@ def main(argv: list[str]) -> int:
     metrics = summarize(sent.outputs, sent.duration, [float(p) for p in args.metric_percentiles.split(",")])
     refused = refusals(prompts, sent.outputs)
     verdict = outcome(args.num_prompts, int(metrics["completed"]), refused)
-    if args.result is not None:
-        args.result.write_text(json.dumps(_result(args, sent, metrics, verdict)), encoding=_ENCODING)
+    args.result.write_text(json.dumps(_result(args, sent, metrics, verdict)), encoding=_ENCODING)
     if verdict["status"] == "failed":
         why = f"; the server refused prompts of {args.dataset}: {', '.join(refused)}" if refused else ""
         print(f"FAIL: {verdict['failed']} of {verdict['requested']} requests failed{why}", file=sys.stderr)
