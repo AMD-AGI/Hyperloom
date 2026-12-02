@@ -60,7 +60,6 @@ from typing import Protocol
 
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.shared_storage import make_shared_dirs
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
 from hyperloom.orchestrator.specialists.agent_runner import (
     STATE_LOST,
@@ -96,6 +95,7 @@ from hyperloom_multibranch.contracts.blackboard.exhausted import exhausted_refus
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind, UsageSource
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, SpecialistTokens
+from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend
 from hyperloom_multibranch.specialist.following import (
     REROOT,
     Followed,
@@ -199,7 +199,9 @@ class DevLeaseHolder(Protocol):
 
 @dataclass(frozen=True)
 class AgentCommand:
-    """The agent CLI a specialist runs."""
+    """The agent CLI a specialist runs: the ``executable`` and ``model`` of one of
+    :data:`~hyperloom_multibranch.specialist.backends.BACKENDS`, which says how that CLI is found and started
+    (:attr:`cli`)."""
 
     backend: str
     executable: str
@@ -207,56 +209,30 @@ class AgentCommand:
     extra_args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.backend not in (AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX):
-            raise ValueError(f"a specialist runs claude or codex, not {self.backend!r}")
+        if self.backend not in BACKENDS:
+            raise ValueError(f"a specialist runs {' or '.join(BACKENDS)}, not {self.backend!r}")
+
+    @property
+    def cli(self) -> AgentBackend:
+        return BACKENDS[self.backend]
 
     @property
     def interactive(self) -> bool:
-        """Whether one CLI takes message after message on its stdin; codex exec reads one prompt and ends."""
-        return self.backend == AGENT_BACKEND_CLAUDE
+        """Whether one CLI takes message after message on its stdin."""
+        return self.cli.interactive
 
     def argv(self, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = "") -> tuple[str, ...]:
-        """The command line; the socket adds the MCP configuration. A Claude CLI starts the conversation
-        ``session_id``, or goes on with ``resume_id``; codex takes neither."""
-        if self.backend == AGENT_BACKEND_CODEX:
-            model = ("-m", self.model) if self.model else ()
-            bypass = "--dangerously-bypass-approvals-and-sandbox"
-            return (
-                self.executable,
-                "exec",
-                "--json",
-                "--skip-git-repo-check",
-                bypass,
-                "-C",
-                str(worktree),
-                *model,
-                *self.extra_args,
-                "-",
-            )
-        model = ("--model", self.model) if self.model else ()
-        role = ("--system-prompt-file", str(role_file))
-        conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
-        return (
-            self.executable,
-            "--print",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--permission-mode",
-            "bypassPermissions",
-            *role,
-            *model,
-            "--add-dir",
-            str(worktree),
-            *conversation,
-            *self.extra_args,
-        )
+        """The command line of a session; the socket adds the MCP configuration. A CLI that keeps conversations starts
+        the conversation ``session_id``, or goes on with ``resume_id``."""
+        return self.cli.session_argv(self, role_file, worktree, session_id=session_id, resume_id=resume_id)
+
+    def onboard_argv(self) -> tuple[str, ...]:
+        """The command line of one headless, read-only run; the prompt goes on stdin."""
+        return self.cli.onboard_argv(self)
 
     def stdin(self, role: str, prompt: str) -> str:
-        """What the CLI reads first: codex takes no system prompt file, so its role opens the prompt."""
+        """What the CLI reads first: one that reads a single prompt takes no system prompt file, so its role opens the
+        prompt."""
         return self.message(prompt) if self.interactive else f"{role}\n\n{prompt}"
 
     @staticmethod

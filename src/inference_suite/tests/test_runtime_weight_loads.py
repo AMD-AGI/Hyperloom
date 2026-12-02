@@ -108,7 +108,38 @@ def test_a_draft_sglang_runs_as_frozen_kv_mtp_or_cannot_read_reads_until_ready(t
     assert weight_loads((*eagle, "--speculative-draft-model-path", nextn), deepseek_v4) == 2
 
 
-@pytest.mark.parametrize("algorithm", ["DFLASH", "DSPARK", "MY_PLUGIN"])
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ("--speculative-algorithm", "DSPARK"),
+        ("--speculative-algorithm=dspark",),
+        ("--speculative-algo", "DSPARK", "--speculative-dspark-block-size", "5"),
+        ("--speculative_algorithm", "DSPARK", "--speculative_dspark_block_size=8", "--speculative-num-steps", "4"),
+    ],
+)
+def test_dspark_runs_one_draft_load_whatever_its_speculative_flags(deepseek_v4, flags) -> None:
+    assert weight_loads((*_SGLANG, *flags), deepseek_v4) == 2
+
+
+def test_the_measured_dspark_launch_stops_after_its_draft_load(tmp_path) -> None:
+    flash = _checkpoint(tmp_path, "dsv4-flash", "DeepseekV4ForCausalLM")
+    argv = (
+        "python",
+        "-m",
+        "sglang.launch_server",
+        "--model-path",
+        flash,
+        "--tp",
+        "2",
+        "--speculative-algorithm",
+        "DSPARK",
+        "--speculative-dspark-block-size",
+        "5",
+    )
+    assert weight_loads(argv, flash) == 2, "the measured case: target, then the DSpark draft, on every rank"
+
+
+@pytest.mark.parametrize("algorithm", ["DFLASH", "MY_PLUGIN"])
 def test_an_algorithm_whose_runners_are_not_known_reads_until_ready(deepseek_v4, algorithm) -> None:
     assert weight_loads((*_SGLANG, "--speculative-algorithm", algorithm), deepseek_v4) is None
 

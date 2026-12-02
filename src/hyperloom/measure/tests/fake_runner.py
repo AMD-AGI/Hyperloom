@@ -28,9 +28,6 @@ checks}`` signs what the runner says of its cards into the manifest; ``fake_note
 ``fake_phases: [[name, seconds], ...]`` states those phases, back to back, in the manifest's timing (``fake_phases_at``
 is the unix time the first begins, on this fake runner's own clock: 9000 by default); a runner that states none is
 the default.
-``fake_short_prompts: good`` leaves the outputs of a short-prompt check whose one process, the test's own server, behaves
-so, when the sheet asks for the check (``bad``: wrong for short prompts, ``drift``: one long prompt differs late, ``fail``:
-did not answer).
 ``fake_long_context: {broken: [family, ...], served: N}`` leaves the outputs of a long-context check whose server loses those
 task families (``niah``, ``tracking``, ``words``) and serves ``served`` tokens, when the sheet asks for the check.
 ``fake_reads_prompt_sets: true`` reads the prompt sets the sheet's checks name as the runner does before it starts a server
@@ -84,8 +81,6 @@ from hyperloom.measure.runner.service import Progress
 from hyperloom.measure.local import TestCallRefused, _validate_checks
 from hyperloom.measure.long_context import staging as long_context_staging
 from hyperloom.measure.long_context.tests.support import outputs_files as long_context_outputs
-from hyperloom.measure.short_prompts.staging import load_prompt_set
-from hyperloom.measure.short_prompts.tests.support import outputs_files
 from hyperloom.measure.socket import TestCall
 from hyperloom.measure.tests.run_dirs import run_dir_report
 from hyperloom.measure.spec import MeasurementSpec, fingerprint, spec_sha256
@@ -351,18 +346,6 @@ def _manifest(
     return document
 
 
-def _short_prompt_files(out: Path, spec: MeasurementSpec, config: dict[str, Any]) -> dict[str, bytes]:
-    """The outputs of the short-prompt check the sheet asks for, as the test's own server would leave them when it behaves
-    as ``fake_short_prompts`` (``good``, ``bad``, ``drift`` or ``fail``) says."""
-    plan = spec.procedure.short_prompts
-    if plan is None or "fake_short_prompts" not in config:
-        return {}
-    files = outputs_files(plan, config["fake_short_prompts"])
-    for relative, data in files.items():
-        _atomic(out / "files" / relative, data)
-    return files
-
-
 def _long_context_files(out: Path, spec: MeasurementSpec, config: dict[str, Any]) -> dict[str, bytes]:
     """The outputs of the long-context check the sheet asks for, as ``fake_long_context`` says its server behaved."""
     plan = spec.procedure.long_context
@@ -393,15 +376,10 @@ def _read_prompt_sets(spec: MeasurementSpec, root: Path) -> bytes:
         cwd=str(root),
         task_id=spec.request_id,
         kind=spec.kind,  # type: ignore[arg-type]
-        short_prompts=procedure.short_prompts,
         long_context=procedure.long_context,
     )
     _validate_checks(call)
     read: dict[str, Any] = {"cache": os.environ.get("HYPERLOOM_RUNNER_CACHE")}
-    if procedure.short_prompts is not None:
-        plan = procedure.short_prompts
-        prompts = load_prompt_set(plan, os.environ)
-        read["short_prompts"] = {"key": plan.prompt_set, "sha256": plan.prompts_sha256, "prompts": len(prompts)}
     if procedure.long_context is not None:
         plan = procedure.long_context
         prompts = long_context_staging.load_prompt_set(plan, os.environ)
@@ -420,7 +398,6 @@ def _publish(
 ) -> None:
     key = signing.load_private_key(Path(os.environ["HYPERLOOM_SIGNING_KEY_FILE"]))
     files = _write_files(out, config, mode)
-    files.update(_short_prompt_files(out, spec, config))
     files.update(_long_context_files(out, spec, config))
     if read is not None:
         _atomic(out / "files" / PROMPT_SETS_READ, read)

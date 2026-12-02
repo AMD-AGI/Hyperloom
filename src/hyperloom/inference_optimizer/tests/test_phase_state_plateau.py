@@ -351,11 +351,10 @@ def test_a_hot_kernel_a_backend_patched_stops_holding_kernel():
     assert kernel_work_pending(state) is False
 
 
-@pytest.mark.parametrize("status", ["no_gain", "timeout"])
-def test_geak_terminal_exits_kernel_ignoring_per_kernel_pending_work(status, monkeypatch):
+def test_geak_no_gain_exits_kernel_ignoring_per_kernel_pending_work(monkeypatch):
     state = _skip_to_sweep_state("KERNEL_AGENT")
     state.kernel_optimizer = "geak"
-    state.geak_result = {"status": status}
+    state.geak_result = {"status": "no_gain"}
     monkeypatch.setattr(kernel_decisions, "untried_hot_reusable_kernels", lambda state: ["k017"])
 
     assert kernel_work_pending(state) is False
@@ -364,6 +363,29 @@ def test_geak_terminal_exits_kernel_ignoring_per_kernel_pending_work(status, mon
     target, reason, _ = out
     assert target == PHASE_CYCLE_END
     assert reason == "kernel_no_more_leverage"
+
+
+def test_a_timed_out_geak_run_exits_kernel_as_geak_failed_not_as_no_leverage(monkeypatch):
+    state = _skip_to_sweep_state("KERNEL_AGENT")
+    state.kernel_optimizer = "geak"
+    state.geak_result = {
+        "status": "timeout",
+        "error_class": "timeout",
+        "error": "no workflow return within the 25923s budget (furthest phase on disk: search)",
+    }
+    monkeypatch.setattr(kernel_decisions, "untried_hot_reusable_kernels", lambda state: ["k017"])
+
+    assert kernel_work_pending(state) is False
+    target, reason, evidence = compute_next_phase(state, flags=PhaseFlags(kernel_enabled=True))
+    evidence.pop("predicate_inputs")
+
+    assert target == PHASE_CYCLE_END
+    assert reason == "kernel_geak_failed"
+    assert evidence == {
+        "geak_status": "timeout",
+        "error_class": "timeout",
+        "error": "no workflow return within the 25923s budget (furthest phase on disk: search)",
+    }
 
 
 def test_a_failed_geak_run_exits_kernel_with_its_error():

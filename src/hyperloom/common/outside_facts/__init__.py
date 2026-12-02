@@ -83,6 +83,8 @@ __all__ = [
     "KFD_ROOT",
     "KFD_VRAM_PREFIX",
     "LLAMACPP_BACKEND_OPS",
+    "LONG_CONTEXT_CHECK",
+    "LONG_CONTEXT_TOUCH",
     "NATIVE_AUX_MODEL_FLAGS",
     "NATIVE_SERVING",
     "NATIVE_TIMING_LINES",
@@ -93,8 +95,6 @@ __all__ = [
     "SGLANG_CUDA_GRAPH_CAPTURE_END",
     "SGLANG_IMAGE_AITER_CONFIGS",
     "SGLANG_IMAGE_WORKSPACE",
-    "SHORT_PROMPT_CHECK",
-    "SHORT_PROMPT_TOUCH",
     "TORCH_MEMORY_SNAPSHOT_FRAME",
     "TORCH_SYMBOLIZE_BY_LOADER",
     "TORCH_SYMBOLIZE_MODE_ENV",
@@ -211,8 +211,9 @@ AITER_TUNED_HIT_MARKER = _PACK.pattern("aiter_tuned_hit_marker")
 
 SGLANG_CUDA_GRAPH_CAPTURE_END = _PACK.pattern("sglang_cuda_graph_capture_end")
 
-SHORT_PROMPT_CHECK = _PACK.names("short_prompt_check", "max_new_tokens", "phase_cap_sec", "always_purposes")
-SHORT_PROMPT_TOUCH = _PACK.pattern("short_prompt_touch")
+# The entries keep the ids they had while the short-prompt check also read them, so a pack written then still loads.
+LONG_CONTEXT_CHECK = _PACK.names("short_prompt_check", "always_purposes")
+LONG_CONTEXT_TOUCH = _PACK.pattern("short_prompt_touch")
 
 _image = _PACK.names("sglang_image_layout", "workspace", "aiter_configs")
 SGLANG_IMAGE_WORKSPACE = _image["workspace"]

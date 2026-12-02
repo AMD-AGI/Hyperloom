@@ -13,6 +13,7 @@ and backend, and that its result records the cache states.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import stat
 from dataclasses import replace
@@ -36,6 +37,7 @@ from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanne
 from hyperloom_multibranch.toolbox.tests.test_hosted_toolbox import _toolbox
 
 _DAY = 24 * 3600
+_TOOLBOX_LOGGER = "hyperloom_multibranch.toolbox.hosted_toolbox"
 
 
 def _options(**changed) -> HostedOptions:
@@ -48,6 +50,35 @@ def test_a_host_that_names_no_store_publishes_nothing(tmp_path: Path, monkeypatc
     toolbox = _toolbox(None, tmp_path)
 
     assert toolbox.backend._config.jit_store is None, "a hosted host has no default: its tests could not read it"
+
+
+def test_a_host_that_names_no_store_says_in_its_log_that_it_serves_no_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without the line a session that serves nothing cannot be told from one whose runners never asked."""
+    monkeypatch.delenv(JIT_STORE_ENV, raising=False)
+    caplog.set_level(logging.INFO, logger=_TOOLBOX_LOGGER)
+
+    _toolbox(None, tmp_path)
+
+    (line,) = [record for record in caplog.records if record.getMessage().startswith("jit cache:")]
+    assert line.levelno == logging.INFO
+    assert line.getMessage() == f"jit cache: off ({JIT_STORE_ENV} not set)"
+
+
+def test_a_host_serving_a_store_names_it_in_its_log_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv(JIT_STORE_ENV, str(tmp_path / "jit-store"))
+    caplog.set_level(logging.INFO, logger=_TOOLBOX_LOGGER)
+
+    _toolbox(None, tmp_path)
+
+    lines = [record for record in caplog.records if record.getMessage().startswith("jit cache: serving")]
+    assert [(r.levelno, r.getMessage()) for r in lines] == [
+        (logging.INFO, f"jit cache: serving runners from {tmp_path / 'jit-store'}")
+    ]
+    assert "jit cache: off" not in caplog.text
 
 
 def test_the_store_the_host_environment_names_is_made_this_accounts_and_published_to(
@@ -82,6 +113,7 @@ def test_a_store_its_group_or_others_can_write_is_not_published_to_and_the_sessi
     store.mkdir()
     store.chmod(mode)
     monkeypatch.setenv(JIT_STORE_ENV, str(store))
+    caplog.set_level(logging.INFO)
 
     toolbox = _toolbox(None, tmp_path)
 
@@ -109,6 +141,7 @@ def test_a_store_that_cannot_be_made_is_refused_like_one_the_check_refuses_and_t
 
         monkeypatch.setattr("hyperloom_multibranch.toolbox.jit_store.private_jit_store", unwritable)
     monkeypatch.setenv(JIT_STORE_ENV, str(store))
+    caplog.set_level(logging.INFO)
 
     toolbox = _toolbox(None, tmp_path)
 

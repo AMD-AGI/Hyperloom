@@ -27,7 +27,6 @@ import dataclasses
 import json
 import os
 import shutil
-import sys
 import tempfile
 import threading
 import time
@@ -52,42 +51,28 @@ from hyperloom.common.outside_facts import (
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, LONG_CONTEXT_REAL_ACCEPTANCE
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.measure.attachments import AttachmentError, place_attachments, substitute
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
-from hyperloom.measure.compile import CompiledEnvironment, LocalBlobStore
-from hyperloom.measure.jit.native.config import store_from_environment
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.failures import (
     Disposition,
     decides_test,
 )
 from hyperloom.measure.farm import (
     FarmError,
-    build_farm,
-    built_roots,
-    inherited_environment,
-    lay_profile_patch,
-    patched_sources,
-    patches_aiter_sources,
-    place_farm,
     place_host_copies,
-    record_unpatched,
-    server_python,
-    verify_farm,
 )
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
 from hyperloom.measure.framework.rows import RowsOnlyRefused
 from hyperloom.measure.long_context.held import (
-    HeldAnswers,
     HeldChecks,
     HeldServer,
     long_context_unheld,
-    not_held,
     run_held_checks,
     served_by,
 )
 from hyperloom.measure.local_outcome import ACCURACY, Run, ended, is_failure, stamped_phases, test_failed
 from hyperloom.measure.long_context import staging as long_context_staging
+from hyperloom.measure.long_context.prompts import PromptSetError
+from hyperloom.measure.long_context.rounds import Serving
 from hyperloom.measure.phases import (
     JIT_CACHE,
     KERNEL_TABLES,
@@ -105,11 +90,7 @@ from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP, RoundShape
 from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
-from hyperloom.measure.short_prompts.rounds import Serving, write_answered
-from hyperloom.measure.short_prompts.staging import load_prompt_set
-from hyperloom.measure.short_prompts.prompts import PromptSetError
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
-from hyperloom.measure.spec import Attachment, EnvRoot as SpecEnvRoot
 from hyperloom.orchestrator.actions.executors import (
     BOOT_BUDGET_ENV,
     CHECK_SERVER_ENVS,
@@ -165,8 +146,6 @@ _BENCH_ENVS = {ENV_RUN_EVAL: "false"}
 #: The evaluation round runs no bench: InferenceX's ``run_benchmark_serving`` returns before it on ``EVAL_ONLY``, a
 #: client-only knob (an ``EVAL_*`` name).
 _EVAL_ENVS = {ENV_RUN_EVAL: "true", ENV_EVAL_ONLY: "true"}
-#: What a test that failed records in place of the short-prompt check it would have run.
-_CHECK_SKIPPED = "short_prompt_check skipped: test failed"
 _LONG_CONTEXT_SKIPPED = "long_context_check skipped: test failed"
 _NOT_HELD = "the test's server was not held up for the check (its framework's lifecycle cannot hold one)"
 _NOT_CHECKED = "the test's server was not held up for the check (an AgentX test holds no server for it)"
@@ -241,7 +220,6 @@ def _measure(call: TestCall, phases: PhaseRecorder, tracer: _Tracer | None, note
     """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
     profile, when it can be given the points (a note says why not)."""
     with (
-        _rebuilt_environment(call, notes) as call,
         _framework_tables(call) as private,
         _patched_server(private.call) as call,
     ):
@@ -323,19 +301,15 @@ def _validate_profile(call: TestCall) -> None:
 def _validate_checks(call: TestCall) -> None:
     """An accuracy check needs a test that measures and a staged prompt set that is the one the call names; a test that
     would only find out after its rounds is refused before any server starts."""
-    checks = (
-        (call.short_prompts, "short-prompt consistency check", "short-prompt set", load_prompt_set),
-        (call.long_context, "long-context check", "long-context set", long_context_staging.load_prompt_set),
-    )
-    for plan, check, prompt_set, load in checks:
-        if plan is None:
-            continue
-        if call.kind in (_PROFILE, _REPRO):
-            raise TestCallRefused(f"a {call.kind} test does not run the {check}")
-        try:
-            load(plan, os.environ)  # type: ignore[arg-type]
-        except PromptSetError as exc:
-            raise TestCallRefused(f"the {prompt_set} {plan.prompt_set} cannot be used: {exc}") from exc
+    plan = call.long_context
+    if plan is None:
+        return
+    if call.kind in (_PROFILE, _REPRO):
+        raise TestCallRefused(f"a {call.kind} test does not run the long-context check")
+    try:
+        long_context_staging.load_prompt_set(plan, os.environ)
+    except PromptSetError as exc:
+        raise TestCallRefused(f"the long-context set {plan.prompt_set} cannot be used: {exc}") from exc
 
 
 def _validate_repro(call: TestCall) -> None:
@@ -383,75 +357,6 @@ def _patched_server(call: TestCall) -> Iterator[TestCall]:
         yield dataclasses.replace(call, points=points)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-
-
-# --- the rebuilt environment --------------------------------------------------------------------------------------
-
-
-@contextlib.contextmanager
-def _rebuilt_environment(call: TestCall, notes: list[str]) -> Iterator[TestCall]:
-    """The call to run: when its environment is a compiled one with changes, the points name a rebuilt framework.
-
-    The farm and the attachments are made the way the runner makes them, from the same blob store the compile wrote
-    to, so a patched test measures the rebuilt framework here as it does in a sandbox. A test on the image as it is
-    runs unchanged. A profile whose patch cannot be laid in the rebuilt framework says so in ``notes`` and its points.
-    """
-    environment = call.environment
-    if not isinstance(environment, CompiledEnvironment) or environment.is_base:
-        yield call
-        return
-    work = Path(tempfile.mkdtemp(prefix="hl-farm-"))
-    try:
-        yield _rebuilt_call(call, environment, work, notes)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-
-
-def _rebuilt_call(call: TestCall, environment: CompiledEnvironment, work: Path, notes: list[str]) -> TestCall:
-    if call.jit is None and patches_aiter_sources(environment.roots):
-        raise TestCallRefused(
-            "the patch changes aiter's csrc or hsa, which is measured only by building the modules it touches in the "
-            "test's own JIT directory (a runner's JIT session), and this call has none: the image's prebuilt modules "
-            "would run instead"
-        )
-    store = LocalBlobStore(environment.blob_root)
-
-    def read_blob(address: str) -> bytes:
-        return store.get(address.removeprefix("sha256:"))
-
-    try:
-        attachments = [Attachment(a.id, a.kind, f"sha256:{a.sha256}", "0" * 64) for a in environment.attachments]
-        placed = place_attachments(attachments, work / "attach", read_blob)
-        python = server_python(_point_config(call.points[0]), default=sys.executable)
-        roots = [SpecEnvRoot.parse(root.to_document(), "environment.roots") for root in environment.roots]
-        inherited = inherited_environment(os.environ, call.env_overrides, call.unset_envs)
-        roots = built_roots(roots, _builds(environment))
-        farm = build_farm(roots, work / "farm", python=python, read_blob=read_blob, inherited=inherited)
-        unpatched = lay_profile_patch(farm, _point_config(call.points[0])) if call.kind == _PROFILE else None
-        if unpatched and unpatched not in notes:
-            notes.append(unpatched)
-        points = []
-        for index, point in enumerate(call.points):
-            config = yaml.safe_load(substitute(Path(point).read_text(encoding=_UTF8), placed)) or {}
-            target = work / f"point_{index}.yaml"
-            target.write_text(yaml.safe_dump(config, sort_keys=False), encoding=_UTF8)
-            if unpatched:
-                record_unpatched(target)
-            if farm is not None:
-                verify_farm(farm, place_farm(target, farm, inherited), python=python, cwd=work)
-            points.append(target)
-    except (AttachmentError, FarmError, NativeLayError, OSError, ValueError) as exc:
-        raise TestCallRefused(f"the compiled environment cannot be rebuilt here: {exc}") from exc
-    return dataclasses.replace(
-        call, points=tuple(points), framework_changed=farm is not None, patched_sources=patched_sources(farm)
-    )
-
-
-def _builds(environment: CompiledEnvironment) -> SheetBuilds | None:
-    """The ready builds of the environment's runtime roots, read from the store this process's environment names."""
-    named = tuple(NamedBuild(r.root_id, r.key, r.manifest_sha256) for r in environment.build_refs)
-    image = environment.base_image_digest.rsplit("@", 1)[-1]
-    return sheet_builds(named, store_from_environment(os.environ) if named else None, image)
 
 
 # --- the process environment --------------------------------------------------------------------------------------
@@ -617,8 +522,7 @@ def _warms(warmup: int | None) -> bool:
 def _checks_held(call: TestCall) -> bool:
     """Whether the test runs an accuracy check, which asks the test's own server before its teardown; a point that holds
     none (``BenchmarkPoint.holds_accuracy_checks``) has its planned checks recorded as not held."""
-    planned = call.short_prompts is not None or call.long_context is not None
-    return planned and _point(call.points[0]).holds_accuracy_checks
+    return call.long_context is not None and _point(call.points[0]).holds_accuracy_checks
 
 
 def _agentx_check_server(call: TestCall) -> str | None:
@@ -685,17 +589,15 @@ async def _held_checks(run: Run, lifecycle: _Lifecycle) -> None:
     call = run.call
     if not _checks_held(call) or run.stopped_rc is not None or test_failed(run):
         return
-    run.held = await _ask_held(run, lifecycle, _held_checks_of(call))
+    await _ask_held(run, lifecycle, _held_checks_of(call))
 
 
-async def _ask_held(run: Run, lifecycle: _Lifecycle, checks: HeldChecks) -> HeldAnswers:
+async def _ask_held(run: Run, lifecycle: _Lifecycle, checks: HeldChecks) -> None:
     """Ask ``checks`` of the server up on the lifecycle's port; the flush's note goes on the test."""
     serving = Serving(f"http://127.0.0.1:{lifecycle.port}", _model_of(run.call))
     server = HeldServer(serving, lifecycle.framework, lambda: run.stopped_rc is not None)
-    held = await run_held_checks(checks, server, run.phases)
-    run.notes.append(held.flush)
+    run.notes.append(await run_held_checks(checks, server, run.phases))
     run.long_context_ran = checks.long_context is not None
-    return held
 
 
 async def _agentx_long_context(run: Run, lifecycle: _Lifecycle) -> None:
@@ -704,13 +606,12 @@ async def _agentx_long_context(run: Run, lifecycle: _Lifecycle) -> None:
     Without a golden layer it asks the measured server, which that round left up. With one, the measured server is down
     by now, and a check server boots on the same cards, port and pid directory from the measured launch less the golden
     layer's acceptance simulation (``CHECK_SERVER_ENVS``), bounded by the point's boot timeout; one that does not come up,
-    a stop of the run included, makes the check ``incomplete`` with why and never fails the measured test. The
-    short-prompt check stays unheld either way.
+    a stop of the run included, makes the check ``incomplete`` with why and never fails the measured test.
     """
     server = _agentx_check_server(run.call)
     if server is None or run.stopped_rc is not None or test_failed(run):
         return
-    checks = dataclasses.replace(_held_checks_of(run.call), short_prompts=None, server=server)
+    checks = dataclasses.replace(_held_checks_of(run.call), server=server)
     if server == LONG_CONTEXT_HELD:
         await _ask_held(run, lifecycle, checks)
         return
@@ -736,8 +637,6 @@ def _runner_of(call: TestCall) -> Callable[[Run], Awaitable[None]]:
     if call.kind == _REPRO:
         return _repro
     rounds = _sweep if call.prep == "conc_sweep" else _single
-    if call.short_prompts is not None:
-        rounds = _then_check(rounds, _short_prompts, _CHECK_SKIPPED)
     if call.long_context is not None:
         rounds = _then_check(rounds, _long_context_unheld, _LONG_CONTEXT_SKIPPED)
     return rounds
@@ -912,14 +811,6 @@ def _model_of(call: TestCall) -> str:
     return _point(call.points[0]).model
 
 
-async def _short_prompts(run: Run) -> None:
-    """Write the short-prompt check: the test's own server's answers, or why it gave none; a failure of the check is the
-    check's (``outputs.json`` says), never the test's."""
-    first = run.held.short if run.held is not None else not_held(_held_checks_of(run.call), _unheld_reason(run.call))
-    if first is not None:
-        write_answered(first, Path(run.call.output_dir))
-
-
 async def _long_context_unheld(run: Run) -> None:
     """The long-context check of a test whose server was not held up for it (one that was ran it there)."""
     if not run.long_context_ran:
@@ -932,7 +823,7 @@ def _unheld_reason(call: TestCall) -> str:
 
 def _held_checks_of(call: TestCall) -> HeldChecks:
     served = served_by(*launch_carriers(_point_config(call.points[0])))
-    return HeldChecks(call.short_prompts, call.long_context, Path(call.output_dir), served)
+    return HeldChecks(call.long_context, Path(call.output_dir), served)
 
 
 def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:

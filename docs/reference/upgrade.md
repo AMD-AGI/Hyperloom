@@ -45,6 +45,51 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ## Upgrading from 1.2.x
 
+### Required: finish in-flight sessions before upgrading
+
+A session is resumed by the release that wrote it. `hyperloom optimize
+--resume-from`, `hyperloom recover`, `hyperloom-multibranch run --resume` and
+`final-only`, a restart of a hosted run and `kernelforge forge-loop --resume`
+are not supported on a session an earlier release wrote: finish it under that
+release, or start a new one.
+
+`optimize --resume-from` and `recover` refuse a session whose
+`storage/coordinator.db` another release wrote, 1.2.0's included, before
+anything is read from its state or written to it, exit 2:
+
+```text
+ERROR: --resume-from coordinator.db was written by another Hyperloom release (table events: columns in_reply_to differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
+```
+
+Each table of the database is compared with the one this release creates; no
+version is recorded, so the refusal follows any change of a table. The session's
+storage connection raises the same error for such a database and changes none
+of its rows; a tool that reads the file with a plain SQLite connection, such as
+`hyperloom session events`, is not refused. A session recorded at a phase this release does not have is refused with
+the phase machine's message.
+
+`hyperloom-multibranch final-only` and `run --resume` refuse a multi-branch
+session whose `MB-manifest.json` records another tree (`code_version`: the
+package version and the commit), 1.2.0's included, before anything is written
+to it, exit 2:
+
+```text
+hyperloom-multibranch: error: the session in SESSION_DIR was written by Hyperloom 1.2.0 at commit 'COMMIT' and this is VERSION at commit 'COMMIT'. A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session.
+```
+
+A restart of a hosted run that takes such a session over ends the run with the
+same reason in a final `exit.json`, exit 2. The commit is compared because the
+package version alone does not tell two trees apart: it is 1.2.0 at the release
+tag and after it.
+
+Nothing else is compared, so these are not refused:
+
+* A session measured under other measurement semantics whose database this
+  release could have written is admitted, and new candidates are graded against
+  the baseline and the KEEPs the earlier tree measured. 1.2.0 and this release
+  measure alike.
+* A `state.json` another tree wrote beside such a database loads with the keys
+  this release does not know dropped.
 ### Required: a kernel phase on a gfx1100 card needs a GEAK that names it
 
 With the kernel phase on, a start or resume on a gfx1100 card now exits with
@@ -141,7 +186,7 @@ ran the single-session flow; that default is gone.
   unknown argument, exit 2 with `unrecognized arguments`. Drop them.
   `HYPERLOOM_MANIFEST` and `HYPERLOOM_MANIFEST_OVERRIDES` are no longer read,
   and a session's `plugs.resolved.json` is no longer written or read back on
-  `--resume-from`; an old session that has one resumes and ignores it.
+  `--resume-from`.
 * `HYPERLOOM_EVENTS_DIR`, `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and
   `HYPERLOOM_MCP_TOKEN` are no longer read or checked; a host may stop
   setting them (any value is accepted and removed from the environment of
@@ -179,8 +224,7 @@ empty list on every reviewed phase proposal. Consumers that read it should stop.
 `state.json` no longer carries `policy_denial_history` or
 `policy_denial_streak`, the Orchestration prompt no longer has a
 `=== Recent policy denials ===` block, and the `why_denied` context tool is
-removed. A session written by an earlier release still resumes: the two keys
-are dropped on load. A denial is still recorded where it was read from before:
+removed. A denial is still recorded where it was read from before:
 as a `policy_denied` observation in the denied agent's inbox, as a `denials`
 row on the phase event in `session_breakdown.json`, and as a
 `PolicyGate denied intent` warning in the log. Anything that read the two
@@ -831,12 +875,41 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
 
+### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
+
+No test runs the short-prompt check any more. What it wrote is gone, and
+what asked for it is ignored, so nothing fails; a consumer of yours that reads
+the removed outputs should stop.
+
+* `HYPERLOOM_SHORT_PROMPTS` is no longer read and is silently ignored, so drop
+  it. `HYPERLOOM_LONG_CONTEXT` and the long-context check are unchanged.
+* `python -m hyperloom.measure.short_prompts.build` is removed and fails with
+  `No module named`; drop it from a cluster's setup. Prompt sets it staged in
+  the runner cache (`evalsets/short-prompts-*`) are no longer read and may be
+  deleted.
+* A test result no longer carries `short_prompt_consistency`, its bundle no
+  longer holds `short_prompts/outputs.json`, its phases no longer include
+  `short_prompts`, and the session directory no longer gains
+  `short_prompt_pool.jsonl`. A result an earlier build wrote still loads, the
+  key ignored.
+* An instruction sheet's `procedure.short_prompts` and a test request's
+  `consistency_check` are read and ignored. The local and hosted toolbox
+  builders no longer take a `short_prompts` option.
+* A retraction (an autonomous branch's import that undoes a change) now
+  counts when its forced long-context check ran to the end; it no longer
+  needs a short-prompt check too.
+* A rule pack named by `HYPERLOOM_RULE_PACK` still loads: the
+  `short_prompt_check` and `short_prompt_touch` entries keep their ids and
+  now say when the long-context check runs. Their `max_new_tokens` and
+  `phase_cap_sec` names are no longer read and may be dropped.
+
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 
 A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`
 or `extend_lease_bounds`; an explore result no longer skips a variant as
 `compatibility_filter` for a model-class flag; and a specialist result no
 longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
+
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
@@ -864,15 +937,17 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
 The session database loses the `lane_capacity` and `round_events` tables, the
 `in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
 entries below say what replaces each), and there are no in-place migrations.
-`storage/coordinator.db` now records schema version 9, and `--resume-from`
-refuses a session an earlier release wrote before anything is read from its
-state or written to it, exit 2:
+`--resume-from` refuses a session an earlier release wrote before anything is
+read from its state or written to it, exit 2, naming the first table that
+differs:
 
 ```text
-ERROR: --resume-from coordinator.db is at schema version 8, older than this build's 9: sessions created before this release cannot be resumed. Finish the session under the build that started it, or start a new session.
+ERROR: --resume-from coordinator.db was written by another Hyperloom release (table events: columns in_reply_to differ). A session is resumed only by the release that wrote it: finish it under that release, or start a new session.
 ```
 
-`hyperloom recover` refuses such a session with the same reason.
+`hyperloom recover` refuses such a session with the same reason. No version is
+recorded in the database; see *Required: finish in-flight sessions before
+upgrading* above.
 
 ### Recommended: stop matching the `role` and `custom_specialist_only` denial rules
 
@@ -1981,20 +2056,9 @@ the tool directly must pass the root its output lands under
 
 ### Required: sessions created before this release do not resume
 
-Every session's `storage/coordinator.db` now records schema version 8, and
-there are no in-place migrations. `optimize --resume-from` on a session whose
-database records an older version, which is every session started by 1.1.5 or
-earlier, exits 2 at resume admission, before `state.json` or the database is
-touched:
-
-```text
-ERROR: --resume-from coordinator.db is at schema version 7, older than this build's 8:
-sessions created before this release cannot be resumed. Finish the session under the
-build that started it, or start a new session.
-```
-
-Opening such a database through the coordinator storage raises the same
-message without writing to it. The legacy shapes the old migrations handled
+The layout of a session's `storage/coordinator.db` changed and there are no
+in-place migrations, so `optimize --resume-from` is not supported on a session
+started by 1.1.5 or earlier. The legacy shapes the old migrations handled
 (`events.priority`, a `leases` table without `owner_scope`, `state.json`
 without `elapsed_charged_sec` or `phase_elapsed_totals`, manifests without
 `workflow_contract_version`) are no longer read. Finish in-flight sessions
@@ -2312,12 +2376,9 @@ For any minor or patch upgrade:
    ```bash
    kernel_agent_env_file="$(. "$REPO_ROOT/hyperloom/inference_optimizer/assets/runtime_env.sh"; runtime_env_kernel_agent_env_path)" && . "$kernel_agent_env_file"
    ```
-4. To resume an ongoing session across the upgrade, first check the target
-   release's upgrade section: a release that raises the `coordinator.db`
-   schema version (1.1.x → this release does) refuses sessions started before
-   it, so finish those under the build that started them. Otherwise verify
-   `manifest.json`, `state.json` and `storage/coordinator.db` are intact, then run
-   `python -m hyperloom optimize --resume-from "$SESSION_DIR"`.
+4. Finish ongoing sessions before the upgrade: a session is resumed by the
+   release that wrote it, and resuming one an earlier release wrote is not
+   supported.
 
 Upgrades do not move storage or rewrite historical sessions.
 

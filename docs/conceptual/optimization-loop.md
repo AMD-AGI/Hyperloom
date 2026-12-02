@@ -628,7 +628,8 @@ look very different from Orchestration's side:
   whole-pipeline GEAK e2e run, which then sets the
   `kernel_no_more_leverage` exit. When the run produces no win, the phase machine
   exits immediately and the phase closes without Orchestration ever
-  taking a turn in it.
+  taking a turn in it. A run that ends in `error` or `timeout` exits as
+  `kernel_geak_failed`, with its status in the evidence.
 - **On a GEAK win**, the same `kernel_agent` task re-measures the candidate on
   the orchestrator's own harness under the lanes it already holds, and writes
   the headline from that measurement before it returns. A candidate whose
