@@ -53,6 +53,14 @@ PARENT = "c0"
 BAD_DELTA = RecipeDelta(config=ConfigDelta(server_args="--does-not-compile"))
 
 
+async def settled_result(toolbox: RealToolbox, request_id: str, timeout_sec: float = 60) -> TestResult:
+    """The result ``toolbox`` recorded for ``request_id``, read once its queue has drained."""
+    await asyncio.wait_for(toolbox.drain(), timeout_sec)
+    entry = toolbox._log.get(request_id)
+    assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
+    return TestResult.from_document(entry.outcome["result"])
+
+
 def delta(server_args: str = "--max-num-seqs 256") -> RecipeDelta:
     return RecipeDelta(config=ConfigDelta(server_args=server_args))
 
@@ -187,6 +195,12 @@ class Rig:
     blackboard: LocalBlackboard
     root: Path
     clock: Callable[[], float]
+
+    async def submit_drain(self, request: TestRequest) -> str:
+        """Submits ``request`` and waits until the toolbox has nothing left to run; the id of the request."""
+        request_id = await self.toolbox.submit_test(request)
+        await self.toolbox.drain()
+        return request_id
 
     def open_blackboard(self, role: Role, branch: str = "", name: str = "") -> LocalBlackboard:
         return LocalBlackboard(

@@ -21,6 +21,7 @@ from hyperloom.measure.long_context.resolve import staged_set
 from hyperloom.measure.long_context.staging import KEY_PREFIX, load_prompt_set, stage_entry
 from hyperloom.measure.long_context.tasks import build_prompts
 from hyperloom.measure.long_context.tests.support import LENGTH, PROMPTS, encode, prompt_set, staged_plan
+from hyperloom_common.tests.fs_modes import umasked
 
 TOKENIZER = {"fake": "0" * 64}
 #: The bound a set is built under, written out (the oracle does not follow the code's constant).
@@ -260,11 +261,8 @@ def test_the_directory_of_sets_in_a_shared_runner_cache_is_one_the_group_can_sta
     cache = tmp_path / "cache"
     cache.mkdir()
     cache.chmod(0o2775)  # a cache set up to be shared by the accounts of one group
-    previous = os.umask(0o022)
-    try:
+    with umasked(0o022):
         entry = stage_entry(cache, prompt_set(), {"seed": 1, "length": LENGTH, "tokenizer": {"fake": "0" * 64}})
-    finally:
-        os.umask(previous)
 
     assert stat.S_IMODE(os.stat(cache / "evalsets").st_mode) == 0o2775
     assert entry.path.is_dir() and stat.S_IMODE(os.stat(entry.path).st_mode) & 0o005 == 0o005, "every runner reads it"

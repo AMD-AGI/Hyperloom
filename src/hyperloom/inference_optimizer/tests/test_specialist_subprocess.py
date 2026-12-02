@@ -2285,6 +2285,27 @@ def _forge_a_pre_image(worktree: Path, workspace: Path, objects: Path) -> str:
     return commit
 
 
+async def _run_claude_in(tmp_path: Path, base: Path, wt: Path, task_id: str, **spawn: Any) -> Any:
+    """What the dispatcher makes of a stand-in claude that only writes its done file in workspace ``tmp_path / "ws"``
+    over the worktree ``wt`` of ``base``."""
+    cli = make_fake_claude(tmp_path / "bin", behavior="done_only")
+    disp = SpecialistSubprocessDispatcher(
+        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
+    )
+    return await disp.run(
+        SpecialistSpawn(
+            task_id=task_id,
+            workspace=tmp_path / "ws",
+            worktree=wt,
+            worktree_base=base,
+            system_prompt="sys",
+            user_prompt="usr",
+            deadline=Deadline.after(60.0),
+            **spawn,
+        )
+    )
+
+
 async def test_a_retry_in_a_reused_worktree_reads_its_pre_image_through_the_recorded_admin_dir(tmp_path: Path):
     base, wt = _make_git_worktree_pair(tmp_path)
     admin = recorded_admin_dir(base, wt)
@@ -2294,22 +2315,8 @@ async def test_a_retry_in_a_reused_worktree_reads_its_pre_image_through_the_reco
     forged = _forge_a_pre_image(wt, workspace, base / ".git" / "objects")
     assert worktree_head(wt) == forged  # the worktree's .git would hand the app the earlier run's pre-image
     (wt / "mod.py").write_text("new = 2\n", encoding="utf-8")
-    cli = make_fake_claude(tmp_path / "bin", behavior="done_only")
-    disp = SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
-    )
-    spawn = SpecialistSpawn(
-        task_id="t-retry",
-        workspace=workspace,
-        worktree=wt,
-        worktree_base=base,
-        system_prompt="sys",
-        user_prompt="usr",
-        deadline=Deadline.after(60.0),
-        worktree_admin=admin,
-    )
 
-    result = await disp.run(spawn)
+    result = await _run_claude_in(tmp_path, base, wt, "t-retry", worktree_admin=admin)
 
     assert len(result.patches) == 1 and worktree_head(wt, admin=admin) == head
     patch = Path(result.patches[0]).read_text(encoding="utf-8")
@@ -2318,23 +2325,9 @@ async def test_a_retry_in_a_reused_worktree_reads_its_pre_image_through_the_reco
 
 async def test_a_worktree_without_a_recorded_admin_dir_is_not_harvested_by_git(tmp_path: Path):
     base, wt = _make_git_worktree_pair(tmp_path)
-    workspace = tmp_path / "ws"
-    cli = make_fake_claude(tmp_path / "bin", behavior="done_only")
     (wt / "mod.py").write_text("new = 2\n", encoding="utf-8")
-    disp = SpecialistSubprocessDispatcher(
-        SpecialistSubprocessConfig(agent_backend="claude", claude_executable=str(cli), poll_interval_seconds=0.05)
-    )
-    spawn = SpecialistSpawn(
-        task_id="t-no-admin",
-        workspace=workspace,
-        worktree=wt,
-        worktree_base=base,
-        system_prompt="sys",
-        user_prompt="usr",
-        deadline=Deadline.after(60.0),
-    )
 
-    result = await disp.run(spawn)
+    result = await _run_claude_in(tmp_path, base, wt, "t-no-admin")
 
     assert result.done_payload is not None
     assert result.patches == [] and result.patch_roots == {}

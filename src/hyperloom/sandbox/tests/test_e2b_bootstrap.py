@@ -16,7 +16,6 @@ import json
 import shutil
 import socket
 import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from hyperloom.measure.runner.tests.bootstrap_rig import PROBE_FILE, Rig, copy_c
 from hyperloom.sandbox.e2b import E2BSandboxProvider
 from hyperloom.sandbox.socket import Sandbox
 from hyperloom.sandbox.tests.e2b_standin import StandIn, StandInTemplate, interpreter_binds, without_network
+from hyperloom_common.tests.host_processes import read_when_present
 
 _SPEC = b'{"id": 3}'
 #: Connects to the host's listener from inside the sandbox and writes what happened to ``/out/net``.
@@ -87,14 +87,8 @@ def provider(e2b_envd: Path, bootstrap_rig: Rig, tmp_path: Path, listener: int) 
     shutil.rmtree(broken, ignore_errors=True)
 
 
-def _wait_for(sandbox: Sandbox, path: str, seconds: float = 60.0) -> bytes:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        try:
-            return sandbox.read_file(path)
-        except FileNotFoundError:
-            time.sleep(0.1)
-    raise AssertionError(f"{path} did not appear within {seconds}s")
+def _wait_for(sandbox: Sandbox, path: str) -> bytes:
+    return read_when_present(sandbox, path, 60.0)
 
 
 def test_the_runner_in_a_sandbox_without_network_runs_on_the_venv_the_script_built_from_the_cache(

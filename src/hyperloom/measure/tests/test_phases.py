@@ -34,6 +34,11 @@ class Clock:
         return self.now
 
 
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
 def _named(phases: tuple[PhaseTiming, ...]) -> list[tuple[str, float]]:
     return [(p.name, round(p.seconds, 6)) for p in phases]
 
@@ -41,8 +46,7 @@ def _named(phases: tuple[PhaseTiming, ...]) -> list[tuple[str, float]]:
 # -- the recorder -------------------------------------------------------------------------------------------------
 
 
-def test_each_phase_ends_where_the_next_begins_so_they_tile_the_span() -> None:
-    clock = Clock()
+def test_each_phase_ends_where_the_next_begins_so_they_tile_the_span(clock) -> None:
     recorder = PhaseRecorder(clock)
     recorder.begin("preflight")
     clock.advance(2.0)
@@ -59,8 +63,7 @@ def test_each_phase_ends_where_the_next_begins_so_they_tile_the_span() -> None:
     assert [p.point for p in phases] == [None, None, 0]
 
 
-def test_a_phase_that_took_no_time_is_not_recorded() -> None:
-    clock = Clock()
+def test_a_phase_that_took_no_time_is_not_recorded(clock) -> None:
     recorder = PhaseRecorder(clock)
     recorder.begin("a")
     recorder.begin("b")
@@ -82,8 +85,7 @@ def test_a_mark_that_lies_before_the_open_phase_is_moved_up_so_no_phase_is_negat
     assert sum(p.seconds for p in phases) == 130.0 - 100.0
 
 
-def test_the_open_phase_is_not_a_result_until_it_is_finished() -> None:
-    clock = Clock()
+def test_the_open_phase_is_not_a_result_until_it_is_finished(clock) -> None:
     recorder = PhaseRecorder(clock)
     recorder.begin("a")
     clock.advance(1.0)
@@ -125,8 +127,7 @@ RUNNER = (
 )
 
 
-def test_the_hosts_phases_surround_the_runners_which_are_placed_by_their_lengths_not_their_clock() -> None:
-    clock = Clock()
+def test_the_hosts_phases_surround_the_runners_which_are_placed_by_their_lengths_not_their_clock(clock) -> None:
     timeline = _timeline(clock, **{ACQUIRED: 10.0, RUNNER_DONE: 160.0, LANDED: 163.0})
     clock.now = timeline.began + 164.0
 
@@ -150,8 +151,7 @@ def test_the_hosts_phases_surround_the_runners_which_are_placed_by_their_lengths
 @pytest.mark.parametrize(
     "started", [0.0, 5e10, 99_999_999_990.0], ids=["epoch", "year 3500", "the contract's last unix times"]
 )
-def test_the_runners_phases_are_placed_back_to_back_whatever_its_own_clock_says(started: float) -> None:
-    clock = Clock()
+def test_the_runners_phases_are_placed_back_to_back_whatever_its_own_clock_says(started: float, clock) -> None:
     timeline = _timeline(clock, **{ACQUIRED: 10.0, RUNNER_DONE: 160.0, LANDED: 163.0})
     clock.now = timeline.began + 164.0
     runner = (
@@ -166,16 +166,14 @@ def test_the_runners_phases_are_placed_back_to_back_whatever_its_own_clock_says(
     assert sum(p.seconds for p in phases) == 164.0
 
 
-def test_the_steps_marked_after_an_instant_are_the_time_each_took_after_the_one_before() -> None:
-    clock = Clock()
+def test_the_steps_marked_after_an_instant_are_the_time_each_took_after_the_one_before(clock) -> None:
     timeline = _timeline(clock, **{ACQUIRED: 10.0, RUNNER_DONE: 160.0, "archived": 161.5, "materialized": 641.5})
 
     assert timeline.laps(RUNNER_DONE) == {"archived": 1.5, "materialized": 480.0}
     assert timeline.laps(LANDED) == {}, "nothing is counted from an instant not yet marked"
 
 
-def test_a_test_whose_runner_stated_no_phases_is_one_wait_for_the_runner() -> None:
-    clock = Clock()
+def test_a_test_whose_runner_stated_no_phases_is_one_wait_for_the_runner(clock) -> None:
     timeline = _timeline(clock, **{ACQUIRED: 5.0, RUNNER_DONE: 65.0, LANDED: 66.0})
     clock.now = timeline.began + 66.0
 
@@ -186,24 +184,21 @@ def test_a_test_whose_runner_stated_no_phases_is_one_wait_for_the_runner() -> No
     ]
 
 
-def test_a_test_that_never_got_its_sandbox_is_all_sandbox_start() -> None:
-    clock = Clock()
+def test_a_test_that_never_got_its_sandbox_is_all_sandbox_start(clock) -> None:
     timeline = HostTimeline(clock)
     clock.advance(42.0)
 
     assert _named(timeline.compose(RUNNER)) == [("sandbox_start", 42.0)], "a runner never ran: nothing of it is claimed"
 
 
-def test_a_test_that_ended_in_the_wait_has_the_wait_it_saw_and_no_landing() -> None:
-    clock = Clock()
+def test_a_test_that_ended_in_the_wait_has_the_wait_it_saw_and_no_landing(clock) -> None:
     timeline = _timeline(clock, **{ACQUIRED: 2.0})
     clock.now = timeline.began + 3600.0
 
     assert _named(timeline.compose(())) == [("sandbox_start", 2.0), ("runner_wait", 3598.0)]
 
 
-def test_a_runner_that_claims_more_than_the_host_waited_is_kept_whole_and_adds_no_handoff() -> None:
-    clock = Clock()
+def test_a_runner_that_claims_more_than_the_host_waited_is_kept_whole_and_adds_no_handoff(clock) -> None:
     timeline = _timeline(clock, **{ACQUIRED: 1.0, RUNNER_DONE: 11.0, LANDED: 11.0})
     clock.now = timeline.began + 11.0
 

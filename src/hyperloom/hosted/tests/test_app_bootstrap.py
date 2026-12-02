@@ -112,19 +112,23 @@ def test_the_script_leaves_no_build_directory_behind_when_it_fails(tmp_path, sou
 
 
 # -- the shared storage, which each leg may write as another account ---------------------------------------------
-def test_a_user_data_path_this_account_cannot_write_ends_the_run_for_good_naming_it(tmp_path):
-    data = tmp_path / 'we"ird\\data'
+@pytest.mark.parametrize(
+    ("variable", "name"),
+    [("USER_DATA_PATH", 'we"ird\\data'), ("HYPERLOOM_USER_DATA_PATH", "shared-root")],
+    ids=["host-user-data-path", "named-data-root"],
+)
+def test_a_data_root_this_account_cannot_write_ends_the_run_for_good_naming_it(tmp_path, variable, name):
+    """The host's USER_DATA_PATH, or the data root the deployment names in its place (the host's is then not made)."""
+    data = tmp_path / name
     data.write_text("")  # no account can create a file in it
+    environ = {variable: str(data)}
     code, exit_file, stderr = _bootstrap(
-        tmp_path,
-        HYPERLOOM_SOURCE_REPO="o/r",
-        HYPERLOOM_SOURCE_SHA=_SHA,
-        USER_DATA_PATH=str(data),
-        PYTHON=sys.executable,
+        tmp_path, HYPERLOOM_SOURCE_REPO="o/r", HYPERLOOM_SOURCE_SHA=_SHA, PYTHON=sys.executable, **environ
     )
     _expect_final(
         code, exit_file, stderr, f"USER_DATA_PATH {data} cannot be written by this account (uid {os.geteuid()})"
     )
+    assert not (tmp_path / "data").exists()
 
 
 # -- a data root the deployment names in place of the host's USER_DATA_PATH ----------------------------------------
@@ -154,22 +158,6 @@ def test_without_a_named_data_root_the_hosts_user_data_path_stands(tmp_path, sou
     assert code == 0, stderr
     assert seen.read_text().strip() == str(tmp_path / "data")
     assert "HYPERLOOM_USER_DATA_PATH" not in stderr
-
-
-def test_a_named_data_root_this_account_cannot_write_ends_the_run_for_good_naming_it(tmp_path):
-    root = tmp_path / "shared-root"
-    root.write_text("")  # no account can create a file in it
-    code, exit_file, stderr = _bootstrap(
-        tmp_path,
-        HYPERLOOM_SOURCE_REPO="o/r",
-        HYPERLOOM_SOURCE_SHA=_SHA,
-        HYPERLOOM_USER_DATA_PATH=str(root),
-        PYTHON=sys.executable,
-    )
-    _expect_final(
-        code, exit_file, stderr, f"USER_DATA_PATH {root} cannot be written by this account (uid {os.geteuid()})"
-    )
-    assert not (tmp_path / "data").exists()
 
 
 def test_a_relative_named_data_root_ends_the_run_for_good(tmp_path):

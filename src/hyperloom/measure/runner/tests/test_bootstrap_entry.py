@@ -27,7 +27,7 @@ from hyperloom.measure.runner.cache_layout import (
     manifest_from_json,
     manifest_to_json,
 )
-from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig, copy_cache, read_probe, run_script, tripwire
+from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig, read_probe, run_script, tripwire
 
 _SPEC = b'{"id": 11}'
 _ARGS = ("--spec-wait-sec", "20")
@@ -94,8 +94,7 @@ def test_the_checked_line_runs_the_entrys_script_and_the_runner_gets_its_argumen
     assert (tmp_path / "out" / "status.json").read_bytes() == _SPEC
 
 
-def test_the_checked_line_refuses_a_tampered_script(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_the_checked_line_refuses_a_tampered_script(rig: Rig, tmp_path: Path, cache: CacheRef) -> None:
     _tamper(_entry(cache), tmp_path)
     work = tmp_path / "work"
     done = _start(rig, work, _pin(cache), cache)
@@ -115,9 +114,10 @@ def test_the_checked_line_refuses_to_start_without_a_pin(rig: Rig, tmp_path: Pat
     assert "sha256sum" not in done.stderr, "the line went on to a check it has nothing to check against"
 
 
-def test_the_checked_line_refuses_an_entry_whose_manifest_records_no_script(rig: Rig, tmp_path: Path) -> None:
+def test_the_checked_line_refuses_an_entry_whose_manifest_records_no_script(
+    rig: Rig, tmp_path: Path, cache: CacheRef
+) -> None:
     """A manifest that records no script hash (one written before entries had a script) starts nothing."""
-    cache = copy_cache(rig, tmp_path / "cache")
     manifest = _entry(cache) / MANIFEST_NAME
     manifest.write_text(manifest.read_text().replace('"bootstrap_sha256": ', '"no_script": ', 1))
     work = tmp_path / "work"
@@ -166,9 +166,8 @@ def _files(entry: Path) -> dict[str, tuple[int, bytes]]:
     ids=["another-builder", "no-script"],
 )
 def test_an_entry_with_another_builders_script_or_none_is_refused_and_left_byte_identical(
-    rig: Rig, tmp_path: Path, make: Callable[[Path], None], recorded: str
+    rig: Rig, make: Callable[[Path], None], recorded: str, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = _entry(cache)
     make(entry)
     manifest = manifest_from_json((entry / MANIFEST_NAME).read_bytes())
@@ -185,9 +184,8 @@ def test_an_entry_with_another_builders_script_or_none_is_refused_and_left_byte_
 
 
 def test_an_entry_whose_script_is_not_the_one_its_manifest_pins_is_refused_and_left_as_it_was(
-    rig: Rig, tmp_path: Path
+    rig: Rig, tmp_path: Path, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = _entry(cache)
     _tamper(entry, tmp_path)
     before = (_sha256(entry / BOOTSTRAP_NAME), _sha256(entry / MANIFEST_NAME))

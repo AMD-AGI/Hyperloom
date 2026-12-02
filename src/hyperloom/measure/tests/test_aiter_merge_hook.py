@@ -61,6 +61,12 @@ def tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     return made
 
 
+@pytest.fixture
+def view(tmp_path: Path) -> MergeView:
+    """The test's own merge view, under ``tmp_path / "private"``."""
+    return MergeView.make(tmp_path / "private")
+
+
 def _core(install: Path, source: str | None = None) -> ModuleType:
     """A fresh copy of the stand-in ``aiter/jit/core.py`` as a module (from ``source`` when given)."""
     path = install / "aiter" / "jit" / "core.py"
@@ -131,9 +137,8 @@ def test_a_core_that_does_not_name_the_directory_exactly_once_is_left_as_it_is_a
 
 
 def test_a_server_process_that_imports_aiter_merges_into_the_directory_of_the_test(
-    tmp_path: Path, install: Path, tables: list[Path], prefix: str
+    install: Path, tables: list[Path], prefix: str, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     printed = _server(install, view)
     assert printed[-1] == f"{view.directory}/{prefix}{MERGED}", "the merged view is below the test's directory"
     assert (view.directory / f"{prefix}{MERGED}").read_text() == "M,N,K,us\n1,1,1,1\n2,2,2,2\n"
@@ -145,9 +150,8 @@ def test_a_server_process_that_imports_aiter_merges_into_the_directory_of_the_te
 
 
 def test_looking_a_module_up_without_importing_it_does_not_cost_the_process_its_redirect(
-    tmp_path: Path, install: Path, tables: list[Path], prefix: str, monkeypatch: pytest.MonkeyPatch
+    install: Path, tables: list[Path], prefix: str, monkeypatch: pytest.MonkeyPatch, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     probing = "import importlib.util; importlib.util.find_spec('aiter.jit.core'); " + IMPORT_AND_MERGE
     monkeypatch.setattr(sys.modules[__name__], "IMPORT_AND_MERGE", probing)
 
@@ -157,9 +161,8 @@ def test_looking_a_module_up_without_importing_it_does_not_cost_the_process_its_
 
 
 def test_a_process_without_the_directory_variable_is_not_touched_by_the_hook(
-    tmp_path: Path, install: Path, tables: list[Path], prefix: str, monkeypatch: pytest.MonkeyPatch
+    install: Path, tables: list[Path], prefix: str, monkeypatch: pytest.MonkeyPatch, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     monkeypatch.delenv(aiter_merge_hook.MERGE_DIR_ENV, raising=False)
 
     monkeypatch.setenv("PYTHONPATH", str(view.hook))
@@ -171,9 +174,8 @@ def test_a_process_without_the_directory_variable_is_not_touched_by_the_hook(
 
 
 def test_the_hook_runs_the_sitecustomize_it_shadows(
-    tmp_path: Path, install: Path, tables: list[Path], prefix: str
+    tmp_path: Path, install: Path, tables: list[Path], prefix: str, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     shadowed = tmp_path / "shadowed"
     shadowed.mkdir()
     (shadowed / "sitecustomize.py").write_text("import os\nos.environ['CHAINED'] = 'yes'\n", encoding="utf-8")
@@ -184,9 +186,8 @@ def test_the_hook_runs_the_sitecustomize_it_shadows(
 
 
 def test_a_shadowed_sitecustomize_that_fails_does_not_stop_the_process_and_the_report_says_so(
-    tmp_path: Path, install: Path, tables: list[Path], prefix: str
+    tmp_path: Path, install: Path, tables: list[Path], prefix: str, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     shadowed = tmp_path / "shadowed"
     shadowed.mkdir()
     (shadowed / "sitecustomize.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
@@ -198,9 +199,8 @@ def test_a_shadowed_sitecustomize_that_fails_does_not_stop_the_process_and_the_r
 
 
 def test_a_loader_the_hook_cannot_wrap_is_reported_as_a_process_it_could_not_redirect(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     monkeypatch.setattr(aiter_merge_hook, "_HERE", str(view.hook))
     spec = ModuleSpec("aiter.jit.core", loader=object())
 
@@ -218,9 +218,8 @@ def test_a_loader_the_hook_cannot_wrap_is_reported_as_a_process_it_could_not_red
 
 
 def test_a_process_whose_aiter_cannot_be_redirected_is_reported_and_aiter_still_imports(
-    tmp_path: Path, install: Path, tables: list[Path], prefix: str
+    tmp_path: Path, install: Path, tables: list[Path], prefix: str, view: MergeView
 ) -> None:
-    view = MergeView.make(tmp_path / "private")
     elsewhere = tmp_path / "elsewhere"
     core = install / "aiter" / "jit" / "core.py"
     core.write_text(CORE.replace('Path("/tmp/aiter_configs/")', f"Path({str(elsewhere)!r})"), encoding="utf-8")
@@ -233,8 +232,7 @@ def test_a_process_whose_aiter_cannot_be_redirected_is_reported_and_aiter_still_
     assert report["merge_patched_processes"] == 0
 
 
-def test_the_report_tells_a_hook_that_never_ran_from_one_that_ran_and_found_no_aiter(tmp_path: Path) -> None:
-    view = MergeView.make(tmp_path / "private")
+def test_the_report_tells_a_hook_that_never_ran_from_one_that_ran_and_found_no_aiter(view: MergeView) -> None:
     assert view.report()["merge_isolation"] == UNCONFIRMED
     assert view.report()["merge_reason"] == "no process of the test ran the hook"
 
@@ -242,8 +240,7 @@ def test_the_report_tells_a_hook_that_never_ran_from_one_that_ran_and_found_no_a
     assert view.report()["merge_isolation"] == PRIVATE, "a server that never imported aiter has nothing to share"
 
 
-def test_the_environment_puts_the_hook_first_once_and_keeps_the_rest_of_the_path_in_order(tmp_path: Path) -> None:
-    view = MergeView.make(tmp_path / "private")
+def test_the_environment_puts_the_hook_first_once_and_keeps_the_rest_of_the_path_in_order(view: MergeView) -> None:
 
     environment = view.environment(f"/a{os.pathsep}{view.hook}{os.pathsep}/b")
 

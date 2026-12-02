@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -20,7 +19,7 @@ from hyperloom_multibranch.contracts.blackboard.records import TestRecord
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor, _round_values
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import build, req
+from hyperloom_multibranch.toolbox.tests.helpers import build, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 
 FLEX = "exact_match,flexible-extract"
@@ -32,10 +31,7 @@ async def _run_accuracy(tmp_path: Path, r: Rig, **fake: object) -> tuple[TestRes
     tb = build(tmp_path, executor=executor, planner=PointPlanner(point), policy=QueuePolicy(1, 1))
     await tb.toolbox.start()
     request_id = await tb.toolbox.submit_test(req(kind=TestKind.ACCURACY, accuracy=True))
-    await asyncio.wait_for(tb.toolbox.drain(), 60)
-    entry = tb.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None
-    return TestResult.from_document(entry.outcome["result"]), await tb.blackboard.record(request_id)
+    return await settled_result(tb.toolbox, request_id), await tb.blackboard.record(request_id)
 
 
 async def test_an_accuracy_test_carries_the_signed_score_into_the_blackboard_result(tmp_path: Path, rig) -> None:
