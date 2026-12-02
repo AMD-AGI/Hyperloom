@@ -38,11 +38,14 @@ it.
   entries keep their ids and now say when the long-context check runs; their
   `max_new_tokens` and `phase_cap_sec` names are no longer read. See
   [Upgrade](reference/upgrade.md).
-- **The unused AgentX check server is removed.** Nothing planned a
-  long-context check on an AgentX test, so the real-acceptance server it
-  would have booted never ran. A long-context result and `outputs.json` no
-  longer carry `server` (an older `outputs.json` with `"server": "held"`
-  still loads), InferenceSuite drops the golden use `real_acceptance`, and
+- **An AgentX test runs no long-context check; its check server is
+  removed.** The toolbox never planned that check for an AgentX campaign, so
+  the real-acceptance server it would have booted never ran. A hand-written
+  sheet that carries `procedure.long_context` for an AgentX point now records
+  the check as not held instead of booting a check server. A long-context
+  result and `outputs.json` no longer carry `server` (an older `outputs.json`
+  with `"server": "held"` still loads), InferenceSuite drops the golden use
+  `real_acceptance` (`inference_suite.golden.real_acceptance` stays), and
   `HYPERLOOM_RUN_PHASE=check_server` no longer boots anything of its own. The
   InferenceX long-context check is unchanged. See
   [Upgrade](reference/upgrade.md).

@@ -638,27 +638,24 @@ the removed outputs should stop.
   now say when the long-context check runs. Their `max_new_tokens` and
   `phase_cap_sec` names are no longer read and may be dropped.
 
-### Recommended: the unused real-acceptance check server is removed
+### Required: an AgentX test runs no long-context check; the check server is removed
 
-No release planned a long-context check on an AgentX test, so the server it
-would have booted for that check never ran. Its names are removed:
+The local backend no longer runs a long-context check on an AgentX test. An
+instruction sheet that carries `procedure.long_context` for an AgentX point
+now records the check as not held (its prompts `not_run`), as before the
+check server was added, instead of asking the measured server or booting a
+real-acceptance check server. The toolbox never planned that check for an
+AgentX campaign, so only a hand-written sheet changes; the InferenceX
+long-context check is unchanged.
 
-* A long-context result no longer carries `server`, and
-  `hyperloom.contracts.long_context` no longer exports `LONG_CONTEXT_HELD`,
-  `LONG_CONTEXT_REAL_ACCEPTANCE` or `LONG_CONTEXT_SERVERS`. A test's
-  `long_context/outputs.json` no longer holds `server`; a file an earlier build
-  wrote (`"server": "held"`) still loads, the key ignored.
-* InferenceSuite drops the golden use `real_acceptance` (`GoldenUse`
-  keeps `apply` and `exclude`) and `inference_suite.golden` no longer exports
-  `real_acceptance` or `SIMULATED_SPEC_CONFIG_KEYS`; a config that names
-  `golden: real_acceptance` is refused.
-* `HYPERLOOM_RUN_PHASE=check_server` no longer selects a check-server boot,
-  and `hyperloom.orchestrator.actions.executors` no longer exports
-  `CHECK_SERVER_ENVS`.
+These names are removed:
 
-An AgentX test that carries a long-context plan records the check as not held,
-as before the check server was added. The InferenceX long-context check is
-unchanged.
+| Removed | Replacement |
+| --- | --- |
+| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the check is held on the measured server. A file an earlier build wrote (`"server": "held"`) still loads, the key ignored. |
+| `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
+| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
+| `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 
