@@ -17,7 +17,8 @@ import yaml
 
 from hyperloom.contracts.recipe import ComponentPatches
 from hyperloom.measure.farm import FarmError, build_farm, built_roots, place_farm, verify_farm
-from hyperloom.measure.jit.native.laying import NamedBuild, SheetBuilds, manifest_sha256
+from hyperloom.measure.jit.native.laying import SheetBuilds, manifest_sha256
+from hyperloom.measure.jit.native.needs import BuildRef
 from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.runner.native.builder import BuildMachine, BuildRequest, plan
 from hyperloom.measure.runner.native.recipes import NativeRecipe
@@ -53,7 +54,7 @@ def _root(root_id: str = COMPONENT) -> EnvRoot:
 
 
 def _builds(bench: Bench, record: BuildRecord) -> SheetBuilds:
-    return SheetBuilds(bench.store, {COMPONENT: NamedBuild(COMPONENT, record.key, manifest_sha256(record))}, IMAGE)
+    return SheetBuilds(bench.store, {COMPONENT: BuildRef(COMPONENT, record.key, manifest_sha256(record))}, IMAGE)
 
 
 def _no_blob(address: str) -> bytes:

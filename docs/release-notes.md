@@ -42,6 +42,31 @@ it.
   its call, so each compaction summarized only the previous summary and
   rewrote the cached conversation on every step. A compaction, still at 25%
   of the model's window, now summarizes everything after the system prompt.
+- **Fields and Python names nothing read are removed.** A result manifest no
+  longer carries `runner.ecc_delta` or the six `timing` fields besides
+  `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
+  `finished_unix`, `jit_compile_sec`, `model_load_sec`); the
+  `measurement_result.v2` schema marks them deprecated, and a manifest an
+  older runner signed with them still loads, the keys ignored. A
+  `specialist_resources` record drops `worktree_disk_bytes` and
+  `selfcheck_venv_disk_bytes`, which were always `null`. The three copies of a
+  ready build's name are one, `hyperloom.measure.jit.native.needs.BuildRef`
+  (`laying.NamedBuild` is gone, `spec.BuildRef` is that class and loses
+  `parse`), and `hyperloom.measure.jit.session.Contribution` and `KindReport`
+  give way to
+  `hyperloom.measure.manifest.JitContribution` and `JitKindFacts`;
+  `manifest.EccDelta`, `resources.dir_usage_bytes` and `runner.jit.ColdStart`
+  and `cold_start` are gone too. See [Upgrade](reference/upgrade.md).
+- **A session is resumed by the release that wrote it.** `optimize
+  --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
+  `final-only`, a restart of a hosted run and `forge-loop --resume` are not
+  supported on a session an earlier release wrote: finish it under that
+  release or start a new one. `optimize --resume-from` and `recover` refuse a
+  session whose `coordinator.db` another release wrote, naming the table that
+  differs, before anything is read or written; other measurement semantics are
+  not checked. `hyperloom-multibranch final-only`, `run --resume` and a restart
+  of a hosted run refuse a multi-branch session whose manifest records another
+  package version or commit, exit 2. See [Upgrade](reference/upgrade.md).
 - **The short-prompt consistency check is removed; the long-context check
   is unchanged.** No test plans it, answers its prompts or records it any
   more: a result no longer carries `short_prompt_consistency`, a test's
@@ -76,6 +101,12 @@ it.
   cycle's directive and the lists handed to an agent are passed whole, so
   prompts grow with them. See
   [Upgrade](reference/upgrade.md).
+- **A hosted session says whether it serves the compiled-code cache.** As it
+  starts, a hosted multi-branch session logs `jit cache: serving runners from
+  <store>`, or `jit cache: off (HYPERLOOM_JIT_STORE not set)` when no store is
+  named (a refused store keeps its warning), and each test's `sent` line in
+  `hosted/measurements.jsonl` records `jit_offered`, whether its runner was
+  offered the cache. Journals written before keep loading without the field.
 - **Hosted runners are served the compiled-code cache, and hosted tests add to
   it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
   the cache to every test in the grant's measurement sandboxes: before the
@@ -174,10 +205,11 @@ it.
   coordinator database, so a relative value no longer ends the run with
   return code 2. `hyperloom optimize`, `recover` and `session events` still
   refuse one.
-- **The `hosted` extra keeps `e2b` below 2.67.** e2b 2.67.0 reads
-  `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with no
-  default, and a sandbox service that does not send them fails every lookup
-  with a `KeyError`, which stopped hosted runs whose app installed it.
+- **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
+  read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
+  no default; the sandbox service now sends both, so the `<2.67` bound added
+  earlier is lifted. A sandbox service that omits them fails every lookup with
+  a `KeyError` on those releases.
 - **The multi-branch toolbox no longer serves the `kernel_tune` analysis
   tool.** `start_analysis` no longer offers `kernel_tune`, a call naming it is
   refused, and the specialist prompts no longer point at it. Tune GEMM shapes outside the session and put the rows with
@@ -416,8 +448,8 @@ it.
 - **A session started by 1.2.x is not resumed.** The session database loses
   two tables, a column and a kind of lease row, and nothing migrates a
   database: `--resume-from` and `hyperloom recover` refuse such a session at
-  once, naming schema version 8 against this build's 9. Finish in-flight
-  sessions before upgrading; see the upgrade guide.
+  once, naming the first table that differs. Finish in-flight sessions before
+  upgrading; see the upgrade guide.
 - **The session database keeps every event and task.** The Coordinator no
   longer deletes rows from `storage/coordinator.db`. Every maintenance pass
   and every macro-cycle start used to delete all `events` but the newest 5,000
@@ -791,8 +823,12 @@ it.
 - **The default table is keyed by the card's arch and has a fallback row per
   framework** (`--trust-remote-code` only). An arch without a tuned row, or a
   session without a card, runs the fallback with a warning (`the default table
-  has no sglang launch tuned for gfx1201, so its fallback launch runs it`)
-  instead of exiting with `it has no sglang row for r9700 (gfx1201)`.
+  has no sglang launch tuned for gfx1100, so its fallback launch runs it`)
+  instead of exiting with `it has no sglang row for w7900 (gfx1100)`.
+  On gfx1201 (R9700 and R9600D), SGLang uses its tuned architecture default
+  when no recipe serves the workload. For Qwen3.5 hybrid checkpoints on that
+  path, Hyperloom adds `--disable-overlap-schedule` to keep radix cache enabled
+  without selecting the unsupported Mamba `extra_buffer` strategy on ROCm.
 - **Arch-dependent behaviour follows the card's arch, not the board name.**
   ENABLEMENT attempts targeted builds on every arch (Radeon boards were
   refused). `mxfp4` schemes run on any gfx950 card, so an MI350X can use them.

@@ -292,8 +292,7 @@ class BootObservation:
             stage_failed=_stage_or_none(raw["stage_failed"]),
             terminal_frame=TerminalFrame.from_dict(frame) if frame is not None else None,
             matched_marker=str(raw["matched_marker"]),
-            # Absent from observations persisted before the field existed.
-            failure_text=str(raw.get("failure_text", "")),
+            failure_text=str(raw["failure_text"]),
             excerpt=Excerpt.from_dict(excerpt) if excerpt is not None else None,
             evidence_ref=str(raw["evidence_ref"]),
         )

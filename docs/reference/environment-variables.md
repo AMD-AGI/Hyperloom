@@ -761,11 +761,15 @@ never says so, as vLLM does not (it logs its load time from one rank only)
 launch's flags (every spelling argparse accepts, prefixes such as
 `--speculative-algo` included) and, for `EAGLE` and `NEXTN`, the checkpoint's
 `config.json`: one without `--speculative-algorithm` or with `NONE`, `NGRAM` or `UNO`, which build no draft runner; two with `EAGLE`,
-`NEXTN`, `EAGLE3` or `STANDALONE`, so the reads go on until the draft is
-loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, is one of these);
+`NEXTN`, `EAGLE3`, `STANDALONE` or `DSPARK` (whatever its
+`--speculative-dspark-block-size`), so the reads go on until the draft is
+loaded (DeepSeek V4's built-in MTP, launched as `EAGLE`, and a DSpark draft
+are among these; with `--pp-size` above 1 a `DSPARK` launch builds its draft
+on the last stage only, the other stages log one load, and the reads go on
+until ready);
 `1 + --speculative-num-steps` with `--enable-multi-layer-eagle`, one draft
 runner per step. The reads go on until ready, never stopping at a load end,
-when the count is not known from the launch: `DFLASH`, `DSPARK` or another
+when the count is not known from the launch: `DFLASH` or another
 algorithm; multi-layer EAGLE without `--speculative-num-steps` or with
 `--speculative-adaptive`; `EAGLE` or `NEXTN` on a checkpoint whose
 `config.json` names an architecture SGLang switches to multi-layer EAGLE
@@ -1124,8 +1128,7 @@ the specialist started: a specialist that writes its workspace can leave a link 
 which the app's git and patch write would otherwise follow. Otherwise no patch, harvested, scanned or claimed, is
 taken from the run, a link at that path is removed, and the task's error says `worktree_refused: <path> ...`. While
 the specialist runs, its checkpoint in the worktree (`specialist_done.partial.json`) is read only through that same
-directory, and none is read while the path names another; the session's resource record gives no disk use
-(`worktree_disk_bytes: null`) for a worktree path that is a link.
+directory, and none is read while the path names another.
 
 Where neither works, a launch that must be isolated refuses, naming the reasons of both tiers: every launch through the
 chooser in a hosted run (its entry calls `require_agent_isolation()` once at start-up, so a host where neither works refuses before
@@ -1321,8 +1324,7 @@ Primary switch (default **off**) for live Langfuse trace push.
   recipe-KB audit, specialist intel, forge steps and GEMM tuning logs. A call
   sends only the rows past that count, advancing it one row at a time and
   stopping at the first row it could not send, so that row is retried by the
-  next call or the next leg. A v1.1.3 receipt carries the trajectory shard
-  counts as `trajectory_rows_sent`, which is still read. `decision_trace.jsonl` is rewritten ts-sorted on
+  next call or the next leg. `decision_trace.jsonl` is rewritten ts-sorted on
   every export, so decision scores are tracked by the `decision_id` its writer
   stamps on each row instead (`decisions_sent`). Both record what was handed to
   the Langfuse SDK: its flush does not report a failed export, so a row lost in

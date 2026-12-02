@@ -139,7 +139,6 @@ def _runner_facts(key: Any, sandbox_id: str, mode: str) -> dict[str, Any]:
         "inference_suite_staging": "e" * 64,
         "inferencex_commit": "f" * 40,
         "gpu_ids": _visible_cards(),
-        "ecc_delta": {"correctable": 0, "uncorrectable": 0},
         "rule_pack": rule_pack_identity(),
     }
 
@@ -292,19 +291,12 @@ def _receive_jit(root: Path, inbox: Path, out: Path, progress: Progress) -> byte
 
 
 def _timing(config: dict[str, Any]) -> dict[str, Any]:
-    timing: dict[str, Any] = {
-        "runner_started_unix": 1.0,
-        "spec_received_unix": 2.0,
-        "server_ready_unix": 3.0,
-        "finished_unix": 4.0,
-    }
     at = float(config.get("fake_phases_at", 9000.0))
     phases = []
     for name, seconds in config.get("fake_phases") or []:
         phases.append({"name": name, "started_unix": at, "seconds": float(seconds), "point": None})
         at += float(seconds)
-    timing["phases"] = phases
-    return timing
+    return {"phases": phases}
 
 
 def _manifest(

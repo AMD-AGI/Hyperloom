@@ -42,7 +42,12 @@ from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom_multibranch.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, INFRA_BACKOFF_SECONDS
 from hyperloom_multibranch.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC, HostedExecutor
-from hyperloom_multibranch.toolbox.jit_store import REFUSED_HOSTED, named_jit_store, session_jit_store
+from hyperloom_multibranch.toolbox.jit_store import (
+    JIT_STORE_ENV,
+    REFUSED_HOSTED,
+    named_jit_store,
+    session_jit_store,
+)
 from hyperloom_multibranch.toolbox.merge_smoke import merge_smoke_from
 from hyperloom_multibranch.toolbox.hosted_leases import (
     DevSession,
@@ -433,9 +438,20 @@ def _acceptance_with_prompts(
 
 
 def _session_jit_store(options: HostedOptions) -> DirJitStore | None:
-    """The compiled-code cache this host publishes to, checked and pruned; ``None`` when none is named or it is refused."""
+    """The compiled-code cache this host serves its runners from and publishes to, checked and pruned; ``None`` when
+    none is named or it is refused.
+
+    The session says which in its log, once: an info line naming the store it serves, or that none is named; a refused
+    one says so in the warning :func:`~.jit_store.session_jit_store` logs.
+    """
     root = named_jit_store(options.jit_store, os.environ)
-    return session_jit_store(root, REFUSED_HOSTED) if root is not None else None
+    if root is None:
+        log.info("jit cache: off (%s not set)", JIT_STORE_ENV)
+        return None
+    store = session_jit_store(root, REFUSED_HOSTED)
+    if store is not None:
+        log.info("jit cache: serving runners from %s", store.root)
+    return store
 
 
 def build_hosted_toolbox(

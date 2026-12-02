@@ -276,25 +276,6 @@ def _agentx_document(**counts: int | None) -> dict[str, object]:
     return _document(_report(workload_kind=WorkloadKind.AGENTX, fixed=None, agentx=agentx))
 
 
-def test_a_report_of_the_first_schema_reads_with_its_overflow_count_unknown() -> None:
-    document = _agentx_document()
-    del document["agentx"]["counts"][AGENTX_CONTEXT_OVERFLOW]
-    del document["agentx"]["dataset_cache_hit"]
-    document["schema"] = "inference-suite-report/1"
-
-    assert Report.from_document(document).agentx.counts[AGENTX_CONTEXT_OVERFLOW] is None
-    assert Report.from_document({**_document(_report()), "schema": "inference-suite-report/1"}) == _report()
-
-
-def test_a_report_of_the_second_schema_reads_with_its_dataset_cache_hit_unknown() -> None:
-    document = _agentx_document()
-    del document["agentx"]["dataset_cache_hit"]
-    document["schema"] = "inference-suite-report/2"
-
-    assert Report.from_document(document).agentx.dataset_cache_hit is None
-    assert Report.from_document({**_document(_report()), "schema": "inference-suite-report/2"}) == _report()
-
-
 def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_dataset_from_the_cache() -> None:
     document = _agentx_document()
     assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/3"
