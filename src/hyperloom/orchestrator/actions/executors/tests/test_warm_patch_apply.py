@@ -650,8 +650,8 @@ def test_the_round_result_carries_the_replay_report_and_the_kernel_rows(fake_rep
     }
 
 
-@pytest.mark.parametrize("status", ["preparing_required_recipe", "benchmarking"])
-def test_a_replay_recorded_past_its_overlays_with_no_window_is_not_rolled_back_as_clean(session_dir, status):
+@pytest.mark.parametrize("status", ["preparing_required_recipe", "benchmarking", "rollback_failed"])
+def test_a_replay_that_records_its_patches_and_no_window_is_not_rolled_back_as_clean(session_dir, status):
     pending = {"status": status, "recipe_patch_trees": [{"root": "/fw", "pre_sha": "abc"}]}
 
     restore = rollback_recipe_window(session_dir, pending)
