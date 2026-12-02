@@ -23,7 +23,6 @@ from hyperloom.measure.compile import (
     EnvironmentCompiler,
     LocalBlobStore,
     PackageBase,
-    compile_environment,
 )
 from hyperloom.inference_optimizer.session.paths import asset_root
 from hyperloom.measure import points
@@ -40,7 +39,7 @@ from hyperloom.measure.points import (
 )
 from hyperloom.measure.points import _limit_agentx_capture, _seeded
 from hyperloom.measure.surface import SurfaceViolation
-from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
+from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with, sha
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
@@ -65,28 +64,7 @@ SEEDED_ARGS = f"{SERVER_ARGS} --random-seed {MEASUREMENT_SEED}"
 def clean_process_env(monkeypatch, tmp_path):
     """The renderer reads the workload from the process environment; start from a known, empty one."""
 
-    for name in (
-        "CONC",
-        "ISL",
-        "OSL",
-        "RANDOM_RANGE_RATIO",
-        "RUN_EVAL",
-        "TP",
-        "EP",
-        "PORT",
-        "MAX_MODEL_LEN",
-        "PRECISION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    for name in (
-        "HYPERLOOM_EVAL_TASKS",
-        "HYPERLOOM_EVAL_LIMIT",
-        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
+    clear_workload_env(monkeypatch, tmp_path)
 
 
 @pytest.fixture()
@@ -122,8 +100,8 @@ def agentx_source(path: Path, conc: int) -> Path:
 
 def environment(blobs, tmp_path, recipe=None, delta=None):
     base = PackageBase("sglang", tmp_path, None, None)
-    return compile_environment(
-        recipe or recipe_with(), delta or RecipeDelta(), blobs=blobs, active_image_digest=IMAGE, locator=lambda _l: base
+    return EnvironmentCompiler(blobs=blobs, active_image_digest=IMAGE, locator=lambda _l: base).compile(
+        recipe or recipe_with(), delta or RecipeDelta()
     )
 
 

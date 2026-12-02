@@ -1201,6 +1201,12 @@ every board; where no recipe serves, the default table's row for the card's
 arch runs, or the framework's fallback row (`--trust-remote-code` only, with a
 warning) for an arch the table has no row for.
 
+GEAK takes a gfx1100 card only as `w7900`, so with the kernel phase on a gfx1100
+start or resume runs the GEAK checkout's `scripts/gpu_identity.py` once the card
+is read and exits 2 unless it names the card `w7900`. On a W7900, re-run
+`install.sh` to fetch GEAK `main` or point `GEAK_E2E_RUNNER` at a newer
+checkout; on another gfx1100 card, pass `--no-kernel`.
+
 Do not set `HIP_VISIBLE_DEVICES` on the known ROCm stack unless the user asks;
 it can make `torch.cuda.is_available()` return false. Use
 `ROCR_VISIBLE_DEVICES` for GPU pinning.
@@ -1301,7 +1307,6 @@ python3 -m hyperloom optimize --verbose \
   --framework "${FRAMEWORK:-sglang}" \
   --target-gain "${TARGET_GAIN:-10}" \
   --max-hours "${MAX_HOURS:-5}" \
-  --tick-interval-sec 30 \
   --launch-info-file "$LAUNCH_INFO_FILE" \
   > "$RUN_LOG" 2>&1 < /dev/null
 ```

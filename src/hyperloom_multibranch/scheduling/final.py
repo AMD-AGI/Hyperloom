@@ -5,15 +5,15 @@
 
 The candidates are the integration head and the specialist head with the highest recorded value, whatever stopped
 its branch, unless that head carries the recipe the integration head already carries, which a merge of its work
-leaves behind. Each is validated through the toolbox as a session measurement: one ``SWEEP`` test over the workload's
-:attr:`~hyperloom_multibranch.scheduling.settings.Workload.final_concs`, read per conc from its rounds, and a
-cold-start reproduction the rule gate measures against the commit's own recorded value and holds to the accuracy gate,
+leaves behind. Each is validated through the toolbox as a session measurement: a cold-start reproduction at the
+workload's conc, which the rule gate measures against the commit's own recorded value and holds to the accuracy gate,
+one ``SWEEP`` test over the workload's
+:attr:`~hyperloom_multibranch.scheduling.settings.Workload.final_sweep_concs` around it, read per conc from its rounds,
 and every case of the session's regression set run on the commit itself, whether it builds on the case's fix or not:
 a case that reproduces there but not on the root disqualifies it, and the candidates that carry the fewest of the
-root's defects are the ones ranked. A sweep that gives no value at the
-operating point that decides does not void the candidate: the reproduction measured the same commit there, so the
-candidate is ranked on that one point and the choice's reason says so. The toolbox measures a
-sweep over the concs its request names and the primary one alone when it names none, so FINAL names them.
+root's defects are the ones ranked. The sweep leaves the conc itself to the reproduction, so one measurement of the
+operating point that decides ranks the candidates, gives each its gain over the baseline and is what the choice's
+reason states.
 The session's root, the integration head of a session that merged nothing, is the reference every recorded value was
 measured against, so a cold start of it is not held to the tolerance or the rule's speed gates: one that measures
 slower than its baseline is noise in the reference, not a defect of the commit. Every other refusal still holds it
@@ -21,10 +21,10 @@ back, as dropped or failed requests do. Every check records its reproduction's g
 what that reproduction measured against the commit's record, what refused it and, for the root, the speed refusals it
 was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits for every validation test it
 started, past its reserve and the session's deadline if need be.
-The primary operating point (the workload's conc) decides; a candidate
-whose other sweep points fall more than :data:`MB_SWEEP_DEGRADATION_PCT` below the other candidate's at the same conc
-is passed over while the other one does not degrade in turn. An AgentX workload defines no other operating point, so
-its candidates are measured at the primary one alone, and the choice's reason says so.
+A candidate whose sweep points fall more than :data:`MB_SWEEP_DEGRADATION_PCT` below the other candidate's at the same
+conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
+is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
+other operating point, so its candidates are not swept, and the choice's reason says so.
 
 After CLOSE, :class:`ConcSweep` sweeps the root and the commit FINAL chose over the concurrencies the InferenceX arm
 of the session's frozen base publishes, or the operator's ``--conc-sweep-concs`` for a base no InferenceX arm gave,
@@ -96,10 +96,6 @@ BELOW_REPRODUCTION_TOLERANCE = "below_reproduction_tolerance"
 
 MEASURE_PHASE = "measure"
 PRIMARY_POINT_ONLY = "measured at the primary operating point alone: the workload defines no conc sweep"
-#: A candidate whose sweep gave no value at the operating point that decides is ranked on its cold-start
-#: reproduction, which measured the same commit there. It then has no other operating point, so it degrades nowhere
-#: and the degradation rule holds nothing against it.
-REPRODUCTION_POINT_ONLY = "ranked on its cold-start reproduction at the primary operating point"
 
 NONE_PASSED = "no candidate passed the final validation"
 
@@ -207,11 +203,12 @@ async def _best_of_its_own(
 class CandidateCheck:
     """What validating one candidate found.
 
-    ``curve`` is the sweep's primary metric per conc, without the concs it measured nothing at; ``degraded_concs``
-    are the sweep points that fell below the other candidate's. ``regression_cases`` is how many regression cases ran
-    on the commit, none when the session registered none, and ``carried`` names those that reproduced on it and on the
-    root alike, the root's defects it still carries. ``note`` says what the choice's reason should carry
-    about how this candidate was measured, for a candidate that was still ranked on something short of a whole sweep.
+    ``curve`` is the primary metric per conc: the reproduction's at the primary conc, which ranks the candidate, and the
+    sweep's at the concs it measured; ``degraded_concs`` are the sweep points that fell below the other candidate's.
+    ``regression_cases`` is how many regression cases ran on the commit, none when the session registered none, and
+    ``carried`` names those that reproduced on it and on the root alike, the root's defects it still carries. ``note``
+    says what the choice's reason should carry about a sweep that failed, which leaves the candidate compared at the
+    primary conc alone.
     ``gain_pct`` is its reproduction's gain over the root's PRELUDE baseline and ``reproduction_pct`` how far that
     reproduction measured from the commit's record, each ``None`` when none was judged; ``refused_by`` is what kept the
     reproduction from holding, and ``waived`` the speed refusals a root's reproduction was not held to.
@@ -322,16 +319,19 @@ def pick_final(checks: tuple[CandidateCheck, ...], metric: str, conc: int) -> Fi
         reason = f"{NONE_PASSED}: {refusals}" if refusals else NONE_PASSED
         return FinalChoice(None, marked, reason, metric, conc)
     chosen = next((check for check in ranked if not check.degraded_concs), ranked[0])
+    values = ", ".join(f"{check.candidate.label} {check.curve[conc]:.2f}" for check in ranked)
     if chosen is not ranked[0]:
         top = ranked[0]
         reason = (
-            f"{top.candidate.label} is higher at conc {conc} but falls more than {MB_SWEEP_DEGRADATION_PCT}% "
-            f"below at conc {list(top.degraded_concs)}"
+            f"{top.candidate.label} is higher at conc {conc} ({values}) but falls more than "
+            f"{MB_SWEEP_DEGRADATION_PCT}% below at conc {list(top.degraded_concs)}"
         )
     elif chosen.degraded_concs:
-        reason = f"every candidate degrades somewhere in the sweep; the higher {metric} at conc {conc} decides"
+        reason = (
+            f"every candidate degrades somewhere in the sweep; the higher {metric} at conc {conc} decides ({values})"
+        )
     else:
-        reason = f"the higher {metric} at conc {conc}"
+        reason = f"the higher {metric} at conc {conc} ({values})"
     reason = _carried(reason, eligible, chosen, fewest)
     notes = "; ".join(check.note for check in marked if check.note)
     return FinalChoice(chosen.candidate, marked, f"{reason}; {notes}" if notes else reason, metric, conc)
@@ -345,14 +345,13 @@ class _Reproduction:
     reproduction is not held to the tolerance or the rule's speed gates; ``waived`` names those that refused it.
     ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the record.
 
-    ``value`` is what it measured of the primary metric at the operating point that decides, which is the sweep's
-    primary point: the candidate is ranked on it when the sweep gave nothing there. ``cache_states_differ`` is the
-    judgement's flag, kept for the candidate's check.
+    ``value`` is what it measured of the primary metric at the operating point that decides, which the candidate is
+    ranked on. ``cache_states_differ`` is the judgement's flag, kept for the candidate's check.
     """
 
     reproduced: bool
     accuracy_passed: bool
-    value: float | None
+    value: float
     reproduction_pct: float
     refused_by: tuple[str, ...]
     waived: tuple[str, ...]
@@ -378,19 +377,20 @@ class FinalSelector:
         baseline = candidates.baseline_value
         checks = await asyncio.gather(*(self._validated(candidate, baseline) for candidate in candidates.each))
         choice = pick_final(tuple(checks), self._metric, self._workload.conc)
-        if self._workload.final_concs == (self._workload.conc,):
+        if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
 
     async def planned_work(self, candidates: FinalCandidates, test_seconds: float) -> FinalWork:
         """What :meth:`select` would run to validate ``candidates``, ``parallel`` tests at once, one attempt of
-        each, given ``test_seconds``, one test at the primary conc: for each candidate its sweep, a test per conc of
-        :attr:`~hyperloom_multibranch.scheduling.settings.Workload.final_concs`, and its reproduction, and the
-        regression runs still to make (:meth:`~hyperloom_multibranch.contracts.gate.RegressionCheck.final_case_seconds`),
-        a run of another session's case as long as one test."""
+        each, given ``test_seconds``, one test at the primary conc: for each candidate its reproduction and its sweep,
+        if any, a test per conc of :attr:`~hyperloom_multibranch.scheduling.settings.Workload.final_sweep_concs`, and
+        the regression runs still to make
+        (:meth:`~hyperloom_multibranch.contracts.gate.RegressionCheck.final_case_seconds`), a run of another session's
+        case as long as one test."""
 
-        sweep = len(self._workload.final_concs) * test_seconds
-        tests = [sweep, test_seconds] * len(candidates.each)
+        sweep = len(self._workload.final_sweep_concs) * test_seconds
+        tests = [test_seconds, sweep] * len(candidates.each)
         commits = tuple(each.commit for each in candidates.each)
         tests.extend(await self._regression.final_case_seconds(commits, test_seconds))
         return FinalWork(sum(tests), max(tests), test_seconds, self._parallel)
@@ -411,9 +411,17 @@ class FinalSelector:
         regression = asyncio.ensure_future(self._regression.check_every_case(candidate.commit))
         await together(sweep, repro, regression)
         swept, reproduction, regressed = sweep.result(), repro.result(), regression.result()
-        check = CandidateCheck(
+        measured: Mapping[int, float] = {}
+        note = ""
+        if swept is not None:
+            if swept.validity is Validity.SUCCEEDED:
+                measured = sweep_curve(swept, self._metric)
+            else:
+                ended = f"{swept.validity.value} ({swept.failure_reason or 'no reason given'})"
+                note = f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone"
+        return CandidateCheck(
             candidate,
-            sweep_curve(swept, self._metric) if swept.validity is Validity.SUCCEEDED else {},
+            {**measured, self._workload.conc: reproduction.value},
             reproduction.accuracy_passed,
             reproduction.reproduced,
             regressed.passed,
@@ -424,25 +432,13 @@ class FinalSelector:
             refused_by=reproduction.refused_by,
             waived=reproduction.waived,
             cache_states_differ=reproduction.cache_states_differ,
-        )
-        if self._workload.conc in check.curve:
-            return check
-        missing = self._no_primary_point(swept)
-        if reproduction.value is None:
-            return replace(check, error=missing)
-        return replace(
-            check, curve={self._workload.conc: reproduction.value}, note=f"{missing}, {REPRODUCTION_POINT_ONLY}"
+            note=note,
         )
 
-    def _no_primary_point(self, swept: TestResult) -> str:
-        """Why the sweep gave no value of the primary metric at the conc that decides."""
-
-        if swept.validity is not Validity.SUCCEEDED:
-            return f"the sweep ended {swept.validity.value} ({swept.failure_reason or 'no reason given'})"
-        return f"the sweep has no {self._metric} at the primary conc {self._workload.conc}"
-
-    async def _sweep(self, commit: str) -> TestResult:
-        concs = self._workload.final_concs
+    async def _sweep(self, commit: str) -> TestResult | None:
+        concs = self._workload.final_sweep_concs
+        if not concs:
+            return None
         return await self._tests.result(
             integration_test_request(TestKind.SWEEP, Purpose.FINAL, commit, concurrency=concs)
         )
@@ -463,7 +459,7 @@ class FinalSelector:
             speed = await self._gate.speed_gates()
             waived = (*tolerance, *(reason for reason in judgement.refused_by if reason in speed))
             refused_by = tuple(reason for reason in defects if reason not in speed)
-        value = judgement.recorded_value.get(self._metric)
+        value = judgement.recorded_value[self._metric]
         differ = judgement.cache_states_differ
         return _Reproduction(not refused_by, accuracy, value, judgement.gain_pct, refused_by, waived, differ)
 
@@ -803,7 +799,6 @@ __all__ = [
     "OPTIMIZED",
     "SKIPPED_BUDGET",
     "PRIMARY_POINT_ONLY",
-    "REPRODUCTION_POINT_ONLY",
     "CandidateCheck",
     "ConcSweep",
     "FinalCandidate",

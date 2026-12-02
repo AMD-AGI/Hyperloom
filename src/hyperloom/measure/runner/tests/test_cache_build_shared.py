@@ -39,7 +39,7 @@ from hyperloom.measure.runner.cache_layout import (
     LockPin,
     check_entry,
 )
-from hyperloom.measure.runner.tests.bootstrap_rig import Rig, copy_cache
+from hyperloom.measure.runner.tests.bootstrap_rig import CacheRef, Rig
 
 _SRC = str(Path(cache_build.__file__).parents[3])
 _SHARED_WRITE = stat.S_IWGRP | stat.S_IWOTH
@@ -469,9 +469,8 @@ def _link_to_a_copy(path: Path) -> None:
 
 @pytest.mark.parametrize("where", ["the-entry", BOOTSTRAP_NAME, MANIFEST_NAME, "a-wheel"])
 def test_an_entry_with_a_link_where_a_builder_makes_a_file_is_refused_and_not_read(
-    rig: Rig, tmp_path: Path, where: str
+    rig: Rig, where: str, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     if where == "the-entry":
         entry.rename(cache.root / "elsewhere")

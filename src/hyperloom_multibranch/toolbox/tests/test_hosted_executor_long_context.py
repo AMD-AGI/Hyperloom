@@ -10,11 +10,9 @@ what the bundle landed, and the record is verified against it again.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
 
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, LONG_CONTEXT_INCOMPLETE
 from hyperloom.contracts.measurement import TestResult, Validity
@@ -22,21 +20,13 @@ from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.long_context.tests.support import LENGTH, PROMPTS
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.points import AcceptedMeasurement
-from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig, point_yaml
+from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor
 from hyperloom_multibranch.toolbox.mcp_tools import jsonable
-from hyperloom_multibranch.toolbox.tests.helpers import build, req
+from hyperloom_multibranch.toolbox.tests.helpers import build, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import POLICY, PointPlanner
 
 PLAN = LongContextPlan("long-context-test", "a" * 64, LENGTH, trigger=("request long_context_check",))
-
-
-@pytest.fixture
-def rig(tmp_path: Path):
-    made = make_rig(tmp_path)
-    yield made
-    made.backend.close()
-    made.provider.close()
 
 
 class _Planner(PointPlanner):
@@ -62,10 +52,7 @@ class _Session:
         point_yaml(self.tmp_path, self.point.name, **fake)
         await self.tb.toolbox.start()
         request_id = await self.tb.toolbox.submit_test(req())
-        await asyncio.wait_for(self.tb.toolbox.drain(), 60)
-        entry = self.tb.toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None
-        return TestResult.from_document(entry.outcome["result"])
+        return await settled_result(self.tb.toolbox, request_id)
 
 
 async def test_a_succeeded_test_carries_the_check_of_the_outputs_its_bundle_landed(tmp_path: Path, rig) -> None:

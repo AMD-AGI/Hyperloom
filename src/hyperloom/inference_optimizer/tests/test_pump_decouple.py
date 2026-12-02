@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from hyperloom.orchestrator.loop.coordinator import RunOptions
 from hyperloom.orchestrator.state.task_registry import TaskSpec
+from ._dispatch_helpers import wait_for_running_action
 from ._lease_helpers import lane_holders
 
 
@@ -70,7 +71,7 @@ def _in_flight_kinds(coord) -> list[str]:
 
 
 async def _settle(coord) -> None:
-    await asyncio.wait_for(coord.dispatcher.wait_for_running_work(timeout=5), timeout=5)
+    await asyncio.wait_for(wait_for_running_action(coord.dispatcher, timeout=5), timeout=5)
 
 
 async def test_pump_returns_while_its_only_task_keeps_running(coord):
@@ -180,8 +181,8 @@ async def test_a_queued_task_holding_a_row_on_a_lane_it_needs_is_dispatched_and_
     )
     stale = "2000-01-01T00:00:00+00:00"
     coord.db.raw.execute(
-        "INSERT INTO leases(lane, holder_id, task_id, action, pid, acquired_at, expires_at) VALUES (?,?,?,?,?,?,?)",
-        ("benchmark_lane", task.task_id, task.task_id, "slow_action", 0, stale, stale),
+        "INSERT INTO leases(lane, holder_id, task_id, action, pid, expires_at) VALUES (?,?,?,?,?,?)",
+        ("benchmark_lane", task.task_id, task.task_id, "slow_action", 0, stale),
     )
     coord.db.raw.commit()
 
@@ -236,13 +237,23 @@ async def test_waiting_for_running_work_returns_when_an_action_finishes(coord):
     await asyncio.wait_for(coord.dispatcher.pump_dispatcher_once(), timeout=5)
 
     started = time.monotonic()
-    await coord.dispatcher.wait_for_running_work(timeout=0.2)
+    await coord.dispatcher.wait_for_running_work_or_stop(asyncio.Event(), timeout=0.2)
     assert _in_flight_kinds(coord) == ["slow_action"]
     assert time.monotonic() - started >= 0.2
 
     asyncio.get_running_loop().call_later(0.1, slow.gate.set)
-    await asyncio.wait_for(coord.dispatcher.wait_for_running_work(timeout=60), timeout=5)
+    await asyncio.wait_for(coord.dispatcher.wait_for_running_work_or_stop(asyncio.Event(), timeout=60), timeout=5)
     assert slow.calls
+
+
+async def test_waiting_for_running_work_holds_when_none_runs_and_ends_on_a_stop(coord):
+    stop = asyncio.Event()
+    started = time.monotonic()
+    await coord.dispatcher.wait_for_running_work_or_stop(stop, timeout=0.2)
+    assert time.monotonic() - started >= 0.2
+
+    asyncio.get_running_loop().call_later(0.05, stop.set)
+    await asyncio.wait_for(coord.dispatcher.wait_for_running_work_or_stop(stop, timeout=60), timeout=5)
 
 
 async def test_an_unbooked_completion_holds_the_phase_transition(coord):
@@ -506,7 +517,7 @@ async def test_the_turn_routes_only_after_the_pump_beside_it_finishes(coord):
     assert settled
 
 
-async def test_a_pump_that_raises_beside_a_turn_pauses_without_failing_the_turn(coord):
+async def test_a_pump_that_raises_beside_a_turn_pauses_and_raises_to_the_tick_once_the_reply_is_routed(coord):
     stalled = _stall_orchestration(coord)
     settled = _settled_turns(coord)
     real_pump = coord.dispatcher.pump_dispatcher_once
@@ -525,8 +536,26 @@ async def test_a_pump_that_raises_beside_a_turn_pauses_without_failing_the_turn(
 
     assert calls == ["pump"]
     stalled.release.set()
-    await asyncio.wait_for(tick, timeout=5)
+    with pytest.raises(RuntimeError, match="pump broke beside the turn"):
+        await asyncio.wait_for(tick, timeout=5)
     assert settled
+
+
+async def test_a_reactor_pass_returns_its_reply_when_the_pump_beside_it_raises(coord):
+    """CYCLE_END keeps the reply ``reactor_pass`` returns: the pump's error waits for the tick."""
+    stalled = _stall_orchestration(coord)
+    calls: list[str] = []
+
+    async def failing_pump() -> None:
+        calls.append("pump")
+        raise RuntimeError("pump broke beside the turn")
+
+    coord.dispatcher.pump_dispatcher_once = failing_pump
+    turn = asyncio.create_task(coord.reactor_pass())
+    await _until(lambda: calls)
+    stalled.release.set()
+
+    assert await asyncio.wait_for(turn, timeout=5) is not None
 
 
 async def test_the_closing_transition_releases_a_held_barrier(coord):

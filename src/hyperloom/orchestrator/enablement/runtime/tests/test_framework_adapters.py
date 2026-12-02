@@ -16,7 +16,6 @@ from hyperloom.orchestrator.enablement.runtime.adapters import (
     NullAdapter,
     SglangAdapter,
     VllmRocmAdapter,
-    XditAdapter,
     get_adapter,
 )
 from hyperloom.orchestrator.enablement.runtime.stack_actions import EnablementStackAction, RuntimeRequest
@@ -74,7 +73,7 @@ def test_a_request_parses_its_fields():
 
 def test_frameworks_without_a_venv_runtime_acquire_nothing():
     request = RuntimeRequest(ref="v0.5.0", packages=("x==1",))
-    for adapter in (AtomAdapter(), XditAdapter(), get_adapter("totally_unknown_fw")):
+    for adapter in (AtomAdapter(), get_adapter("totally_unknown_fw")):
         assert adapter.build_stack_action(request) is None
     assert isinstance(get_adapter("totally_unknown_fw"), NullAdapter)
 
@@ -97,7 +96,6 @@ def test_sglang_pr_url_becomes_an_editable_checkout_of_that_repo():
         "https://github.com/fork/sglang",
         "PR:77",
     )
-    assert action.gap_id == "gap.enablement.glm5_arch"
 
 
 def test_sglang_tag_defaults_to_the_upstream_repo_and_keeps_its_packages():
@@ -155,7 +153,6 @@ def test_an_interpreter_without_torch_fails_before_pip(tmp_path):
 def _wheel_action() -> EnablementStackAction:
     return EnablementStackAction(
         framework="vllm",
-        gap_id="gap.enablement.missing_model_arch",
         capability="deepseek_v4",
         acquisition_method="wheel",
         index_url="https://rocm.repo/whl",

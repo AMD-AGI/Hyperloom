@@ -44,14 +44,16 @@ from inference_suite import (
     resolve_base,
     scriptable_base,
 )
-from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, Topology, Workload
+from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, SourceKind, Topology, Workload
 
 from ..framework_paths import operator_benchmark_script
 from ..framework_registry import is_scriptable
+from ..model_config_utils import load_model_config_dict
 from ..session.base_launch import write_base_launch
 from .multi_node import _resolve_gpus_per_node
 
 _HTTP_OK = 200
+_QWEN35_HYBRID_ARCHS = ("Qwen3_5ForConditionalGeneration", "Qwen3_5MoeForConditionalGeneration")
 
 
 def _refuse(message: str) -> NoReturn:
@@ -214,6 +216,24 @@ def _scriptable_base(launch: SessionLaunch, args: argparse.Namespace) -> BaseLau
     return scriptable_base(query, script, model, Topology(tp=int(args.tp), ep=int(args.ep)))
 
 
+def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
+    """Keep radix caching usable for Qwen3.5 hybrid models on the gfx1201 default launch."""
+    if base.source.kind is not SourceKind.DEFAULT_TABLE or base.framework != "sglang" or base.query.gfx != "gfx1201":
+        return base
+    architectures = (load_model_config_dict(base.model.path or "") or {}).get("architectures")
+    if not isinstance(architectures, list) or not architectures or architectures[0] not in _QWEN35_HYBRID_ARCHS:
+        return base
+    return dataclasses.replace(
+        base,
+        args=(*base.args, "--disable-overlap-schedule"),
+        warnings=(
+            *base.warnings,
+            "Qwen3.5 hybrid on gfx1201: using --disable-overlap-schedule to keep radix cache enabled "
+            "without selecting the unsupported Mamba extra_buffer strategy on ROCm",
+        ),
+    )
+
+
 def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
     """The base launch of a server session: the operator's launch file when it names one, else the first recipe source
     that serves it, else, for a fixed workload with InferenceX unpinned, the default table; its credential-named env
@@ -234,7 +254,10 @@ def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
         raise BaseLaunchUnresolved(f"the base launch could not be resolved: {exc}") from exc
     if isinstance(found, Miss):
         raise BaseLaunchUnresolved("no source serves this session's base launch:\n  " + "\n  ".join(found.reasons()))
-    return _frozen_form(dataclasses.replace(found, model=dataclasses.replace(found.model, path=launch.model_path)))
+    base = dataclasses.replace(found, model=dataclasses.replace(found.model, path=launch.model_path))
+    if user_file is None:
+        base = _apply_qwen35_rocm_model_default(base)
+    return _frozen_form(base)
 
 
 def server_session(

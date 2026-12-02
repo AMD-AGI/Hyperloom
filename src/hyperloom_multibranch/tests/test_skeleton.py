@@ -52,7 +52,7 @@ from hyperloom.contracts.measurement import (
     Validity,
 )
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
-from hyperloom.hosted.mcp_server import MIN_TOKEN_LENGTH, McpServer, McpServerConfig
+from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
 from hyperloom.measure.versions import socket_versions
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
@@ -339,7 +339,7 @@ def _reply(document: dict[str, object]) -> str:
 
 AUTHOR_MODEL = "author-model"
 RESOLVER_MODEL = "resolver-model"
-OPENING = _reply({"open": 2, "open_k": 9, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
+OPENING = _reply({"open": 2, "branches": [{"branch": INTEGRATION_BRANCH, "k": 2}], "stop": []})
 STEER = _reply({"open": 0, "branches": [{"branch": "b01", "k": 7}], "stop": [{"branch": "b02", "reason": STOP_REASON}]})
 
 
@@ -515,7 +515,7 @@ class Stage:
         runtime.refusing = self.refusing
         self.toolbox, self.repo, self.setup = toolbox, repo, setup
         self.briefs = SessionBriefs(self.handle(Role.OBSERVER), repo=repo, learnings=self.learnings)
-        mcp = McpServer(McpServerConfig(host_token="t" * MIN_TOKEN_LENGTH), campaign=setup.layout.session_id)
+        mcp = McpServer(McpServerConfig(), campaign=setup.layout.session_id)
         gate = session_gate(self.handle(Role.GATE), toolbox, rule)
         digest = toolbox.config.image_digest
         return Peers(
@@ -784,7 +784,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert outcome.final.chosen.label == INTEGRATION_LABEL and outcome.final.chosen.commit == head
     single = next(check for check in outcome.final.checks if check.candidate.label != INTEGRATION_LABEL)
     assert (single.candidate.branch, single.candidate.commit) == ("b02", c2)
-    assert single.curve[CONC] > outcome.final.checks[0].curve[CONC] and not single.reproduced
+    assert not single.reproduced
     assert {check.candidate.commit for check in outcome.final.checks} == {head, c2}
     breakdown = json.loads((stage.layout.reports / "session_breakdown.json").read_text())
     assert breakdown["close"]["final"]["commit_id"] == head
@@ -861,9 +861,9 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     head = await stage.repo.head(INTEGRATION_BRANCH)
     assert outcome.final is not None and outcome.final.chosen is not None and outcome.final.chosen.commit == head
     assert outcome.final.metric == GRADED_INTVTY_P50 and outcome.final.reason.endswith(PRIMARY_POINT_ONLY)
-    sweeps = [request for request in stage.toolbox.requests.values() if request.kind is TestKind.SWEEP]
-    assert sorted(request.parent_commit for request in sweeps) == sorted((head, c2))
-    assert {request.concurrency for request in sweeps} == {(CONC,)}
+    final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
+    assert sorted(request.parent_commit for request in final) == sorted((head, c2))
+    assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
 
@@ -1900,7 +1900,7 @@ async def test_a_soft_stop_on_the_opening_call_opens_no_branch(tmp_path: Path) -
     assert stage.sessions.started == {} and outcome.final is not None
 
 
-async def test_a_failed_opening_judge_call_opens_one_branch_at_k_one(tmp_path: Path) -> None:
+async def test_a_failed_opening_judge_call_opens_one_branch(tmp_path: Path) -> None:
     stage = _stage(tmp_path)
     stage.judge = ScriptedCompletion(error=CompletionFailed("judge call failed: RuntimeError: status=529"))
 
@@ -1908,7 +1908,7 @@ async def test_a_failed_opening_judge_call_opens_one_branch_at_k_one(tmp_path: P
 
     assert (outcome.stop_reason, outcome.error) == (SessionStopReason.TIME_EXHAUSTED, "")
     assert stage.sessions.started == {"b01": await stage.root()}
-    assert stage.sessions.k == {"b01": 1}
+    assert stage.sessions.k == {"b01": SETTINGS.caps.max_k_per_branch}
     failed = [row["reason"] for row in _decisions(stage) if row["kind"] == "judge_failed"]
     assert failed and set(failed) == {"kept the status quo"}
     assert not [

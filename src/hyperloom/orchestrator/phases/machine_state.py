@@ -479,13 +479,14 @@ def warm_replay_in_flight(state: Any) -> bool:
 
 
 GEAK_STATUS_ERROR = "error"
+GEAK_STATUS_TIMEOUT = "timeout"
 # The statuses a finished GEAK run writes to ``geak_result.status``.
 GEAK_TERMINAL_STATUSES = frozenset(
     {
         "ok",
         "no_gain",
         GEAK_STATUS_ERROR,
-        "timeout",
+        GEAK_STATUS_TIMEOUT,
         "failed",
         "skipped",
         "baseline_reproduction_failed",

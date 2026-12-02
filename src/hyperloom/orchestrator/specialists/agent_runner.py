@@ -83,8 +83,9 @@ from .launch_env import (
 )
 from .mcp_config import SPECIALIST_MCP_CONFIG_FILENAME
 from .reap_watch import PROCESS_LOG_NAME, cli_alive, newest_activity
-from .resources import ProcessTreeSampler, dir_usage_bytes, read_container_cgroup
+from .resources import ProcessTreeSampler, read_container_cgroup
 from .subprocess_ import (
+    ExecutionCleanupUnconfirmed,
     ReapKillUnconfirmed,
     ReapWatch,
     SpecialistSubprocessConfig,
@@ -814,7 +815,7 @@ class LocalAgentRunner:
             return
         try:
             self._dispatcher._kill(session.proc)
-        except Exception as exc:  # recorded for poll(); the caller decides what to do
+        except ExecutionCleanupUnconfirmed as exc:  # the kill could not confirm the tree is gone
             log.exception("agent %s: tree cleanup unconfirmed: %r", session.spec.task_id, exc)
             session.outcome["error"] = f"{session.outcome.get('error', '')}; tree cleanup unconfirmed: {exc!r}".strip(
                 "; "
@@ -918,8 +919,6 @@ class LocalAgentRunner:
             "wall_seconds": round(end - session.started_mono, 3),
             "peak_rss_bytes": session.sampler.peak_rss_bytes,
             "cpu_seconds": round(session.sampler.cpu_seconds, 3),
-            "worktree_disk_bytes": dir_usage_bytes(spec.workspace / "worktree"),
-            "selfcheck_venv_disk_bytes": dir_usage_bytes(spec.workspace / "selfcheck_venv"),
             "concurrent_specialists_at_start": session.concurrent_at_start,
             "ended_by": self._ended_by(session),
             "ts_unix": self._wall(),

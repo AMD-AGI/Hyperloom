@@ -17,12 +17,11 @@ from typing import Any
 
 from hyperloom.inference_optimizer.framework_paths import resolved_within
 from hyperloom.common.visible_devices import detect_gpu_count
-from hyperloom.inference_optimizer.protocol.intent import EXTEND_LEASE_MAX_SEC, Intent, IntentType
+from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.protocol.action_surfaces import (
     AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS,
     COORDINATOR_OWNED_KERNEL_REQUEST_KINDS,
 )
-from ..mcp_tool_names import qualified_context_tool_name
 from ..specialists.domains import normalize_dispatch_tags
 from .custom_specialist import deny_coordinator_dispatched_delegate
 from .denial import PolicyDenied
@@ -33,7 +32,6 @@ from .validators import (
     validate_gemm_tuning_request,
     validate_prune_branch,
     validate_specialist_framework,
-    validate_specialist_max_turns_raw,
 )
 
 
@@ -174,8 +172,6 @@ class PolicyGate:
             self._validate_delegate(payload)
         elif intent.type == IntentType.REQUEST:
             self._validate_request(from_agent, payload)
-        elif intent.type == IntentType.EXTEND_LEASE:
-            self._validate_extend_lease(payload)
         elif intent.type == IntentType.PRUNE_BRANCH:
             validate_prune_branch(payload)
         # ALERT carries no structural check.
@@ -285,16 +281,15 @@ class PolicyGate:
         )
 
     def _validate_specialist_dispatch(self, payload: dict[str, Any]) -> None:
-        """Enforce the specialist-delegate contract (Inv-11.2): an anchored dispatch names its gap, a freeform one its task.
+        """Enforce the specialist-delegate contract (Inv-11.2): a freeform dispatch names its task.
 
         Args:
             payload (dict[str, Any]): the delegate intent payload carrying
-                ``params`` (tags, scope, gap_canonical_id, task_description, max_turns, ...).
+                ``params`` (tags, scope, gap_canonical_id, task_description, ...).
 
         Raises:
             PolicyDenied: when params are malformed or name an unregistered
-                framework, ``max_turns`` is not a non-negative integer, the gap
-                id is missing, or a freeform dispatch has no task description.
+                framework, or a freeform dispatch has no task description.
                 Tag / scope incoherence is logged rather than denied.
         """
         params = payload.get("params") or {}
@@ -305,7 +300,6 @@ class PolicyGate:
                 hint="pass params={tags, gap_canonical_id, ...} per §3.5 §6",
             )
         validate_specialist_framework(params)
-        validate_specialist_max_turns_raw(params.get("max_turns"))
 
         scope_raw = str(params.get("scope") or "").strip().lower()
         # ``params.tags`` is canonical; ``params.domain`` is accepted as a single-tag alias.
@@ -320,42 +314,6 @@ class PolicyGate:
         # Observed, not enforced: resolve_specialist_profile re-infers the scope
         # and the runner synthesizes an empty result for an unresolvable anchor.
         log_specialist_dispatch_coherence(scope_raw, tags)
-
-        if not str(params.get("gap_canonical_id") or "").strip():
-            raise PolicyDenied(
-                "delegate{action='specialist'}: params.gap_canonical_id required",
-                rule="specialist_dispatch_source",
-                hint=(
-                    "Pass the canonical_id of the gap to work on: one the '=== Current gaps ===' block lists, "
-                    "or a stable id of your own for a problem it does not list. Or dispatch scope='freeform' "
-                    "with a task_description."
-                ),
-            )
-
-    def _validate_extend_lease(self, payload: dict[str, Any]) -> None:
-        """Validate an ``EXTEND_LEASE`` intent.
-
-        The per-step bound is static config; ``TaskRegistry.extend_lease``
-        decides whether the task still holds a lease, and applies the extension.
-
-        Args:
-            payload: The payload carrying ``task_id``, ``extra_sec`` and an
-                optional ``reason``.
-
-        Raises:
-            PolicyDenied: When ``extra_sec`` exceeds :data:`EXTEND_LEASE_MAX_SEC`.
-        """
-        running_tasks = qualified_context_tool_name("get_running_tasks")
-        extra_sec = int(payload["extra_sec"])
-        if extra_sec > EXTEND_LEASE_MAX_SEC:
-            raise PolicyDenied(
-                f"extend_lease extra_sec={extra_sec} outside (0, {EXTEND_LEASE_MAX_SEC}]",
-                rule="extend_lease_bounds",
-                hint=(
-                    f"Extend at most {EXTEND_LEASE_MAX_SEC}s per call; call again while the task runs to extend "
-                    f"further. Re-check {running_tasks} between steps."
-                ),
-            )
 
     def _path_under_session(self, value: str) -> bool:
         """Return whether a path resolves inside the active session_dir.

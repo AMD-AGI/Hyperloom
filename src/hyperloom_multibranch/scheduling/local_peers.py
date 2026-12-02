@@ -41,7 +41,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import secrets
 import shutil
 import subprocess
 from collections.abc import Callable, Mapping
@@ -51,12 +50,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
-from hyperloom_common.llm.llm_config import (
-    AGENT_BACKEND_CLAUDE,
-    preferred_agent_backend,
-    provider_model_defaults,
-    resolve_forge_llm_model,
-)
+from hyperloom_common.llm.llm_config import preferred_agent_backend, provider_model_defaults, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.outside_facts import ENV_MAX_MODEL_LEN
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
@@ -87,6 +81,7 @@ from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_is
 from hyperloom_multibranch.scheduling.peers import PeerFactory, Peers, PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
+from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
 from hyperloom_multibranch.specialist.directions import session_directions
 from hyperloom_multibranch.specialist.fix_check import FixChecking
 from hyperloom_multibranch.specialist.fix_tools import register_fix_tools
@@ -438,7 +433,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
             layout.blackboard, Writer(Role.SPECIALIST_RUNTIME, branch, branch), briefs=BriefTriggers()
         )
 
-    mcp = McpServer(McpServerConfig(host_token=secrets.token_hex(32)), campaign=layout.session_id)
+    mcp = McpServer(McpServerConfig(), campaign=layout.session_id)
     briefs = _specialist_briefs(setup, repo)
     _serve_specialist_tools(mcp, toolbox, runtime_blackboard, briefs, served)
     sandboxes = branch_sandboxes(host.backend, setup, lambda branch: built.worktrees(branch))
@@ -732,37 +727,20 @@ def specialist_model(env: Mapping[str, str]) -> str:
     return resolve_forge_llm_model(preferred_agent_backend(env), env={**env, **provider_model_defaults(env)})
 
 
-#: Where install.sh installs the Claude CLI, below the home (``ensure_claude_cli``). Only a shell that sourced the
-#: kernel-agent env file has it on ``PATH``; a command line started from any other shell does not.
-INSTALLED_CLI_DIR = os.path.join(".local", "bin")
-
-
-def _installed_cli_dir(backend: str, env: Mapping[str, str]) -> str | None:
-    """The directory install.sh installs ``backend``'s CLI in under ``env``'s home (:data:`INSTALLED_CLI_DIR`); ``None``
-    for a backend it does not install there, or without an absolute ``HOME``."""
-
-    home = env.get("HOME", "")
-    if backend != AGENT_BACKEND_CLAUDE or not os.path.isabs(home):
-        return None
-    return os.path.join(home, INSTALLED_CLI_DIR)
-
-
 def specialist_command(env: Mapping[str, str]) -> AgentCommand:
-    """The agent CLI every specialist of a session runs: the backend ``env`` is credentialed for, found on its
-    ``PATH``, else where install.sh installs it (:func:`_installed_cli_dir`), on :func:`specialist_model`; raises
-    :class:`PeersUnavailable` when that CLI is not installed. A model the price sheet does not list records its tokens
-    only, which the command line accepts only without a dollar cap, and says so here."""
+    """The agent CLI every specialist of a session runs: the backend ``env`` is credentialed for, as that backend
+    finds it (:meth:`~hyperloom_multibranch.specialist.backends.base.AgentBackend.executable`), on
+    :func:`specialist_model`; raises :class:`PeersUnavailable` when that CLI is not installed. A model the price sheet
+    does not list records its tokens only, which the command line accepts only without a dollar cap, and says so
+    here."""
 
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
     backend = preferred_agent_backend(env)
-    installed = _installed_cli_dir(backend, env)
-    executable = shutil.which(backend, path=env.get("PATH"))
-    if executable is None and installed is not None:
-        executable = shutil.which(backend, path=installed)
-    if executable is None:
-        where = f" nor in {installed}" if installed else ""
-        raise PeersUnavailable(f"the {backend} CLI the specialists run is not on PATH{where}")
+    try:
+        executable = BACKENDS[backend].executable(env)
+    except BackendUnavailable as exc:
+        raise PeersUnavailable(str(exc)) from exc
     model = specialist_model(env)
     if price_of(model) is None:
         logger.warning("the specialists run on %s, which the price sheet does not list: they record tokens only", model)
@@ -812,23 +790,22 @@ def _specialist_role(workload: Workload) -> str:
 AITER = "aiter"
 
 
-#: The variables that set a Claude CLI's prompt-cache TTL: its own, and its subagents'.
-PROMPT_CACHE_TTL_ENV = ("CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")
 #: The TTL a specialist caches its prompt at on an InferenceX workload, where it waits for a test in the same
 #: conversation past the CLI's default of 5 minutes and would write the whole conversation to the cache again.
 INFERENCEX_PROMPT_CACHE_TTL = "1h"
 
 
-def specialist_env(workload: Workload) -> dict[str, str]:
-    """The environment a branch's specialist runs with: the main flow's allowlisted one, which carries the prompt-cache
-    TTL an operator sets, with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL it lacks on an InferenceX workload; on
-    an AgentX one, whose test outlasts even an hour's cache, the CLI keeps its own default."""
+def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
+    """The environment a branch's specialist runs ``backend``'s CLI with: the main flow's allowlisted one, which
+    carries the prompt-cache TTL an operator sets, with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL the CLI reads
+    (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
+    test outlasts even an hour's cache, the CLI keeps its own default."""
 
     from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
 
     env = dict(build_specialist_env())
     if workload.inferencex is not None:
-        for name in PROMPT_CACHE_TTL_ENV:
+        for name in backend.prompt_cache_ttl_env:
             env.setdefault(name, INFERENCEX_PROMPT_CACHE_TTL)
     return env
 
@@ -866,7 +843,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
                 native=wiring.native,
             ),
-            env=specialist_env(workload),
+            env=specialist_env(workload, command.cli),
             runner=LocalAgentRunner(
                 session_dir=layout.logs, liveness=Liveness(lost_after_seconds=SPECIALIST_LOST_AFTER_S)
             ),
@@ -1107,7 +1084,6 @@ __all__ = [
     "InferenceXCheckout",
     "LocalCards",
     "MeasurementHost",
-    "PROMPT_CACHE_TTL_ENV",
     "RENDER_NODE_DIR",
     "SessionWiring",
     "SpecialistSessions",

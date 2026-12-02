@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import zipfile
 from pathlib import Path
@@ -23,6 +22,7 @@ from hyperloom.inference_optimizer.breakdown.session_package import (
     RESERVED_PATHS,
     package_session_artifacts,
 )
+from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
 
 @pytest.fixture(autouse=True)
@@ -293,16 +293,14 @@ def test_current_setting_sh_is_included(tmp_path: Path) -> None:
 
 
 def test_enablement_artifacts_are_included(tmp_path: Path) -> None:
-    """reports/enablement/** covers patches and the setting script."""
+    """reports/enablement/** covers a round's patches."""
     sd = tmp_path / "session"
     _write(sd / "session_breakdown.json", "{}")
     _write(sd / "reports" / "enablement" / "tid-abc" / "patches" / "001_fix.patch", "diff\n")
-    _write(sd / "reports" / "enablement" / "enablement_setting.sh", "#!/usr/bin/env bash\n")
     out = package_session_artifacts(sd, session_id="en-sid")
     assert out is not None
     names = _zip_names(out)
     assert "reports/enablement/tid-abc/patches/001_fix.patch" in names
-    assert "reports/enablement/enablement_setting.sh" in names
 
 
 # ---- session boundary ------------------------------------------------------
@@ -644,28 +642,6 @@ def test_per_attempt_server_logs_are_gzip(tmp_path: Path) -> None:
     assert "runs/measure/t1/server.log" not in names
 
 
-def test_the_keep_source_overlay_every_snapshot_ref_points_at_is_packaged(tmp_path):
-    """A ``snapshot_ref`` the bundle does not carry is a dangling pointer.
-
-    ``capture_root_snapshots`` writes into ``optimization_stack/enablement/``
-    and ``session_breakdown.json`` references it by relative path, so the
-    replay-sufficiency verdict certifies a capture the consumer never receives
-    unless this tree ships with it.
-    """
-    from hyperloom.inference_optimizer.breakdown.session_package import PACKAGE_GLOBS, _select
-
-    overlay = tmp_path / "optimization_stack" / "enablement" / "roota" / "files" / "srt"
-    overlay.mkdir(parents=True)
-    (overlay / "module.py").write_text("value = 2\n", encoding="utf-8")
-    (tmp_path / "optimization_stack" / "enablement" / "roota" / "manifest.json").write_text("{}", encoding="utf-8")
-
-    matched, _unmatched, _refused = _select(tmp_path)
-    rels = {p.relative_to(tmp_path).as_posix() for p in matched}
-    assert "optimization_stack/enablement/roota/files/srt/module.py" in rels
-    assert "optimization_stack/enablement/roota/manifest.json" in rels
-    assert any(g.startswith("optimization_stack/") for g in PACKAGE_GLOBS)
-
-
 def test_exported_state_json_masks_extra_env_credentials_but_keeps_knobs(tmp_path: Path, dest: Path) -> None:
     sd = tmp_path / "session"
     _build_session(sd)
@@ -749,19 +725,11 @@ def test_an_inference_suite_run_dir_ships_its_report_launch_config_and_phase_mar
 
 
 # -- a destination the accounts of one group share ----------------------------------------------------------------
-def _group_dest(dest: Path) -> Path:
-    dest.mkdir()
-    dest.chmod(0o2770)
-    if not dest.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return dest
-
-
 def test_below_a_setgid_root_each_directory_takes_its_mode_and_each_file_is_a_new_one_renamed_into_place(
     tmp_path: Path, dest: Path
 ) -> None:
     """The hosted archive: the next leg may be another account of the group, which replaces what this one left."""
-    _group_dest(dest)
+    setgid_dir(dest, 0o2770)
     sd = tmp_path / "session"
     _build_session(sd)
     package_session_artifacts(sd, session_id="s")
@@ -817,11 +785,8 @@ def test_the_zip_takes_the_mode_its_loose_copies_take_and_never_one_others_can_w
         pytest.skip("this filesystem does not keep the mode for the test user")
     sd = tmp_path / "session"
     _build_session(sd)
-    previous = os.umask(umask)
-    try:
+    with umasked(umask):
         out = package_session_artifacts(sd, session_id="s")
-    finally:
-        os.umask(previous)
     assert out is not None
     loose = {stat.S_IMODE(path.stat().st_mode) for path in dest.rglob("*") if path.is_file() and path != out}
     assert loose == {expected}

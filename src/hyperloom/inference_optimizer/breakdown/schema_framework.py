@@ -39,10 +39,12 @@ class V6FrameworkPolicy(TypedDict, total=False):
 class V6FrameworkPlateauReading(TypedDict, total=False):
     """One plateau evaluation, beside the values it ruled on.
 
-    Appended rather than keyed: two readings that agree are still two readings.
-    ``path`` names the reader -- the advisory asks whether to switch arms and
-    the exit whether the phase may leave -- and ``triggered`` of ``None`` is a
-    reading that could not rule, which the phase treats as a live arm."""
+    Appended rather than keyed, and only when it differs from the arm's last
+    reading, path included: the advisory is evaluated on every tick and only a
+    change is news. ``path`` names the reader -- the advisory asks whether to
+    switch arms and the exit whether the phase may leave -- and ``triggered``
+    of ``None`` is a reading that could not rule, which the phase treats as a
+    live arm."""
 
     arm: str
     path: str

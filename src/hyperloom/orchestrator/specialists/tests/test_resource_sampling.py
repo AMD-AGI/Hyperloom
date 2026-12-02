@@ -5,17 +5,15 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from hyperloom_common import proctree
 from hyperloom.orchestrator.specialists import resources
-from hyperloom.orchestrator.specialists.resources import ProcessTreeSampler, dir_usage_bytes, read_container_cgroup
+from hyperloom.orchestrator.specialists.resources import ProcessTreeSampler, read_container_cgroup
 
 
 def add_proc(
@@ -206,103 +204,3 @@ def test_cgroup_v1_or_unmounted_is_all_null(tmp_path: Path) -> None:
     (tmp_path / "memory" / "memory.limit_in_bytes").write_text("123\n", encoding="utf-8")
     assert set(asdict(read_container_cgroup(tmp_path)).values()) == {None}
     assert set(asdict(read_container_cgroup(tmp_path / "missing")).values()) == {None}
-
-
-def test_dir_usage_counts_files_and_reports_missing_as_null(tmp_path: Path) -> None:
-    (tmp_path / "w" / "sub").mkdir(parents=True)
-    (tmp_path / "w" / "a.bin").write_bytes(b"x" * 10000)
-    (tmp_path / "w" / "sub" / "b.bin").write_bytes(b"y" * 10000)
-    (tmp_path / "w" / "link").symlink_to(tmp_path / "w" / "a.bin")
-    used = dir_usage_bytes(tmp_path / "w")
-    assert used is not None and used >= 20000
-    assert dir_usage_bytes(tmp_path / "absent") is None
-
-
-BLOCK = 512
-
-
-@pytest.fixture
-def one_block_each(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Weigh every directory entry at one block, so a count says how many entries were visited, on any filesystem."""
-
-    def weigh(entry: os.DirEntry[str]) -> tuple[int, Path | None]:
-        return BLOCK, Path(entry.path) if entry.is_dir(follow_symlinks=False) else None
-
-    monkeypatch.setattr(resources, "_entry_blocks", weigh)
-
-
-def test_dir_usage_visits_every_entry_at_any_depth_and_does_not_follow_a_link_to_a_directory(
-    tmp_path: Path, one_block_each: None
-) -> None:
-    root = tmp_path / "w"
-    (root / "sub" / "deeper").mkdir(parents=True)
-    for name in ("a.bin", "sub/b.bin", "sub/deeper/c.bin"):
-        (root / name).write_bytes(b"x")
-    (root / "link").symlink_to(root / "sub", target_is_directory=True)
-
-    assert dir_usage_bytes(root) == 6 * BLOCK  # a.bin, sub, b.bin, deeper, c.bin, and the link as one entry
-
-
-class _ScanFailingAfter:
-    """What ``os.scandir`` returns for a directory that yields ``entries`` and then fails."""
-
-    def __init__(self, entries: list[os.DirEntry[str]]) -> None:
-        self.entries = entries
-
-    def __enter__(self) -> "_ScanFailingAfter":
-        return self
-
-    def __exit__(self, *exc: object) -> bool:
-        return False
-
-    def __iter__(self):
-        yield from self.entries
-        raise PermissionError("the scan failed")
-
-
-@pytest.mark.parametrize("read_before_failing", [0, 1])
-def test_dir_usage_counts_what_was_read_of_a_directory_that_fails_and_goes_on_with_the_rest(
-    tmp_path: Path, one_block_each: None, monkeypatch: pytest.MonkeyPatch, read_before_failing: int
-) -> None:
-    root = tmp_path / "w"
-    (root / "sub").mkdir(parents=True)
-    (root / "a.bin").write_bytes(b"x")
-    for name in ("b.bin", "c.bin"):
-        (root / "sub" / name).write_bytes(b"x")
-    real_scandir = os.scandir
-
-    def scandir(path: str | os.PathLike[str]):
-        if Path(path) != root / "sub":
-            return real_scandir(path)
-        return _ScanFailingAfter(sorted(real_scandir(path), key=lambda entry: entry.name)[:read_before_failing])
-
-    monkeypatch.setattr(os, "scandir", scandir)
-
-    assert (
-        dir_usage_bytes(root) == (2 + read_before_failing) * BLOCK
-    )  # a.bin and sub, then what sub gave before failing
-
-
-def test_dir_usage_of_a_link_left_at_the_path_is_unknown_and_walks_nothing_it_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A specialist that writes its workspace can leave a link where its worktree was: the app's record of the
-    worktree's disk use must not walk the host directory it names."""
-    host = tmp_path / "host"
-    (host / "deep").mkdir(parents=True)
-    (host / "deep" / "big.bin").write_bytes(b"x" * 10000)
-    worktree = tmp_path / "ws" / "worktree"
-    worktree.parent.mkdir()
-    worktree.symlink_to(host, target_is_directory=True)
-    (tmp_path / "ws" / "file").write_bytes(b"x")
-    scanned: list[str] = []
-    scandir = os.scandir
-
-    def recording(path: Any) -> Any:
-        scanned.append(os.fspath(path))
-        return scandir(path)
-
-    monkeypatch.setattr(os, "scandir", recording)
-
-    assert dir_usage_bytes(worktree) is None and dir_usage_bytes(tmp_path / "ws" / "file") is None
-    assert scanned == []

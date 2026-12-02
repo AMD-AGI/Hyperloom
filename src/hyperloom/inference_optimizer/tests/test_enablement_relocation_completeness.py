@@ -208,7 +208,7 @@ def test_targeted_build_spawn_path_matches_the_module() -> None:
     from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
     from hyperloom.orchestrator.loop.build_lifecycle import _driver_command
 
-    action = TargetedBuildAction(gap_id="g", framework="vllm", component="aiter", capability="c")
+    action = TargetedBuildAction(framework="vllm", component="aiter", capability="c")
     with tempfile.TemporaryDirectory() as tmp:
         argv = _driver_command(action, tmp)
     assert argv[1] == "-m"

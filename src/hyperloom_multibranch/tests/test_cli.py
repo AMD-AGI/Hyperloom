@@ -5,7 +5,7 @@
 
 ``final-only`` is the emergency recovery of a session that ended before FINAL, one killed with its machine included:
 it takes that session's directory and nothing else, refuses before building anything when the directory cannot
-support FINAL -- a session another build ran, and one still running, included -- and holds the directory against a
+support FINAL -- one still running included -- and holds the directory against a
 second recovery while it works.
 
 ``hosted run`` maps the campaign spec a host injected onto the options of ``run`` and builds the session's settings as
@@ -212,7 +212,7 @@ def test_run_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
         max_hours=MB_DEFAULT_MAX_HOURS,
         max_gpu_hours=0.0,
         max_llm_usd=0.0,
-        caps=RosterCaps(max_branches=4, max_k_per_branch=2, max_parallel_tests=4),
+        caps=RosterCaps(max_branches=4, max_k_per_branch=4, max_parallel_tests=4),
         judge_interval_seconds=600.0,
         conc_sweep=True,
     )
@@ -256,7 +256,7 @@ def test_an_agentx_run_has_no_sequence_lengths_and_is_graded_on_p50_interactivit
     workload = _settings(workload=AGENTX_ARGS).workload
 
     assert workload == Workload("/models/Llama-3-8B", "vllm", 2, 16, "fp8", "mi300x", KernelOptimizer.FORGE, None)
-    assert (workload.kind, workload.metric, workload.final_concs) == (WorkloadKind.AGENTX, GRADED_INTVTY_P50, (16,))
+    assert (workload.kind, workload.metric, workload.final_sweep_concs) == (WorkloadKind.AGENTX, GRADED_INTVTY_P50, ())
 
 
 @pytest.mark.parametrize("workload", [WORKLOAD_ARGS, AGENTX_ARGS], ids=["inferencex", "agentx"])
@@ -1416,6 +1416,16 @@ def _manifest(layout: SessionLayout, **fields: object) -> None:
     _write(layout.manifest, {**document, **fields})
 
 
+#: What the refusal of a session another tree wrote says, whichever command admits it.
+ANOTHER_TREE = "A session is resumed only by the tree that wrote it: finish it under that tree, or start a new session."
+
+
+def _written_at_another_commit(layout: SessionLayout) -> None:
+    """The manifest of ``layout`` as this release wrote it at a commit that is not this tree's."""
+
+    _manifest(layout, code_version={"package": code_version().package, "git_sha": "beef"})
+
+
 def _write(path: Path, document: dict[str, object]) -> None:
     path.write_text(json.dumps(document), encoding="utf-8")
 
@@ -1440,13 +1450,13 @@ def _killed(layout: SessionLayout, scope: str) -> None:
     ("damage", "error"),
     [
         (lambda layout: layout.manifest.unlink(), "is no multi-branch session that ran"),
-        (lambda layout: _manifest(layout, code_version={"package": "0.0", "git_sha": "beef"}), "ran on CodeVersion"),
+        (_written_at_another_commit, ANOTHER_TREE),
         (lambda layout: layout.root_recipe.unlink(), "committed no root"),
         (lambda layout: _killed(layout, local_owner_scope()), "is still running"),
         (lambda layout: _report(layout, final={"chosen": {"commit": "c9"}}), "already chose c9"),
         (lambda layout: _report(layout, stop_reason="prelude_baseline_failed"), "PRELUDE failed"),
     ],
-    ids=["no manifest", "another build", "no root", "still running", "final ran", "prelude failed"],
+    ids=["no manifest", "another commit", "no root", "still running", "final ran", "prelude failed"],
 )
 @pytest.mark.usefixtures("ready_environment")
 def test_a_session_final_cannot_run_over_exits_two_and_changes_nothing(
@@ -1544,7 +1554,7 @@ def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     ("damage", "error"),
     [
         (lambda layout: layout.manifest.unlink(), "is no multi-branch session that ran"),
-        (lambda layout: _manifest(layout, code_version={"package": "0.0", "git_sha": "beef"}), "ran on CodeVersion"),
+        (_written_at_another_commit, ANOTHER_TREE),
         (lambda layout: _killed(layout, local_owner_scope()), "is still running"),
         (lambda layout: _report(layout, final={"chosen": {"commit": "c9"}}), "already chose c9"),
         (lambda layout: _report(layout, stop_reason="prelude_baseline_failed"), "PRELUDE failed"),
@@ -1554,7 +1564,7 @@ def test_final_only_finishes_the_session_on_the_settings_its_manifest_holds(
     ],
     ids=[
         "no manifest",
-        "another build",
+        "another commit",
         "still running",
         "final ran",
         "prelude failed",
@@ -2597,17 +2607,38 @@ def test_a_restart_takes_over_the_final_only_lock_a_start_killed_while_closing_l
 
 
 @pytest.mark.usefixtures("ready_environment")
-def test_a_restart_onto_another_build_closes_the_session_before_its_baseline_and_starts_again(
+def test_a_restart_over_a_session_another_commit_wrote_ends_the_run_with_the_reason(
     host: Host, restart: Restart, tmp_path: Path
 ) -> None:
-    layout = _killed_in_prelude(tmp_path / "MB-earlier-session")
-    _manifest(layout, code_version={"package": "0.0", "git_sha": "beef"})
+    layout = _ended_before_final(tmp_path / "MB-earlier-session")
+    _written_at_another_commit(layout)
     (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
 
-    assert cli.main(["hosted", "run"]) == 0
+    assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
 
-    assert [kind for kind, _ in restart.calls] == ["final-only", "run"], "a fix rolled out reaches the run it is for"
-    assert host.exit_document() == {"final": True, "returncode": 0, "stop_reason": "time_exhausted"}
+    assert restart.calls == []
+    document = host.exit_document()
+    assert document["final"] is True and ANOTHER_TREE in str(document["error"])
+
+
+@pytest.mark.usefixtures("ready_environment", "agent_binaries")
+@pytest.mark.parametrize(
+    ("command", "ran"),
+    [(["final-only"], ["final-only"]), (["run", "--resume"], ["resume"]), (["hosted", "run"], ["final-only"])],
+    ids=["final-only", "run --resume", "hosted restart"],
+)
+def test_a_session_this_tree_wrote_is_admitted(
+    command: list[str], ran: list[str], host: Host, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = _ended_before_final(tmp_path / "MB-earlier-session")
+    (host.state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
+    legs: list[str] = []
+    monkeypatch.setattr(cli, "final_only", lambda *_, **__: legs.append("final-only") or 0)
+    monkeypatch.setattr(cli, "resume", lambda *_, **__: legs.append("resume") or 0)
+
+    assert cli.main(command if command[0] == "hosted" else [*command, str(layout.root)]) == 0
+
+    assert legs == ran
 
 
 #: The ``final-only`` a restart closes a session with, before a test puts a stand-in in its place.
@@ -3093,14 +3124,12 @@ def test_a_hosted_run_names_every_shared_directory_it_cannot_write_in_one_messag
 ) -> None:
     blocker = tmp_path / "a-file"
     blocker.write_text("")
-    monkeypatch.setenv("HYPERLOOM_EVENTS_DIR", str(blocker / "events"))
     monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(blocker / "runner-cache"))
     monkeypatch.setenv(ARCHIVE_ENV, str(tmp_path / "no-such-archive"))
 
     assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == cli.EXIT_FAILED
 
     [line] = [line for line in capsys.readouterr().err.splitlines() if "cannot write the shared storage" in line]
-    assert "HYPERLOOM_EVENTS_DIR" not in line, "a multi-branch session never writes the events directory"
     assert f"HYPERLOOM_RUNNER_CACHE {blocker / 'runner-cache'}: ENOTDIR" in line
     assert f"{ARCHIVE_ENV} {tmp_path / 'no-such-archive'}: ENOENT" in line
     assert not handed.sessions
@@ -3117,8 +3146,6 @@ def test_a_hosted_run_makes_the_shared_directories_it_writes_2775_when_they_are_
     made = {"HYPERLOOM_RUNNER_CACHE": parent / "runner-cache"}
     for name, directory in made.items():
         monkeypatch.setenv(name, str(directory))
-    events = parent / "run" / "events"
-    monkeypatch.setenv("HYPERLOOM_EVENTS_DIR", str(events))
 
     assert cli.main(["run", *WORKLOAD_ARGS, "--measurement", "hosted"]) == 0
 
@@ -3126,7 +3153,6 @@ def test_a_hosted_run_makes_the_shared_directories_it_writes_2775_when_they_are_
     for name, directory in made.items():
         mode = stat.S_IMODE(directory.stat().st_mode)
         assert mode == (0o2775 if shared else 0o2775 & ~current_umask() & 0o777), (name, oct(mode))
-    assert not events.parent.exists(), "a multi-branch session never writes the events directory"
 
 
 @pytest.mark.usefixtures("ready_environment")

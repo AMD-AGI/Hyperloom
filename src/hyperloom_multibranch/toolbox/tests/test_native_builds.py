@@ -31,7 +31,7 @@ from hyperloom.measure.jit.native.config import (
     trust_from_file,
 )
 from hyperloom.measure.jit.native.key import BuildInputs
-from hyperloom.measure.jit.native.laying import NamedBuild, SheetBuilds, manifest_sha256
+from hyperloom.measure.jit.native.laying import SheetBuilds, manifest_sha256
 from hyperloom.measure.jit.native.store import BuildInfraError, BuildStore
 from hyperloom.measure.jit.native.trust import Signer, Trust, TrustedKey
 from hyperloom.measure.points import AcceptedMeasurement
@@ -60,7 +60,7 @@ from hyperloom_multibranch.toolbox.planner import HostedPlanner
 from hyperloom_multibranch.toolbox.store_builds import StoreBuildDriver
 from hyperloom_multibranch.toolbox.tests import native_support as fake
 from hyperloom_multibranch.toolbox.tests.helpers import FakeRepo, build, req
-from hyperloom_multibranch.toolbox.tests import test_short_prompts_option as options_tests
+from hyperloom_multibranch.toolbox.tests import option_builders as options_tests
 
 BUILDER = "sha256:" + "c" * 64
 #: The compile's own process, for the stand-in: a deployment isolates it (``local_isolation``).
@@ -160,7 +160,7 @@ def farm_of(rig: Rig, accepted: AcceptedMeasurement):
     """The sheet's environment as a runner reads it, and the farm it lays over the image (whose interpreter has the
     version its package records)."""
     environment = Environment.parse(accepted.environment.to_document(), "environment")
-    named = {b.root_id: NamedBuild(b.root_id, b.key, b.manifest_sha256) for b in environment.builds}
+    named = {b.root_id: b for b in environment.builds}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(farm_module, "installed_version", fake.installed_version)
         farm = build_farm(
@@ -347,15 +347,15 @@ async def test_the_farm_refuses_a_build_the_sheet_does_not_name_exactly(rig: Rig
     environment = Environment.parse(accepted.environment.to_document(), "environment")
     (ref,) = environment.builds
 
-    def lay(named: NamedBuild, image: str = IMAGE):
+    def lay(named: BuildRef, image: str = IMAGE):
         return built_roots(environment.roots, SheetBuilds(rig.store, {named.root_id: named}, image))
 
     with pytest.raises(FarmError, match="has the manifest"):
-        lay(NamedBuild(ref.root_id, ref.key, "0" * 64))
+        lay(BuildRef(ref.root_id, ref.key, "0" * 64))
     with pytest.raises(FarmError, match="was built for"):
-        lay(NamedBuild(ref.root_id, ref.key, ref.manifest_sha256), "sha256:" + "e" * 64)
+        lay(BuildRef(ref.root_id, ref.key, ref.manifest_sha256), "sha256:" + "e" * 64)
     with pytest.raises(FarmError, match="is not in the store"):
-        lay(NamedBuild(ref.root_id, "f" * 64, ref.manifest_sha256))
+        lay(BuildRef(ref.root_id, "f" * 64, ref.manifest_sha256))
     with pytest.raises(FarmError, match="needs the native build store"):
         built_roots(environment.roots, None)
     with pytest.raises(FarmError, match="needs its build"):

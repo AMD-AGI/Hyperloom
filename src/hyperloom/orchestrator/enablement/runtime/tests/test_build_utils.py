@@ -190,34 +190,6 @@ def test_toolchain_bad_header(tmp_path):
 # probe_torch_abi
 
 
-def test_probe_torch_abi_rocm():
-    import json
-
-    payload = json.dumps(
-        {
-            "torch_version": "2.10.0+git8514f05",
-            "hip_version": "7.2.53211",
-            "python_version": "3.12.13",
-            "is_rocm": True,
-        }
-    )
-
-    def _run(argv, **kw):
-        return _completed(stdout=ABI_PROBE_MARKER + payload + "\n")
-
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is True
-    assert info["hip_version"] == "7.2.53211"
-
-
-def test_probe_torch_abi_failure():
-    def _run(argv, **kw):
-        return _completed(returncode=1, stdout="")
-
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is False
-
-
 def _torch_211_rocm10(hip="10.0.0"):
     import json
 
@@ -225,111 +197,132 @@ def _torch_211_rocm10(hip="10.0.0"):
     return ABI_PROBE_MARKER + json.dumps(facts)
 
 
-def test_probe_torch_abi_reads_the_marked_line_among_stray_stdout():
-    stdout = "\n".join(
-        [
-            "WARNING: ROCm 10 preview build, some features are experimental",
-            '{"not": "the facts"}',
-            _torch_211_rocm10(),
-            "[aiter] import hook loaded",
-        ]
-    )
-
-    def _run(argv, **kw):
-        return _completed(stdout=stdout + "\n", stderr="UserWarning: something\n")
-
-    info = probe_torch_abi("/opt/venv/bin/python3", run=_run)
-    assert info == {
-        "torch_version": "2.11.0+rocm10.0.0",
-        "hip_version": "10.0.0",
-        "python_version": "3.12.3",
-        "is_rocm": True,
-    }
-
-
-def test_probe_torch_abi_decides_rocm_by_torch_version_hip_not_by_a_version_label():
-    def _run(argv, **kw):
-        return _completed(stdout=_torch_211_rocm10(hip="") + "\n")
-
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is False
-    assert info["torch_version"] == "2.11.0+rocm10.0.0"
-
-
-def test_probe_torch_abi_reads_no_facts_of_a_failed_probe():
-    """A probe that printed its facts and then failed (torch imported, a later step crashed) is a failure."""
-
-    def _run(argv, **kw):
-        return _completed(returncode=1, stdout=_torch_211_rocm10() + "\n", stderr="Segmentation fault\n")
-
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is False
-    assert info["torch_version"] == ""
-    assert "rc=1" in info["error"] and "Segmentation fault" in info["error"]
-
-
-def test_probe_torch_abi_cuda_torch_is_not_rocm():
+def _marked(facts: dict[str, Any]) -> str:
     import json
 
-    line = ABI_PROBE_MARKER + json.dumps(
-        {"torch_version": "2.11.0+cu130", "hip_version": "", "python_version": "3.12.3", "is_rocm": False}
-    )
+    return ABI_PROBE_MARKER + json.dumps(facts)
 
+
+_STRAY_STDOUT = "\n".join(
+    [
+        "WARNING: ROCm 10 preview build, some features are experimental",
+        '{"not": "the facts"}',
+        _torch_211_rocm10(),
+        "[aiter] import hook loaded",
+    ]
+)
+_ROCM_10_FACTS = {
+    "torch_version": "2.11.0+rocm10.0.0",
+    "hip_version": "10.0.0",
+    "python_version": "3.12.3",
+    "is_rocm": True,
+}
+_ROCM_72_FACTS = {
+    "torch_version": "2.10.0+git8514f05",
+    "hip_version": "7.2.53211",
+    "python_version": "3.12.13",
+    "is_rocm": True,
+}
+_CUDA_FACTS = {"torch_version": "2.11.0+cu130", "hip_version": "", "python_version": "3.12.3", "is_rocm": False}
+
+
+@pytest.mark.parametrize(
+    ("python", "stdout", "stderr", "expected", "exact"),
+    [
+        pytest.param(
+            "python3", _marked(_ROCM_72_FACTS), "", {"is_rocm": True, "hip_version": "7.2.53211"}, False, id="rocm"
+        ),
+        # The marked line is read among stray stdout lines, an unmarked JSON line among them.
+        pytest.param(
+            "/opt/venv/bin/python3",
+            _STRAY_STDOUT,
+            "UserWarning: something\n",
+            _ROCM_10_FACTS,
+            True,
+            id="marked-line-among-stray-stdout",
+        ),
+        # ROCm is decided by torch.version.hip, not by a version label.
+        pytest.param(
+            "python3",
+            _torch_211_rocm10(hip=""),
+            "",
+            {"is_rocm": False, "torch_version": "2.11.0+rocm10.0.0"},
+            False,
+            id="no-hip",
+        ),
+        pytest.param(
+            "python3", _marked(_CUDA_FACTS), "", {"is_rocm": False, "torch_version": "2.11.0+cu130"}, False, id="cuda"
+        ),
+    ],
+)
+def test_probe_torch_abi_reads_the_facts_of_a_probe_that_ran(python, stdout, stderr, expected, exact):
     def _run(argv, **kw):
-        return _completed(stdout=line + "\n")
+        return _completed(stdout=stdout + "\n", stderr=stderr)
 
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is False
-    assert info["torch_version"] == "2.11.0+cu130"
+    info = probe_torch_abi(python, run=_run)
+    if exact:
+        assert info == expected
+    else:
+        assert {key: info[key] for key in expected} == expected
     assert "error" not in info
 
 
-def test_probe_torch_abi_failure_carries_the_stderr_tail():
-    stderr = (
-        "Traceback (most recent call last):\n"
-        + "x\n" * 2000
-        + ("ImportError: libamdhip64.so.10: cannot open shared object file: No such file or directory\n")
-    )
+_LONG_STDERR = (
+    "Traceback (most recent call last):\n"
+    + "x\n" * 2000
+    + "ImportError: libamdhip64.so.10: cannot open shared object file: No such file or directory\n"
+)
 
+
+def _timeout(argv, **kw):
+    raise subprocess.TimeoutExpired(cmd=argv, timeout=kw["timeout"])
+
+
+def _missing(argv, **kw):
+    raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+
+def _returns(returncode, stdout="", stderr=""):
     def _run(argv, **kw):
-        return _completed(returncode=1, stdout="", stderr=stderr)
+        return _completed(returncode=returncode, stdout=stdout, stderr=stderr)
 
-    info = probe_torch_abi("/scratch/hl-venv/bin/python", run=_run)
+    return _run
+
+
+@pytest.mark.parametrize(
+    ("python", "run", "needles"),
+    [
+        pytest.param("python3", _returns(1), [], id="rc-1-empty"),
+        # A probe that printed its facts and then failed (torch imported, a later step crashed) is a failure.
+        pytest.param(
+            "python3",
+            _returns(1, _torch_211_rocm10() + "\n", "Segmentation fault\n"),
+            ["rc=1", "Segmentation fault"],
+            id="rc-1-after-the-facts",
+        ),
+        pytest.param(
+            "/scratch/hl-venv/bin/python",
+            _returns(1, "", _LONG_STDERR),
+            ["rc=1", "/scratch/hl-venv/bin/python", "libamdhip64.so.10: cannot open shared object file"],
+            id="stderr-tail",
+        ),
+        pytest.param("python3", _returns(0, "torch banner\n"), ["torch banner"], id="unmarked-garbage"),
+        pytest.param(
+            "python3",
+            _returns(0, '{"torch_version": "2.11.0", "hip_version": "7.2", "is_rocm": true}\n'),
+            ["rc=0"],
+            id="unmarked-json",
+        ),
+        pytest.param("python3", _timeout, ["timed out"], id="timeout"),
+        pytest.param("/nope/python", _missing, ["could not start"], id="missing-interpreter"),
+    ],
+)
+def test_probe_torch_abi_failure_reads_no_facts_and_says_why(python, run, needles):
+    info = probe_torch_abi(python, run=run)
     assert info["is_rocm"] is False
     assert info["torch_version"] == ""
-    assert "rc=1" in info["error"]
-    assert "/scratch/hl-venv/bin/python" in info["error"]
-    assert "libamdhip64.so.10: cannot open shared object file" in info["error"]
+    assert all(needle in info["error"] for needle in needles), info["error"]
     assert len(info["error"]) < 1000
-
-
-def test_probe_torch_abi_unmarked_garbage_is_a_failure_with_its_output():
-    def _run(argv, **kw):
-        return _completed(stdout="torch banner\n", stderr="")
-
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is False
-    assert "torch banner" in info["error"]
-
-
-def test_probe_torch_abi_reads_no_unmarked_json_line():
-    def _run(argv, **kw):
-        return _completed(stdout='{"torch_version": "2.11.0", "hip_version": "7.2", "is_rocm": true}\n')
-
-    info = probe_torch_abi("python3", run=_run)
-    assert info["is_rocm"] is False
-    assert "rc=0" in info["error"]
-
-
-def test_probe_torch_abi_timeout_and_missing_interpreter_are_reported():
-    def _timeout(argv, **kw):
-        raise subprocess.TimeoutExpired(cmd=argv, timeout=kw["timeout"])
-
-    def _missing(argv, **kw):
-        raise FileNotFoundError(2, "No such file or directory", argv[0])
-
-    assert "timed out" in probe_torch_abi("python3", run=_timeout)["error"]
-    assert "could not start" in probe_torch_abi("/nope/python", run=_missing)["error"]
 
 
 def test_probe_torch_abi_marks_its_output_and_inherits_this_process_environment():

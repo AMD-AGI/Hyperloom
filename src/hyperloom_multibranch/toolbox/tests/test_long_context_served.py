@@ -20,14 +20,12 @@ import pytest
 from hyperloom.contracts.long_context import LONG_CONTEXT_COMPLETE, PROMPT_OK, LongContextResult
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.long_context import build as build_module
-from hyperloom.measure.long_context.build import build_entry
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.long_context.rounds import CheckServer, run_long_context
+from hyperloom.measure.long_context.rounds import run_long_context
 from hyperloom.measure.long_context.staging import load_prompt_set
-from hyperloom.measure.long_context.tests.support import FakeServer, encode
+from hyperloom.measure.long_context.tests.support import FakeServer
 from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
-from hyperloom_multibranch.toolbox import long_context as long_context_module
 from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom_multibranch.toolbox.long_context import (
     ServedLongContext,
@@ -37,7 +35,7 @@ from hyperloom_multibranch.toolbox.long_context import (
 )
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req
 from hyperloom_multibranch.toolbox.tests.test_long_context import _Host
-from hyperloom_multibranch.toolbox.tests.test_short_prompts import _Planner
+from hyperloom_multibranch.toolbox.tests.test_check_lines import _Planner
 
 #: A model's context limit (a dense model's public config): the prompts a server limited to less were all ``not_run``.
 MODEL_LIMIT = 40960
@@ -48,19 +46,6 @@ HEADROOM = 128
 MILLION = 1 << 20
 BOUND = 131072
 PROMPTS = 16
-
-
-@pytest.fixture
-def builds(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """The lengths the toolbox staged a set at, built with the test tokenizer in place of the model's."""
-    lengths: list[int] = []
-
-    def built(model_dir: Path, root: Path, *, length: int) -> object:
-        lengths.append(length)
-        return build_entry(model_dir, root, length=length, encode=encode)
-
-    monkeypatch.setattr(long_context_module, "build_entry", built)
-    return lengths
 
 
 def _model(tmp_path: Path, limit: int = MODEL_LIMIT) -> Path:
@@ -114,7 +99,7 @@ def _checked(plan: LongContextPlan, point: Path, session: _Session, out: Path): 
     """The check of ``plan`` run as the runner runs it: the set read from the cache, the served context from the point."""
     prompts = load_prompt_set(plan, session.environ)
     with FakeServer() as fake:
-        asyncio.run(run_long_context(plan, prompts, _Host(fake), out, server=CheckServer(launch_served_context(point))))
+        asyncio.run(run_long_context(plan, prompts, _Host(fake), out, served_context=launch_served_context(point)))
     return long_context_of(plan, out)
 
 

@@ -258,6 +258,41 @@ async def test_the_handoff_names_the_gpu_by_the_session_label_alone(tmp_path: Pa
     assert not {"expected_target", "expected_gfx"} & set(handoff)
 
 
+@pytest.mark.parametrize("level", ["stable_std", "auto"])
+@pytest.mark.asyncio
+async def test_the_handoff_carries_the_perf_level_the_session_declared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str
+):
+    """GEAK picks its hardware-counter set from it on the W7900."""
+    coord = _coord(tmp_path)
+    coord.shared_state.gpu_power_settings = {
+        "declared": {"perf_level": level},
+        "observed": {"0": {"perf_level": level}},
+    }
+
+    handoff = await _handoff(coord, monkeypatch)
+
+    assert handoff["gpu_perf_level"] == level
+
+
+@pytest.mark.parametrize(
+    "gpu_power_settings",
+    [{}, {"declared": {}}, {"declared": {"power_cap_w": 200.0}, "observed": {"0": {"perf_level": "auto"}}}],
+    ids=["none-read", "none-declared", "cap-only"],
+)
+@pytest.mark.asyncio
+async def test_an_undeclared_perf_level_is_left_to_geak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gpu_power_settings: dict
+):
+    """An observed level is not one the run asked for, so GEAK keeps its own default."""
+    coord = _coord(tmp_path)
+    coord.shared_state.gpu_power_settings = gpu_power_settings
+
+    handoff = await _handoff(coord, monkeypatch)
+
+    assert "gpu_perf_level" not in handoff
+
+
 @pytest.mark.asyncio
 async def test_an_agentx_handoff_declares_the_trace_the_accepted_round_replayed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

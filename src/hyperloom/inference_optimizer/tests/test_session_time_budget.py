@@ -84,6 +84,8 @@ def _backends() -> dict[str, Backend]:
 @pytest.fixture
 def coord(session_dir) -> Coordinator:
     c = Coordinator(session_dir, backends=_backends())
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    c.dispatcher.poll_sec = 0.01
     # Past the baseline prerequisite so the sequence gate stays out of the way.
     c.shared_state.baseline_tput = 800.0
     return c
@@ -1483,3 +1485,4 @@ class TestTheSessionBudgetIsSummedForwardOverLegs:
 
         assert reaped, "teardown left the serving process alive"
         assert not pidfile.exists()
+        assert coord.shared_state.crash_count == 0

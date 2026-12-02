@@ -65,9 +65,6 @@ def test_section_wraps_findings_in_text_block():
     assert _section_runtime_findings(_make_inp("runtime findings for /s/server.log [vllm]")) == [
         "## 4c. RUNTIME FINDINGS (current best server.log, already scanned)",
         "",
-        "Do not re-read the server log for these. A disabled or falling-back hot "
-        "path is restored first; do not optimize the fallback implementation.",
-        "",
         "```text",
         "runtime findings for /s/server.log [vllm]",
         "```",

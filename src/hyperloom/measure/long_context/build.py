@@ -15,6 +15,7 @@ holds the bound. It prints the entry's key, the SHA-256 of its prompts file and 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -22,17 +23,64 @@ from pathlib import Path
 from hyperloom.inference_optimizer.model_config_utils import load_model_max_position_embeddings
 from hyperloom.measure.long_context.plan import LENGTH_BOUND, MIN_LENGTH, REPLY_HEADROOM
 from hyperloom.measure.long_context.prompts import PromptSetError
-from hyperloom.measure.long_context.staging import stage_entry
+from hyperloom.measure.long_context.staging import StagedEntry, stage_entry
 from hyperloom.measure.long_context.tasks import build_prompts
-from hyperloom.measure.short_prompts.build import huggingface_encoder, tokenizer_hashes
-from hyperloom.measure.short_prompts.staging import StagedEntry
 
-__all__ = ["DEFAULT_SEED", "LONGEST", "build_entry", "entry_inputs", "main", "set_length"]
+__all__ = [
+    "DEFAULT_SEED",
+    "LONGEST",
+    "build_entry",
+    "entry_inputs",
+    "huggingface_encoder",
+    "main",
+    "set_length",
+    "tokenizer_hashes",
+]
+
+#: The files that make a tokenizer what it is, when the model directory has them.
+_TOKENIZER_FILES = (
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "tokenizer.model",
+    "vocab.json",
+    "merges.txt",
+    "special_tokens_map.json",
+)
+_CHUNK = 1 << 20
 
 #: The seed the set is built with when none is given; the toolbox finds the default set of a model by it.
 DEFAULT_SEED = 20261024
 #: The longest prompt a set is built with: ``LENGTH_BOUND`` less the tokens an answer may have.
 LONGEST = LENGTH_BOUND - REPLY_HEADROOM
+
+
+def tokenizer_hashes(model_dir: Path) -> dict[str, str]:
+    """The SHA-256 of each tokenizer file the model directory holds; a directory with none is refused."""
+    found = {}
+    for name in _TOKENIZER_FILES:
+        path = Path(model_dir) / name
+        if path.is_file():
+            digest = hashlib.sha256()
+            with path.open("rb") as handle:
+                while chunk := handle.read(_CHUNK):
+                    digest.update(chunk)
+            found[name] = digest.hexdigest()
+    if not found:
+        raise PromptSetError(f"{model_dir} holds none of the tokenizer files {list(_TOKENIZER_FILES)}")
+    return found
+
+
+def huggingface_encoder(model_dir: Path) -> Callable[[str], Sequence[int]]:
+    """The encoder of a model directory's tokenizer (text to ids, no special tokens)."""
+    try:
+        from transformers import AutoTokenizer  # a builder-host dependency; the sandbox never imports this module
+    except ImportError as exc:
+        raise PromptSetError("the transformers library is needed to read the model's tokenizer") from exc
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
+    except Exception as exc:  # the tokenizer library raises anything for a directory it cannot load
+        raise PromptSetError(f"the model's tokenizer cannot be loaded: {type(exc).__name__}: {exc}") from exc
+    return lambda text: tokenizer.encode(text, add_special_tokens=False)
 
 
 def set_length(model_limit: int | None, served_context: int | None) -> int:
