@@ -4,6 +4,7 @@
 import io
 import json
 import os
+import queue
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -173,9 +174,12 @@ def test_a_turn_stopped_by_a_limit_names_it_as_a_claude_cli_does(tmp_path: Path,
     assert turns.context_exceeded is (stop == "model_context_window_exceeded")
 
 
-def test_a_model_call_is_in_flight_from_its_step_s_start_to_its_reply_by_session() -> None:
+def test_a_model_call_is_in_flight_from_its_step_s_start_to_its_reply_by_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = SimpleNamespace(now=100.0)
-    turn = Turn(Rows(io.StringIO()), SID, lambda: clock.now)
+    monkeypatch.setattr(dsh_cli, "_clock", lambda: clock.now)
+    turn = Turn(Rows(io.StringIO()), SID)
     assert turn.in_flight() == {}
 
     turn.note(_event("step/start", {"turn": 1, "step": 1}))
@@ -199,9 +203,12 @@ def _compaction(**usage: int) -> SimpleNamespace:
     return _event("compaction/summary", {**data, "shadowedTokenCount": 8511, "model": MODEL, "usage": usage})
 
 
-def test_the_model_call_a_compaction_makes_is_in_flight_and_counted_with_the_turn_s(tmp_path: Path) -> None:
+def test_the_model_call_a_compaction_makes_is_in_flight_and_counted_with_the_turn_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     out, clock = io.StringIO(), SimpleNamespace(now=100.0)
-    turn = Turn(Rows(out), SID, lambda: clock.now)
+    monkeypatch.setattr(dsh_cli, "_clock", lambda: clock.now)
+    turn = Turn(Rows(out), SID)
 
     # The runtime compacts before the turn's first step, a model call of its own that takes half a minute.
     turn.note(_event("compaction/start", {"compactionId": "c1"}))
@@ -268,9 +275,12 @@ def test_a_compaction_that_called_no_model_is_no_row_and_no_call() -> None:
     assert (_rows(out), turn.calls, turn.usage) == ([], 0, {})
 
 
-def test_a_tool_call_is_in_flight_from_its_call_to_its_result_or_the_end_of_its_session_s_turn() -> None:
+def test_a_tool_call_is_in_flight_from_its_call_to_its_result_or_the_end_of_its_session_s_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     clock = SimpleNamespace(now=100.0)
-    turn = Turn(Rows(io.StringIO()), SID, lambda: clock.now)
+    monkeypatch.setattr(dsh_cli, "_clock", lambda: clock.now)
+    turn = Turn(Rows(io.StringIO()), SID)
 
     # The runtime's own tool that waits for input blocks for as long as the model asks, an hour at most.
     turn.note(_event("tool/call", {"callId": "t1", "name": "wait_agent", "arguments": '{"timeout_ms": 900000}'}))
@@ -305,6 +315,31 @@ class _HarnessError(Exception):
     """Stands in for ``deepseek_harness.errors.HarnessError``."""
 
 
+class _Subscription:
+    def __init__(self) -> None:
+        self.notifications: queue.Queue[object] = queue.Queue()
+
+    def next(self):
+        item = self.notifications.get(timeout=5)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def close(self) -> None:
+        pass
+
+
+class _LateClient:
+    def __init__(self) -> None:
+        self.subscription = _Subscription()
+
+    def subscribe_session_notifications(self, _session_id: str) -> _Subscription:
+        return self.subscription
+
+    def emit(self, notification: object) -> None:
+        self.subscription.notifications.put(notification)
+
+
 class _Session:
     def __init__(self, harness: "_Harness", session_id: str) -> None:
         self.harness, self.id = harness, session_id
@@ -316,7 +351,7 @@ class _Session:
         if harness.fails_at == number:
             raise _HarnessError("DeepSeek Harness runtime stdout closed")
         if harness.stalls is not None:
-            on_notification(_event(harness.stalls_in, {"turn": number, "step": 1, "callId": "t1"}, self.id))
+            harness.client.emit(_event(harness.stalls_in, {"turn": number, "step": 1, "callId": "t1"}, self.id))
             harness.stalls.wait(5)
         events = [
             _call([{"type": "text", "text": f"reply {number}"}], ident=f"m{number}", session=self.id,
@@ -324,7 +359,8 @@ class _Session:
             _event("turn/end", {"turn": number, "reason": harness.reason}, self.id),
         ]  # fmt: skip
         for notification in events:
-            on_notification(notification)
+            harness.client.emit(notification)
+        harness.client.emit(SimpleNamespace(method="session.status", payload={"sessionId": self.id, "status": "idle"}))
         return SimpleNamespace(
             session_id=self.id,
             final_response=f"reply {number}",
@@ -346,6 +382,7 @@ class _Harness:
 
     def __init__(self, **kwargs: object) -> None:
         self.kwargs, self.prompts, self.opened, self.closed = kwargs, [], [], False
+        self.client = _LateClient()
         _Harness.made.append(self)
 
     def start(self) -> None:
@@ -363,6 +400,66 @@ class _Harness:
 
     def close(self) -> None:
         self.closed = True
+        self.client.subscription.notifications.put(_HarnessError("runtime closed"))
+
+
+class _LateSession:
+    def __init__(self, harness: "_LateHarness", session_id: str) -> None:
+        self.harness, self.id = harness, session_id
+
+    def run(self, prompt: str, *, on_notification=None):
+        self.harness.prompts.append(prompt)
+        initial = [
+            _call([_tool_call()], session=self.id, inputTokens=10, outputTokens=1),
+            SimpleNamespace(method="subagent.started", payload={"parentSessionId": self.id, "childSessionId": CHILD}),
+            SimpleNamespace(method="session.status", payload={"sessionId": self.id, "status": "idle"}),
+        ]
+        for notification in initial:
+            self.harness.client.emit(notification)
+            if on_notification is not None:
+                on_notification(notification)
+        threading.Thread(target=self._finish_later, daemon=True).start()
+        return SimpleNamespace(
+            session_id=self.id,
+            final_response="",
+            finish_reason=None,
+            events=[
+                notification.payload["event"] for notification in initial if notification.method == "session.event"
+            ],
+        )
+
+    def _finish_later(self) -> None:
+        threading.Event().wait(0.05)
+        late = [
+            _call([{"type": "text", "text": "child done"}], session=CHILD, inputTokens=20, outputTokens=2),
+            SimpleNamespace(method="subagent.finished", payload={"parentSessionId": self.id, "childSessionId": CHILD}),
+            SimpleNamespace(method="session.status", payload={"sessionId": self.id, "status": "running"}),
+            _call([{"type": "text", "text": "parent done"}], session=self.id, inputTokens=30, outputTokens=3),
+            _event("turn/end", {"turn": 1, "reason": {"kind": "completed"}}, self.id),
+            SimpleNamespace(method="session.status", payload={"sessionId": self.id, "status": "idle"}),
+        ]
+        for notification in late:
+            self.harness.client.emit(notification)
+
+
+class _LateHarness:
+    made: list["_LateHarness"] = []
+
+    def __init__(self, **kwargs: object) -> None:
+        self.kwargs, self.prompts, self.opened, self.closed = kwargs, [], [], False
+        self.client = _LateClient()
+        self.__class__.made.append(self)
+
+    def start(self) -> None:
+        pass
+
+    def start_session(self, session_id: str) -> _LateSession:
+        self.opened.append(("start", session_id))
+        return _LateSession(self, session_id)
+
+    def close(self) -> None:
+        self.closed = True
+        self.client.subscription.notifications.put(_HarnessError("runtime closed"))
 
 
 @pytest.fixture
@@ -431,6 +528,24 @@ def test_a_fresh_conversation_runs_each_message_as_a_turn_until_its_stdin_ends(
     assert patch["session-persistence-jsonl"]["config"]["compression"] == "none"
     assert patch["agent-default-model"]["config"]["model"] == MODEL
     assert [patch[row]["disabled"] for row in UNATTENDED_OFF] == [True] * len(UNATTENDED_OFF)
+
+
+def test_a_turn_waits_for_a_background_sub_agent_and_counts_its_late_events(
+    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    sdk = SimpleNamespace(DeepSeekHarness=_LateHarness, errors=SimpleNamespace(HarnessError=_HarnessError))
+    monkeypatch.setattr(deepseek_session, "load_harness_sdk", lambda: sdk)
+    monkeypatch.setattr(dsh_cli, "load_harness_sdk", lambda: sdk)
+    monkeypatch.setattr(_LateHarness, "made", [])
+
+    code, rows, _ = _run(monkeypatch, capsys, ["--model", MODEL, "--session-id", SID], _message("delegate"))
+
+    assistants = [row for row in rows if row["type"] == "assistant"]
+    assert code == 0 and [row["message"]["usage"]["output_tokens"] for row in assistants] == [1, 2, 3]
+    assert assistants[1]["parent_tool_use_id"] == CHILD
+    result = rows[-1]
+    assert (result["type"], result["result"], result["num_turns"]) == ("result", "parent done", 3)
+    assert result["usage"]["output_tokens"] == 6
 
 
 def _compaction_config(path: str) -> dict:

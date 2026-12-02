@@ -62,6 +62,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, TextIO
 
 from hyperloom.orchestrator.specialists.agent_cli_config import SpecialistAgentUnavailableError
@@ -174,6 +175,7 @@ _TOOL_STARTS, _TOOL_RESULT, _TURN_END = "tool/call", "tool/result", "turn/end"
 #: The type of the rows that are no message of the conversation, and of a content block that is text.
 _SYSTEM, _TEXT = "system", "text"
 _ENCODING = "utf-8"
+_clock = time.monotonic
 
 
 class Refused(RuntimeError):
@@ -196,16 +198,16 @@ class Options:
 class Rows:
     """The launch's stdout: one JSON row a line, each flushed as it is written, from any thread."""
 
-    def __init__(self, out: TextIO, clock: Callable[[], float] = time.monotonic) -> None:
-        self._out, self._clock, self._lock = out, clock, threading.Lock()
-        self.written_at = clock()
+    def __init__(self, out: TextIO) -> None:
+        self._out, self._lock = out, threading.Lock()
+        self.written_at = _clock()
 
     def write(self, row: Mapping[str, object]) -> None:
         line = json.dumps(row, ensure_ascii=False) + "\n"
         with self._lock:
             self._out.write(line)
             self._out.flush()
-            self.written_at = self._clock()
+            self.written_at = _clock()
 
 
 @dataclass
@@ -216,24 +218,41 @@ class Turn:
 
     rows: Rows
     session_id: str
-    clock: Callable[[], float] = time.monotonic
     hour_cache: bool = False
     calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     failure: Mapping[str, object] = field(default_factory=dict)
     _in_flight: dict[str, float] = field(default_factory=dict)
     _tools: dict[tuple[str, str], float] = field(default_factory=dict)
+    _events: list[dict[str, object]] = field(default_factory=list)
+    _children: set[str] = field(default_factory=set)
+    _final_response: str = ""
+    _finish_reason: str = ""
+    _notification_index: int = 0
+    _last_child_finish: int = -1
+    _done: threading.Event = field(default_factory=threading.Event)
+    _error: BaseException | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def note(self, notification: Any) -> None:
         """Write the rows of one notification of the conversation or a sub-agent of it."""
         payload = notification.payload
+        self._progress(notification.method, payload)
         event = payload.get("event") if notification.method == "session.event" else None
         if not isinstance(event, dict):
             return
         kind, data = str(event.get("type") or ""), event.get("data")
         data = data if isinstance(data, dict) else {}
         session = str(payload.get("sessionId") or self.session_id)
+        if session == self.session_id:
+            self._events.append(event)
+            if kind == _ASSISTANT_MESSAGE:
+                message = data.get("message")
+                if isinstance(message, dict):
+                    self._final_response = _text(message.get("content"))
+            elif kind == _TURN_END:
+                reason = data.get("reason")
+                self._finish_reason = str(reason.get("kind") or "") if isinstance(reason, dict) else ""
         self._flight(kind, session)
         self._tool_flight(kind, session, data)
         row: dict[str, object] | None = None
@@ -257,11 +276,29 @@ class Turn:
                 row["parent_tool_use_id"] = session
             self.rows.write({**row, "session_id": self.session_id})
 
+    def wait(self) -> None:
+        self._done.wait()
+        if self._error is not None:
+            raise self._error
+
+    def fail(self, error: BaseException) -> None:
+        self._error = error
+        self._done.set()
+
+    def outcome(self, result: Any) -> Any:
+        complete = SimpleNamespace(
+            events=self._events,
+            final_response=self._final_response or getattr(result, "final_response", ""),
+            finish_reason=self._finish_reason or getattr(result, "finish_reason", ""),
+            session_id=self.session_id,
+        )
+        return normalize_run_result(complete, self.session_id)
+
     def in_flight(self) -> dict[str, float]:
         """How long the oldest model call still in flight has waited for its reply (:data:`MODEL_REQUEST`), and the
         oldest tool call for its result (:data:`TOOL_CALL`); neither when none is."""
         with self._lock:
-            now = self.clock()
+            now = _clock()
             started = {MODEL_REQUEST: self._in_flight.values(), TOOL_CALL: self._tools.values()}
             return {what: now - min(since) for what, since in started.items() if since}
 
@@ -270,10 +307,29 @@ class Turn:
             self._in_flight.clear()
             self._tools.clear()
 
+    def _progress(self, method: str, payload: Mapping[str, object]) -> None:
+        self._notification_index += 1
+        if method == "subagent.started":
+            child = str(payload.get("childSessionId") or "")
+            if child:
+                self._children.add(child)
+                self._done.clear()
+        elif method == "subagent.finished":
+            self._children.discard(str(payload.get("childSessionId") or ""))
+            self._last_child_finish = self._notification_index
+        elif (
+            method == "session.status"
+            and payload.get("sessionId") == self.session_id
+            and payload.get("status") == "idle"
+            and not self._children
+            and self._notification_index > self._last_child_finish
+        ):
+            self._done.set()
+
     def _flight(self, kind: str, session: str) -> None:
         with self._lock:
             if kind in _CALL_OPENS:
-                self._in_flight[session] = self.clock()
+                self._in_flight[session] = _clock()
             elif kind in _CALL_CLOSES:
                 self._in_flight.pop(session, None)
 
@@ -281,7 +337,7 @@ class Turn:
         message = data.get("message")
         with self._lock:
             if kind == _TOOL_STARTS:
-                self._tools[session, str(data.get("callId") or "")] = self.clock()
+                self._tools[session, str(data.get("callId") or "")] = _clock()
             elif kind == _TOOL_RESULT and isinstance(message, dict):
                 self._tools.pop((session, str(message.get("toolCallId") or "")), None)
             elif kind == _TURN_END:
@@ -523,12 +579,15 @@ def _launch(options: Options, home: Path, cwd: Path) -> HarnessLaunch:
 class Bridge:
     """One runtime and the conversation held on it, as a CLI's turns."""
 
-    def __init__(self, options: Options, rows: Rows, clock: Callable[[], float] = time.monotonic) -> None:
-        self._options, self._rows, self._clock = options, rows, clock
+    def __init__(self, options: Options, rows: Rows) -> None:
+        self._options, self._rows = options, rows
         self._session_id = options.session_id or str(uuid.uuid4())
         self._harness: Any = None
         self._session: Any = None
         self._turn: Turn | None = None
+        self._subscription: Any = None
+        self._listener: threading.Thread | None = None
+        self._listener_error: BaseException | None = None
         self._hour_cache = False
         self._closed = threading.Event()
 
@@ -550,12 +609,15 @@ class Bridge:
                 self._session = self._harness.resume_session(self._session_id)
             else:
                 self._session = self._harness.start_session(self._session_id)
+            self._subscription = self._harness.client.subscribe_session_notifications(self._session_id)
         except DeepSeekSessionError as error:
             raise Refused(str(error)) from error
         except sdk_failures() as error:
             self.close()
             what = f"cannot resume conversation {self._session_id}" if options.resume else "the runtime did not start"
             raise Refused(f"{what}: {error}") from error
+        self._listener = threading.Thread(target=self._listen, name="dsh-session-notifications", daemon=True)
+        self._listener.start()
         threading.Thread(target=self._say_calls_in_flight, name="dsh-calls-in-flight", daemon=True).start()
         self._rows.write(
             {
@@ -576,16 +638,20 @@ class Bridge:
         Raises:
             Refused: The runtime failed or is gone; the conversation is no longer held here.
         """
-        turn = self._turn = Turn(self._rows, self._session_id, self._clock, self._hour_cache)
-        started = self._clock()
+        if self._listener_error is not None:
+            raise Refused(f"the runtime failed between turns: {self._listener_error}")
+        turn = self._turn = Turn(self._rows, self._session_id, self._hour_cache)
+        started = _clock()
         try:
-            done = self._session.run(prompt, on_notification=turn.note)
+            done = self._session.run(prompt)
+            turn.wait()
         except sdk_failures() as error:
             raise Refused(f"the runtime failed in a turn: {error}") from error
         finally:
             turn.ended()
-        outcome = normalize_run_result(done, self._session_id)
-        self._rows.write(result_row(turn, outcome, self._clock() - started))
+        outcome = turn.outcome(done)
+        self._rows.write(result_row(turn, outcome, _clock() - started))
+        self._turn = None
         return not outcome.error
 
     def close(self) -> None:
@@ -594,13 +660,31 @@ class Bridge:
         if harness is not None:
             with contextlib.suppress(*sdk_failures()):
                 harness.close()
+        if self._subscription is not None:
+            self._subscription.close()
+        if self._listener is not None and self._listener is not threading.current_thread():
+            self._listener.join(timeout=0.5)
+
+    def _listen(self) -> None:
+        try:
+            while not self._closed.is_set():
+                notification = self._subscription.next()
+                turn = self._turn
+                if turn is not None:
+                    turn.note(notification)
+        except sdk_failures() as error:
+            if not self._closed.is_set():
+                self._listener_error = error
+                turn = self._turn
+                if turn is not None:
+                    turn.fail(error)
 
     def _say_calls_in_flight(self) -> None:
         """Write a row for a model call or a tool call that has been in flight since the log's last row, every
         :data:`IN_FLIGHT_ROW_S`, for as long as it is vouched for."""
         while not self._closed.wait(IN_FLIGHT_ROW_S / 4):
             turn = self._turn
-            if turn is None or self._clock() - self._rows.written_at < IN_FLIGHT_ROW_S:
+            if turn is None or _clock() - self._rows.written_at < IN_FLIGHT_ROW_S:
                 continue
             vouched = [(what, waited) for what, waited in turn.in_flight().items() if waited <= IN_FLIGHT_MAX_S]
             if vouched:
