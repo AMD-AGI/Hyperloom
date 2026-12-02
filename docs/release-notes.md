@@ -20,6 +20,24 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The short-prompt consistency check is removed; the long-context check
+  is unchanged.** No test plans it, answers its prompts or records it any
+  more: a result no longer carries `short_prompt_consistency`, a test's
+  bundle no longer holds `short_prompts/outputs.json`, a test's phases no
+  longer include `short_prompts`, and the session directory no longer gains
+  `short_prompt_pool.jsonl`. `HYPERLOOM_SHORT_PROMPTS` is no longer read and
+  is silently ignored, `python -m hyperloom.measure.short_prompts.build` is
+  gone (it fails with `No module named`), and the local and hosted builders
+  no longer take a `short_prompts` option. A test request's
+  `consistency_check` is no longer read: a lead adoption's merge test no
+  longer forces anything, and a retraction now counts when its forced
+  long-context check ran to the end. An instruction sheet that still carries
+  `procedure.short_prompts`, a result that carries `short_prompt_consistency`
+  and a request that carries `consistency_check` still load, the key
+  ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
+  entries keep their ids and now say when the long-context check runs; their
+  `max_new_tokens` and `phase_cap_sec` names are no longer read. See
+  [Upgrade](reference/upgrade.md).
 - **An enablement no longer writes replay scripts, a replay recipe or a byte
   snapshot.** `reports/enablement/enablement_setup.sh`,
   `enablement_setting.sh` and `setup_files/` are no longer written, the

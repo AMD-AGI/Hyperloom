@@ -30,7 +30,6 @@ from hyperloom_multibranch.rulegate.baseline import (
     write_inferencex_baseline,
 )
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
-from hyperloom_multibranch.tests.short_prompt_checks import short_prompt_check
 
 ROOT = "c0"
 CONC = 64
@@ -52,9 +51,7 @@ class _Session:
         self.toolbox = LocalBlackboard(root, Writer(Role.TOOLBOX, "toolbox"))
         self.gate = LocalBlackboard(root, Writer(Role.GATE, "gate"))
 
-    async def measured(
-        self, request_id, *, metrics, score=None, change=None, parent=ROOT, purpose=Purpose.BASELINE, check=None
-    ):
+    async def measured(self, request_id, *, metrics, score=None, change=None, parent=ROOT, purpose=Purpose.BASELINE):
         await self.toolbox.write_request(
             TestRequest(
                 kind=TestKind.TEST,
@@ -69,7 +66,7 @@ class _Session:
         rounds = (RoundValue("measure", CONC if score is not None else None, metrics),)
         accuracy = () if score is None else (AccuracyValue("gsm8k", STRICT, score),)
         measured = dataclasses.replace(result(request_id), rounds=rounds, accuracy=accuracy)
-        await self.toolbox.write_result(dataclasses.replace(measured, short_prompt_consistency=check))
+        await self.toolbox.write_result(measured)
         return await self.gate.record(request_id)
 
     async def inferencex(self, request_id, throughput, score=0.90, **fields):
@@ -81,11 +78,9 @@ def session(tmp_path):
     return _Session(tmp_path / "blackboard")
 
 
-async def _prelude(session, throughputs=(1000.0, 1010.0, 990.0), scores=(0.90, 0.91, 0.89), checks=None):
-    checks = checks or (None,) * len(throughputs)
+async def _prelude(session, throughputs=(1000.0, 1010.0, 990.0), scores=(0.90, 0.91, 0.89)):
     baselines = [
-        await session.inferencex(f"b{i}", t, s, check=c)
-        for i, (t, s, c) in enumerate(zip(throughputs, scores, checks, strict=True))
+        await session.inferencex(f"b{i}", t, s) for i, (t, s) in enumerate(zip(throughputs, scores, strict=True))
     ]
     return await write_inferencex_baseline(session.gate, ROOT, baselines, CONC)
 
@@ -101,15 +96,6 @@ async def test_the_prelude_baselines_become_the_record_the_gate_judges_by(sessio
     baseline = await read_inferencex_baseline(session.gate)
     assert baseline.bar_pct == pytest.approx(2.0)
     assert baseline.accuracy == pytest.approx(0.90)
-
-
-async def test_the_baseline_is_written_whatever_the_root_tests_short_prompt_checks_answered(session):
-    checks = (short_prompt_check(0, 1, 0, 0, 0, 0), short_prompt_check(0, 0, 2, 0, 0, 0), None)
-
-    record = await _prelude(session, checks=checks)
-
-    assert record.request_ids == ("b0", "b1", "b2")
-    assert await session.gate.baseline() == record
 
 
 @pytest.mark.parametrize(

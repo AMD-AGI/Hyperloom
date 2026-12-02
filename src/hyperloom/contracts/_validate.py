@@ -3,7 +3,7 @@
 
 """The checks the measurement contract types validate their fields with, and the error they raise.
 
-``measurement``, ``consistency`` and ``long_context`` share them; every type validates on construction and reads its
+``measurement`` and ``long_context`` share them; every type validates on construction and reads its
 document strictly.
 """
 

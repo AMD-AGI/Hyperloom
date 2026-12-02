@@ -35,7 +35,7 @@ from hyperloom_multibranch.toolbox.long_context import (
 )
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req
 from hyperloom_multibranch.toolbox.tests.test_long_context import _Host
-from hyperloom_multibranch.toolbox.tests.test_short_prompts import _Planner
+from hyperloom_multibranch.toolbox.tests.test_check_lines import _Planner
 
 #: A model's context limit (a dense model's public config): the prompts a server limited to less were all ``not_run``.
 MODEL_LIMIT = 40960
