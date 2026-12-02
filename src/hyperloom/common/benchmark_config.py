@@ -131,8 +131,8 @@ class BenchmarkPoint:
     def holds_accuracy_checks(self) -> bool:
         """Whether a test of this point keeps its server up after its rounds for the long-context check.
 
-        An AgentX test holds none for it: a long-context check it plans runs apart, bounded, after its measured round
-        (``measure.local``), on that server or on a check server.
+        An AgentX test holds none for it: the toolbox plans no check for one, and a check it carries is recorded as not
+        held.
         """
         return not self.agentx
 
