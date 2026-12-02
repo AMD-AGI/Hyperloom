@@ -234,29 +234,6 @@ def test_the_model_call_a_compaction_makes_is_in_flight_and_counted_with_the_tur
     assert dict(launch_usage(log).tokens) == {MODEL: TokenCounts(204, 1871, 18535, 11864)}
 
 
-def test_the_cache_writes_of_a_prompt_kept_for_an_hour_are_counted_as_hour_long(tmp_path: Path) -> None:
-    out = io.StringIO()
-    turn = Turn(Rows(out), SID, hour_cache=True)
-
-    turn.note(_compaction(inputTokens=4, outputTokens=6, cacheWriteTokens=30))
-    turn.note(_call([_tool_call()], inputTokens=200, outputTokens=34, cacheReadTokens=1000, cacheWriteTokens=50))
-    boundary, said = _rows(out)
-    row = result_row(turn, _outcome(text="done"), 1.0)
-
-    # The runtime reports one count of cache writes, which a usage block prices as 5-minute ones unless it splits them.
-    assert said["message"]["usage"]["cache_creation"] == {
-        "ephemeral_5m_input_tokens": 0,
-        "ephemeral_1h_input_tokens": 50,
-    }
-    assert TokenCounts.from_anthropic_usage(boundary["usage"]) == TokenCounts(4, 6, 0, 0, 30)
-    assert (row["usage"]["cache_creation_input_tokens"], turn.usage["cache_creation_input_tokens"]) == (80, 80)
-    log = tmp_path / "process.log"
-    log.write_text("".join(json.dumps(item) + "\n" for item in (boundary, said, row)), encoding="utf-8")
-    turns = TurnLog(log)
-    assert turns.ended() == 1 and turns.context == 1250
-    assert dict(launch_usage(log).tokens) == {MODEL: TokenCounts(204, 40, 1000, 0, 80)}
-
-
 def test_a_compaction_that_called_no_model_is_no_row_and_no_call() -> None:
     out = io.StringIO()
     turn = Turn(Rows(out), SID)
@@ -319,7 +296,7 @@ class _Session:
             harness.stalls.wait(5)
         events = [
             _call([{"type": "text", "text": f"reply {number}"}], ident=f"m{number}", session=self.id,
-                  inputTokens=10 * number, outputTokens=number, cacheReadTokens=100, cacheWriteTokens=harness.writes),
+                  inputTokens=10 * number, outputTokens=number, cacheReadTokens=100),
             _event("turn/end", {"turn": number, "reason": harness.reason}, self.id),
         ]  # fmt: skip
         for notification in events:
@@ -338,7 +315,6 @@ class _Harness:
     made: list["_Harness"] = []
     known: set[str] = set()
     fails_at = 0
-    writes = 0
     reason: dict = {"kind": "completed"}
     stalls: threading.Event | None = None
     stalls_in = "step/start"
@@ -456,45 +432,6 @@ def test_the_rows_of_a_launch_read_as_a_claude_cli_s_turns_and_spend(
     assert turns.ended() == 2 and turns.inited and turns.succeeded and not turns.refused
     assert turns.context == 20 + 100
     assert (used.session_id, dict(used.tokens)) == (SID, {MODEL: TokenCounts(30, 3, 200)})
-
-
-def _gateway_route(harness: _Harness) -> dict:
-    """The gateway route the last patch of ``harness`` declares."""
-    text = Path(harness.kwargs["patches"][-1]).read_text(encoding="utf-8")
-    return next(row for row in _patch_rows(text) if row.get("id") == "llm-pi-ai")["config"]["providers"]["gateway"]
-
-
-@pytest.mark.parametrize(
-    ("ttl", "retention", "used"),
-    [("1h", "long", TokenCounts(10, 1, 100, 0, 7)), ("5m", None, TokenCounts(10, 1, 100, 7)), (None, None, TokenCounts(10, 1, 100, 7))],
-)  # fmt: skip
-def test_a_specialist_keeps_its_prompt_cached_for_as_long_as_its_session_tells_a_claude_cli_to(
-    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, ttl, retention, used
-) -> None:
-    # A session sets the variable to an hour where a specialist waits for its test past the default 5 minutes.
-    monkeypatch.delenv("CLAUDE_CODE_PROMPT_CACHE_TTL", raising=False)
-    if ttl is not None:
-        monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", ttl)
-    monkeypatch.setattr(_Harness, "writes", 7)
-
-    _, rows, _ = _run(monkeypatch, capsys, ["--model", MODEL, "--session-id", SID], _message("a"))
-
-    assert _gateway_route(_Harness.made[0]).get("cacheRetention") == retention
-    log = tmp_path / "process.log"
-    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    assert dict(launch_usage(log).tokens) == {MODEL: used}
-
-
-def test_a_reading_run_keeps_its_prompt_cached_for_the_route_s_own_5_minutes(
-    home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    monkeypatch.setenv("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")
-    monkeypatch.setattr(_Harness, "writes", 7)
-
-    _, rows, _ = _run(monkeypatch, capsys, ["--print", "--read-only", "--model", MODEL], "Read the checkout.")
-
-    assert "cacheRetention" not in _gateway_route(_Harness.made[0])
-    assert "cache_creation" not in rows[1]["message"]["usage"]
 
 
 def test_a_resumed_conversation_is_restored_before_init_and_the_home_s_sessions_are_kept(

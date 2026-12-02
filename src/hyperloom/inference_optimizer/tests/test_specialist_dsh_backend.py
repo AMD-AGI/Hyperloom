@@ -608,18 +608,6 @@ def test_a_conversation_s_home_keeps_the_sessions_a_later_process_resumes(tmp_pa
         dsh_launch.prepare_session_home(request, {})
 
 
-@pytest.mark.parametrize(("asked", "declared"), [("long", "long"), ("", None)])
-def test_a_conversation_s_route_keeps_a_prompt_cached_for_as_long_as_its_home_asks(
-    tmp_path: Path, asked: str, declared: str | None
-) -> None:
-    request = dsh_launch.DshSessionHome(tmp_path / ".dsh", "deepseek-v4-flash", cache_retention=asked)
-
-    boot = dsh_launch.prepare_session_home(request, _SESSION_GATEWAY)
-
-    route = _patch_rows(boot.patch.read_text(encoding="utf-8"))["llm-pi-ai"]["config"]["providers"]["gateway"]
-    assert route.get("cacheRetention") == declared
-
-
 def test_a_conversation_s_mcp_servers_read_their_headers_from_variables_only_the_runtime_sees(
     tmp_path: Path,
 ) -> None:

@@ -29,10 +29,7 @@ it.
   `HYPERLOOM_DSH_MAX_TOKENS` applies). A harness specialist keeps one
   conversation across turns, is woken with what arrives for its branch, and is
   resumed after a crash or an idle end, as a `claude` one is; its session log
-  is in the branch's `session/.dsh`. Its prompt is cached for as long as a
-  `claude` one's (`CLAUDE_CODE_PROMPT_CACHE_TTL`): an hour on an InferenceX
-  workload, where a branch waits for its test past the 5-minute default. A
-  value that names no backend, or
+  is in the branch's `session/.dsh`. A value that names no backend, or
   `deepseek` without the extra, is refused before the session is created.
   Without the variable nothing changes. See
   [Run a multi-branch session](how-to/run-multibranch.md).

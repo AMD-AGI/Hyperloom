@@ -796,8 +796,7 @@ def _specialist_role(workload: Workload) -> str:
 AITER = "aiter"
 
 
-#: The variables that set a Claude CLI's prompt-cache TTL: its own, and its subagents'. The DeepSeek Harness's CLI
-#: (:mod:`~hyperloom_multibranch.specialist.dsh_cli`) keeps its prompt cached by the first.
+#: The variables that set a Claude CLI's prompt-cache TTL: its own, and its subagents'.
 PROMPT_CACHE_TTL_ENV = ("CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")
 #: The TTL a specialist caches its prompt at on an InferenceX workload, where it waits for a test in the same
 #: conversation past the CLI's default of 5 minutes and would write the whole conversation to the cache again.

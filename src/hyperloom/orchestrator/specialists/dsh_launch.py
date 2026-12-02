@@ -207,13 +207,7 @@ def _mcp_rows(config_path: str | None, *, source: Mapping[str, str], protected_e
 
 
 def _render_patch(
-    *,
-    model: str,
-    base_url: str,
-    instruction_bytes: int,
-    mcp_rows: list[str],
-    max_tokens: int | None = None,
-    cache_retention: str = "",
+    *, model: str, base_url: str, instruction_bytes: int, mcp_rows: list[str], max_tokens: int | None = None
 ) -> str:
     """The patch overlay a specialist's ``dsh`` runtime boots with."""
     lines = [
@@ -238,7 +232,7 @@ def _render_patch(
         _PATCH_CONFIG,
         f"    maxBytes: {instruction_bytes + _DEFAULT_INSTRUCTION_BYTES}",
         *COMPACTION_PATCH.splitlines(),
-        *gateway_route_patch(base_url, model, max_tokens=max_tokens, cache_retention=cache_retention).splitlines(),
+        *gateway_route_patch(base_url, model, max_tokens=max_tokens).splitlines(),
     ]
     if mcp_rows:
         lines.append("- insert:")
@@ -302,8 +296,6 @@ class DshSessionHome:
         instructions: Sent as the conversation's baseline instructions.
         mcp_config_path: Claude-style MCP config to translate, if any.
         disabled: Rows of the booted profile the conversation runs without.
-        cache_retention: How long the gateway route keeps the conversation's prompt cached: ``long`` is an hour;
-            empty leaves the route's default of 5 minutes.
     """
 
     home: Path
@@ -311,7 +303,6 @@ class DshSessionHome:
     instructions: str = ""
     mcp_config_path: str | None = None
     disabled: tuple[str, ...] = ()
-    cache_retention: str = ""
 
 
 def prepare_session_home(request: DshSessionHome, env: Mapping[str, str]) -> DshSessionBoot:
@@ -338,7 +329,6 @@ def prepare_session_home(request: DshSessionHome, env: Mapping[str, str]) -> Dsh
         instruction_bytes=len(request.instructions.encode(_ENCODING)),
         mcp_rows=mcp.rows,
         max_tokens=max_tokens,
-        cache_retention=request.cache_retention,
     )
     patch += "".join(f"- id: {row}\n  disabled: true\n" for row in request.disabled)
     with _private_home(request.home):
