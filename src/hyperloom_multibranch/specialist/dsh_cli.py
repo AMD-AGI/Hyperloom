@@ -138,7 +138,7 @@ READING_PATCH_NAME = "reading_patch.yml"
 SESSION_COMPACTION_PATCH = """\
 - id: compaction-basic
   config:
-    thresholdRatio: 0.6
+    thresholdRatio: 0.25
     retainTokens: 0
 """
 #: The variable :data:`READING_PROFILE` reads its system prompt from.

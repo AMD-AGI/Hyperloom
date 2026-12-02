@@ -413,7 +413,7 @@ def _compaction_config(path: str) -> dict:
     return row["config"]
 
 
-def test_a_conversation_compacts_at_sixty_percent_of_the_window_and_retains_nothing(
+def test_a_conversation_compacts_at_a_quarter_of_the_window_and_retains_nothing(
     home: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     _run(monkeypatch, capsys, ["--model", MODEL, "--session-id", SID], _message("a"))
@@ -421,7 +421,7 @@ def test_a_conversation_compacts_at_sixty_percent_of_the_window_and_retains_noth
     [harness] = _Harness.made
     first, *_, last = harness.kwargs["patches"]
     # The runtime boots with the compaction patch and the conversation's own patch, and both say the same.
-    assert _compaction_config(first) == _compaction_config(last) == {"thresholdRatio": 0.6, "retainTokens": 0}
+    assert _compaction_config(first) == _compaction_config(last) == {"thresholdRatio": 0.25, "retainTokens": 0}
 
 
 def test_a_reading_run_compacts_as_any_other_harness_runtime(
