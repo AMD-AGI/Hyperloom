@@ -26,7 +26,6 @@ def _build(domain_key: str) -> str:
     assert domain is not None, domain_key
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id=f"gap.{domain_key}.example",
         gap_symptom="example symptom",
         gap_layer=domain.layer,
@@ -61,7 +60,6 @@ def test_static_recon_specialist_renders_seed_checklist_and_model_info():
     assert domain is not None
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gpu_type="MI300X",
         precision="fp8",
         model_info={"attention_type": "GQA", "is_moe": False, "quantization": "fp8"},
@@ -80,7 +78,6 @@ def _build_split(domain_key: str) -> tuple[str, str]:
     assert domain is not None, domain_key
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id=f"gap.{domain_key}.example",
         gap_symptom="Model architecture 'DeepseekV4ForCausalLM' is not supported",
         gap_layer=domain.layer,
@@ -106,7 +103,6 @@ def test_enablement_user_prompt_keeps_the_gap_and_the_tools_to_find_a_fix():
     _system, user = build_specialist_prompts(
         SpecialistPromptInputs(
             domain=domain,
-            max_turns=4,
             gap_canonical_id="gap.enablement.example",
             gap_symptom="server exited during the model registry lookup",
             framework="sglang",
@@ -141,28 +137,23 @@ def test_enablement_book_lives_in_user_not_system_prompt():
 
 
 def test_enablement_mandate_carries_the_dispatch_evidence():
-    """Source context and ranked refs discovered by the Coordinator reach the mandate."""
+    """The source context read by the Coordinator reaches the mandate."""
     domain = get_domain("enablement_specialist")
     assert domain is not None
     weights = "CHECKPOINT WEIGHTS: model.layers.0.mlp.gate_up_proj.weight [8192, 4096]"
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id="gap.enablement.weight_init",
         gap_symptom="KeyError: 'gate_up_proj' while loading weights",
         gap_layer=domain.layer,
         gap_evidence={"model": "Qwen/Qwen3-8B"},
         framework="vllm",
         enablement_source_context=weights,
-        enablement_candidate_refs=("ROCm/vllm#123", "vllm-project/vllm#456"),
         enablement_failure_signature=_DISPATCHED,
     )
     _system, user = build_specialist_prompts(inp)
     assert "SOURCE CONTEXT" in user
     assert weights in user
-    assert "CANDIDATE BRIDGING" in user
-    assert "ROCm/vllm#123" in user
-    assert "vllm-project/vllm#456" in user
 
 
 def test_enablement_mandate_renders_the_dispatched_signature():
@@ -175,7 +166,6 @@ def test_enablement_mandate_renders_the_dispatched_signature():
     )
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id="gap.enablement.missing_arch",
         gap_symptom="boot failed",
         gap_layer=domain.layer,
@@ -203,7 +193,6 @@ def test_static_recon_shared_expert_model_features_line():
     assert domain is not None
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gpu_type="MI355X",
         precision="mxfp8",
         model_info={
@@ -228,7 +217,6 @@ def test_static_recon_no_shared_expert_no_advisory():
     assert domain is not None
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gpu_type="MI355X",
         precision="mxfp8",
         model_info={"attention_type": "GQA", "is_moe": True, "quantization": "mxfp8"},
@@ -266,7 +254,6 @@ async def test_runner_does_not_log_generic_template_for_any_domain(tmp_path, mon
             "domain": "kernel_switch_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.x",
-            "max_turns": 2,
         },
         idempotency_key="t-kernel",
         requires_lanes=tuple(),
@@ -288,8 +275,6 @@ from typing import Any
 import pytest
 
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
-from hyperloom.orchestrator.roles.agent_role import default_role_registry
-from hyperloom.orchestrator.policy.denial import PolicyDenied
 from hyperloom.orchestrator.policy.gate import (
     PolicyGate,
 )
@@ -297,7 +282,6 @@ from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.specialists.domains import (
     SPECIALIST_DOMAINS,
     SPECIALIST_DOMAIN_KEYS,
-    SPECIALIST_MAX_TURNS_HARD_CAP,
     get_domain,
 )
 from hyperloom.orchestrator.specialists.runner import (
@@ -314,7 +298,7 @@ from .conftest import init_git_repo, make_fake_claude
 # Test fixtures
 @pytest.fixture
 def gate() -> PolicyGate:
-    return PolicyGate(role_registry=default_role_registry())
+    return PolicyGate()
 
 
 @dataclass
@@ -376,7 +360,6 @@ def test_R2_orchestration_can_dispatch_specialist(gate):
                 "params": {
                     "domain": "serving_specialist",
                     "gap_canonical_id": "gap.kv.fp8",
-                    "max_turns": 4,
                 },
             },
         ),
@@ -398,81 +381,6 @@ def test_R2_unknown_domain_allowed(gate):
             },
         ),
     )
-
-
-def test_R2_missing_gap_denied_and_params_left_untouched():
-    state = SharedState()
-    state.upsert_gap(
-        {"canonical_id": "gap.framework.scheduler", "domain_hint": "serving_specialist", "severity": "high"}
-    )
-    gate = PolicyGate(role_registry=default_role_registry(), shared_state=state)
-    params = {"domain": "serving_specialist"}
-    with pytest.raises(PolicyDenied) as exc:
-        gate.validate_intent(
-            "orchestration",
-            Intent(type=IntentType.DELEGATE, payload={"action_name": "specialist", "params": params}),
-        )
-    assert exc.value.rule == "specialist_dispatch_source"
-    assert "gap" in str(exc.value)
-    assert params == {"domain": "serving_specialist"}
-
-
-def test_R2_max_turns_excess_denied(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate.validate_intent(
-            "orchestration",
-            Intent(
-                type=IntentType.DELEGATE,
-                payload={
-                    "action_name": "specialist",
-                    "params": {
-                        "domain": "serving_specialist",
-                        "gap_canonical_id": "gap.x",
-                        "max_turns": SPECIALIST_MAX_TURNS_HARD_CAP + 1,
-                    },
-                },
-            ),
-        )
-    assert exc.value.rule == "specialist_dispatch_source"
-    assert "max_turns" in str(exc.value)
-
-
-def test_R2_max_turns_zero_allowed_unbounded(gate):
-    # max_turns=0 is accepted as "unbounded" (depth bounded by wall-clock budget).
-    gate.validate_intent(
-        "orchestration",
-        Intent(
-            type=IntentType.DELEGATE,
-            payload={
-                "action_name": "specialist",
-                "params": {
-                    "domain": "serving_specialist",
-                    "gap_canonical_id": "gap.x",
-                    "max_turns": 0,
-                },
-            },
-        ),
-    )
-
-
-def test_R2_max_turns_negative_denied(gate):
-    with pytest.raises(PolicyDenied) as exc:
-        gate.validate_intent(
-            "orchestration",
-            Intent(
-                type=IntentType.DELEGATE,
-                payload={
-                    "action_name": "specialist",
-                    "params": {
-                        "domain": "serving_specialist",
-                        "gap_canonical_id": "gap.x",
-                        "max_turns": -1,
-                    },
-                },
-            ),
-        )
-    assert exc.value.rule == "specialist_dispatch_source"
-    assert "max_turns" in str(exc.value)
 
 
 # 6. specialist_prompt_builder — PR monitor section
@@ -528,7 +436,6 @@ async def test_specialist_runner_happy_path(tmp_path, monkeypatch):
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.scheduler",
-            "max_turns": 4,
         },
     )
     ctx = RunnerContext(task=task, lease=None, extra={})
@@ -561,7 +468,6 @@ async def test_specialist_runner_synthesises_empty_done_when_the_cli_writes_none
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.x",
-            "max_turns": 2,
         },
     )
     ctx = RunnerContext(task=task, lease=None, extra={})
@@ -594,74 +500,6 @@ async def test_specialist_runner_unknown_domain_synthesises_empty(tmp_path):
 
 
 # 8. SharedState specialist round bookkeeping
-def test_domain_round_counters_tick_all_anchors():
-    from hyperloom.orchestrator.specialists.domains import (
-        KNOWLEDGE_DOMAIN_TAGS,
-    )
-
-    s = SharedState()
-    s.bump_domain_round_counters()
-    s.bump_domain_round_counters()
-    for anchor in KNOWLEDGE_DOMAIN_TAGS:
-        assert s.rounds_since_last_specialist[anchor] == 2
-        assert s.rounds_since_last_keep[anchor] == 2
-
-
-def test_note_specialist_dispatched_resets_only_its_anchor():
-    s = SharedState()
-    s.bump_domain_round_counters()
-    s.bump_domain_round_counters()
-    # serving_specialist maps to the "framework" kb_anchor.
-    s.note_specialist_dispatched("serving_specialist")
-    assert s.rounds_since_last_specialist["framework"] == 0
-    # A different anchor is untouched.
-    assert s.rounds_since_last_specialist["kernel_agent"] == 2
-    # keep counter is independent of the dispatch reset.
-    assert s.rounds_since_last_keep["framework"] == 2
-
-
-def test_note_domain_keep_resets_keep_counter_by_anchor():
-    s = SharedState()
-    s.bump_domain_round_counters()
-    s.note_domain_keep("framework")
-    assert s.rounds_since_last_keep["framework"] == 0
-    assert s.rounds_since_last_specialist["framework"] == 1
-
-
-def test_best_gap_for_anchor_picks_high_severity_least_attempted():
-    s = SharedState()
-    s.upsert_gap({"canonical_id": "gap.a", "domain_hint": "serving_specialist", "severity": "medium"})
-    s.upsert_gap({"canonical_id": "gap.b", "domain_hint": "framework", "severity": "high"})
-    # framework is serving_specialist's anchor -> both resolve to "framework".
-    assert s.best_gap_for_anchor("framework") == "gap.b"
-    assert s.best_gap_for_anchor("serving_specialist") == "gap.b"
-    # An anchor with no matching gap returns "".
-    assert s.best_gap_for_anchor("communication") == ""
-
-
-def test_stalled_domains_reports_over_threshold_widest_first():
-    s = SharedState()
-    for _ in range(5):
-        s.bump_domain_round_counters()
-    # framework recently dispatched -> below specialist threshold.
-    s.note_specialist_dispatched("framework")
-    s.note_domain_keep("framework")
-    stalled = s.stalled_domains(specialist_threshold=3, keep_threshold=3)
-    assert "framework" not in stalled
-    assert "kernel_agent" in stalled  # never dispatched/kept -> at 5
-    # Ordering: widest gap first, ties broken by anchor name.
-    assert stalled == sorted(
-        stalled,
-        key=lambda a: (
-            -max(
-                s.rounds_since_last_specialist.get(a, 0),
-                s.rounds_since_last_keep.get(a, 0),
-            ),
-            a,
-        ),
-    )
-
-
 def test_record_specialist_round_dedup_by_round_id():
     s = SharedState()
     s.record_specialist_round(
@@ -713,7 +551,6 @@ def test_readonly_domains_never_grant_patch_authoring():
         system, user = build_specialist_prompts(
             SpecialistPromptInputs(
                 domain=get_domain(key),
-                max_turns=4,
                 mode="research",
                 gap_canonical_id=f"gap.{key}.test",
                 workspace_path=f"/ws/{key}",
@@ -729,7 +566,6 @@ def test_readonly_dispatch_states_the_read_only_boundary():
     system, _ = build_specialist_prompts(
         SpecialistPromptInputs(
             domain=get_domain("static_recon_specialist"),
-            max_turns=4,
             mode="research",
             workspace_path="/ws/ro",
         )
@@ -743,7 +579,6 @@ def test_cross_domain_research_dispatch_drops_patch_deliverable():
     _, user = build_specialist_prompts(
         SpecialistPromptInputs(
             domain=get_domain("candidate_discovery_specialist"),
-            max_turns=4,
             scope="domains",
             mode="research",
             gap_canonical_id="gap.domains.test",
@@ -759,7 +594,6 @@ def test_freeform_research_dispatch_drops_patch_deliverable():
     system, user = build_specialist_prompts(
         SpecialistPromptInputs(
             domain=get_domain("serving_specialist"),
-            max_turns=4,
             scope="freeform",
             mode="research",
             task_description="look around",
@@ -776,7 +610,6 @@ def test_patch_mode_keeps_full_authoring_contract():
     system, user = build_specialist_prompts(
         SpecialistPromptInputs(
             domain=get_domain("serving_specialist"),
-            max_turns=4,
             mode="patch",
             allocated_gpu_ids=[0, 1],
             gap_canonical_id="gap.serving.test",
@@ -798,7 +631,6 @@ def test_patch_mode_without_gpu_keeps_the_authoring_clause():
     """The no-GPU iron rule still offers patch authoring in patch mode; only research mode drops it."""
     kwargs = dict(
         domain=get_domain("serving_specialist"),
-        max_turns=4,
         allocated_gpu_ids=[],
         workspace_path="/ws/patch-cpu",
     )
@@ -816,7 +648,6 @@ def test_mandate_section_renders_run_status():
     assert domain is not None
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id="gap.serving.test",
         framework="vllm",
         baseline_tput=6232.0,
@@ -843,7 +674,6 @@ def test_enablement_ladder_rendered_exactly_once():
     assert domain is not None
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id="gap.enablement.unknown",
         gap_symptom="vllm cannot launch ModelFoo: unknown",
         gap_evidence={"model": "ModelFoo", "failure_kind": "unknown"},

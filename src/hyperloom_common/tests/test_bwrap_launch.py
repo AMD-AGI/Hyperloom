@@ -42,6 +42,7 @@ from hyperloom_common.bwrap import (
     interpreter_roots,
 )
 from hyperloom_common.tests._bwrap_host import as_owner, usable_bwrap
+from hyperloom_common.tests.host_processes import pids_where
 
 pytestmark = pytest.mark.agent_isolation
 
@@ -103,16 +104,7 @@ def report(done: subprocess.CompletedProcess[str]) -> dict[str, object]:
 def marked(name: str, value: str) -> list[int]:
     """The processes whose environment carries ``name=value``, as the app's reaper finds them."""
     needle = f"{name}={value}".encode()
-    found = []
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            try:
-                with open(f"/proc/{entry}/environ", "rb") as handle:
-                    if needle in handle.read().split(b"\0"):
-                        found.append(int(entry))
-            except OSError:
-                continue
-    return found
+    return pids_where(lambda environ: needle in environ.split(b"\0"), "environ")
 
 
 def wait_for(predicate: Callable[[], object], timeout: float = 10.0) -> object:

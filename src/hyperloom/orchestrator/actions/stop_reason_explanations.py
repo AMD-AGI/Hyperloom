@@ -92,8 +92,8 @@ STOP_REASON_EXPLANATIONS: dict[str, str] = {
     "model_context_window_too_small": "Preflight gate: the model's max context window cannot hold the requested ISL + OSL.",
     "unsupported_model_arch": "Preflight gate: the model architecture (e.g. multimodal / vision) is unsupported.",
     "model_config_incompatible": (
-        "Preflight gate: config.json is corrupt or declares RoPE scaling without a max-position field, "
-        "which would crash engine init."
+        "Preflight gate: the model directory is not a loadable text-generation checkpoint "
+        "(e.g. corrupt config.json, no tokenizer files, an unsupported weight format)."
     ),
     "baseline_arg_error": "Two or more baseline attempts failed argument or configuration validation, so further baseline retries were stopped.",
     "enablement_attempts_exhausted": "The enablement loop stopped after too many consecutive rounds bought no ground. A bring-up that is still clearing new boot failures is bounded by the run's wall clock instead.",
@@ -117,8 +117,9 @@ STOP_REASON_EXPLANATIONS: dict[str, str] = {
         "on it; the best validated result was kept. A no_intent_streak observation naming the agent means it kept "
         "answering without emitting an intent; for the orchestration agent, agents/orchestration/mcp_setup.json "
         "records whether Claude Code offered it the emit_intent tool. Without one, its LLM backend kept failing for "
-        "an hour without one successful turn, and the backend_error observations name the agent and carry the error "
-        "each call returned: repair the backend (credentials, endpoint, quota, or a prompt the model rejects). "
-        "Resume once the cause is fixed."
+        "an hour without one successful turn; each failed call is a failed llm.call row in "
+        "reports/trace/trajectory/*.jsonl whose error_message is what the call returned, and a provider failure is "
+        "also a status=error row in reports/trace/llm_calls.jsonl: repair the backend (credentials, endpoint, quota, "
+        "or a prompt the model rejects). Resume once the cause is fixed."
     ),
 }

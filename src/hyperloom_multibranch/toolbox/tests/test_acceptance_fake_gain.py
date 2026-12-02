@@ -10,8 +10,12 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.recipe import ConfigDelta, LaunchConfig, Recipe, RecipeDelta
-from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
+from hyperloom_multibranch.contracts.toolbox import REJECTION_CODES, RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, build, req
+from hyperloom.contracts.measurement import Purpose
+from hyperloom.measure.fake_gain import FAKE_GAINS, FakeGain
+from hyperloom.measure.tests.hosted_fixtures import make_rig
+from hyperloom_multibranch.toolbox.tests.test_hosted_executor_cacheless import SGLANG_OFF, _run
 
 COPY_CODE = "speculative_context_copy_on_synthetic"
 NGRAM = '--speculative-config \'{"method": "ngram", "num_speculative_tokens": 4}\''
@@ -117,3 +121,57 @@ async def test_an_inferencex_campaign_does_not_pin_a_simulated_draft(tmp_path: P
 
 LLAMACPP_MTP = "-md /models/mtp-head.gguf --spec-type draft-mtp --spec-draft-n-max 5"
 SYNTHETIC_LENGTH = "--spec-synth-len 4"
+
+
+# -- the fake-gain catalog: every row is refused by its real enforcement point with exactly the row's code.
+
+
+ROWS = {row.name: row for row in FAKE_GAINS}
+
+
+def test_the_catalog_has_the_four_known_rows_with_a_known_enforcement_point() -> None:
+    assert set(ROWS) == {
+        "context_copy_draft_on_synthetic",
+        "declared_acceptance_over_verified_draft",
+        "speculative_decoding_pinned",
+        "agentx_baseline_prefix_cache_off",
+    }
+    assert {row.where for row in FAKE_GAINS} <= {"acceptance", "executor"}
+    assert all(row.shows_as and callable(row.check) for row in FAKE_GAINS)
+
+
+def test_an_acceptance_row_code_is_a_rejection_code_and_an_executor_row_code_is_not() -> None:
+    for row in FAKE_GAINS:
+        assert (row.refusal_code in REJECTION_CODES) is (row.where == "acceptance"), row.name
+
+
+def _row(name: str) -> FakeGain:
+    return ROWS[name]
+
+
+async def test_the_context_copy_row_is_refused_by_acceptance(tmp_path: Path) -> None:
+    row = _row("context_copy_draft_on_synthetic")
+    assert await _refused_with(tmp_path, _repo(), WorkloadKind.INFERENCEX, NGRAM) == row.refusal_code
+
+
+async def test_the_pinned_speculative_row_is_refused_by_acceptance(tmp_path: Path) -> None:
+    row = _row("speculative_decoding_pinned")
+    code = await _refused_with(tmp_path, _repo(SIMULATING, SIM_ENV), WorkloadKind.AGENTX, "--speculative-num-steps 5")
+    assert code == row.refusal_code
+
+
+async def test_the_declared_acceptance_row_is_refused_by_acceptance(tmp_path: Path) -> None:
+    row = _row("declared_acceptance_over_verified_draft")
+    code = await _refused_with(tmp_path, _repo(LLAMACPP_MTP), WorkloadKind.INFERENCEX, SYNTHETIC_LENGTH)
+    assert code == row.refusal_code
+
+
+async def test_the_cacheless_baseline_row_is_refused_by_the_executor(tmp_path: Path) -> None:
+    row = _row("agentx_baseline_prefix_cache_off")
+    made = make_rig(tmp_path)
+    try:
+        result = await _run(tmp_path, made, SGLANG_OFF, WorkloadKind.AGENTX, Purpose.BASELINE)
+    finally:
+        made.backend.close()
+        made.provider.close()
+    assert (result.failure_reason or "").startswith(f"{row.refusal_code}: ")

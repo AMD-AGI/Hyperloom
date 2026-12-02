@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Rebuilding in-memory state from the event log when a session resumes."""
+"""Rebuilding in-memory state from the session's records when a session resumes."""
 
 from __future__ import annotations
 
@@ -13,16 +13,8 @@ from hyperloom.orchestrator.lever import patch_owner_phase
 
 from ..state.shared_state import SharedState
 from ._integrate_promotion import _integrate_keep_variant
-from ..state.pending_proposal import PendingProposal
 
 log = logging.getLogger(__name__)
-
-
-def _replayed_explore_variant(result: Mapping[str, Any]) -> dict[str, Any] | None:
-    best = result.get("best_variant")
-    if not isinstance(best, dict) or not best.get("name"):
-        return None
-    return dict(best)
 
 
 def _replayed_integrate_variant(result: Mapping[str, Any], tput: float) -> dict[str, Any] | None:
@@ -51,29 +43,8 @@ class ResumeReplayMixin:
         """Synchronously inspect persistence to determine if this is a resume (non-blocking)."""
         self._resumed_from = {
             "is_resume": self.bus.count_sync() > 0 or SharedState.state_path(self.session_dir).exists(),
-            "rebuilt": False,  # set by replay_for_resume()
+            "rebuilt": False,  # set by replay_resume_if_needed()
         }
-
-    async def replay_for_resume(self) -> None:
-        """Walk the event log to reconstruct ``CoordinatorState.pending_proposals``. Idempotent; a proposal is undecided when no review_verdict targets it."""
-        proposal_msgs = await self.bus.tail(topic="proposal", n=10_000)
-        verdicts = await self.bus.tail(topic="review_verdict", n=10_000)
-
-        decided_ids = {v.payload["target_proposal_msg_id"] for v in verdicts if v.payload.get("target_proposal_msg_id")}
-        self.state.pending_proposals.clear()
-        for p in proposal_msgs:
-            if p.msg_id in decided_ids:
-                continue
-            payload = p.payload or {}
-            self.state.pending_proposals[p.msg_id] = PendingProposal(
-                proposal_msg_id=p.msg_id,
-                from_agent=p.from_agent,
-                action_name=str(payload.get("action_name", "")),
-                predicted_gain_pct=float(payload.get("predicted_gain_pct", 0.0)),
-                payload=dict(payload),
-            )
-
-        self._resumed_from["rebuilt"] = True
 
     def _publish_recovered_keeps(self, report: dict[str, Any]) -> None:
         state = self.shared_state
@@ -94,39 +65,28 @@ class ResumeReplayMixin:
         else:
             report["fixes"].append({"kind": "reconciled_kb_stage_outbox", "count": pending_before})
 
-    def _replay_keep_from_result(self, kind: str, result: dict[str, Any]) -> bool:
-        """Replay a recorded KEEP delegated-result into current_best/stack.
+    def _replay_keep_from_result(self, result: dict[str, Any]) -> bool:
+        """Replay an integrate KEEP its task row recorded into current_best/stack.
 
-        Reconstructs the winning-variant dict from a persisted ``delegated_result``
-        and routes it through :meth:`lift_to_current_best`, which dedupes by
-        ``(action, variant_name)`` — so replay is idempotent. Used by both the
-        pending-integrate (Gap C) and orphaned-KEEP (Gap B) resume recovery
-        paths. Returns ``True`` only when a new stack entry was appended.
+        Reconstructs the winning-variant dict from the recorded result and routes
+        it through :meth:`lift_to_current_best`, which dedupes by
+        ``(action, variant_name)`` — so replay is idempotent.
 
         Args:
-            kind: The originating action kind (``integrate_patch`` / ``explore``
-                / ``framework``).
-            result: The recorded delegated result payload for that KEEP.
+            result: The result the ``integrate_patch`` task recorded for that KEEP.
 
         Returns:
             ``True`` when the replay appended a new stack entry, else ``False``.
         """
-        if not isinstance(result, dict):
-            return False
         tput = result.get("output_throughput")
         if not (isinstance(tput, (int, float)) and float(tput) > 0):
             return False
-        if kind == "explore":
-            bv = _replayed_explore_variant(result)
-        elif kind == "integrate_patch":
-            bv = _replayed_integrate_variant(result, float(tput))
-        else:
-            return False
+        bv = _replayed_integrate_variant(result, float(tput))
         if bv is None:
             return False
         before = len(self.shared_state.optimization_stack or [])
         if not self.lift_to_current_best(
-            kind,
+            "integrate_patch",
             float(tput),
             bv,
             gap_canonical_id=str(result.get("gap_canonical_id") or ""),
@@ -146,10 +106,10 @@ class ResumeReplayMixin:
 
     # Bounded test interface
     async def replay_resume_if_needed(self) -> None:
-        """Rebuild in-memory state once for a resumed session (replay log + abandon orphan dispatches)."""
+        """Rebuild in-memory state once for a resumed session (abandon orphan dispatches, re-queue stranded work)."""
         if not (self._resumed_from["is_resume"] and not self._resumed_from["rebuilt"]):
             return
-        await self.replay_for_resume()
+        self._resumed_from["rebuilt"] = True
         await self._resume_consistency_pass()
         # The stopped leg's rows read running until a reconcile pass fails them; re-entry would reuse one as live.
         await self._coord.reconciler.run(time.time())

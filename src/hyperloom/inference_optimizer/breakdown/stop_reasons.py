@@ -41,10 +41,9 @@ AGENTX_PREFLIGHT_STOP_REASON: str = "agentx_client_unavailable"
 #: the same thing about a tree whose members are no longer identifiable.
 PATCH_RECOVERY_INCOMPLETE_STOP_REASON: str = "patch_recovery_incomplete"
 
-#: A reactor agent's LLM backend kept failing for an hour without one
+#: The Orchestration agent's LLM backend kept failing for an hour without one
 #: successful turn, or kept answering without ever emitting an intent.
-#: Without the Orchestration agent nothing is decided, and without the critic
-#: every proposal times out denied, so the rest of the budget would buy nothing.
+#: Without it nothing is decided, so the rest of the budget would buy nothing.
 BACKEND_UNHEALTHY_STOP_REASON: str = "backend_unhealthy"
 
 #: Terminals that mean the run optimized and closed normally.
@@ -124,8 +123,7 @@ STOP_REASON_VOCAB: frozenset[str] = frozenset(
         "model_context_window_too_small",
         # Model-arch preflight: multimodal/vision model unsupported.
         "unsupported_model_arch",
-        # Pre-run model-config compatibility preflight: config.json is corrupt or declares RoPE scaling without a
-        # max-position field (both crash at load).
+        # Model-config preflight: the model directory is not a loadable text-generation checkpoint.
         "model_config_incompatible",
         # Two baseline attempts failed argument or configuration validation; kept for the sessions that ended on it.
         "baseline_arg_error",

@@ -18,6 +18,8 @@ from typing import Any
 
 from hyperloom_common.shared_storage import SHARED_FILE_MODE, make_shared_dirs, open_shared, ownership
 
+from hyperloom.inference_optimizer.session.coordinator_db import refuse_other_layout
+
 from .schema import ensure_schema
 
 
@@ -304,6 +306,8 @@ def open_connection(
     Raises:
         JournalModeError: When the mode is unknown, or the database did not
             enter it.
+        DatabaseFromAnotherRelease: When the file holds tables another release
+            created; nothing has been written to it.
         DatabaseNotPrivate: When the database must be private and such a
             location, or a file in it, cannot be had; nothing has been written
             and nothing is left made.
@@ -318,6 +322,7 @@ def open_connection(
     conn = sqlite3.connect(db_path, timeout=30.0, isolation_level=None, check_same_thread=False)
     try:
         conn.row_factory = sqlite3.Row
+        refuse_other_layout(conn)  # before the journal mode is set, which rewrites the file's header
         _apply_pragmas(conn, mode)
         ensure_schema(conn)
     except Exception:

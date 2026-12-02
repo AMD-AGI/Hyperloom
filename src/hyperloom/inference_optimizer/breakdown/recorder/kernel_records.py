@@ -17,7 +17,7 @@ from hyperloom_common.coerce import (
     to_list as _as_list,
 )
 
-from .event_fields import analysis_detail as _analysis_detail, clip as _clip, now_iso_seconds as _now_iso
+from .event_fields import clip as _clip
 
 # The five candidate producers a KERNEL entry can adopt from.
 SOURCE_KERNEL_REWRITE = "kernel_rewrite"
@@ -32,7 +32,7 @@ LEDGER_GEAK = "geak"
 
 #: ``geak_pending.status`` values left by a candidate whose revalidation ended
 #: without a verdict, so the win was abandoned rather than judged.
-GEAK_DROPPED_STATUSES: frozenset[str] = frozenset({"rebench_cancelled", "rebench_declined", "overlay_unloadable"})
+GEAK_DROPPED_STATUSES: frozenset[str] = frozenset({"rebench_cancelled"})
 
 __all__ = [
     "GEAK_DROPPED_STATUSES",
@@ -51,7 +51,6 @@ __all__ = [
     "KernelReprofile",
     "KernelRewriteRun",
     "LaneRunFields",
-    "TraceAnalyzeRun",
 ]
 
 
@@ -352,43 +351,6 @@ class IntegrateVerdict:
 
 
 @dataclass(frozen=True)
-class TraceAnalyzeRun:
-    """One trace analysis, the result it returned and the cache it left."""
-
-    run_id: str
-    status: str
-    result: Any
-    requested_by: str = ""
-    request_msg_id: str = ""
-    trace_input: str = ""
-    top_k: Any = None
-    #: A ``last_trace_analyze``-shaped cache.
-    snapshot: dict[str, Any] | None = None
-    cache_hit: bool = False
-
-    def row(self, trigger: str) -> dict[str, Any]:
-        """The analysis row this run persists as, for a run asked for by ``trigger``."""
-        produced = _as_dict(self.snapshot)
-        return {
-            "run_id": str(self.run_id or ""),
-            "trigger": _text(trigger),
-            "requested_by": _text(self.requested_by),
-            "request_msg_id": _text(self.request_msg_id),
-            "ts": _now_iso(),
-            "status": str(self.status or ""),
-            "cache_hit": bool(self.cache_hit),
-            "trace_input": _text(self.trace_input),
-            "top_k": _int_or_none(self.top_k),
-            "roofline_snapshot_id": _int_or_none(produced.get("roofline_snapshot_id")),
-            "roofline_baseline_gain_at_snapshot": _float_or_none(produced.get("roofline_baseline_gain_at_snapshot")),
-            "steady_state_trace": _text(produced.get("steady_state_trace")),
-            "analysis_md_path": _text(produced.get("analysis_md_path")),
-            "reusable_native_kernel_ids": [str(item) for item in _as_list(produced.get("reusable_native_kernel_ids"))],
-            **_analysis_detail(self.result),
-        }
-
-
-@dataclass(frozen=True)
 class GeakRebenchAttempt:
     """One end-to-end re-measurement of a GEAK candidate."""
 
@@ -402,7 +364,7 @@ class GeakRebenchAttempt:
     decision_reason: str | None = None
     status: str | None = None
     #: The config fingerprint and overlay digest the verdict compared to decide
-    #: ``validated`` versus ``fallback``.
+    #: ``validated`` versus ``no_promote``.
     engagement: dict[str, Any] | None = None
 
     def row(self) -> dict[str, Any]:

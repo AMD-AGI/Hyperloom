@@ -21,16 +21,22 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
+from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.checkpoint import CheckpointPlan
-from hyperloom.measure.jit.native.needs import BUILT_ROOT_KINDS, EXECUTABLE_ROOT, PACKAGE_ROOT, RUNTIME_ROOT
+from hyperloom.measure.jit.native.needs import (
+    BUILT_ROOT_KINDS,
+    EXECUTABLE_ROOT,
+    PACKAGE_ROOT,
+    RUNTIME_ROOT,
+    BuildRef,
+)
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS
 from inference_suite.contracts import BASE_LAUNCH_SCHEMA, BaseLaunch, NormalisedError, NormalisedManifest
 from hyperloom.measure.docs import (
@@ -59,10 +65,12 @@ _RUNTIME = "runtime"
 _BUILDS = "builds"
 _MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-_SHORT_PROMPTS = "short_prompts"
+#: The short-prompt check a sheet written before it was removed may carry; read and left out.
+_FORMER_SHORT_PROMPTS = "short_prompts"
 _LONG_CONTEXT = "long_context"
 _CHECKPOINT = "checkpoint"
 _BOOT_BUDGET = "boot_budget_sec"
+_CARD = "card"
 _RESULT_DIR = "result_dir"
 KINDS = ("test", "profile", _ACCURACY, "repro")
 PURPOSES = tuple(purpose.value for purpose in Purpose)
@@ -140,21 +148,42 @@ class Meta:
         }
 
 
+def _card(value: Any, path: str) -> GpuCard | None:
+    """The card the session read; ``None`` when it read none."""
+    if value is None:
+        return None
+    r = Reader(value, path)
+    card = GpuCard(
+        name=r.string("name"),
+        device_id=r.string("device_id"),
+        gfx=r.text("gfx") or "",
+        compute_units=r.integer("compute_units", minimum=1, optional=True),
+        memory_mib=r.integer("memory_mib", minimum=1) or 1,
+        memory_bandwidth_gbps=r.number("memory_bandwidth_gbps", minimum=0, optional=True),
+        engine_clock_mhz=r.integer("engine_clock_mhz", minimum=1, optional=True),
+    )
+    r.done()
+    return card
+
+
 @dataclass(frozen=True)
 class Hardware:
+    """The cards a test needs: ``gpu_type`` is the session's label, ``card`` what its cards reported."""
+
     gpu_type: str
     gpu_count: int
-    power_cap_w: float | None
-    partition_mode: str | None
+    card: GpuCard | None
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "Hardware":
         r = Reader(value, path)
+        for key in ("power_cap_w", "partition_mode"):
+            if r.optional(key) is not None:
+                raise DocumentError(f"{path}.{key}: must be null; no runner checks it")
         hardware = cls(
             gpu_type=r.text("gpu_type") or "",
             gpu_count=r.integer("gpu_count", minimum=1) or 1,
-            power_cap_w=r.number("power_cap_w", minimum=0, optional=True),
-            partition_mode=r.text("partition_mode", optional=True),
+            card=_card(r.optional(_CARD), r.at(_CARD)),
         )
         r.done()
         return hardware
@@ -163,8 +192,9 @@ class Hardware:
         return {
             "gpu_type": self.gpu_type,
             "gpu_count": self.gpu_count,
-            "power_cap_w": self.power_cap_w,
-            "partition_mode": self.partition_mode,
+            "power_cap_w": None,
+            "partition_mode": None,
+            _CARD: None if self.card is None else asdict(self.card),
         }
 
 
@@ -350,46 +380,16 @@ class EnvRoot:
         }
 
 
-@dataclass(frozen=True)
-class RuntimeSnapshot:
-    snapshot: str
-    manifest_sha256: str
-
-    @classmethod
-    def parse(cls, value: Any, path: str) -> "RuntimeSnapshot":
-        r = Reader(value, path)
-        runtime = cls(
-            snapshot=r.text("snapshot") or "", manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or ""
-        )
-        r.done()
-        return runtime
-
-    def to_document(self) -> dict[str, Any]:
-        return {"snapshot": self.snapshot, _MANIFEST_SHA256: self.manifest_sha256}
-
-
-@dataclass(frozen=True)
-class BuildRef:
-    """The ready native build a ``runtime`` root's outputs come from: its key in the build store and the SHA-256 of the
-    signed manifest it was built to."""
-
-    root_id: str
-    key: str
-    manifest_sha256: str
-
-    @classmethod
-    def parse(cls, value: Any, path: str) -> "BuildRef":
-        r = Reader(value, path)
-        ref = cls(
-            root_id=r.text("root_id", pattern=_ID_RE) or "",
-            key=r.text("key", pattern=SHA256_RE) or "",
-            manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
-        )
-        r.done()
-        return ref
-
-    def to_document(self) -> dict[str, Any]:
-        return {"root_id": self.root_id, "key": self.key, _MANIFEST_SHA256: self.manifest_sha256}
+def _build_ref(value: Any, path: str) -> BuildRef:
+    """One entry of ``environment.builds``: the ready native build a root's outputs come from."""
+    r = Reader(value, path)
+    ref = BuildRef(
+        root_id=r.text("root_id", pattern=_ID_RE) or "",
+        key=r.text("key", pattern=SHA256_RE) or "",
+        manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
+    )
+    r.done()
+    return ref
 
 
 @dataclass(frozen=True)
@@ -399,20 +399,19 @@ class Environment:
     so a runner that does not know it reads every other sheet as before and refuses one that has builds."""
 
     roots: tuple[EnvRoot, ...] = ()
-    runtime: RuntimeSnapshot | None = None
     blob_root: str = ""
     builds: tuple[BuildRef, ...] = ()
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "Environment":
         r = Reader(value, path)
-        runtime_raw = r.optional(_RUNTIME)
+        if r.optional(_RUNTIME) is not None:
+            raise DocumentError(f"{path}.runtime: must be null; no runtime snapshot is read")
         builds_raw = r.optional(_BUILDS)
         environment = cls(
             roots=r.sequence("roots", EnvRoot.parse),
-            runtime=None if runtime_raw is None else RuntimeSnapshot.parse(runtime_raw, r.at(_RUNTIME)),
             blob_root=r.text("blob_root") or "",
-            builds=() if builds_raw is None else r.sequence(_BUILDS, BuildRef.parse),
+            builds=() if builds_raw is None else r.sequence(_BUILDS, _build_ref),
         )
         r.done()
         if builds_raw is not None and not environment.builds:
@@ -433,17 +432,12 @@ class Environment:
     def to_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {
             "roots": [root.to_document() for root in self.roots],
-            _RUNTIME: None if self.runtime is None else self.runtime.to_document(),
+            _RUNTIME: None,
             "blob_root": self.blob_root,
         }
         if self.builds:
             document[_BUILDS] = [ref.to_document() for ref in self.builds]
         return document
-
-
-def _short_prompts(value: Any, path: str) -> ShortPromptPlan | None:
-    """The sheet's short-prompt check, absent from a sheet that asks for none."""
-    return None if value is None else ShortPromptPlan.parse(value, path)
 
 
 def _long_context(value: Any, path: str) -> LongContextPlan | None:
@@ -487,7 +481,6 @@ class Procedure:
     silence_timeout_sec: float
     deadline_unix: float
     base_launch: BaseLaunch | None = None
-    short_prompts: ShortPromptPlan | None = None
     long_context: LongContextPlan | None = None
     checkpoint: CheckpointPlan | None = None
     #: How long, at least, each round's server may take to be ready (``TestCall.boot_budget_sec``); ``None``: the default
@@ -509,11 +502,11 @@ class Procedure:
             silence_timeout_sec=r.number("silence_timeout_sec", minimum=1) or 1.0,
             deadline_unix=r.number("deadline_unix", minimum=0) or 0.0,
             base_launch=_base_launch(r.optional(_BASE_LAUNCH), r.at(_BASE_LAUNCH)),
-            short_prompts=_short_prompts(r.optional(_SHORT_PROMPTS), r.at(_SHORT_PROMPTS)),
             long_context=_long_context(r.optional(_LONG_CONTEXT), r.at(_LONG_CONTEXT)),
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
         )
+        r.optional(_FORMER_SHORT_PROMPTS)
         r.done()
         return procedure
 
@@ -528,8 +521,6 @@ class Procedure:
         }
         if self.base_launch is not None:
             document[_BASE_LAUNCH] = self.base_launch.to_document()
-        if self.short_prompts is not None:
-            document[_SHORT_PROMPTS] = self.short_prompts.to_document()
         if self.long_context is not None:
             document[_LONG_CONTEXT] = self.long_context.to_document()
         if self.checkpoint is not None:
@@ -582,14 +573,6 @@ def _without_point_values(config: Any) -> dict[str, Any]:
     return {**config, "benchmark": benchmark}
 
 
-def _model_hashes(value: Any, path: str) -> dict[str, str]:
-    hashes = string_map(value, path, key_check=relative_path)
-    for key, digest in hashes.items():
-        if not SHA256_RE.fullmatch(digest):
-            raise DocumentError(f"{path}.{key}: not a sha256")
-    return hashes
-
-
 def _platform_env(value: Any, path: str) -> dict[str, str]:
     values = string_map(value, path)
     unknown = sorted(set(values) - set(PLATFORM_ENV_NAMES))
@@ -623,7 +606,6 @@ class MeasurementSpec:
     unset_envs: tuple[str, ...]
     tools: ToolCommits
     environment: Environment
-    model_hashes: Mapping[str, str]
     procedure: Procedure
     outputs: Outputs
 
@@ -632,6 +614,8 @@ class MeasurementSpec:
         r = Reader(document, "spec")
         if r.text("schema") != SPEC_SCHEMA:
             raise DocumentError(f"spec.schema: expected {SPEC_SCHEMA}")
+        if r.optional("model_hashes") not in (None, {}):
+            raise DocumentError("spec.model_hashes: must be empty; no runner checks model files")
         spec = cls(
             request_id=r.text("request_id") or "",
             kind=r.choice(_KIND, KINDS) or "",
@@ -645,7 +629,6 @@ class MeasurementSpec:
             unset_envs=_unset_envs(r.raw("unset_envs"), r.at("unset_envs")),
             tools=r.section("tools", ToolCommits.parse),
             environment=r.section("environment", Environment.parse),
-            model_hashes=_model_hashes(r.raw("model_hashes"), r.at("model_hashes")),
             procedure=r.section("procedure", Procedure.parse),
             outputs=r.section("outputs", Outputs.parse),
         )
@@ -677,7 +660,7 @@ class MeasurementSpec:
             "unset_envs": list(self.unset_envs),
             "tools": self.tools.to_document(),
             "environment": self.environment.to_document(),
-            "model_hashes": dict(self.model_hashes),
+            "model_hashes": {},
             "procedure": self.procedure.to_document(),
             "outputs": self.outputs.to_document(),
         }
@@ -706,20 +689,18 @@ def spec_sha256(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def _replace_session_dir(value: Any, session_dir: str | None) -> Any:
-    """Walk a parsed YAML value: path-valued keys become placeholders, session-directory prefixes are replaced."""
+def _replace_paths(value: Any) -> Any:
+    """Walk a parsed YAML value: path-valued keys become placeholders."""
     if isinstance(value, Mapping):
         result = {}
         for key, item in value.items():
             if key in PATH_KEYS and isinstance(item, str):
                 result[key] = "${PATH}"
             else:
-                result[key] = _replace_session_dir(item, session_dir)
+                result[key] = _replace_paths(item)
         return result
     if isinstance(value, list):
-        return [_replace_session_dir(item, session_dir) for item in value]
-    if isinstance(value, str) and session_dir:
-        return value.replace(session_dir, "${SESSION_DIR}")
+        return [_replace_paths(item) for item in value]
     return value
 
 
@@ -784,13 +765,13 @@ def _refuse_deep(value: Any) -> None:
                 tallest[-1] = max(tallest[-1], heights[id(container)])
 
 
-def canonical_for_fingerprint(spec: MeasurementSpec, *, session_dir: str | None = None) -> dict[str, Any]:
+def canonical_for_fingerprint(spec: MeasurementSpec) -> dict[str, Any]:
     """The sheet with everything that is not measurement content removed or replaced.
 
     Removed: ``request_id``, ``meta``, ``procedure.deadline_unix``, ``config.sha256`` (it hashes paths), the session's
-    blob root and runtime snapshot location, and the staging's normalised manifest, which its sha256 stands for. Replaced: path-valued YAML fields and session-directory prefixes become
-    placeholders, and the carried base launch its digest, which leaves out where and when it was resolved. Blobs and
-    attachments keep only their hashes.
+    blob root, and the staging's normalised manifest, which its sha256 stands for. Replaced: path-valued YAML fields
+    become placeholders, and the carried base launch its digest, which leaves out where and when it was resolved. Blobs
+    and attachments keep only their hashes.
     """
     document = spec.to_document()
     for key in ("request_id", "meta"):
@@ -801,21 +782,18 @@ def canonical_for_fingerprint(spec: MeasurementSpec, *, session_dir: str | None 
     if spec.tools.staging is not None:
         del document["tools"][_INFERENCE_SUITE][_NORMALISED]
     del document["environment"]["blob_root"]
-    if document["environment"][_RUNTIME] is not None:
-        del document["environment"][_RUNTIME]["snapshot"]
-    session = session_dir.rstrip("/") if session_dir else None
-    document["config"] = [{"yaml": _replace_session_dir(_load_yaml(p.yaml), session)} for p in spec.config]
-    document["process_env"] = _replace_session_dir(document["process_env"], session)
+    document["config"] = [{"yaml": _replace_paths(_load_yaml(p.yaml))} for p in spec.config]
+    document["process_env"] = _replace_paths(document["process_env"])
     return document
 
 
-def fingerprint(spec: MeasurementSpec, *, hyperloom_version: str, session_dir: str | None = None) -> str:
+def fingerprint(spec: MeasurementSpec, *, hyperloom_version: str) -> str:
     """The first 16 hex digits of sha256(canonical sheet, runner Hyperloom version).
 
     The version is part of the identity: a measurement made by another runner version is not the same measurement.
     """
     if not hyperloom_version:
         raise DocumentError("the fingerprint needs the runner's Hyperloom version")
-    canonical = canonical_json(canonical_for_fingerprint(spec, session_dir=session_dir))
+    canonical = canonical_json(canonical_for_fingerprint(spec))
     digest = hashlib.sha256(canonical.encode() + b"\n" + hyperloom_version.encode())
     return digest.hexdigest()[:_FINGERPRINT_LEN]

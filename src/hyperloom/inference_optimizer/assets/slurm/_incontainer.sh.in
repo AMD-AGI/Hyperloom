@@ -95,7 +95,6 @@ python3 -m hyperloom optimize --verbose \\
   --precision "${PREC}" \\
   --target-gain "${TARGET_GAIN}" \\
   --max-hours "${MAX_HOURS}" \\
-  --tick-interval-sec 30 \\
   --launch-info-file "${LAUNCH_INFO_FILE}"
 
 Keep changes scoped to the optimization workspace and report the final
@@ -122,7 +121,6 @@ case "$BACKEND" in
       --precision "$PREC" \
       --target-gain "$TARGET_GAIN" \
       --max-hours "$MAX_HOURS" \
-      --tick-interval-sec 30 \
       --launch-info-file "$LAUNCH_INFO_FILE"
     ;;
   claude)

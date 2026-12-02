@@ -13,7 +13,11 @@ import os
 import shutil
 import subprocess
 import sys
+import dataclasses
+import time
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -21,29 +25,31 @@ import yaml
 from hyperloom.contracts.recipe import RecipeDelta
 from hyperloom.measure import signing
 from hyperloom.measure.bundle import BundleExpectation, verify_bundle
-from hyperloom.measure.compile import LocalBlobStore, PackageBase, compile_environment
-from hyperloom.measure.hosted_spec import dir_manifest_sha256
+from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageBase
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR
 from hyperloom.measure.points import default_canonical, generate_points
+from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner import run as runner
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
-from hyperloom.measure.tests._recipes import IMAGE, recipe_with
+from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
 from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.bundle_factory import (
     REQUEST_ID,
+    STAGED_TRACE_LOADER,
     STAGING,
     base_launch,
     spec_document,
     stage_into,
 )
+from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
 
 SHEET_IMAGE = spec_document()["image"]["digest"]
@@ -59,6 +65,7 @@ def _sheet(**changes) -> dict:
     document["model_hashes"] = {}
     document["unset_envs"] = ["STALE_PIN"]
     document["procedure"].update({"rounds": {"warmup": 1, "measure": 1}, "deadline_unix": 0})
+    document["hardware"]["card"] = dataclasses.asdict(MI355X_CARD)
     document.update(changes)
     return document
 
@@ -107,7 +114,7 @@ def env(tmp_path, key, monkeypatch):
     monkeypatch.setattr(runner_tools, "normalised_manifest", lambda tool_cache: STAGING)
     # a machine that answers every question: the sheet's card, no errors, nothing resident
     monkeypatch.setattr(
-        runner.hardware, "read_gpu_facts", lambda visible: [GpuFacts(0, "AMD Instinct MI355X", 1400.0, "SPX/NPS1")]
+        runner.hardware, "read_gpu_facts", lambda visible: [GpuFacts(0, MI355X_CARD, 1400.0, "SPX/NPS1")]
     )
     monkeypatch.setattr(runner.hardware, "ecc_counts", lambda visible: {0: EccCounts(0, 0)})
     monkeypatch.setattr(runner.hardware, "busy_gpus", lambda visible: [])
@@ -139,16 +146,11 @@ def test_a_sheet_that_does_not_parse_is_spec_rejected(tmp_path, env):
     assert not (tmp_path / "out" / "manifest.json").exists()
 
 
-@pytest.mark.parametrize(
-    ("point", "hashes"),
-    [({"model": "/m"}, {}), ({"benchmark": {"framework": "sglang"}}, {"config.json": "ab" * 32})],
-    ids=["no benchmark block", "hashed model files with no model"],
-)
-def test_a_sheet_whose_point_names_no_model_to_hash_is_spec_rejected(tmp_path, env, point, hashes):
-    text = yaml.safe_dump(point)
+def test_a_sheet_whose_point_has_no_benchmark_block_is_spec_rejected(tmp_path, env):
+    text = yaml.safe_dump({"model": "/m"})
     config = [{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}]
 
-    assert _go(tmp_path, env, _sheet(config=config, model_hashes=hashes)) == 3
+    assert _go(tmp_path, env, _sheet(config=config)) == 3
     assert _status(tmp_path)["error_class"] == "spec_rejected"
 
 
@@ -454,14 +456,27 @@ def test_a_call_the_local_backend_refuses_is_spec_rejected(tmp_path, env, monkey
 
 
 def test_hardware_that_differs_from_the_sheet_is_a_preflight_mismatch(tmp_path, env, monkeypatch):
-    monkeypatch.setattr(
-        runner.hardware, "read_gpu_facts", lambda visible: [GpuFacts(0, "AMD Instinct MI300X", 750.0, None)]
-    )
+    monkeypatch.setattr(runner.hardware, "read_gpu_facts", lambda visible: [GpuFacts(0, MI325X_CARD, 1400.0, None)])
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
 
     assert _go(tmp_path, env, _sheet()) == 4
-    assert _status(tmp_path)["error_class"] == "preflight_mismatch" and backend.calls == []
+    status = _status(tmp_path)
+    assert status["error_class"] == "preflight_mismatch" and backend.calls == []
+    assert "GPU 0 is AMD Instinct MI325X" in status["message"]
+
+
+def test_a_card_of_the_sheet_s_kind_under_another_name_runs_and_the_result_names_the_machine_s_card(
+    tmp_path, env, monkeypatch
+):
+    oam = dataclasses.replace(MI355X_CARD, name="AMD Instinct MI355 OAM")
+    monkeypatch.setattr(runner.hardware, "read_gpu_facts", lambda visible: [GpuFacts(0, oam, 1400.0, "SPX/NPS1")])
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
+
+    assert _go(tmp_path, env, _sheet()) == 0
+
+    manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
+    assert manifest.runner.gpu_model == "AMD Instinct MI355 OAM"
 
 
 def test_new_uncorrectable_ecc_errors_are_a_node_fault_and_no_result(tmp_path, env, monkeypatch):
@@ -483,6 +498,48 @@ def test_a_symlink_in_the_output_is_refused_and_nothing_is_signed(tmp_path, env,
 
     assert _go(tmp_path, env, _sheet()) == 1
     assert _status(tmp_path)["error_class"] == "unsafe_output"
+    assert not (tmp_path / "out" / "manifest.json").exists()
+
+
+def test_a_failed_test_over_the_size_cap_is_signed_with_its_own_verdict_and_its_largest_files_left_out(
+    tmp_path, env, monkeypatch
+):
+    """A server that died after a GPU fault can leave more than the result may carry; the verdict it ended on stays."""
+    reason = "python_exception: RuntimeError: HSA_STATUS_ERROR_EXCEPTION"
+
+    def died(call):
+        (call.output_dir / "server.log").write_text("RuntimeError: HSA_STATUS_ERROR_EXCEPTION\n")
+        (call.output_dir / "corepipe.cuda.node.7").write_bytes(b"\0" * (1 << 20))
+        failure = {"failure_class": "unclear", "failure_reason": reason}
+        return TestOutcome(1, "[]", "", (), SandboxFacts(sandbox_id="x"), request_id=call.task_id, **failure)
+
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(died))
+    sheet = _sheet()
+    sheet["outputs"]["max_total_bytes"] = 1 << 16
+
+    assert _go(tmp_path, env, sheet) == 0
+
+    assert _status(tmp_path)["state"] == "succeeded"
+    manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
+    assert (manifest.outcome.failure_class, manifest.outcome.failure_reason) == ("unclear", reason)
+    assert "server.log" in {f.path for f in manifest.files}
+    assert not (tmp_path / "out" / "files" / "corepipe.cuda.node.7").exists()
+    assert any("corepipe.cuda.node.7" in note for note in manifest.notes), manifest.notes
+
+
+def test_a_succeeded_test_over_the_size_cap_is_refused_as_too_large(tmp_path, env, monkeypatch):
+    """A measurement's files are its result: none of them is left out to make it fit."""
+
+    def large(call):
+        (call.output_dir / "trace.bin").write_bytes(b"\0" * (1 << 20))
+        return _ok(call)
+
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(large))
+    sheet = _sheet()
+    sheet["outputs"]["max_total_bytes"] = 1 << 16
+
+    assert _go(tmp_path, env, sheet) == 1
+    assert _status(tmp_path)["error_class"] == "output_too_large"
     assert not (tmp_path / "out" / "manifest.json").exists()
 
 
@@ -698,10 +755,7 @@ def test_a_machine_that_does_not_state_its_image_is_not_refused_but_the_run_says
 
 
 def test_fewer_gpus_visible_after_the_test_are_a_node_fault_and_no_result(tmp_path, env, monkeypatch):
-    two = [
-        GpuFacts(0, "AMD Instinct MI355X", 1400.0, "SPX/NPS1"),
-        GpuFacts(1, "AMD Instinct MI355X", 1400.0, "SPX/NPS1"),
-    ]
+    two = [GpuFacts(0, MI355X_CARD, 1400.0, "SPX/NPS1"), GpuFacts(1, MI355X_CARD, 1400.0, "SPX/NPS1")]
     reads = iter([two, two[:1]])
     env["ROCR_VISIBLE_DEVICES"] = "0,1"
     monkeypatch.setattr(runner.hardware, "read_gpu_facts", lambda visible: next(reads))
@@ -716,7 +770,7 @@ def test_fewer_gpus_visible_after_the_test_are_a_node_fault_and_no_result(tmp_pa
 
 
 def test_gpus_that_answered_before_the_test_and_do_not_after_it_are_a_node_fault(tmp_path, env, monkeypatch):
-    reads = iter([[GpuFacts(0, "AMD Instinct MI355X", 1400.0, "SPX/NPS1")], None])
+    reads = iter([[GpuFacts(0, MI355X_CARD, 1400.0, "SPX/NPS1")], None])
     monkeypatch.setattr(runner.hardware, "read_gpu_facts", lambda visible: next(reads))
     monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
 
@@ -752,7 +806,7 @@ def test_gpu_facts_that_cannot_be_read_are_not_compared_and_the_run_says_so(tmp_
 
     assert _go(tmp_path, env, _sheet()) == 0
 
-    assert "could not be read; they were not compared" in _status(tmp_path)["message"]
+    assert "could not be read; it was not compared" in _status(tmp_path)["message"]
 
 
 # --- what the runner refuses in the sheet before it runs anything --------------------------------------------------
@@ -843,85 +897,6 @@ def test_framework_files_compiled_against_another_version_are_refused_as_a_versi
     assert backend.calls == [] and not (tmp_path / "out" / "manifest.json").exists()
 
 
-def _snapshot(tmp_path) -> tuple[str, str]:
-    """A snapshot directory of two files and the manifest hash a sheet would name for it."""
-    root = tmp_path / "snapshot"
-    (root / "lib").mkdir(parents=True)
-    (root / "lib" / "a.py").write_text("a = 1\n")
-    (root / "b.cfg").write_text("b\n")
-    entries = [
-        (rel, (root / rel).stat().st_size, hashlib.sha256((root / rel).read_bytes()).hexdigest())
-        for rel in ("b.cfg", "lib/a.py")
-    ]
-    return str(root), dir_manifest_sha256(entries)
-
-
-def _with_snapshot(snapshot: str, manifest: str) -> dict:
-    return _sheet(
-        environment={"roots": [], "runtime": {"snapshot": snapshot, "manifest_sha256": manifest}, "blob_root": "/b"}
-    )
-
-
-def test_a_runtime_snapshot_that_is_its_manifest_lets_the_test_run(tmp_path, env, monkeypatch):
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-
-    assert _go(tmp_path, env, _with_snapshot(*_snapshot(tmp_path))) == 0
-
-    assert len(backend.calls) == 1
-
-
-@pytest.mark.parametrize(
-    ("damage", "message"),
-    [
-        (lambda root: (root / "lib" / "a.py").write_text("a = 2\n"), "does not match its manifest hash"),
-        (lambda root: (root / "extra.py").write_text("x\n"), "does not match its manifest hash"),
-        (lambda root: (root / "b.cfg").unlink(), "does not match its manifest hash"),
-        (lambda root: (root / "link").symlink_to("/etc/passwd"), "holds a symbolic link"),
-        (shutil.rmtree, "is not a directory"),
-    ],
-    ids=["changed", "added", "removed", "link", "gone"],
-)
-def test_a_runtime_snapshot_that_is_not_its_manifest_is_spec_rejected(tmp_path, env, monkeypatch, damage, message):
-    snapshot, manifest = _snapshot(tmp_path)
-    damage(tmp_path / "snapshot")
-
-    _refused(tmp_path, env, monkeypatch, _with_snapshot(snapshot, manifest), message)
-
-
-def test_a_model_file_that_is_not_its_recorded_hash_is_spec_rejected(tmp_path, env, monkeypatch):
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "config.json").write_text('{"hidden": 1}')
-    point = yaml.safe_dump({"benchmark": {**POINT["benchmark"], "model": str(model)}})
-    sheet = _sheet(
-        config=[{"yaml": point, "sha256": hashlib.sha256(point.encode()).hexdigest()}],
-        model_hashes={"config.json": hashlib.sha256(b'{"hidden": 2}').hexdigest()},
-    )
-
-    _refused(tmp_path, env, monkeypatch, sheet, "model file config.json differs from the recorded hash")
-
-
-def test_a_model_file_that_is_its_recorded_hash_lets_the_test_run(tmp_path, env, monkeypatch):
-    model = tmp_path / "model"
-    model.mkdir()
-    (model / "config.json").write_text('{"hidden": 1}')
-    point = yaml.safe_dump({"benchmark": {**POINT["benchmark"], "model": str(model)}})
-    sheet = _sheet(
-        config=[{"yaml": point, "sha256": hashlib.sha256(point.encode()).hexdigest()}],
-        model_hashes={"config.json": hashlib.sha256(b'{"hidden": 1}').hexdigest()},
-    )
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
-
-    assert _go(tmp_path, env, sheet) == 0
-
-
-def test_a_recorded_model_file_the_machine_does_not_have_is_spec_rejected(tmp_path, env, monkeypatch):
-    sheet = _sheet(model_hashes={"config.json": "77" * 32})
-
-    _refused(tmp_path, env, monkeypatch, sheet, "model file config.json unreadable")
-
-
 # --- the measurement surface the runner signs --------------------------------------------------------
 
 
@@ -995,28 +970,7 @@ def test_a_changed_surface_input_changes_the_signed_hash(tmp_path, env, key, mon
 @pytest.fixture
 def accepted(tmp_path, monkeypatch):
     """What acceptance makes of a request: the canonical surface and the YAML of its point, from the real renderer."""
-    for name in (
-        "CONC",
-        "ISL",
-        "OSL",
-        "RANDOM_RANGE_RATIO",
-        "RUN_EVAL",
-        "TP",
-        "EP",
-        "PORT",
-        "MAX_MODEL_LEN",
-        "PRECISION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    for name in (
-        "HYPERLOOM_EVAL_TASKS",
-        "HYPERLOOM_EVAL_LIMIT",
-        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
+    clear_workload_env(monkeypatch, tmp_path)
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text("{}")
@@ -1024,13 +978,9 @@ def accepted(tmp_path, monkeypatch):
         tmp_path / "canonical", primary_concurrency=32, config_path=default_baseline_config(), model_path=str(model)
     )
     base = PackageBase("sglang", tmp_path, None, None)
-    environment = compile_environment(
-        recipe_with(),
-        RecipeDelta(),
-        blobs=LocalBlobStore(tmp_path / "blobs"),
-        active_image_digest=IMAGE,
-        locator=lambda _l: base,
-    )
+    environment = EnvironmentCompiler(
+        blobs=LocalBlobStore(tmp_path / "blobs"), active_image_digest=IMAGE, locator=lambda _l: base
+    ).compile(recipe_with(), RecipeDelta())
     (point,) = generate_points(environment, canonical, tmp_path / "points", concurrency=(8,))
     return canonical, point
 
@@ -1059,7 +1009,7 @@ SHORT_PROMPTS = {
 }
 
 
-def test_the_short_prompt_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
+def test_a_sheet_that_still_names_a_short_prompt_plan_runs_its_test_without_one(tmp_path, env, monkeypatch):
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
     sheet = _sheet()
@@ -1068,7 +1018,7 @@ def test_the_short_prompt_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path
     assert _go(tmp_path, env, sheet) == 0
 
     (call,) = backend.calls
-    assert call.short_prompts is not None and call.short_prompts.to_document() == SHORT_PROMPTS
+    assert not hasattr(call, "short_prompts") and call.long_context is None
 
 
 @pytest.mark.parametrize(("given", "carried"), [({"boot_budget_sec": 5400.0}, 5400.0), ({}, None)])
@@ -1084,33 +1034,7 @@ def test_the_boot_budget_of_the_sheet_is_the_one_the_call_carries(tmp_path, env,
     assert call.boot_budget_sec == carried
 
 
-def test_a_prompt_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path / "empty-cache"))
-    call = TestCall(
-        points=(tmp_path / "p.yaml",),
-        output_dir=tmp_path / "out",
-        timeout_sec=60,
-        cwd=str(tmp_path),
-        task_id="t",
-        short_prompts=ShortPromptPlan.parse(SHORT_PROMPTS, "sheet"),
-    )
-
-    with pytest.raises(
-        runner.RunnerFailure, match="short-prompt set short-prompts-0123456789abcdef cannot be used"
-    ) as info:
-        runner._execute(call)
-    assert info.value.error_class == "spec_rejected"
-
-
-LONG_CONTEXT = {
-    "prompt_set": "long-context-0123456789abcdef",
-    "prompts_sha256": "a" * 64,
-    "length": 131072,
-    "max_new_tokens": 128,
-    "concurrency": 4,
-    "phase_cap_sec": 2400.0,
-    "trigger": ["request long_context_check"],
-}
+LONG_CONTEXT = _long_context()
 
 
 def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
@@ -1123,7 +1047,6 @@ def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path
 
     (call,) = backend.calls
     assert call.long_context is not None and call.long_context.to_document() == LONG_CONTEXT
-    assert call.short_prompts is None
 
 
 def test_a_long_context_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):
@@ -1158,3 +1081,132 @@ def test_the_runner_tells_the_rounds_verdict_whether_its_farm_changed_the_framew
     call = TestCall(points=(), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
 
     assert runner._own_directories(context, call, None, farm, None).framework_changed is laid
+
+
+def test_the_runner_tells_the_rounds_verdict_which_python_files_its_farm_laid(tmp_path, monkeypatch):
+    """A traceback through one of them is the patch's (``failures.CANDIDATE_CODE_ERROR``)."""
+    from types import SimpleNamespace
+
+    from hyperloom.measure.farm import Farm
+    from hyperloom.measure.spec import EnvEntry, EnvRoot
+
+    monkeypatch.setattr(runner, "own_aiter_jit", lambda *args: {})
+    monkeypatch.setattr(runner, "raise_rebuild_watchdog", lambda *args: None)
+    context = SimpleNamespace(environ={}, work=tmp_path, notes=[], compile=tmp_path / "compile")
+    entries = (
+        EnvEntry("srt/layers/rotary_embedding.py", "upsert", blob="a" * 64),
+        EnvEntry("srt/layers/gone.py", "delete"),
+        EnvEntry("srt/configs/table.json", "upsert", blob="b" * 64),
+    )
+    root = EnvRoot("sglang", "package", "sglang", "sglang", "0", entries)
+    farm = Farm(site=tmp_path / "farm" / "site", packages=("sglang",), roots=(root,))
+    call = TestCall(points=(), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
+
+    laid = runner._own_directories(context, call, None, farm, None)
+
+    assert laid.patched_sources == {"sglang/srt/layers/rotary_embedding.py"}
+
+
+_LINKED = ("semianalysisai___cc-traces-weka-062126", "openai___gsm8k")
+
+
+def _read_only_cache(tmp_path, env, monkeypatch) -> Path:
+    """A datasets cache the runner cannot write, holding the trace corpus and the GSM8K dataset the staging's client
+    registry and GSM8K task name (``bundle_factory``), and one nobody loads."""
+    cache = tmp_path / "shared" / "hf-datasets"
+    for name in (*_LINKED, "acme___unused"):
+        (cache / name / "default" / "0.0.0" / "h").mkdir(parents=True)
+        (cache / name / "default" / "0.0.0" / "h" / "data-train.arrow").write_bytes(b"rows")
+        (cache / f"_shared_{name}_default_0.0.0_h.lock").touch()
+    env[datasets_cache.DATASETS_CACHE_ENV] = str(cache)
+
+    def refuse(**_):
+        raise OSError(errno.EROFS, os.strerror(errno.EROFS))
+
+    monkeypatch.setattr(datasets_cache, "tempfile", SimpleNamespace(mkstemp=refuse))
+    return cache
+
+
+def _agentx_accuracy_sheet() -> dict:
+    """An AgentX test with accuracy whose trace corpus is named by its base's client env, as a recipe's base names it."""
+    point = {"benchmark": {**POINT["benchmark"], "agentx": {"enabled": True}}}
+    text = yaml.safe_dump(point)
+    base = replace(
+        base_launch(), client=replace(base_launch().client, env={"WEKA_LOADER_OVERRIDE": STAGED_TRACE_LOADER})
+    )
+    sheet = _sheet(config=[{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}])
+    sheet["procedure"].update({"accuracy": True, "base_launch": base.to_document()})
+    return sheet
+
+
+def test_a_test_whose_datasets_cache_is_read_only_runs_on_a_link_tree_of_the_datasets_it_loads(
+    tmp_path, env, monkeypatch
+):
+    cache = _read_only_cache(tmp_path, env, monkeypatch)
+    seen = {}
+
+    def loads(call: TestCall) -> TestOutcome:
+        tree = Path(env[datasets_cache.DATASETS_CACHE_ENV])
+        seen["tree"] = tree
+        seen["linked"] = {
+            str(path.relative_to(tree)): os.readlink(path) for path in tree.rglob("*") if path.is_symlink()
+        }
+        return _ok(call)
+
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(loads))
+
+    assert _go(tmp_path, env, _agentx_accuracy_sheet()) == 0
+
+    assert seen["tree"] == tmp_path / "scratch" / "test" / datasets_cache.LOCAL_DATASETS_DIR
+    assert seen["linked"] == {
+        f"{name}/default/0.0.0/h/data-train.arrow": str(cache / name / "default/0.0.0/h/data-train.arrow")
+        for name in _LINKED
+    }
+    assert env[datasets_cache.DATASETS_CACHE_ENV] == str(cache) and not seen["tree"].exists()
+    assert "semianalysisai/cc-traces-weka-062126, openai/gsm8k (2 files)" in _status(tmp_path)["message"]
+
+
+def test_the_link_tree_is_made_before_the_tests_timeout_is_fixed(tmp_path, env, monkeypatch):
+    _read_only_cache(tmp_path, env, monkeypatch)
+    made = datasets_cache._link_datasets
+
+    def slow(*args):
+        time.sleep(2.5)
+        return made(*args)
+
+    monkeypatch.setattr(datasets_cache, "_link_datasets", slow)
+    backend = _Backend(_ok)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
+    sheet = _agentx_accuracy_sheet()
+    sheet["procedure"]["deadline_unix"] = 0
+
+    assert _go(tmp_path, env, sheet) == 0
+    (call,) = backend.calls
+    assert call.timeout_sec <= sheet["procedure"]["timeout_sec"] - 2
+
+
+def test_a_test_without_a_link_tree_keeps_its_sheets_timeout(tmp_path, env, monkeypatch):
+    backend = _Backend(_ok)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
+    sheet = _agentx_accuracy_sheet()
+    sheet["procedure"]["deadline_unix"] = 0
+
+    assert _go(tmp_path, env, sheet) == 0
+    (call,) = backend.calls
+    assert call.timeout_sec == sheet["procedure"]["timeout_sec"]
+
+
+@pytest.mark.parametrize(("code", "error_class"), [(errno.ESTALE, "hf_cache_permission"), (errno.ENOSPC, "disk_full")])
+def test_a_link_tree_that_cannot_be_made_ends_the_test_as_infrastructure(tmp_path, env, monkeypatch, code, error_class):
+    cache = _read_only_cache(tmp_path, env, monkeypatch)
+
+    def fails(*_):
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(datasets_cache, "_link_tree", fails)
+    backend = _Backend(_ok)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
+
+    assert _go(tmp_path, env, _agentx_accuracy_sheet()) == 1
+    assert _status(tmp_path)["error_class"] == error_class and backend.calls == []
+    assert env[datasets_cache.DATASETS_CACHE_ENV] == str(cache)

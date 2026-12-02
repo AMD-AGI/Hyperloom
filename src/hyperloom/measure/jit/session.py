@@ -33,6 +33,7 @@ from hyperloom.measure import fsafe
 from hyperloom.measure.jit.builds import BuildLog
 from hyperloom.measure.jit.locations import NotPortable, portable, read_located
 from hyperloom.measure.jit.notes import LISTED, SessionNotes
+from hyperloom.measure.manifest import JitContribution, JitKindFacts
 from hyperloom.measure.jit_kinds import DISABLED, HIT, MISS, VERIFY_FAILED, CacheKind
 from hyperloom.measure.jit.store import (
     BLOBS_DIR,
@@ -45,12 +46,10 @@ from hyperloom.measure.jit.store import (
 )
 
 __all__ = [
-    "Contribution",
     "GivenModules",
     "JitCacheReport",
     "JitCacheSession",
     "KindPlan",
-    "KindReport",
     "files_below",
     "link_prebuilt",
     "link_prebuilt_admitted",
@@ -96,50 +95,18 @@ class KindPlan:
 
 
 @dataclass(frozen=True)
-class Contribution:
-    """What a test staged for a kind: the hash of its snapshot list, and the files and bytes that were new."""
-
-    sha256: str
-    files: int
-    bytes: int
-
-
-@dataclass(frozen=True)
-class KindReport:
-    kind: str
-    key: str | None
-    state: str
-    seed_files: int = 0
-    seed_bytes: int = 0
-    seed_snapshot: str | None = None
-    contribution: Contribution | None = None
-
-    def document(self) -> dict[str, object]:
-        gave = self.contribution
-        return {
-            "kind": self.kind,
-            "key": self.key,
-            "state": self.state,
-            "seed_files": self.seed_files,
-            "seed_bytes": self.seed_bytes,
-            "seed_snapshot": self.seed_snapshot,
-            "contribution": None if gave is None else {"sha256": gave.sha256, "files": gave.files, "bytes": gave.bytes},
-        }
-
-
-@dataclass(frozen=True)
 class JitCacheReport:
     """What the test did with the cache: for each kind its state, what aiter built while the server ran and the seconds
     spent compiling before it was ready (aiter's builds and the monokernel plugin's FlyDSL build)."""
 
-    kinds: tuple[KindReport, ...]
+    kinds: tuple[JitKindFacts, ...]
     builds_seen: int
     compile_seconds: float
     notes: tuple[str, ...] = ()
 
     def document(self) -> dict[str, object]:
         return {
-            "kinds": [kind.document() for kind in self.kinds],
+            "kinds": [kind.to_document() for kind in self.kinds],
             "builds_seen": self.builds_seen,
             "jit_compile_sec": self.compile_seconds,
         }
@@ -153,7 +120,7 @@ class _Seeded:
     state: str = MISS
     snapshot: Snapshot | None = None
     seed_bytes: int = 0
-    contribution: Contribution | None = None
+    contribution: JitContribution | None = None
     given: frozenset[str] = frozenset()
 
     @property
@@ -197,6 +164,11 @@ class JitCacheSession:
         """The touched modules no CPU build gives the test: its server builds each when it first calls it."""
         given = [seeded.plan.given.names for seeded in self._kinds.values() if seeded.plan.given is not None]
         return self.touched - frozenset().union(*given)
+
+    @property
+    def wanted(self) -> tuple[tuple[CacheKind, str], ...]:
+        """The kind and key of every kind this test reads, as a runner asks its host to serve them."""
+        return tuple((seeded.plan.kind, seeded.plan.key) for seeded in self._kinds.values())
 
     def environment(self) -> dict[str, str]:
         """The variables that point each compiler at this test's own directory for its kind."""
@@ -277,7 +249,7 @@ class JitCacheSession:
                 )
                 shutil.rmtree(self._staging / seeded.plan.kind.name, ignore_errors=True)
 
-    def _stage(self, seeded: _Seeded) -> Contribution | None:
+    def _stage(self, seeded: _Seeded) -> JitContribution | None:
         kind = seeded.plan.kind
         directory = self._staging / kind.name
         new = self._stage_new_files(seeded, directory)
@@ -293,7 +265,7 @@ class JitCacheSession:
         raw = snapshot.to_bytes()
         with open(directory / MANIFEST_NAME, "xb") as out:
             out.write(raw)
-        return Contribution(snapshot.sha256(), len(new), sum(entry.size for entry in new.values()))
+        return JitContribution(snapshot.sha256(), len(new), sum(entry.size for entry in new.values()))
 
     def _stage_new_files(self, seeded: _Seeded, directory: Path) -> dict[str, StoredFile]:
         kind, content = seeded.plan.kind, self._content(seeded.plan.kind)
@@ -354,7 +326,7 @@ class JitCacheSession:
     def report(self, built: BuildLog) -> JitCacheReport:
         """The states, the contributions and what the server's logs say was built (``built``)."""
         kinds = [
-            KindReport(
+            JitKindFacts(
                 seeded.plan.kind.name,
                 seeded.plan.key,
                 seeded.state,
@@ -365,7 +337,7 @@ class JitCacheSession:
             )
             for seeded in self._kinds.values()
         ]
-        kinds += [KindReport(name, None, DISABLED) for name in sorted(self._disabled)]
+        kinds += [JitKindFacts(name, None, DISABLED) for name in sorted(self._disabled)]
         return JitCacheReport(tuple(kinds), built.builds_seen, round(built.compile_seconds, 3), self._notes.lines())
 
 

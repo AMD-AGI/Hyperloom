@@ -7,12 +7,10 @@ import type { GraphEdge, StreamItem } from "../types";
 
 /** Bus traffic counts as recent for this many seconds of session time. */
 export const RECENT_SEC = 60;
-const LLM_ROLES = new Set(["coordinator", "orchestration", "critic"]);
 
 /** Bus agent name -> graph node id; the port of `agent_node` in inspector/graph.py. */
 export function agentNode(name: string): string {
   if (name === "*" || name === "") return "bus";
-  if (LLM_ROLES.has(name)) return name;
   if (name.startsWith("framework")) return "agent:framework";
   if (name.startsWith("kernel")) return "agent:kernel";
   return name;

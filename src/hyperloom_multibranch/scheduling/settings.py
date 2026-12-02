@@ -19,8 +19,8 @@ from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
 from hyperloom_multibranch.scheduling.roster import RosterCaps
 
-#: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is one of them.
-SWEEP_FACTORS = (0.5, 1.0, 2.0)
+#: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is not one of them.
+SWEEP_FACTORS = (0.5, 2.0)
 #: How long the dossier pass that maps two or more component agents' directions may run, unless the run says otherwise.
 #: A component agent starts its first iteration only with an hour and its 3 min margin left (its estimate with none
 #: measured), and ends the pass as soon as the map is set.
@@ -38,12 +38,14 @@ DEFAULT_AGENTX_OBJECTIVE = AgentXObjective.P50_INTERACTIVITY
 #: The round raises the serving framework's own ready timeout above the budget (``inference_suite.compose``), so the
 #: whole range buys the boot time it promises.
 MAX_BOOT_BUDGET_SEC = 6 * 3600
+#: The conc sweep's tests in flight by default: a concurrency's baseline and optimized point side by side.
+DEFAULT_CONC_SWEEP_PARALLEL = 2
 
 
 def sweep_concs(conc: int) -> tuple[int, ...]:
-    """The concs FINAL sweeps around ``conc``, ascending."""
+    """The concs FINAL sweeps around ``conc``, ascending, ``conc`` itself left to the reproduction."""
 
-    return tuple(sorted({max(round(conc * factor), 1) for factor in SWEEP_FACTORS}))
+    return tuple(sorted({max(round(conc * factor), 1) for factor in SWEEP_FACTORS} - {conc}))
 
 
 class KernelOptimizer(str, Enum):
@@ -67,11 +69,15 @@ class PlaybookMode(str, Enum):
 class InferenceXShape:
     """The requests an InferenceX workload sends: random prompts of ``isl`` tokens answered to ``osl``, or, when
     ``dataset`` names one, the prompts of that ``DATASET_PATH`` file, as given when the session started, answered to at
-    most ``osl``."""
+    most ``osl``. ``max_model_len`` is the context its servers are given and its accuracy evaluation runs in, settled
+    when the session started as ``hyperloom optimize`` settles it
+    (:func:`~hyperloom.inference_optimizer.cli.launch_shape.resolve_run_max_model_len`); ``None`` in a manifest an
+    earlier build wrote, whose servers took the benchmark configuration's."""
 
     isl: int
     osl: int
     dataset: str = ""
+    max_model_len: int | None = None
 
 
 @dataclass(frozen=True)
@@ -142,11 +148,11 @@ class Workload:
         return self.inferencex is None
 
     @property
-    def final_concs(self) -> tuple[int, ...]:
-        """The concs FINAL measures a candidate at: the sweep around ``conc`` for InferenceX, and ``conc`` alone for
-        AgentX, which defines no other operating point."""
+    def final_sweep_concs(self) -> tuple[int, ...]:
+        """The concs FINAL sweeps a candidate at beside ``conc``, which its reproduction measures: the sweep around
+        ``conc`` for InferenceX, none for AgentX, which defines no other operating point."""
 
-        return (self.conc,) if self.inferencex is None else sweep_concs(self.conc)
+        return () if self.inferencex is None else sweep_concs(self.conc)
 
 
 @dataclass(frozen=True)
@@ -181,13 +187,10 @@ class RunSettings:
     which scheduling playbook the session plays. ``inferencex_commit`` is the commit a fresh session's base launch reads
     InferenceX at (``""`` for the head of its ``main``). ``agentx_early_stop`` is how the AgentX checkpoint treats an
     explore that trails its parent (``toolbox.agentx_checkpoint``): recorded only by default; the manifest keeps it,
-    so a resumed session judges as it began. ``make_before_break`` has a hosted session keep a finished test's
-    sandbox until the next test's runs, so that the cluster does not give its node to another job between two tests,
-    where the grant fits at least three tests at once; it runs one test fewer at once there. Off, every test the grant
-    fits runs at once and each sandbox is closed when its test ends. A session measured on this machine ignores it.
-    ``conc_sweep`` runs the concurrency sweep of the closed session after CLOSE
-    (:class:`~hyperloom_multibranch.scheduling.final.ConcSweep`); ``conc_sweep_concs`` are the operator's points for a
-    base no InferenceX arm gave."""
+    so a resumed session judges as it began. ``conc_sweep`` runs the concurrency sweep of the closed session after CLOSE
+    (:class:`~hyperloom_multibranch.scheduling.final.ConcSweep`); ``conc_sweep_concs`` are the operator's points, in
+    place of the base's InferenceX arm's; ``conc_sweep_parallel`` is how many of the sweep's tests run at once, within
+    ``caps.max_parallel_tests``."""
 
     workload: Workload
     max_hours: float
@@ -212,9 +215,9 @@ class RunSettings:
     review_gate: bool = True
     inferencex_commit: str = ""
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
-    make_before_break: bool = True
     conc_sweep: bool = False
     conc_sweep_concs: tuple[int, ...] = ()
+    conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:
@@ -226,6 +229,7 @@ def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:
 __all__ = [
     "AGENT_PORT",
     "DEFAULT_AGENTX_OBJECTIVE",
+    "DEFAULT_CONC_SWEEP_PARALLEL",
     "DOSSIER_MINUTES",
     "MAX_BOOT_BUDGET_SEC",
     "SHARE_MINUTES",

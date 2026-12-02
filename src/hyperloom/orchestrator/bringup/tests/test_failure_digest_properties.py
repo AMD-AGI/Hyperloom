@@ -124,7 +124,6 @@ def _observe(stage: LadderStage, frame: _Frame, noise: _Noise) -> BootObservatio
             redact_roots=[session],
         ),
         evidence_ref=f"{session}/logs/server.log",
-        server_elapsed_sec=noise.clock / 1000.0,
     )
 
 

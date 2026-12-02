@@ -248,7 +248,6 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
     import pytest
 
     from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
-    from hyperloom.inference_optimizer.cli.bootstrap import MEASUREMENT_EPOCH
 
     cli_mod = "hyperloom.inference_optimizer.cli"
 
@@ -268,7 +267,6 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
         model_name=model.name,
         model_path=str(model),
         benchmark_mode="agentx",
-        measurement_epoch=MEASUREMENT_EPOCH,
         agentx_backend="mlperf",
         operator_extra_env={"HYPERLOOM_AGENTIC_BACKEND": "mlperf"},
     ).save(resume_dir)
@@ -295,7 +293,7 @@ def test_resume_restores_pins_before_the_agentx_staleness_guard(tmp_path, monkey
 
     # The first call after the guard: reaching it means the guard did not reject the session.
     monkeypatch.setattr(f"{cli_mod}.latency_budget_scope_error", past_the_guard)
-    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), "--critic-mock"])
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir)])
 
     # A SystemExit instead means the guard compared the session's pinned backend against an unpinned environment.
     with pytest.raises(RuntimeError, match="resume cleared the staleness guard"):
@@ -317,7 +315,6 @@ def _resume_through_the_sandbox_gate(tmp_path, monkeypatch, request, *, env, per
 
     from hyperloom.common.codex_session import CODEX_SANDBOX_MODE_ENV
     from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize, session_gates
-    from hyperloom.inference_optimizer.cli.bootstrap import MEASUREMENT_EPOCH
     from hyperloom_common.llm.llm_config import AGENT_BACKEND_ENV, ANTHROPIC_CREDENTIAL_ENV_ORDER
 
     cli_mod = "hyperloom.inference_optimizer.cli"
@@ -332,7 +329,6 @@ def _resume_through_the_sandbox_gate(tmp_path, monkeypatch, request, *, env, per
         session_id="resume-pinned-sandbox",
         model_name=model.name,
         model_path=str(model),
-        measurement_epoch=MEASUREMENT_EPOCH,
         operator_extra_env=persisted_pins,
     ).save(resume_dir)
     (resume_dir / "manifest.json").write_text(
@@ -365,7 +361,7 @@ def _resume_through_the_sandbox_gate(tmp_path, monkeypatch, request, *, env, per
         raise _PastTheSandboxGate
 
     monkeypatch.setattr(f"{cli_mod}._resolve_models_for_run", past_the_gate)
-    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), "--critic-mock", *flags])
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), *flags])
     asyncio.run(_run_optimize(args))
 
 
@@ -415,31 +411,34 @@ def test_a_pin_passed_on_the_resume_outranks_the_persisted_one(tmp_path, monkeyp
     assert exc.value.code == 2
 
 
-def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(tmp_path, monkeypatch, request):
-    """The topology step sets SKIP_VARIANTS from its flag after the early pin export; the resume must put the pin back."""
-    import asyncio
+def _prepare_resume_session(tmp_path, monkeypatch, request, *, name, operator_extra_env=None, pd_record=False):
+    """Write a resumable session named ``name`` and patch the CLI up to the first step the resume tests inspect.
 
-    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
-    from hyperloom.inference_optimizer.cli.bootstrap import MEASUREMENT_EPOCH
+    ``pd_record`` also writes a node-list PD record, so the resume takes the PD branch.
+    """
 
     cli_mod = "hyperloom.inference_optimizer.cli"
     saved_environ = dict(os.environ)
     request.addfinalizer(lambda: (os.environ.clear(), os.environ.update(saved_environ)))
 
     workspace = tmp_path / "sessions"
-    resume_dir = workspace / "Qwen-Test" / "pinned-skip"
+    resume_dir = workspace / "Qwen-Test" / name
     model = tmp_path / "Qwen-Test"
     (resume_dir / "reports").mkdir(parents=True, exist_ok=True)
     SharedState(
-        session_id="resume-pinned-skip",
+        session_id=f"resume-{name}",
         model_name=model.name,
         model_path=str(model),
-        measurement_epoch=MEASUREMENT_EPOCH,
-        operator_extra_env={"SKIP_VARIANTS": "pinned"},
+        benchmark_mode="synthetic",
+        operator_extra_env=dict(operator_extra_env or {}),
     ).save(resume_dir)
     (resume_dir / "manifest.json").write_text(
-        json.dumps({"schema_version": 4, "session_id": "resume-pinned-skip"}), encoding="utf-8"
+        json.dumps({"schema_version": 4, "session_id": f"resume-{name}"}), encoding="utf-8"
     )
+    if pd_record:
+        from inference_suite.multinode import RECORD_NAME
+
+        (resume_dir / RECORD_NAME).write_text("{}", encoding="utf-8")
 
     monkeypatch.setenv("INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR", str(resume_dir))
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
@@ -452,18 +451,55 @@ def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(
     )
     monkeypatch.setattr(f"{cli_mod}._preflight", lambda args: ("", ""))
     monkeypatch.setattr(f"{cli_mod}._check_codex_sandbox", lambda backend: None)
+    return resume_dir
+
+
+def test_the_resume_exports_its_pins_again_after_the_topology_step_rewrote_them(tmp_path, monkeypatch, request):
+    """The topology step sets SKIP_VARIANTS from its flag after the early pin export; the resume must put the pin back."""
+    import asyncio
+
+    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
+
+    cli_mod = "hyperloom.inference_optimizer.cli"
+    resume_dir = _prepare_resume_session(
+        tmp_path, monkeypatch, request, name="pinned-skip", operator_extra_env={"SKIP_VARIANTS": "pinned"}
+    )
 
     def past_the_export(*a, **kw):
         raise RuntimeError("resume passed its pin export")
 
     # The first call after the export in ``_resume_session``.
     monkeypatch.setattr(f"{cli_mod}.latency_budget_scope_error", past_the_export)
-    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir), "--critic-mock"])
+    args = _build_parser().parse_args(["optimize", "--resume-from", str(resume_dir)])
 
     with pytest.raises(RuntimeError, match="resume passed its pin export"):
         asyncio.run(_run_optimize(args))
 
     assert os.environ["SKIP_VARIANTS"] == "pinned"
+
+
+def test_a_resumed_pd_session_refuses_server_args_before_it_persists(tmp_path, monkeypatch, request):
+    """A node-list PD session freezes no ``--server-args``, so a resume that passes one exits 2 before any state write."""
+    import asyncio
+
+    from hyperloom.inference_optimizer.cli import _build_parser, _run_optimize
+
+    cli_mod = "hyperloom.inference_optimizer.cli"
+    resume_dir = _prepare_resume_session(tmp_path, monkeypatch, request, name="pd", pd_record=True)
+
+    def past_the_refusal(*a, **kw):
+        raise RuntimeError("resume passed the server-args refusal")
+
+    # The first call after the refusal point in ``_resume_session``.
+    monkeypatch.setattr(f"{cli_mod}.latency_budget_scope_error", past_the_refusal)
+    args = _build_parser().parse_args(
+        ["optimize", "--resume-from", str(resume_dir), "--server-args=--mem-fraction-static 0.8"]
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(_run_optimize(args))
+
+    assert exc.value.code == 2
 
 
 def test_parse_operator_extra_env_keeps_pairs_and_drops_junk():

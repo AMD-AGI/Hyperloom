@@ -17,9 +17,8 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any, NamedTuple
 
-#: Fatal server-init markers: once one appears in ``server.log`` the engine cannot recover within that process.
-_DEAD_MARKERS: tuple[str, ...] = (
-    # (1) runtime engine/worker bootstrap crashes
+#: Runtime engine/worker bootstrap crashes: each says the engine died, never why.
+_ENGINE_BOOTSTRAP_MARKERS: tuple[str, ...] = (
     "WorkerProc initialization failed",
     "EngineCore failed to start",
     "Engine core initialization failed",
@@ -27,7 +26,12 @@ _DEAD_MARKERS: tuple[str, ...] = (
     "AsyncEngineDeadError",
     "raise EngineDeadError",
     "Failed core proc(s)",
-    # (2) config-validation-stage terminal failures (pre-engine).
+)
+
+#: Fatal server-init markers: once one appears in ``server.log`` the engine cannot recover within that process.
+_DEAD_MARKERS: tuple[str, ...] = (
+    *_ENGINE_BOOTSTRAP_MARKERS,
+    # Config-validation-stage terminal failures (pre-engine).
     "does not recognize this architecture",
     "Transformers does not recognize",
     "ValidationError for ModelConfig",
@@ -49,6 +53,12 @@ _FATAL_ENGINE_MARKERS: tuple[str, ...] = (
 #: never starts the line.
 _EXCEPTION_LINE = re.compile(r"\b[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception)\s*:")
 
+#: Text that names a fault outright on a line that names no exception (the HIP runtime's ``[FATAL ERROR]`` lines).
+_FAULT_NAMES: tuple[str, ...] = ("out of memory", "fatal error")
+
+#: A log level below error ahead of the fault on a line, as vLLM, SGLang and stdlib logging print it.
+_BELOW_ERROR_LEVEL = re.compile(r"\b(?:DEBUG|INFO|WARN|WARNING)\b")
+
 #: Lines after a fatal marker that may carry its terminating exception; a vLLM start-failure traceback on Python 3.14
 #: runs 62.
 _MARKER_WINDOW_LINES: int = 120
@@ -69,6 +79,27 @@ READY_MARKERS: tuple[str, ...] = (
     # "srv  server_on_li: listening on http://...".
     "listening on http://",
 )
+
+#: SGLang's per-rank lines around a model's weight load. Every rank logs both, under its own prefix (``[<time> TP3]``),
+#: and logs ``Load weight end`` before the barrier that waits for the other ranks, so one rank's end says nothing about
+#: the others. vLLM logs its ``Loading weights took`` once per node, from the first rank only and before the others are
+#: done, so it is not used: a vLLM boot's prefetch runs until ready.
+WEIGHT_LOAD_BEGIN_MARKER: str = "Load weight begin"
+WEIGHT_LOAD_END_MARKER: str = "Load weight end"
+
+#: The rank part of an SGLang log prefix, after its timestamp: ``[2026-11-28 10:00:00 DP0 TP3]`` -> `` DP0 TP3``.
+_SGLANG_RANK_PREFIX = re.compile(r"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?P<rank>[^\]]*)\]")
+_ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _weight_load_event(line: str) -> tuple[str, bool] | None:
+    """``(rank, ended)`` when ``line`` is an SGLang rank's weight-load begin or end line, else ``None``."""
+    ended = WEIGHT_LOAD_END_MARKER in line
+    if not ended and WEIGHT_LOAD_BEGIN_MARKER not in line:
+        return None
+    match = _SGLANG_RANK_PREFIX.match(_ANSI_ESCAPE.sub("", line).lstrip())
+    return (match.group("rank").strip() if match else ""), ended
+
 
 # The benchmark body's own stderr, beside ``server.log`` rather than in it or the parent's pipe.
 _BENCHMARK_LOG_NAME: str = "benchmark_stderr.log"
@@ -147,6 +178,29 @@ def _exception_lines(window: list[str], *, room: int) -> list[str]:
     return [text for text, end in zip(texts, accumulate(len(t) + 1 for t in texts)) if end <= room]
 
 
+def cause_line(excerpt: str | None) -> str | None:
+    """Return the first line of ``excerpt`` that names a fault and is not an engine death's own report of itself.
+
+    An exception line is cut to start at the exception name, dropping the pid, level and source prefix of the framework.
+    A line logged below error level (a fallback warning naming an ImportError) is not a fault.
+    """
+    consequences = (*_ENGINE_BOOTSTRAP_MARKERS, *_FATAL_ENGINE_MARKERS)
+    for line in str(excerpt or "").splitlines():
+        if any(marker in line for marker in consequences):
+            continue
+        found = _EXCEPTION_LINE.search(line)
+        start = found.start() if found else _fault_name_start(line)
+        if start < 0 or _BELOW_ERROR_LEVEL.search(line, 0, start):
+            continue
+        return line[start:].strip() if found else line.strip()
+    return None
+
+
+def _fault_name_start(line: str) -> int:
+    lowered = line.lower()
+    return min((at for at in (lowered.find(name) for name in _FAULT_NAMES) if at >= 0), default=-1)
+
+
 def _cause_first_excerpt(head: str, window: list[str], *, max_chars: int) -> str | None:
     """Return the marker line followed by the exceptions it names, nearest first.
 
@@ -183,6 +237,8 @@ class LogScan(NamedTuple):
     saw_measured_begin: bool = False
     #: The last whole line a server log gained in this pass, ``None`` when none gained one.
     server_line: str | None = None
+    #: The weight-load begin and end lines the server log gained, in order, as ``(rank, ended)``.
+    weight_loads: tuple[tuple[str, bool], ...] = ()
 
     def including(self, scan: "_IncrementScan", previous_offset: int) -> "LogScan":
         """What this pass has found once one log's increment is folded in."""
@@ -193,6 +249,7 @@ class LogScan(NamedTuple):
             saw_warmup_begin=self.saw_warmup_begin or scan.saw_warmup_begin,
             saw_measured_begin=self.saw_measured_begin or scan.saw_measured_begin,
             server_line=self.server_line,
+            weight_loads=self.weight_loads + scan.weight_loads,
         )
 
 
@@ -208,6 +265,8 @@ class _IncrementScan(NamedTuple):
     #: The last whole line with text that the increment holds, other than a health probe's access line (a monitor's poll
     #: is answered while the engine builds), ``None`` when it holds none.
     last_line: str | None = None
+    #: The weight-load begin and end lines among the increment's whole lines, in order, as ``(rank, ended)``.
+    weight_loads: tuple[tuple[str, bool], ...] = ()
 
 
 #: Access lines for the endpoints monitors poll on their own tick. An HTTP front end whose engine died keeps answering
@@ -300,6 +359,8 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     complete = [line for line in chunk[: tail_at + 1].splitlines() if line.strip()] if tail_at >= 0 else []
     spoken = [line for line in complete if not _HEALTH_PROBE_LINE.search(line)]
     active = not complete or bool(spoken)
+    # Whole lines only: a line split across two reads is counted once, from the read that completes it.
+    weight_loads = tuple(event for event in map(_weight_load_event, complete) if event is not None)
     return _IncrementScan(
         size,
         saw_ready,
@@ -308,12 +369,16 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
         residual=next_residual,
         active=active,
         last_line=spoken[-1] if spoken else None,
+        weight_loads=weight_loads,
     )
 
 
 __all__ = [
     "READY_MARKERS",
+    "WEIGHT_LOAD_BEGIN_MARKER",
+    "WEIGHT_LOAD_END_MARKER",
     "LogCursor",
     "LogScan",
+    "cause_line",
     "death_excerpt",
 ]

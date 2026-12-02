@@ -34,6 +34,7 @@ from hyperloom.sandbox.socket import (
     SandboxGone,
     SandboxUnavailable,
 )
+from hyperloom_common.tests.host_processes import wait_until
 
 _ENV_DUMP = (
     "import json,os,time\n"
@@ -60,13 +61,7 @@ _FAMILY = (
 
 
 def _wait(predicate, seconds: float = 20.0):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        value = predicate()
-        if value:
-            return value
-        time.sleep(0.05)
-    raise AssertionError("condition not met in time")
+    return wait_until(predicate, seconds)
 
 
 def _read_when_present(sb, path: str) -> bytes:
@@ -114,6 +109,18 @@ def _create(provider, template: str, role: str, **kw):
     )
 
 
+@pytest.fixture
+def provider(make) -> LocalSandboxProvider:
+    """A provider of the plain dev template."""
+    return make([LocalTemplate("dev", "dev")])
+
+
+@pytest.fixture
+def sb(provider):
+    """A sandbox of the plain dev template."""
+    return _create(provider, "dev", "dev")
+
+
 # -- template validation -------------------------------------------------------
 
 
@@ -126,19 +133,6 @@ def test_template_validation_rejects_unsafe_combinations() -> None:
         LocalTemplate("t", "dev", envs={"HYPERLOOM_SIGNING_KEY_FILE": "/x"})
     with pytest.raises(ValueError, match="unknown role"):
         LocalTemplate("t", "root")  # type: ignore[arg-type]
-
-
-def test_template_from_mapping_is_strict() -> None:
-    tpl = LocalTemplate.from_mapping(
-        "r", {"role": "measurement", "sealed": True, "signing": True, "gpus": 2, "command": ["x"]}
-    )
-    assert (tpl.gpus, tpl.command, tpl.signing) == (2, ("x",), True)
-    with pytest.raises(ValueError, match="unknown keys"):
-        LocalTemplate.from_mapping("r", {"role": "dev", "sudo": True})
-    with pytest.raises(ValueError, match="role is required"):
-        LocalTemplate.from_mapping("r", {})
-    with pytest.raises(ValueError, match="argv list"):
-        LocalTemplate.from_mapping("r", {"role": "dev", "command": "echo hi"})
 
 
 # -- signing identity and the runner's environment ------------------------------
@@ -188,9 +182,7 @@ def test_a_symlink_cannot_lead_the_file_api_to_the_private_key(make, tmp_path: P
         sb.copy_out("/out/stolen", tmp_path / "x")
 
 
-def test_a_dev_symlink_cannot_escape_the_root(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_a_dev_symlink_cannot_escape_the_root(sb) -> None:
     sb.run("ln -s /etc/passwd pw")
     with pytest.raises(SandboxDenied, match="resolves outside the sandbox"):
         sb.read_file("/work/pw")
@@ -242,9 +234,7 @@ def test_a_path_swapped_for_a_link_out_after_its_gate_is_never_followed(
     assert not (tmp_path / "saved.log").exists() or b"SECRET" not in (tmp_path / "saved.log").read_bytes()
 
 
-def test_a_pipe_in_the_tree_is_refused_without_blocking_and_links_inside_the_root_are_followed(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_a_pipe_in_the_tree_is_refused_without_blocking_and_links_inside_the_root_are_followed(sb) -> None:
     sb.run(
         "mkfifo pipe && echo real > real.txt && mkdir dir && ln -s real.txt alias && ln -s dir via && "
         'ln -s "$HYPERLOOM_SANDBOX_ROOT/work/real.txt" absolute'
@@ -279,16 +269,13 @@ def test_a_file_the_app_writes_is_its_own_where_the_sandbox_runs_as_this_account
     assert sb.run("cat $HYPERLOOM_SANDBOX_ROOT/in/made/input.txt").stdout == "x", "its own processes read it"
 
 
-def test_path_traversal_is_confined_to_the_root(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_path_traversal_is_confined_to_the_root(sb) -> None:
     sb.write_file("/work/../../../../escape.txt", b"x")  # collapses to /escape.txt inside the root
     assert "escape.txt" in [e.name for e in sb.list_entries("/")]
     assert not Path("/escape.txt").exists()
 
 
-def test_platform_names_in_envs_are_refused(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
+def test_platform_names_in_envs_are_refused(provider) -> None:
     with pytest.raises(SandboxDenied, match="platform variables"):
         _create(provider, "dev", "dev", envs={"HYPERLOOM_SIGNING_KEY_FILE": "/x"})
     sb = _create(provider, "dev", "dev")
@@ -303,6 +290,30 @@ def test_template_envs_and_create_envs_reach_commands(make) -> None:
         sb.run('echo "$A $B $C $NODE_NAME"', settings=RunSettings(envs={"C": "call"})).stdout
         == "1 create call node-a\n"
     )
+
+
+def test_sglangs_jit_cache_is_kept_off_the_sandbox_directory_and_goes_with_the_sandbox(make) -> None:
+    """The sandbox directory lies in the session directory, which may be NFS, where SGLang's rename of a staging
+    directory that holds an open file is refused and every test's server fails at its first JIT build."""
+    sb = _create(make([LocalTemplate("dev", "dev")]), "dev", "dev")
+    cache = Path(f"{local_sandbox.SGLANG_JIT_CACHE_PREFIX}{sb.sandbox_id}")
+
+    shown = sb.run(
+        f'mkdir -p "${local_sandbox.SGLANG_JIT_CACHE_ENV}/m" && echo "${local_sandbox.SGLANG_JIT_CACHE_ENV}"'
+    )
+
+    assert shown.stdout == f"{cache}\n"
+    assert (cache / "m").is_dir()
+    sb.kill()
+    assert not cache.exists()
+
+
+def test_a_template_that_names_sglangs_jit_cache_keeps_its_own(make) -> None:
+    sb = _create(
+        make([LocalTemplate("dev", "dev", envs={local_sandbox.SGLANG_JIT_CACHE_ENV: "/cache/jit"})]), "dev", "dev"
+    )
+
+    assert sb.run(f'echo "${local_sandbox.SGLANG_JIT_CACHE_ENV}"').stdout == "/cache/jit\n"
 
 
 # -- GPU pool ---------------------------------------------------------------------
@@ -402,9 +413,7 @@ def _assert_all_gone(pids: list[int]) -> None:
     assert not alive, f"processes survived: {alive}"
 
 
-def test_kill_reaps_children_grandchildren_and_a_detached_daemon(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_kill_reaps_children_grandchildren_and_a_detached_daemon(sb) -> None:
     _start_family(sb)
     pids = _family_pids(sb)
     assert len(pids) == 4 and all(proctree.running(p) for p in pids)  # leader, child, grandchild, daemon
@@ -424,8 +433,7 @@ def test_kill_reaps_the_sealed_runners_whole_tree(make) -> None:
     _assert_all_gone(pids)
 
 
-def test_timeout_reaps_the_whole_tree(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
+def test_timeout_reaps_the_whole_tree(provider) -> None:
     sb = _create(provider, "dev", "dev", timeout_sec=2)
     _start_family(sb)
     pids = _family_pids(sb)
@@ -434,8 +442,7 @@ def test_timeout_reaps_the_whole_tree(make) -> None:
         sb.info()
 
 
-def test_killing_one_sandbox_leaves_its_neighbour_running(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
+def test_killing_one_sandbox_leaves_its_neighbour_running(provider) -> None:
     victim, bystander = _create(provider, "dev", "dev"), _create(provider, "dev", "dev")
     for sb in (victim, bystander):
         _start_family(sb)
@@ -445,9 +452,7 @@ def test_killing_one_sandbox_leaves_its_neighbour_running(make) -> None:
     assert all(proctree.running(p) for p in theirs)
 
 
-def test_a_command_timeout_kills_its_tree_and_raises(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_a_command_timeout_kills_its_tree_and_raises(sb) -> None:
     with pytest.raises(SandboxUnavailable, match="command timed out after 0.5s"):
         sb.run("sleep 300 & echo $! > pid; wait", settings=RunSettings(timeout_sec=0.5))
     pid = int(sb.read_file("/work/pid"))
@@ -479,9 +484,7 @@ def _swallow_signals(monkeypatch) -> list[tuple[str, int, int]]:
     return sent
 
 
-def test_kill_after_a_command_timeout_never_signals_the_launcher_the_timeout_reaped(make, monkeypatch) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_kill_after_a_command_timeout_never_signals_the_launcher_the_timeout_reaped(monkeypatch, sb) -> None:
     timed_out: list[int] = []
     kill_launchers = local_sandbox.kill_launchers
 
@@ -1102,17 +1105,13 @@ def test_a_second_kill_waits_for_the_first_to_finish(make) -> None:
     t.join()
 
 
-def test_a_command_killed_mid_flight_reports_the_sandbox_gone(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_a_command_killed_mid_flight_reports_the_sandbox_gone(sb) -> None:
     threading.Timer(0.5, sb.kill).start()
     with pytest.raises(SandboxGone):
         sb.run("sleep 300")
 
 
-def test_kill_reaps_an_env_stripped_daemon_that_outlived_its_parent_and_left_the_tree(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_kill_reaps_an_env_stripped_daemon_that_outlived_its_parent_and_left_the_tree(sb) -> None:
     sb.write_file(
         "/work/orphan.py",
         (
@@ -1129,9 +1128,7 @@ def test_kill_reaps_an_env_stripped_daemon_that_outlived_its_parent_and_left_the
     _assert_all_gone([pid])
 
 
-def test_a_foreground_command_that_leaves_a_background_job_returns_and_the_job_is_reaped(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_a_foreground_command_that_leaves_a_background_job_returns_and_the_job_is_reaped(sb) -> None:
     started = time.monotonic()
     assert sb.run("sleep 300 & echo $! > pid").exit_code == 0
     assert time.monotonic() - started < 10
@@ -1228,8 +1225,7 @@ def test_separate_accounts_need_root(make, monkeypatch) -> None:
         LocalSandboxProvider([LocalTemplate("dev", "dev")], users=ProcessUsers(unsealed_user=(1, 1)))
 
 
-def test_idempotency_key_is_released_when_create_fails_unexpectedly(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
+def test_idempotency_key_is_released_when_create_fails_unexpectedly(provider) -> None:
     meta = {IDEMPOTENCY_KEY: "k"}
     with pytest.raises(ValueError, match="timeout_sec must be positive"):
         provider.create("dev", role="dev", timeout_sec=0, metadata=meta)
@@ -1262,9 +1258,7 @@ def test_provider_reports_the_shared_node_name(monkeypatch) -> None:
         assert _create(provider, "dev", "dev").info().metadata["agent-sandbox.io/node-name"] == socket.gethostname()
 
 
-def test_list_entries_says_what_each_entry_is_without_following_a_link(make) -> None:
-    provider = make([LocalTemplate("dev", "dev")])
-    sb = _create(provider, "dev", "dev")
+def test_list_entries_says_what_each_entry_is_without_following_a_link(sb) -> None:
     sb.run("mkdir -p out/files/round && printf 'hello' > out/files/a.log && ln -s /etc out/files/etc")
     sb.run("ln -s a.log out/files/same.log && mkfifo out/files/pipe")
     entries = sb.list_entries("/work/out/files")

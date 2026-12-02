@@ -245,30 +245,22 @@ class BootObservation:
         producer: What produced the observation (the classifier or probe name).
         stage_reached: Deepest milestone witnessed.
         stage_failed: Milestone the attempt stopped at, or ``None``.
-        progress_witness: Milestone name to the evidence that witnessed it.
         terminal_frame: Innermost frame of the failure, when one was found.
         matched_marker: Identifier of the rule or marker that fired, or ``""``.
         failure_text: The text that states the failure, or ``""`` when none
             was located; what :func:`failure_digest` keys the message on.
         excerpt: Materialised evidence for ``stage_failed``, context included.
         evidence_ref: Pointer to the full artifact the excerpt was cut from.
-        server_elapsed_sec: Seconds from server-process start to the
-            observation, on the server child's own clock.
-        env_fault: Set when the attempt failed for an environment reason no
-            source change can repair.
     """
 
     producer: str
     stage_reached: LadderStage
     stage_failed: LadderStage | None = None
-    progress_witness: Mapping[str, str] | None = None
     terminal_frame: TerminalFrame | None = None
     matched_marker: str = ""
     failure_text: str = ""
     excerpt: Excerpt | None = None
     evidence_ref: str = ""
-    server_elapsed_sec: float = 0.0
-    env_fault: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a JSON-safe dict, stages written by name."""
@@ -276,14 +268,11 @@ class BootObservation:
             "producer": self.producer,
             "stage_reached": self.stage_reached.name,
             "stage_failed": _stage_name(self.stage_failed),
-            "progress_witness": dict(self.progress_witness) if self.progress_witness is not None else None,
             "terminal_frame": self.terminal_frame.to_dict() if self.terminal_frame is not None else None,
             "matched_marker": self.matched_marker,
             "failure_text": self.failure_text,
             "excerpt": self.excerpt.to_dict() if self.excerpt is not None else None,
             "evidence_ref": self.evidence_ref,
-            "server_elapsed_sec": self.server_elapsed_sec,
-            "env_fault": self.env_fault,
         }
 
     @classmethod
@@ -295,23 +284,17 @@ class BootObservation:
             ValueError: When a stage field names no stage, or a numeric field
                 does not parse.
         """
-        witness = raw["progress_witness"]
         frame = raw["terminal_frame"]
         excerpt = raw["excerpt"]
-        env_fault = raw["env_fault"]
         return cls(
             producer=str(raw["producer"]),
             stage_reached=LadderStage.from_name(str(raw["stage_reached"])),
             stage_failed=_stage_or_none(raw["stage_failed"]),
-            progress_witness={str(k): str(v) for k, v in witness.items()} if witness is not None else None,
             terminal_frame=TerminalFrame.from_dict(frame) if frame is not None else None,
             matched_marker=str(raw["matched_marker"]),
-            # Absent from observations persisted before the field existed.
-            failure_text=str(raw.get("failure_text", "")),
+            failure_text=str(raw["failure_text"]),
             excerpt=Excerpt.from_dict(excerpt) if excerpt is not None else None,
             evidence_ref=str(raw["evidence_ref"]),
-            server_elapsed_sec=float(raw["server_elapsed_sec"]),
-            env_fault=str(env_fault) if env_fault is not None else None,
         )
 
 

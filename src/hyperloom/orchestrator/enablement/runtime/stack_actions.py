@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 
 # Acquisition-method vocabulary accepted by ``from_state``; compiled builds are deferred to the targeted-build path.
-_ACQUISITION_METHODS: frozenset[str] = frozenset({"wheel", "editable_ref", "local_tree", "package_source", "none"})
+_ACQUISITION_METHODS: frozenset[str] = frozenset({"wheel", "editable_ref", "none"})
 
 
 @dataclass(frozen=True)
@@ -134,9 +134,7 @@ class RuntimeRequest:
 class EnablementStackAction:
     """A candidate attempt-runtime acquisition the enablement loop may run."""
 
-    kind: str
     framework: str
-    gap_id: str
     capability: str
     reason: str = ""
     acquisition_method: str = "none"
@@ -144,15 +142,11 @@ class EnablementStackAction:
     ref: str = ""
     index_url: str = ""
     packages: tuple[str, ...] = ()
-    attempt_venv_root: str = ""
-    pr_number: int = 0
 
     def to_state(self) -> dict[str, Any]:
         """Serialize to a plain dict for task params / shared state."""
         return {
-            "kind": self.kind,
             "framework": self.framework,
-            "gap_id": self.gap_id,
             "capability": self.capability,
             "reason": self.reason,
             "acquisition_method": self.acquisition_method,
@@ -160,8 +154,6 @@ class EnablementStackAction:
             "ref": self.ref,
             "index_url": self.index_url,
             "packages": list(self.packages),
-            "attempt_venv_root": self.attempt_venv_root,
-            "pr_number": self.pr_number,
         }
 
     @classmethod
@@ -173,14 +165,8 @@ class EnablementStackAction:
         method = str(d.get("acquisition_method") or "none")
         if method not in _ACQUISITION_METHODS:
             method = "none"
-        try:
-            pr_number = int(d.get("pr_number") or 0)
-        except (TypeError, ValueError):
-            pr_number = 0
         return cls(
-            kind=str(d.get("kind") or "runtime_candidate"),
             framework=str(d.get("framework") or "").strip().lower(),
-            gap_id=str(d.get("gap_id") or ""),
             capability=str(d.get("capability") or ""),
             reason=str(d.get("reason") or ""),
             acquisition_method=method,
@@ -188,8 +174,6 @@ class EnablementStackAction:
             ref=str(d.get("ref") or ""),
             index_url=str(d.get("index_url") or ""),
             packages=packages,
-            attempt_venv_root=str(d.get("attempt_venv_root") or ""),
-            pr_number=pr_number,
         )
 
 
@@ -201,8 +185,8 @@ class ProvisionResult:
     action's own ``ref`` is a branch or tag, which names different bytes
     tomorrow); ``resolved_packages`` is ``{name: {version, artifact_digest}}``
     for a wheel acquisition, because a version string is not the identity of
-    the installed bytes — an unpinned requirement re-resolved at replay time
-    installs whatever the index holds then.
+    the installed bytes — an unpinned requirement re-resolved later installs
+    whatever the index holds then.
     """
 
     ok: bool

@@ -14,6 +14,7 @@ from hyperloom.measure.tests.bundle_factory import REQUEST_ID, flip_one_byte, ma
 from hyperloom.measure import archive as archive_mod
 from hyperloom.measure.archive import ARCHIVE_FAILED, BUNDLE_DIR_MODE, ArchiveError, DirResultArchive
 from hyperloom.measure.bundle import verify_bundle
+from hyperloom_common.tests.fs_modes import umasked
 
 
 @pytest.fixture
@@ -162,13 +163,10 @@ def test_on_shared_storage_a_stored_bundle_is_the_groups_to_read_and_the_way_to_
     shared = tmp_path / "toolbox"
     shared.mkdir()
     shared.chmod(0o2775)
-    old = os.umask(umask)
-    try:
+    with umasked(umask):
         location = Path(
             DirResultArchive(shared / "archive").put_bundle(REQUEST_ID, verified.manifest_sha256, bundle.staging)
         )
-    finally:
-        os.umask(old)
     assert _modes((shared / "archive", location.parent)) == {0o2775}
     assert _modes(path for path in (location, *location.rglob("*")) if path.is_dir()) == {BUNDLE_DIR_MODE}
     assert _modes(path for path in location.rglob("*") if path.is_file()) == {0o444}

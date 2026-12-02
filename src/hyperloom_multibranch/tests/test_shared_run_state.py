@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.shared_storage import current_umask
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom_multibranch import cli
 from hyperloom_multibranch import cli_options
@@ -35,6 +36,7 @@ from hyperloom_multibranch.scheduling.layout import SESSION_SUBDIRS, create_sess
 from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom_multibranch.toolbox.submission_log import append_line, complete_lines
+from hyperloom_common.tests.fs_modes import setgid_dir
 
 WORKLOAD_ARGS = [
     "--model", "/models/Llama-3-8B", "--framework", "vllm", "--tp", "2", "--isl", "1024", "--osl", "512",
@@ -44,9 +46,7 @@ WORKLOAD_ARGS = [
 
 @pytest.fixture(autouse=True)
 def _a_umask_that_keeps_group_write_off() -> None:
-    with open("/proc/self/status", encoding="ascii") as status:
-        umask = next(int(line.split()[1], 8) for line in status if line.startswith("Umask:"))
-    assert umask & 0o020, "the test needs a umask that keeps group write off what a plain create makes"
+    assert current_umask() & 0o020, "the test needs a umask that keeps group write off what a plain create makes"
 
 
 def _mode(path: Path) -> int:
@@ -61,10 +61,7 @@ def _umask() -> int:
 @pytest.fixture
 def shared(tmp_path: Path) -> Path:
     """``tmp_path`` set up to be shared: setgid, group-writable, closed to others."""
-    tmp_path.chmod(0o2775)
-    if not tmp_path.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return tmp_path
+    return setgid_dir(tmp_path)
 
 
 def test_the_session_directory_and_each_of_its_subdirectories_are_the_group_s(shared: Path) -> None:

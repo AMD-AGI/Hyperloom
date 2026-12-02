@@ -11,12 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
-from hyperloom.common.failure_signature import RESOURCE_CONSTRAINT, FailureSignature
 from hyperloom.inference_optimizer.grid_server_args import dedupe_extra_server_args, merge_server_args
 from inference_suite.argv import tokenize_server_args_preserving_json
 
 from . import _framework_switch_manifest as _switch_manifest
-from ..patching._patch_sources import _acquiring_round, _done_field
+from ..patching._patch_sources import _done_field
 
 log = logging.getLogger(__name__)
 
@@ -26,21 +25,6 @@ log = logging.getLogger(__name__)
 # spread well under 1%, so a band this wide clears noise by a comfortable margin
 # while still catching a patch that is not actually inert when disabled.
 DEFAULT_SWITCH_OFF_PARITY_BAND_PCT = 2.0
-
-
-def _enablement_gap(params: dict[str, Any]) -> FailureSignature | None:
-    """The round's capability gap, when it calls for code the stack lacks.
-
-    Read from the verdict the round was dispatched on; None for a round that
-    acquires nothing and for a gap no code closes.
-    """
-    if not _acquiring_round(params):
-        return None
-    raw = params.get("enablement_failure_signature")
-    if not isinstance(raw, dict) or not raw:
-        return None
-    signature = FailureSignature.from_dict(raw)
-    return signature if signature.kind != RESOURCE_CONSTRAINT else None
 
 
 def _established_enablement_config(params: dict[str, Any], shared_state: Any) -> tuple[str, dict[str, str]]:
@@ -89,8 +73,8 @@ def _merge_established_server_args(inherited_args: str, round_args: str) -> str:
     # The combined string carries a quoted value with embedded whitespace, which
     # the deduper cannot parse; it would hand back the concatenation with two
     # copies of every inherited flag, and a duplicate is what the server
-    # hard-errors on. Provenance cannot decide this either: only the autosubmit
-    # bridge pre-merges the inheritance, while this executor also serves rounds
+    # hard-errors on. Provenance cannot decide this either: only the specialist-patch
+    # route pre-merges the inheritance, while this executor also serves rounds
     # opened by the build probe, the framework-config bridge, an authored
     # proposal and a re-queued row, any of which may carry args of its own. So
     # add back only the inherited flags this round does not already name,

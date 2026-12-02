@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom_common.shared_storage import current_umask
 from hyperloom_multibranch.contracts.blackboard import Role
 from hyperloom_multibranch.contracts.blackboard.records import BlackboardSnapshot
 from hyperloom_multibranch.blackboard.learning_search import Retrieval, RetrievalLog, RetrievalSource
@@ -29,18 +30,14 @@ from hyperloom_multibranch.blackboard.rsi.ladder import Trial, record_trial
 from hyperloom_multibranch.blackboard.rsi.menu import DirectionMenu, MenuLog
 from hyperloom_multibranch.blackboard.rsi.outcomes import OutcomePool, SpecialistOutcomes
 from hyperloom_multibranch.blackboard.rsi.playbook import PlaybookPool, Retired
+from hyperloom_common.tests.fs_modes import setgid_dir
 
 WRITER = "a.h.1.0000"
 
 
-def _umask() -> int:
-    with open("/proc/self/status", encoding="ascii") as status:
-        return next(int(line.split()[1], 8) for line in status if line.startswith("Umask:"))
-
-
 @pytest.fixture(autouse=True)
 def _a_umask_that_keeps_group_write_off() -> None:
-    assert _umask() & 0o020, "the test needs a umask that keeps group write off what a plain create makes"
+    assert current_umask() & 0o020, "the test needs a umask that keeps group write off what a plain create makes"
 
 
 def _mode(path: Path) -> int:
@@ -50,10 +47,7 @@ def _mode(path: Path) -> int:
 @pytest.fixture
 def shared(tmp_path: Path) -> Path:
     """``tmp_path`` set up to be shared: setgid, group-writable, closed to others."""
-    tmp_path.chmod(0o2775)
-    if not tmp_path.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return tmp_path
+    return setgid_dir(tmp_path)
 
 
 def _entry(seq: int) -> Entry:
@@ -134,7 +128,7 @@ def test_outside_shared_storage_every_writer_keeps_what_it_makes_as_private_as_b
 
     made = _every_writer(root, snapshot)
 
-    umask = _umask()
+    umask = current_umask()
     owner_only = {root / name for name in _OWNER_ONLY_ELSEWHERE}
     assert owner_only <= made.keys()
     for path, shared_mode in made.items():

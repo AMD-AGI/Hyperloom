@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from hyperloom.orchestrator.enablement.runtime.build_actions import TargetedBuildAction
+from hyperloom.orchestrator.enablement.runtime.build_utils import ABI_PROBE_MARKER
 from hyperloom.orchestrator.enablement.runtime.targeted_build import (
     _driver_main,
     _load_result_json,
@@ -80,7 +81,6 @@ def _make_git(*, aiter_tags="v0.1.0\nv0.0.9", git_sha="abc1234"):
 
 def _aiter_action(**kw):
     base = dict(
-        gap_id="g",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",
@@ -131,7 +131,7 @@ def _make_aiter_run(
                 "python_version": "3.12.13",
                 "is_rocm": hip_ok,
             }
-            return _completed(stdout=json.dumps(data) + "\n")
+            return _completed(stdout=ABI_PROBE_MARKER + json.dumps(data) + "\n")
         if "which hipcc" in cmd:
             return _completed(stdout=toolchain_hipcc + "\n" if toolchain_hipcc else "")
         if "dirname" in cmd:
@@ -161,7 +161,6 @@ def _make_aiter_run(
 
 def _sgl_action(**kw):
     base = dict(
-        gap_id="g",
         framework="sglang",
         component="sgl_kernel",
         capability="fp4",
@@ -175,7 +174,6 @@ def _sgl_action(**kw):
 
 def _vllm_action(**kw):
     base = dict(
-        gap_id="g",
         framework="vllm",
         component="vllm_source",
         capability="deepseek_v4",
@@ -221,7 +219,8 @@ def _make_rocm_run(
             )
         if "is_rocm" in cmd:
             return _completed(
-                stdout=json.dumps(
+                stdout=ABI_PROBE_MARKER
+                + json.dumps(
                     {
                         "torch_version": torch_ver,
                         "hip_version": "7.2.53211",
@@ -775,6 +774,28 @@ def test_vllm_source_build_abi_mismatch_refuses_silently(monkeypatch, tmp_path):
     assert result.failure_class in ("abi_mismatch", "preflight_toolchain")
 
 
+def test_a_failed_torch_probe_names_its_stderr_in_the_preflight(monkeypatch, tmp_path):
+    """A probe that cannot import torch says why, instead of reporting an empty torch version."""
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    venv = tmp_path / "venv"
+    (venv / "bin").mkdir(parents=True)
+    _patch_isolation(monkeypatch, wt, venv)
+    ok_run = _make_rocm_run()
+
+    def run(argv, *args, **kwargs):
+        if "is_rocm" in " ".join(str(a) for a in argv):
+            return _completed(returncode=1, stderr="ImportError: libamdhip64.so.10: cannot open shared object file\n")
+        return ok_run(argv, *args, **kwargs)
+
+    result = run_vllm_source_build(_vllm_action(), str(tmp_path / "attempt"), run=run, disk_preflight_fn=_noop_disk)
+    assert result.ok is False
+    assert result.failure_class == "preflight_toolchain"
+    assert "rc=1" in result.failure_summary
+    assert "libamdhip64.so.10: cannot open shared object file" in result.failure_summary
+    assert "torch=)" not in result.failure_summary
+
+
 def test_vllm_source_python_version_abi_guard(monkeypatch, tmp_path):
     """ABI mismatch on wrong Python version is advisory: build succeeds with runtime_python_exe set."""
     wt = tmp_path / "wt"
@@ -789,7 +810,8 @@ def test_vllm_source_python_version_abi_guard(monkeypatch, tmp_path):
         cmd = " ".join(str(a) for a in argv)
         if "is_rocm" in cmd:
             return _completed(
-                stdout=json.dumps(
+                stdout=ABI_PROBE_MARKER
+                + json.dumps(
                     {
                         "torch_version": "2.10.0",
                         "hip_version": "7.2",
@@ -1026,7 +1048,6 @@ def test_aiter_build_e2e_real_rocm(tmp_path):
     from hyperloom.orchestrator.enablement.runtime.targeted_build import run_aiter_build
 
     action = TargetedBuildAction(
-        gap_id="e2e",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",
@@ -1044,8 +1065,7 @@ def test_a_requirement_string_still_resolves_to_its_distribution():
 
     ``vllm>=0.10``, ``vllm[all]`` and ``aiter @ https://...`` all raise
     PackageNotFoundError verbatim, so every one was skipped and the map came
-    back empty -- which reads downstream as an acquisition that pinned nothing,
-    and reports a valid pinned wheel as ``runtime_rebuild_required``.
+    back empty -- which reads downstream as an acquisition that pinned nothing.
     """
     import sys
 

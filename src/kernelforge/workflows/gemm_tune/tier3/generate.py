@@ -147,7 +147,7 @@ def generate_tuner(
 
     try:
         result = _run(backend, spec)
-    except Exception as exc:  # isolation boundary: one Tier3 authoring session, reported in the outcome
+    except AgentProviderError as exc:  # the provider failed the authoring session
         log.warning("tier-3 authoring session failed", exc_info=True)
         return GeneratedTuner(False, None, f"authoring session failed: {exc!r}")
     return _outcome(backend, result, script_path)

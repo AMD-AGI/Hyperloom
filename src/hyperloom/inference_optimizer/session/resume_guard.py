@@ -15,14 +15,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from hyperloom.common.owner_scope import process_started_at, same_environment
+from hyperloom.common.owner_scope import same_environment
 from hyperloom.common.session_files import pins_hold_credentials
 from hyperloom_common.shared_storage import open_shared_append, ownership
 from hyperloom_common.timeutil import now_iso
 
 from . import lock as session_lock
 from . import session_paths
-from .coordinator_db import OlderCoordinatorDB, refuse_older_schema
+from .coordinator_db import DatabaseFromAnotherRelease, refuse_other_layout
 from .optimization_journal import journal_path
 from .paths import ENV_LEDGER_DIR, SESSION_FILES, db_path_for, ledger_mark_path, private_db_exists, shared_db_path_for
 
@@ -95,18 +95,10 @@ class _Diagnostics:
         return self.lines
 
 
-def _scan_leases(db: sqlite3.Connection, owner_scope: str, found: _Diagnostics) -> tuple[set[str], list[sqlite3.Row]]:
-    """Judge the execution leases; return the locally owned tasks and the round leases.
-
-    A round lease is held by a bring-up round rather than an execution, so it
-    is judged later, against the rounds that are actually open.
-    """
+def _scan_leases(db: sqlite3.Connection, owner_scope: str, found: _Diagnostics) -> set[str]:
+    """Judge the execution leases; return the locally owned tasks."""
     local_tasks: set[str] = set()
-    round_leases: list[sqlite3.Row] = []
     for row in db.execute("SELECT lane, holder_id, task_id, pid, owner_scope FROM leases"):
-        if row["lane"] == "bringup_round":
-            round_leases.append(row)
-            continue
         try:
             pid = int(row["pid"] or 0)
         except (TypeError, ValueError):
@@ -115,7 +107,7 @@ def _scan_leases(db: sqlite3.Connection, owner_scope: str, found: _Diagnostics) 
             local_tasks.add(row["task_id"])
             continue
         found.blocked(row["task_id"], row["lane"], row["holder_id"], "execution owner scope or PID is unobservable")
-    return local_tasks, round_leases
+    return local_tasks
 
 
 def _scan_gpu_leases(db: sqlite3.Connection, found: _Diagnostics) -> None:
@@ -140,11 +132,9 @@ def _scan_tasks(db: sqlite3.Connection, local_tasks: set[str]) -> tuple[dict, di
     return tasks, uncertainties
 
 
-def _scan_open_rounds(db: sqlite3.Connection, tasks: dict, uncertainties: dict, found: _Diagnostics) -> dict:
-    """Judge each OPEN bring-up round against its holder; return round -> holder."""
-    open_rounds: dict = {}
+def _scan_open_rounds(db: sqlite3.Connection, tasks: dict, uncertainties: dict, found: _Diagnostics) -> None:
+    """Judge each OPEN bring-up round against its holder."""
     for row in db.execute("SELECT round_id, holder_task_id FROM bringup_rounds WHERE state='open'"):
-        open_rounds[row["round_id"]] = row["holder_task_id"]
         task_id = row["holder_task_id"]
         if task_id not in tasks:
             found.blocked(task_id, "bringup_round", row["round_id"], "OPEN round has no holder execution record")
@@ -153,7 +143,6 @@ def _scan_open_rounds(db: sqlite3.Connection, tasks: dict, uncertainties: dict, 
         reason = uncertainties.get(task_id) or _terminal_uncertainty(task["state"], task["history"])
         if reason:
             found.blocked(task_id, "bringup_round", row["round_id"], reason)
-    return open_rounds
 
 
 def _inspect(db: sqlite3.Connection, owner_scope: str) -> list[str]:
@@ -161,14 +150,10 @@ def _inspect(db: sqlite3.Connection, owner_scope: str) -> list[str]:
     if not _tables(db):
         return []
     found = _Diagnostics()
-    local_tasks, round_leases = _scan_leases(db, owner_scope, found)
+    local_tasks = _scan_leases(db, owner_scope, found)
     _scan_gpu_leases(db, found)
     tasks, uncertainties = _scan_tasks(db, local_tasks)
-    open_rounds = _scan_open_rounds(db, tasks, uncertainties, found)
-
-    for row in round_leases:
-        if open_rounds.get(row["holder_id"]) != row["task_id"]:
-            found.blocked(row["task_id"], row["lane"], row["holder_id"], "round ownership has no matching OPEN round")
+    _scan_open_rounds(db, tasks, uncertainties, found)
 
     for task_id, reason in uncertainties.items():
         lanes = json.loads(tasks[task_id]["requires_lanes"])
@@ -193,8 +178,8 @@ def _require_readable(session_dir: Path) -> None:
 
     ``state.json`` and ``manifest.json`` are owner-only while the operator's ``--extra-env`` or ``--server-args`` hold a
     credential, and the optimization journal while a recorded decision does: another account of the group is refused
-    here, not handed it. The database is read too, since a session an earlier release made keeps it owner-only. A journal
-    that cannot be read is never replaced by a fresh one (that would lose its history).
+    here, not handed it. The database is read too. A journal that cannot be read is never replaced by a fresh one (that
+    would lose its history).
     """
     for path in (*(session_dir / name for name in SESSION_FILES), journal_path(session_dir), db_path_for(session_dir)):
         try:
@@ -205,8 +190,8 @@ def _require_readable(session_dir: Path) -> None:
         except PermissionError as exc:
             raise ResumeBlocked(
                 f"cannot read {path}{ownership(path)}. A session that holds a credential keeps its state, manifest "
-                "and optimization journal where only the account that made it can read them, and a session an earlier "
-                "release made keeps its database so: resume it as that account, or start a new session."
+                "and optimization journal where only the account that made it can read them: resume it as that "
+                "account, or start a new session."
             ) from exc
 
 
@@ -273,11 +258,11 @@ def ensure_resume_safe(session_dir: Path, *, owner_scope: str) -> None:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN")
-            refuse_older_schema(db)
+            refuse_other_layout(db)
             diagnostics = _inspect(db, owner_scope)
             if diagnostics:
                 diagnostics += _other_scopes(db, owner_scope)
-    except OlderCoordinatorDB as exc:
+    except DatabaseFromAnotherRelease as exc:
         raise ResumeBlocked(str(exc)) from exc
     except (OSError, sqlite3.Error, ValueError, TypeError) as exc:
         raise ResumeBlocked(
@@ -302,18 +287,16 @@ def ensure_resume_safe(session_dir: Path, *, owner_scope: str) -> None:
 def _task_leases(db: sqlite3.Connection, task_id: str, owner_scope: str) -> list[dict]:
     """Return the execution leases a confirmation releases; every one must carry ``owner_scope``.
 
-    The empty scope is the legacy unattributed ownership confirmed task by task. A
-    bring-up round's lane never records a scope and stays with the round reconciler.
+    The empty scope is the legacy unattributed ownership confirmed task by task.
     """
     rows = list(db.execute("SELECT lane, holder_id, owner_scope FROM leases WHERE task_id=?", (task_id,)))
-    scoped = [row for row in rows if not owner_scope or row["lane"] != "bringup_round"]
-    if any(row["owner_scope"] != owner_scope for row in scoped):
+    if any(row["owner_scope"] != owner_scope for row in rows):
         raise CleanupConfirmationError(
             "confirmation is limited to strictly empty owner scope on every target lease"
             if not owner_scope
             else f"task={_label(task_id)} holds a lease outside the confirmed owner scope"
         )
-    return [{"lane": row["lane"], "holder_id": row["holder_id"]} for row in rows if row["lane"] != "bringup_round"]
+    return [{"lane": row["lane"], "holder_id": row["holder_id"]} for row in rows]
 
 
 # The states a task cannot leave. A confirmation acts on one of these, or on a
@@ -479,7 +462,7 @@ def _write_confirmation(db: sqlite3.Connection, target: _ConfirmTarget, *, confi
             (json.dumps(history), confirmed_at, task_id),
         )
     if target.leases:
-        db.execute("DELETE FROM leases WHERE task_id=? AND lane IS NOT 'bringup_round'", (task_id,))
+        db.execute("DELETE FROM leases WHERE task_id=?", (task_id,))
     if target.gpu_leases:
         db.execute("DELETE FROM gpu_leases WHERE task_id=?", (task_id,))
 
@@ -527,29 +510,17 @@ def _lease_is_live(expires_at: object, now: datetime) -> bool:
     return expires > now
 
 
-def _confirm_scope_gone_in_transaction(
-    db: sqlite3.Connection, confirmation: _Confirmation, *, check_holders: bool = False
-) -> dict:
+def _confirm_scope_gone_in_transaction(db: sqlite3.Connection, confirmation: _Confirmation) -> dict:
     """Cancel and release every execution recorded under one vanished owner scope.
 
     Uses the caller's IMMEDIATE transaction. Refuses while any lease outside that
-    scope is unexpired: another execution environment may still be writing. With
-    ``check_holders`` (an older two-part scope of this boot and PID namespace, which an
-    earlier container may have left), refuses while a holder process that started before
-    its lease still runs here.
+    scope is unexpired: another execution environment may still be writing.
     """
     owner_scope = confirmation.owner_scope
     now = datetime.fromisoformat(confirmation.confirmed_at)
     target_tasks: set[str] = set()
-    for row in db.execute("SELECT lane, holder_id, task_id, pid, owner_scope, acquired_at, expires_at FROM leases"):
-        if row["lane"] == "bringup_round":
-            continue
+    for row in db.execute("SELECT lane, holder_id, task_id, owner_scope, expires_at FROM leases"):
         if row["owner_scope"] == owner_scope:
-            if check_holders and _holder_runs_here(row["pid"], row["acquired_at"]):
-                raise CleanupConfirmationError(
-                    f"lane={_label(row['lane'])} holder={_label(row['holder_id'])} pid={_label(row['pid'])} still "
-                    "runs in this execution environment; the named owner scope is not gone"
-                )
             target_tasks.add(row["task_id"])
         elif _lease_is_live(row["expires_at"], now):
             raise CleanupConfirmationError(
@@ -569,25 +540,6 @@ def _confirm_scope_gone_in_transaction(
     }
 
 
-def _holder_runs_here(pid: object, acquired_at: object) -> bool:
-    """Whether the lease's recorded holder runs here: its PID is live and started no later
-    than the lease was taken. A later start is a reused PID; an unreadable record counts as
-    running."""
-    try:
-        holder = int(pid or 0)
-        taken = datetime.fromisoformat(str(acquired_at))
-    except (TypeError, ValueError):
-        return True
-    if holder <= 0:
-        return False
-    started = process_started_at(holder)
-    if started is None:
-        return False
-    if taken.tzinfo is None:
-        return True
-    return (started - taken).total_seconds() <= 1.0
-
-
 def _in_locked_ledger(session_dir: Path, update: Callable[[sqlite3.Connection, str, str], dict]) -> dict:
     """Run ``update(db, operator, confirmed_at)`` in one IMMEDIATE transaction under the session lock.
 
@@ -605,14 +557,14 @@ def _in_locked_ledger(session_dir: Path, update: Callable[[sqlite3.Connection, s
                 import pwd
 
                 db.row_factory = sqlite3.Row
+                refuse_other_layout(db)
                 db.execute("BEGIN IMMEDIATE")
-                refuse_older_schema(db)
                 return update(db, pwd.getpwuid(os.getuid()).pw_name, now_iso())
         finally:
             lock.release()
     except (session_lock.SessionAlreadyRunning, session_lock.SessionLockPathError) as exc:
         raise CleanupConfirmationError("cannot confirm cleanup while the session lock is unavailable") from exc
-    except OlderCoordinatorDB as exc:
+    except DatabaseFromAnotherRelease as exc:
         raise CleanupConfirmationError(str(exc)) from exc
     except (OSError, sqlite3.Error, KeyError) as exc:
         raise CleanupConfirmationError(
@@ -656,14 +608,11 @@ def confirm_scope_gone(session_dir: Path, *, owner_scope: str, reason: str, curr
         raise CleanupConfirmationError("the current execution scope is unobservable; cannot tell it from the named one")
     if owner_scope == current_scope:
         raise CleanupConfirmationError("the named owner scope is the current execution environment")
-    here = same_environment(owner_scope, current_scope)
     result = _in_locked_ledger(
         session_dir,
         lambda db, operator, confirmed_at: {
             **_confirm_scope_gone_in_transaction(
-                db,
-                _Confirmation(reason=reason, operator=operator, confirmed_at=confirmed_at, owner_scope=owner_scope),
-                check_holders=here,
+                db, _Confirmation(reason=reason, operator=operator, confirmed_at=confirmed_at, owner_scope=owner_scope)
             ),
             "operator": operator,
             "confirmed_at": confirmed_at,
