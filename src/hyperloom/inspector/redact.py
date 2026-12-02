@@ -33,10 +33,8 @@ _HYPERLOOM_MASK = "[REDACTED]"
 
 # Matched against the *end* of a dict key, so ``HF_TOKEN`` / ``api_key`` mask
 # while counters such as ``input_tokens`` stay visible.
-_SECRET_KEY = re.compile(
-    r"(?:^|[_\-.])(?:api[_\-]?key|token|secret|password|passwd|credentials?|authorization|custom[_\-]?headers)$",
-    re.IGNORECASE,
-)
+_SECRET_NAMES = r"api[_\-]?key|token|secret|password|passwd|credentials?|authorization|custom[_\-]?headers"
+_SECRET_KEY = re.compile(rf"(?:^|[_\-.])(?:{_SECRET_NAMES})$", re.IGNORECASE)
 
 _TEXT_PATTERNS = [
     # Anthropic / OpenAI style keys.
@@ -53,13 +51,21 @@ _ASSIGN = re.compile(
     r"(?i)\b([A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)[\"']?\s*[:=]\s*[\"']?)"
     r"((?=[^\s\"',;]*[A-Za-z])[^\s\"',;]{4,})"
 )
+# A quoted value under a key that names a secret (:data:`_SECRET_NAMES`) in text that is not parsed (a torn JSON file,
+# YAML): the structural masking of :func:`redact` cannot reach it. The lookbehind starts a match only at the start of a
+# key, so a long run of key characters is scanned once, not once per position.
+_KEYED_STRING = re.compile(
+    rf"(?i)((?<![\w.\-])[\w.\-]*(?:{_SECRET_NAMES})[\"']?\s*[:=]\s*)"
+    r"(\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*')"
+)
 # ``NAME=value`` / ``"NAME": "value"`` for an upper-case environment name, masked when Hyperloom calls the name a
 # credential (``AWS_ACCESS_KEY_ID``, ``HYPERLOOM_SANDBOX_KEY_DEV``, ``LLM_GATEWAY_KEY``).
 _ENV_ASSIGN = re.compile(r"(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]*)([\"']?\s*[:=]\s*[\"']?)([^\s\"',;]+)")
 # ``--api-key value`` / ``--hf-token=value``, masked when Hyperloom calls the flag a credential.
 _FLAG = re.compile(r"(?<!\S)(--?[A-Za-z][A-Za-z0-9_\-]*)(=|[ \t]+)(?!-)([^\s\"',;]+)")
-# Credentials embedded in URLs: scheme://user:pass@host
-_URL_CRED = re.compile(r"([a-z][a-z0-9+.\-]*://)([^/\s:@]+):([^/\s@]+)@", re.IGNORECASE)
+# Credentials embedded in URLs: scheme://user:pass@host. The scheme is bounded so that a long run of letters costs a
+# constant per start position, not a scan to the end of the run (quadratic in the run's length).
+_URL_CRED = re.compile(r"([a-z][a-z0-9+.\-]{0,30}://)([^/\s:@]+):([^/\s@]+)@", re.IGNORECASE)
 
 
 def _mask_named(match: re.Match) -> str:
@@ -76,6 +82,7 @@ def redact_text(text: str) -> str:
         text = pat.sub(MASK, text)
     text = _LABELLED.sub(lambda m: m.group(1) + MASK, text)
     text = _ASSIGN.sub(lambda m: m.group(1) + MASK, text)
+    text = _KEYED_STRING.sub(lambda m: m.group(1) + m.group(2)[0] + MASK + m.group(2)[0], text)
     # After the Inspector's own, which mask a whole key (``sk-...``) where Hyperloom keeps its prefix.
     text = redact_secret_values(text).replace(_HYPERLOOM_MASK, MASK)
     text = _ENV_ASSIGN.sub(_mask_named, text)
@@ -114,7 +121,8 @@ def _redact(value: Any, names_secret: Callable[[str], bool]) -> Any:
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if isinstance(k, str) and names_secret(k) and isinstance(v, str) and v:
+            if isinstance(k, str) and names_secret(k) and v is not None and v != "":
+                # Whatever it holds: a list or dict under a secret key is credentials as a whole, not a document.
                 out[k] = MASK
             else:
                 out[k] = _redact(v, _is_secret_env_name if is_env_field(k) else is_secret_key)
