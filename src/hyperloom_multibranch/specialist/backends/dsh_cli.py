@@ -9,8 +9,9 @@ every later message are written to the CLI's stdin as stream-json user messages,
 session reads turn ends, tool calls and token counts from. ``dsh`` holds a conversation across turns only behind
 JSON-RPC (``dsh --profile sdk``), which refuses a prompt until its ``initialize`` request was answered, so nothing
 written ahead into a pipe can drive it. This module is the process in between, started as
-``python -m hyperloom_multibranch.specialist.dsh_cli`` on :func:`bridge_env`, which names the packages its launcher
-runs: it holds one runtime through the harness SDK, runs each
+``python -m hyperloom_multibranch.specialist.backends.dsh_cli`` on
+:func:`~hyperloom_multibranch.specialist.backends.dsh.bridge_env`, which names the packages its launcher runs: it holds
+one runtime through the harness SDK, runs each
 message it reads as one turn of one conversation, and writes what the runtime reports as the rows a Claude CLI
 writes:
 
@@ -82,14 +83,14 @@ from hyperloom_common.llm.deepseek_session import (
 )
 from hyperloom_common.llm.llm_config import AGENT_BACKEND_DEEPSEEK, resolve_forge_llm_model
 from hyperloom_common.llm.reasoning_effort import DEFAULT_REASONING_EFFORT, harness_reasoning_effort
+from hyperloom_multibranch.specialist.backends.dsh import (
+    CACHE_TTL_ENV,
+    HOME_ENV,
+    IMPORT_PATH_ENV,
+    MODULE,
+    other_imports,
+)
 
-#: The module a session runs as its CLI: ``python -m`` this.
-MODULE = "hyperloom_multibranch.specialist.dsh_cli"
-#: The variable that names the runtime's home, which the launcher sets: the conversation's log is kept there.
-HOME_ENV = "DSH_HOME"
-#: The directory this app's packages are imported from, and the variable that names such directories to a Python.
-PACKAGES = Path(__file__).resolve().parents[2]
-IMPORT_PATH_ENV = "PYTHONPATH"
 #: The profile a specialist's conversation boots, and the one a reading run boots.
 SESSION_PROFILE, READING_PROFILE = "sdk", "sdk-minimal"
 #: The rows of :data:`SESSION_PROFILE` an unattended conversation runs without: the tool that asks a person, the one
@@ -146,10 +147,10 @@ MODEL_REQUEST, TOOL_CALL = "model_request", "tool_call"
 CONTEXT_EXCEEDED_CODE = "CONTEXT_WINDOW_EXCEEDED"
 CONTEXT_EXCEEDED_STOP = "model_context_window_exceeded"
 MAX_TOKENS_FINISH, MAX_TOKENS_STOP = "max-tokens", "max_tokens"
-#: The variable a session tells a Claude CLI its prompt-cache TTL in
-#: (:func:`~hyperloom_multibranch.scheduling.local_peers.specialist_env`), its value for an hour, and what the
-#: gateway route calls keeping a prompt that long.
-CACHE_TTL_ENV, HOUR_TTL, HOUR_RETENTION = "CLAUDE_CODE_PROMPT_CACHE_TTL", "1h", "long"
+#: The value of :data:`~hyperloom_multibranch.specialist.backends.dsh.CACHE_TTL_ENV` for an hour
+#: (:func:`~hyperloom_multibranch.scheduling.local_peers.specialist_env`), and what the gateway route calls keeping a
+#: prompt that long.
+HOUR_TTL, HOUR_RETENTION = "1h", "long"
 _ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT = "assistant/message", "assistant/attempt"
 #: The event of the model call the runtime summarizes with what it drops from a long conversation.
 _COMPACTION_SUMMARY = "compaction/summary"
@@ -434,23 +435,11 @@ def prompt_of(line: str) -> str:
     return _text(content) if isinstance(content, list) else line.strip()
 
 
-def _other_imports(env: Mapping[str, str]) -> list[str]:
-    """The directories ``env`` names for imports besides this app's packages."""
-    return [entry for entry in env.get(IMPORT_PATH_ENV, "").split(os.pathsep) if entry and Path(entry) != PACKAGES]
-
-
-def bridge_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` as the bridge is launched with it: this app's packages first among what its Python imports. A session's
-    allowlisted environment does not say where they are, so a Python given ``env`` alone would run the copy it has
-    installed, or none, where the app itself runs from a source tree."""
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join([str(PACKAGES), *_other_imports(env)])}
-
-
 def _runtime_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` for the runtime and the commands its tools run, which import as they did before :func:`bridge_env`. The
-    SDK lays it over this process's environment, so the variable is set anew, to nothing when nothing else was named,
-    and not left out."""
-    return {**env, IMPORT_PATH_ENV: os.pathsep.join(_other_imports(env))}
+    """``env`` for the runtime and the commands its tools run, which import as they did before
+    :func:`~hyperloom_multibranch.specialist.backends.dsh.bridge_env`. The SDK lays it over this process's environment,
+    so the variable is set anew, to nothing when nothing else was named, and not left out."""
+    return {**env, IMPORT_PATH_ENV: os.pathsep.join(other_imports(env))}
 
 
 def _home() -> Path:
@@ -471,7 +460,8 @@ def _mcp_servers(config: str | None) -> list[dict[str, str]]:
 
 def _hour_cache(options: Options, env: Mapping[str, str]) -> bool:
     """Whether the conversation of ``options`` keeps its prompt cached for an hour: a specialist's does where its
-    session tells a Claude CLI to (:data:`CACHE_TTL_ENV`), a reading run's never."""
+    session tells a Claude CLI to (:data:`~hyperloom_multibranch.specialist.backends.dsh.CACHE_TTL_ENV`), a reading
+    run's never."""
     return not options.reading and env.get(CACHE_TTL_ENV, "").strip() == HOUR_TTL
 
 
@@ -667,12 +657,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 __all__ = [
-    "HOME_ENV",
-    "IMPORT_PATH_ENV",
     "IN_FLIGHT_MAX_S",
     "IN_FLIGHT_ROW_S",
-    "MODULE",
-    "PACKAGES",
     "READING_PATCH",
     "UNATTENDED_OFF",
     "WAITING_NOTE",
@@ -682,7 +668,6 @@ __all__ = [
     "Refused",
     "Rows",
     "Turn",
-    "bridge_env",
     "main",
     "parse",
     "prompt_of",

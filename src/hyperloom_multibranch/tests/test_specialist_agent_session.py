@@ -40,8 +40,8 @@ from hyperloom_multibranch.specialist.agent_session import (
     BranchPlace,
 )
 from hyperloom_multibranch.specialist.dev_sandbox import DevLeases, DevLimits, LeaseTerm
-from hyperloom_multibranch.specialist.dsh_cli import MODULE as DSH_CLI
-from hyperloom_multibranch.specialist.dsh_cli import PACKAGES as APP_PACKAGES
+from hyperloom_multibranch.specialist.backends.dsh import MODULE as DSH_CLI
+from hyperloom_multibranch.specialist.backends.dsh import PACKAGES as APP_PACKAGES
 from hyperloom_multibranch.specialist.judging import NOTICE
 from hyperloom_multibranch.specialist.runtime import SessionCrashed, SessionIdle, SessionStart, restart_notice
 from hyperloom_multibranch.tests.branch_rig import branch_rig
@@ -783,15 +783,17 @@ def test_the_deepseek_harness_is_run_as_a_cli_that_takes_message_after_message(t
 
 
 def test_the_deepseek_harness_s_bridge_is_told_where_the_app_it_is_a_module_of_is_imported_from():
-    harness = AgentCommand("deepseek", sys.executable)
+    harness = AgentCommand("deepseek", sys.executable).cli
     elsewhere = os.pathsep.join(["/opt/other", str(APP_PACKAGES)])
 
     # An allowlisted environment names no import path, and one that does keeps its own entries after the app's.
-    assert harness.env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
-    assert harness.env({"PYTHONPATH": elsewhere})["PYTHONPATH"] == os.pathsep.join([str(APP_PACKAGES), "/opt/other"])
+    assert harness.launch_env({"HOME": "/h"}) == {"HOME": "/h", "PYTHONPATH": str(APP_PACKAGES)}
+    assert harness.launch_env({"PYTHONPATH": elsewhere})["PYTHONPATH"] == os.pathsep.join(
+        [str(APP_PACKAGES), "/opt/other"]
+    )
     assert (APP_PACKAGES / DSH_CLI.replace(".", os.sep)).with_suffix(".py").is_file()
     # A CLI that is a program of its own imports nothing of the app.
-    assert AgentCommand("claude", "claude").env({"HOME": "/h"}) == {"HOME": "/h"}
+    assert AgentCommand("claude", "claude").cli.launch_env({"HOME": "/h"}) == {"HOME": "/h"}
 
 
 _STAND_IN = """#!/usr/bin/env python3

@@ -45,9 +45,9 @@ from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.rules import InferenceXRule
 from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_session import AgentCommand, AgentSetup
+from hyperloom_multibranch.specialist.backends import dsh_cli
+from hyperloom_multibranch.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom_multibranch.specialist.directions import DIRECTIONS
-from hyperloom_multibranch.specialist import dsh_cli
-from hyperloom_multibranch.specialist.dsh_cli import MODULE as DSH_CLI
 from hyperloom_multibranch.specialist.judging import NOTICE, Judging
 from hyperloom_multibranch.specialist.model_sessions import SESSION_DIR, model_sessions
 from hyperloom_multibranch.specialist.prompts import RoleWorkload, role_prompt
@@ -427,7 +427,7 @@ def test_the_deepseek_harness_goes_on_with_the_conversation_of_a_process_that_wa
     worktree = tmp_path / "worktree"
     worktree.mkdir()
     model = _ScriptedModel(lambda body: f"heard {len(body['messages'])} messages")
-    env = {**HARNESS.env(model.env(tmp_path / "home")), "DSH_HOME": str(tmp_path / "session" / ".dsh")}
+    env = {**HARNESS.cli.launch_env(model.env(tmp_path / "home")), "DSH_HOME": str(tmp_path / "session" / ".dsh")}
 
     def command(*conversation: str) -> list[str]:
         return [sys.executable, "-m", DSH_CLI, "--model", HARNESS.model, *conversation]
@@ -479,7 +479,7 @@ def test_the_commands_the_deepseek_harness_s_tools_run_are_not_pointed_at_the_ap
         return _result_text(results[-1])
 
     model = _ScriptedModel(step)
-    env = {**HARNESS.env(model.env(tmp_path / "home")), "DSH_HOME": str(tmp_path / "session" / ".dsh")}
+    env = {**HARNESS.cli.launch_env(model.env(tmp_path / "home")), "DSH_HOME": str(tmp_path / "session" / ".dsh")}
     try:
         ran = subprocess.run(
             [sys.executable, "-m", DSH_CLI, "--model", HARNESS.model, "--print"],

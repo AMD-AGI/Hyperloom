@@ -13,10 +13,11 @@ import yaml
 
 from hyperloom_common.llm import deepseek_session
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
-from hyperloom_multibranch.specialist import dsh_cli
 from hyperloom_multibranch.specialist.agent_session import TurnLog
-from hyperloom_multibranch.specialist.dsh_cli import PACKAGES, READING_PATCH, UNATTENDED_OFF, WAITING_NOTE
-from hyperloom_multibranch.specialist.dsh_cli import Rows, Turn, prompt_of, result_row
+from hyperloom_multibranch.specialist.backends import dsh_cli
+from hyperloom_multibranch.specialist.backends.dsh import PACKAGES
+from hyperloom_multibranch.specialist.backends.dsh_cli import READING_PATCH, UNATTENDED_OFF, WAITING_NOTE
+from hyperloom_multibranch.specialist.backends.dsh_cli import Rows, Turn, prompt_of, result_row
 from hyperloom_multibranch.specialist.llm_usage import launch_usage
 
 SID, CHILD, MODEL = "0b9c3f6e-conversation", "session-of-a-sub-agent", "deepseek-v4-flash"
