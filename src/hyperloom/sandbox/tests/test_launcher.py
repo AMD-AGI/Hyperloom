@@ -16,6 +16,8 @@ import pytest
 
 from hyperloom_common import proctree
 from hyperloom.sandbox.launcher import StatusPipe, launcher_argv
+from hyperloom.sandbox.reaper import kill_launchers
+from hyperloom_common.tests.host_processes import named, wait_until
 
 #: How long a launcher with nothing left to hold may take to end.
 _ENDS_WITHIN_SEC = 5.0
@@ -121,3 +123,34 @@ def test_a_launcher_reaps_each_orphan_while_its_command_still_runs(tmp_path: Pat
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
+
+
+# -- a reap of a launcher that runs below the process that was started, as a confined sandbox's runs inside bubblewrap:
+# what its command left stays in the tree through the grace, and the grace does not wait for the launcher.
+
+TRAPPED = "trap 'sleep 0.5; echo stopped > {marker}; exit 0' TERM; exec -a {name}-child sleep 1000 & wait"
+
+
+def test_a_launcher_below_the_started_process_is_held_so_a_slow_stop_keeps_its_grace(tmp_path: Path) -> None:
+    """The started process is not the launcher (bubblewrap's is not): the launcher below it is frozen, so a command
+    that stops slowly stays in the tree through its grace, and the grace ends when it has stopped."""
+    marker, name = tmp_path / "stopped", f"hl-test-{os.getpid()}-{time.monotonic_ns()}"
+    read_fd, write_fd = os.pipe()
+    command = ["/bin/bash", "-c", TRAPPED.format(marker=marker, name=name)]
+    shell = ["/bin/sh", "-c", '"$@"; exit 3', "outer", *launcher_argv(sys.executable, write_fd, command)]
+    started = subprocess.Popen(shell, pass_fds=(write_fd,), start_new_session=True)
+    os.close(write_fd)
+    try:
+        wait_until(lambda: named(f"{name}-child"))
+        took = time.monotonic()
+        left = kill_launchers([started], grace_sec=10.0)
+        took = time.monotonic() - took
+    finally:
+        os.close(read_fd)
+        if started.poll() is None:
+            os.killpg(started.pid, signal.SIGKILL)
+            started.wait()
+
+    assert left.clean and not named(f"{name}-child")
+    assert marker.read_text().strip() == "stopped", "the command's TERM handler ran to its end before the SIGKILL"
+    assert took < 5.0, f"the grace waited for the held launcher ({took:.1f} s)"

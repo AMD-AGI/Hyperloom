@@ -36,7 +36,7 @@ from hyperloom.common.session_files import shared_options
 from hyperloom_common.coerce import to_str_list
 from hyperloom_common.io import atomic_write_text
 from hyperloom.inference_optimizer.runtime_environment import prepend_launch_path
-from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
+from hyperloom_common import gpu_card
 from hyperloom.common.perf_metric import DATASET_PATH_ENV, agentx_enabled
 from hyperloom.common.env_safety import (
     BENCHMARK_SECRET_ENV_NAMES,
@@ -68,7 +68,13 @@ from hyperloom.inference_optimizer.framework_registry import server_args_env_nam
 from hyperloom.orchestrator.state.base_launch import ServerBase, session_cards, session_server_base
 from hyperloom.orchestrator.state.failure_evidence import YAML_BUILD_ERROR
 from ..gpu._gpu_pin import pin_rocr_visible_devices
-from ..serving._server_argv import add_server_arg_unless_pinned, seal_server_argv
+from ..serving._server_argv import (
+    NO_TRUST_REMOTE_CODE_FLAGS,
+    TRUST_REMOTE_CODE_FLAGS,
+    add_server_arg_unless_pinned,
+    seal_server_argv,
+    server_trusts_remote_code,
+)
 from .._profile_setup import _AtomTracelensCaps, _profiler_bound_holds, _profiler_flag_value, apply_atom_profile_caps
 from .._profile_setup import fit_capture_to_speculative
 from ._agentx_switch import agentx_env_for_conc, apply_agentx_switch
@@ -89,18 +95,21 @@ log = logging.getLogger(__name__)
 
 _XDIT_EXTRA_ARGS_ENV = framework_registry.extra_args_env("xdit")
 
-# The aiter CK gemm_a8w8_bpreshuffle kernel ships for gfx942 / CDNA3 only; gfx950
-# has no such kernel. The gate is the arch, so the board list is read off the
-# board table rather than typed out beside it.
-_GFX942_GPU_TYPES = frozenset(product for product, board in AMD_GPU_BOARDS.items() if board.gfx == "gfx942")
-
-
 # SGLang graph-capture profiling flag shipped by the profile YAML, and the
 # eager flag that makes it a no-op. Literals rather than an import from
 # ``baseline``: that module imports this one, so the dependency only goes one
 # way.
 _SGLANG_PROFILE_CUDA_GRAPH_FLAG = "--enable-profile-cuda-graph"
 _SGLANG_DISABLE_CUDA_GRAPH_FLAG = "--disable-cuda-graph"
+
+
+def without_dead_cuda_graph_profile(tokens: list[str]) -> list[str]:
+    """SGLang server-arg ``tokens`` less ``--enable-profile-cuda-graph`` when ``--disable-cuda-graph`` leaves no
+    graph capture to profile."""
+    if _SGLANG_DISABLE_CUDA_GRAPH_FLAG not in tokens:
+        return tokens
+    return [token for token in tokens if token != _SGLANG_PROFILE_CUDA_GRAPH_FLAG]
+
 
 # Quality-reference env names, in resolution order. Every scriptable workload
 # needs this gate, so the contract is the framework-neutral ``HYPERLOOM_`` pair.
@@ -247,8 +256,8 @@ def _finalize_framework_server_args(bench: dict[str, Any], window: _RequestWindo
 
     1. --context-length cap: sglang sizes max_total_tokens off the model's
        max_position_embeddings, so a huge native window balloons the aiter
-       workspace past GPU memory. Cap to ISL+OSL+headroom, clamped to the
-       native window AND to the run's MAX_MODEL_LEN.
+       workspace past GPU memory. Serve the run's MAX_MODEL_LEN, else
+       ISL+OSL+headroom, clamped to the native window.
     2. MI300X cold-compile guard: raise sglang's scheduler watchdog so the
        first-request aiter JIT compile survives (the 300s default fires
        SIGQUIT mid-warmup on a cold aiter cache).
@@ -559,13 +568,14 @@ def _settle_merged_server_args(bench: dict[str, Any], framework_env: str) -> Non
     # An eager profile cannot capture a CUDA graph, so the profile YAML's
     # ``--enable-profile-cuda-graph`` is dead weight the server still sets up
     # for. The two flags reach the env from different layers -- the YAML
-    # template vs the eager fallback folded into ``extra_server_args`` -- and
-    # only meet here, after every merge above, so this is the first point that
-    # can see the contradiction.
+    # template vs the disable flag folded into the server args -- and only
+    # meet here, after every merge above, so this is the first point that can
+    # see the contradiction.
     if framework_env == "EXTRA_SGLANG_ARGS":
         _sg_tokens = str(envs.get(framework_env, "")).split()
-        if _SGLANG_DISABLE_CUDA_GRAPH_FLAG in _sg_tokens and _SGLANG_PROFILE_CUDA_GRAPH_FLAG in _sg_tokens:
-            envs[framework_env] = " ".join(t for t in _sg_tokens if t != _SGLANG_PROFILE_CUDA_GRAPH_FLAG)
+        _kept = without_dead_cuda_graph_profile(_sg_tokens)
+        if _kept != _sg_tokens:
+            envs[framework_env] = " ".join(_kept)
             log.info(
                 "Dropping %s: %s is set, so there is no graph capture to profile.",
                 _SGLANG_PROFILE_CUDA_GRAPH_FLAG,
@@ -687,15 +697,17 @@ def _pin_model_launch_workarounds(bench: dict[str, Any], model_path: str | None)
 
 def _pin_client_model_access(bench: dict[str, Any], model_path: str | None, model_basename: str) -> None:
     envs = bench["envs"]
-    # The MI300X bench scripts always launch the SERVER with
-    # --trust-remote-code, so a custom-tokenizer model's CLIENT must load the
-    # same remote code or transformers raises mid-warmup. Mirror it onto every
-    # client-trust env. setdefault never overrides an operator opt-out.
+    # A custom-tokenizer model's CLIENT must load the remote code its SERVER
+    # runs, or transformers raises mid-warmup, and a server whose last
+    # remote-code switch is the negation runs none. Mirror the server's setting
+    # onto every client-trust env. setdefault never overrides an operator's own value.
+    _server_args = str(envs.get(server_args_env_name(bench.get("framework")), ""))
+    _client_trust = "0" if server_trusts_remote_code(_server_args) is False else "1"
     for _trust_key in (
         "BENCH_TRUST_REMOTE_CODE",  # the benchmark client
         "HF_HUB_TRUST_REMOTE_CODE",  # transformers / HF hub tokenizer auto-load
     ):
-        envs.setdefault(_trust_key, "1")
+        envs.setdefault(_trust_key, _client_trust)
     # Trusting remote code is not enough when transformers cannot map the
     # model_type at all: the client has to be told which loader to use.
     _model = model_path or bench.get("model")
@@ -710,7 +722,7 @@ def _pin_client_model_access(bench: dict[str, Any], model_path: str | None, mode
             envs,
             bench.get("framework"),
             "--trust-remote-code",
-            pinned_by=("--trust-remote-code", "--trust_remote_code"),
+            pinned_by=(*TRUST_REMOTE_CODE_FLAGS, *NO_TRUST_REMOTE_CODE_FLAGS),
         )
 
 
@@ -738,9 +750,7 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env
 
 
-def _pin_runtime_build_envs(
-    bench: dict[str, Any], model_path: str | None, gpu_type: str | None, flydsl_source_dirs: bool
-) -> None:
+def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flydsl_source_dirs: bool) -> None:
     envs = bench["envs"]
     # FlyDSL folds only same-directory helpers into its JIT cache key, so a patched
     # helper one directory over is served from a stale binary. Naming the roots
@@ -754,14 +764,15 @@ def _pin_runtime_build_envs(
     # unless SGLANG_USE_AITER_FP8_PER_TOKEN=1 flips use_per_token_if_dynamic on
     # and routes the GEMM to aiter's CK gemm_a8w8_bpreshuffle. Inject it from
     # Hyperloom, strictly scoped to sglang + fp8 + gfx942 + that exact quant
-    # scheme so per-tensor and block-scale FP8 are never touched. setdefault so
-    # an operator-set value (YAML / extra_envs) always wins.
-    from hyperloom.inference_optimizer.gpu_types import _resolve_amd_gpu_type
-
+    # scheme so per-tensor and block-scale FP8 are never touched: that CK kernel
+    # ships for gfx942 only. setdefault so an operator-set value (YAML /
+    # extra_envs) always wins.
+    card = gpu_card.session_card()
     if (
         "sglang" in str(bench.get("framework") or "").lower()
         and str(bench.get("precision") or "").strip().lower() == "fp8"
-        and _resolve_amd_gpu_type(gpu_type) in _GFX942_GPU_TYPES
+        and card is not None
+        and card.gfx == "gfx942"
         and _fp8_is_per_channel_per_token(str(model_path or os.environ.get("MODEL_PATH", "")))
     ):
         envs.setdefault("SGLANG_USE_AITER_FP8_PER_TOKEN", "1")
@@ -1017,7 +1028,7 @@ def materialize_config_with_envs(
     _finalize_framework_server_args(bench, window)
     _pin_client_model_access(bench, target.model_path, model_basename)
     _pin_accuracy_eval_envs(envs)
-    _pin_runtime_build_envs(bench, target.model_path, target.gpu_type, options.flydsl_source_dirs)
+    _pin_runtime_build_envs(bench, target.model_path, options.flydsl_source_dirs)
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)
     _restate_profile_capture(envs, framework_env, window, replace_args)
     _apply_vllm_source_runtime(bench, envs)

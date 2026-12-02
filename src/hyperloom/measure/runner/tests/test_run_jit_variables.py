@@ -29,6 +29,7 @@ from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtur
     key,
     rig,
 )
+from hyperloom.measure.tests._recipes import write_tree
 
 GFX = "gfx950"  # the rig's GPU
 VARIABLE = "CK_TILE_FLOAT_TO_BFLOAT16_DEFAULT"
@@ -52,10 +53,7 @@ def image(rig: Rig) -> Rig:
         "aiter/jit/module_other.so": IMAGE_MODULE,
         "aiter/jit/module_opus.so": IMAGE_MODULE,
     }
-    for relative, text in files.items():
-        path = rig.bases / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_tree(rig.bases, files)
     return rig
 
 

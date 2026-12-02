@@ -7,7 +7,6 @@ or cards a process outside the test held recorded before is not."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -16,7 +15,7 @@ from hyperloom.contracts.measurement import FailureClass, TestResult, Validity
 from hyperloom_multibranch.contracts.blackboard.records import QuarantineEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import QuarantineAction
 from hyperloom_multibranch.toolbox.attempts import TestJob
-from hyperloom_multibranch.toolbox.tests.helpers import Rig, ScriptedExecutor, build, failed, ok, req
+from hyperloom_multibranch.toolbox.tests.helpers import Rig, ScriptedExecutor, build, failed, ok, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_attempts import (
     CACHE_REASON,
     CREATE_FAILED_REASON,
@@ -44,10 +43,7 @@ def _fails_once_then_succeeds(reason: str) -> ScriptedExecutor:
 async def _run_one(rig: Rig) -> TestResult:
     await rig.toolbox.start()
     request_id = await rig.toolbox.submit_test(req())
-    await asyncio.wait_for(rig.toolbox.drain(), 60)
-    entry = rig.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None
-    return TestResult.from_document(entry.outcome["result"])
+    return await settled_result(rig.toolbox, request_id)
 
 
 async def _restarted_quarantine(tmp_path: Path) -> frozenset[str]:

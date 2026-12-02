@@ -25,7 +25,7 @@ benchmark:
     XDIT_NUM_ITERATIONS: 25        # timed iterations (steady-state)
     XDIT_WARMUP_CALLS: 5
     XDIT_GUIDANCE_SCALE: 4.0
-    XDIT_ATTENTION_BACKEND: aiter  # quantized backends are blacklisted
+    XDIT_ATTENTION_BACKEND: aiter
     # torch.compile is NOT part of the baseline: the baseline reflects the raw
     # eager framework, and compile is A/B'd as a discoverable optimization
     # (explore seeds xdit_compile_reduce_overhead / xdit_no_compile).

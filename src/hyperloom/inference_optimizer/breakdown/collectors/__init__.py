@@ -11,7 +11,7 @@ and the section returns a best-effort partial.
 What is left here is what the export cannot be told at author time: the session
 and workload configuration it was launched with, the langfuse receipt another
 process wrote, and the projection of the recorder's own fragments and durable
-events into the shape the report reads.
+events into the shape the breakdown publishes.
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ from .v6 import (
     collect_v6_timeline as collect_v6_timeline,
 )
 from .v6_close import collect_v6_close as collect_v6_close
-from .v6_critic import collect_v6_critic as collect_v6_critic
 
 __all__ = [
     "MetadataSources",
@@ -40,7 +39,6 @@ __all__ = [
     "collect_model_info",
     "collect_session",
     "collect_v6_close",
-    "collect_v6_critic",
     "collect_v6_metadata",
     "collect_v6_outcome",
     "collect_v6_timeline",

@@ -163,8 +163,74 @@ def test_a_death_excerpt_cut_anywhere_carries_no_surrounding_whitespace(tmp_path
             assert excerpt is not None and excerpt == excerpt.strip(), (path.name, max_chars)
 
 
+def test_the_cause_of_an_init_death_is_its_first_exception_not_the_report_of_the_death(tmp_path):
+    """vLLM reports the death after its cause, so a reader of the excerpt's last exception sees only the report."""
+    core = "(EngineCore_DP0 pid=7) ERROR 11-18 10:00:00 [core.py:700]"
+    log_path = tmp_path / "server.log"
+    log_path.write_text(
+        "INFO loading weights\n"
+        f"{core} EngineCore failed to start.\n"
+        f"{core} Traceback (most recent call last):\n"
+        f"{core} ValueError: Unquantized MoE backend 'ROCm AITER' does not support the deployment configuration.\n"
+        "(APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above.\n"
+    )
+    excerpt = server_log.death_excerpt(str(log_path))
+    assert server_log.cause_line(excerpt) == (
+        "ValueError: Unquantized MoE backend 'ROCm AITER' does not support the deployment configuration."
+    )
+
+
+def test_a_runtime_line_that_names_the_fault_outright_is_the_cause():
+    excerpt = (
+        "[2] [FATAL ERROR]: HIP failure: 'out of memory' (in ncclCommInitRank)\n"
+        "RuntimeError: NCCL error: unhandled cuda error\n"
+        "EngineCore failed to start.\n"
+    )
+    assert server_log.cause_line(excerpt) == "[2] [FATAL ERROR]: HIP failure: 'out of memory' (in ncclCommInitRank)"
+
+
+def test_a_line_logged_below_error_level_is_not_the_cause():
+    """A fallback warning that quotes an ImportError precedes the error that stopped the engine."""
+    core = "(EngineCore_DP0 pid=7)"
+    excerpt = (
+        f"{core} WARNING 11-18 10:00:00 [utils.py:12] ImportError: flash_attn is not installed; falling back\n"
+        f"{core} INFO 11-18 10:00:01 [worker.py:40] retrying after out of memory on probe\n"
+        "DEBUG:vllm:KeyError: 'rope_scaling' ignored\n"
+        f"{core} ERROR 11-18 10:00:02 [core.py:700] ValueError: max_model_len exceeds the model's limit\n"
+    )
+    assert server_log.cause_line(excerpt) == "ValueError: max_model_len exceeds the model's limit"
+    assert server_log.cause_line(f"{core} ERROR ValueError: WARNING about INFO in the message") == (
+        "ValueError: WARNING about INFO in the message"
+    )
+
+
+def test_an_excerpt_that_only_reports_the_death_names_no_cause():
+    assert server_log.cause_line("(APIServer pid=1) RuntimeError: Engine core initialization failed.") is None
+    assert server_log.cause_line("vllm.v1.engine.exceptions.EngineDeadError: EngineCore encountered an issue") is None
+    assert server_log.cause_line(None) is None
+
+
 def test_scan_increment_detects_llama_server_ready(tmp_path):
     log_path = tmp_path / "server.log"
     for line in ("main: server is listening on http://127.0.0.1:8080", "srv  server_on_li: listening on http://h:1"):
         log_path.write_text(f"{line}\n")
         assert server_log._scan_increment(str(log_path), 0).saw_ready is True
+
+
+def test_the_cursor_reports_each_sglang_rank_s_weight_load_lines_once_and_in_order(tmp_path):
+    """SGLang's per-rank ``Load weight begin`` / ``Load weight end`` come back as ``(rank, ended)``, a line split across
+    two reads once; a plain ``loading weights`` and vLLM's one-rank ``Loading weights took`` are not counted."""
+    log_path = tmp_path / "server.log"
+    log_path.write_text(
+        "INFO loading weights\n"
+        "[2026-11-28 10:00:00 TP0] Load weight begin. avail mem=235.00 GB\n"
+        "[2026-11-28 10:00:00.120 DP1 TP1] Load weight begin. avail mem=235.00 GB\n"
+        "(Worker pid=30) INFO 11-11 23:11:00 [default_loader.py:1] Loading weights took 40.00 seconds\n"
+        "[2026-11-28 10:10:00 TP0] Load weight en"
+    )
+    cursor = LogCursor()
+    assert cursor.advance(str(log_path)).weight_loads == (("TP0", False), ("DP1 TP1", False))
+    with log_path.open("a") as fh:
+        fh.write("d. elapsed=600.00 s, type=DeepseekV4ForCausalLM\n")
+    assert cursor.advance(str(log_path)).weight_loads == (("TP0", True),)
+    assert cursor.advance(str(log_path)).weight_loads == ()

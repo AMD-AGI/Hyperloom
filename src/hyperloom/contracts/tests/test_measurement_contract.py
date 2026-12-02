@@ -524,17 +524,18 @@ def test_a_document_written_before_the_warnings_loads_with_none() -> None:
     assert TestResult.from_document(document).nonfatal_warnings == ()
 
 
-def test_a_document_written_while_the_decode_pass_existed_loads_and_drops_its_two_keys() -> None:
-    plain = _result(nonfatal_warnings=("decode_pass_failed:http_500",)).to_document()
-    old = {**plain, "decode_outputs": "decode/outputs.jsonl", "decode_identity": "sha256:ab|temperature=0|top_k=1"}
+def test_documents_written_while_the_short_prompt_check_existed_load_and_drop_its_keys() -> None:
+    plain_result = _result().to_document()
+    old_result = {**plain_result, "short_prompt_consistency": {"status": "incomplete", "reason": "not held"}}
+    plain_request = _request().to_document()
 
-    loaded = TestResult.from_document(old)
+    loaded = TestResult.from_document(old_result)
+    request = TestRequest.from_document({**plain_request, "consistency_check": True})
 
-    assert loaded == TestResult.from_document(plain)
-    assert "decode_outputs" not in loaded.to_document() and "decode_identity" not in loaded.to_document()
-    # the old validation ("both set or both empty") judged a half-set pair; nothing reads the pair now
-    assert TestResult.from_document({**plain, "decode_outputs": "decode/outputs.jsonl"}) == loaded
-    assert TestResult.from_document({**plain, "decode_outputs": "", "decode_identity": ""}) == loaded
+    assert loaded == TestResult.from_document(plain_result)
+    assert "short_prompt_consistency" not in loaded.to_document()
+    assert request == TestRequest.from_document(plain_request)
+    assert "consistency_check" not in request.to_document()
 
 
 @pytest.mark.parametrize("bad", [("ok", 3), "a string", ["list"], (None,)])

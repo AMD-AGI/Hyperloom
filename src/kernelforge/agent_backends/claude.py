@@ -495,12 +495,13 @@ def _session_end_reason(*, timed_out: bool, stream_error: Exception | None, subt
     return subtype, "sdk_no_result", ""
 
 
-def _note_session_timeout(spec: AgentRunSpec, session_id: str) -> None:
+def _note_session_timeout(spec: AgentRunSpec, session_id: str, exc: Exception) -> None:
     """Log and record a session that hit its deadline after it established ``session_id``."""
     log.warning(
         "Claude session %s timed out after %ss; preserving the resume handle and reaping its leftovers",
         session_id,
         spec.timeout_sec,
+        exc_info=exc,
     )
     if spec.progress_log is not None:
         spec.progress_log.append(f"end: timeout {spec.timeout_sec}s")
@@ -508,12 +509,11 @@ def _note_session_timeout(spec: AgentRunSpec, session_id: str) -> None:
 
 def _note_stream_failure(spec: AgentRunSpec, session_id: str, exc: Exception) -> None:
     """Log and record an SDK stream failure after the session established ``session_id``."""
-    if not _is_turn_cap_error(exc):
-        log.warning(
-            "Claude SDK stream failed after session %s; preserving the resume handle",
-            session_id,
-            exc_info=exc,
-        )
+    log.warning(
+        "Claude SDK stream failed after session %s; preserving the resume handle",
+        session_id,
+        exc_info=exc,
+    )
     if spec.progress_log is not None:
         spec.progress_log.append(f"end: sdk-error {str(exc)[:_PROGRESS_TEXT_CHARS]}")
 
@@ -903,11 +903,13 @@ class ClaudeBackend:
                         ) from exc
                     timed_out = True
                     stream_error = TimeoutError(f"Claude session timed out after {spec.timeout_sec}s")
-                    _note_session_timeout(spec, transcript.session_id)
+                    _note_session_timeout(spec, transcript.session_id, exc)
                 else:
                     if not transcript.session_id:
                         rollback_on_exit = True
-                        raise
+                        raise ClaudeBackendError(
+                            f"Claude session failed before it established a session: {type(exc).__name__}: {exc}"
+                        ) from exc
                     stream_error = exc
                     _note_stream_failure(spec, transcript.session_id, exc)
         except asyncio.CancelledError:

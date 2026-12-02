@@ -156,7 +156,6 @@ def write_heartbeat(
     workspace: Path | None,
     *,
     turn: int,
-    max_turns: int,
     status: str,
 ) -> None:
     """Atomically write the workspace ``heartbeat.json``.
@@ -167,7 +166,6 @@ def write_heartbeat(
     Args:
         workspace (Path | None): The per-task workspace directory.
         turn (int): The current turn index.
-        max_turns (int): The configured turn budget.
         status (str): A short lifecycle status string.
     """
     path = heartbeat_path(workspace)
@@ -177,7 +175,6 @@ def write_heartbeat(
         "ts": now_iso(),
         "ts_unix": time.time(),
         "turn": turn,
-        "max_turns": max_turns,
         "status": status,
     }
     atomic_write_json(path, payload, fmt=JsonFormat(indent=None), options=WriteOptions())

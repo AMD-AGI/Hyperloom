@@ -121,7 +121,8 @@ with open(out, 'w') as handle:
 #: it is one the smoke judges, or none, to ``argv[2]``. ``patched`` holds the farm's paths of the files the stack changes;
 #: judged: a ``SyntaxError`` in one of them, an ``ImportError`` that is not a ``ModuleNotFoundError`` whose ``path`` (the
 #: module lacking the name) is one of them, or an ``AttributeError`` raised on a module object whose file is one of them.
-#: Where it was raised is the last frame of the traceback outside the import machinery's own frozen frames.
+#: Where it was raised is the last frame of the traceback outside the import machinery's own frozen frames; ``stack`` is
+#: the whole traceback.
 _IMPORT = """\
 import importlib, json, os, sys, traceback
 argument, out = json.load(open(sys.argv[1])), sys.argv[2]
@@ -148,7 +149,8 @@ for module in argument['modules']:
             lacking = None
         judged = isinstance(lacking, str) and bool(lacking) and os.path.normpath(lacking) in patched
         where = '%s:%s' % (filename, lineno) if filename else ''
-        error = {'module': module, 'error': '%s: %s' % (type(exc).__name__, exc), 'where': where, 'judged': judged}
+        error = {'module': module, 'error': '%s: %s' % (type(exc).__name__, exc), 'where': where, 'judged': judged,
+                 'stack': traceback.format_exc()}
         break
 with open(out, 'w') as handle:
     json.dump({'error': error}, handle)
@@ -269,6 +271,7 @@ class MergeSmoke:
         """The candidate's error of the failed import ``failed`` (its ``where`` relative to the farm), or ``None``
         (logged) when it is not judged."""
         module = str(failed.get("module"))
+        log.warning("merge smoke: importing %s failed:\n%s", module, failed.get("stack"))
         why = self._not_judged(python, environment, failed, work, image_env)
         if why is not None:
             log.warning(

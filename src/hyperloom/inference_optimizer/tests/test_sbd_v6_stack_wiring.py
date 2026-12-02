@@ -23,7 +23,7 @@ from hyperloom.inference_optimizer.session.paths import make_session_dir
 from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 
-from .conftest import heartbeat_orchestration_with_mock_critic
+from .conftest import silent_backends
 
 
 @pytest.fixture
@@ -34,7 +34,7 @@ def session_dir(tmp_path, monkeypatch) -> Path:
 
 def _coord(session_dir: Path, *, baseline: float = 1000.0, anchor: float = 1000.0) -> Coordinator:
     """A coordinator anchored on a measured baseline, ready to be lifted."""
-    coord = Coordinator(session_dir, backends=heartbeat_orchestration_with_mock_critic())
+    coord = Coordinator(session_dir, backends=silent_backends())
     coord.shared_state.baseline_tput = baseline
     coord.shared_state.current_best = {
         "action": "baseline",
@@ -307,20 +307,20 @@ def test_the_lift_carries_the_backend_onto_the_row(session_dir):
         ({"env_map": {"VLLM_ROCM_USE_AITER": "1"}}, "env"),
     ],
 )
-@pytest.mark.parametrize("overlay_loaded", [None, False])
+@pytest.mark.parametrize("claimed_kernels", [[], ["unloaded_candidate"]])
 def test_geak_config_promotion_records_engine_without_kernel_credit(
-    session_dir, accepted_config, operation_kind, overlay_loaded
+    session_dir, accepted_config, operation_kind, claimed_kernels
 ):
     with session_scope(session_dir):
         coord = _coord(session_dir)
         result = {
             "status": "ok",
             "accepted_config": accepted_config,
-            "accepted_kernels": ["unloaded_candidate"] if overlay_loaded is False else [],
+            "accepted_kernels": claimed_kernels,
         }
 
         assert coord.phase_kernel.promote_geak_from_candidate(
-            result, measured_tput=1100.0, overlay_loaded=overlay_loaded
+            result, measured_tput=1100.0, measurement_provenance={"tput": 1100.0}, overlay_loaded=False
         )
 
         entry = coord.shared_state.optimization_stack[0]
@@ -349,7 +349,9 @@ def test_geak_proven_kernel_promotion_retains_kernel_identity_and_engine(session
         coord = _coord(session_dir)
         result = {"status": "ok", "accepted_kernels": ["loaded_candidate"]}
 
-        assert coord.phase_kernel.promote_geak_from_candidate(result, measured_tput=1100.0, overlay_loaded=True)
+        assert coord.phase_kernel.promote_geak_from_candidate(
+            result, measured_tput=1100.0, measurement_provenance={"tput": 1100.0}, overlay_loaded=True
+        )
 
         row = _rows()[0]
         assert row["backend"] == "geak"
@@ -363,7 +365,9 @@ def test_refused_geak_config_promotion_records_no_adoption(session_dir, measured
         coord = _coord(session_dir)
         result = {"status": "ok", "accepted_config": {"flags": "--attention-backend aiter"}}
 
-        assert not coord.phase_kernel.promote_geak_from_candidate(result, measured_tput=measured)
+        assert not coord.phase_kernel.promote_geak_from_candidate(
+            result, measured_tput=measured, measurement_provenance={"tput": measured}, overlay_loaded=False
+        )
 
         assert coord.shared_state.optimization_stack == []
         assert _rows() == []

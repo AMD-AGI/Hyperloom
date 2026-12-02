@@ -655,7 +655,8 @@ async def test_a_codex_the_agent_runner_sandboxes_reaches_the_mcp_servers_it_con
     runner = make_runner(tmp_path / "session")
     workspace = tmp_path / "w"
 
-    handle = await runner.launch(make_spec(workspace, argv=(str(cli), "exec", "--json", "-"), mcp_servers=servers))
+    spec = make_spec(workspace, argv=(str(cli), "exec", "--json", "-"), mcp_servers=servers, backend="codex")
+    handle = await runner.launch(spec)
     status = await wait_finished(runner, handle, timeout=60.0)
     await runner.collect(handle)
 

@@ -140,6 +140,19 @@ def test_the_extra_itself_leaves_the_framework_to_the_image():
     assert [spec for spec in _runner_extra() if _is_framework(canonicalize_name(Requirement(spec).name))] == []
 
 
+def test_the_ci_extras_datasets_is_the_runner_locks():
+    """The datasets cache tests stand in for the runner's install; they load the version the runner installs."""
+    assert _ROOT is not None
+    document = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    ci = [Requirement(spec) for spec in document["project"]["optional-dependencies"]["ci"]]
+    (datasets,) = [requirement for requirement in ci if canonicalize_name(requirement.name) == "datasets"]
+    locked = {
+        canonicalize_name(pin.name): pin.version
+        for pin in _parse((_ROOT / "requirements" / "runner.lock").read_text())[0]
+    }
+    assert str(datasets.specifier) == f"=={locked['datasets']}"
+
+
 @pytest.mark.parametrize("name", _locks())
 def test_the_header_says_how_the_lock_is_regenerated(name):
     assert _ROOT is not None

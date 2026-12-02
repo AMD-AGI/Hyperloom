@@ -32,6 +32,7 @@ from kernelforge.workflows.rewrite_controller.task import load_task
 from kernelforge.workflows.rewrite_controller.worktree import (
     FORGE_LOOP_OUTPUT_DIRNAME,
     OperatorWorktree,
+    WorktreeError,
     create_operator_worktree,
     operator_workspace,
     release_operator_worktree,
@@ -275,11 +276,12 @@ def dispatch_single_task(
         _persist_forge_loop_output(task_path, outcome)
         recovered = recover_task_result(layout, task_path, update_state=False)
         return _settled_result(task, worktree, outcome, recovered, state_store)
-    except Exception as error:  # isolation boundary: one prepared operator task
+    except Exception as error:  # a known failure is the task's result; any other is raised once the task is failed
+        state_store.transition(TASK_STATUS_FAILED, reason=f"single-task dispatch failed: {error}")
+        if not isinstance(error, (WorktreeError, subprocess.SubprocessError, OSError, ValueError)):
+            raise
         log.warning("single-task dispatch failed for %s: %s", task_path, error, exc_info=True)
-        reason = f"single-task dispatch failed: {error}"
-        state_store.transition(TASK_STATUS_FAILED, reason=reason)
-        return _failed_result(task, worktree, outcome, reason)
+        return _failed_result(task, worktree, outcome, f"single-task dispatch failed: {error}")
     finally:
         # The controller's closing sweep cannot stand in for this one. It runs
         # after every task's release, and a borrowed repository has by then given

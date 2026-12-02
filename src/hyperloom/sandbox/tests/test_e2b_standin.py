@@ -39,6 +39,7 @@ from hyperloom.sandbox.socket import (
 from hyperloom.sandbox.tests.e2b_standin import ENVD_ENV, StandIn, StandInTemplate, unavailable_reason
 from hyperloom.sandbox.tests.e2b_standin.envd_host import RunningSandbox, SandboxPlan
 from hyperloom.sandbox.tests.e2b_standin.service import ServiceError
+from hyperloom_common.tests.host_processes import pids_where
 
 FAST = RetryPolicy(budget_sec=5.0, first_delay_sec=0.02, max_delay_sec=0.1)
 
@@ -49,16 +50,7 @@ def _provider(standin: StandIn) -> E2BSandboxProvider:
 
 def _processes_matching(marker: str) -> list[int]:
     """PIDs whose command line contains ``marker`` (a read-only scan of /proc; nothing is signalled)."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            try:
-                cmdline = (entry / "cmdline").read_bytes()
-            except OSError:
-                continue
-            if marker.encode() in cmdline:
-                found.append(int(entry.name))
-    return found
+    return pids_where(lambda cmdline: marker.encode() in cmdline)
 
 
 def test_the_skip_reason_names_what_is_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -138,9 +130,9 @@ def test_keys_templates_and_sealed_environment_are_enforced(standin: StandIn) ->
     sandbox = provider.create("dev", role="dev", timeout_sec=60, metadata={"who": "dev"})
     assert provider.connect(sandbox.sandbox_id, role="dev").sandbox_id == sandbox.sandbox_id
     with pytest.raises(SandboxGone):
-        provider.connect(sandbox.sandbox_id, role="subrun")
-    assert provider.find({"who": "dev"}, role="subrun") == []
-    for template, role in (("sub", "dev"), ("dev", "measurement"), ("nope", "dev")):
+        provider.connect(sandbox.sandbox_id, role="measurement")
+    assert provider.find({"who": "dev"}, role="measurement") == []
+    for template, role in (("sealed", "dev"), ("dev", "measurement"), ("nope", "dev")):
         with pytest.raises(SandboxDenied):
             provider.create(template, role=role, timeout_sec=60, metadata={})
     with pytest.raises(SandboxDenied):

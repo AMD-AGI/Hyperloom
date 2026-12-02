@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -15,23 +14,15 @@ from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
 from hyperloom.measure.tests.fake_runner import REPORT_PATH
 from hyperloom.measure.tests.run_dirs import write_run_dir
-from hyperloom.measure.tests.hosted_fixtures import Rig, make_rig, point_yaml
+from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom_multibranch.contracts.blackboard.records import TestRecord
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor, _round_values
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import build, req
+from hyperloom_multibranch.toolbox.tests.helpers import build, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 
 FLEX = "exact_match,flexible-extract"
-
-
-@pytest.fixture
-def rig(tmp_path: Path):
-    made: Rig = make_rig(tmp_path)
-    yield made
-    made.backend.close()
-    made.provider.close()
 
 
 async def _run_accuracy(tmp_path: Path, r: Rig, **fake: object) -> tuple[TestResult, TestRecord]:
@@ -40,10 +31,7 @@ async def _run_accuracy(tmp_path: Path, r: Rig, **fake: object) -> tuple[TestRes
     tb = build(tmp_path, executor=executor, planner=PointPlanner(point), policy=QueuePolicy(1, 1))
     await tb.toolbox.start()
     request_id = await tb.toolbox.submit_test(req(kind=TestKind.ACCURACY, accuracy=True))
-    await asyncio.wait_for(tb.toolbox.drain(), 60)
-    entry = tb.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None
-    return TestResult.from_document(entry.outcome["result"]), await tb.blackboard.record(request_id)
+    return await settled_result(tb.toolbox, request_id), await tb.blackboard.record(request_id)
 
 
 async def test_an_accuracy_test_carries_the_signed_score_into_the_blackboard_result(tmp_path: Path, rig) -> None:

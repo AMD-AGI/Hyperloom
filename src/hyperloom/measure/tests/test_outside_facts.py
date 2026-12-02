@@ -141,7 +141,7 @@ _PROBE = textwrap.dedent(
     from hyperloom.measure.runner import run
     from hyperloom.sandbox import card_occupancy, templates
     from hyperloom_multibranch.toolbox import acceptance, hosted_executor, mcp_tools
-    from hyperloom_multibranch.toolbox.tools import kernel_tune, tracelens_report, tune_rows
+    from hyperloom_multibranch.toolbox.tools import tracelens_report
 
     out = {
         "signature": [pattern.pattern for rule in failure_signature._RULES for pattern in rule.patterns],
@@ -181,14 +181,6 @@ _PROBE = textwrap.dedent(
             aiter_layout.AITER_INSTALL_MODE_FILE,
             aiter_layout.AITER_DEVELOP_MODE,
         ],
-        "tuner": kernel_tune.AITER_META_MARKER_DIR,
-        "relnorm": tune_rows._rel_norm(
-            {
-                "TUNED_LIBTYPE_COLUMN": "ASM_LIBTYPE",
-                "TUNED_SPLITK_COLUMN": "6",
-                "FORGE_REL_NORM_ERR_COLUMN": "0.005",
-            }
-        ),
     }
     print(json.dumps(out))
     """
@@ -306,7 +298,7 @@ def test_aiperf_export_names_are_read_from_the_owner(probe: dict[str, Any]) -> N
 
 
 def test_aiter_meta_directory_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """The farm names the variable and the directories, the module reader the install mode it resolves, and the tuner's refusal the marker."""
+    """The farm names the variable and the directories, and the module reader the install mode it resolves."""
     assert probe["meta"] == [
         "AITER_META_DIR_ENV",
         "AITER_META_MARKER_DIR",
@@ -314,14 +306,6 @@ def test_aiter_meta_directory_names_are_read_from_the_owner(probe: dict[str, Any
         "AITER_INSTALL_MODE_FILE",
         "AITER_DEVELOP_MODE",
     ]
-    assert probe["tuner"] == "AITER_META_MARKER_DIR"
-
-
-def test_the_columns_that_pick_out_the_rows_judged_by_their_relative_norm_error_are_read_from_the_owner(
-    probe: dict[str, Any],
-) -> None:
-    """A row is one of them by the libtype and splitK columns and the libtype the owner names, its figure is in the column it names."""
-    assert probe["relnorm"] == 0.005
 
 
 def _entries(node: Any, key: str) -> list[Any]:

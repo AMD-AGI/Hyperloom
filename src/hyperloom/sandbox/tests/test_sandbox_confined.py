@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -41,6 +40,7 @@ from hyperloom.sandbox.launcher import LAUNCHER_SOURCE
 from hyperloom.sandbox.local import LocalSandboxProvider, LocalTemplate, ProcessUsers, RunnerPlan
 from hyperloom.sandbox.socket import SandboxDenied, SandboxUnavailable
 from hyperloom_common.bwrap import BwrapProbe, BwrapSetupError
+from hyperloom_common.tests.host_processes import wait_until
 
 FAKE_BWRAP = r"""#!{python} -I
 import json, os, sys
@@ -100,9 +100,8 @@ _THIS_PATH = ("hyperloom.sandbox", "hyperloom.common", "hyperloom_common")
 
 
 def _warnings_of_this_path(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """The warnings :data:`_THIS_PATH` logged during the test. A timer another test on this worker left running (a
-    measurement pool's kept sandbox, closed on its own thread when its keep window passes) logs into whichever test
-    runs then; its warning is not this one's."""
+    """The warnings :data:`_THIS_PATH` logged during the test. A thread another test on this worker left running logs
+    into whichever test runs then; its warning is not this one's."""
     return [
         record.getMessage()
         for record in caplog.records
@@ -172,10 +171,9 @@ def _system_file() -> Path:
 
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A process that has not been marked hosted, has said nothing yet, and has no app state directory."""
+    """A process that has not been marked hosted and has said nothing yet."""
     monkeypatch.setattr(agent_isolation, "_STATE", agent_isolation._Process())
     monkeypatch.setattr(confined, "_said", set())
-    monkeypatch.delenv("HYPERLOOM_STATE_DIR", raising=False)
 
 
 @pytest.fixture
@@ -200,13 +198,6 @@ def _runner(*, gpus: int = 1, code: str = RUNNER) -> LocalTemplate:
     )
 
 
-def _wait(predicate: Callable[[], object], seconds: float = 30.0) -> None:
-    until = time.monotonic() + seconds
-    while not predicate():
-        assert time.monotonic() < until, "timed out waiting"
-        time.sleep(0.05)
-
-
 def _log_says(sandbox: object, text: str) -> bool:
     log = Path(sandbox.private) / "runner.log"  # type: ignore[attr-defined]
     return log.exists() and text in log.read_text()
@@ -217,20 +208,18 @@ def test_a_runner_with_no_account_runs_in_bubblewrap_with_its_tree_and_key_writa
 ) -> None:
     fake = FakeBwrap(area)
     monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
-    model, state = area / "model", area / "state"
-    for path in (model, state):
-        path.mkdir()
+    model = area / "model"
+    model.mkdir()
     (model / "weights").write_text("weights")
     (model / "credentials").write_text("SECRET")
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(model / "credentials"))
-    monkeypatch.setenv("HYPERLOOM_STATE_DIR", str(state))
     base = area / "sandboxes"
     provider = LocalSandboxProvider(
         [_runner()], gpus=(0,), base_dir=base, users=ProcessUsers(plan=RunnerPlan(readable=(model,)))
     )
     providers.append(provider)
     sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    _wait(lambda: _log_says(sandbox, "runner started"))
+    wait_until(lambda: _log_says(sandbox, "runner started"))
 
     [launch] = fake.launches()
     argv, env = launch["argv"], launch["env"]
@@ -256,7 +245,7 @@ def test_a_runner_with_no_account_runs_in_bubblewrap_with_its_tree_and_key_writa
     bound = [
         pair[1] for pair in pairs if pair[0] in ("--bind", "--ro-bind-try", "--ro-bind") and pair[1] != "/dev/null"
     ]
-    assert not [path for path in bound if path in (str(base), str(state)) or path.startswith(f"{state}/")]
+    assert str(base) not in bound
     assert not [path for path in bound if path.startswith(f"{base}/") and not path.startswith(f"{directory}/")]
 
 
@@ -278,7 +267,7 @@ def test_a_link_in_the_home_to_a_system_file_leaves_that_file_out_and_the_system
     provider = LocalSandboxProvider([_runner()], gpus=(0,), base_dir=base, users=ProcessUsers(plan=RunnerPlan()))
     providers.append(provider)
     sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    _wait(lambda: _log_says(sandbox, "runner started"))
+    wait_until(lambda: _log_says(sandbox, "runner started"))
 
     [launch] = fake.launches()
     argv = launch["argv"]
@@ -301,7 +290,7 @@ def test_a_template_with_no_card_gets_no_card_device(
     )
     providers.append(provider)
     sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-    _wait(lambda: _log_says(sandbox, "runner started"))
+    wait_until(lambda: _log_says(sandbox, "runner started"))
 
     [launch] = fake.launches()
     assert not [arg for arg in launch["argv"] if arg in ("/dev/kfd", "/dev/dri")]  # type: ignore[union-attr]
@@ -373,7 +362,7 @@ def test_where_bubblewrap_cannot_sandbox_a_test_tests_run_as_before_and_that_is_
             )
             providers.append(provider)
         sandbox = providers[0].create("runner", role="measurement", timeout_sec=60, metadata={})
-        _wait(lambda: _log_says(sandbox, "app pid seen"))
+        wait_until(lambda: _log_says(sandbox, "app pid seen"))
 
     said = _warnings_of_this_path(caplog)
     assert said == [f"{UNCONFINED_TESTS} (running them as an account: {TEST_ACCOUNT}; bubblewrap: not found on PATH)"]
@@ -537,24 +526,6 @@ def test_a_plan_that_refused_a_tree_runs_the_sandbox_as_before_locally_and_is_re
     assert provider.pool.free_cards() == (0,), "the refused create gave its card back"
 
 
-def test_a_plan_that_would_show_the_app_s_state_runs_the_sandbox_as_before(
-    area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    fake = FakeBwrap(area)
-    monkeypatch.setattr(confined, "choose_test_isolation", _given(fake.isolation()))
-    app, state = area / "app", area / "app" / "state"
-    state.mkdir(parents=True)
-    monkeypatch.setenv("HYPERLOOM_STATE_DIR", str(state))
-    plan = RunnerPlan(readable=(app,))
-    provider = LocalSandboxProvider([_runner()], gpus=(0,), base_dir=area / "sandboxes", users=ProcessUsers(plan=plan))
-    providers.append(provider)
-    with caplog.at_level(logging.WARNING):
-        sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
-
-    assert sandbox._confined is None and fake.launches() == []
-    assert f"{app} would expose {state}, which only the app may reach" in caplog.text
-
-
 def test_an_older_bubblewrap_gives_a_sealed_runner_below_tmp_a_fresh_tmp_and_runs_any_other_sandbox_as_before(
     area: Path, providers: list[LocalSandboxProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -568,7 +539,7 @@ def test_an_older_bubblewrap_gives_a_sealed_runner_below_tmp_a_fresh_tmp_and_run
         providers.append(provider)
         runner = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
         dev = provider.create("dev", role="dev", timeout_sec=60, metadata={})
-        _wait(lambda: _log_says(runner, "runner started"))
+        wait_until(lambda: _log_says(runner, "runner started"))
         [launch] = fake.launches()
         pairs = _flag_pairs(launch["argv"])  # type: ignore[arg-type]
     finally:
@@ -593,7 +564,7 @@ def test_a_bubblewrap_that_cannot_set_the_sandbox_up_is_the_runner_s_exit(
     providers.append(provider)
     sandbox = provider.create("runner", role="measurement", timeout_sec=60, metadata={})
 
-    _wait(lambda: sandbox.startup_exit_code() is not None)
+    wait_until(lambda: sandbox.startup_exit_code() is not None)
     assert sandbox.startup_exit_code() == 1
     assert _log_says(sandbox, "bwrap: Can't bind mount"), "bubblewrap's own line is in the runner's log"
 

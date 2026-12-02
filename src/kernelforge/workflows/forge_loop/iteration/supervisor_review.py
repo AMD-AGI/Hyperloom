@@ -5,15 +5,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
+from kernelforge.agent_backends import AgentProviderError
 from kernelforge.workflows.forge_loop.campaign.run_state import (
     apply_supervisor_attempt,
     apply_supervisor_intervention,
     make_event,
 )
-from kernelforge.workflows.forge_loop.roles.supervisor import clear_latest_supervisor_ruling, persist_supervisor_ruling
+from kernelforge.workflows.forge_loop.roles.supervisor import (
+    SupervisorBackendFailure,
+    clear_latest_supervisor_ruling,
+    persist_supervisor_ruling,
+)
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +64,7 @@ class SupervisorReviewMixin:
                         iteration=iteration,
                         evidence_context=evidence_context,
                     )
-                except Exception as e:  # isolation boundary: one stall-triggered supervisor review
+                except (AgentProviderError, SupervisorBackendFailure, asyncio.TimeoutError, OSError) as e:
                     log.warning("supervisor review failed at iteration %s", iteration, exc_info=True)
                     print(f"  [supervisor] failed ({e}); continuing without a memo")
                 finally:
