@@ -523,7 +523,34 @@ async def test_a_granted_claims_list_is_capped_newest_first_and_fits_a_reply(too
 
     assert [line.split(" ", 2)[1] for line in related] == [f"q{n}" for n in range(19, 19 - RELATED_WORK, -1)]
     assert all(", in flight: qkv projection " in line and len(line) <= LINE_CHARS for line in related)
+
+
+async def test_a_granted_claim_keeps_its_list_whole_and_drops_the_notes_that_do_not_fit(
+    tools_of: Tools, open_as: Open
+) -> None:
+    notes = [f"- note {n}: " + "the block size decides whether flash decode stalls " * 8 for n in range(5)]
+
+    class _Long:
+        async def about(
+            self, snapshot: BlackboardSnapshot, query: str, *, branch: str, family: object = None
+        ) -> list[str]:
+            return [NOTES_HEADING, *notes]
+
+        def knows(self, lesson_id: str) -> bool:
+            return False
+
+    mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
+    for n in range(20):
+        await _start(open_as, f"q{n}", intent("s4", "c1", f"qkv projection {n}", mechanism), f"--fuse-qkv-{n}")
+
+    reply = await _call(tools_of("s3", learnings=_Long()), "claim", **SAMPLER_ON_C1)
+    after = _related(reply)
+    shown = after[RELATED_WORK:]
+
     assert len(reply) <= MAX_REPLY_CHARS
+    assert [line.split(" ", 2)[1] for line in after[:RELATED_WORK]] == [f"q{n}" for n in range(19, 4, -1)]
+    assert shown[0] == NOTES_HEADING and 0 < len(shown) - 1 < len(notes)
+    assert shown[1:] == notes[: len(shown) - 1]
 
 
 async def test_the_learnings_tool_finds_this_sessions_and_what_its_finder_adds(tools_of: Tools) -> None:

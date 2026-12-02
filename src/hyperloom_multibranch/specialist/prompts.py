@@ -241,12 +241,7 @@ config for server arguments, environment variables and other settings, kernel wh
 kernel (a Triton, HIP or CK kernel, a fused kernel) or a kernel's tuned table, and source for any other code change. \
 For a source or kernel intent on a commit with operator shares, also give blackboard_claim \
 the target's share of GPU time on that commit (target_share_pct), the summed share of the operators it speeds up: \
-speeding up a part worth w of the time gains at most w/(1-w), so prefer the directions with the largest such ceiling. Claim the intent before you work on it. \
-A granted claim also lists other branches' work, newest first: their live claims, tests in flight and measured tests, \
-and your intent measured on other commits, each with its change and request_id. Read it before you write the change: \
-when one is your change, give the claim up with blackboard_release and choose another direction or wait for its \
-outcome; when one gained, build on it with blackboard_replay of its request_id rather than deriving it again. \
-A refused claim says why: the change was \
+speeding up a part worth w of the time gains at most w/(1-w), so prefer the directions with the largest such ceiling. Claim the intent before you work on it. A refused claim says why: the change was \
 tested or is being tested on this state, its ceiling is below the session's bar, or another branch is testing it \
 (testing_elsewhere), whose outcome then reaches you as a peer_outcome; read that result or choose another direction.
 3. Make the change. For server arguments or environment variables, write the delta's config yourself, with these \
