@@ -4,8 +4,7 @@
 """Adapt one persistent DeepSeek Harness SDK conversation to the specialist stream-json protocol.
 
 The bridge emits Claude-compatible init, message, usage, retry, compaction, liveness and result rows. It supports
-durable resume and a one-shot read-only mode for onboarding. One result row ends each prompt; what the model does
-when the runtime wakes it between two prompts is logged as it happens and counted by the next prompt's row.
+durable resume and a one-shot read-only mode for onboarding.
 """
 
 from __future__ import annotations
@@ -120,10 +119,7 @@ class Rows:
 class Turn:
     """Write what the conversation and its sub-agents do as stream-json rows, and count what a result row reports.
 
-    A result row ends a prompt's answer, and a session counts one for each message it sent. The runtime also wakes
-    the root on its own, when a background job of an earlier turn ends. What the root does then gets no result row:
-    its rows are written as they come, and its calls are counted by the next prompt's result row.
-    """
+    A turn the runtime starts on its own gets no result row: the next prompt's row counts its calls."""
 
     rows: Rows
     session_id: str
@@ -164,15 +160,10 @@ class Turn:
             self.rows.write({**row, "session_id": self.session_id})
 
     def prompted(self) -> None:
-        """Start the answer to a prompt: the result row says how that ends, and counts every call since the last."""
         self._events.clear()
         self._final_response = self._finish_reason = ""
         self.failure = {}
         self._done.clear()
-
-    def counted(self) -> None:
-        """Forget the calls a result row has counted; the calls in flight and the sub-agents at work stay known."""
-        self.calls, self.usage = 0, {}
 
     def wait(self) -> None:
         self._done.wait()
@@ -206,25 +197,21 @@ class Turn:
             if isinstance(message, dict):
                 self._final_response = _text(message.get("content"))
         elif kind == _TURN_END:
-            reason = data.get("reason")
-            reason = reason if isinstance(reason, dict) else {}
+            reason = data.get("reason") if isinstance(data.get("reason"), dict) else {}
             error = reason.get("error")
             self._finish_reason = str(reason.get("kind") or "")
             self.failure = error if isinstance(error, dict) else {}
 
     def _row(self, event: Mapping[str, object], kind: str, data: Mapping[str, object]) -> dict[str, object] | None:
+        if kind in (_ASSISTANT_MESSAGE, _ASSISTANT_ATTEMPT):
+            self.calls += 1
         if kind == _ASSISTANT_MESSAGE:
-            self.calls += 1
             return self._assistant(event, data)
-        if kind == _ASSISTANT_ATTEMPT:
-            self.calls += 1
-        elif kind == _COMPACTION_SUMMARY:
+        if kind == _COMPACTION_SUMMARY:
             return self._compaction(event, data)
-        elif kind == _TOOL_RESULT:
+        if kind == _TOOL_RESULT:
             return _tool_result(data)
-        elif kind == "llm/retry":
-            return _retry(data)
-        return None
+        return _retry(data) if kind == "llm/retry" else None
 
     def _progress(self, method: str, payload: Mapping[str, object]) -> None:
         self._notification_index += 1
@@ -481,8 +468,7 @@ class Bridge:
         self._harness: Any = None
         self._session: Any = None
         self._turn = Turn(rows, self._session_id)
-        # Held while a notification is noted, and while a result row is written and its calls are forgotten, so
-        # every call is counted by exactly one result row.
+        # Held to note a notification and to write a result row, so each call is counted by one result row.
         self._noting = threading.Lock()
         self._subscription: Any = None
         self._listener: threading.Thread | None = None
@@ -542,7 +528,7 @@ class Bridge:
         with self._noting:
             outcome = turn.outcome(done)
             self._rows.write(result_row(turn, outcome, _clock() - started))
-            turn.counted()
+            turn.calls, turn.usage = 0, {}
         return not outcome.error
 
     def close(self) -> None:
