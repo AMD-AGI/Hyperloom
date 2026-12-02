@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Refuse a context-copying speculative-decoding draft as a candidate on a synthetic benchmark.
+"""Refuse a context-copying speculative-decoding draft as a candidate on an InferenceX benchmark.
 
 The synthetic benchmark sends random-token prompts and holds every request to its full output length (``ignore_eos``).
 The model is driven into repetition loops there, and a draft that proposes tokens by copying them from the context
@@ -9,8 +9,13 @@ accepts almost every one of them. One 12-hour vLLM session measured an ``ngram``
 benchmark against 2.3-2.7 on the GSM8K eval the same server ran, and kept it at +95.7% when the gain that holds on real
 text was about +40%.
 
+A round that sends a prompt dataset (``DATASET_PATH``) rewards copying too: its warmup round sends every prompt of the
+file to the same server before the measured round sends them again, so a draft that keeps what it saw across requests
+(llama-server's ``ngram-mod``) replays the warmup's answers. One 12-hour llama.cpp session measured ``--spec-default`` at
+115 tok/s in the warmup round and 147 in the measured one, and at no gain when each prompt went once to a fresh server.
+
 Acceptance length differs from one dataset to another by design, so there is no principled threshold to hold a
-benchmark's acceptance to. What is specific to the synthetic workload is that it rewards copying, so a candidate that
+benchmark's acceptance to. What is specific to these workloads is that they reward copying, so a candidate that
 introduces or changes a context-copying draft is refused before it runs:
 
 * vLLM ``--speculative-config`` ``method`` ``ngram``, ``ngram_gpu`` (prompt lookup) or ``suffix`` (suffix decoding), or a
@@ -63,8 +68,6 @@ _LLAMACPP_DEFAULT_FLAG = "--spec-default"
 #: The type ``--spec-default`` turns on (``ngram-mod`` with n_match 24, n_min 48, n_max 64 in llama.cpp's
 #: ``common/arg.cpp``).
 _LLAMACPP_DEFAULT_TYPE = "ngram-mod"
-#: llama-server speculative flags that take no value.
-_LLAMACPP_BARE_FLAGS = frozenset({_LLAMACPP_DEFAULT_FLAG})
 #: The variable llama-server reads ``--spec-type`` from, ahead of its argv, whose types add to the variable's.
 _LLAMACPP_TYPE_ENV = "LLAMA_ARG_SPEC_TYPE"
 #: A ``key: value`` pair inside a ``--speculative-config`` value that is not valid JSON (a shell split strips the quotes).
@@ -168,7 +171,7 @@ def _speculative_settings(argv: str, envs: Mapping[str, Any]) -> frozenset[str]:
         for i, token in enumerate(tokens):
             name = token.split("=", 1)[0]
             if _FLAG.fullmatch(name) and _SPEC_FLAG.search(token):
-                bare = name.replace("_", "-").lower() in _LLAMACPP_BARE_FLAGS
+                bare = name.replace("_", "-").lower() == _LLAMACPP_DEFAULT_FLAG
                 takes_value = not bare and i + 1 < len(tokens) and not tokens[i + 1].startswith("--")
                 following = tokens[i + 1] if takes_value else ""
                 found.add(f"{token} {following}".strip())
@@ -177,7 +180,7 @@ def _speculative_settings(argv: str, envs: Mapping[str, Any]) -> frozenset[str]:
 
 
 def context_copy_refusal(base_argv: str, base_envs: Mapping[str, Any], argv: str, envs: Mapping[str, Any]) -> str:
-    """Why a candidate's launch is refused on a synthetic benchmark, or ``""`` when it is not.
+    """Why a candidate's launch is refused on an InferenceX benchmark, or ``""`` when it is not.
 
     Refused when the candidate launches a context-copying draft and its speculative settings differ from its base's:
     it introduces such a draft, switches to one, or tunes one the base already runs. A candidate that leaves a copying
@@ -187,8 +190,9 @@ def context_copy_refusal(base_argv: str, base_envs: Mapping[str, Any], argv: str
     if not method or _speculative_settings(base_argv, base_envs) == _speculative_settings(argv, envs):
         return ""
     return (
-        f"speculative decoding method {method!r} drafts by copying from the context; on the synthetic benchmark "
-        "(random prompts held to their full output length) the model falls into repetition loops that such a draft "
-        "accepts almost entirely, so its throughput does not carry over to real text. Use a model-based draft "
-        "(MTP, EAGLE, a draft model) or a real-dataset benchmark."
+        f"speculative decoding method {method!r} drafts by copying from the context, which this benchmark rewards: "
+        "on random prompts held to their full output length the model falls into repetition loops that such a draft "
+        "accepts almost entirely, and on a prompt dataset the warmup round sends the same prompts to the same server "
+        "first, so a draft that keeps what it saw across requests replays the warmup's answers. Its throughput does "
+        "not carry over to real traffic. Use a model-based draft (MTP, EAGLE, a draft model)."
     )
