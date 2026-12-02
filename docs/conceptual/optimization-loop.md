@@ -56,8 +56,8 @@ must be able to:
 - Create or resume a session directory,
 - Write `manifest.json`, `state.json`, `storage/coordinator.db`, action
   run workspaces, reports, and `session_breakdown.json`,
-- Route intents through the Orchestration and Critic LLM roles,
-  and dispatch kernel work to programmatic Python handlers,
+- Route intents through the Orchestration LLM role, and dispatch kernel
+  work to programmatic Python handlers,
 - Produce a final report and a dashboard-consumable breakdown.
 
 Private helper names and internal prompt wording are not contracts. The
@@ -122,8 +122,8 @@ PRELUDE establishes the session baseline:
 The `roofline` executor makes no LLM call of its own. It runs the profile and
 the TraceLens analysis, and stores TraceLens's report (`analysis.md`, or
 `analysis.json` when the session analyses traces without an LLM) verbatim with
-the snapshot; Orchestration reads that report through the `show_analysis_md`
-context tool.
+the snapshot. Orchestration's prompt carries a digest of the snapshot
+(`profiler_digest`) and names the report's file on its `analysis_md=` line.
 
 `model_class` is supplied by the launcher or derived once from model
 metadata at boot. There is no separate live `classify` action.
@@ -470,9 +470,7 @@ record counts as unmeasured. So does a round whose energy is not valid, such as
 one in which a configured card had no power reading (a 0 W or negative socket
 power, which no working sensor reports, reads as none): such cards are listed as
 `unread_gpus`, since a card missing from the readings would drop out of the
-total and escape its own limit. A GEAK replay boots its own server once per
-replica, so its phases are read from the server logs the replay writes, with
-the same markers, and each new log counts as a fresh boot.
+total and escape its own limit.
 
 The budgets are on average draw at the deployed cap, the shape of a
 power-provisioned rack where cards keep their full cap for headroom: the total
@@ -499,9 +497,8 @@ advances to the next round to repair that gap.
 A specialist's build request names its ref: a PR reference becomes a checkout
 of that PR's head, not just a released-tag autoselect. This makes support that
 exists only in an unreleased PR or branch reachable. When a PR ref drives the
-build, the source PR URL is recorded as build provenance in the session
-breakdown's `installed_versions` map (`source_pr_url`); see the
-[`enablement` section](../reference/session-breakdown.md#enablement--admission-round-lifecycle-builds--attempt-runtimes).
+build, the source PR URL is recorded as build provenance in `state.json`,
+under `enablement.build_manifest` (`source_pr_url`).
 An auto-escalated build names no PR: it builds the ref of the runtime the
 session already kept, and otherwise names no ref. With no ref, the AITER build
 takes the newest tag that builds and imports; sgl-kernel and vLLM build the
@@ -576,8 +573,14 @@ decided by the isolation its launch runs under: another account, a bubblewrap
 sandbox, or unconfined where neither works (see
 [Agent isolation](../reference/environment-variables.md#agent-isolation)).
 Whichever applies, the prompt rules send every patch through `integrate_patch`,
-never straight into a source tree, and PolicyGate admits an `integrate_patch`
-of a specialist's patch only on a Critic verdict of `approve` or `advise`.
+never straight into a source tree. When a specialist finishes with a patch, the
+Coordinator queues the `integrate_patch` for that deliverable itself; the
+executor applies only the patches the specialist's `specialist_done.json` (or
+the task's `params.patches`) names. A deliverable has one `integrate_patch`
+task at a time: a delegate naming a specialist whose `integrate_patch` is
+queued, running, or has already benchmarked the deliverable is refused as a
+duplicate, and one naming a specialist that has not ended with a result, or
+that left nothing to integrate, is denied.
 
 With a [PrimaTune](../reference/primatune-predictor.md) endpoint configured,
 the phase also asks that predictor for a launch recipe once per decision point:
@@ -648,11 +651,11 @@ are:
 - `roofline`
 - `profile`
 
-`kernel_agent` is Coordinator-internal; PolicyGate rejects it with
-`rule="coordinator_managed_action"` if an LLM proposes it.
+`kernel_agent` is Coordinator-internal; admission rejects it with
+`rule="phase_incompatible"` if an LLM proposes it.
 
-Within the kernel-agent request channel, the handler dispatches request kinds
-such as `trace_analyze` and `integrate`
+Within the kernel-agent request channel, the handler dispatches the request
+kinds `integrate` and `apply_patch`
 (`request_handlers.py`); these are handler kinds, not phase actions.
 
 Kernel-owned results are recorded separately from non-kernel action
@@ -709,22 +712,23 @@ what an earlier turn happened to remember.
 - **Context tools**: A read-only MCP surface lets the agent pull what the
   projection leaves out — finished outcomes (`get_recent_outcomes`),
   a mid-turn re-read of in-flight work (`get_running_tasks`), failure packets (`get_failure` /
-  `get_variant_failures`), reference docs (`read_reference`), the raw
-  `analysis.md` (`show_analysis_md`), denial history (`why_denied`) — plus
+  `get_variant_failures`) and reference docs (`read_reference`).
   Transports without MCP tools get the projection only.
 - **Resume**: On resume the projection is rebuilt from
   `orchestration_memory` plus the authoritative `SharedState` facts —
   not by replaying a non-deterministic transcript.
 - **Write path**: All write actions flow through `emit_intent` → the
-  Coordinator's intent handler, so Critic review, the accuracy gate,
-  and PolicyGate's invariants (path sandbox, resource leases,
-  data dependencies, single-writer rules) apply to every turn.
+  Coordinator's intent handler, so the accuracy gate, PolicyGate's
+  invariants (path sandbox, data dependencies, single-writer rules) and the
+  admission rules that read the session's resources (the bring-up round, the
+  GPU pools, the time budget) apply to every turn. `delegate` is the one intent
+  that queues an action, and an admitted one is queued in the same step.
   Repetition is checked against state — the tested-variant ledger and
   the action-failure log — not against agent recall.
 
-Critic is reactive and stateless per review turn, admitted only while a proposal
-awaits its verdict; idle ticks do not run the Critic. Runtime RCA and automatic
-supervision are not roles in this loop. Stopped sessions require an explicit
+Orchestration is the only LLM role that takes turns in this loop; specialists
+and kernel backends run as tasks. Runtime RCA and automatic supervision are not
+roles in this loop. Stopped sessions require an explicit
 operator `--resume-from` decision; `recover` reconstructs artifacts offline
 or, with `--confirm-scope-gone` / `--confirm-stopped`, records the cleanup
 confirmation a refused resume asks for (see
@@ -737,11 +741,12 @@ The loop adapts through facts, not through retired score tables:
 - `SharedState` carries current best, stack entries, phase history,
   action attempts, kernel attempts, framework-agent progress, and warnings.
 - `RecipeKB` records durable lessons and pitfalls for future sessions.
-- Critic verdicts gate risky patches and framework candidates.
+- The measurement gate (apply, benchmark, accuracy) decides KEEP or REVERT
+  for every patch and framework candidate.
 - PolicyGate blocks unsafe paths, invalid envelopes, and actions whose
   structural requirements are not met before they mutate runtime state.
-  Phase fit is enforced at admission: a proposal or delegate whose action
-  the current phase does not offer is refused (`phase_incompatible`)
+  Phase fit is enforced at admission: a delegate whose action the current
+  phase does not offer is refused (`phase_incompatible`)
   before a task exists, and the phase transition drops incompatible tasks
   still queued from the previous phase.
 - The baseline anchor every gain is measured against moves only to a

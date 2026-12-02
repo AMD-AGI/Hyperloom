@@ -44,7 +44,6 @@ from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom_multibranch.toolbox.pending_builds import BuildDriver
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.short_prompt_pool import ShortPromptPool
 from hyperloom_multibranch.toolbox.submission_log import SubmissionLog
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores, ToolboxTuning
 
@@ -202,14 +201,12 @@ def build(
     policy: QueuePolicy | None = None,
     repo: FakeRepo | None = None,
     active_image: str | None = IMAGE,
-    with_claims: bool = True,
     clock: Callable[[], float] | None = None,
     wrap_sink: Callable[[LocalBlackboard], object] | None = None,
     planner: object | None = None,
     tools: Callable[[LocalBlackboard], object] | None = None,
     workload_kind: WorkloadKind = WorkloadKind.INFERENCEX,
     builds: BuildDriver | None = None,
-    short_prompt_pool: ShortPromptPool | None = None,
     aiter_builds_missing: str | None = None,
     infra_backoff: tuple[float, ...] = (),
     sleep: Callable[[float], Awaitable[None]] | None = None,
@@ -232,10 +229,9 @@ def build(
         log=SubmissionLog(tmp_path / "toolbox" / "submissions.jsonl", "campaign-1"),
         sink=wrap_sink(blackboard) if wrap_sink else blackboard,  # type: ignore[arg-type]
         health=blackboard,
-        claims=blackboard if with_claims else None,
+        claims=blackboard,
         records=blackboard,
         builds=builds,
-        short_prompt_pool=short_prompt_pool,
     )
     toolbox = kind(
         stores,

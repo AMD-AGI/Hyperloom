@@ -3,9 +3,8 @@
 
 """The toolbox's side of the long-context check: when a test runs it, and what is recorded.
 
-*When.* The same lever list as the short-prompt check, with no second list: a test runs the check when the
-change from its parent recipe to its candidate touches what the rule pack's ``short_prompt_touch`` matches
-(``short_prompts.lever_lines``), when its purpose is one of the pack's ``always_purposes`` (a final candidate, and a
+*When.* A test runs the check when the change from its parent recipe to its candidate touches what the rule pack's
+lever list matches (``check_triggers.lever_lines``), when its purpose is one of the pack's ``always_purposes`` (a final candidate, and a
 baseline, whose checks are the root's reading every candidate is judged after; no test is added for it), or when the request
 sets ``long_context_check``. A caller can add the check, never remove one the rule demands. A toolbox given no setup runs no
 check and refuses nothing. The check runs on the test's own server after its measured rounds, at the context the canonical
@@ -62,17 +61,16 @@ from hyperloom.measure.long_context.outputs import OutputsError, OutputsFile, Pr
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE, LongContextPlan
 from hyperloom.measure.long_context.prompts import GENERATOR, PromptSetError
 from hyperloom.measure.long_context.resolve import StagedSet, staged_set
-from hyperloom.measure.long_context.staging import KEY_PREFIX
+from hyperloom.measure.long_context.staging import CACHE_ENV, EVALSETS_DIR, KEY_PREFIX, cache_root, entry_key
 from hyperloom.measure.points import launch_carriers
-from hyperloom.measure.short_prompts.staging import CACHE_ENV, EVALSETS_DIR, cache_root, entry_key
-from hyperloom_multibranch.toolbox.submission_log import LogEntry
-from hyperloom_multibranch.toolbox.short_prompts import (
+from hyperloom_multibranch.toolbox.check_triggers import (
     MODEL_PATH_ENV,
     PatchFiles,
     bounded_reasons,
     lever_lines,
     purpose_reasons,
 )
+from hyperloom_multibranch.toolbox.submission_log import LogEntry
 
 __all__ = [
     "LONG_CONTEXT_ENV",
@@ -184,8 +182,8 @@ def _staged_now(model_dir: Path, environ: Mapping[str, str], key: str, length: i
     it was, the reason logged when it was not."""
     try:
         build_entry(model_dir, cache_root(environ), length=length)
-    except Exception as exc:  # noqa: BLE001 - the tokenizer library raises anything; the check is off and says why
-        _LOG.warning(_NOT_STAGED, key, f"staging it failed: {type(exc).__name__}: {exc}")
+    except (PromptSetError, OSError):  # the tokenizer cannot be loaded or the cache written: the check is off
+        _LOG.warning(_NOT_STAGED, key, "staging it failed", exc_info=True)
         return False
     _LOG.info("long-context check: staged the model's prompt set %s in the runner cache", key)
     return True
@@ -295,7 +293,7 @@ def decide(
 ) -> LongContextPlan | None:
     """The check ``request`` runs, or ``None``: the toolbox has a staged set and the request's purpose is one the pack
     always checks, the caller forces the check, or the change from ``parent`` to ``candidate`` touches the pack's lever
-    list (``files`` reads the files a patch changes): the short-prompt check's triggers, read from the same entries."""
+    list (``files`` reads the files a patch changes)."""
     if setup is None or request.kind not in _CHECKED_KINDS:
         return None
     reasons = purpose_reasons(request)

@@ -93,6 +93,14 @@ def test_build_specialist_env_forwards_hub_settings_but_not_the_hub_token(monkey
     assert "HF_TOKEN" not in env
 
 
+def test_build_specialist_env_forwards_the_session_card(monkeypatch):
+    from hyperloom_common import gpu_card
+    from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, publish_card
+
+    publish_card(monkeypatch, MI325X_CARD)
+    assert gpu_card.session_card(_build_specialist_env()) == MI325X_CARD
+
+
 def test_build_specialist_env_forwards_the_claude_config_dir(monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/tmp/claude-config")
     assert _build_specialist_env()["CLAUDE_CONFIG_DIR"] == "/tmp/claude-config"
@@ -153,7 +161,6 @@ def _make_runner_ctx(task_id: str = "t-spec-1") -> RunnerContext:
             "domain": "serving_specialist",
             "framework": "sglang",
             "gap_canonical_id": "gap.test.example",
-            "max_turns": 2,
         },
         idempotency_key=task_id,
         requires_lanes=tuple(),
@@ -368,7 +375,6 @@ async def test_subprocess_path_harvests_done_file(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-done")
 
@@ -403,7 +409,6 @@ async def test_subprocess_run_is_one_specialist_llm_call_on_the_trajectory(
             poll_interval_seconds=0.2,
         ),
         session_dir=session_dir,
-        default_max_turns=2,
     )
     with tt.trajectory_scope(
         session_dir=session_dir,
@@ -467,7 +472,6 @@ async def test_local_specialist_spawn_uses_file_stdin(
             poll_interval_seconds=0.2,
         ),
         session_dir=session_dir,
-        default_max_turns=2,
     )
 
     result = await runner.run(_make_runner_ctx("t-spec-stdin"))
@@ -496,7 +500,6 @@ async def test_subprocess_path_injects_allocated_gpu_env(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-gpu")
     ctx.extra["gpu_ids"] = [2, 3]
@@ -539,7 +542,6 @@ async def test_subprocess_path_injects_llm_stability_env(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-llmenv")
 
@@ -570,7 +572,6 @@ async def test_readonly_research_scout_skips_worktree(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-scout")
     ctx.task.params.update(
@@ -609,7 +610,6 @@ async def test_subprocess_path_collects_patches(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-patch")
 
@@ -643,7 +643,6 @@ async def test_subprocess_crash_falls_back_to_empty_synthesised(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-crash")
 
@@ -673,7 +672,6 @@ async def test_subprocess_path_isolates_writes_to_worktree(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-iso")
 
@@ -706,7 +704,6 @@ async def test_subprocess_recovers_partial_when_no_final(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-partial")
 
@@ -724,7 +721,7 @@ async def test_the_dispatch_deadline_kills_a_hung_specialist(
     tmp_path: Path,
     fake_framework_repo: Path,
 ):
-    """A small Coordinator-injected ``wall_budget_sec`` must kill a hung specialist well before the legacy ``max_turns × per_turn`` ceiling (here 2 × 15 = 30s)."""
+    """A small Coordinator-injected ``wall_budget_sec`` must kill a hung specialist."""
     bin_dir = tmp_path / "bin"
     fake_claude = make_fake_claude(bin_dir, behavior="hang")
     session_dir = tmp_path / "session"
@@ -739,7 +736,6 @@ async def test_the_dispatch_deadline_kills_a_hung_specialist(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     ctx = _make_runner_ctx("t-spec-budget")
     ctx.extra["specialist_deadline"] = Deadline.after(1.0)
@@ -1234,7 +1230,6 @@ async def test_partial_checkpoint_published_while_alive(
     runner = SpecialistRunner(
         subprocess_config=config,
         session_dir=session_dir,
-        default_max_turns=2,
     )
     seen: list[tuple[dict, float]] = []
 
@@ -1623,7 +1618,6 @@ async def test_demoted_specialist_writes_its_worktree_and_cannot_read_the_apps_f
                 poll_interval_seconds=0.2,
             ),
             session_dir=session_dir,
-            default_max_turns=2,
         )
 
         result = await runner.run(_make_runner_ctx("t-demoted"))
@@ -1877,7 +1871,6 @@ async def test_every_demoted_specialist_gets_git_and_its_mcp_config_with_the_app
                 mcp_config_path=str(mcp),
             ),
             session_dir=session_dir,
-            default_max_turns=2,
         )
         for task_id in ("t-one", "t-two"):
             result = await runner.run(_make_runner_ctx(task_id))

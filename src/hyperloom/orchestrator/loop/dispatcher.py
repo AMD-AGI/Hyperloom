@@ -12,15 +12,9 @@ import time
 from collections.abc import Awaitable, Callable, Collection
 from functools import partial
 from typing import Any, NamedTuple
-from hyperloom_common.coerce import to_int
 from hyperloom.common.deadline import Deadline
-from hyperloom_common.env import is_truthy
-from hyperloom.common.framework_arm import verdict_subject
 from hyperloom_common.llm.llm_attribution import current_action_scope
 from hyperloom_common.proctree import TERM_GRACE_SEC
-from hyperloom.inference_optimizer.protocol.action_surfaces import (
-    KERNEL_AGENT_OWNED_ACTIONS,
-)
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.inference_optimizer.trace.trajectory_trace import trajectory_scope
 from ..actions.cancel_channel import CancelScope, use_cancel_scope
@@ -30,18 +24,13 @@ from ..actions.executors._subprocess_kill import (
 )
 from ..phases import dispatch_order
 from ..bus.message_bus import Message
-from ..policy.denial import PolicyDenied
-from ..policy.gate import (
-    INTEGRATE_PATCH_PERMISSIVE_VERDICTS,
-    SPECIALIST_FROM_AGENT_PREFIX,
-)
-from ..policy.projection import serving_tp_for_policy
+from ..policy.gate import SPECIALIST_FROM_AGENT_PREFIX
 from ..bus.gpu_pool import GPU_LEASE_TTL_GRACE
-from ..bus.resource_lock import KNOWN_LANES, _expand_lanes
+from ..bus.resource_lock import KNOWN_LANES
 from ._dead_holder import DeadHolderAccountingMixin
 from .sub_agent_runner import SubAgentResult
 from ..specialists.wall_budget import limit_wall_budget_extension
-from ..state.task_registry import Task, TaskSpec
+from ..state.task_registry import Task
 from .time_budget import (
     TIME_BUDGET_EXEMPT_ACTIONS,
     gated_phase_remaining_sec,
@@ -106,9 +95,6 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
         super().__init__(coordinator)
         # Re-derives :attr:`admission_frozen` once the pump has booked; unwired, the flag is left as set.
         self._refresh_admission_freeze = refresh_admission_freeze
-        # Task ids already charged a failure by the dead-holder reclaim path, so
-        # a late normal result for the same task cannot double-count it.
-        self._dead_holder_accounted: set[str] = set()
         # Handles on the actions currently running, ``task_id -> _InflightAction``:
         # the only reach into a dispatched action once the pump has returned.
         # Entries remove themselves in :meth:`run_task_registered`.
@@ -371,47 +357,21 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             )
         return False
 
-    async def _reclaim_stale_dispatch_state(self) -> None:
-        """Free rows and leases a previous tick left stuck, before scanning the queue.
+    async def account_reconciled_failures(self) -> None:
+        """Charge, once each, the tasks the reconciler failed because their holder process is gone.
 
-        Runs every tick and is idempotent. Four independent claims a crashed or
-        vanished worker can leave behind, each reclaimed on its own so one
-        failure does not hide the next -- and every one of them absorbs its
-        store failures, because a self-heal that raises would stop the pump it
-        exists to keep running:
-
-        * a running row whose holder PID is dead, so its lanes free and the task
-          fails while it is still retry-eligible, this same tick;
-        * the failure that reclaim implies, charged once;
-        * the lane leases that holder still held;
-        * an ``integrate_patch`` row cancelled at dispatch whose critic verdict
-          was restored afterwards by a resume.
+        The reconciler reclaims those rows and sweeps their leases; what is left is the failure each reclaim implies.
+        The tick charges it before it admits a turn: such a task books no result, so the turn its disappearance
+        admits is the only one sure to read the failure. The accounting absorbs its store failures, because a tick
+        that raised here would neither take that turn nor book results.
         """
-        dead_tasks: list[str] = []
+        dead_tasks = self._coord.reconciler.take_failed_tasks()
+        if not dead_tasks:
+            return
         try:
-            dead_tasks = await self.tasks.reclaim_dead_running(reason="dead_holder_pump")
-            if dead_tasks:
-                log.warning(
-                    "dispatcher: reclaimed %d running task(s) with dead holders: %s",
-                    len(dead_tasks),
-                    ", ".join(t[:12] for t in dead_tasks),
-                )
-        except (sqlite3.Error, ValueError):
-            log.exception("dispatcher: dead-running task reclaim failed")
-        dead_tasks.extend(self._coord.reconciler.take_failed_tasks())
-        if dead_tasks:
-            try:
-                await self._account_dead_holder_failures(dead_tasks, reason="dead_holder_pump")
-            except (OSError, sqlite3.Error):
-                log.exception("dispatcher: dead-holder failure accounting failed")
-        try:
-            await self.locks.reap_dead_holders()
-        except sqlite3.Error:
-            log.exception("dispatcher: dead-holder lease reap failed")
-        try:
-            await self._reconcile_cancelled_policy_denied_integrate_tasks()
-        except sqlite3.Error:
-            log.exception("dispatcher: cancelled policy-denied integrate_patch reconcile failed")
+            await self._account_dead_holder_failures(dead_tasks)
+        except (OSError, sqlite3.Error):
+            log.exception("dispatcher: dead-holder failure accounting failed")
 
     async def pump_dispatcher_once(self) -> None:
         """Book finished executions and spawn the queued tasks that now fit; never waits on running work.
@@ -422,7 +382,6 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
         while the phase budget is spent or :attr:`admission_frozen` is set, which
         is re-derived after a drain that booked so a hold that booking settled is not read stale.
         """
-        await self._reclaim_stale_dispatch_state()
         while True:
             booked = await self._drain_completions()
             if booked and self._refresh_admission_freeze is not None:
@@ -439,82 +398,19 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
         if running:
             await asyncio.wait(running, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
 
-    async def _reconcile_cancelled_policy_denied_integrate_tasks(self) -> list[str]:
-        """Re-queue integrate_patch rows cancelled at dispatch when policy now passes.
-
-        Covers the resume gap where ``coordinator.db`` retained a cancelled task
-        but ``SharedState.specialist_patch_verdicts`` was restored later. The
-        row is re-keyed by its review subject, so a pre-screened upstream-PR
-        candidate reconciles the same way an authored patch does. Only
-        ``integrate_patch_requires_critic_verdict`` denials are retried; forged
-        params that still fail :meth:`PolicyGate.validate_dispatched_task` are
-        left terminal.
-
-        Returns:
-            list[str]: New queued task ids created by reconcile (may be empty).
-        """
-        gate = self.sub.policy
-        if gate is None:
-            return []
-        get_verdict = self.shared_state.get_specialist_patch_verdict
-
-        created: list[str] = []
-        for task in await self.tasks.by_state("cancelled"):
-            if task.kind != "integrate_patch":
-                continue
-            evidence = _dispatch_policy_denied_evidence(task)
-            if not evidence:
-                continue
-            if str(evidence.get("rule") or "") != "integrate_patch_requires_critic_verdict":
-                continue
-            params = dict(task.params or {})
-            sid = verdict_subject(params)
-            if not sid:
-                continue
-            verdict = str(get_verdict(sid) or "").strip().lower()
-            if verdict not in INTEGRATE_PATCH_PERMISSIVE_VERDICTS:
-                continue
-            try:
-                gate.validate_dispatched_task(task.kind, params)
-            except PolicyDenied:
-                continue
-            base_key = str(task.idempotency_key or f"integrate-{task.task_id}").strip()
-            child_key_prefix = f"{base_key}-reconcile"
-            if any(
-                child.state in ("succeeded", "queued", "running")
-                for child in await self.tasks.with_key_prefix(task.kind, child_key_prefix)
-            ):
-                continue
-            for attempt in range(1, 6):
-                new_key = f"{child_key_prefix}{attempt}"
-                new_task, was_existing = await self.tasks.create_or_return_existing(
-                    TaskSpec(
-                        kind=task.kind,
-                        params=params,
-                        idempotency_key=new_key,
-                        requires_lanes=list(task.requires_lanes or []),
-                        lease_ttl_sec=int(task.lease_ttl_sec or 0),
-                        dispatch_class="coordinator",
-                    )
-                )
-                if not was_existing:
-                    created.append(new_task.task_id)
-                    log.info(
-                        "dispatcher: reconciled cancelled integrate_patch %s -> %s (key=%s)",
-                        task.task_id,
-                        new_task.task_id,
-                        new_key,
-                    )
-                    break
-        return created
-
-    async def _admit_lanes(self, task: Task, holders: dict[str, int], capacities: dict[str, int]) -> Any:
-        """Take the lane lease a queued task needs, bumping ``holders`` for the rest of this pass."""
+    async def _admit_lanes(self, task: Task) -> Any:
+        """Take the lane lease a queued task needs; ``None`` when it needs none or a lane it needs is at capacity."""
         lanes_needed = task.requires_lanes
         if not lanes_needed:
             return None
         try:
-            expanded = _expand_lanes(lanes_needed)
+            return await self.locks.acquire_many(
+                lanes_needed,
+                holder_id=task.task_id,
+                task_id=task.task_id,
+                action=task.kind,
+                ttl_sec=task.lease_ttl_sec or 60,
+            )
         except ValueError:
             log.warning(
                 "dispatcher: task %s has unknown lane in %r; skipping until resolved",
@@ -522,52 +418,14 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
                 lanes_needed,
             )
             return None
-        if not self._lanes_fit(expanded, holders, capacities):
-            return None
-        # ``None`` here is a race: another holder grabbed the lane; leave queued.
-        lease = await self.locks.acquire_many(
-            lanes_needed,
-            holder_id=task.task_id,
-            task_id=task.task_id,
-            action=task.kind,
-            ttl_sec=task.lease_ttl_sec or 60,
-        )
-        if lease is None:
-            return None
-        for lane in lease.lanes:
-            holders[lane] = holders.get(lane, 0) + 1
-        return lease
 
     async def _admit_gpu_specialist(self, task: Task, lease: Any, extra_context: dict[str, Any]) -> HeldLeases | None:
         """Take the GPU leases a specialist needs, recording the devices it may use in ``extra_context``."""
-        from ..specialists.profile import is_authoring_specialist, requires_gpu
-        from ..specialists.profile import uses_whole_machine_gpu_lane
-
-        params = task.params
-        if not requires_gpu(params):
+        request = self.specialist_gpu_request(task.params)
+        if request is None:
             return HeldLeases(prebound_lease=lease)
-        serving_tp = serving_tp_for_policy(self.shared_state)
-        gpu_pool = self.framework_gpu_pool
-        if not uses_whole_machine_gpu_lane(params):
-            gpu_pool = self.gpu_specialist_pool
-            default_gpu_count = serving_tp or 1
-        elif is_authoring_specialist(params):
-            default_gpu_count = gpu_pool.capacity or 1
-        else:
-            # Bench specialist: size to the serving TP.
-            default_gpu_count = serving_tp or gpu_pool.capacity or 1
-        gpu_count = to_int(params.get("gpu_count")) or default_gpu_count
-        if is_truthy(params.get("bench")) and serving_tp > 0 and gpu_count < serving_tp:
-            log.info(
-                "specialist %s: bench=true with gpu_count=%d < serving TP=%d; flooring gpu_count to TP "
-                "(a bench specialist starts a real TP-sharded server and cannot run on fewer cards).",
-                task.task_id,
-                gpu_count,
-                serving_tp,
-            )
-            gpu_count = serving_tp
-        gpu_lease = await gpu_pool.try_acquire(
-            count=gpu_count,
+        gpu_lease = await request.pool.try_acquire(
+            count=request.count,
             holder_id=task.task_id,
             task_id=task.task_id,
         )
@@ -588,16 +446,13 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
         queued = dispatch_order.in_dispatch_order(await self.tasks.queued(), self.shared_state.phase)
         if not queued:
             return
-        holders = await self.locks.lane_holders()
-        capacities = await self.locks.lane_capacities()
-        execs = self.sub.executor_registry
         for task in queued:
             if task.task_id in self._inflight_actions:
                 continue
             if await self._cancel_queued_task_over_budget(task):
                 continue
             # No lease means refused, unless the task asked for no lanes in the first place.
-            lease = await self._admit_lanes(task, holders, capacities)
+            lease = await self._admit_lanes(task)
             if lease is None and task.requires_lanes:
                 continue
             extra_context = self._dispatch_context(task)
@@ -607,16 +462,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             if held is None:
                 if lease is not None:
                     await self.locks.release(lease)
-                    for lane in lease.lanes:
-                        holders[lane] = max(0, holders.get(lane, 0) - 1)
                 continue
-            # Kernel-owned kinds are legitimately unregistered under ``--no-kernel``.
-            if execs and task.kind not in (*execs, "specialist", *KERNEL_AGENT_OWNED_ACTIONS):
-                log.warning(
-                    "dispatch audit: queued task_id=%s kind=%r has no registered executor (dispatch unchanged)",
-                    task.task_id,
-                    task.kind,
-                )
             cancel_scope = CancelScope()
             atask = asyncio.create_task(
                 self.run_task_registered(
@@ -629,8 +475,6 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             )
             self._inflight_actions[task.task_id] = _InflightAction(task.kind, atask, cancel_scope)
             atask.add_done_callback(self._report_spawned_failure(task))
-            if task.kind == "specialist":
-                self.shared_state.note_specialist_dispatched(str(task.params.get("domain") or ""))
 
     @staticmethod
     def _report_spawned_failure(task: Task) -> "Callable[[asyncio.Task[Any]], None]":
@@ -812,14 +656,10 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
                         "domain": str(params.get("domain") or ""),
                         "gap_canonical_id": str(params.get("gap_canonical_id") or ""),
                         "elapsed_sec": int(elapsed),
-                        "summary": str(payload.get("summary") or "")[:400],
+                        "summary": str(payload.get("summary") or ""),
                         "proposals_so_far": len(proposals) if isinstance(proposals, list) else 0,
-                        "new_findings": [str(f)[:200] for f in (findings or [])[:3]]
-                        if isinstance(findings, list)
-                        else [],
-                        "residual_questions": [str(q)[:200] for q in (questions or [])[:3]]
-                        if isinstance(questions, list)
-                        else [],
+                        "new_findings": [str(f) for f in findings] if isinstance(findings, list) else [],
+                        "residual_questions": [str(q) for q in questions] if isinstance(questions, list) else [],
                     },
                 )
             )
@@ -919,7 +759,7 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
 
         Performs post-completion bookkeeping: specialist auto-retry,
         ``delegated_result`` emission, ledgers, shared-state promotion,
-        fact-write and explore-gap refresh. Execution owns resource cleanup.
+        fact-write and an explore round's gap attempts. Execution owns resource cleanup.
         A promoted result's verdict comes from its promoter; cancelled and
         unpromotable results settle FAILED (including cancelled tasks).
         """
@@ -933,16 +773,8 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
         if task.kind == "specialist" and result.state != "cancelled":
             if await self._coord.specialist_dispatch.maybe_auto_retry_specialist(task, result):
                 return
-        reauthor_attempt = task.params.get("reauthor_attempt")
-        if reauthor_attempt not in (None, ""):
-            result.result.setdefault("reauthor_attempt", reauthor_attempt)
-        announcement = {
-            "task_id": task.task_id,
-            "kind": task.kind,
-            "state": result.state,
-            "result": result.result,
-            "error": result.error,
-        }
+        # What the task returned is on its row, written before this; the event says it was booked.
+        announcement = {"task_id": task.task_id, "kind": task.kind, "state": result.state}
         try:
             await self.bus.append_and_seq(Message.new("coordinator", "*", "delegated_result", announcement))
         except sqlite3.Error as exc:
@@ -981,12 +813,11 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
                 log.exception("dispatcher: fact-write hook failed for task=%s", task.task_id)
                 self._coord.record_exception(stage="dispatcher_fact_write", exc=exc)
         if task.kind == "explore":
-            # Append this explore round's per-variant KEEP/REVERT, then re-run the global gap refresh.
-            workload_id = self._coord.recipe_journal.workload_canonical_id()
-            gap_refresh = self._coord.gap_refresh
-            gap_refresh.record_explore_round_gaps(task=task, result=result.result, workload_id=workload_id)
-            gap_refresh.record_explore_variant_failures(task=task, result=result.result)
-            await gap_refresh.refresh_gaps(reason="explore_round", workload_id=workload_id)
+            explore_outcomes = self._coord.explore_outcomes
+            explore_outcomes.record_explore_round_gaps(
+                task=task, result=result.result, workload_id=self._coord.recipe_journal.workload_canonical_id()
+            )
+            explore_outcomes.record_explore_variant_failures(task=task, result=result.result)
 
     async def _record_specialist_settlement(self, task: Task, result: SubAgentResult) -> None:
         """Record an ended specialist round once; the FRAMEWORK pump keys its next discovery round on this settle."""
@@ -1021,51 +852,15 @@ class DispatcherCollaborator(AdmissionMixin, DeadHolderAccountingMixin, Coordina
             if promotable and writeback.is_promotable_result(task.kind, payload):
                 promoted = await writeback.promote_to_shared_state(task.kind, payload, task=task)
                 return promoted.verdict, promoted.adopted_variants
-            if task.task_id not in self._dead_holder_accounted:
-                unpromotable = dict(result.result)
-                if result.error_class and not unpromotable.get("error_class"):
-                    unpromotable["error_class"] = result.error_class
-                await writeback.handle_unpromotable_result(task, unpromotable)
+            unpromotable = dict(result.result)
+            if result.error_class and not unpromotable.get("error_class"):
+                unpromotable["error_class"] = result.error_class
+            await writeback.handle_unpromotable_result(task, unpromotable)
         except Exception as exc:  # isolation boundary: one settled task's promotion
             log.exception("dispatcher: promotion/unpromotable handling failed for task=%s", task.task_id)
             self._coord.record_exception(stage="dispatcher_promote", exc=exc)
             return None
         return Verdict.FAILED, ()
-
-    @staticmethod
-    def _lanes_fit(
-        expanded_lanes: list[str],
-        holders: dict[str, int],
-        capacities: dict[str, int],
-    ) -> bool:
-        """Local-view headroom hint for the concurrent dispatcher (authoritative gate is acquire_many).
-
-        Args:
-            expanded_lanes: The fully-expanded lanes the task requires.
-            holders: Current per-lane holder counts (local view).
-            capacities: Per-lane capacities.
-
-        Returns:
-            ``True`` when every requested lane has local headroom, else
-            ``False``.
-        """
-        for lane in expanded_lanes:
-            cap = int(capacities.get(lane, 1))
-            used = int(holders.get(lane, 0))
-            if cap <= 0 or used >= cap:
-                return False
-        return True
-
-
-def _dispatch_policy_denied_evidence(task: Task) -> dict[str, Any]:
-    """Return policy-denied evidence from a queued→cancelled dispatch transition."""
-    for entry in reversed(task.history or []):
-        if entry.get("from") != "queued" or entry.get("to") != "cancelled":
-            continue
-        evidence = entry.get("evidence") or {}
-        if evidence.get("reason") == "policy_denied":
-            return dict(evidence)
-    return {}
 
 
 def _promotion_payload(task: Task, result: SubAgentResult) -> dict[str, Any]:

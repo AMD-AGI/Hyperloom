@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The agent CLIs a specialist can run, one module each: how its program is found, the environment and command line
-of a session and of an onboarding run. Everything else reaches a backend through :data:`BACKENDS`, by its name."""
+"""The agent CLIs a specialist can run, one module each: how its program is found, what it reads from its environment
+and the command line of a session and of an onboarding run. Everything else reaches a backend through
+:data:`BACKENDS`, by its name."""
 
 from __future__ import annotations
 

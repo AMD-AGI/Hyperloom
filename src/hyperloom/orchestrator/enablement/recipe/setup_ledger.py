@@ -15,6 +15,7 @@ open a credential sink the pre-existing ``setup.cmd`` exposure does not cover.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -25,13 +26,17 @@ from .credentials import (
     installer_class,
     sanitize_command_text,
 )
-from .steps import command_digest
 
 #: Clip for every stored sanitized command, so a single install naming a hundred
 #: packages cannot crowd out its neighbours.
 CMD_SANITIZED_CHARS = 160
 
 OUTCOMES: tuple[str, ...] = ("applied", "failed")
+
+
+def command_digest(cmd: str) -> str:
+    """Return the sha256 of a verbatim setup command."""
+    return hashlib.sha256(str(cmd).encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)

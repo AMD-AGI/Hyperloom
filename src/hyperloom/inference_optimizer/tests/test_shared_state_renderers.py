@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from hyperloom.orchestrator.state._shared_state.variant_line import role_trace_text
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
@@ -93,12 +94,10 @@ def test_format_search_state():
     assert SharedState._format_search_state({"tested": {}}).strip().startswith("cursor=0")
     search = {
         "cursor": 3,
-        "accepted": [{"name": "a", "fingerprint": "f1"}],
-        "rejected": [{"name": "r", "gain_pct": -1.0}],
         "tested": {"f1": {"outcome": "KEEP", "name": "a", "gain_pct": 4.0}},
     }
     out = SharedState._format_search_state(search)
-    assert "cursor=3  accepted=1  rejected=1  tested=1" in out
+    assert "cursor=3  tested=1" in out
     assert "f1" in out and "KEEP" in out
 
 
@@ -110,17 +109,16 @@ def test_format_optimization_stack():
     assert "explore:v1" in parts
 
 
-def test_prompt_summary_renders_current_best_without_stack_or_measurement():
+def test_prompt_summary_renders_current_best_without_measurement():
     st = SharedState()
     st.current_best = {
         "variant_name": "k23",
         "tput": 2049.9,
-        "optimization_stack": [{"action": "explore", "variant_name": "stacked"}],
         "measurement": {"launch_evidence_path": "/runs/launch_evidence.json"},
     }
     line = next(ln for ln in st.to_prompt_summary().splitlines() if ln.startswith("current_best="))
     assert "k23" in line and "2049.9" in line
-    assert "stacked" not in line and "launch_evidence" not in line
+    assert "launch_evidence" not in line
 
 
 def _launch_flags_line(state: SharedState) -> str:
@@ -157,25 +155,14 @@ def test_format_last_trace_analyze():
     assert "high_idle" in out
 
 
-def test_format_trace_analyze_skipped_kernels():
-    st = SharedState()
-    blob = {
-        "trace_input": "t",
-        "candidates_path": "c",
-        "hot_kernels_top15": [],
-        "skipped_kernels_top": [
-            {"kernel_id": "s1", "name": "n1", "skip_reason": "tiny"},
-        ],
-    }
-    out = st._format_trace_analyze_blob(blob)
-    assert "skipped_kernels_top" in out
-
-
 def test_format_analysis_md_pointer():
     st = SharedState()
-    assert "no TraceLens snapshot" in st._format_analysis_md_pointer()
+    before_a_snapshot = st._format_analysis_md_pointer()
+    assert "no TraceLens snapshot" in before_a_snapshot
+    assert "a delegate for either is denied" in before_a_snapshot
     st.last_trace_analyze = {
-        "analysis_md_text": "# Analysis\nbody",
+        "has_analysis_md": True,
+        "analysis_md_path": "/s/analysis.md",
         "roofline_snapshot_id": 5,
         "roofline_baseline_gain_at_snapshot": 12.5,
     }
@@ -250,3 +237,18 @@ def test_format_last_action_failures_suffix_when_over_window():
         )
     out = st._format_last_action_failures()
     assert "[+2 earlier failures]" in out
+
+
+def test_role_trace_text_summarises_each_pd_role():
+    text = role_trace_text(
+        {
+            "prefill": {
+                "status": "ok",
+                "top": [{"name": "gemm", "gpu_pct": 41.25, "category": "gemm", "bound": "compute"}, {"name": "copy"}],
+                "warnings": ["clock_lag"],
+            },
+            "decode": {"status": "failed", "error": "no trace"},
+        }
+    )
+    assert text == "prefill: gemm/gemm/compute 41.2%; copy warn=clock_lag | decode: analysis_failed(no trace)"
+    assert role_trace_text({"prefill": {"status": "ok"}}) == "prefill: (no hot kernels)"

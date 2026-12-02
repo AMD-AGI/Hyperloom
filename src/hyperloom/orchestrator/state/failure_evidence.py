@@ -90,6 +90,7 @@ FAILED_STEP_ERROR_CLASSES: Mapping[FailedStep, str] = {
     FailedStep.CLIENT_FAILED: FailedStep.CLIENT_FAILED.value,
     FailedStep.CLIENT_OUTPUT_MISSING: BENCHMARK_REPORT_MISSING,
     FailedStep.EVAL_FAILED: FailedStep.EVAL_FAILED.value,
+    FailedStep.PROFILE_REFUSED: FailedStep.PROFILE_REFUSED.value,
     FailedStep.ROUND_TIMEOUT: FailedStep.ROUND_TIMEOUT.value,
     FailedStep.TEARDOWN_INCOMPLETE: FailedStep.TEARDOWN_INCOMPLETE.value,
 }
@@ -120,11 +121,9 @@ _ENVIRONMENT_ERROR_CLASSES = frozenset(
 _HARNESS_ERROR_CLASSES = frozenset(
     {
         "benchmark_cap_error",
-        "benchmark_report_invalid_metric",
         BENCHMARK_REPORT_MISSING,
         "round_nonzero_after_valid_measurement",
         ROUND_NONZERO_INVALID_MEASUREMENT,
-        "no_benchmark_workspace",
         "warmup_round_failed",
         "warmup_yaml_build_error",
         YAML_BUILD_ERROR,

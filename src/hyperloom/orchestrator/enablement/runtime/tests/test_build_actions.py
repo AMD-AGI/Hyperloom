@@ -20,7 +20,6 @@ from hyperloom.orchestrator.enablement.runtime.build_actions import (
 
 def test_targeted_build_action_round_trip():
     a = TargetedBuildAction(
-        gap_id="gap.enablement.hip_kernel_missing",
         framework="vllm",
         component="aiter",
         capability="fp4_moe",
@@ -33,7 +32,7 @@ def test_targeted_build_action_round_trip():
 
 
 def test_targeted_build_action_defaults():
-    b = TargetedBuildAction.from_state({"framework": "VLLM", "gap_id": "g"})
+    b = TargetedBuildAction.from_state({"framework": "VLLM"})
     assert b.framework == "vllm"
     assert b.component == "aiter"  # invalid/absent coerced
 
@@ -45,7 +44,6 @@ def test_targeted_build_action_invalid_component_coerced():
 
 def test_targeted_build_action_from_none():
     b = TargetedBuildAction.from_state(None)
-    assert b.gap_id == ""
     assert b.component == "aiter"
 
 
@@ -92,7 +90,7 @@ def test_build_result_from_state_normalizes_bad_failure_class():
 
 
 def _action(**kw):
-    base = dict(gap_id="g", framework="vllm", component="aiter", capability="fp4_moe")
+    base = dict(framework="vllm", component="aiter", capability="fp4_moe")
     base.update(kw)
     return TargetedBuildAction(**base)
 

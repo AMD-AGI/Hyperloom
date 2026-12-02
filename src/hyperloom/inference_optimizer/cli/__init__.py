@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from hyperloom_common import gpu_card
 from hyperloom_common.llm import llm_config
 from hyperloom_common.env import EnvValueError, env_bool
 from hyperloom.common import agent_isolation
@@ -26,7 +27,6 @@ from .kb import (
     _bootstrap_knowledge_plane,
 )
 from .backends import (
-    CriticSetup,
     ModelRouting,
     _build_backends,
     _orchestration_banner,
@@ -39,11 +39,6 @@ from .model_gate import (
     _preflight_model_config_compat,
     _preflight_unsupported_model_arch,
     _start_model_gate,
-)
-from ..gpu_types import (
-    _autodetect_gpu_type,
-    _resolve_amd_gpu_type,
-    _resolve_gpu_type,
 )
 from .benchmark_config import bind_benchmark, configure_benchmark
 from .bootstrap import (
@@ -59,33 +54,22 @@ from .bootstrap import (
     latency_budget_scope_error,
     LaunchInfo,
     measurement_state_is_stale,
-    open_plug_host,
     resolve_framework_version,
     resolve_launch_gpu_power,
     resolve_model_display_name,
-    resolve_plug_manifest,
     resolve_session_base,
     resume_gpu_power_settings,
-    running_plug_host,
     SettledLaunch,
     warn_without_target_gpu,
 )
 from hyperloom.orchestrator.actions.executors._aiter_jit import clean_stale_aiter_locks
 from hyperloom.common.perf_metric import agentx_enabled as _agentx_enabled
 
-from .credentials import (
-    _CRITIC_AGENT_ROOT_ENV as _CRITIC_AGENT_ROOT_ENV,
-    _resolve_agent_root as _resolve_agent_root,
-    _validate_agent_runtime as _validate_agent_runtime,
-)
 from .multi_node import (
     _prepare_multi_node_state as _prepare_multi_node_state,
-    _resolve_mn_backend,
+    refuse_pd_resume_server_args,
 )
-from .model_catalog import (
-    _resolve_critic_choice,
-    _resolve_models_for_run,
-)
+from .model_catalog import _resolve_models_for_run
 from .launch_shape import (
     _export_operator_launch_shape,
     _launch_pins,
@@ -125,6 +109,7 @@ from ..session.paths import ENV_USER_DATA_PATH, asset_system_prompts_dir, make_s
 
 log = logging.getLogger("hyperloom.inference_optimizer.cli")
 
+from .geak_target import check_geak_target
 from .gpu_power_apply import gpu_power_restore_guard
 from .stack_dump import dump_thread_stacks_on_sigusr1
 from .custom_specialist import (
@@ -137,7 +122,6 @@ from .parser import (
 )
 from .install_event import _mark_pending_install_event_failed, _persist_install_event
 from .preflight import (
-    _check_gfx_arch_resolvable,
     _preflight as _preflight,
 )
 from .session_resume import (
@@ -155,9 +139,11 @@ from .session_setup import (
     _enforce_expected_framework,
     _export_partition_shape,
     _publish_gpu_power_settings,
+    read_session_card,
     _registered_framework_or_exit,
     _require_custom_entrypoint,
     _restore_partition_shape_from_state,
+    _session_label,
     _SessionStart,
     PartitionRequest,
 )
@@ -232,11 +218,6 @@ def _build_orchestration_prompt(
         cycle=PromptCycle(macro_cycle=int(macro_cycle), cycle_directive=cycle_directive, phase=phase),
         assets=PromptAssets(rules_fragment_path=_orchestration_rules_fragment_path()),
     )
-
-
-def _load_critic_prompt() -> str:
-    """Return the Critic system prompt sourced from ``orchestrator/prompts/critic.md``."""
-    return (asset_system_prompts_dir() / "critic.md").read_text(encoding="utf-8")
 
 
 def _reset_state_file(session_dir: Path, state: SharedState) -> None:
@@ -441,23 +422,12 @@ def _start_experience_kb() -> None:
         log.warning("Experience KB cannot take this run's Experiences (%s); the run continues without them", exc)
 
 
-def _resolve_target_gpu(args: argparse.Namespace, framework: str) -> None:
-    """Settle ``args.gpu_type``, then refuse a board this session cannot serve."""
-    # Resolve real target GPU: probe > --gpu-type hint; probe wins to catch wrong-host typos that corrupt KB.
-    user_specified = _resolve_amd_gpu_type(args.gpu_type) or ""
-    if int(args.nodes) >= 2:
-        from ..multi_node._internal.gpu_probe import remote_autodetect_gpu_type
-
-        probed = remote_autodetect_gpu_type() or ""
-        if probed:
-            print(f"GPU probe       : {probed} (remote {_resolve_mn_backend(args)})")
-    else:
-        probed = _autodetect_gpu_type() or ""
-    gpu_type, gpu_warnings = _resolve_gpu_type(user_specified=user_specified, probed=probed)
-    for line in gpu_warnings:
-        print(line, file=sys.stderr)
-    if probed and not user_specified:
-        print(f"GPU type        : {gpu_type} (auto-detected)")
+def _resolve_target_gpu(args: argparse.Namespace, *, nodes: int) -> None:
+    """Read the session's card and publish it, then settle ``args.gpu_type`` and export it as ``GPU_TYPE``."""
+    card = read_session_card(nodes)
+    gpu_card.publish_session_card(card)
+    given = args.gpu_type or os.environ.get("TARGET_GPU_TYPE") or os.environ.get("GPU_TYPE") or ""
+    gpu_type = _session_label(given.strip().lower(), card)
     args.gpu_type = gpu_type or None
     if gpu_type:
         os.environ["TARGET_GPU_TYPE"] = os.environ["GPU_TYPE"] = gpu_type
@@ -466,11 +436,6 @@ def _resolve_target_gpu(args: argparse.Namespace, framework: str) -> None:
         os.environ.pop("TARGET_GPU_TYPE", None)
         os.environ.pop("GPU_TYPE", None)
         print("GPU type        : <unset>")
-    _require_custom_entrypoint(framework, gpu_type=gpu_type)
-
-    # Runs here, not in _preflight, because the question it asks -- will provenance be able to name the ISA? -- is
-    # unanswerable until args.gpu_type is final.
-    _check_gfx_arch_resolvable(args.gpu_type)
 
 
 def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_resolved: int) -> _SessionStart:
@@ -506,13 +471,12 @@ def _create_fresh_session(args: argparse.Namespace, *, framework: str, nodes_res
     )
     _emit_launch_info(info, launch_info_file=getattr(args, "launch_info_file", None))
     # Placed here, not at the top of _run_optimize, because everything it weighs is resolved by now and none of it
-    # was then: the framework (whether anything fans out), args.gpu_type (the CU fallback), and args.model, which
-    # --quantize rewrites to the exported checkpoint -- sizing partitions against the source model would weigh the
-    # wrong weights.
+    # was then: the framework (whether anything fans out), the session card (the partition size), and args.model,
+    # which --quantize rewrites to the exported checkpoint -- sizing partitions against the source model would weigh
+    # the wrong weights.
     compute_partition = _export_partition_shape(
         PartitionRequest(getattr(args, "compute_partition_mode", None), getattr(args, "streams_per_partition", None)),
         framework=framework,
-        gpu_type=args.gpu_type,
         nodes=nodes_resolved,
         model=PartitionModel(str(args.model), getattr(args, "precision", None)),
     )
@@ -551,7 +515,6 @@ def _restore_platform_state(args: argparse.Namespace, state: SharedState, sessio
     state.compute_partition = _export_partition_shape(
         PartitionRequest(getattr(args, "compute_partition_mode", None), getattr(args, "streams_per_partition", None)),
         framework=state.framework or getattr(args, "framework", None),
-        gpu_type=os.environ.get("GPU_TYPE") or state.gpu_type,
         # A resume must re-pass --nodes, so the persisted count is the one that says whether this session was ever
         # multi-node.
         nodes=max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1)),
@@ -584,6 +547,7 @@ async def _resume_session(args: argparse.Namespace) -> _SessionStart:
     # session whose backend came from a pin would otherwise be refused as a workload mismatch. An explicit flag
     # on this resume wins, else the persisted value.
     _resume_server_args, _resume_extra_env = _launch_pins(args, state.operator_server_args, state.operator_extra_env)
+    refuse_pd_resume_server_args(session_dir, _resume_server_args)
     _export_operator_launch_shape(server_args=_resume_server_args, extra_env=_resume_extra_env)
     _stale = measurement_state_is_stale(state)
     if _stale:
@@ -617,7 +581,7 @@ async def _resume_session(args: argparse.Namespace) -> _SessionStart:
         session_id=str(session.manifest.get("session_id") or ""),
         launch_shape=_OperatorLaunchShape(server_args=_resume_server_args, extra_env=_resume_extra_env),
     )
-    # After the re-export, not before: both read the GPU_TYPE and the framework it put back.
+    # After the re-export, not before: both read the card and the framework it put back.
     _restore_platform_state(args, state, session.session_lock)
     _restore_phase_toggles(args, state, session_dir)
     _open_next_leg(args, state, session)
@@ -639,6 +603,9 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     from hyperloom.common.model_paths import resolve_serving_model_path
 
     os.environ["MODEL_PATH"] = resolve_serving_model_path(str(args.model)) or str(args.model)
+    # Before the quantization prelude, which offers a scheme only where the card's arch supports it.
+    _resolve_target_gpu(args, nodes=nodes_resolved)
+    check_geak_target(args, nodes=nodes_resolved)
 
     # Quantization prelude (one-shot, before any session/baseline work): if --quantize was passed, quantize the
     # source model now and rewrite args.model to the exported quantized model.
@@ -655,7 +622,7 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
     _apply_operator_supplied_paths(args, framework)
     if framework == "atom":
         _apply_atom_auto_tighten(args)
-    _resolve_target_gpu(args, framework)
+    _require_custom_entrypoint(framework, gpu_type=args.gpu_type)
 
     # ISL/OSL/CONC/TP/EP were settled and projected before _preflight; precision could not be, because it reads
     # the checkpoint and the model is only resolved above (issue #903).
@@ -699,53 +666,18 @@ async def _seed_fresh_session(args: argparse.Namespace, *, nodes_resolved: int) 
 
 @dataclass(frozen=True)
 class _AgentLineup:
-    """Which phases and which critic this run brings, once the toggles are read."""
+    """Which phases this run brings, once the toggles are read."""
 
     no_kernel: bool
     no_framework_agent: bool
-    critic_choice: str
-    critic_agent_root: Path | None
 
 
 def _resolve_agent_lineup(args: argparse.Namespace) -> _AgentLineup:
-    """Read the phase toggles and settle the critic backend before any backend is built.
-
-    An unreachable ``--critic-agent`` runtime aborts here rather than at the
-    first critic call, so the run does not pay for bring-up to find out.
-    """
+    """Read the phase toggles and print their banners."""
     no_kernel = getattr(args, "no_kernel", False)
     no_framework_agent = bool(getattr(args, "no_framework_agent", False))
     print_lineup_banners(args, no_kernel=no_kernel, no_framework_agent=no_framework_agent)
-    # Resolve critic backend + runtime root before _build_backends; abort rc=2 if --critic-agent runtime unreachable.
-    critic_choice = _resolve_critic_choice(args)
-    if critic_choice == "mock" and args.critic_protocol != "auto":
-        # The mock critic issues no review inference, so there is no transport for the flag to select.
-        print(
-            f"WARNING: --critic-protocol={args.critic_protocol} is ignored with the mock critic, "
-            "which performs no review inference.",
-            file=sys.stderr,
-        )
-    critic_agent_root: Path | None = None
-    if critic_choice == "agent":
-        critic_agent_root = _resolve_agent_root()
-        if critic_agent_root is None:
-            print(
-                f"ERROR: --critic-agent selected but critic-agent runtime not "
-                f"found.\n"
-                f"  Set ${_CRITIC_AGENT_ROOT_ENV} to the directory containing "
-                f"runtime/cli.py, or check the "
-                f"src/hyperloom/agents/critic/ install.\n"
-                f"  Bypass with --critic-mock.",
-                file=sys.stderr,
-            )
-            sys.exit(2)
-        _validate_agent_runtime(critic_agent_root)
-    return _AgentLineup(
-        no_kernel=no_kernel,
-        no_framework_agent=no_framework_agent,
-        critic_choice=critic_choice,
-        critic_agent_root=critic_agent_root,
-    )
+    return _AgentLineup(no_kernel=no_kernel, no_framework_agent=no_framework_agent)
 
 
 def _install_system_prompts(
@@ -768,9 +700,8 @@ def _install_system_prompts(
         framework=state.framework,
         objective=objective,
         max_minutes=int(round(float(args.max_hours) * 60)),
-        # The role record always names Claude; the deployment's provider shape is what actually decides, so read the
-        # transport off the built backend.
-        transport=getattr(coordinator.backends.get("orchestration"), "transport", TRANSPORT_TOOLS),
+        # The deployment's provider shape decides the transport, so read it off the built backend.
+        transport=getattr(coordinator.backends["orchestration"], "transport", TRANSPORT_TOOLS),
         benchmark_mode=str(getattr(state, "benchmark_mode", "") or ""),
         agentx_corpus_shape=state.agentx_corpus_shape,
         agentx_grading=state.grading,
@@ -781,7 +712,6 @@ def _install_system_prompts(
         or _build_orchestration_prompt(
             prompt_context, macro_cycle=macro_cycle, cycle_directive=directive, phase=state.phase
         ),
-        "critic": args.critic_prompt or _load_critic_prompt(),
     }
     import functools as _functools
 
@@ -801,17 +731,7 @@ def _print_backend_banner(args: argparse.Namespace, backends: dict[str, Any], li
         codex_model=args.codex_model,
     )
     kernel_str = "DISABLED" if lineup.no_kernel else "programmatic"
-    if lineup.critic_choice == "mock":
-        critic_str = "mock"
-    else:  # "agent"
-        # Read off the backend rather than re-derived from the environment: --critic-protocol can override that
-        # derivation, and the banner would then report the model of a transport this run is not using.
-        _review_protocol = backends["critic"].protocol
-        _review_model = args.claude_model if _review_protocol == "anthropic" else args.codex_model
-        critic_str = (
-            f"critic-agent(protocol={_review_protocol}, model={_review_model}, root={lineup.critic_agent_root})"
-        )
-    print(f"Backends        : orchestration={orchestration_str}, kernel={kernel_str}, critic={critic_str}")
+    print(f"Backends        : orchestration={orchestration_str}, kernel={kernel_str}")
     print(f"Max ticks       : {args.max_ticks or 'unlimited'} (budget = {args.max_hours}h)")
     print(f"Tick interval   : {args.tick_interval_sec}s")
     print()
@@ -909,7 +829,7 @@ async def _open_knowledge_plane(
 
     bind_state_file_to_session(session_dir)
     if nodes_resolved >= 2:
-        await asyncio.to_thread(_prepare_multi_node_state, args)
+        await asyncio.to_thread(_prepare_multi_node_state, args, session_dir)
     return knowledge_plane
 
 
@@ -928,10 +848,8 @@ def _build_run_objective(args: argparse.Namespace) -> Objective:
     return objective
 
 
-def _build_run_backends(
-    args: argparse.Namespace, intent: _ProviderIntent, lineup: _AgentLineup, session_dir: Path
-) -> dict[str, Any]:
-    """Build the LLM backends for the run's model routing and critic."""
+def _build_run_backends(args: argparse.Namespace, intent: _ProviderIntent, session_dir: Path) -> dict[str, Any]:
+    """Build the LLM backends for the run's model routing."""
     return _build_backends(
         ModelRouting(
             claude_model=args.claude_model,
@@ -939,11 +857,6 @@ def _build_run_backends(
             codex_follows_claude=intent.codex_follows_claude,
             claude_follows_codex=intent.claude_follows_codex,
             deepseek_model=llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_DEEPSEEK),
-        ),
-        CriticSetup(
-            choice=lineup.critic_choice,
-            agent_root=lineup.critic_agent_root,
-            protocol=args.critic_protocol,
         ),
         session_dir=session_dir,
     )
@@ -992,7 +905,6 @@ def _run_options(args: argparse.Namespace) -> RunOptions:
 
 async def _run_optimize(args: argparse.Namespace) -> int:
     """Run the ``optimize`` subcommand end to end."""
-    plug_manifest = resolve_plug_manifest(args)  # first: a refused flag must leave any session as it was
     nodes_resolved = _resolve_run_topology(args)
     _settle_custom_specialist_only(args)
     intent = await _prepare_run(args)
@@ -1007,7 +919,6 @@ async def _run_optimize(args: argparse.Namespace) -> int:
     session_dir = session.session_dir
     session_lock = session.session_lock
     manifest = session.manifest
-    plug_host = open_plug_host(plug_manifest, session_dir)
 
     # Recipe KB T0 anchor (after seed/restore for recipe_canonical_id, before Coordinator); skipped when --degraded-kb.
     recipe_kb_client = _bootstrap_recipe_kb(
@@ -1026,7 +937,7 @@ async def _run_optimize(args: argparse.Namespace) -> int:
     # T0 may have persisted warm-start state; preserve it before constructing the Coordinator.
     state = SharedState.load_or_init(session_dir)
 
-    backends = _build_run_backends(args, intent, lineup, session_dir)
+    backends = _build_run_backends(args, intent, session_dir)
     coordinator = _build_coordinator(args, state, backends, session_dir=session_dir, knowledge_plane=knowledge_plane)
     _initial_macro_cycle = int(getattr(coordinator.shared_state, "macro_cycle", 0) or 0)
     prompts = _install_system_prompts(coordinator, args, objective, lineup, macro_cycle=_initial_macro_cycle)
@@ -1044,11 +955,10 @@ async def _run_optimize(args: argparse.Namespace) -> int:
 
     stop_reason: str | None = None
     try:
-        with running_plug_host(plug_host):
-            stop_reason = await coordinator.run(
-                objective=objective,
-                options=_run_options(args),
-            )
+        stop_reason = await coordinator.run(
+            objective=objective,
+            options=_run_options(args),
+        )
     finally:
         await _close_optimize_run(coordinator, session_lock, session_dir, stop_reason)
 
@@ -1109,11 +1019,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "optimize":
         dump_thread_stacks_on_sigusr1()
         agent_isolation.announce_agent_isolation()  # before any agent runs: the WARNING and the report's line
-        # Resolve any --*-prompt that point at a file.
-        for attr in ("orch_prompt", "critic_prompt"):
-            v = getattr(args, attr)
-            if v and Path(v).exists():
-                setattr(args, attr, Path(v).read_text(encoding="utf-8"))
+        # Resolve an --orch-prompt that points at a file.
+        if args.orch_prompt and Path(args.orch_prompt).exists():
+            args.orch_prompt = Path(args.orch_prompt).read_text(encoding="utf-8")
         try:
             configure_benchmark(args)
             _load_custom_specialist_args(args)

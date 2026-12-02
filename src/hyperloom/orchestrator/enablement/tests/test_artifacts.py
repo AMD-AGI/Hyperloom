@@ -23,17 +23,14 @@ from hyperloom.inference_optimizer.breakdown.round_archive import (
     ROLE_SERVER_LOG,
     ROLE_SPECIALIST_RESULT,
 )
-from hyperloom.inference_optimizer.reference_script import ServingTarget
 from hyperloom.orchestrator.enablement.artifacts import (
     _FILE_SIZE_LIMIT,
     _LOG_TRUNCATION_NOTE,
     _SERVER_LOG_TAIL_LIMIT,
     snapshot_round,
-    write_setting_script,
 )
 from hyperloom.orchestrator.specialists.patch_safety import vet_patches
 from hyperloom.orchestrator.specialists import subprocess_harvest
-from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 
 
 def _res(**kw):
@@ -60,19 +57,17 @@ def test_applied_patch_is_copied(tmp_path):
     archive = snapshot_round(tmp_path, _res(patches_applied=[str(src / "001_fix.patch")]))
     dest = tmp_path / "reports" / "enablement" / "abc123" / "patches" / "001_fix.patch"
     assert dest.read_text() == "diff --git a/f b/f\n"
-    assert archive.to_list() == [{"path": "reports/enablement/abc123/patches/001_fix.patch", "role": ROLE_PATCH}]
+    assert archive.path_for(ROLE_PATCH) == "reports/enablement/abc123/patches/001_fix.patch"
 
 
-def test_every_patch_of_a_round_is_reported(tmp_path):
-    """A round applies any number of patches, and every one of them is reported."""
+def test_every_patch_of_a_round_is_archived(tmp_path):
     src = tmp_path / "runs" / "specialist" / "abc123" / "patches"
     src.mkdir(parents=True)
     for name in ("001_a.patch", "002_b.patch", "003_c.patch"):
         (src / name).write_text("diff\n", encoding="utf-8")
-    archive = snapshot_round(tmp_path, _res(patches_applied=[str(p) for p in sorted(src.iterdir())]))
-    assert [f["path"] for f in archive.to_list() if f["role"] == ROLE_PATCH] == [
-        f"reports/enablement/abc123/patches/{n}" for n in ("001_a.patch", "002_b.patch", "003_c.patch")
-    ]
+    snapshot_round(tmp_path, _res(patches_applied=[str(p) for p in sorted(src.iterdir())]))
+    archived = tmp_path / "reports" / "enablement" / "abc123" / "patches"
+    assert sorted(p.name for p in archived.iterdir()) == ["001_a.patch", "002_b.patch", "003_c.patch"]
 
 
 def test_unapplied_workspace_patch_is_preserved_as_evidence(tmp_path):
@@ -82,11 +77,9 @@ def test_unapplied_workspace_patch_is_preserved_as_evidence(tmp_path):
     evidence = b"diff\r\n"
     (src / "002_try.diff").write_bytes(evidence)
     archive = snapshot_round(tmp_path, _res())
-    assert archive.to_list() == [
-        {"path": "reports/enablement/abc123/attempted_patches/002_try.diff", "role": ROLE_PATCH_EVIDENCE}
-    ]
+    assert archive.path_for(ROLE_PATCH_EVIDENCE) == "reports/enablement/abc123/attempted_patches/002_try.diff"
     assert (tmp_path / archive.path_for(ROLE_PATCH_EVIDENCE)).read_bytes() == evidence
-    assert [f for f in archive.to_list() if f["role"] == ROLE_PATCH] == []
+    assert archive.path_for(ROLE_PATCH) == ""
 
 
 def test_specialist_result_and_prompt_are_copied(tmp_path):
@@ -247,7 +240,7 @@ def test_oversized_artifact_is_skipped(tmp_path):
     big.write_bytes(b"x" * (_FILE_SIZE_LIMIT + 1))
     archive = snapshot_round(tmp_path, _res(patches_applied=[str(big)]))
     assert not (tmp_path / "reports" / "enablement" / "abc123" / "patches" / "003_big.patch").exists()
-    assert archive.to_list() == []
+    assert archive.path_for(ROLE_PATCH) == ""
 
 
 def test_unsafe_task_id_is_refused(tmp_path):
@@ -257,8 +250,7 @@ def test_unsafe_task_id_is_refused(tmp_path):
 
 def test_round_without_a_specialist_is_skipped(tmp_path):
     """Phase-synthesised rounds carry no task id and would all collide."""
-    archive = snapshot_round(tmp_path, {"enablement": True, "status": "reverted", "reason": "artifact_unreadable"})
-    assert archive.to_list() == []
+    snapshot_round(tmp_path, {"enablement": True, "status": "reverted", "reason": "artifact_unreadable"})
     assert not (tmp_path / "reports" / "enablement").exists()
 
 
@@ -267,14 +259,6 @@ def _patch(tmp_path, rel, body="diff --git a/f b/f\n"):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(body, encoding="utf-8")
     return str(p)
-
-
-def _round(task_id, *patches, artifacts=()):
-    """One accepted enablement round for ``EnablementRound.kept_rounds``.
-
-    Mirrors the structure EnablementRound.push_kept_round writes.
-    """
-    return {"task_id": task_id, "patches": list(patches), "artifacts": list(artifacts)}
 
 
 def _collected_and_vetted_round(tmp_path, target, before, after):
@@ -328,47 +312,10 @@ def test_snapshot_does_not_readmit_vet_rejected_patch(tmp_path, target, before, 
 
     assert patch.read_bytes() == evidence
     assert archive.path_for(ROLE_SPECIALIST_RESULT)
-    assert [f for f in archive.to_list() if f["role"] == ROLE_PATCH] == []
+    assert archive.path_for(ROLE_PATCH) == ""
     archived_evidence = archive.path_for(ROLE_PATCH_EVIDENCE)
     assert archived_evidence == "reports/enablement/abc123/attempted_patches/manual.patch"
     assert (tmp_path / archived_evidence).read_bytes() == evidence
-
-
-@pytest.mark.parametrize(
-    ("target", "before", "after", "verdict"),
-    [
-        ("scratch/rebench/probe.py", "", "print('one-off probe')\n", "work_artifact"),
-        (
-            "runtime.py",
-            "# Original comment\nENABLED = True\n",
-            "# Revised comment\nENABLED = True\n",
-            "annotation_only",
-        ),
-    ],
-)
-def test_setup_only_round_does_not_install_rejected_scan_patch(tmp_path, target, before, after, verdict):
-    worktree, patch, kept, dropped = _collected_and_vetted_round(tmp_path, target, before, after)
-    assert kept == []
-    assert dropped[0]["verdict"] == verdict
-    setup = ["pip install local-runtime==1.0"]
-    result = _res(patches_applied=kept, setup_commands_applied=setup, framework_root=str(worktree))
-    snapshot_round(tmp_path, result)
-    en = EnablementRound()
-    en.framework_root = result["framework_root"]
-    en.setup_commands = result["setup_commands_applied"]
-    en.kept_rounds = [_round(result["specialist_task_id"], *result["patches_applied"])]
-    closure = {"interpreter": "/usr/bin/python3", "distributions": {"local-runtime": "1.0"}}
-    en.environment_closure = closure
-    en.environment_closure_baseline = {"interpreter": "/usr/bin/python3", "distributions": {"local-runtime": "0.9"}}
-
-    write_setting_script(tmp_path, en, "sglang", target=ServingTarget(model="/models/M"))
-
-    text = (tmp_path / "reports" / "enablement" / "enablement_setup.sh").read_text(encoding="utf-8")
-    assert setup[0] in text
-    assert "place_file" not in text
-    assert en.kept_rounds == [{"task_id": result["specialist_task_id"], "patches": [], "artifacts": []}]
-    assert not (tmp_path / "reports" / "enablement" / "setup_files").exists()
-    assert patch.is_file()
 
 
 @pytest.mark.parametrize(
@@ -396,7 +343,7 @@ def test_whole_file_artifact_is_archived_without_claiming_a_patch(tmp_path):
     target = tmp_path / "framework" / "configs" / "runtime.yaml"
     archive = snapshot_round(tmp_path, _res(artifacts_applied=[{"source": str(source), "target": str(target)}]))
     assert (tmp_path / archive.path_for(ROLE_ARTIFACT_SOURCE)).read_bytes() == content
-    assert [f for f in archive.to_list() if f["role"] == ROLE_PATCH] == []
+    assert archive.path_for(ROLE_PATCH) == ""
 
 
 def _git(*args):

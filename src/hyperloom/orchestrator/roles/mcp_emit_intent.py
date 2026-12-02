@@ -5,15 +5,13 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import logging
-from typing import Any, Callable, Iterable
+from typing import Any
 
 from hyperloom.inference_optimizer.protocol.intent import (
-    ALLOWED_VERDICTS,
-    EXTEND_LEASE_MAX_SEC,
     PAYLOAD_REQUIRED,
+    Intent,
     IntentType,
     IntentValidationError,
     validate_envelope,
@@ -30,54 +28,39 @@ from .mcp_sdk import build_sdk_mcp_server
 log = logging.getLogger(__name__)
 
 
-# Vocabulary a required-field name cannot carry on its own: closed value sets, numeric bounds, and the optional dials
-# each type honours.
+# Vocabulary a required-field name cannot carry on its own: closed value sets and the optional dials each type honours.
 _PAYLOAD_FIELD_NOTES: dict[IntentType, tuple[str, ...]] = {
-    IntentType.REVIEW_VERDICT: (f"verdict ∈ {'|'.join(sorted(ALLOWED_VERDICTS))}",),
-    IntentType.EXTEND_LEASE: (
-        f"extra_sec ≤ {EXTEND_LEASE_MAX_SEC} per call, repeatable while the task runs",
-        "reason is optional",
-    ),
+    IntentType.EXTEND_LEASE: ("reason is optional",),
     IntentType.PRUNE_BRANCH: ("scope ∈ family|queued",),
     IntentType.ALERT: ("severity ∈ low|medium|high",),
 }
 
 
-def _ordered_intents(allowed_intents: Iterable[IntentType]) -> list[IntentType]:
-    """Return the allowed types in :class:`IntentType` declaration order."""
-    allowed = set(allowed_intents)
-    return [t for t in IntentType if t in allowed]
-
-
-def payload_contract(allowed_intents: Iterable[IntentType]) -> str:
-    """Describe the required payload keys of each allowed intent type."""
+def payload_contract() -> str:
+    """Describe the required payload keys of each intent type."""
     parts: list[str] = []
-    for intent_type in _ordered_intents(allowed_intents):
+    for intent_type in IntentType:
         fields = PAYLOAD_REQUIRED.get(intent_type, ())
         parts.append(f"{intent_type.value}:{{{','.join(fields)}}}")
     return ", ".join(parts)
 
 
-def payload_constraints(allowed_intents: Iterable[IntentType]) -> str:
+def payload_constraints() -> str:
     """Describe the value sets and optional dials the required-key list cannot."""
     parts: list[str] = []
-    for intent_type in _ordered_intents(allowed_intents):
+    for intent_type in IntentType:
         for note in _PAYLOAD_FIELD_NOTES.get(intent_type, ()):
             parts.append(f"{intent_type.value}.{note}")
     return "; ".join(parts)
 
 
-def constraints_sentence(allowed_intents: Iterable[IntentType]) -> str:
-    """Render the constraints as a trailing sentence, or nothing at all."""
-    constraints = payload_constraints(allowed_intents)
-    return f" Constraints: {constraints}." if constraints else ""
+def constraints_sentence() -> str:
+    """Render the constraints as a trailing sentence."""
+    return f" Constraints: {payload_constraints()}."
 
 
-def build_intent_envelope_schema(allowed_intents: Iterable[IntentType]) -> dict[str, Any]:
-    """Render one role's intent contract as an OpenAI-strict JSON schema."""
-    ordered = _ordered_intents(allowed_intents)
-    if not ordered:
-        raise ValueError("build_intent_envelope_schema requires at least one allowed IntentType")
+def build_intent_envelope_schema() -> dict[str, Any]:
+    """Render the intent contract as an OpenAI-strict JSON schema."""
     return {
         "type": "object",
         "additionalProperties": False,
@@ -91,14 +74,14 @@ def build_intent_envelope_schema(allowed_intents: Iterable[IntentType]) -> dict[
                     "properties": {
                         "intent_type": {
                             "type": "string",
-                            "enum": [t.value for t in ordered],
+                            "enum": [t.value for t in IntentType],
                         },
                         "payload": {
                             "type": "string",
                             "description": (
                                 "The intent payload as a JSON object serialized into a string. "
-                                f"Required keys per intent_type: {payload_contract(ordered)}."
-                                f"{constraints_sentence(ordered)}"
+                                f"Required keys per intent_type: {payload_contract()}."
+                                f"{constraints_sentence()}"
                             ),
                         },
                     },
@@ -113,24 +96,19 @@ def build_intent_envelope_schema(allowed_intents: Iterable[IntentType]) -> dict[
 # No top-level required or anyOf/oneOf/allOf: the MCP layer validates against this schema before the handler runs,
 # and Claude Code's __unparsedToolInput wrapper carries neither key; the Messages API rejects top-level combinators,
 # and Claude Code can drop such a tool without an error. validate_emit_intent_input enforces both keys instead.
-def build_emit_intent_tool_input_schema(allowed_intents: Iterable[IntentType]) -> dict[str, Any]:
-    """Render one role's intent contract as the ``emit_intent`` tool input schema."""
-    ordered = _ordered_intents(allowed_intents)
-    if not ordered:
-        raise ValueError("build_emit_intent_tool_input_schema requires at least one allowed IntentType")
+def build_emit_intent_tool_input_schema() -> dict[str, Any]:
+    """Render the intent contract as the ``emit_intent`` tool input schema."""
     return {
         "type": "object",
         "properties": {
             "intent_type": {
                 "type": "string",
-                "enum": [t.value for t in ordered],
+                "enum": [t.value for t in IntentType],
             },
             "payload": {
                 "type": "object",
                 "description": (
-                    "Per-intent payload. Required keys per intent_type: "
-                    f"{payload_contract(ordered)}."
-                    f"{constraints_sentence(ordered)}"
+                    f"Per-intent payload. Required keys per intent_type: {payload_contract()}.{constraints_sentence()}"
                 ),
             },
             "__unparsedToolInput": {
@@ -157,161 +135,97 @@ _UNPARSED_TOOL_INPUT_KEY = "__unparsedToolInput"
 _EMIT_INTENT_TOP_LEVEL_KEYS = {"intent_type", "payload", _UNPARSED_TOOL_INPUT_KEY}
 
 
-def decode_emit_intent_input(raw_input: Any) -> tuple[dict[str, Any], str | None]:
-    """Decode a parser fallback and report why decoding failed.
+def _unwrap_unparsed_tool_input(tool_input: dict[str, Any]) -> dict[str, Any]:
+    """Return the input Claude Code's ``__unparsedToolInput`` wrapper holds; one that names its intent type is returned as it is.
 
-    Accepts the three shapes ``emit_intent`` tool input arrives in:
-
-    1. a native object (direct Anthropic API);
-    2. Claude Code's ``__unparsedToolInput.raw`` wrapper;
-    3. a JSON *string* envelope, as emitted by OpenAI-compatible / litellm
-       style proxies, optionally with ``payload`` itself stringified.
-
-    A caller that can see shape 3 hands it through unchanged: a non-dict input replaced
-    with ``{}`` would decode "successfully" to an empty intent and stall the
-    orchestrator with no error.
+    Raises:
+        IntentValidationError: The wrapper does not hold one JSON object.
     """
-    if isinstance(raw_input, str):
-        try:
-            raw_input = json.loads(raw_input)
-        except (TypeError, ValueError):
-            return {}, "emit_intent tool input string is not valid JSON"
-        if not isinstance(raw_input, dict):
-            return {}, "emit_intent tool input string did not decode to a JSON object"
-    if not isinstance(raw_input, dict):
-        return {}, f"emit_intent tool input must be an object, got {type(raw_input).__name__}"
-    payload = raw_input.get("payload")
-    if isinstance(payload, str):
-        try:
-            decoded_payload = json.loads(payload)
-        except (TypeError, ValueError):
-            decoded_payload = None
-        if isinstance(decoded_payload, dict):
-            raw_input = {**raw_input, "payload": decoded_payload}
-    if "intent_type" in raw_input or _UNPARSED_TOOL_INPUT_KEY not in raw_input:
-        return raw_input, None
-    wrapped = raw_input.get(_UNPARSED_TOOL_INPUT_KEY)
+    if "intent_type" in tool_input or _UNPARSED_TOOL_INPUT_KEY not in tool_input:
+        return tool_input
+    wrapped = tool_input[_UNPARSED_TOOL_INPUT_KEY]
     if not isinstance(wrapped, dict):
-        return raw_input, f"{_UNPARSED_TOOL_INPUT_KEY} must be an object"
+        raise IntentValidationError(f"emit_intent: {_UNPARSED_TOOL_INPUT_KEY} must be an object")
     raw = wrapped.get("raw")
     if not isinstance(raw, str) or not raw.strip():
-        return raw_input, f"{_UNPARSED_TOOL_INPUT_KEY}.raw must be a non-empty JSON object string"
+        raise IntentValidationError(
+            f"emit_intent: {_UNPARSED_TOOL_INPUT_KEY}.raw must be a non-empty JSON object string"
+        )
     try:
         parsed = json.loads(raw)
-    except (TypeError, ValueError):
-        return raw_input, f"{_UNPARSED_TOOL_INPUT_KEY}.raw is not valid JSON"
+    except ValueError as exc:
+        raise IntentValidationError(f"emit_intent: {_UNPARSED_TOOL_INPUT_KEY}.raw is not valid JSON") from exc
     if not isinstance(parsed, dict):
-        return raw_input, f"{_UNPARSED_TOOL_INPUT_KEY}.raw must decode to a JSON object"
-    return parsed, None
+        raise IntentValidationError(f"emit_intent: {_UNPARSED_TOOL_INPUT_KEY}.raw must decode to a JSON object")
+    return parsed
 
 
-def is_unparsed_tool_wrapper(raw_input: Any) -> bool:
-    """Whether ``input`` is Claude Code's wrapped unparsed tool JSON object.
+def validate_emit_intent_input(payload: dict[str, Any]) -> Intent:
+    """Validate one ``emit_intent`` tool input and return the intent it asks for.
 
-    The wrapper also arrives inside the JSON-*string* envelope that
-    OpenAI-compatible / litellm style proxies emit. Decoding that envelope here
-    keeps fallback detection — and therefore the retry deduplication in
-    :meth:`ClaudeBackend._invoke_and_collect` — in step with
-    :func:`decode_emit_intent_input`, which already accepts both shapes.
-    """
-    if isinstance(raw_input, str):
-        try:
-            raw_input = json.loads(raw_input)
-        except (TypeError, ValueError):
-            return False
-    if not isinstance(raw_input, dict):
-        return False
-    if "intent_type" in raw_input:
-        return False
-    wrapped = raw_input.get(_UNPARSED_TOOL_INPUT_KEY)
-    return isinstance(wrapped, dict) and isinstance(wrapped.get("raw"), str)
+    The input is a native object or Claude Code's ``__unparsedToolInput`` wrapper around one, the two shapes the
+    tool schema admits. The intent is built by :func:`validate_envelope`, the rule every transport's intents pass,
+    from the one-intent envelope of this call.
 
-
-def validate_emit_intent_input(
-    payload: dict[str, Any],
-    *,
-    allowed_intents: frozenset[IntentType] | None = None,
-) -> None:
-    """Eager single-intent validation, by the same rule the harvest will apply.
-
-    The eager path decides only the tool ack; :func:`validate_envelope` decides
-    whether the intent survives. A rule written twice here drifts — a null
-    required field was acked ``ok`` and then dropped by the harvest, leaving the
-    agent told it succeeded with nothing to retry on — so the eager path builds
-    the one-intent envelope and defers to that function.
-
-    ``allowed_intents`` refuses a type outside the emitting role while the agent
-    can still correct it in the same turn; the PolicyGate's role rule stays the
-    authority and denies the harvested intent all the same.
+    Raises:
+        IntentValidationError: The input is not one well-formed intent.
     """
     if not isinstance(payload, dict):
         raise IntentValidationError(f"emit_intent input must be an object, got {type(payload).__name__}")
     original_extra = set(payload) - _EMIT_INTENT_TOP_LEVEL_KEYS
     if original_extra:
         raise IntentValidationError(f"emit_intent input has unexpected keys: {sorted(original_extra)!r}")
-    coerced, decode_error = decode_emit_intent_input(payload)
-    if decode_error is not None:
-        raise IntentValidationError(f"emit_intent: {decode_error}")
+    coerced = _unwrap_unparsed_tool_input(payload)
     extra = set(coerced) - _EMIT_INTENT_TOP_LEVEL_KEYS
     if extra:
         raise IntentValidationError(f"emit_intent input has unexpected keys: {sorted(extra)!r}")
     if "intent_type" not in coerced or "payload" not in coerced:
         raise IntentValidationError("emit_intent input requires both 'intent_type' and 'payload'")
     try:
-        intent_type = IntentType(coerced["intent_type"])
+        IntentType(coerced["intent_type"])
     except ValueError as exc:
         raise IntentValidationError(f"emit_intent: unknown intent_type {coerced['intent_type']!r}") from exc
-    if allowed_intents is not None and intent_type not in allowed_intents:
-        raise IntentValidationError(
-            f"emit_intent: this role cannot emit intent_type {intent_type.value!r}; "
-            f"allowed: {', '.join(t.value for t in _ordered_intents(allowed_intents))}"
-        )
     if not isinstance(coerced["payload"], dict):
         raise IntentValidationError(
             f"emit_intent: 'payload' must be an object, got {type(coerced['payload']).__name__}"
         )
-    validate_envelope({"intents": [{"intent_type": coerced["intent_type"], "payload": coerced["payload"]}]})
+    return validate_envelope({"intents": [{"intent_type": coerced["intent_type"], "payload": coerced["payload"]}]})[0]
 
 
-async def _emit_intent_handler(
-    args: dict[str, Any],
-    allowed_intents: frozenset[IntentType] | None = None,
-) -> dict[str, Any]:
-    """Default handler — validate then ack; errors return is_error=True."""
-    try:
-        validate_emit_intent_input(args, allowed_intents=allowed_intents)
-    except IntentValidationError as exc:
-        log.info("emit_intent rejected: %s", exc)
-        return {
-            "content": [{"type": "text", "text": f"validation_error: {exc}"}],
-            "is_error": True,
-        }
-    return {"content": [{"type": "text", "text": "ok"}]}
+def build_emit_intent_server(sdk: Any, accepted: list[Intent]) -> Any:
+    """Build the in-process MCP server exposing ``emit_intent`` for one attempt of a turn.
 
+    The tool's answer and the intent's fate are one decision: a call answered ``ok`` has appended its intent to
+    ``accepted``, and a call answered with an error has appended nothing. The Coordinator routes ``accepted`` once
+    the turn has ended.
 
-def build_emit_intent_server(
-    *,
-    sdk_module: Any | None = None,
-    tool_factory: Callable[..., Any] | None = None,
-    server_factory: Callable[..., Any] | None = None,
-    allowed_intents: Iterable[IntentType] | None = None,
-) -> Any | None:
-    """Build the in-process MCP server config exposing ``emit_intent``.
+    Args:
+        sdk: The imported ``claude_agent_sdk`` module.
+        accepted: The attempt's intents, in the order the calls were answered.
 
-    ``allowed_intents`` scopes the tool to the emitting role: the schema offers
-    only those types and the handler refuses any other. ``None`` offers
-    every type.
+    Returns:
+        The SDK's server config, for ``ClaudeAgentOptions.mcp_servers``.
     """
-    allowed = frozenset(IntentType if allowed_intents is None else allowed_intents)
+
+    async def _emit_intent(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            intent = validate_emit_intent_input(args)
+        except IntentValidationError as exc:
+            log.info("emit_intent rejected: %s", exc)
+            return {
+                "content": [{"type": "text", "text": f"validation_error: {exc}"}],
+                "is_error": True,
+            }
+        accepted.append(intent)
+        return {"content": [{"type": "text", "text": "ok"}]}
+
     tool = (
         EMIT_INTENT_TOOL_NAME,
         EMIT_INTENT_TOOL_DESCRIPTION,
-        build_emit_intent_tool_input_schema(allowed),
-        functools.partial(_emit_intent_handler, allowed_intents=allowed),
+        build_emit_intent_tool_input_schema(),
+        _emit_intent,
     )
-    return build_sdk_mcp_server(
-        MCP_SERVER_NAME, [tool], sdk_module=sdk_module, tool_factory=tool_factory, server_factory=server_factory
-    )
+    return build_sdk_mcp_server(sdk, MCP_SERVER_NAME, [tool])
 
 
 __all__ = [
@@ -322,8 +236,6 @@ __all__ = [
     "build_emit_intent_server",
     "build_emit_intent_tool_input_schema",
     "build_intent_envelope_schema",
-    "decode_emit_intent_input",
-    "is_unparsed_tool_wrapper",
     "payload_contract",
     "validate_emit_intent_input",
 ]

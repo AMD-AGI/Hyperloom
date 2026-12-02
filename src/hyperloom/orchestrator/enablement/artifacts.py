@@ -6,15 +6,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from hyperloom_common.coerce import first_text
 from hyperloom_common.io import WriteOptions, atomic_write_text
 from hyperloom_common.fs_utils import read_bytes_nofollow, regular_files_nofollow
-from hyperloom.inference_optimizer.grid_server_args import strip_benchmark_harness_flags
-from hyperloom.inference_optimizer.reference_script import ServingTarget
 from hyperloom.inference_optimizer.session.session_paths import (
-    enablement_dir,
     enablement_round_dir,
     runs_dir,
 )
@@ -29,9 +26,6 @@ from hyperloom.inference_optimizer.breakdown.round_archive import (
     ROLE_SPECIALIST_RESULT,
     RoundArchive,
 )
-
-if TYPE_CHECKING:
-    from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
 
 # A patch is a few KB; anything this large is a stray build output and would eat into the archive's per-session
 # budget.
@@ -161,38 +155,4 @@ def snapshot_round(session_dir: str | Path, res: dict[str, Any]) -> RoundArchive
     return archive
 
 
-def write_setting_script(
-    session_dir: str | Path,
-    enablement: "EnablementRound",
-    framework: str,
-    *,
-    target: ServingTarget = ServingTarget(),
-) -> str:
-    """Write ``reports/enablement/enablement_setting.sh`` and the setup script it runs.
-
-    The setup lives in ``enablement_setup.sh``, which starts no server, so the
-    environment can be reproduced on its own; this script runs it and then
-    launches with the accepted envs and server args.
-    """
-    from hyperloom.inference_optimizer.reference_script import LaunchSettings, render_reference_script
-
-    from .setup_script import SETUP_SCRIPT_NAME, write_setup_script
-
-    write_setup_script(session_dir, enablement)
-    accepted_cfg = dict(enablement.accepted_config or {})
-    text = render_reference_script(
-        framework=framework,
-        launch=LaunchSettings(
-            # The accepted config can carry a harness flag the measurement ran with; an exported recipe must not.
-            server_args=strip_benchmark_harness_flags(str(accepted_cfg.get("extra_server_args") or "").strip()),
-            envs={str(k): str(v) for k, v in (accepted_cfg.get("extra_envs") or {}).items()},
-        ),
-        target=target,
-        setup_script=SETUP_SCRIPT_NAME,
-    )
-    out = enablement_dir(Path(session_dir)) / "enablement_setting.sh"
-    atomic_write_text(out, text, options=WriteOptions(make_parents=True, mode=0o700))
-    return str(out.relative_to(session_dir))
-
-
-__all__ = ["snapshot_round", "write_setting_script"]
+__all__ = ["snapshot_round"]

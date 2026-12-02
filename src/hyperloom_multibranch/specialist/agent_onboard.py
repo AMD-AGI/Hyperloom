@@ -1,15 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The onboarding model of an autonomous branch's preflight: one headless run of the specialist's Claude CLI, or of
-the DeepSeek Harness.
+"""The onboarding model of an autonomous branch's preflight: one headless run of the specialist's CLI.
 
 The CLI reads the agent's checkout and answers. A third-party checkout is untrusted, so the run is the one its backend
 gives that only reads (:mod:`~hyperloom_multibranch.specialist.backends`): nothing it runs may write or execute what
-the checkout holds.
-
-Each run streams to a log of its own beside the checkout, which is what its spend is read from (:mod:`llm_usage`, as
-a specialist launch's is) and what a reader goes to when onboarding failed. A run that exits non-zero, outlives its timeout or answers with an error raises
+the checkout holds. Each run streams to a log of its own beside the checkout, which is what its spend is read from
+(:mod:`llm_usage`, as a specialist launch's is) and what a reader goes to when onboarding failed. A run that exits non-zero, outlives its timeout or answers with an error raises
 :class:`~hyperloom_multibranch.specialist.agent_onboarding.AttemptFailed`, so it fails that attempt and the next one
 asks again; one whose model call the gateway refused says so with the gateway's words, and raises
 :class:`~hyperloom_multibranch.specialist.agent_onboarding.ModelRefused` when asking again cannot help. One whose call

@@ -24,7 +24,7 @@ class AgentBackend(ABC):
     """One agent CLI a specialist can run. What is defined here is true of a CLI that is a program of its own, found
     on ``PATH``, that takes message after message and needs nothing added to its environment."""
 
-    #: The name ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` selects the backend by, which is also its program's.
+    #: The name the backend is selected by, which is also its program's.
     name: ClassVar[str]
     #: Whether one CLI takes message after message on its stdin.
     interactive: ClassVar[bool] = True

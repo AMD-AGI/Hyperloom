@@ -11,7 +11,6 @@ import io
 import json
 import os
 import re
-import secrets
 import signal
 import subprocess
 import sys
@@ -590,7 +589,7 @@ async def _lands_a_source_change(tmp_path, monkeypatch, command: AgentCommand, e
     def blackboard_for(branch: str) -> LocalBlackboard:
         return LocalBlackboard(blackboard_root, Writer(Role.SPECIALIST_RUNTIME, branch, branch))
 
-    server = McpServer(McpServerConfig(host_token=secrets.token_hex(16)), campaign="e2e")
+    server = McpServer(McpServerConfig(), campaign="e2e")
     setup = AgentSetup(
         command=command,
         role=role_prompt(RoleWorkload("qwen3-8b on vllm, TP 1, ISL 1024, OSL 1024, concurrency 64")),

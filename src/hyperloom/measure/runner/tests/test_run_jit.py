@@ -31,6 +31,8 @@ from hyperloom.measure import farm as farm_module
 from hyperloom.measure import local, signing
 from hyperloom.measure.jit.publish import STAGING_PATH, publish_contributions
 from hyperloom.measure.jit.store import DirJitStore
+from hyperloom.measure.jit import serve as jit_serve
+from hyperloom.measure.jit_kinds import KINDS
 from hyperloom.sandbox.socket import DirEntry
 from hyperloom.measure.jit.tests.triton_cache import find_kernel, get_group
 from hyperloom.measure.farm import NativeModule
@@ -39,13 +41,15 @@ from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner import jit as runner_jit
 from hyperloom.measure.runner import own_jit
 from hyperloom.measure.runner import run as run_module
+from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
+from hyperloom.measure.spec import MeasurementSpec
+from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
 from hyperloom.measure.runner.tests.test_run import (  # noqa: F401 - fixtures
     POINT,
     _blob,
     _go,
     _sheet,
-    _snapshot,
     env,
     key,
     runner,
@@ -195,7 +199,6 @@ class Rig:
         envs: dict | None = None,
         roots: list | None = None,
         benchmark: dict | None = None,
-        runtime: dict | None = None,
         **changes,
     ) -> dict:
         point = {
@@ -206,7 +209,7 @@ class Rig:
             }
         }
         text = yaml.safe_dump(point)
-        environment = {"roots": roots or [], "runtime": runtime, "blob_root": "/b"}
+        environment = {"roots": roots or [], "runtime": None, "blob_root": "/b"}
         return _sheet(
             config=[{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()}],
             environment=environment,
@@ -302,6 +305,32 @@ def test_the_second_test_hits_the_cache_the_first_filled_and_builds_nothing(rig)
     assert status["message"] == ""
     names = [phase.name for phase in second.timing.phases]
     assert "jit_cache" in names and names.index("jit_cache") < names.index("kernel_tables")
+
+
+def test_a_runner_the_host_serves_asks_for_its_keys_and_hits_what_it_was_served_without_reading_the_store(rig) -> None:
+    """No ``HYPERLOOM_JIT_CACHE``: the host offered the cache, the runner asks for the keys it computed before any server
+    starts, and its session reads only what was served into the sandbox (the host answered ahead here)."""
+    first, _, first_run = rig.run("first", _arm(rig))
+    rig.publish(first_run, first)
+    arm = _arm(rig)
+
+    def served_sheet(run: Path) -> dict:
+        inbox = run / "in" / "jit-cache"
+        inbox.mkdir(parents=True)
+        (inbox / "SERVING").write_bytes(b"")
+        for kind in KINDS:
+            packed = jit_serve.pack(rig.store, kind, _keys(first)[kind.name])
+            for name, data in jit_serve.served_files(kind, packed):
+                (inbox / name).write_bytes(data)
+        (inbox / "DONE").write_bytes(b"")
+        return arm(run)
+
+    second, status, second_run = rig.run("second", served_sheet, cache=False)
+
+    wanted = jit_serve.parse_want((second_run / "out" / "jit-want.json").read_bytes())
+    assert {kind.name: key for kind, key in wanted} == _keys(first), "it asked for the keys it computed"
+    assert _states(second) == dict.fromkeys(STATES, "hit") and second.jit_cache.builds_seen == 0
+    assert not list((second_run / "in" / "jit-cache").glob("*.tar*")), "the served parts are removed once unpacked"
 
 
 def test_a_sandbox_with_a_home_and_a_scratch_directory_of_its_own_finds_the_cache_another_one_filled(rig) -> None:
@@ -475,18 +504,6 @@ def test_a_meta_directory_the_server_inherits_is_kept_and_one_the_test_unsets_is
     assert _pinned_meta_directory(rig) is None, "the test's own process variables name one"
     rig.run("unset", _arm(rig, roots=_aiter_patch(rig), unset_envs=["AITER_META_DIR"]), extra_env=inherited)
     assert str(_pinned_meta_directory(rig)).endswith(_FARM_META), "the test removes it, so the server would find none"
-
-
-def test_a_runtime_snapshot_is_part_of_the_aiter_key_because_the_sources_outside_the_package_are_in_it(rig) -> None:
-    base, _, _ = rig.run("base", _arm(rig))
-
-    def with_snapshot(run: Path) -> dict:
-        snapshot, manifest = _snapshot(run)
-        return rig.sheet(run, runtime={"snapshot": snapshot, "manifest_sha256": manifest})
-
-    snapped, _, _ = rig.run("snapped", with_snapshot)
-
-    assert _keys(snapped)["aiter_jit"] != _keys(base)["aiter_jit"] and _keys(snapped)["triton"] == _keys(base)["triton"]
 
 
 def test_a_tuned_table_is_keyed_by_its_content_not_by_where_it_is(rig) -> None:
@@ -679,3 +696,13 @@ def test_without_the_cache_variable_a_test_builds_cold_even_when_the_store_holds
     assert rig.grid.triton_found == [False], f"{JIT_CACHE_ENV} unset: Triton compiled the kernel itself"
     assert BUILD_LOG in (second_run / "out" / "files" / "variant_0" / "server.log").read_text(encoding="utf-8")
     assert second.jit_cache is None and status["message"] == "", "no cache, no note: a cold build is not a failure"
+
+
+def test_the_cache_is_keyed_by_the_arch_the_card_reports_else_by_that_of_the_sheet_s_card() -> None:
+    sheet = MeasurementSpec.from_document(_sheet())
+    machine_card = dataclasses.replace(MI355X_CARD, gfx="gfx942")
+    without_card = MeasurementSpec.from_document(_sheet(hardware={**_sheet()["hardware"], "card": None}))
+
+    assert runner_jit.card_arch(sheet, GpuFacts(0, machine_card, None, None)) == "gfx942"
+    assert runner_jit.card_arch(sheet, None) == MI355X_CARD.gfx
+    assert runner_jit.card_arch(without_card, None) is None

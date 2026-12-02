@@ -82,6 +82,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLog
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
     AgentRecords,
+    BlackboardError,
     BranchLogStore,
     Inbox,
     LearningStore,
@@ -109,10 +110,11 @@ from hyperloom_multibranch.specialist.following import (
     reroot_requested,
 )
 from hyperloom_multibranch.specialist.judging import NOTICE, left_unjudged
-from hyperloom_multibranch.specialist.llm_usage import launch_cost, launch_usage
+from hyperloom_multibranch.specialist.llm_usage import launch_cost, launch_usage, tokens_beyond
 from hyperloom_multibranch.specialist.prompts import (
     IntegrationHeads,
     Resume,
+    brief_not_rebuilt,
     idle_resume_message,
     integration_section,
     launch_prompt,
@@ -203,8 +205,8 @@ class DevLeaseHolder(Protocol):
 @dataclass(frozen=True)
 class AgentCommand:
     """The agent CLI a specialist runs: the ``executable`` and ``model`` of one of
-    :data:`~hyperloom_multibranch.specialist.backends.BACKENDS`, which says everything that differs from one CLI to
-    another (:attr:`cli`)."""
+    :data:`~hyperloom_multibranch.specialist.backends.BACKENDS`, which says how that CLI is found and started
+    (:attr:`cli`)."""
 
     backend: str
     executable: str
@@ -213,7 +215,8 @@ class AgentCommand:
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:
-            raise ValueError(f"a specialist runs claude, codex or deepseek, not {self.backend!r}")
+            *names, last = BACKENDS
+            raise ValueError(f"a specialist runs {', '.join(names)} or {last}, not {self.backend!r}")
 
     @property
     def cli(self) -> AgentBackend:
@@ -313,6 +316,7 @@ class AgentSession:
         self._handle: AgentHandle | None = None
         self._beat: Beat | None = None
         self._recorded: Mapping[str, TokenCounts] = {}
+        self._launch_resumed = False
         self._requested: frozenset[str] = frozenset()
 
     async def preflight(self) -> None:
@@ -453,7 +457,7 @@ class AgentSession:
             await asyncio.to_thread(self._write_cli, launch.cli)
         spec = await asyncio.to_thread(self._spec, grant, launch)
         clock, started = self._setup.clock, self._setup.clock()
-        self._recorded = {}
+        self._recorded, self._launch_resumed = {}, launch.resumed
         if self._setup.command.interactive:
             launch.turns = TurnLog(self._place.workspace / PROCESS_LOG_NAME)
         handle = self._handle = await self._setup.runner.launch(spec)
@@ -759,20 +763,21 @@ class AgentSession:
                 await asyncio.wait_for(self._stopped.wait(), self._setup.poll_seconds)
 
     async def _briefed(self, head: str) -> SessionStart:
-        """The start a launch at ``head`` shows: its brief rebuilt there, or the first one when that fails."""
+        """The start a launch at ``head`` shows: its brief rebuilt there, or, when that fails, the first one marked as not
+        rebuilt so the agent knows it does not show what changed since."""
         if self._setup.briefs is None:
             return self._start
         branch = self._start.branch
         try:
             brief = await self._setup.briefs(branch, head)
-        except Exception:
+        except (BlackboardError, OSError) as exc:  # the blackboard could not be read, or the learning log written
             logger.warning(
                 "the brief of %s could not be rebuilt at %s; the launch shows the first one",
                 branch,
                 head,
                 exc_info=True,
             )
-            return self._start
+            brief = brief_not_rebuilt(self._start.task.brief, head, exc)
         return replace(self._start, task=replace(self._start.task, brief=brief))
 
     def _spec(self, grant: SpecialistGrant, launch: _Launch) -> AgentLaunchSpec:
@@ -847,11 +852,9 @@ class AgentSession:
 
     async def _record_cost(self) -> None:
         """Record what the launch used since its last record."""
-        used = await asyncio.to_thread(launch_usage, self._place.workspace / PROCESS_LOG_NAME)
-        added = {
-            model: _less(counts, self._recorded.get(model, TokenCounts())) for model, counts in used.tokens.items()
-        }
-        added = {model: counts for model, counts in added.items() if counts != TokenCounts()}
+        log = self._place.workspace / PROCESS_LOG_NAME
+        used = await asyncio.to_thread(launch_usage, log, resumed=self._launch_resumed)
+        added = tokens_beyond(used.tokens, self._recorded)
         if not added:
             return
         self._recorded = used.tokens
@@ -1002,10 +1005,6 @@ class TurnLog:
             row.get("stop_reason", "")
         )
         self.context_exceeded = self.context_exceeded or (erred and too_long)
-
-
-def _less(counts: TokenCounts, earlier: TokenCounts) -> TokenCounts:
-    return TokenCounts(*(max(0, getattr(counts, item.name) - getattr(earlier, item.name)) for item in fields(counts)))
 
 
 def _describe(status: AgentStatus, seconds: float) -> str:
