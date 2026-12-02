@@ -162,7 +162,6 @@ def test_the_enablement_playbook_says_which_rung_is_kept_exactly_under_no_source
     domain = get_domain("enablement_specialist")
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id="gap.enablement.example",
         gap_symptom="example symptom",
         gap_layer=domain.layer,
@@ -712,7 +711,6 @@ def test_a_patch_mode_mandate_says_only_configuration_is_kept_exactly_under_no_s
     domain = get_domain("serving_specialist")
     inp = SpecialistPromptInputs(
         domain=domain,
-        max_turns=4,
         gap_canonical_id="gap.serving.example",
         gap_symptom="example symptom",
         framework="vllm",

@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors.integrate import _integrate_apply as integrate_apply
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
 from hyperloom.orchestrator.actions.executors import _multi_node_env
 from hyperloom.orchestrator.actions.executors import _setup_replay
@@ -69,7 +68,7 @@ def _nothing_runs(monkeypatch, tmp_path):
         "get_adapter",
         lambda _framework: SimpleNamespace(
             build_stack_action=lambda _request: EnablementStackAction(
-                framework="vllm", gap_id="gap.test", capability="missing_model_arch"
+                framework="vllm", capability="missing_model_arch"
             ),
             provision=_forbidden,
             probe=_forbidden,
@@ -86,9 +85,7 @@ def framework_tree(tmp_path: Path) -> Path:
 
 
 def _state(*, no_source_changes: bool = True, **fields: Any) -> SharedState:
-    state = SharedState(no_source_changes=no_source_changes, framework="vllm", **fields)
-    state.record_specialist_patch_verdict(_SPEC, "approve")
-    return state
+    return SharedState(no_source_changes=no_source_changes, framework="vllm", **fields)
 
 
 def _specialist(session_dir: Path, *, patches: list[str] = (), **done: Any) -> Path:
@@ -176,7 +173,6 @@ async def test_an_upstream_pr_port_is_skipped(tmp_path, framework_tree, monkeypa
 
     monkeypatch.setattr(_integrate_resolve, "materialize_candidate_patches", materialize)
     state = _state()
-    state.record_specialist_patch_verdict("https://github.com/vllm-project/vllm/pull/1", "approve")
     result = await _integrate(
         session,
         state,
@@ -290,8 +286,7 @@ def test_an_enablement_round_with_only_flags_passes_the_gate(tmp_path):
     assert source_change_skip(attempt, params, tmp_path) is None
 
 
-async def test_without_the_flag_a_patch_is_applied(tmp_path, framework_tree, monkeypatch):
-    monkeypatch.setattr(integrate_apply, "_candidate_mutation_roots", lambda **_kwargs: [])
+async def test_without_the_flag_a_patch_is_applied(tmp_path, framework_tree):
     session = tmp_path / "session"
     _specialist(session, patches=[_PATCH])
     result = await _integrate(
