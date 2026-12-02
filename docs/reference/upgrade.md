@@ -483,6 +483,44 @@ Every runner that writes a v2 manifest already writes both; a manifest without
 them is now refused as invalid instead of being read as one an older runner
 signed. A tool that writes result manifests must write both fields.
 
+### Required: unread result-manifest and resource fields and duplicate Python contracts are removed
+
+Nothing inside Hyperloom read any of these. A removed document field is no
+longer written; importing a removed name fails with `ImportError`, and passing
+or reading a removed attribute fails with `TypeError` or `AttributeError`.
+
+- The result manifest (`measurement_result.v2`) no longer carries
+  `runner.ecc_delta` or `timing.runner_started_unix`,
+  `timing.spec_received_unix`, `timing.server_ready_unix`,
+  `timing.finished_unix`, `timing.jit_compile_sec` and
+  `timing.model_load_sec`; `timing` holds only `phases`. The schema keeps its
+  version and marks these keys deprecated, and a manifest an older runner
+  signed with them still loads, the keys ignored. For the time a test spent,
+  read `timing.phases`; for its compile seconds, read
+  `jit_cache.jit_compile_sec`. In Python, `hyperloom.measure.manifest.EccDelta`,
+  `RunnerFacts.ecc_delta` and those six `Timing` attributes are gone.
+- A `specialist_resources` record in the session's `agents/resources.jsonl`
+  (and in the breakdown's `specialist_resources`) no longer carries
+  `worktree_disk_bytes` or `selfcheck_venv_disk_bytes`: the agent runner
+  measured paths under the agent's workspace that no launch creates, so both
+  were always `null`. Records written before still carry them.
+  `hyperloom.orchestrator.specialists.resources.dir_usage_bytes`, which only
+  they used, is gone, with no replacement.
+- `hyperloom.measure.jit.native.laying.NamedBuild` is gone, and
+  `hyperloom.measure.spec` no longer defines a `BuildRef` of its own: use
+  `hyperloom.measure.jit.native.needs.BuildRef` (the same three fields,
+  `root_id`, `key` and `manifest_sha256`), which `spec.Environment.builds`,
+  `CompiledEnvironment.build_refs` and `sheet_builds` now hold and take.
+  `spec.BuildRef` still imports, as that same class, but `BuildRef.parse` is
+  gone; parse a sheet with `MeasurementSpec` or `Environment.parse`.
+- `hyperloom.measure.jit.session.Contribution` and `KindReport` are gone:
+  `JitCacheReport.kinds` holds `hyperloom.measure.manifest.JitKindFacts`,
+  whose `contribution` is a `JitContribution`, with the same fields;
+  `KindReport.document()` is `JitKindFacts.to_document()`.
+- `hyperloom.measure.runner.jit.ColdStart` and `cold_start` are gone: use
+  `server_builds(files)`, which returns the `BuildLog` that was
+  `ColdStart.builds`.
+
 ### Required: `hyperloom session report` is removed
 
 `hyperloom session report` (and `python -m
@@ -855,6 +893,26 @@ the removed outputs should stop.
   `short_prompt_check` and `short_prompt_touch` entries keep their ids and
   now say when the long-context check runs. Their `max_new_tokens` and
   `phase_cap_sec` names are no longer read and may be dropped.
+
+### Required: an AgentX test runs no long-context check; the check server is removed
+
+The local backend no longer runs a long-context check on an AgentX test. An
+instruction sheet that carries `procedure.long_context` for an AgentX point
+now records the check as not held (its prompts `not_run`), as before the
+check server was added, instead of asking the measured server or booting a
+real-acceptance check server. The toolbox never planned that check for an
+AgentX campaign, so only a hand-written sheet changes; the InferenceX
+long-context check is unchanged.
+
+These names are removed:
+
+| Removed | Replacement |
+| --- | --- |
+| `LongContextResult.server`, and `server` in a test's `long_context/outputs.json` | None: the only check that still runs, the InferenceX one, always asks the test's held server. A file an earlier build wrote with `"server": "held"` still loads, the key ignored; one with `"server": "real_acceptance"`, which only a check server wrote, is refused. |
+| `hyperloom.contracts.long_context.LONG_CONTEXT_HELD`, `LONG_CONTEXT_REAL_ACCEPTANCE`, `LONG_CONTEXT_SERVERS` | None. |
+| `hyperloom.measure.long_context.rounds.CheckServer`, and `run_long_context(..., server=CheckServer(served_context, kind))` | `run_long_context(..., served_context=...)`, the context the point's launch serves (`None` when it states none). |
+| InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
+| `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 

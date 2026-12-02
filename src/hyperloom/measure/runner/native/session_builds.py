@@ -53,7 +53,7 @@ from hyperloom.measure.runner.native.isolated import build_cpus
 from hyperloom.measure.runner.native.planning import NativeSite
 from hyperloom.measure.runner.native.recipes import native_recipes
 from hyperloom.measure.farm import FarmError, build_farm, built_roots
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, sheet_builds
+from hyperloom.measure.jit.native.laying import NativeLayError, sheet_builds
 from hyperloom.measure.runner.native.session import (
     NativeBuildSession,
     component_checkout,
@@ -184,8 +184,7 @@ def lay_executables(
     laid = farm_dir / component / "bin"
     if laid.is_dir():
         return laid
-    named = tuple(NamedBuild(ref.root_id, ref.key, ref.manifest_sha256) for ref in environment.build_refs)
-    builds = sheet_builds(named, session.store, session.planner.site.machine.image_digest)
+    builds = sheet_builds(environment.build_refs, session.store, session.planner.site.machine.image_digest)
     roots = [SpecEnvRoot.parse(root.to_document(), "environment.roots") for root in environment.roots]
     staged = Path(tempfile.mkdtemp(prefix=f".{key[:16]}.", dir=_directory(farms)))
     farm = build_farm(built_roots(roots, builds), staged, python=sys.executable, read_blob=_no_blob)

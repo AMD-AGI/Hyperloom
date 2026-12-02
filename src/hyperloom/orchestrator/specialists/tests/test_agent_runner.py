@@ -292,8 +292,6 @@ async def test_collect_of_a_running_session_is_refused(tmp_path: Path) -> None:
 
 async def test_resource_records_are_complete_and_appended(tmp_path: Path) -> None:
     ws = tmp_path / "w"
-    (ws / "worktree").mkdir(parents=True)
-    (ws / "worktree" / "big.bin").write_bytes(b"x" * 50000)
     cgroup = tmp_path / "cg"
     write_cgroup(cgroup, memory_max="4294967296", peak="1000000", oom=0, cpu_max="400000 100000")
     code = "import pathlib, time\nx = bytearray(20_000_000)\ntime.sleep(0.4)\npathlib.Path('specialist_done.json').write_text('{}')\n"
@@ -306,8 +304,7 @@ async def test_resource_records_are_complete_and_appended(tmp_path: Path) -> Non
     assert specialist["kind"] == "specialist_resources"
     assert specialist["task_id"] == "task-1" and specialist["backend"] == "claude" and specialist["location"] == "local"
     assert specialist["peak_rss_bytes"] >= 20_000_000
-    assert specialist["worktree_disk_bytes"] >= 50000
-    assert specialist["selfcheck_venv_disk_bytes"] is None
+    assert "worktree_disk_bytes" not in specialist and "selfcheck_venv_disk_bytes" not in specialist
     assert specialist["concurrent_specialists_at_start"] == 1
     assert specialist["ended_by"] == "normal"
     assert specialist["wall_seconds"] > 0

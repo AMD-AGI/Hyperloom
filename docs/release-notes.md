@@ -20,6 +20,21 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **Fields and Python names nothing read are removed.** A result manifest no
+  longer carries `runner.ecc_delta` or the six `timing` fields besides
+  `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
+  `finished_unix`, `jit_compile_sec`, `model_load_sec`); the
+  `measurement_result.v2` schema marks them deprecated, and a manifest an
+  older runner signed with them still loads, the keys ignored. A
+  `specialist_resources` record drops `worktree_disk_bytes` and
+  `selfcheck_venv_disk_bytes`, which were always `null`. The three copies of a
+  ready build's name are one, `hyperloom.measure.jit.native.needs.BuildRef`
+  (`laying.NamedBuild` is gone, `spec.BuildRef` is that class and loses
+  `parse`), and `hyperloom.measure.jit.session.Contribution` and `KindReport`
+  give way to
+  `hyperloom.measure.manifest.JitContribution` and `JitKindFacts`;
+  `manifest.EccDelta`, `resources.dir_usage_bytes` and `runner.jit.ColdStart`
+  and `cold_start` are gone too. See [Upgrade](reference/upgrade.md).
 - **A session is resumed by the release that wrote it.** `optimize
   --resume-from`, `recover`, `hyperloom-multibranch run --resume` and
   `final-only`, a restart of a hosted run and `forge-loop --resume` are not
@@ -47,6 +62,18 @@ it.
   ignored. The rule pack's `short_prompt_check` and `short_prompt_touch`
   entries keep their ids and now say when the long-context check runs; their
   `max_new_tokens` and `phase_cap_sec` names are no longer read. See
+  [Upgrade](reference/upgrade.md).
+- **An AgentX test runs no long-context check; its check server is
+  removed.** The toolbox never planned that check for an AgentX campaign, so
+  the real-acceptance server it would have booted never ran. A hand-written
+  sheet that carries `procedure.long_context` for an AgentX point now records
+  the check as not held instead of booting a check server. A long-context
+  result and `outputs.json` no longer carry `server` (an older `outputs.json`
+  with `"server": "held"` still loads), `run_long_context` takes
+  `served_context` in place of a `CheckServer`, InferenceSuite drops the golden use
+  `real_acceptance` (`inference_suite.golden.real_acceptance` stays), and
+  `HYPERLOOM_RUN_PHASE=check_server` no longer boots anything of its own. The
+  InferenceX long-context check is unchanged. See
   [Upgrade](reference/upgrade.md).
 - **An enablement no longer writes replay scripts, a replay recipe or a byte
   snapshot.** `reports/enablement/enablement_setup.sh`,
@@ -168,10 +195,11 @@ it.
   coordinator database, so a relative value no longer ends the run with
   return code 2. `hyperloom optimize`, `recover` and `session events` still
   refuse one.
-- **The `hosted` extra keeps `e2b` below 2.67.** e2b 2.67.0 reads
-  `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with no
-  default, and a sandbox service that does not send them fails every lookup
-  with a `KeyError`, which stopped hosted runs whose app installed it.
+- **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
+  read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
+  no default; the sandbox service now sends both, so the `<2.67` bound added
+  earlier is lifted. A sandbox service that omits them fails every lookup with
+  a `KeyError` on those releases.
 - **The multi-branch toolbox no longer serves the `kernel_tune` analysis
   tool.** `start_analysis` no longer offers `kernel_tune`, a call naming it is
   refused, and the specialist prompts no longer point at it. Tune GEMM shapes outside the session and put the rows with

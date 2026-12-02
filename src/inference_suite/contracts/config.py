@@ -54,9 +54,6 @@ class GoldenUse(str, Enum):
     APPLY = "apply"
     #: The D9 accuracy round: the base's golden layer is left out so eval scores the target model's own text.
     EXCLUDE = "exclude"
-    #: The server a check of the model's own text runs on: the golden layer with its acceptance simulation taken out
-    #: (``inference_suite.golden.real_acceptance``), so the draft stays and the target model accepts what it accepts.
-    REAL_ACCEPTANCE = "real_acceptance"
 
 
 class WorkloadKind(str, Enum):
@@ -843,8 +840,6 @@ class SuiteConfig:
             raise ConfigError("a scriptable round runs no eval: its script serves no endpoint lm-eval can query")
         if self.server.golden is GoldenUse.EXCLUDE and not (kind is WorkloadKind.NONE and self.eval.enabled):
             raise ConfigError("golden exclude is the accuracy round: no workload, eval enabled")
-        if self.server.golden is GoldenUse.REAL_ACCEPTANCE and kind is not WorkloadKind.NONE:
-            raise ConfigError("golden real_acceptance serves a check after the measured rounds, so it runs no workload")
         if self.mlperf is not None and self.mlperf.model != self.server.served_model_name:
             raise ConfigError(
                 f"the MLPerf harness requests {self.mlperf.model!r}, the server serves {self.server.served_model_name!r}"

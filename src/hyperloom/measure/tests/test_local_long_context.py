@@ -17,12 +17,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.contracts.long_context import (
-    LONG_CONTEXT_HELD,
-    LONG_CONTEXT_REAL_ACCEPTANCE,
-    PROMPT_NOT_RUN,
-    PROMPT_OK,
-)
+from hyperloom.contracts.long_context import PROMPT_NOT_RUN, PROMPT_OK
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.measure import local
 from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
@@ -31,8 +26,6 @@ from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR
 from hyperloom.measure.long_context.tests.support import PROMPTS, FakeServer, free_port, staged_plan
 from hyperloom.measure.phases import LONG_CONTEXT
 from hyperloom.measure.socket import SessionFacts
-from hyperloom.rounds.suite.config import CHECK_SERVER_ENVS
-from hyperloom.rounds.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from inference_suite.tests.test_base_launch_contract import _base
 from hyperloom.measure.tests.test_local_backend import _agentx_point, _call, _Grid, _point
 
@@ -213,9 +206,6 @@ def _agentx_run(monkeypatch, tmp_path: Path, cache: Path, *, golden: bool, answe
     monkeypatch.setattr(local, "run_grid", grid)
     for name, fields in (answers or {}).items():
         grid.answers[name] = grid.result(name, **fields)
-    watched: list[bool] = []
-    booting = local._booting
-    monkeypatch.setattr(local, "_booting", lambda run, point, args: watched.append(True) or booting(run, point, args))
     base = _base() if golden else _base(golden_al=None)
     call = _call(
         tmp_path,
@@ -223,77 +213,29 @@ def _agentx_run(monkeypatch, tmp_path: Path, cache: Path, *, golden: bool, answe
         long_context=staged_plan(cache),
         session_facts=SessionFacts(base_launch=base),
     )
-    outcome = LocalMeasurementBackend().run_test(call)
-    grid.watched = watched
-    return grid, outcome
+    return grid, LocalMeasurementBackend().run_test(call)
 
 
 def _names(grid: _CheckGrid) -> list[str]:
     return [kwargs["grid"][0].name for kwargs in grid.calls]
 
 
-def test_an_agentx_test_without_a_golden_layer_asks_its_measured_server_before_its_teardown(
-    monkeypatch, tmp_path, cache
-):
-    grid, outcome = _agentx_run(monkeypatch, tmp_path, cache, golden=False)
+@pytest.mark.parametrize("golden", [True, False], ids=["golden", "no-golden"])
+def test_an_agentx_test_records_its_check_not_held_and_sends_its_server_no_prompt(monkeypatch, tmp_path, cache, golden):
+    grid, outcome = _agentx_run(monkeypatch, tmp_path, cache, golden=golden)
 
     assert _names(grid) == ["test"], "no second boot"
-    assert grid.calls[0]["launch"].server_lifecycle["cleanup"] is False, "the round leaves its server up for the check"
-    assert grid.servers.started == ["test"] and grid.servers.asked == [PROMPTS] and grid.servers.flushes == 1
+    assert grid.calls[0]["launch"].server_lifecycle["cleanup"] is True, "no check keeps the server up"
+    assert grid.servers.asked == [0] and grid.servers.flushes == 0
     found = read_outputs(tmp_path / "out")
-    assert [e.status for e in found.prompts] == [PROMPT_OK] * PROMPTS and found.server == LONG_CONTEXT_HELD
-    names = [p.name for p in outcome.phases]
-    assert names.index(LONG_CONTEXT) < names.index("teardown")
+    assert "an AgentX test holds no server for it" in found.stopped
+    assert {e.status for e in found.prompts} == {PROMPT_NOT_RUN}
+    assert LONG_CONTEXT not in [p.name for p in outcome.phases]
     assert (outcome.returncode, outcome.failure_class) == (0, None)
-
-
-def test_an_agentx_test_with_a_golden_layer_asks_a_check_server_booted_once_its_measured_server_is_down(
-    monkeypatch, tmp_path, cache
-):
-    grid, outcome = _agentx_run(monkeypatch, tmp_path, cache, golden=True)
-
-    assert _names(grid) == ["test", "check_server"]
-    measured, boot = (call["launch"] for call in grid.calls)
-    assert measured.server_lifecycle["cleanup"] is True, "the measured server is not held past its round"
-    assert (boot.lifecycle_boot_only, boot.server_lifecycle["cleanup"]) == (True, False)
-    assert boot.server_lifecycle == {**measured.server_lifecycle, "cleanup": False}, "the same port and pid directory"
-    assert grid.calls[1]["recipe"].base.extra_envs == dict(CHECK_SERVER_ENVS), "the real-acceptance compose"
-    assert grid.servers.started == ["test", "check_server"] and grid.servers.asked == [0, PROMPTS]
-    assert grid.watched == [True], "the check server's boot is bounded by its round, not by the test's boot guard"
-    found = read_outputs(tmp_path / "out")
-    assert [e.status for e in found.prompts] == [PROMPT_OK] * PROMPTS
-    assert found.server == LONG_CONTEXT_REAL_ACCEPTANCE
-    assert grid.servers.live is None, "the check server is torn down"
-    assert (outcome.returncode, outcome.failure_class) == (0, None)
-
-
-def test_a_check_server_that_does_not_start_leaves_the_check_incomplete_and_the_test_succeeds(
-    monkeypatch, tmp_path, cache
-):
-    failed = {"status": "failed", "returncode": 1, "error": "the server exited 1\nTraceback", "error_class": "crash"}
-    grid, outcome = _agentx_run(monkeypatch, tmp_path, cache, golden=True, answers={"check_server": failed})
-
-    assert _names(grid) == ["test", "check_server"] and grid.servers.asked == [0]
-    found = read_outputs(tmp_path / "out")
-    assert found.stopped == "check server did not start: the server exited 1 Traceback"
-    assert {e.status for e in found.prompts} == {PROMPT_NOT_RUN} and found.server == LONG_CONTEXT_REAL_ACCEPTANCE
-    assert (outcome.returncode, outcome.failure_class) == (0, None)
-
-
-def test_a_check_server_boot_the_run_stopped_leaves_the_check_incomplete_and_the_measured_test_stands(
-    monkeypatch, tmp_path, cache
-):
-    stopped = {"status": "failed", "returncode": 1, "error_class": SESSION_TIME_EXHAUSTED_CLASS}
-    grid, outcome = _agentx_run(monkeypatch, tmp_path, cache, golden=True, answers={"check_server": stopped})
-
-    assert _names(grid) == ["test", "check_server"]
-    found = read_outputs(tmp_path / "out")
-    assert found.stopped == f"check server did not start: {SESSION_TIME_EXHAUSTED_CLASS}"
-    assert {e.status for e in found.prompts} == {PROMPT_NOT_RUN} and outcome.returncode == 0
 
 
 @pytest.mark.parametrize("golden", [True, False], ids=["golden", "no-golden"])
-def test_a_failed_agentx_test_runs_no_check_and_boots_no_check_server(monkeypatch, tmp_path, cache, golden):
+def test_a_failed_agentx_test_runs_no_check(monkeypatch, tmp_path, cache, golden):
     failed = {"status": "failed", "returncode": 2, "error": "the server died", "error_class": "crash"}
     grid, outcome = _agentx_run(monkeypatch, tmp_path, cache, golden=golden, answers={"test": failed})
 

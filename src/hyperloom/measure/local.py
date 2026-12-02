@@ -12,9 +12,7 @@
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
-* accuracy is the ``RUN_EVAL`` switch in the point's own YAML, which must say what the caller asked for;
-* an AgentX test's planned long-context check runs after its measured round, on that server, or with a golden layer on a
-  check server booted on its cards once it is down: the measured launch less the acceptance simulation, torn down after.
+* accuracy is the ``RUN_EVAL`` switch in the point's own YAML, which must say what the caller asked for.
 
 Nothing in the old flow changes: this file only calls the round library (``hyperloom.rounds``).
 """
@@ -49,7 +47,6 @@ from hyperloom.common.outside_facts import (
     ROCR_VISIBLE_DEVICES_ENV,
 )
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
-from hyperloom.contracts.long_context import LONG_CONTEXT_HELD, LONG_CONTEXT_REAL_ACCEPTANCE
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
@@ -92,7 +89,6 @@ from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
 from hyperloom.rounds.subprocess_kill import BOOT_BUDGET_ENV
-from hyperloom.rounds.suite.config import CHECK_SERVER_ENVS
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, GridStop, run_grid, teardown_variant_server
 from hyperloom.rounds.grid.grid_base import GridVariant, VariantResult, grid_run_dirs
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
@@ -140,9 +136,6 @@ _EVAL_ENVS = {ENV_RUN_EVAL: "true", ENV_EVAL_ONLY: "true"}
 _LONG_CONTEXT_SKIPPED = "long_context_check skipped: test failed"
 _NOT_HELD = "the test's server was not held up for the check (its framework's lifecycle cannot hold one)"
 _NOT_CHECKED = "the test's server was not held up for the check (an AgentX test holds no server for it)"
-#: The boot round of an AgentX test's real-acceptance check server, and what its check records when it did not come up.
-_CHECK_SERVER = "check_server"
-_CHECK_SERVER_FAILED = "check server did not start: {why}"
 
 
 class TestCallRefused(ValueError):
@@ -453,14 +446,12 @@ def _booting(run: Run, point: int, round_args: dict[str, Any]) -> contextlib.Abs
 # --- running ------------------------------------------------------------------------------------------------------
 
 
-async def _grid(run: Run, point: int, name: str, *, watch_boot: bool = True, **launch: Any) -> VariantResult:
-    """One ``run_grid`` call for the point at index ``point``: ``launch`` its GridLaunch, and its base_extra_envs. A boot
-    not ``watch_boot`` is bounded by its round's own boot deadline alone, so its timeout never cancels the test."""
+async def _grid(run: Run, point: int, name: str, **launch: Any) -> VariantResult:
+    """One ``run_grid`` call for the point at index ``point``: ``launch`` its GridLaunch, and its base_extra_envs."""
     call, envs = run.call, launch.pop("base_extra_envs", None)
     launch.setdefault("warmup_round", name == _WARMUP)  # the held warmup draws its own prompts (_held_rounds)
-    watched = _booting(run, point, launch) if watch_boot else contextlib.nullcontext()
     # The round's server gets a free port where every round's point is read (``suite.rounds._round_point``).
-    with watched:
+    with _booting(run, point, launch):
         started = time.time()
         results = await run_grid(
             grid=[GridVariant(name, unset_envs=run.unset_envs)],
@@ -519,20 +510,6 @@ def _checks_held(call: TestCall) -> bool:
     return call.long_context is not None and _point(call.points[0]).holds_accuracy_checks
 
 
-def _agentx_check_server(call: TestCall) -> str | None:
-    """The server an AgentX test's planned long-context check asks (``None`` for no such check): its measured one, or a
-    real-acceptance one when the session base has a golden layer, whose measured text is not the model's own."""
-    if call.long_context is None or call.kind != _TEST or not _point(call.points[0]).agentx:
-        return None
-    base = None if call.session_facts is None else call.session_facts.base_launch
-    return LONG_CONTEXT_HELD if base is None or base.golden_al is None else LONG_CONTEXT_REAL_ACCEPTANCE
-
-
-def _stays_up(call: TestCall) -> bool:
-    """Whether the test's last round leaves its server up for a check it holds or an AgentX check on that server."""
-    return _checks_held(call) or _agentx_check_server(call) == LONG_CONTEXT_HELD
-
-
 async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
     """The warmup bench when ``warm``, the measured bench and, for a graded test, the evaluation (``_evaluate``), on one
     server; then the accuracy checks on it (``_checks_held``). A bench that followed the evaluation started on the KV pool it left full, and
@@ -547,14 +524,13 @@ async def _held_rounds(run: Run, lifecycle: _Lifecycle, warm: bool) -> None:
             run,
             0,
             _TEST,
-            server_lifecycle=lifecycle.settings(cleanup=not (run.call.accuracy or _stays_up(run.call))),
+            server_lifecycle=lifecycle.settings(cleanup=not (run.call.accuracy or _checks_held(run.call))),
             server_already_ready=warm,
             base_extra_envs=bench_envs,
         )
         run.add(0, measured)
         await _evaluate(run, lifecycle, 0)
         await _held_checks(run, lifecycle)
-        await _agentx_long_context(run, lifecycle)
     finally:
         lifecycle.teardown()
 
@@ -571,7 +547,7 @@ async def _evaluate(run: Run, lifecycle: _Lifecycle, point: int) -> None:
     """A graded test's evaluation from the point at index ``point``, after its last bench, on the server it left up;
     none after a failed bench or a stop. One that fails fails the test's accuracy, never a bench's reading."""
     if run.call.accuracy and run.stopped_rc is None and not test_failed(run):
-        held = lifecycle.settings(cleanup=not _stays_up(run.call))
+        held = lifecycle.settings(cleanup=not _checks_held(run.call))
         launch = {"server_already_ready": True, "evaluation_only": True}
         run.evaluation = await _grid(run, point, _EVAL, server_lifecycle=held, base_extra_envs=_EVAL_ENVS, **launch)
         run.add(point, run.evaluation)
@@ -582,47 +558,10 @@ async def _held_checks(run: Run, lifecycle: _Lifecycle) -> None:
     call = run.call
     if not _checks_held(call) or run.stopped_rc is not None or test_failed(run):
         return
-    await _ask_held(run, lifecycle, _held_checks_of(call))
-
-
-async def _ask_held(run: Run, lifecycle: _Lifecycle, checks: HeldChecks) -> None:
-    """Ask ``checks`` of the server up on the lifecycle's port; the flush's note goes on the test."""
-    serving = Serving(f"http://127.0.0.1:{lifecycle.port}", _model_of(run.call))
+    serving = Serving(f"http://127.0.0.1:{lifecycle.port}", _model_of(call))
     server = HeldServer(serving, lifecycle.framework, lambda: run.stopped_rc is not None)
-    run.notes.append(await run_held_checks(checks, server, run.phases))
-    run.long_context_ran = checks.long_context is not None
-
-
-async def _agentx_long_context(run: Run, lifecycle: _Lifecycle) -> None:
-    """An AgentX test's long-context check, after its measured round; none for a test that failed or is stopping.
-
-    Without a golden layer it asks the measured server, which that round left up. With one, the measured server is down
-    by now, and a check server boots on the same cards, port and pid directory from the measured launch less the golden
-    layer's acceptance simulation (``CHECK_SERVER_ENVS``), bounded by the point's boot timeout; one that does not come up,
-    a stop of the run included, makes the check ``incomplete`` with why and never fails the measured test.
-    """
-    server = _agentx_check_server(run.call)
-    if server is None or run.stopped_rc is not None or test_failed(run):
-        return
-    checks = dataclasses.replace(_held_checks_of(run.call), server=server)
-    if server == LONG_CONTEXT_HELD:
-        await _ask_held(run, lifecycle, checks)
-        return
-    boot = await _grid(
-        run,
-        0,
-        _CHECK_SERVER,
-        watch_boot=False,
-        server_lifecycle=lifecycle.settings(cleanup=False),
-        base_extra_envs=dict(CHECK_SERVER_ENVS),
-        lifecycle_boot_only=True,
-    )
-    if is_failure(boot):
-        why = (boot.error or boot.error_class or "its boot round failed").strip()
-        run.long_context_ran = True
-        await long_context_unheld(checks, _CHECK_SERVER_FAILED.format(why=why))
-        return
-    await _ask_held(run, lifecycle, checks)
+    run.notes.append(await run_held_checks(_held_checks_of(call), server, run.phases))
+    run.long_context_ran = True
 
 
 def _runner_of(call: TestCall) -> Callable[[Run], Awaitable[None]]:
