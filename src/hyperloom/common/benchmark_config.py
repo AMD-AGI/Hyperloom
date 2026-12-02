@@ -129,7 +129,13 @@ class BenchmarkPoint:
         level fed reads what that level left (its prefix cache, a draft's n-gram table), and is not comparable with a
         test that booted its own.
         """
-        return self.agentx or bool(str(self.envs.get(DATASET_PATH_ENV) or "").strip())
+        return self.agentx or self.sends_prompt_dataset
+
+    @property
+    def sends_prompt_dataset(self) -> bool:
+        """Whether a fixed round of this point sends the prompts of its ``DATASET_PATH`` file; an AgentX replay sends
+        its traces whatever that names."""
+        return not self.agentx and bool(str(self.envs.get(DATASET_PATH_ENV) or "").strip())
 
     @property
     def holds_accuracy_checks(self) -> bool:

@@ -31,7 +31,8 @@ of the session's frozen base publishes, or the operator's ``--conc-sweep-concs``
 with the workload's CONC among them. It runs only when that commit is not the root and its reproduction gained over
 the baseline. Both arms are submitted at once, so they run side by side where the session runs two tests at once. An
 AgentX point is a test of its own, booted cold as every AgentX level is; an InferenceX arm is one sweep test over all
-its points on one server, whose attempt timeout scales with them (:meth:`SweepPlan.test_points`). The report
+its points, on one server whose attempt timeout scales with them (:meth:`SweepPlan.test_points`), or, for a prompt
+dataset, on a server per point, which the executor scales the attempt timeout by. The report
 (``MB-reports/conc_sweep_summary.json``) is rewritten after every test, and carried each time as ``conc_sweep_summary``
 in ``MB-reports/session_breakdown.json``; a later run measures only the points not yet measured. These tests are
 session measurements with no accuracy and no checks.
@@ -484,9 +485,11 @@ class SweepPlan:
         return self.groups or (self.points.concs,)
 
     def test_points(self, workload: Workload) -> int:
-        """How many points one test of the sweep measures: one in an AgentX test, a launch group's in an InferenceX one,
-        whose points share a server."""
-        return 1 if workload.inferencex is None else max(map(len, self.launch_groups()))
+        """How many points one test of the sweep measures on one server: one in an AgentX test, a launch group's in an
+        InferenceX one. A prompt dataset's test counts one here: its points each boot a server of their own, and the
+        executor lengthens it by its points (``BenchmarkPoint.sends_prompt_dataset``)."""
+        held = workload.inferencex is not None and not workload.inferencex.dataset
+        return max(map(len, self.launch_groups())) if held else 1
 
 
 class FrozenBaseUnusable(ValueError):

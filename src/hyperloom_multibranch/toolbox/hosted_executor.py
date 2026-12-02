@@ -32,6 +32,7 @@ from typing import Any, NamedTuple
 
 import yaml
 
+from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.outside_facts import ENV_CONC
 from hyperloom.contracts.measurement import (
     CARD_FOREIGN,
@@ -336,7 +337,7 @@ class HostedExecutor:
             points=accepted.points,
             environment=accepted.environment,  # type: ignore[arg-type]  # the sheet reads its overlay
             output_dir=output_dir,
-            timeout_sec=self._timeout,
+            timeout_sec=self._timeout * _servers_booted(accepted.points),
             boot_budget_sec=self._boot_budget,
             silence_timeout_sec=TEST_SILENCE_TIMEOUT_SEC,
             cwd=str(self._session),
@@ -773,6 +774,14 @@ def _archived_manifest(location: str, manifest_sha256: str) -> ResultManifest | 
         return ResultManifest.from_bytes(raw)
     except (OSError, ValueError):
         return None
+
+
+def _servers_booted(points: tuple[Path, ...]) -> int:
+    """How many test timeouts a test of ``points`` may run for: one per level of a prompt dataset's sweep, whose levels
+    each boot a server of their own (``BenchmarkPoint.sweeps_on_cold_servers``), else one. An AgentX test keeps the
+    one it is given."""
+    cold = len(points) > 1 and read_benchmark_point(points[0]).sends_prompt_dataset
+    return len(points) if cold else 1
 
 
 def _concurrency_of(point: Path) -> int | None:

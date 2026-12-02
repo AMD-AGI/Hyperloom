@@ -235,3 +235,17 @@ def test_a_sweep_runs_each_level_on_a_cold_server_when_every_level_sends_the_sam
     block: dict[str, object], cold: bool
 ) -> None:
     assert BenchmarkPoint.from_block(block).sweeps_on_cold_servers is cold
+
+
+@pytest.mark.parametrize(
+    ("block", "sends"),
+    [
+        ({"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, True),
+        ({"agentx": True, "envs": {"DATASET_PATH": "/data/prompts.jsonl"}}, False),
+        ({"envs": {"DATASET_PATH": ""}}, False),
+        ({"envs": {"TP": 1}}, False),
+    ],
+    ids=["dataset", "agentx", "empty-dataset", "random"],
+)
+def test_only_a_fixed_point_naming_a_dataset_sends_one(block: dict[str, object], sends: bool) -> None:
+    assert BenchmarkPoint.from_block(block).sends_prompt_dataset is sends
