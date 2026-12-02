@@ -316,7 +316,6 @@ OPT_FLAGS=(
   --osl "$OSL"
   --precision "$PRECISION"
   --max-hours "$MAX_HOURS"
-  --tick-interval-sec 30
   --launch-info-file "$LAUNCH_INFO_FILE"
 )
 

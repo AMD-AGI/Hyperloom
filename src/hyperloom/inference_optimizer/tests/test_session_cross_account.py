@@ -24,6 +24,7 @@ import hyperloom
 from hyperloom.inference_optimizer.session import lock, optimization_journal, paths
 from hyperloom.inference_optimizer.session.resume_guard import ResumeBlocked, ensure_resume_safe
 from hyperloom_common.tests.shared_accounts import other_accounts
+from hyperloom_common.tests.fs_modes import setgid_dir
 
 _SRC = str(Path(hyperloom.__file__).parents[1])
 
@@ -75,14 +76,6 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(os.lstat(path).st_mode)
 
 
-def _setgid_workspace(path: Path) -> Path:
-    path.mkdir()
-    path.chmod(0o2775)
-    if not path.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return path
-
-
 def _entries(session: Path) -> tuple[dict[str, int], dict[str, int]]:
     """The mode of each directory and of each regular file below ``session``."""
     directories, files = {}, {}
@@ -93,7 +86,7 @@ def _entries(session: Path) -> tuple[dict[str, int], dict[str, int]]:
 
 @pytest.mark.parametrize("umask", [0o077, 0o022])
 def test_a_first_leg_makes_every_directory_2775_and_every_file_664_whatever_the_umask(tmp_path, umask):
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     session = Path(_as_this_account(_FIRST_LEG, umask=umask, workspace=workspace).splitlines()[-1])
     directories, files = _entries(session)
     assert {name: oct(mode) for name, mode in directories.items() if mode != 0o2775} == {}
@@ -119,7 +112,7 @@ def test_a_first_leg_makes_every_directory_2775_and_every_file_664_whatever_the_
 
 
 def test_the_database_files_sqlite_makes_beside_a_664_database_are_664_too(tmp_path):
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     storage = workspace / "storage"
     code = textwrap.dedent(
         f"""
@@ -161,7 +154,7 @@ def test_the_database_files_sqlite_makes_beside_a_664_database_are_664_too(tmp_p
     ],
 )
 def test_state_json_is_664_unless_the_operators_pins_hold_a_credential(tmp_path, pins, mode):
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     code = textwrap.dedent(
         f"""
         from pathlib import Path
@@ -187,7 +180,7 @@ def test_state_json_is_664_unless_the_operators_pins_hold_a_credential(tmp_path,
     ids=["no-args", "knobs", "api-key"],
 )
 def test_manifest_json_is_664_unless_the_server_args_hold_a_credential(tmp_path, server_args, mode):
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     code = textwrap.dedent(
         f"""
         from pathlib import Path
@@ -224,7 +217,7 @@ def test_a_parent_this_account_cannot_create_in_is_named_with_its_owner_and_mode
             assert "chmod 2775" in said
             assert sorted(path.name for path in model.iterdir()) == []
         return
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     model = workspace / "DeepSeek-V4.1-Flash"
     model.mkdir()
     model.chmod(0o555)
@@ -242,7 +235,7 @@ def test_a_parent_this_account_cannot_create_in_is_named_with_its_owner_and_mode
 
 
 def test_a_session_made_below_a_parent_with_group_write_is_2775_all_the_way_up(tmp_path):
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     code = "from hyperloom.inference_optimizer.session import paths\nprint(paths.make_session_dir('DeepSeek-V4.1-Flash'))\n"
     session = Path(_as_this_account(code, umask=0o077, workspace=workspace).splitlines()[-1])
     assert (session.parent.parent, session.parent, session) == (workspace, workspace / session.parent.name, session)
@@ -267,7 +260,7 @@ def test_outside_shared_storage_a_leg_makes_nothing_group_writable_not_even_the_
 def test_the_install_owned_runtime_is_not_group_writable_but_the_session_subtree_is(tmp_path):
     """Two ``runtime/`` directories: the workspace's (the installer writes what a run sources and runs there) and the
     session's (the lock, the ledger and the breakdown spool): only the second one is shared for writing."""
-    workspace = _setgid_workspace(tmp_path / "claw")  # as ops sets it up
+    workspace = setgid_dir(tmp_path / "claw")  # as ops sets it up
     code = textwrap.dedent(
         """
         from hyperloom.inference_optimizer.session import paths
@@ -301,7 +294,7 @@ def test_the_install_owned_runtime_is_not_group_writable_but_the_session_subtree
 def test_a_workspace_the_app_makes_itself_is_2755_and_shares_nothing_below_it(tmp_path):
     """A workspace root made by ``make_session_dir`` (not set up by ops) is not shared storage: it is ``2755``, and what
     is made below it is as private as the umask leaves it."""
-    parent = _setgid_workspace(tmp_path / "shared")
+    parent = setgid_dir(tmp_path / "shared")
     workspace = parent / "claw"
     code = "from hyperloom.inference_optimizer.session import paths\nprint(paths.make_session_dir('m'))\n"
     session = Path(_as_this_account(code, umask=0o077, workspace=workspace).splitlines()[-1])
@@ -534,7 +527,7 @@ _BUS_LEG = textwrap.dedent(
 def test_the_operators_credential_reaches_no_file_the_group_can_read_and_the_database_is_600_then(
     tmp_path, server_args, env, exported, database_mode
 ):
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     own_tmp = tmp_path / "tmp"
     own_tmp.mkdir(mode=0o700)
     code = _BUS_LEG.format(server_args=server_args, env=env, exported=exported)
@@ -655,7 +648,7 @@ def test_the_lock_still_excludes_across_accounts(tmp_path):
 
 def test_without_a_second_account_the_modes_are_what_let_one_in(tmp_path):
     """Where no second account can be had, what lets it in is the permission bits, asserted on the result of a leg."""
-    workspace = _setgid_workspace(tmp_path / "claw")
+    workspace = setgid_dir(tmp_path / "claw")
     session = Path(_as_this_account(_FIRST_LEG, umask=0o077, workspace=workspace).splitlines()[-1])
     group_can_write = {
         path.relative_to(session).as_posix() for path in [session, *session.rglob("*")] if _mode(path) & stat.S_IWGRP

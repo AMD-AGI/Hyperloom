@@ -28,7 +28,7 @@ import pytest
 
 import hyperloom
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
-from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.measurement import Validity
 from hyperloom.hosted.host_info import read_host_info
 from hyperloom.hosted.toolbox_inputs import hosted_toolbox_inputs
 from hyperloom.measure import signing
@@ -78,7 +78,7 @@ from hyperloom_multibranch.toolbox.hosted_toolbox import (
 )
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.resume_guard import MeasuredOn
-from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req, lineage_blackboard
+from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req, lineage_blackboard, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
 from hyperloom_multibranch.toolbox.tools import TRACELENS_TOOL
@@ -269,13 +269,6 @@ async def _until(condition: Callable[[], bool], what: str, seconds: float = 30.0
     while not condition():
         assert time.monotonic() < deadline, f"timed out waiting for {what}"
         await asyncio.sleep(0.02)
-
-
-async def _result_of(toolbox: HostedToolbox, request_id: str) -> TestResult:
-    await asyncio.wait_for(toolbox.drain(), 60)
-    entry = toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
-    return TestResult.from_document(entry.outcome["result"])
 
 
 # -- the inputs ----------------------------------------------------------------------------------------------------
@@ -558,7 +551,7 @@ async def test_a_test_is_measured_in_a_sandbox_of_the_service_and_its_result_ver
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        result = await _result_of(toolbox, request_id)
+        result = await settled_result(toolbox, request_id)
         record = toolbox.backend.journal.latest(request_id)
         assert result.validity is Validity.SUCCEEDED and result.failure_class is None
         assert record is not None and record.extra["verified"] is True and record.state != STATE_SENT
@@ -613,7 +606,7 @@ async def test_every_runner_sandbox_is_created_with_the_manifest_digest_when_the
         await toolbox.start()
         first, second = await toolbox.submit_test(req()), await toolbox.submit_test(req(server_args="--other"))
         for request_id in (first, second):
-            assert (await _result_of(toolbox, request_id)).validity is Validity.SUCCEEDED
+            assert (await settled_result(toolbox, request_id)).validity is Validity.SUCCEEDED
         made = [c for c in service.creates if c.role == "measurement"]
         assert len(made) == 2, "one runner sandbox for each test"
         for created in made:
@@ -635,7 +628,7 @@ async def test_a_runner_template_that_does_not_list_a_create_environment_name_re
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        result = await _result_of(toolbox, request_id)
+        result = await settled_result(toolbox, request_id)
         assert result.validity is not Validity.SUCCEEDED and result.manifest_sha256 is None
         assert result.failure_reason is not None and "sandbox_denied" in result.failure_reason, result.failure_reason
         assert f"env_not_allowed: template '{_NARROW}' does not accept {MANIFEST_PIN_ENV}" in result.failure_reason
@@ -651,7 +644,7 @@ async def test_a_runner_template_that_lists_only_the_commit_runs_the_test_of_a_h
     toolbox = _toolbox(service, tmp_path, sandbox_templates={"measurement": {"1": _NARROW}, "dev": _DEV_MAP})
     try:
         await toolbox.start()
-        result = await _result_of(toolbox, await toolbox.submit_test(req()))
+        result = await settled_result(toolbox, await toolbox.submit_test(req()))
         assert result.validity is Validity.SUCCEEDED, result.failure_reason
     finally:
         await toolbox.close()
@@ -814,7 +807,7 @@ async def test_a_result_of_a_runner_that_read_another_rule_pack_is_refused(
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req())
-        result = await _result_of(toolbox, request_id)
+        result = await settled_result(toolbox, request_id)
         assert result.failure_reason and "(rule_pack_mismatch)" in result.failure_reason, result.failure_reason
         assert identity_of(other)["digest"] in result.failure_reason and result.manifest_sha256 is None
     finally:

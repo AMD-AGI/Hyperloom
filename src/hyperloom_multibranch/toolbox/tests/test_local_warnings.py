@@ -11,7 +11,6 @@ the executor, the result in the blackboard, and the verification again.
 
 from __future__ import annotations
 
-import asyncio
 import stat
 import sys
 from dataclasses import replace
@@ -19,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.measurement import TestResult, Validity
+from hyperloom.contracts.measurement import Validity
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.measure.tests.test_hosted_real_runner import _git_repo, _point
 from hyperloom.measure.tests.warnings_runner_entry import WARNINGS
@@ -29,7 +28,7 @@ from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.toolbox.local_hosted import LocalOptions, LocalSession, build_local_toolbox
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
-from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req
+from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import PointPlanner
 from hyperloom_multibranch.toolbox.tests.test_local_hosted import _require_tool_checkout
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup
@@ -71,10 +70,7 @@ async def test_the_warnings_run_grid_wrote_are_on_the_stored_result_and_an_edite
     try:
         await toolbox.start()
         request_id = await toolbox.submit_test(req(accuracy=False))
-        await asyncio.wait_for(toolbox.drain(), 120)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
-        result = TestResult.from_document(entry.outcome["result"])
+        result = await settled_result(toolbox, request_id, 120)
         assert result.validity is Validity.SUCCEEDED, result.failure_reason
         # The test holds its server: its warmup round says what run_grid says of a warmup it discarded, then each round
         # carries the warnings run_grid wrote for it.

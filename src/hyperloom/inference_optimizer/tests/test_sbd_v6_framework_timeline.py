@@ -210,11 +210,28 @@ def test_plateau_snapshots_the_values_it_ruled_on(_bound_session):
 
 def test_plateau_order_survives_same_second(_bound_session):
     recorder = make_framework_recorder(macro_cycle=0)
-    for arm in (ARM_SOURCE, ARM_CONFIG, ARM_SOURCE):
-        recorder.record_plateau(arm=arm, path=PLATEAU_PATH_ADVISORY, triggered=False)
+    for streak, arm in enumerate((ARM_SOURCE, ARM_CONFIG, ARM_SOURCE)):
+        recorder.record_plateau(arm=arm, path=PLATEAU_PATH_ADVISORY, triggered=False, inputs={"streak": streak})
     recorder.finish(exit_reason="budget")
 
     assert [row["arm"] for row in _ext(_bound_session)["plateau"]] == [ARM_SOURCE, ARM_CONFIG, ARM_SOURCE]
+
+
+def test_a_plateau_reading_is_recorded_only_when_it_changes(_bound_session):
+    recorder = make_framework_recorder(macro_cycle=0)
+    for streak in (1, 1, 2, 2, 1):
+        recorder.record_plateau(arm=ARM_CONFIG, path=PLATEAU_PATH_ADVISORY, triggered=False, inputs={"streak": streak})
+        recorder.record_plateau(arm=ARM_SOURCE, path=PLATEAU_PATH_ADVISORY, triggered=False)
+    recorder.record_plateau(arm=ARM_CONFIG, path=PLATEAU_PATH_EXIT, triggered=False, inputs={"streak": 1})
+    recorder.finish(exit_reason="budget")
+
+    assert [(row["arm"], row["path"], row["inputs"].get("streak")) for row in _ext(_bound_session)["plateau"]] == [
+        (ARM_CONFIG, PLATEAU_PATH_ADVISORY, 1),
+        (ARM_SOURCE, PLATEAU_PATH_ADVISORY, None),
+        (ARM_CONFIG, PLATEAU_PATH_ADVISORY, 2),
+        (ARM_CONFIG, PLATEAU_PATH_ADVISORY, 1),
+        (ARM_CONFIG, PLATEAU_PATH_EXIT, 1),
+    ]
 
 
 def test_a_second_leg_does_not_overwrite_the_first(_bound_session):

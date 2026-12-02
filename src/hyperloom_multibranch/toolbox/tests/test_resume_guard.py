@@ -62,8 +62,7 @@ def _measured_toolbox(root: Path, executor: ScriptedExecutor | None = None) -> R
 async def _baselined(root: Path) -> Rig:
     """A session directory whose toolbox measured the root's baseline."""
     rig = _measured_toolbox(root)
-    await rig.toolbox.submit_test(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
     return rig
 
 
@@ -194,8 +193,7 @@ async def test_a_session_whose_toolbox_recorded_nothing_is_refused(tmp_path: Pat
     """A toolbox that was not told what its tests are measured on measures the baseline and records nothing."""
     freeze_base(tmp_path, base_launch())
     rig = build(tmp_path)
-    await rig.toolbox.submit_test(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
 
     reason = _refusal(tmp_path)
 
@@ -210,8 +208,7 @@ async def test_the_record_is_written_once_by_the_first_baseline_and_kept(tmp_pat
     await rig.toolbox.submit_test(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
     first = (tmp_path / BASELINE_ENVIRONMENT_FILE).read_bytes()
     rig.toolbox.measured_on = MeasuredOn(tmp_path, "node-b", OTHER_IMAGE, 2)
-    await rig.toolbox.submit_test(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE, server_args="--again"))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE, server_args="--again"))
 
     assert (tmp_path / BASELINE_ENVIRONMENT_FILE).read_bytes() == first
     assert check_hosted_baseline_reusable(tmp_path, len(CARDS)) is None
@@ -221,8 +218,7 @@ async def test_a_record_that_cannot_be_written_leaves_the_baseline_test_accepted
     rig = _measured_toolbox(tmp_path)
     rig.toolbox.measured_on = MeasuredOn(tmp_path / "base_launch.json", NODE, IMAGE, len(CARDS))
 
-    request_id = await rig.toolbox.submit_test(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req(INTEGRATION_BRANCH, purpose=Purpose.BASELINE))
 
     assert rig.toolbox._log.get(request_id).settled  # type: ignore[union-attr]
     assert "cannot be recorded, so a resume will refuse" in caplog.text
