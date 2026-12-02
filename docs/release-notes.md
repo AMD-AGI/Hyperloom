@@ -54,6 +54,12 @@ it.
   cycle's directive and the lists handed to an agent are passed whole, so
   prompts grow with them. See
   [Upgrade](reference/upgrade.md).
+- **A hosted session says whether it serves the compiled-code cache.** As it
+  starts, a hosted multi-branch session logs `jit cache: serving runners from
+  <store>`, or `jit cache: off (HYPERLOOM_JIT_STORE not set)` when no store is
+  named (a refused store keeps its warning), and each test's `sent` line in
+  `hosted/measurements.jsonl` records `jit_offered`, whether its runner was
+  offered the cache. Journals written before keep loading without the field.
 - **Hosted runners are served the compiled-code cache, and hosted tests add to
   it.** A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now offers
   the cache to every test in the grant's measurement sandboxes: before the
