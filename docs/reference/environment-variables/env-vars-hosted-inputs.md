@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Hosted run input variables for Hyperloom: campaign request file, run ID and timestamps, state and events directories, MCP server port and token, sandbox templates, and S3 archive settings."
-        "keywords": "Hyperloom, environment variables, hosted run, HYPERLOOM_INPUT_FILE, HYPERLOOM_RUN_ID, HYPERLOOM_STATE_DIR, HYPERLOOM_SANDBOX_KEY_MEASUREMENT, E2B_API_URL, AWS_ACCESS_KEY_ID"
+        "description": "Hosted run input variables for Hyperloom: campaign request file, run ID and timestamps, state directory, sandbox templates and keys, and the hosted entry and its bootstrap."
+        "keywords": "Hyperloom, environment variables, hosted run, HYPERLOOM_INPUT_FILE, HYPERLOOM_RUN_ID, HYPERLOOM_STATE_DIR, HYPERLOOM_SANDBOX_KEY_MEASUREMENT, E2B_API_URL"
 ---
 # Hyperloom Hosted run inputs
 

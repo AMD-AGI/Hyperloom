@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "GPU card environment variables for Hyperloom: card identity read by the session, GFX arch override, runner card recording, and ROCm compile target."
-        "keywords": "Hyperloom, environment variables, GPU card, HYPERLOOM_GPU_CARD, HYPERLOOM_GFX_ARCH, HYPERLOOM_RUNNER_GPU_CARD, PYTORCH_ROCM_ARCH"
+        "description": "GPU card environment variables for Hyperloom: card identity read by the session, GFX arch override, and runner card recording."
+        "keywords": "Hyperloom, environment variables, GPU card, HYPERLOOM_GPU_CARD, HYPERLOOM_GFX_ARCH, HYPERLOOM_RUNNER_GPU_CARD"
 ---
 # Hyperloom GPU card
 

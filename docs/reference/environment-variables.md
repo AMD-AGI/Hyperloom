@@ -41,7 +41,7 @@ Each group of variables has its own reference page:
 | [Quantization prelude](environment-variables/env-vars-quantization.md) | Quantization format and calibration settings |
 | [Enablement admission](environment-variables/env-vars-enablement.md) | Phase and feature enablement gates |
 | [Benchmark deadlines](environment-variables/env-vars-benchmark-deadlines.md) | Timeout and deadline controls for benchmark rounds |
-| [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, runner card recording, and ROCm compile target |
+| [GPU card](environment-variables/env-vars-gpu-card.md) | Card identity, GFX arch override, and runner card recording |
 | [CPU placement on a shared host](environment-variables/env-vars-cpu-placement.md) | Pinning benchmark servers and native builds to specific CPU ranges |
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
 | [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, projection, and InferaSim anchors |
