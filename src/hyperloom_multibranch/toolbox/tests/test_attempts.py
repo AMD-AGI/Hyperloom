@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -28,8 +29,10 @@ from hyperloom.measure.failures import (
     HUB_RATE_LIMITED,
     INFRA_ERROR_CLASSES,
     JIT_BUILD_TIMEOUT,
+    OUTPUT_TOO_LARGE,
     PROFILER_DIED,
     PROFILER_HUNG,
+    PROFILE_REFUSED,
     PROFILER_SNAPSHOT_FAILED,
     RESULT_DOWNLOAD_INCOMPLETE,
     TEST_TIMEOUT_REASON,
@@ -40,7 +43,6 @@ from hyperloom.measure.failures import (
 from hyperloom.measure.runner.import_outcome import INERT_PATCH
 from inference_suite.contracts import FailedStep
 from hyperloom_multibranch.toolbox.attempts import (
-    CAPACITY_UNAVAILABLE,
     NODE_BLAMELESS_INFRA_REASONS,
     RUNNER_START_TIMEOUT,
     WAITED_INFRA_REASONS,
@@ -62,7 +64,6 @@ HUNG_REASON = f"{HUNG_BEFORE_READY}: no output for 600s before the server was re
 #: Failures that are not the node's: cards a process outside the test held, no sandbox from the platform in time.
 FOREIGN_REASON = f"{FOREIGN_PROCESS_ON_CARD}: card 3 held by pid 4242 (python)"
 START_TIMEOUT_REASON = RUNNER_START_TIMEOUT
-CAPACITY_REASON = f"{CAPACITY_UNAVAILABLE}: no node with 8 free GPUs"
 
 
 class _FakeTime:
@@ -124,26 +125,29 @@ def _backoff(time: _FakeTime, latest: float | None = None) -> InfraBackoff:
     return InfraBackoff(INFRA_BACKOFF_SECONDS, lambda _request: latest, clock=time, sleep=time.sleep)
 
 
-async def _run(
-    reason: str | tuple[str, ...], latest: float | None = None
-) -> tuple[TestResult, _ScriptedExecutor, list[str]]:
-    executor = _ScriptedExecutor(reason)
+def _runner(executor: Any, **options: Any) -> tuple[AttemptRunner, list[str]]:
+    """A runner over ``executor`` that avoids no node of its own (``options`` are the runner's), and the nodes it
+    reports failed, in order."""
     reported: list[str] = []
 
     async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
         reported.append(node)
 
-    backoff = _backoff(executor.clock, latest)
-    runner = AttemptRunner(
-        executor, avoid=frozenset, on_node_failure=on_node_failure, max_infra_retries=3, backoff=backoff
-    )
+    return AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, **options), reported
+
+
+async def _run(
+    reason: str | tuple[str, ...], latest: float | None = None
+) -> tuple[TestResult, _ScriptedExecutor, list[str]]:
+    executor = _ScriptedExecutor(reason)
+    runner, reported = _runner(executor, max_infra_retries=3, backoff=_backoff(executor.clock, latest))
     return await runner.run(_job()), executor, reported
 
 
 @pytest.mark.parametrize(
     "reason",
-    [FOREIGN_REASON, START_TIMEOUT_REASON, CAPACITY_REASON, f"{RUNNER_LOST}: the sandbox is gone"],
-    ids=["busy_cards", "no_sandbox_in_time", "no_capacity", "node_blameless"],
+    [FOREIGN_REASON, START_TIMEOUT_REASON, f"{RUNNER_LOST}: the sandbox is gone"],
+    ids=["busy_cards", "no_sandbox_in_time", "node_blameless"],
 )
 async def test_retries_after_a_failure_that_is_not_the_node_s_wait_longer_each_time_before_they_start(reason) -> None:
     result, executor, _ = await _run(reason)
@@ -162,16 +166,16 @@ async def test_a_retry_after_a_failure_held_against_its_node_goes_at_once_elsewh
     assert executor.clock.waits == [], "the avoid set already moves the retry; a wait would only idle its slot"
     assert executor.started == [1000.0] * 4
     assert reported == ["n1", "n2", "n3", "n4"], "each node was held to its failure"
-    assert [job.avoid_nodes for job in executor.jobs][1:] == [("n1",), ("n1", "n2"), ("n1", "n2", "n3")]
+    assert [job.avoid_nodes for job in executor.jobs][1:] == [("n1",), ("n2",), ("n3",)], "the previous node only"
 
 
 async def test_in_a_mixed_run_only_the_retries_after_a_failure_that_is_not_the_node_s_wait() -> None:
-    result, executor, reported = await _run((FOREIGN_REASON, PORT_REASON, CAPACITY_REASON, PORT_REASON))
+    result, executor, reported = await _run((FOREIGN_REASON, PORT_REASON, START_TIMEOUT_REASON, PORT_REASON))
     assert len(executor.jobs) == 4 and result.validity is Validity.MEASUREMENT_FAILED
     assert executor.clock.waits == [60.0, 120.0], "the waits count the waiting retries only"
     assert executor.started == [1000.0, 1060.0, 1060.0, 1180.0]
     assert "n1" not in reported and "n2" in reported and "n4" in reported
-    assert [job.avoid_nodes for job in executor.jobs] == [(), (), ("n2",), ("n2", "n3")], "busy cards do not avoid"
+    assert [job.avoid_nodes for job in executor.jobs] == [(), (), ("n2",), ("n3",)], "busy cards do not avoid"
 
 
 async def test_cards_a_process_outside_the_test_held_neither_avoid_nor_report_their_node() -> None:
@@ -199,22 +203,56 @@ class _SucceedsAfter(_ScriptedExecutor):
 
 async def test_a_retry_after_cards_a_process_outside_the_test_held_waits_and_carries_no_avoid_for_that_node() -> None:
     executor = _SucceedsAfter((FOREIGN_REASON,))
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
+    runner, reported = _runner(executor, backoff=_backoff(executor.clock))
     result = await runner.run(_job())
     assert result.validity is Validity.SUCCEEDED
     assert [job.avoid_nodes for job in executor.jobs] == [(), ()]
     assert reported == [] and executor.clock.waits == [60.0]
 
 
-async def test_a_waited_failure_does_not_lift_the_avoid_a_node_held_failure_put_on_its_node() -> None:
-    result, executor, reported = await _run((PORT_REASON, FOREIGN_REASON, PORT_REASON, CAPACITY_REASON))
-    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), ("n1",), ("n1", "n3")]
+async def test_a_success_after_a_node_held_failure_ran_away_from_that_node() -> None:
+    executor = _SucceedsAfter((PORT_REASON,))
+    runner, reported = _runner(executor, backoff=_backoff(executor.clock))
+    result = await runner.run(_job())
+    assert result.validity is Validity.SUCCEEDED and len(result.attempts) == 2
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",)]
+    assert reported == ["n1"] and executor.clock.waits == []
+
+
+async def test_two_node_held_failures_in_a_row_avoid_only_the_second_node() -> None:
+    result, executor, reported = await _run((PORT_REASON, DISK_FULL_REASON, PORT_REASON))
+    assert [job.avoid_nodes for job in executor.jobs][2] == ("n2",), "n1 is not carried on to the third attempt"
+    assert reported[:2] == ["n1", "n2"], "both nodes are reported, so the quarantine keeps them out for the session"
+
+
+async def test_a_waited_failure_after_a_node_held_one_leaves_the_next_attempt_no_node_to_avoid() -> None:
+    """The attempt just before the third failed for a reason that is not its node's, so the third avoids nothing: the
+    first node's failure is not carried past the attempt right after it (its report quarantines it instead)."""
+    result, executor, reported = await _run((PORT_REASON, FOREIGN_REASON, PORT_REASON, START_TIMEOUT_REASON))
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), (), ("n3",)]
     assert reported == ["n1", "n3", "n4"], "the busy cards of n2 do not report their node"
+
+
+async def test_the_runner_still_adds_the_quarantine_and_the_request_s_own_avoid_to_every_attempt() -> None:
+    executor = _ScriptedExecutor((PORT_REASON, DISK_FULL_REASON, PORT_REASON))
+    request = replace(_job().request, avoid_nodes=("confirmed-on",))
+
+    async def on_node_failure(_node: str, _reason: str, _reproduced: bool) -> None:
+        return None
+
+    runner = AttemptRunner(
+        executor,
+        avoid=lambda: frozenset({"quarantined"}),
+        on_node_failure=on_node_failure,
+        max_infra_retries=2,
+        backoff=_backoff(executor.clock),
+    )
+    await runner.run(replace(_job(), request=request))
+    assert [job.avoid_nodes for job in executor.jobs] == [
+        ("confirmed-on", "quarantined"),
+        ("confirmed-on", "n1", "quarantined"),
+        ("confirmed-on", "n2", "quarantined"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -229,12 +267,12 @@ async def test_a_failure_that_says_nothing_about_the_node_puts_no_node_in_the_av
 
 @pytest.mark.parametrize(
     "reason",
-    [CAPACITY_REASON, f"{RUNNER_LOST}: the sandbox is gone", f"{RUNNER_START_FAILED}: exec format error"],
-    ids=["no_capacity", "runner_lost", "runner_start_failed"],
+    [f"{RUNNER_LOST}: the sandbox is gone", f"{RUNNER_START_FAILED}: exec format error"],
+    ids=["runner_lost", "runner_start_failed"],
 )
-async def test_a_lost_or_unstarted_runner_and_no_capacity_still_avoid_their_node(reason) -> None:
+async def test_a_lost_or_unstarted_runner_still_avoids_its_node(reason) -> None:
     _, executor, _ = await _run(reason)
-    assert [job.avoid_nodes for job in executor.jobs][1:] == [("n1",), ("n1", "n2"), ("n1", "n2", "n3")]
+    assert [job.avoid_nodes for job in executor.jobs][1:] == [("n1",), ("n2",), ("n3",)]
 
 
 class _PlacingExecutor(_ScriptedExecutor):
@@ -265,19 +303,68 @@ class _PlacingExecutor(_ScriptedExecutor):
 
 async def _place(failures: dict[str, list[str]]) -> tuple[TestResult, _PlacingExecutor, list[str]]:
     executor = _PlacingExecutor(("n1", "n2"), failures)
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(
-        executor,
-        avoid=frozenset,
-        on_node_failure=on_node_failure,
-        max_infra_retries=3,
-        backoff=_backoff(executor.clock),
-    )
+    runner, reported = _runner(executor, max_infra_retries=3, backoff=_backoff(executor.clock))
     return await runner.run(_job()), executor, reported
+
+
+class _UnclearOnExecutor(_PlacingExecutor):
+    """A :class:`_PlacingExecutor` whose ``unclear`` node fails every attempt it carries as an unclear failure."""
+
+    def __init__(self, nodes: tuple[str, ...], failures: dict[str, list[str]], unclear: str) -> None:
+        super().__init__(nodes, failures)
+        self.unclear = unclear
+
+    async def run(self, job: TestJob) -> TestResult:
+        node = next(node for node in self.nodes if node not in job.avoid_nodes)
+        if node != self.unclear:
+            return await super().run(job)
+        self.jobs.append(job)
+        self.started.append(self.clock())
+        return TestResult(
+            request_id="r1",
+            validity=Validity.CANDIDATE_FAILED,
+            failure_class=FailureClass.UNCLEAR,
+            failure_reason="server_stalled",
+            sandbox=SandboxFacts(sandbox_id=f"s{job.attempt}", node_name=node),
+        )
+
+
+@pytest.mark.parametrize(
+    "reason, third_avoids, node, reported",
+    [
+        (PORT_REASON, ("n1", "n2"), "n3", [("n2", True), ("n1", False)]),
+        (f"{RUNNER_LOST}: the sandbox is gone", ("n1", "n2"), "n3", [("n1", False)]),
+        (FOREIGN_REASON, ("n1",), "n2", [("n1", False)]),
+    ],
+    ids=["port_in_use", "runner_lost", "busy_cards"],
+)
+async def test_an_infrastructure_failure_of_an_unclear_rerun_does_not_send_the_retry_back_to_the_first_node(
+    reason, third_avoids, node, reported
+) -> None:
+    """n1 fails every test unclear, the rerun on n2 fails once for an infrastructure reason, n3 is healthy: the attempt
+    after the rerun still avoids n1, so a second unclear failure on n1 never charges the test to the candidate."""
+    executor = _UnclearOnExecutor(("n1", "n2", "n3"), {"n2": [reason]}, unclear="n1")
+    heard: list[tuple[str, bool]] = []
+
+    async def on_node_failure(failed: str, _reason: str, reproduced: bool) -> None:
+        heard.append((failed, reproduced))
+
+    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(executor.clock))
+    result = await runner.run(_job())
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), third_avoids]
+    assert result.validity is Validity.SUCCEEDED and result.sandbox.node_name == node
+    assert heard == reported
+    assert result.attempts[0].failure_class is FailureClass.INFRA, "the unclear failure did not reproduce"
+
+
+async def test_the_node_of_an_unclear_failure_stays_avoided_but_the_list_does_not_grow() -> None:
+    """After the unclear failure on n1, each later attempt avoids n1 and only the node just before it: the fourth avoids
+    n1 and n3, not n2, and runs on n2 again, whose one failure is spent."""
+    executor = _UnclearOnExecutor(("n1", "n2", "n3", "n4"), {"n2": [PORT_REASON], "n3": [PORT_REASON]}, unclear="n1")
+    runner, _ = _runner(executor, backoff=_backoff(executor.clock))
+    result = await runner.run(_job())
+    assert [job.avoid_nodes for job in executor.jobs] == [(), ("n1",), ("n1", "n2"), ("n1", "n3")]
+    assert result.validity is Validity.SUCCEEDED and result.sandbox.node_name == "n2"
 
 
 @pytest.mark.parametrize(
@@ -317,7 +404,7 @@ async def test_the_avoid_after_two_refusals_for_busy_cards_lasts_one_attempt() -
 async def test_a_runner_start_timeout_waits_and_still_puts_its_node_in_the_next_attempt_s_avoid_set() -> None:
     _, executor, _ = await _run(START_TIMEOUT_REASON)
     assert executor.clock.waits == [60.0, 120.0, 240.0]
-    assert [job.avoid_nodes for job in executor.jobs][1:] == [("n1",), ("n1", "n2"), ("n1", "n2", "n3")], (
+    assert [job.avoid_nodes for job in executor.jobs][1:] == [("n1",), ("n2",), ("n3",)], (
         "a slow or faulty node (an image pull, a GPU that does not come up) is one way a runner does not start in time"
     )
 
@@ -328,7 +415,6 @@ def test_the_unavoided_names_are_the_busy_cards_and_the_blameless_ones_less_a_lo
     }
     assert WAITED_INFRA_REASONS - UNAVOIDED_INFRA_REASONS == {
         "runner_start_timeout",
-        "capacity_unavailable",
         "runner_lost",
         "runner_start_failed",
     }
@@ -391,6 +477,16 @@ async def test_a_framework_of_another_version_than_the_patch_was_compiled_agains
     assert executor.clock.waits == []
 
 
+async def test_an_output_larger_than_the_result_may_carry_ends_the_test_at_once() -> None:
+    verdict = classify_test_failure(returncode=1, error_class=OUTPUT_TOO_LARGE)
+    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.INFRA, OUTPUT_TOO_LARGE)
+    result, executor, reported = await _run(OUTPUT_TOO_LARGE)
+    assert len(executor.jobs) == 1 and len(result.attempts) == 1, "the next sandbox writes the same output"
+    assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
+    assert result.failure_reason == OUTPUT_TOO_LARGE
+    assert reported == [], "the test's output, not the node, was too large"
+
+
 JIT_REASON = f"{JIT_BUILD_TIMEOUT}: [TP0] Scheduler watchdog timeout (self.watchdog_timeout=300)"
 
 
@@ -412,9 +508,8 @@ def test_the_waited_names_are_the_blameless_ones_and_the_busy_cards_and_no_sandb
     assert WAITED_INFRA_REASONS == NODE_BLAMELESS_INFRA_REASONS | {
         "foreign_process_on_card",
         "runner_start_timeout",
-        "capacity_unavailable",
     }
-    assert {FOREIGN_PROCESS_ON_CARD, RUNNER_START_TIMEOUT, CAPACITY_UNAVAILABLE} <= INFRA_ERROR_CLASSES
+    assert {FOREIGN_PROCESS_ON_CARD, RUNNER_START_TIMEOUT} <= INFRA_ERROR_CLASSES
 
 
 #: Reasons a hosted runner can report on a failed start.
@@ -483,7 +578,7 @@ def test_the_blameless_names_are_the_ones_the_runner_and_the_backend_report() ->
         "framework_version_mismatch",
         "result_download_incomplete",
     }
-    assert NODE_BLAMELESS_INFRA_REASONS - {HUB_RATE_LIMITED, HF_CACHE_PERMISSION} <= INFRA_ERROR_CLASSES, (
+    assert NODE_BLAMELESS_INFRA_REASONS - {HUB_RATE_LIMITED} <= INFRA_ERROR_CLASSES, (
         "the ones a log, not a status, names"
     )
     assert RUNNER_LOST == hosted.RUNNER_LOST
@@ -512,15 +607,10 @@ class _TimedOutExecutor(_ScriptedExecutor):
 async def test_a_sweep_that_ran_out_of_time_is_not_rerun(kind, runs, validity) -> None:
     executor = _TimedOutExecutor(TEST_TIMEOUT_REASON)
     time = _FakeTime()
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
+    runner, reported = _runner(executor, backoff=_backoff(time))
     job = _job()
     concs = (4, 8, 16) if kind is TestKind.SWEEP else ()
     job = replace(job, request=replace(job.request, kind=kind, concurrency=concs))
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, backoff=_backoff(time))
     result = await runner.run(job)
     assert len(executor.jobs) == runs and len(result.attempts) == runs
     assert time.waits == [], "an unclear rerun does not wait"
@@ -555,12 +645,7 @@ class _ClassifyingExecutor(_ScriptedExecutor):
 
 async def _profile(log: str, step: StepFailure | None = None) -> tuple[TestResult, _ClassifyingExecutor, list[str]]:
     executor = _ClassifyingExecutor(log, step)
-    reported: list[str] = []
-
-    async def on_node_failure(node: str, _reason: str, _reproduced: bool) -> None:
-        reported.append(node)
-
-    runner = AttemptRunner(executor, avoid=frozenset, on_node_failure=on_node_failure, max_infra_retries=3)
+    runner, reported = _runner(executor, max_infra_retries=3)
     job = _job()
     job = replace(job, request=replace(job.request, kind=TestKind.PROFILE, purpose=Purpose.PROFILE))
     return await runner.run(job), executor, reported
@@ -603,6 +688,18 @@ async def test_a_profile_whose_server_stalled_inside_its_window_is_not_retried_a
     assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
     assert result.failure_reason == f"{PROFILER_HUNG}: {_TRACER_HANG}"
     assert reported == [], "the image's profiler, not the node, hung the server"
+
+
+async def test_a_profile_whose_server_refused_to_start_profiling_is_not_retried_and_names_the_refusal() -> None:
+    """A gating image (403 without an admin key) refuses every sandbox the same way; the reason quotes the refusal."""
+    refused = StepFailure(FailedStep.PROFILE_REFUSED, "/start_profile: HTTP Error 403: Forbidden")
+
+    result, executor, reported = await _profile("", refused)
+
+    assert len(executor.jobs) == 1, "every server of the image refuses it"
+    assert result.validity is Validity.MEASUREMENT_FAILED and result.failure_class is FailureClass.INFRA
+    assert result.failure_reason == f"{PROFILE_REFUSED}: /start_profile: HTTP Error 403: Forbidden"
+    assert reported == [], "the image's server, not the node, refused"
 
 
 async def test_a_profile_whose_server_stalled_outside_its_window_is_still_rerun_once() -> None:

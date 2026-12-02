@@ -59,6 +59,37 @@ def validate_server_args_shell_safe(server_args: str | None) -> str:
     return args
 
 
+def server_arg_groups(server_args: str | None) -> dict[str, list[str]]:
+    """Each flag ``server_args`` names, by canonical name, as its tokens: the flag and the values after it; a later
+    copy of a flag replaces an earlier one, as the engine's parser lets it."""
+    groups: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for token in _argv_tokens(server_args):
+        if _argv.is_flag(token):
+            current = [token]
+            groups[_argv.canonical_flag_name(token.partition("=")[0])] = current
+        elif current is not None:
+            current.append(token)
+    return groups
+
+
+@dataclass(frozen=True)
+class ServerArgsDelta:
+    """What takes one argv to another: the flags to set, each with its values, and the flags to remove."""
+
+    add: str = ""
+    remove: tuple[str, ...] = ()
+
+
+def server_args_delta(before: str | None, after: str | None) -> ServerArgsDelta:
+    """The change from ``before`` to ``after``: every flag ``after`` sets differently or ``before`` lacks, and every flag
+    ``before`` names that ``after`` does not."""
+    old, new = server_arg_groups(before), server_arg_groups(after)
+    add = [" ".join(tokens) for name, tokens in new.items() if old.get(name) != tokens]
+    remove = tuple(tokens[0].partition("=")[0] for name, tokens in old.items() if name not in new)
+    return ServerArgsDelta(" ".join(add), remove)
+
+
 def merge_server_args(*parts: str | None) -> str:
     """Merge server arg strings preserving left-to-right override semantics."""
     return " ".join(str(p).strip() for p in parts if str(p or "").strip())
@@ -498,7 +529,7 @@ def validate_warm_replay_context_length(
 
 @dataclass(frozen=True)
 class WorkloadTokenWindow:
-    """Tokens a workload needs from the server: ISL, OSL and the run's MAX_MODEL_LEN cap."""
+    """Tokens a workload needs from the server: ISL, OSL and the run's MAX_MODEL_LEN."""
 
     isl: int
     osl: int
@@ -522,18 +553,20 @@ def inject_sglang_context_length(
     max_pos = _load_model_max_position_embeddings(str(model_path or ""))
     if not max_pos:
         return args
-    # AgentX replays a fixed trace corpus, so ISL/OSL are placeholders here and the ISL+OSL+headroom ceiling (8192 at
-    # the 1024/1024 defaults) would pin sglang's window two orders of magnitude below what the corpus needs -- every
-    # oversized trace then 4xxs. A prompt dataset is the same case.
+    # The run's MAX_MODEL_LEN is the max_length its accuracy evaluation runs in, and a launch serving less answers
+    # that evaluation 400 (hyperloom.measure.eval_context refuses it), so it is served whole. AgentX replays a fixed
+    # trace corpus, so ISL/OSL are placeholders there and the ISL+OSL+headroom ceiling (8192 at the 1024/1024 defaults)
+    # would pin sglang's window two orders of magnitude below what the corpus needs -- every oversized trace then 4xxs.
+    # A prompt dataset is the same case.
     from hyperloom.common.perf_metric import request_lengths_from_data
 
-    if request_lengths_from_data():
+    max_model_len = optional_positive_int(window.max_model_len)
+    if max_model_len is not None:
+        context_length = min(int(max_pos), max_model_len)
+    elif request_lengths_from_data():
         context_length = int(max_pos)
     else:
         context_length = min(int(max_pos), resolve_sglang_context_cap(window.isl, window.osl))
-    max_model_len_int = optional_positive_int(window.max_model_len)
-    if max_model_len_int is not None:
-        context_length = min(context_length, max_model_len_int)
     return merge_server_args(
         args,
         f"{_SGLANG_CONTEXT_LENGTH_FLAG} {context_length}",

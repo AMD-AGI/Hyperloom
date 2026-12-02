@@ -83,7 +83,7 @@ def test_prompt_offers_selfcheck_only_to_cpu_patch_specialists_with_a_worktree()
     from hyperloom.orchestrator.prompts.specialist_prompt_builder import _cpu_selfcheck_block
     from hyperloom.orchestrator.specialists.domains import get_domain
 
-    base = dict(domain=get_domain("serving_specialist"), max_turns=4, framework="xdit")
+    base = dict(domain=get_domain("serving_specialist"), framework="xdit")
     block = "\n".join(
         _cpu_selfcheck_block(
             SpecialistPromptInputs(**base, workspace_path="/ws/worktree", worktree_package_dir="xfuser")
@@ -104,7 +104,6 @@ def test_prompt_offers_no_selfcheck_for_a_framework_without_a_package():
 
     inputs = SpecialistPromptInputs(
         domain=get_domain("serving_specialist"),
-        max_turns=4,
         framework="custom",
         workspace_path="/ws/worktree",
         worktree_package_dir="hyvideo",

@@ -11,6 +11,7 @@
   import type { UiState } from "../ui.svelte";
   import DataTable from "./DataTable.svelte";
   import { jsonlKeys, type Col } from "./rows";
+  import { continueText } from "./textWindow";
 
   let { path, offset, ui }: { path: string; offset?: number; ui: UiState } = $props();
 
@@ -42,7 +43,8 @@
       .catch((e: unknown) => mine === seq && (error = e instanceof Error ? e.message : String(e)));
   });
 
-  // Following polls from the last byte read and appends; the view sticks to the bottom only if it was there.
+  // Following polls from the last byte read and continues the text from where the window starts (a partial last line
+  // comes back whole); the view sticks to the bottom only if it was there.
   $effect(() => {
     if (!follow || !r || r.mode !== "text") return stop();
     let end = r.end ?? 0;
@@ -51,10 +53,11 @@
       try {
         const more = await fetchArtifact(path, { mode: "text", offset: end });
         if (mine !== seq) return;
+        const heldEnd = end;
         end = more.end ?? end;
         if (!more.text) return;
         const atEnd = !!pre && pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
-        text += more.text;
+        text = continueText(text, heldEnd, more.start ?? heldEnd, more.text);
         await tick();
         if (atEnd && pre) pre.scrollTop = pre.scrollHeight;
       } catch {

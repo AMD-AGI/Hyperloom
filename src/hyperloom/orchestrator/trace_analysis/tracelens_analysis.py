@@ -18,14 +18,13 @@ import logging
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from hyperloom.inference_optimizer.framework_paths import (
     FRAMEWORK_SOURCE_PACKAGES as _FRAMEWORK_SOURCE_PACKAGES,
 )
-
 
 from .tracelens_arch_benchmark import (
     INTERNAL_ROOT_ENV,
@@ -66,6 +65,7 @@ from ._collective_candidates_inject import _inject_collective_candidates
 from ._kernel_roofline import default_roofline_fields
 from ._kernel_search import refresh_kernel_search_roots
 from ._perf_report_analysis import analyze_perf_report
+from ._stream_overlap_repair import clamp_chunk_stream_overlaps
 from ._trace_gates import WorkloadShares, _evaluate_idle_gate_with_graph_guard, _evaluate_low_compute_gate
 from ._trace_inputs import (
     TraceInputs,
@@ -74,7 +74,14 @@ from ._trace_inputs import (
     _trace_file_size,
     discover_trace_inputs,
 )
-from ._trace_split import TraceSplitJob, _run_trace_split
+from ._trace_split import (
+    STEADY_STATE_MODES,
+    UNSPLIT_MODE,
+    TraceSplitJob,
+    default_split_num_steps,
+    run_trace_split,
+    use_unsplit_trace,
+)
 
 # trace_analyze heals a vanished checkout through this module's _ensure_tracelens_checkout.
 from ._tracelens_checkout import (
@@ -89,24 +96,13 @@ from hyperloom.common import kernel_source_contract as _KSC
 
 log = logging.getLogger(__name__)
 
-#: How many discovered files the CPU-only preflight will open before giving up.
-#: A cost ceiling, not the thing that makes the preflight land on the capture --
-#: size ordering does that, and it holds whatever the fragments are called or
-#: where they sit. Reaching this limit means every large candidate was empty,
-#: which is a real capture problem rather than a selection one.
+#: How many discovered files the CPU-only preflight will open before giving up; a cost ceiling, since size ordering
+#: already puts the capture first. Reaching it means every large candidate was empty.
 _KERNEL_PROBE_LIMIT = 8
 
-#: Cumulative bytes of candidate traces the preflight will deserialise before
-#: giving up. Only the failing path spends this: with size ordering a healthy
-#: capture answers on the first probe. It exists because production rank traces
-#: reach hundreds of megabytes, and eight of those would turn a failure that
-#: used to take a second into one that takes minutes or exhausts memory.
+#: Cumulative bytes of candidate traces the preflight will deserialise before giving up. Only the failing path spends
+#: it, but production rank traces reach hundreds of megabytes, so eight of them would exhaust memory.
 _KERNEL_PROBE_BYTE_BUDGET = 512 * 1024 * 1024
-
-
-# TRACELENS_ROOT comes from env / --tracelens-root (fail loudly if absent);
-# the internal extension is opt-in via TRACELENS_INTERNAL_ROOT.
-DEFAULT_TRACELENS_INTERNAL_ROOT = ""
 
 # The analysis-orchestrator skill entry point, relative to the TraceLens root.
 _ORCHESTRATOR_SKILL = "TraceLens/Agent/Analysis/skills/analysis-orchestrator/SKILL.md"
@@ -189,10 +185,9 @@ def _tracelens_knows_arch(arch_json: Path | None, platform: str, out_dir: Path) 
 
     The run config names the platform: TraceLens' analysis steps need the name, and its report refuses a job that names
     both a platform and ``gpu_arch_json_path``. TraceLens resolves a name only from its bundled arch dir and from the
-    ``TL_EXTENSION`` packages, so an arch JSON resolved anywhere else (Hyperloom's spec from
-    :data:`hyperloom_common.gpu_identity.AMD_GPU_BOARDS`, a microbenchmark) is otherwise never read and a platform
-    TraceLens does not bundle fails the run config's check (both routes) and the report. The JSON is served as a ``TL_EXTENSION`` package under ``out_dir``;
-    the package root is put on ``sys.path`` and ``PYTHONPATH`` (for child processes); ``sys.path``, ``PYTHONPATH`` and
+    ``TL_EXTENSION`` packages, so an arch JSON resolved anywhere else (Hyperloom's spec from the session's card, a
+    microbenchmark) is otherwise never read. The JSON is served as a ``TL_EXTENSION`` package under ``out_dir``; the
+    package root is put on ``sys.path`` and ``PYTHONPATH`` (for child processes), and ``sys.path``, ``PYTHONPATH`` and
     ``TL_EXTENSION`` are restored on exit.
     """
     from TraceLens.Agent.Analysis.utils.arch_utils import list_platforms
@@ -237,13 +232,10 @@ def _check_tracelens_checkout(args: argparse.Namespace, log_path: Path) -> _Trac
             "kernel-agent.env.sh) or pass --tracelens-root."
         )
     tl_root = Path(tl_root_arg)
-    # Internal extension is opt-in (non-empty --tracelens-internal-root / env).
     internal_root_arg = args.tracelens_internal_root.strip()
     tl_internal_root = internal_extension_root(internal_root_arg)
     if not tl_root.exists():
         raise FileNotFoundError(f"TraceLens root not found: {tl_root} (set TRACELENS_ROOT or pass --tracelens-root)")
-    # A dir that exists but has neither git metadata nor the TraceLens
-    # skill tree is unusable; fail fast.
     if not _tracelens_checkout_complete(tl_root):
         raise FileNotFoundError(
             f"TraceLens root incomplete (not a git checkout): {tl_root} "
@@ -258,12 +250,10 @@ def _check_tracelens_checkout(args: argparse.Namespace, log_path: Path) -> _Trac
         )
     if tl_internal_root is None:
         append_log(
-            log_path,
-            "TraceLens-internal: not provided (open-source-only; set TRACELENS_INTERNAL_ROOT to enable)",
+            log_path, "TraceLens-internal: not provided (open-source-only; set TRACELENS_INTERNAL_ROOT to enable)"
         )
         os.environ.pop("TL_EXTENSION", None)
     _check_tracelens_importable(tl_root, args.budget_minutes, log_path)
-    # Read and follow the analysis-orchestrator skill entry point.
     skill = tl_root / _ORCHESTRATOR_SKILL
     if not skill.exists():
         raise FileNotFoundError(f"TraceLens analysis-orchestrator skill not found: {skill}")
@@ -274,11 +264,7 @@ def _check_tracelens_checkout(args: argparse.Namespace, log_path: Path) -> _Trac
 def _check_tracelens_importable(tl_root: Path, budget_minutes: float, log_path: Path) -> None:
     """Raise when TraceLens and its splitter do not import in this interpreter."""
     dependency_rc = run_command(
-        [
-            sys.executable,
-            "-c",
-            "import TraceLens; import TraceLens.TraceUtils.split_trace.main",
-        ],
+        [sys.executable, "-c", "import TraceLens; import TraceLens.TraceUtils.split_trace.main"],
         cwd=tl_root,
         log_path=log_path,
         timeout_s=max(60, int(budget_minutes * 60)),
@@ -320,14 +306,12 @@ def _evaluate_report_gates(
         shares.compute_pct, shares.exposed_communication_pct, report_path
     )
     if graph_under_recorded_warning is not None:
-        # Under-recording deflates every recorded share alike, so
-        # the compute share is as unreliable as idle% here.
+        # Under-recording deflates every recorded share alike, so the compute share is as unreliable as idle% here.
         low_compute_warning = None
         warnings.append(graph_under_recorded_warning)
         append_log(
             log_path,
-            "TraceLens high idle% is a graph under-recording "
-            "artifact (profiler captured ~1 of N graph replays); "
+            "TraceLens high idle% is a graph under-recording artifact (profiler captured ~1 of N graph replays); "
             "skipping the idle/compute gates and keeping hot_kernels[].",
         )
     gates = _ReportGates(
@@ -341,11 +325,8 @@ def _evaluate_report_gates(
     if not gates.suppressed and shares.idle_pct is not None and graph_under_recorded_warning is None:
         append_log(
             log_path,
-            f"TraceLens Executive Summary: "
-            f"Idle % = {shares.idle_pct:.2f}% "
-            f"(threshold {idle_pct_threshold:.2f}%) — "
-            "below gate, continuing with kernel "
-            "candidate extraction",
+            f"TraceLens Executive Summary: Idle % = {shares.idle_pct:.2f}% (threshold {idle_pct_threshold:.2f}%) — "
+            "below gate, continuing with kernel candidate extraction",
         )
     return gates
 
@@ -357,28 +338,20 @@ def _record_gate_suppression(gates: _ReportGates, warnings: list[dict[str, Any]]
         warnings.append(gates.high_idle)
         append_log(
             log_path,
-            f"TraceLens Executive Summary reports "
-            f"Idle % = {gates.idle_pct:.2f}% (threshold "
-            f"{gates.idle_threshold:.2f}%); suppressing "
-            "hot_kernels[] — kernel rewriting cannot move "
-            "end-to-end latency in the high-idle regime. "
-            "Coordinator will see this in "
-            "trace_health_warnings[] and route to "
-            "parameter optimization.",
+            f"TraceLens Executive Summary reports Idle % = {gates.idle_pct:.2f}% (threshold "
+            f"{gates.idle_threshold:.2f}%); suppressing hot_kernels[] — kernel rewriting cannot move "
+            "end-to-end latency in the high-idle regime. Coordinator will see this in "
+            "trace_health_warnings[] and route to parameter optimization.",
         )
     if gates.low_compute is not None:
         assert gates.compute_pct is not None
         warnings.append(gates.low_compute)
         append_log(
             log_path,
-            f"TraceLens Executive Summary reports "
-            f"Compute % = {gates.compute_pct:.2f}% "
-            f"(threshold {gates.compute_threshold:.2f}%); "
-            "suppressing hot_kernels[] — a kernel rewrite "
-            "is bounded by the compute share and cannot "
-            "move end-to-end latency here. Coordinator "
-            "will see this in trace_health_warnings[] and "
-            "route to comm/parameter optimization.",
+            f"TraceLens Executive Summary reports Compute % = {gates.compute_pct:.2f}% "
+            f"(threshold {gates.compute_threshold:.2f}%); suppressing hot_kernels[] — a kernel rewrite "
+            "is bounded by the compute share and cannot move end-to-end latency here. Coordinator "
+            "will see this in trace_health_warnings[] and route to comm/parameter optimization.",
         )
 
 
@@ -423,11 +396,7 @@ def _poor_quality_reasons(analysis_json: Path) -> list[str]:
 
 
 def _agent_route_outcome(
-    skill_result: TraceLensSkillRunResult,
-    args: argparse.Namespace,
-    raw_trace_path: Path,
-    warnings: list[dict[str, Any]],
-    log_path: Path,
+    skill_result: TraceLensSkillRunResult, raw_trace_path: Path, warnings: list[dict[str, Any]], log_path: Path
 ) -> RouteOutcome:
     """Gate on the skill's ``analysis.md``, read trace quality and candidates from its ``analysis.json``."""
     report_path = skill_result.report_path
@@ -446,23 +415,13 @@ def _agent_route_outcome(
     else:
         report_cands = load_report_tasks(analysis_json)
         raw_candidates = _inject_collective_candidates(
-            skill_result.output_dir,
-            report_cands,
-            log_path=log_path,
-            health_warnings=warnings,
+            skill_result.output_dir, report_cands, log_path=log_path, health_warnings=warnings
         )
-    return RouteOutcome(
-        report_path=report_path,
-        orchestrator_mode=skill_result.runner,
-        raw_candidates=raw_candidates,
-    )
+    return RouteOutcome(report_path=report_path, orchestrator_mode=skill_result.runner, raw_candidates=raw_candidates)
 
 
 def _run_non_llm_route(
-    run_config_path: Path,
-    raw_trace_path: Path,
-    warnings: list[dict[str, Any]],
-    log_path: Path,
+    run_config_path: Path, raw_trace_path: Path, warnings: list[dict[str, Any]], log_path: Path
 ) -> RouteOutcome:
     """Map TraceLens's perf report to ``analysis.json`` with no model, gate on its shares and read candidates from it.
 
@@ -479,9 +438,7 @@ def _run_non_llm_route(
     else:
         raw_candidates = load_report_tasks(report_path)
     return RouteOutcome(
-        report_path=report_path,
-        orchestrator_mode=AnalysisRoute.NON_LLM.value,
-        raw_candidates=raw_candidates,
+        report_path=report_path, orchestrator_mode=AnalysisRoute.NON_LLM.value, raw_candidates=raw_candidates
     )
 
 
@@ -490,11 +447,9 @@ def _reject_capture_only_input(trace_input: Path, trace_files: list[Path]) -> No
     capture_root = _capture_classification_root(trace_input)
     if all(is_capture_fragment(p, capture_root) for p in trace_files):
         raise RuntimeError(
-            "trace_input_capture_only: "
-            f"all {len(trace_files)} trace file(s) under {trace_input} "
+            f"trace_input_capture_only: all {len(trace_files)} trace file(s) under {trace_input} "
             "are CUDA-graph capture sidecars. "
-            "A capture records graph construction rather than "
-            "execution, so it holds no per-iteration annotations for "
+            "A capture records graph construction rather than execution, so it holds no per-iteration annotations for "
             "the steady-state splitter to cut on. "
             "The upstream profile produced no annotated workload trace: "
             "re-profile so the run writes one beside the sidecars. "
@@ -523,20 +478,15 @@ def _probe_gpu_kernels(trace_files: list[Path]) -> _KernelProbe:
     probed: list[str] = []
     spent_bytes = 0
     for candidate in trace_files[:_KERNEL_PROBE_LIMIT]:
-        # Each probe deserialises the whole file, so a directory of large
-        # empty captures could otherwise turn a fast failure into a slow
-        # one. Ordering puts the likeliest candidate first, so stopping
-        # on a byte budget costs the unlikely tail, not the answer.
+        # Each probe deserialises the whole file; ordering puts the likeliest candidate first, so the budget costs
+        # only the unlikely tail.
         if probed and spent_bytes >= _KERNEL_PROBE_BYTE_BUDGET:
             probed.append(f"(stopped after {spent_bytes} bytes probed)")
             break
         spent_bytes += _trace_file_size(candidate)
         readable, kernel_event_count = _count_kernels_if_readable(candidate)
         if not readable:
-            # Distinct from an empty trace on purpose: "unreadable" sends
-            # a reader to the file, "no kernels" sends them to the
-            # profiler, and conflating them is the misdirection this
-            # whole change exists to remove.
+            # Distinct from an empty trace: "unreadable" sends a reader to the file, "no kernels" to the profiler.
             probed.append(f"{candidate.name}=unreadable")
             continue
         probed.append(f"{candidate.name}={kernel_event_count}")
@@ -570,27 +520,27 @@ def _add_split_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--split-num-steps",
         type=int,
-        default=int(os.environ.get("TRACELENS_SPLIT_NUM_STEPS", "32") or 32),
+        default=default_split_num_steps(),
         help=(
-            "Number of steady-state iterations for the splitter to extract "
-            "(#127). Maps to --num-steps on TraceLens.TraceUtils.split_trace.main."
+            "Number of steady-state iterations for the splitter to extract. "
+            "Maps to --num-steps on TraceLens.TraceUtils.split_trace.main."
         ),
     )
     parser.add_argument(
         "--split-conc",
         default=os.environ.get("TRACELENS_SPLIT_CONC", "") or os.environ.get("CONC", ""),
-        help=("Expected peak concurrency for the splitter (#127). Maps to --CONC. Defaults to $CONC when set."),
+        help="Expected peak concurrency for the splitter. Maps to --CONC. Defaults to $CONC when set.",
     )
     parser.add_argument(
         "--split-osl",
         default=os.environ.get("TRACELENS_SPLIT_OSL", "") or os.environ.get("OSL", ""),
-        help=("Maximum output sequence length hint for the splitter (#127). Maps to --OSL. Defaults to $OSL when set."),
+        help="Maximum output sequence length hint for the splitter. Maps to --OSL. Defaults to $OSL when set.",
     )
     parser.add_argument(
         "--split-r",
         default=(os.environ.get("TRACELENS_SPLIT_R", "") or os.environ.get("RANDOM_RANGE_RATIO", "")),
         help=(
-            "OSL window ratio R for the splitter (#194 §3). Maps to "
+            "OSL window ratio R for the splitter. Maps to "
             "--R on TraceLens.TraceUtils.split_trace.main. "
             "Pairs with --CONC / --OSL so mixed-window selection uses the "
             "benchmark-contract PD ratio instead of an empirical default. "
@@ -606,14 +556,13 @@ def _add_chunk_selection_args(parser: argparse.ArgumentParser) -> None:
         "--split-llm-inference",
         action="store_true",
         help=(
-            "Pass --llm-inference to the TraceLens splitter. Enables "
-            "shape-based phase classification for traces without serving "
-            "annotations. Set automatically for SERVING frameworks."
+            "Pass --llm-inference to the TraceLens splitter. Enables shape-based phase classification for traces "
+            "without serving annotations. Set automatically for SERVING frameworks."
         ),
     )
     parser.add_argument(
         "--steady-state-mode",
-        choices=("mixed", "decode_only", "prefilldecode", "generic"),
+        choices=STEADY_STATE_MODES,
         default=(os.environ.get("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", "").strip() or "mixed"),
         help=(
             "Which steady-state chunk to consume for the perf report. "
@@ -634,6 +583,9 @@ def _add_chunk_selection_args(parser: argparse.ArgumentParser) -> None:
             "chunk carries the real GEMM / attention kernels. "
             "Switch to 'decode_only' when you specifically want the "
             "longest pure-decode region (decode-perf comparison runs). "
+            "'decode_only_or_generic' takes the decode-only chunk, else the "
+            "generic one (PD decode servers); 'unsplit' analyses the whole "
+            "trace without splitting it (PD prefill servers). "
             "May also be set via env "
             "INFERENCE_OPTIMIZER_STEADY_STATE_MODE so the coordinator "
             "can re-issue roofline with a different mode after a "
@@ -654,12 +606,11 @@ def _add_root_args(parser: argparse.ArgumentParser) -> None:
         default=os.environ.get("TRACELENS_ROOT", ""),
         help="TraceLens public checkout (TRACELENS_ROOT). Required: "
         "src/hyperloom/inference_optimizer/assets/install.sh exports it from "
-        "kernel-agent.env.sh; pass --tracelens-root only when "
-        "running outside the installer-managed env.",
+        "kernel-agent.env.sh; pass --tracelens-root only when running outside the installer-managed env.",
     )
     parser.add_argument(
         "--tracelens-internal-root",
-        default=os.environ.get(INTERNAL_ROOT_ENV, DEFAULT_TRACELENS_INTERNAL_ROOT),
+        default=os.environ.get(INTERNAL_ROOT_ENV, ""),
         help="Optional TraceLens-internal checkout (TRACELENS_INTERNAL_ROOT). "
         "Rehydration module; plumbed to run_tracelens_skill. "
         "Leave empty for the open-source-only report.",
@@ -673,7 +624,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--session-id", default="")
     parser.add_argument("--model-name", default="")
     parser.add_argument("--framework", default="")
-    parser.add_argument("--target-platform", default="MI355X")
+    parser.add_argument(
+        "--target-platform",
+        required=True,
+        help="The GPU label of the cards the trace ran on (the session's --gpu-type); it names their arch JSON.",
+    )
     parser.add_argument(
         "--arch-gpus",
         type=parse_arch_gpus,
@@ -692,6 +647,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trajectory-task-id", default="")
     parser.add_argument("--trajectory-parent-span-id", default="")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--pd-node-traces", default="", help="PD profile node traces, read by _pd_trace_analysis.")
+    parser.add_argument(
+        "--clamp-stream-overlaps",
+        action=argparse.BooleanOptionalAction,
+        help="Truncate same-stream overrunning GPU events in the steady-state chunk (set for PD profiles).",
+    )
     parser.add_argument(
         "--route",
         choices=[route.value for route in AnalysisRoute],
@@ -708,13 +669,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _warn_without_search_roots(trace_health_warnings: list[dict[str, Any]]) -> None:
     """Refresh the kernel search roots and record an error finding when this host has none."""
-    # Discovery is cached per run, so re-run it here: a process that outlives a
-    # single run would otherwise keep the roots it saw when it first imported
-    # this module, and miss a framework installed since.
+    # Discovery is cached per run, so re-run it: a long-lived process would miss a framework installed since.
     search_roots = refresh_kernel_search_roots()
-    # Without a single searchable root every kernel resolves to "" and the whole
-    # run reports zero routable candidates -- a host misconfiguration that reads
-    # exactly like a trace with nothing worth optimizing. Say so up front.
+    # With no searchable root every kernel resolves to "" and the run reads like a trace with nothing worth optimizing.
     if not search_roots:
         trace_health_warnings.append(
             {
@@ -742,75 +699,33 @@ def _record_input_promotion(run: AnalysisRun, trace_files: list[Path], probe: _K
         "leading_candidate": trace_files[0].name,
         "analysed": analysis_trace_path.name,
         "probed": list(probe.probed),
-        "detail": (
-            "the leading candidate carried no GPU kernel events or "
-            "could not be read; the analysis ran on the first "
-            "candidate that did"
-        ),
+        "detail": "the leading candidate carried no GPU kernel events or could not be read; "
+        "the analysis ran on the first candidate that did",
     }
-    # Structured as well as logged: a run that changed its own input
-    # has to be explicable from the artifacts, not only from a tool
-    # log nobody keeps.
+    # Structured as well as logged: a run that changed its own input has to be explicable from the artifacts.
     run.trace_health_warnings.append(promotion_warning)
     run.artifacts["tracelens_analysis_input"] = str(analysis_trace_path)
     append_log(
         run.log_path,
-        "trace_analysis_input promoted from "
-        f"{trace_files[0].name} to {analysis_trace_path.name} "
+        f"trace_analysis_input promoted from {trace_files[0].name} to {analysis_trace_path.name} "
         f"(probed={', '.join(probe.probed)})",
     )
 
 
 def _preflight_trace_input(run: AnalysisRun, trace_input: Path, trace_files: list[Path]) -> Path:
     """Reject capture-only and CPU-only inputs; return the trace the preflight proved carries GPU kernels."""
-    # The file the analysis will actually read. Discovery order picks the
-    # default; the preflight below promotes whichever candidate it proves
-    # carries GPU kernels, because passing the check on one file and then
-    # analysing another is how an empty trace reaches TraceLens silently.
-    #
-    # Unconditional: discover_trace_inputs returns [trace_input] for a file
-    # and raises FileNotFoundError for a directory with no traces, so the
-    # list is never empty. Guarding it would type this as Path | None and
-    # push that None through every downstream call for a branch that cannot
-    # be taken.
-    analysis_trace_path = trace_files[0]
-
-    # Fail-fast when the input is nothing but CUDA-graph capture sidecars.
-    #
-    # Ahead of the kernel probe below because the two answer different
-    # questions and only this one is reliable here. A capture records the
-    # graph being built, so it carries a handful of stray kernels rather
-    # than none -- 2 out of 1.49M events on the run that prompted this --
-    # and a probe that asks "are there any kernels" therefore passes it and
-    # hands the splitter a file with no iteration loop in it. The splitter
-    # then fails with ``trace_split_no_steady_state``, which reads as "the
-    # window was too short" and sends the next person to lengthen a capture
-    # that was never a workload timeline to begin with.
-    #
-    # ``all`` rather than ``any``: a healthy profile writes the annotated
-    # trace *beside* its sidecars, and discovery already sorts those first.
-    # Only an input with nothing else in it is unanalysable.
+    # Ahead of the kernel probe: a capture sidecar carries a handful of stray kernels, so the probe would pass it and
+    # the splitter would then fail with a misleading ``trace_split_no_steady_state``. Only an input made of nothing
+    # but sidecars is rejected: a healthy profile writes its annotated trace beside them.
     _reject_capture_only_input(trace_input, trace_files)
 
-    # Fail-fast on CPU-only traces.
-    #
-    # Probes candidates in discovery order rather than only the first. A
-    # single-file probe reports the capture directory as CPU-only whenever
-    # the leading file happens to be a fragment with no kernels, and the
-    # error it raises then blames the profiler for a capture that is sitting
-    # in the same directory with thirty thousand kernel events in it.
-    #
-    # With size ordering the first candidate is normally the capture, so this
-    # loop exits on one probe and the promotion below stays quiet. It earns
-    # its keep on the layouts where it does not: a multi-rank capture whose
-    # leading rank recorded nothing.
+    # Probe candidates in discovery order, not only the first, so a leading fragment with no kernels does not blame
+    # the profiler for a capture sitting beside it. Passing the check on one file and analysing another would let an
+    # empty trace reach TraceLens silently, hence the promotion below.
     probe = _probe_gpu_kernels(trace_files)
     analysis_trace_path = probe.analysed
     kernel_event_count, probed, spent_bytes = probe.kernel_event_count, probe.probed, probe.spent_bytes
-    append_log(
-        run.log_path,
-        f"trace_gpu_kernel_events={kernel_event_count} (probed={', '.join(probed)})",
-    )
+    append_log(run.log_path, f"trace_gpu_kernel_events={kernel_event_count} (probed={', '.join(probed)})")
     run.run_meta["preflight"].update(
         {
             "probe_gpu_kernel_events": kernel_event_count,
@@ -833,8 +748,7 @@ def _preflight_trace_input(run: AnalysisRun, trace_input: Path, trace_files: lis
         _record_input_promotion(run, trace_files, probe)
     if kernel_event_count == 0:
         raise RuntimeError(
-            "Trace contains zero GPU kernel events in any of "
-            f"{len(probed)} probed file(s) under {trace_input}: "
+            f"Trace contains zero GPU kernel events in any of {len(probed)} probed file(s) under {trace_input}: "
             f"{', '.join(probed)}. Either the upstream profile run "
             "captured CPU-only activity -- re-run profile with the "
             "torch.profiler GPU activities enabled (no LD_PRELOAD "
@@ -846,14 +760,11 @@ def _preflight_trace_input(run: AnalysisRun, trace_input: Path, trace_files: lis
 
 
 def _split_steady_state(run: AnalysisRun, job: TraceSplitJob) -> Path:
-    """Split the analysed trace and return the steady-state chunk the perf report reads."""
+    """Split the analysed trace and return the steady-state chunk the perf report reads; an unsplit run reads it whole."""
     args = run.args
-    cli_trace_path, split_meta = _run_trace_split(
-        args,
-        job,
-        run.log_path,
-        run.trace_health_warnings,
-    )
+    if args.steady_state_mode == UNSPLIT_MODE:
+        return use_unsplit_trace(run, job.analysis_trace_path, job.split_dir)
+    cli_trace_path, split_meta = run_trace_split(args, job, run.log_path, run.trace_health_warnings)
     run.run_meta["split"].update(split_meta)
     run.run_meta["selection"].update(
         {
@@ -887,16 +798,18 @@ def _split_steady_state(run: AnalysisRun, job: TraceSplitJob) -> Path:
     run.artifacts["tracelens_steady_state_trace"] = str(cli_trace_path)
     append_log(
         run.log_path,
-        f"trace split OK: "
-        f"{split_meta['chunks_by_mode']}; "
-        f"--steady-state-mode={args.steady_state_mode} -> "
-        f"using {cli_trace_path.name} for perf report",
+        f"trace split OK: {split_meta['chunks_by_mode']}; "
+        f"--steady-state-mode={args.steady_state_mode} -> using {cli_trace_path.name} for perf report",
     )
     return cli_trace_path
 
 
 def _discovered_capture_folder(run: AnalysisRun, trace_input: Path, analysis_trace_path: Path) -> Path | None:
-    """The capture folder beside the analysed trace, for the one analysis mode that reads one."""
+    """The capture folder beside the analysed trace, for the one analysis mode that reads one.
+
+    A custom profile has a capture_traces/ folder too, and naming it in any other mode is a config TraceLens refuses;
+    an operator who passed --capture-folder still gets that refusal.
+    """
     if tracelens_analysis_mode(run.args.framework) != "inference":
         return None
     return discover_capture_folder(trace_input, [analysis_trace_path])
@@ -907,12 +820,7 @@ def _resolve_capture_folder(run: AnalysisRun, trace_input: Path, analysis_trace_
     capture_folder: Path | None = (
         Path(run.args.capture_folder).expanduser().resolve()
         if run.args.capture_folder
-        # The analysed trace, not the leading candidate: the helper looks
-        # for capture_traces/ beside the file it is given, and after a
-        # cross-directory promotion those are different places.
-        # Discovery only in inference mode: a custom profile has a capture_traces/ folder
-        # too, and naming it in any other mode is a config TraceLens refuses. An operator
-        # who passed --capture-folder still gets that refusal, which is the point of it.
+        # The analysed trace, not the leading candidate: after a cross-directory promotion they sit in different places.
         else _discovered_capture_folder(run, trace_input, analysis_trace_path)
     )
     if capture_folder:
@@ -925,10 +833,7 @@ def _resolve_capture_folder(run: AnalysisRun, trace_input: Path, analysis_trace_
             capture_folder=str(capture_folder),
             exists=capture_folder.is_dir(),
         )
-        append_log(
-            run.log_path,
-            f"capture_folder resolved: {capture_folder} (exists={capture_folder.is_dir()})",
-        )
+        append_log(run.log_path, f"capture_folder resolved: {capture_folder} (exists={capture_folder.is_dir()})")
     else:
         note_step(
             run.run_meta,
@@ -973,9 +878,14 @@ def _run_route(
         if run.route is AnalysisRoute.AGENT:
             skill_result = _run_agent_skill(request, args, log_path)
             run.artifacts.update(skill_result.artifact_paths)
-            outcome = _agent_route_outcome(skill_result, args, raw_trace_path, run.trace_health_warnings, log_path)
+            outcome = _agent_route_outcome(skill_result, raw_trace_path, run.trace_health_warnings, log_path)
         else:
             outcome = _run_non_llm_route(run_config_path, raw_trace_path, run.trace_health_warnings, log_path)
+    return _finalize_route(run, outcome, tracelens_dir)
+
+
+def _finalize_route(run: AnalysisRun, outcome: RouteOutcome, tracelens_dir: Path) -> _RouteResult:
+    """Finalize the candidates a route kept and record their source resolution."""
     route_candidates = []
     if outcome.raw_candidates:
         route_candidates = _finalize_candidates(
@@ -985,9 +895,9 @@ def _run_route(
         write_source_resolution_artifact(
             route_candidates,
             run.run_dir / _KSC.SOURCE_RESOLUTION_FILENAME,
-            framework=args.framework,
-            model_name=args.model_name,
-            log_path=log_path,
+            framework=run.args.framework,
+            model_name=run.args.model_name,
+            log_path=run.log_path,
         )
         unresolved_warning = source_resolution_warning(route_candidates)
         if unresolved_warning is not None:
@@ -999,10 +909,7 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
     """Preflight the discovered traces, split out the steady-state chunk and run the route on it."""
     args = run.args
     analysis_trace_path = _preflight_trace_input(run, trace_input, trace_files)
-    run.run_status.write(
-        state="running",
-        current_step="check_tracelens_dependencies",
-    )
+    run.run_status.write(state="running", current_step="check_tracelens_dependencies")
     tl_root, tl_internal_root, skill = _check_tracelens_checkout(args, run.log_path)
     # Fail before the arch microbenchmark, which can run up to its timeout.
     if run.route is AnalysisRoute.AGENT:
@@ -1011,36 +918,14 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
     tracelens_dir = run.run_dir / "tracelens"
     tracelens_dir.mkdir(parents=True, exist_ok=True)
 
-    # Backfill MAF for the open-source TraceLens path: measure the
-    # missing arch/MAF spec on an idle GPU before report generation,
-    # unless the internal extension (which backfills MAF) is enabled.
-    run.run_status.write(
-        state="running",
-        current_step="populate_gpu_arch_json",
-    )
+    run.run_status.write(state="running", current_step="populate_gpu_arch_json")
     gpu_arch_path = _record_gpu_arch(run, _gpu_arch_json(run, tl_root=tl_root, tl_internal_root=tl_internal_root))
 
-    # Split the full-window filtered trace into steady-state chunks via
-    # TraceLens's own splitter, since the perf report expects a single
-    # steady-state chunk.
-    # Whichever candidate the preflight proved has GPU kernels, which is
-    # trace_files[0] unless it was promoted. Analysing a different file
-    # from the one that passed the check would let an empty rank through
-    # on a sibling's evidence.
-    cli_trace_path = analysis_trace_path
-    # The un-split source trace: analysis runs on the steady-state chunk
-    # (cli_trace_path is reassigned below), but graph-capture health is a
-    # whole-run property and must be read from the original trace -- the
-    # chunk may drop the graph-launch runtime events the detector needs.
-    raw_trace_path = analysis_trace_path
-    run.run_status.write(
-        state="running",
-        current_step="split_trace",
-    )
+    run.run_status.write(state="running", current_step="split_trace")
     split_dir = tracelens_dir / "trace_split"
     cli_trace_path = _split_steady_state(run, TraceSplitJob(analysis_trace_path, split_dir, tl_root))
+    clamp_chunk_stream_overlaps(run, cli_trace_path)
 
-    # Graph-capture folder for TraceLens inference graph replay analysis.
     capture_folder = _resolve_capture_folder(run, trace_input, analysis_trace_path)
     request = TraceLensSkillRequest(
         skill_path=skill,
@@ -1049,34 +934,27 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
         tracelens_internal_root=tl_internal_root,
         capture_folder=capture_folder,
     )
-    return _run_route(run, request, gpu_arch_path, cli_trace_path, raw_trace_path)
+    # Graph-capture health is a whole-run property, read from the un-split trace: the chunk may drop the
+    # graph-launch runtime events the detector needs.
+    return _run_route(run, request, gpu_arch_path, cli_trace_path, analysis_trace_path)
 
 
 def _hot_kernel_candidates(run: AnalysisRun, route_candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Pick the run's hot kernels: the route's candidates, else none."""
-    log_path = run.log_path
-    run.run_status.write(
-        state="running",
-        current_step="extract_hot_kernels",
-    )
-    # Production candidates come only from the route's analysis.json.
-    candidates = route_candidates
-    if candidates:
-        append_log(
-            log_path,
-            f"hot kernels from the {run.route.value} route ({len(candidates)})",
-        )
+    run.run_status.write(state="running", current_step="extract_hot_kernels")
+    if route_candidates:
+        append_log(run.log_path, f"hot kernels from the {run.route.value} route ({len(route_candidates)})")
     else:
-        # Routing signal (high idle / TraceLens failure) or a dry run: keep
-        # candidates empty so the Coordinator pivots to params/backends.
+        # Routing signal (high idle / TraceLens failure) or a dry run: keep candidates empty so the Coordinator pivots
+        # to params/backends.
         append_log(
-            log_path,
+            run.log_path,
             "TraceLens produced no kernel candidates; returning "
             "empty hot_kernels[] without fallback so params/backends "
             "optimization can continue.",
         )
-    default_roofline_fields(candidates)
-    return candidates
+    default_roofline_fields(route_candidates)
+    return route_candidates
 
 
 def _write_run_reports(
@@ -1108,39 +986,32 @@ def _write_run_reports(
     run.artifacts["status_path"] = str(run.status_path)
 
 
-def main() -> int:
+def main(analyse: Callable[[AnalysisRun, Path, list[Path]], _RouteResult] = _analyse_trace) -> int:
     """CLI entry point for the TraceLens analysis tool.
 
-    Parses arguments, optionally splits the trace into a steady-state chunk,
-    runs the selected analysis route, extracts hot-kernel candidates,
-    merges roofline data, and writes the run's report sidecars and status.
+    Parses arguments, runs ``analyse`` (by default: split the trace into a steady-state chunk and run the selected
+    route), extracts hot-kernel candidates, merges roofline data, and writes the run's report sidecars and status.
 
     Returns:
         int: ``0`` on success, ``1`` when the run failed (the error is also
             written to status and printed as JSON).
     """
     args = _build_parser().parse_args()
-    route = AnalysisRoute(args.route)
-
     args.target_platform = normalize_platform(args.target_platform)
 
-    run = start_run(args, route)
-    log_path = run.log_path
+    run = start_run(args, AnalysisRoute(args.route))
     route_candidates: list[dict[str, Any]] = []
     route_report_path: Path | None = None
     orchestrator_mode = "inline"
     _warn_without_search_roots(run.trace_health_warnings)
 
     try:
-        run.run_status.write(
-            state="running",
-            current_step="discover_trace_input",
-        )
+        run.run_status.write(state="running", current_step="discover_trace_input")
         trace_input = Path(args.trace_input).expanduser().resolve()
         trace_inputs = discover_trace_inputs(trace_input)
         trace_input_type, trace_files = trace_inputs
-        append_log(log_path, f"trace_input_type={trace_input_type}")
-        append_log(log_path, f"trace_files={len(trace_files)}")
+        append_log(run.log_path, f"trace_input_type={trace_input_type}")
+        append_log(run.log_path, f"trace_files={len(trace_files)}")
         run.run_meta["preflight"].update(
             {
                 "trace_input": str(trace_input),
@@ -1157,12 +1028,12 @@ def main() -> int:
             trace_file_count=len(trace_files),
         )
         if not args.dry_run:
-            analysed = _analyse_trace(run, trace_input, trace_files)
+            analysed = analyse(run, trace_input, trace_files)
             route_report_path = analysed.report_path
             orchestrator_mode = analysed.orchestrator_mode
             route_candidates = analysed.candidates
         else:
-            append_log(log_path, "[dry-run] skipping TraceLens install and external CLI")
+            append_log(run.log_path, "[dry-run] skipping TraceLens install and external CLI")
 
         candidates = _hot_kernel_candidates(run, route_candidates)
         _write_run_reports(run, trace_inputs, candidates, route_report_path)

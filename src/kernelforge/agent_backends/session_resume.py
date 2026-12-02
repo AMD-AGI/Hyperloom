@@ -262,20 +262,18 @@ async def _start(
             session_id = resumable_session_id(exc)
             if session_id and _supports_resume(backend):
                 log.warning(
-                    "agent session %s failed after its handle existed (%s: %s); resuming it instead of starting over",
+                    "agent session %s failed after its handle existed; resuming it instead of starting over",
                     session_id,
-                    type(exc).__name__,
-                    exc,
+                    exc_info=True,
                 )
                 return _interrupted_result(exc, session_id)
             if attempt > max_retries:
                 raise
             log.warning(
-                "agent session failed before it started (attempt %d/%d): %s: %s",
+                "agent session failed before it started (attempt %d/%d)",
                 attempt,
                 max_retries,
-                type(exc).__name__,
-                exc,
+                exc_info=True,
             )
             await wait(attempt)
 
@@ -295,10 +293,9 @@ async def _resume_once(
         if not is_retryable_api_error(exc):
             raise
         log.warning(
-            "resume of session %s failed (%s: %s); will retry while budget remains",
+            "resume of session %s failed; will retry while budget remains",
             session_id,
-            type(exc).__name__,
-            exc,
+            exc_info=True,
         )
         # Keep the newest handle: a resume that got as far as re-opening the thread may report a different id, and
         # that is the one to continue.

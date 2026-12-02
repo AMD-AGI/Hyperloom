@@ -21,7 +21,7 @@ import socket
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -36,6 +36,7 @@ from hyperloom.sandbox.reaper import tag_in_use
 from hyperloom.sandbox.socket import RunSettings, SandboxUnavailable
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.tests._bwrap_host import unavailable, usable_bwrap
+from hyperloom_common.tests.host_processes import named, pids_where, read_when_present, wait_until
 
 pytestmark = pytest.mark.agent_isolation
 
@@ -143,27 +144,6 @@ def providers() -> Iterator[list[LocalSandboxProvider]]:
         provider.close()
 
 
-def _wait(predicate: Callable[[], object], seconds: float = 30.0) -> None:
-    until = time.monotonic() + seconds
-    while not predicate():
-        assert time.monotonic() < until, "timed out waiting"
-        time.sleep(0.05)
-
-
-def _read(sandbox: object, path: str) -> bytes:
-    found: list[bytes] = []
-
-    def present() -> bool:
-        try:
-            found.append(sandbox.read_file(path))  # type: ignore[attr-defined]
-        except FileNotFoundError:
-            return False
-        return True
-
-    _wait(present)
-    return found[0]
-
-
 def _text(path: Path) -> str | None:
     """What ``path`` holds, or ``None`` while it does not exist yet."""
     try:
@@ -172,30 +152,10 @@ def _text(path: Path) -> str | None:
         return None
 
 
-def _named(name: str) -> list[int]:
-    """The running processes of this host whose argv[0] is ``name``."""
-    found = []
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            try:
-                if Path(f"/proc/{entry}/cmdline").read_bytes().split(b"\0")[0] == name.encode():
-                    found.append(int(entry))
-            except OSError:
-                continue
-    return [pid for pid in found if proctree.running(pid)]
-
-
 def _with_argument(argument: str) -> list[int]:
     """The running processes of this host one of whose arguments is ``argument``."""
-    found = []
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            try:
-                if argument.encode() in Path(f"/proc/{entry}/cmdline").read_bytes().split(b"\0"):
-                    found.append(int(entry))
-            except OSError:
-                continue
-    return [pid for pid in found if proctree.running(pid)]
+    pids = pids_where(lambda cmdline: argument.encode() in cmdline.split(b"\0"))
+    return [pid for pid in pids if proctree.running(pid)]
 
 
 def _bash(command: str) -> str:
@@ -232,7 +192,6 @@ def test_a_test_s_server_reaches_its_own_tree_and_key_and_nothing_of_the_app_or_
     server.write_text(SERVER)
     monkeypatch.setenv("HF_HOME", str(hf))
     monkeypatch.setenv("HOME", str(app_home))
-    monkeypatch.setenv("HYPERLOOM_STATE_DIR", str(state))
     monkeypatch.setenv("HYPERLOOM_TEST_APP_VALUE", SECRET)
     base = Path(tempfile.mkdtemp(prefix="hl-test-sandboxes-", dir="/tmp")) if below_tmp else area / "sandboxes"
     template = LocalTemplate(
@@ -276,7 +235,7 @@ def test_a_test_s_server_reaches_its_own_tree_and_key_and_nothing_of_the_app_or_
             "secret": SECRET,
         }
         mine.write_file("/in/request.json", json.dumps(request).encode())
-        seen = json.loads(_read(mine, "/out/seen.json"))
+        seen = json.loads(read_when_present(mine, "/out/seen.json"))
         with socket.create_connection(("127.0.0.1", seen["port"]), 5) as connection:
             answer = connection.recv(16)
     finally:
@@ -351,16 +310,16 @@ def test_a_kill_reaps_the_whole_tree_after_its_grace_and_frees_the_cards(
     sandbox = provider.create(template.name, role=template.role, timeout_sec=120, metadata={})
     if not sealed:
         sandbox.run(f"exec /bin/bash {shlex.quote(str(script))} {name}", background=True)
-    _read(sandbox, "/out/ready")
+    read_when_present(sandbox, "/out/ready")
     family = [f"{name}-{part}" for part in ("child", "daemon", "stripped")]
-    _wait(lambda: all(_named(member) for member in family))
+    wait_until(lambda: all(named(member) for member in family))
     bwraps = [popen.pid for popen in sandbox._procs]
-    child = _named(family[0])[0]
+    child = named(family[0])[0]
     before = (
         tag_in_use(sandbox.sandbox_id),
         f"{SANDBOX_TAG_ENV}={sandbox.sandbox_id}".encode() in _environ(child).split(b"\0"),
         [pid for pid in bwraps if f"{SANDBOX_TAG_ENV}=".encode() in _environ(pid)],
-        SANDBOX_TAG_ENV.encode() in _environ(_named(family[2])[0]),
+        SANDBOX_TAG_ENV.encode() in _environ(named(family[2])[0]),
     )
     scratch = sandbox._confined.scratch if sandbox._confined else None
     holder = sandbox._confined.holder if sandbox._confined else None
@@ -369,7 +328,7 @@ def test_a_kill_reaps_the_whole_tree_after_its_grace_and_frees_the_cards(
     monkeypatch.setattr(local_sandbox.shutil, "rmtree", real_rmtree)
 
     assert before == (True, True, [], False), "the tag is set inside only, and the stripped daemon dropped it"
-    assert [member for member in family if _named(member)] == []
+    assert [member for member in family if named(member)] == []
     assert not [pid for pid in bwraps if proctree.running(pid)], "bubblewrap's own processes ended"
     assert not tag_in_use(sandbox.sandbox_id)
     assert (kept / "stopped").read_text().strip() == "stopped", "the runner's TERM handler ran to its end"
@@ -396,14 +355,14 @@ def test_an_unsealed_sandbox_s_commands_share_one_holder_and_its_kill_ends_it(
     sandbox = provider.create("dev", role="dev", timeout_sec=120, metadata={})
     # Named by an argument: a Python before 3.11 renamed with ``exec -a`` cannot find its own prefix.
     sandbox.run(f"exec {python} -I -S {serve} {name}-server", background=True)
-    _wait(lambda: _with_argument(f"{name}-server"))
+    wait_until(lambda: _with_argument(f"{name}-server"))
     confinement = sandbox._confined
     assert confinement is not None and confinement.holder is not None
     holder = confinement.holder
     # A running server has not yet written its port and log: wait for the log, written last, before a command reads
     # them. The commands' /tmp is the holder's scratch, so the test reads it from outside without starting a command.
     log = Path(confinement.scratch.tmp) / "server.log"
-    _wait(lambda: _text(log) == "started")
+    wait_until(lambda: _text(log) == "started")
     # The server's command line alone: not the launcher's, nor the shell's of the command that names it.
     server = shlex.quote(f"^[^ ]+ -I -S [^ ]+ {name}-serve[r]$")
     later = sandbox.run(
@@ -413,19 +372,19 @@ def test_an_unsealed_sandbox_s_commands_share_one_holder_and_its_kill_ends_it(
     )
     with pytest.raises(SandboxUnavailable, match="timed out"):
         sandbox.run(_bash(f"exec -a {name}-slow sleep 1000"), settings=RunSettings(timeout_sec=1))
-    after_timeout = (_named(f"{name}-slow"), bool(_with_argument(f"{name}-server")))
+    after_timeout = (named(f"{name}-slow"), bool(_with_argument(f"{name}-server")))
     # The pattern does not match the command's own shell and launcher, whose command lines carry it.
     stopped = sandbox.run(f"pkill -f {server}; echo pkill=$?", settings=RunSettings(timeout_sec=60))
-    _wait(lambda: not _with_argument(f"{name}-server"))
+    wait_until(lambda: not _with_argument(f"{name}-server"))
     sandbox.run(_bash(f"exec -a {name}-left sleep 1000"), background=True)
-    _wait(lambda: _named(f"{name}-left"))
+    wait_until(lambda: named(f"{name}-left"))
     assert confinement.holder is holder, "the commands shared one holder"
     sandbox.kill()
 
     assert later.exit_code == 0 and later.stdout.split() == ["started", "reply", "seen", "no-private"], later
     assert after_timeout == ([], True), "a command's timeout killed its tree alone"
     assert stopped.stdout.split() == ["pkill=0"], "a later command stops what an earlier one started"
-    assert not _named(f"{name}-left") and not os.path.exists(f"/proc/{holder.pid}/ns"), "the kill ended the holder"
+    assert not named(f"{name}-left") and not os.path.exists(f"/proc/{holder.pid}/ns"), "the kill ended the holder"
 
 
 def test_a_command_after_its_holder_ended_gets_a_new_holder(
@@ -440,7 +399,7 @@ def test_a_command_after_its_holder_ended_gets_a_new_holder(
     ended = sandbox._confined.holder if sandbox._confined else None
     assert ended is not None
     signal.pidfd_send_signal(ended.pidfd, signal.SIGKILL)  # the holder's pid 1, which this test's sandbox started
-    _wait(lambda: select.select([ended.pidfd], [], [], 0)[0])
+    wait_until(lambda: select.select([ended.pidfd], [], [], 0)[0])
     later = sandbox.run("echo again", settings=RunSettings(timeout_sec=60))
     holder = sandbox._confined.holder if sandbox._confined else None
     sandbox.kill()

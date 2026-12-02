@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.docs import DocumentError
-from hyperloom.measure.long_context import build
+from hyperloom.measure.long_context import build, staging
 from hyperloom.measure.long_context.grade import passes
 from hyperloom.measure.long_context.plan import REPLY_HEADROOM, LongContextPlan
 from hyperloom.measure.long_context.prompts import PER_TASK, TASKS, PromptSetError, parse_prompts, prompts_bytes
@@ -21,7 +21,7 @@ from hyperloom.measure.long_context.resolve import staged_set
 from hyperloom.measure.long_context.staging import KEY_PREFIX, load_prompt_set, stage_entry
 from hyperloom.measure.long_context.tasks import build_prompts
 from hyperloom.measure.long_context.tests.support import LENGTH, PROMPTS, encode, prompt_set, staged_plan
-from hyperloom.measure.short_prompts import staging as short_staging
+from hyperloom_common.tests.fs_modes import umasked
 
 TOKENIZER = {"fake": "0" * 64}
 #: The bound a set is built under, written out (the oracle does not follow the code's constant).
@@ -99,7 +99,7 @@ def test_an_entry_is_staged_in_the_runner_cache_layout_and_read_back(tmp_path: P
     plan = staged_plan(tmp_path)
 
     assert plan.prompt_set.startswith(KEY_PREFIX)
-    entry = tmp_path / short_staging.EVALSETS_DIR / plan.prompt_set
+    entry = tmp_path / staging.EVALSETS_DIR / plan.prompt_set
     assert sorted(p.name for p in entry.iterdir()) == ["data", "manifest"]
     manifest = json.loads((entry / "manifest").read_text())
     assert manifest["inputs"]["length"] == LENGTH and manifest["prompts"]["count"] == PROMPTS
@@ -119,7 +119,7 @@ def test_a_rewrite_that_is_the_same_entry_is_left_alone_and_one_that_differs_is_
 def test_a_runner_refuses_an_entry_that_is_not_the_one_the_sheet_names(tmp_path: Path) -> None:
     plan = staged_plan(tmp_path)
     environ = {"HYPERLOOM_RUNNER_CACHE": str(tmp_path)}
-    entry = tmp_path / short_staging.EVALSETS_DIR / plan.prompt_set
+    entry = tmp_path / staging.EVALSETS_DIR / plan.prompt_set
 
     other = LongContextPlan(plan.prompt_set, "1" * 64, plan.length)
     with pytest.raises(PromptSetError, match="the sheet names"):
@@ -142,7 +142,7 @@ def test_a_runner_refuses_an_entry_that_is_not_the_one_the_sheet_names(tmp_path:
 
 def test_a_manifest_naming_another_file_cannot_put_other_prompts_under_the_sheets_hash(tmp_path: Path) -> None:
     plan = staged_plan(tmp_path)
-    entry = tmp_path / short_staging.EVALSETS_DIR / plan.prompt_set
+    entry = tmp_path / staging.EVALSETS_DIR / plan.prompt_set
     data = entry / "data"
     (data / "orig.jsonl").write_bytes((data / "prompts.jsonl").read_bytes())
     manifest = json.loads((entry / "manifest").read_text())
@@ -252,7 +252,7 @@ def test_another_bound_is_another_entry_and_an_entry_built_before_the_bound_reco
 
     assert len({today.key, other.key, before.key}) == 3
     assert (staged_set(today.key, environ).bound, staged_set(other.key, environ).bound) == (BOUND, 65536)
-    manifest = json.loads((tmp_path / short_staging.EVALSETS_DIR / today.key / "manifest").read_text())
+    manifest = json.loads((tmp_path / staging.EVALSETS_DIR / today.key / "manifest").read_text())
     assert manifest["inputs"]["bound"] == BOUND and manifest["prompts"]["count"] == PROMPTS
     assert staged_set(before.key, environ).bound is None
 
@@ -261,11 +261,8 @@ def test_the_directory_of_sets_in_a_shared_runner_cache_is_one_the_group_can_sta
     cache = tmp_path / "cache"
     cache.mkdir()
     cache.chmod(0o2775)  # a cache set up to be shared by the accounts of one group
-    previous = os.umask(0o022)
-    try:
+    with umasked(0o022):
         entry = stage_entry(cache, prompt_set(), {"seed": 1, "length": LENGTH, "tokenizer": {"fake": "0" * 64}})
-    finally:
-        os.umask(previous)
 
     assert stat.S_IMODE(os.stat(cache / "evalsets").st_mode) == 0o2775
     assert entry.path.is_dir() and stat.S_IMODE(os.stat(entry.path).st_mode) & 0o005 == 0o005, "every runner reads it"

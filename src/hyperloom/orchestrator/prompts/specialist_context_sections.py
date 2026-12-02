@@ -162,7 +162,7 @@ def _section_kb_context(inp: SpecialistPromptInputs) -> list[str]:
                 "Structured KB context is empty for this (model, hardware, domain), but "
                 + "the research scout collected source-backed priors this "
                 + "session. Treat these as your advisory prior (co-equal with "
-                + "RecipeKB priors; the Critic still gates the final answer):",
+                + "RecipeKB priors; the benchmark still decides the final answer):",
                 "",
                 inp.research_hints,
                 "",
@@ -216,9 +216,6 @@ def _section_runtime_findings(inp: SpecialistPromptInputs) -> list[str]:
         return []
     return [
         "## 4c. RUNTIME FINDINGS (current best server.log, already scanned)",
-        "",
-        "Do not re-read the server log for these. A disabled or falling-back hot "
-        "path is restored first; do not optimize the fallback implementation.",
         "",
         "```text",
         inp.runtime_findings,
@@ -393,8 +390,7 @@ def _render_measured_impact(raw: Any) -> str:
 
 # Section 5c — Known pitfalls (anti-priors from prior REVERTs)
 def _section_pitfalls(inp: SpecialistPromptInputs) -> list[str]:
-    """Render the recipe row's ``pitfalls`` from prior REVERTs (description +
-    severity); framed as forbidden paths, not suggestions.
+    """Render the recipe row's ``pitfalls`` from prior REVERTs (description + severity).
 
     Rows are the flat ``{description, severity, ...}`` shape ``Recipe.to_dict``
     writes, normalised by ``recipe_kb_t0``.
@@ -405,7 +401,7 @@ def _section_pitfalls(inp: SpecialistPromptInputs) -> list[str]:
     Returns:
         The rendered known-pitfalls section lines.
     """
-    rows = ["## 5c. KNOWN PITFALLS (do NOT repeat — prior REVERTs)", ""]
+    rows = ["## 5c. KNOWN PITFALLS (prior REVERTs)", ""]
     for point in inp.warm_start_pitfalls:
         line = _kb_point_line(inp, point, text_key="description", count_label="observed", lead_meta_key="severity")
         if line:

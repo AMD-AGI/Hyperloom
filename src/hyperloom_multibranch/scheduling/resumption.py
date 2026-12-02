@@ -28,7 +28,7 @@ from hyperloom_multibranch.scheduling.close import ended_before_final
 from hyperloom_multibranch.scheduling.decisions import downtime_until
 from hyperloom_multibranch.scheduling.explore import spent_gpu_seconds
 from hyperloom_multibranch.scheduling.layout import SessionLayout
-from hyperloom_multibranch.scheduling.manifest import code_version, read_manifest
+from hyperloom_multibranch.scheduling.manifest import SessionManifest, code_version, read_manifest
 from hyperloom_multibranch.scheduling.prelude import baseline_decision
 from hyperloom_multibranch.scheduling.settings import RunSettings
 from hyperloom_multibranch.scheduling.stops import SessionStopReason
@@ -60,22 +60,8 @@ async def recorded_baseline(blackboard: LocalBlackboard) -> BaselineRecord | Non
 
 def persisted_run(root: Path) -> PersistedRun:
     """The session in ``root``, read back from what the session manifest and CLOSE left there, or from what
-    a session that was killed left without a CLOSE; raises ValueError naming what keeps FINAL from running over it.
-    Only the build it ran on may read back what it measured. Creates nothing. Blocks."""
-
-    persisted = persisted_session(root)
-    ran_on, here = read_manifest(persisted.layout.manifest).code_version, code_version()
-    if ran_on != here:
-        raise ValueError(
-            f"the session in {root} ran on {ran_on} and this build is {here}; FINAL and CLOSE read back what that "
-            "build persisted, so run them from it"
-        )
-    return persisted
-
-
-def persisted_session(root: Path) -> PersistedRun:
-    """:func:`persisted_run` on any build: for a session that recorded no baseline, which a restart only closes, so
-    nothing it measured is read back."""
+    a session that was killed left without a CLOSE; raises ValueError naming what keeps FINAL from running over it,
+    another tree having written it included (:func:`refuse_other_tree`). Creates nothing. Blocks."""
 
     if not root.is_dir():
         raise ValueError(f"{root} is not a directory")
@@ -84,9 +70,23 @@ def persisted_session(root: Path) -> PersistedRun:
         manifest = read_manifest(layout.manifest)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{root} is no multi-branch session that ran: {exc}") from exc
+    refuse_other_tree(root, manifest)
     if not layout.root_recipe.is_file():
         raise ValueError(f"the session in {root} committed no root, so FINAL has nothing to validate")
     return PersistedRun(layout, manifest.settings, ended_before_final(layout))
+
+
+def refuse_other_tree(root: Path, manifest: SessionManifest) -> None:
+    """Raise ValueError when the session in ``root`` was written by another tree than this one: the package version or
+    the commit ``manifest`` records is not this process's. Blocks on git."""
+
+    wrote, here = manifest.code_version, code_version()
+    if wrote != here:
+        raise ValueError(
+            f"the session in {root} was written by Hyperloom {wrote.package} at commit {wrote.git_sha!r} and this is"
+            f" {here.package} at commit {here.git_sha!r}. A session is resumed only by the tree that wrote it: finish"
+            " it under that tree, or start a new session."
+        )
 
 
 class ResumeRefused(ValueError):
@@ -142,8 +142,8 @@ __all__ = [
     "ResumeRefused",
     "deadline_after_downtime",
     "persisted_run",
-    "persisted_session",
     "recorded_baseline",
+    "refuse_other_tree",
     "require_resumable",
     "resumable_run",
 ]

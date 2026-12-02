@@ -18,6 +18,7 @@ import pytest
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom.common.agent_isolation import AccountIsolation, BwrapIsolation, NoIsolation
 from hyperloom.common.env_safety import RunAs
+from hyperloom.common.tests.test_run_as import _account_exists
 from hyperloom.common import agent_isolation
 from hyperloom_common.proctree import REAP_MARK_ENV
 from hyperloom.orchestrator.specialists import agent_runner
@@ -371,16 +372,6 @@ async def test_a_user_the_app_cannot_signal_fails_the_launch(
         await runner.launch(make_spec(tmp_path / "w"))
 
     assert calls == []
-
-
-def _account_exists(name: str) -> bool:
-    import pwd
-
-    try:
-        pwd.getpwnam(name)
-    except KeyError:
-        return False
-    return True
 
 
 _LIVE_USER = "nobody"

@@ -12,20 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.agents.framework.sources.pr_monitor import PRMonitorError
 from hyperloom.common.bringup import BootObservation, Excerpt, LadderStage, TerminalFrame
 from hyperloom.common.failure_signature import FailureSignature
 from hyperloom.inference_optimizer.breakdown.stop_reasons import HOST_GPUS_UNAVAILABLE
 from hyperloom.orchestrator.bringup import observation_summary
 from hyperloom.orchestrator.state._shared_state.enablement_round import EnablementRound
-from hyperloom.orchestrator.state.round_store import RoundRequest
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task, TaskSpec, create_in_cursor
 
 from hyperloom.orchestrator.actions.executors._subprocess_kill import AGENTX_PREFLIGHT_ERROR_CLASS
 from hyperloom.orchestrator.actions.stop_attribution import SESSION_TIME_EXHAUSTED_CLASS
 from hyperloom.orchestrator.loop.coordinator import Coordinator
-from hyperloom.orchestrator.state.pending_proposal import PendingProposal
 from hyperloom.orchestrator.loop._baseline_failures import _authorable_launch_log
 from hyperloom.orchestrator.enablement.params import EnablementParams
 
@@ -88,46 +85,7 @@ def _fake_self(tmp_path, **state_kw):
     return _enqueue_self(tmp_path, **state_kw)
 
 
-def _stub_enumerate(monkeypatch, cands):
-    """Patch ``sources.enumerate_candidates`` to return ``cands`` (or raise)."""
-    import hyperloom.agents.framework.sources as src
-
-    def _fake_enum(_req):
-        if isinstance(cands, Exception):
-            raise cands
-        return list(cands)
-
-    monkeypatch.setattr(src, "enumerate_candidates", _fake_enum)
-
-
-@pytest.mark.parametrize(
-    ("enabled", "expected_modes"),
-    [
-        (True, ("pr_monitor", "github")),
-        (False, ("github",)),
-    ],
-)
-def test_enablement_discovery_honors_pr_monitor_gate(
-    monkeypatch,
-    enabled,
-    expected_modes,
-    tmp_path,
-):
-    import hyperloom.agents.framework.sources as sources
-
-    seen = []
-    monkeypatch.setenv("KB_STORE_URL", "https://kb.example/knowledge-base")
-    monkeypatch.setattr(sources, "enumerate_candidates", lambda request: seen.append(request) or [])
-    fake = _enqueue_self(tmp_path)
-    fake.knowledge_plane = types.SimpleNamespace(pr_monitor_enabled=enabled)
-
-    fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
-
-    assert {request.search_modes for request in seen} == {expected_modes}
-
-
-def test_build_params_actionable_failure_tags_enablement(monkeypatch, tmp_path):
-    _stub_enumerate(monkeypatch, [])
+def test_build_params_actionable_failure_tags_enablement(tmp_path):
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.launch_observation_path = "/s/reports/bringup/round-abc-000.json"
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
@@ -148,13 +106,11 @@ def test_build_params_actionable_failure_tags_enablement(monkeypatch, tmp_path):
     assert "enablement_origin" not in params
 
 
-def test_build_params_threads_eval_origin_carriers(monkeypatch, tmp_path):
-    _stub_enumerate(monkeypatch, [])
+def test_build_params_threads_eval_origin_carriers(tmp_path):
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.origin = "eval"
     fake.shared_state.enablement.accuracy_floor = 0.3
     fake.shared_state.enablement.probe_config_path = "/runs/baseline/materialized.yaml"
-    fake.shared_state.enablement.eval_definition_digest = "sha256:abc123"
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
     assert params is not None
     assert params["enablement_origin"] == "eval"
@@ -170,9 +126,8 @@ _TRANSFORMERS_UNRECOGNIZED_LOG = (
 )
 
 
-def test_build_params_seeds_no_deterministic_shared_venv_mutation(monkeypatch, tmp_path):
+def test_build_params_seeds_no_deterministic_shared_venv_mutation(tmp_path):
     """An arch-miss round must NOT auto-seed ANY shared-venv mutation."""
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path, model_name="deepseek-ai/DeepSeek-V4-Flash")
     params = fake.enablement_params.build_enablement_specialist_params(_TRANSFORMERS_UNRECOGNIZED_LOG)
     assert params is not None
@@ -183,37 +138,8 @@ def test_build_params_seeds_no_deterministic_shared_venv_mutation(monkeypatch, t
     assert not any("transformers" in c for c in setup)
 
 
-def test_build_params_feeds_ranked_candidate_refs_into_mandate(monkeypatch, tmp_path):
-    from hyperloom.agents.framework.models import Candidate
-
-    cands = [
-        Candidate(ref="PR:1", title="minor perf tweak", html_url="http://x/1"),
-        Candidate(
-            ref="PR:2",
-            title="Add support to enable GLM architecture on ROCm",
-            html_url="http://x/2",
-        ),
-    ]
-    _stub_enumerate(monkeypatch, cands)
-    fake = _enqueue_self(tmp_path)
-    params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
-    assert params is not None
-    # Enablement-intent PR ranks first and its html_url is threaded through.
-    assert params["enablement_candidate_refs"][0] == "http://x/2"
-
-
-def test_build_params_degrades_gracefully_when_discovery_raises(monkeypatch, tmp_path):
-    _stub_enumerate(monkeypatch, PRMonitorError("network down"))
-    fake = _enqueue_self(tmp_path)
-    params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
-    assert params is not None
-    # Discovery failure -> repos-only mandate, no candidate refs.
-    assert params["enablement_candidate_refs"] == []
-
-
-def test_build_params_dispatches_even_for_unknown_failure(monkeypatch, tmp_path):
+def test_build_params_dispatches_even_for_unknown_failure(tmp_path):
     """Q1: a non-blank UNKNOWN log still dispatches (kind is advisory, not a gate)."""
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     params = fake.enablement_params.build_enablement_specialist_params(
         "some brand-new failure the rule table has never seen xyz"
@@ -254,7 +180,7 @@ async def _hold_round(fake, holder: str, *, holder_state: str = ""):
         await _seed_task(fake, holder, kind="specialist", state=holder_state)
     acquired = await fake.rounds.open(
         f"enablement-{holder}",
-        RoundRequest(now_unix=time.time(), request_id=f"seed:{holder}"),
+        now_unix=time.time(),
         holder_task_id=holder,
         lease_sec=3600.0,
     )
@@ -278,7 +204,6 @@ def _enqueue_self(tmp_path, **state_kw):
         enablement_mode=state_kw.get("enablement_mode", "all"),
         enablement=EnablementRound(
             succeeded=state_kw.get("enablement_succeeded", False),
-            human_review_logged=state_kw.get("enablement_human_review_logged", []),
             kept_patches=state_kw.get("enablement_kept_patches", []),
             launch_log=state_kw.get("enablement_launch_log", _MISSING_ARCH_LOG),
             origin=state_kw.get("enablement_origin", ""),
@@ -287,7 +212,6 @@ def _enqueue_self(tmp_path, **state_kw):
             accepted_config_path=state_kw.get("enablement_accepted_config_path", ""),
             accepted_config=state_kw.get("enablement_accepted_config", {}),
             accuracy_floor=state_kw.get("enablement_accuracy_floor", 0.0),
-            eval_definition_digest=state_kw.get("enablement_eval_definition_digest", ""),
             active_runtime=state_kw.get("enablement_active_runtime", {}),
             revalidation_task_id=state_kw.get("enablement_revalidation_task_id", ""),
             revalidation_generation=state_kw.get("enablement_revalidation_generation", 0),
@@ -335,7 +259,6 @@ async def test_enqueue_dispatches_when_baseline_unrunnable(monkeypatch, tmp_path
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     tid = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
     assert tid
@@ -366,7 +289,6 @@ async def test_enqueue_admission_follows_mode_and_origin(monkeypatch, mode, orig
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path, enablement_mode=mode, enablement_origin=origin)
     tid = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
     assert bool(tid) is dispatched
@@ -389,7 +311,6 @@ async def test_enqueue_noop_when_run_deadline_passed(monkeypatch, tmp_path):
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     # Deadline already in the past -> no new enablement work is opened.
     fake = _enqueue_self(tmp_path, run_deadline=Deadline.after(-1.0))
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
@@ -398,15 +319,9 @@ async def test_enqueue_noop_when_run_deadline_passed(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_enqueue_retries_with_next_attempt_after_revert(monkeypatch, tmp_path):
-    from hyperloom.agents.framework.models import Candidate
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    cands = [
-        Candidate(ref="PR:1", title="enable GLM arch on ROCm", html_url="http://x/1"),
-        Candidate(ref="PR:2", title="add GLM support fix", html_url="http://x/2"),
-    ]
-    _stub_enumerate(monkeypatch, cands)
     fake = _enqueue_self(tmp_path)
     # First dispatch.
     tid1 = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
@@ -436,7 +351,6 @@ async def test_the_lane_leaves_a_silently_finished_round_to_the_repair_pass(monk
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-stuck", holder_state="succeeded")
 
@@ -455,7 +369,6 @@ async def test_the_repair_pass_ends_a_round_whose_holder_finished_silently(monke
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-stuck", holder_state="succeeded")
 
@@ -472,36 +385,14 @@ async def test_watchdog_does_not_fire_when_task_running(monkeypatch, tmp_path):
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-running", holder_state="running")
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
 
 
-def _integrate_proposal(specialist_task_id: str):
-    return PendingProposal(
-        proposal_msg_id=f"m-{specialist_task_id}",
-        from_agent="coordinator",
-        action_name="integrate_patch",
-        predicted_gain_pct=0.0,
-        payload={"params": {"specialist_task_id": specialist_task_id, "enablement": True}},
-    )
-
-
-@pytest.mark.asyncio
-async def test_in_flight_defers_on_undecided_integrate_proposal(tmp_path):
-    """The specialist goes terminal a tick before the Critic sees the integrate
-    proposal; the round must still count as in flight."""
-    # No task row for the holder, so the lookup raises TaskNotFound (terminal).
-    fake = _enqueue_self(tmp_path)
-    await _hold_round(fake, "spec-done")
-    fake.state.pending_proposals["m-spec-done"] = _integrate_proposal("spec-done")
-    assert await fake.enablement_lane.enablement_in_flight() is True
-
-
 @pytest.mark.asyncio
 async def test_in_flight_defers_on_queued_integrate_task(tmp_path):
-    """An approved integrate_patch task for this specialist keeps the round open."""
+    """A queued integrate_patch task for this specialist keeps the round open."""
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-done")
     await _seed_task(fake, "ip-1", kind="integrate_patch", params={"specialist_task_id": "spec-done"})
@@ -517,15 +408,14 @@ async def test_in_flight_ignores_integrate_task_for_other_specialist(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_no_false_stall_while_integrate_proposal_pending(monkeypatch, tmp_path):
-    """Regression: a terminal specialist with an unreviewed integrate proposal must not bump the stall streak nor dispatch a second concurrent round."""
+async def test_no_false_stall_while_the_integrate_task_is_queued(monkeypatch, tmp_path):
+    """Regression: a terminal specialist whose integrate_patch is still queued must not bump the stall streak nor dispatch a second concurrent round."""
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     await _hold_round(fake, "spec-done")
-    fake.state.pending_proposals["m-spec-done"] = _integrate_proposal("spec-done")
+    await _seed_task(fake, "ip-1", kind="integrate_patch", params={"specialist_task_id": "spec-done"})
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist() == ""
     held = await fake.rounds.held()
     assert held is not None and held.holder_task_id == "spec-done"
@@ -738,11 +628,7 @@ async def test_rearm_kept_stores_accepted_config(tmp_path):
 
 @pytest.mark.asyncio
 async def test_rearm_kept_dedupes_the_accepted_server_args(tmp_path):
-    """A KEEP bench composing two rounds that each named a flag is stored with one occurrence.
-
-    The bench's own effective config carries the repeat, and this config is
-    published verbatim into the setting script an operator copies.
-    """
+    """A KEEP bench composing two rounds that each named a flag is stored with one occurrence."""
     fake = _enqueue_self(tmp_path, enablement_origin="eval")
     await _hold_round(fake, "spec-1")
     await fake.enablement_lane.maybe_rearm_enablement(
@@ -806,7 +692,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.environment_closure = {"distributions": {"torch": "2.6"}}
     fake.shared_state.enablement.installed_versions_at_keep = {"torch": "2.6"}
-    fake.shared_state.enablement.launch_evidence = {"recipe_digest": "sha256:old"}
 
     await fake.enablement_lane.maybe_rearm_enablement(
         {"status": "kept", "enablement": True, "specialist_task_id": "spec-1"}
@@ -814,22 +699,6 @@ async def test_rearm_kept_replaces_the_observations_a_probe_could_not_make(tmp_p
 
     assert fake.shared_state.enablement.environment_closure == {}
     assert fake.shared_state.enablement.installed_versions_at_keep == {}
-    assert fake.shared_state.enablement.launch_evidence == {}
-
-
-@pytest.mark.asyncio
-async def test_rearm_kept_leaves_the_accepted_stack_records_a_round_did_not_touch(tmp_path):
-    """Stack identity accumulates: a round contributing none clears none."""
-    fake = _enqueue_self(tmp_path)
-    fake.shared_state.enablement.roots = [{"id": "r1", "path": "/fr"}]
-    fake.shared_state.enablement.base_sha = "a" * 40
-
-    await fake.enablement_lane.maybe_rearm_enablement(
-        {"status": "kept", "enablement": True, "specialist_task_id": "spec-1"}
-    )
-
-    assert fake.shared_state.enablement.roots == [{"id": "r1", "path": "/fr"}]
-    assert fake.shared_state.enablement.base_sha == "a" * 40
 
 
 @pytest.mark.asyncio
@@ -991,7 +860,6 @@ async def test_an_anchor_reached_by_another_route_ends_a_boot_lane(monkeypatch, 
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path, enablement_origin=origin)
     assert await fake.enablement_lane._maybe_enqueue_enablement_specialist()
 
@@ -1097,9 +965,8 @@ async def test_rearm_kept_stacks_setup_commands(monkeypatch, tmp_path):
     ]
 
 
-def test_build_params_threads_base_setup_commands_when_stacked(monkeypatch, tmp_path):
+def test_build_params_threads_base_setup_commands_when_stacked(tmp_path):
     """Q3: stacked base setup commands are passed to the next round + noted."""
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.setup_commands = ["pip install -U transformers"]
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
@@ -1109,9 +976,8 @@ def test_build_params_threads_base_setup_commands_when_stacked(monkeypatch, tmp_
     assert "setup command" in params["notes"]
 
 
-def test_build_params_tells_the_next_round_which_setup_commands_were_refused(monkeypatch, tmp_path):
+def test_build_params_tells_the_next_round_which_setup_commands_were_refused(tmp_path):
     """A refusal the author cannot see is re-authored until the budget runs out."""
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.last_setup_refusals = ["ln -sf /a /b"]
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
@@ -1120,9 +986,8 @@ def test_build_params_tells_the_next_round_which_setup_commands_were_refused(mon
     assert "ln -sf /a /b" in params["notes"]
 
 
-def test_build_params_hands_the_next_round_the_env_reads_of_the_inert_one(monkeypatch, tmp_path):
+def test_build_params_hands_the_next_round_the_env_reads_of_the_inert_one(tmp_path):
     """Without the names the next round repeats the patch and hits the same wall."""
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.last_inert_round_env_reads = ["HL_FUSE_RMSNORM"]
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
@@ -1132,14 +997,13 @@ def test_build_params_hands_the_next_round_the_env_reads_of_the_inert_one(monkey
     assert "not a finding" in params["notes"]
 
 
-def test_the_inert_lead_claims_only_what_the_gate_observed(monkeypatch, tmp_path):
+def test_the_inert_lead_claims_only_what_the_gate_observed(tmp_path):
     """The gate never measures a throughput for a boot that did not serve.
 
     The note carries the gate's own observation -- no serving, the same wall as
     the boot before it -- so the next round is not sent after a measurement
     that was never taken.
     """
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.last_inert_round_env_reads = ["HL_FUSE_RMSNORM"]
     params = fake.enablement_params.build_enablement_specialist_params(_MISSING_ARCH_LOG)
@@ -1148,9 +1012,8 @@ def test_the_inert_lead_claims_only_what_the_gate_observed(monkeypatch, tmp_path
     assert "same wall with the same failure" in params["notes"]
 
 
-def test_build_params_notes_prior_patches_for_mandate(monkeypatch, tmp_path):
+def test_build_params_notes_prior_patches_for_mandate(tmp_path):
     """Stacked kept-patches appear in the specialist mandate note."""
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path)
     fake.shared_state.enablement.kept_patches = [
         "/s/runs/specialist/t1/patches/001_qk_rope.patch",
@@ -1163,22 +1026,16 @@ def test_build_params_notes_prior_patches_for_mandate(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_enqueue_dispatches_for_unknown_nonblank_log(monkeypatch, tmp_path):
-    """Q1: a non-blank UNKNOWN failure DISPATCHES (never wedges in human_review)."""
+    """Q1: a non-blank UNKNOWN failure DISPATCHES."""
     from hyperloom.orchestrator.actions.executors import _multi_node_env as mne
 
     monkeypatch.setattr(mne, "is_multi_node", lambda: False)
-    _stub_enumerate(monkeypatch, [])
     fake = _enqueue_self(tmp_path, enablement_launch_log="some totally unrelated noise line")
     tid = await fake.enablement_lane._maybe_enqueue_enablement_specialist()
     assert tid
     rows = await _queued_of_kind(fake, "specialist")
     assert [r.task_id for r in rows] == [tid]
     assert rows[0].params["enablement"] is True
-    # No human-review dead-end for a non-blank log.
-    reviews = [
-        m for m in await fake.bus.tail(topic="observation") if m.payload.get("kind") == "enablement_needs_human_review"
-    ]
-    assert reviews == []
 
 
 @pytest.mark.asyncio
@@ -1368,7 +1225,7 @@ def _make_coord_with_phase(session_dir) -> "Coordinator":
         turns=[],
         default_intent=Intent(type=IntentType.SEND_MESSAGE, payload={"topic": "heartbeat", "body_md": "ok"}),
     )
-    backends = {name: MockBackend(plan, name=name) for name in ("orchestration", "critic")}
+    backends = {"orchestration": MockBackend(plan, name="orchestration")}
     return Coordinator(session_dir, backends=backends)
 
 
@@ -1522,7 +1379,7 @@ async def test_rearm_advanced_merges_args_by_flag_not_substring(tmp_path):
 @pytest.mark.asyncio
 async def test_rearm_advanced_stacks_artifacts(monkeypatch, tmp_path):
     """Artifacts applied in an advanced round must be recorded in kept_artifacts,
-    which feeds the next round's mandate note and the replay script."""
+    which feeds the next round's mandate note."""
     fake = _enqueue_self(tmp_path)
     art = {
         "target": "/sgl-workspace/sglang/srt/server_args.py",

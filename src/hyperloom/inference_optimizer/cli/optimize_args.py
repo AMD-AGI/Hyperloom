@@ -8,11 +8,10 @@ from __future__ import annotations
 import argparse
 
 from hyperloom.common import predictor_config
+from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom.common.workload_defaults import DEFAULT_PRECISION
-from hyperloom_common.gpu_identity import AMD_GPU_BOARDS
 
 from .. import framework_registry
-from .backends import CRITIC_PROTOCOL_CHOICES
 from .benchmark_config import add_benchmark_argument
 
 
@@ -21,15 +20,10 @@ def add_gpu_partition_arguments(opt: argparse.ArgumentParser) -> None:
     opt.add_argument(
         "--gpu-type",
         type=str.lower,
-        # Sorted for a stable --help listing, and derived so a board added to the board table is accepted here
-        # without a second edit.
-        choices=sorted(AMD_GPU_BOARDS),
         default=None,
-        help="Hint for the real target GPU. The rocm-smi probe always "
-        "wins when both are present and disagree; a WARN is "
-        "emitted to stderr so the operator sees the typo. Used "
-        "verbatim only when the probe fails (CPU sandbox / no "
-        "rocm-smi).",
+        help="The name this session's results are filed under (recipes, KB rows, reports), e.g. mi355x, for a "
+        "card that reports no model name or cannot be read. A card that names its model is filed under that "
+        "name, and a WARN is printed when the two differ.",
     )
     opt.add_argument(
         "--compute-partition-mode",
@@ -123,6 +117,8 @@ def add_framework_arguments(opt: argparse.ArgumentParser) -> None:
 
 def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
     """Add the node-count and multi-node backend flags of ``optimize``."""
+    from ..multi_node.pd_session import SSH_BACKENDS
+
     opt.add_argument(
         "--nodes",
         type=int,
@@ -137,12 +133,14 @@ def add_cluster_arguments(opt: argparse.ArgumentParser) -> None:
     )
     opt.add_argument(
         "--mn-backend",
-        choices=("rayjob", "infera"),
+        choices=("rayjob", *SSH_BACKENDS),
         default=None,
         help="Multi-node backend when --nodes>=2: 'rayjob' (default, Ray "
-        "head+workers) or 'infera' (idle InferaDeployment + SSH control "
-        "plane). Defaults to rayjob when omitted. Single-node runs ignore "
-        "this flag.",
+        "head+workers), 'infera' (idle InferaDeployment + SSH control "
+        "plane), or 'atomesh' / 'sglangrouter' (a PD-disaggregated cluster "
+        "handed over as $HYPERLOOM_MN_NODE_LIST, launched over SSH). Defaults "
+        "to the node list's frontend, else rayjob, when omitted. Single-node "
+        "runs ignore this flag.",
     )
     opt.add_argument(
         "--gpus-per-node",
@@ -365,8 +363,8 @@ def add_run_mode_arguments(opt: argparse.ArgumentParser) -> None:
         "but exposes a text-generation path, run it on the TEXT path with "
         "a degraded-mode warning instead of fail-fasting. Image/audio "
         "inputs are ignored, so numbers reflect the text decoder alone. "
-        "True VLMs with no text path (Llava / PaliGemma / Qwen-VL / "
-        "Phi3V) still fail-fast regardless of this flag. Pass "
+        "A multimodal model with no text decoder in its config still "
+        "fail-fasts regardless of this flag. Pass "
         "--no-allow-mm-text-fallback to fail-fast on text-coercible "
         "models too. Default: enabled.",
     )
@@ -436,46 +434,11 @@ def add_framework_agent_arguments(opt: argparse.ArgumentParser) -> None:
     )
 
 
-def add_critic_arguments(opt: argparse.ArgumentParser) -> None:
-    """Add the Critic backend, protocol and prompt-override flags of ``optimize``."""
-    # Critic backend selection; flags are aliases setting the same dest.
-    opt.add_argument(
-        "--critic-mock",
-        dest="critic_backend",
-        action="store_const",
-        const="mock",
-        default=None,
-        help="Force the always-approve mock Critic (offline / smoke tests).",
-    )
-    opt.add_argument(
-        "--critic-agent",
-        dest="critic_backend",
-        action="store_const",
-        const="agent",
-        help="Force the critic-agent runtime backend (KB + session memory + "
-        "review_constraints). Requires CRITIC_AGENT_ROOT or a sibling "
-        "$REPO_ROOT/critic-agent/ directory.",
-    )
-    opt.add_argument(
-        "--critic-protocol",
-        dest="critic_protocol",
-        choices=CRITIC_PROTOCOL_CHOICES,
-        default="auto",
-        help="Protocol for the Critic's review inference. 'openai' uses the "
-        "OpenAI SDK; 'anthropic' uses the Messages API, or the Claude CLI when a "
-        "CLAUDE_CODE_OAUTH_TOKEN subscription is the only credential. "
-        "'auto' (default) reviews with the orchestration model over the protocol "
-        "orchestration runs on; an explicit value reviews with that side's model "
-        "(CLAUDE_MODEL or CODEX_MODEL) and fails at startup when that side has no "
-        "credential. Preflight sends the review model one request and refuses to "
-        "start when it does not answer; there is no fallback model. "
-        "Ignored (with a warning) under --critic-mock, which runs no review "
-        "inference.",
-    )
+def add_prompt_arguments(opt: argparse.ArgumentParser) -> None:
+    """Add the Orchestration prompt-override flag of ``optimize``."""
     opt.add_argument(
         "--orch-prompt", type=str, default=None, help="Override Orchestration system prompt (file path or inline)"
     )
-    opt.add_argument("--critic-prompt", type=str, default=None, help="Override Critic system prompt")
 
 
 def add_kb_arguments(opt: argparse.ArgumentParser) -> None:
@@ -565,7 +528,9 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
         "Default on: ``roofline`` (composite profile + "
         "trace_analyze + analysis.md). Pass ``--no-enable-roofline`` "
         "to use plain ``profile`` instead (lighter — captures the "
-        "trace only, skips trace_analyze). Behaviour is otherwise "
+        "trace only, skips trace_analyze): the session then has no "
+        "trace analysis, analysis.md or hot-kernel list unless the "
+        "block-FP8 GEMM shape capture runs one. Scheduling is "
         "identical (same idempotency keys, same pending-task "
         "dispatch gate, same watermark anchor update).",
     )
@@ -578,9 +543,8 @@ def add_research_arguments(opt: argparse.ArgumentParser) -> None:
         "every --research-scout-interval optimisation rounds) that "
         "collects proven priors — reference launch scripts, model "
         "config.json architecture features, and cross-framework / "
-        "NVIDIA research — into ``research_hints.md`` and seeds "
-        "high-priority gaps. Default on; pass ``--no-research-scout`` "
-        "to disable the whole feature.",
+        "NVIDIA research — into ``research_hints.md``. Default on; "
+        "pass ``--no-research-scout`` to disable the whole feature.",
     )
     opt.add_argument(
         "--research-scout-interval",
@@ -614,11 +578,11 @@ def add_recon_arguments(opt: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="Sediment KEEP/REVERT provenance into the persistent recipe: "
-        "KEEP optimizations traceable to a research hint carry their "
-        "source + measured gain into ``what_worked``; REVERTs land in "
-        "``what_failed`` so the next warm-start avoids re-testing them. "
-        "Default on; pass ``--no-recipe-sediment`` to keep the recipe "
-        "purely ephemeral.",
+        "KEEP optimizations traceable to a static-recon bridge candidate "
+        "carry its predicate file + measured gain into ``what_worked``; "
+        "REVERTs land in ``what_failed`` so the next warm-start avoids "
+        "re-testing them. Default on; pass ``--no-recipe-sediment`` to "
+        "keep the recipe purely ephemeral.",
     )
     opt.add_argument(
         "--target-advisory",
@@ -648,19 +612,11 @@ def add_conc_sweep_arguments(opt: argparse.ArgumentParser) -> None:
     opt.add_argument(
         "--conc-sweep-concs",
         dest="conc_sweep_concs",
-        type=_concurrencies,
+        type=parse_concurrencies,
         default=(),
-        help="Comma-separated concurrencies of the conc sweep for a base no InferenceX recipe gave "
-        "(a --reference-script); ignored for one that did. The session's --conc is always among them.",
+        help="Comma-separated concurrencies of the conc sweep, in place of those the base's InferenceX recipe "
+        "publishes; needed for a base no recipe gave (a --reference-script). The session's --conc is always among them.",
     )
-
-
-def _concurrencies(value: str) -> tuple[int, ...]:
-    """``C1,C2,...`` as the distinct concurrencies it names, ascending; each must be positive."""
-    concs = tuple(sorted({int(item) for item in value.split(",")}))
-    if concs[0] < 1:
-        raise argparse.ArgumentTypeError(f"concurrencies must be positive, got {value}")
-    return concs
 
 
 def add_plateau_arguments(opt: argparse.ArgumentParser) -> None:
@@ -675,7 +631,10 @@ def add_plateau_arguments(opt: argparse.ArgumentParser) -> None:
         default=False,
         help="Back up the existing ``state.json`` (if any) to "
         "``state.json.preReset.<unix_ts>`` and start the session "
-        "from a blank SharedState. Recipe KB is NOT touched.",
+        "from a blank SharedState. Recipe KB is NOT touched. Patches the "
+        "discarded state had kept stay on the framework tree and the new "
+        "state does not record them: put the tree back first, or the new "
+        "baseline is measured with them.",
     )
     # plateau threshold tuning: override defaults; locked at session start.
     opt.add_argument(

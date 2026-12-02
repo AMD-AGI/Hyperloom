@@ -27,8 +27,6 @@ from hyperloom_multibranch.toolbox.lease_ledger import LeaseLedger
 from hyperloom_multibranch.toolbox.pending_builds import BuildDriver
 from hyperloom_multibranch.toolbox.queue import QueuePolicy
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, ServedLongContext
-from hyperloom_multibranch.toolbox.short_prompt_pool import POOL_FILE, ShortPromptPool
-from hyperloom_multibranch.toolbox.short_prompts import ShortPromptSetup
 from hyperloom_multibranch.toolbox.submission_log import SubmissionLog
 from hyperloom_multibranch.toolbox.tools import AsyncTool, ToolJobs
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores
@@ -42,7 +40,6 @@ __all__ = [
     "session_tools",
     "started_backend",
     "with_long_context",
-    "with_short_prompts",
 ]
 
 #: Where a session's verified bundles, submit log and tool results are, below its directory; every toolbox uses the same.
@@ -152,23 +149,6 @@ def capped_policy(policy: QueuePolicy | None, parallel: int) -> QueuePolicy:
     return replace(base, global_concurrency=min(base.global_concurrency, parallel))
 
 
-def with_short_prompts(acceptance: AcceptanceSetup, setup: ShortPromptSetup | None) -> AcceptanceSetup:
-    """``acceptance`` that runs the short-prompt check with ``setup``, a builder's option; unchanged when it names none.
-
-    Raises:
-        ValueError: ``acceptance`` already names another prompt set: the set is named once.
-    """
-    held = acceptance.short_prompts
-    if setup is None or setup == held:
-        return acceptance
-    if held is not None:
-        raise ValueError(
-            f"the options name the short-prompt set {setup.prompt_set} and the acceptance setup already names "
-            f"{held.prompt_set}: name it once"
-        )
-    return replace(acceptance, short_prompts=setup)
-
-
 def _set_name(setup: LongContextSetup | ServedLongContext) -> str:
     return setup.prompt_set if isinstance(setup, LongContextSetup) else "of the model at the served context"
 
@@ -208,13 +188,12 @@ def session_archive(archive: ResultArchive | None, directory: Path) -> ResultArc
 def session_stores(
     blackboard: LocalBlackboard, directory: Path, run_id: str, builds: BuildDriver | None = None, scope: str = ""
 ) -> ToolboxStores:
-    """The submit log and the short-prompt pool below the session directory and the blackboard as every port the toolbox
+    """The submit log below the session directory and the blackboard as every port the toolbox
     writes to; ``builds`` drives the native build store when the host configured one (without it no test waits for a
     build). ``scope``, the session's id where ``run_id`` is a run's that may hold more than one session, keeps the
     request ids, and so the idempotency keys of their sandboxes, of one session apart from another's."""
     return ToolboxStores(
         log=SubmissionLog(directory / _SUBMISSIONS, run_id, scope),
-        short_prompt_pool=ShortPromptPool(directory / POOL_FILE),
         sink=blackboard,  # type: ignore[arg-type]
         health=blackboard,  # type: ignore[arg-type]
         leases=blackboard,

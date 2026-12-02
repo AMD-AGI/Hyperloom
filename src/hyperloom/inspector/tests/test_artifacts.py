@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from hyperloom.inspector import artifacts
@@ -110,3 +112,47 @@ def test_index_says_when_it_stops_at_the_cap(tmp_path, monkeypatch):
     (tmp_path / "f3.txt").write_text("x", encoding="utf-8")
     cut = artifacts.index(tmp_path, {})
     assert [a["path"] for a in cut] == ["f0.txt", "f1.txt", "f2.txt"] and cut.truncated
+
+
+def test_a_text_window_never_starts_or_ends_inside_a_secret(session_dir):
+    body = f"key {FAKE_KEY}\nHF_TOKEN=hfvalue123456\nAuthorization: Bearer abcdefgh12345678\nlast line\n"
+    (session_dir / "log.txt").write_text(body, encoding="utf-8")
+    for offset in range(len(body) + 1):
+        out = artifacts.view(session_dir, "log.txt", offset=offset)
+        assert not any(frag in out["text"] for frag in ("xxxxx", "hfvalue", "abcdefgh")), offset
+        assert out["start"] <= offset and (out["start"] == 0 or body[out["start"] - 1] == "\n"), offset
+
+
+def test_a_line_longer_than_the_window_is_refused_not_cut(session_dir, monkeypatch):
+    monkeypatch.setattr(artifacts, "MAX_TEXT_BYTES", 64)
+    (session_dir / "long.log").write_text("short\n" + "k" * 200 + "\ntail\n", encoding="utf-8")
+    for offset in (None, 10, 100):
+        out = artifacts.view(session_dir, "long.log", offset=offset)
+        assert "k" not in out["text"] and "longer than" in out["note"], offset
+    assert artifacts.view(session_dir, "long.log", offset=207)["text"] == "tail\n"
+
+
+@pytest.mark.parametrize("name", ["c.json", "c.jsonl"])
+@pytest.mark.parametrize("mode", ["text", "json", "jsonl", "meta"])
+def test_a_json_file_is_masked_by_key_whatever_mode_the_client_asks(session_dir, name, mode):
+    (session_dir / name).write_text('{"credentials": "CREDVALUE", "Authorization": "AUTHVALUE"}\n', encoding="utf-8")
+    shown = json.dumps(artifacts.view(session_dir, name, mode=mode))
+    assert "CREDVALUE" not in shown and "AUTHVALUE" not in shown
+
+
+def test_an_unknown_mode_is_refused(session_dir):
+    with pytest.raises(ValueError, match="bogus"):
+        artifacts.view(session_dir, "state.json", mode="bogus")
+
+
+def test_diff_refuses_files_with_too_many_lines(session_dir):
+    (session_dir / "a.txt").write_text("x\n" * 16000, encoding="utf-8")
+    (session_dir / "b.txt").write_text("x\n" * 15999 + "y\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="lines"):
+        artifacts.diff(session_dir, "a.txt", "b.txt")
+
+
+def test_a_torn_json_file_shown_as_text_is_masked_by_key(session_dir):
+    (session_dir / "torn.json").write_text('{"credentials": "CREDVALUE", "x": ', encoding="utf-8")
+    out = artifacts.view(session_dir, "torn.json")
+    assert out["mode"] == "text" and "CREDVALUE" not in out["text"]

@@ -39,6 +39,7 @@ from .specialist_prompt_text import (
     PROPOSAL_SET_RULES,
 )
 from ..measurement.runtime_findings import CORRECTNESS_FIX_MAX_DROP_PCT, CORRECTNESS_FIX_RULES
+from .bridge_switch_rule import bridge_switch_rule
 
 from ..specialists.domains import domain_for_tag
 from ..specialists.option_reviews import review_request
@@ -59,7 +60,7 @@ from .specialist_context_sections import (
 
 
 # Per-task-kind brief appended by _section_mandate; only the per-dispatch dynamic
-# context (PR lead, critic feedback, apply errors, residual questions) lives in
+# context (PR lead, apply errors, residual questions) lives in
 # ``inp.notes``. Boilerplate that is the same for every dispatch of a given kind
 # lives here so it is maintained in one place.
 _TASK_KIND_BRIEFS: dict[str, str] = {
@@ -140,8 +141,8 @@ def _source_patch_altitude_block(inp: SpecialistPromptInputs) -> list[str]:
         "  fires when it should not. Fixing it is a KEEP like any other.",
         "- **Component usage this architecture argues against** — the order,",
         "  granularity or fusion of the pieces, not their settings.",
-        "Deliver a unified diff in your worktree `patches/` dir, small (target ≤5",
-        "files) and grounded: a patch you cannot point at a profile line or a",
+        "Deliver a unified diff in your worktree `patches/` dir, small",
+        "and grounded: a patch you cannot point at a profile line or a",
         "source predicate is budget spent for nothing.",
     ]
 
@@ -173,11 +174,11 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
     if _authors_patches(inp):
         capability_line = (
             "probe the host via Bash, **author source patches into your isolated"
-            " worktree**, and use as many of your ``max_turns`` LLM turns as you need"
+            " worktree**, and use as many LLM turns as you need"
         )
         deliverable_line = "(Section 8) carrying ``proposal_set`` + ``patches_written``. The hard"
     else:
-        capability_line = "probe the host via Bash, and use as many of your ``max_turns`` LLM turns as you need"
+        capability_line = "probe the host via Bash, and use as many LLM turns as you need"
         deliverable_line = "(Section 8) carrying ``proposal_set``. The hard"
     if inp.allocated_gpu_ids:
         leaf_examples = "bench N candidates of one lever at once, or read several subsystems"
@@ -228,9 +229,7 @@ def _section_identity(inp: SpecialistPromptInputs) -> list[str]:
 
 def _auto_retry_note_block(inp: SpecialistPromptInputs) -> list[str]:
     """Heads-up block when this dispatch is a bounded auto-retry of a prior
-    transient (timeout / crash / stale-heartbeat) attempt. Advisory only —
-    the mandate is unchanged; the note nudges the specialist to scope its work
-    so it finishes within budget this time.
+    transient (timeout / crash / stale-heartbeat) attempt.
 
     Args:
         inp: The specialist prompt inputs (reads ``auto_retry_reason``).
@@ -245,11 +244,6 @@ def _auto_retry_note_block(inp: SpecialistPromptInputs) -> list[str]:
         "",
         "Your previous attempt on this task did NOT finish cleanly — the "
         f"Coordinator is re-dispatching you. Reason: ``{reason}``.",
-        "This is a transient infrastructure failure (a timeout, crash, or "
-        + "silent hang), not a rejection of the approach. Scope your "
-        + "investigation so you reach a single ``specialist_done`` within "
-        + "``max_turns`` this time: prefer fewer, higher-confidence probes, "
-        + "and avoid long-running shell that risks the same timeout.",
     ]
 
 
@@ -355,8 +349,7 @@ def _freeform_block(inp: SpecialistPromptInputs) -> list[str]:
         f"> {desc}",
         "",
         "Set ``scope='freeform'`` on each proposal. Your single deliverable is "
-        + f"still ONE ``specialist_done`` carrying {deliverable}. Never "
-        + "self-report numeric speedups — the Coordinator measures gain.",
+        + f"still ONE ``specialist_done`` carrying {deliverable}.",
     ]
 
 
@@ -383,15 +376,6 @@ def _cross_domain_block(inp: SpecialistPromptInputs) -> list[str]:
         + "together when (and only when) the change must happen jointly — a "
         + "combination no single-domain specialist could surface from within "
         + "its own boundary.",
-        "",
-        "In your ``specialist_done`` you MUST justify the combination:",
-        "- give an independent rationale for the change **within each domain** " + "in scope;",
-        "- name the **coupling points** (why these changes must land together) "
-        + "and at least one **side effect** of the combination;",
-        "- show this is genuine cross-domain synthesis, not a concatenation of "
-        + "two independent single-domain edits (that is an explore grid combo, "
-        + "not a cross-domain patch).",
-        "Never self-report numeric speedups — the Coordinator measures gain.",
     ]
 
 
@@ -449,10 +433,10 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
         rows.extend(
             [
                 "",
-                "Already tried this session — avoid the same or equivalent change:",
+                "Already tried this session:",
             ]
         )
-        for att in inp.prior_attempts[:20]:
+        for att in inp.prior_attempts:
             ref = first_text(att.get("ref"))
             if not ref:
                 continue
@@ -472,7 +456,7 @@ def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
 
     if not (inp.baseline_tput > 0 or inp.keep_threshold_pct > 0):
         return []
-    rows = ["", "Run status (read-only context; do NOT re-state these as your own measurements):"]
+    rows = ["", "Run status (read-only context):"]
     if inp.baseline_tput > 0:
         rows.append(f"- baseline: {format_primary_metric(inp.framework, inp.baseline_tput)}")
     if inp.current_tput > 0:
@@ -485,7 +469,7 @@ def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
         rows.append(f"- KEEP threshold this cycle: {inp.keep_threshold_pct:.2f}%")
     if inp.applied_stack:
         stack_items = ", ".join(
-            f"{e.get('variant_name', '?')} ({e.get('gain_pct', 0):+.2f}%)" for e in inp.applied_stack[:6]
+            f"{e.get('variant_name', '?')} ({e.get('gain_pct', 0):+.2f}%)" for e in inp.applied_stack
         )
         rows.append(f"- applied stack: {stack_items}")
     return rows
@@ -668,6 +652,7 @@ def _section_output_protocol(inp: SpecialistPromptInputs) -> list[str]:
             f"  accuracy passes, and may KEEP a drop of up to {CORRECTNESS_FIX_MAX_DROP_PCT:.0f}% on the graded axis",
             "  (throughput, or p50 interactivity with the other interactivity guards still held)",
             "  within the latency budget.",
+            *bridge_switch_rule(gap_canonical_id=inp.gap_canonical_id, runtime_findings=inp.runtime_findings),
         ]
         no_output = "  AND no ``patches_written``/``artifacts_written``; in that case"
     else:
@@ -698,13 +683,10 @@ def _section_output_protocol(inp: SpecialistPromptInputs) -> list[str]:
         *PROPOSAL_SET_RULES,
         *patch_fields,
         *no_proposal_rule,
-        "- ``new_findings`` is a list of learned items. Research scouts must",
-        "  emit source-backed ``{what, source, expected_impact, accuracy_risk,",
-        "  domain_tags[]}`` records.",
+        "- ``new_findings`` is a list of learned items. Research scouts must emit source-backed ``{what, source,",
+        "  expected_impact, accuracy_risk, domain_tags[]}`` records.",
         "- ``residual_questions`` carries to the next specialist round.",
         *review_request(inp),
-        "",
-        (f"Hard cap: at most **{inp.max_turns}** LLM turns. Emit specialist_done before the cap."),
     ]
 
 
@@ -758,11 +740,8 @@ def _section_iron_rules(inp: SpecialistPromptInputs) -> list[str]:
         "",
         *gpu_rule,
         *integration_rule,
-        "3. Only ``specialist_done``, ``send_message``, and ``alert`` are",
-        "   accepted intents; all others are dropped.",
-        "4. You **MUST** finish within ``max_turns`` LLM turns and end with",
-        "   exactly one ``specialist_done`` exit signal. Silence past the cap",
-        "   synthesizes an empty done.",
+        "3. Only ``specialist_done``, ``send_message``, and ``alert`` are accepted intents; all others are dropped.",
+        "4. End with exactly one ``specialist_done`` exit signal.",
         f"5. Use ``{workspace}/`` for ALL writes. It and ``SESSION_DIR`` are the",
         "   only directories the dispatcher hands you to write; the source trees",
         "   are yours to read.",
@@ -781,11 +760,9 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
     ``enablement_failure_signature``. Kept in the user prompt so the cached
     system prompt stays task-independent.
 
-    The dispatch's own evidence — source lines near the offending site (plus the
-    checkpoint weight inventory on a weight-init failure) and the ranked bridging
-    refs — is folded in from ``enablement_*`` inputs. Without them the mandate
-    renders its generic skeleton, so the agent is told to find a bridge while the
-    candidates already discovered for it are withheld.
+    The dispatch's own evidence — source lines near the offending site, plus the
+    checkpoint weight inventory on a weight-init failure — is folded in from
+    ``enablement_source_context``.
 
     Args:
         inp: Assembled prompt inputs for the current dispatch.
@@ -801,7 +778,6 @@ def _section_enablement_playbook(inp: SpecialistPromptInputs) -> list[str]:
         (inp.framework or "").strip().lower(),
         model or "(target model)",
         FailureSignature.from_dict(inp.enablement_failure_signature),
-        candidate_refs=inp.enablement_candidate_refs,
         source_context=inp.enablement_source_context,
     )
     rows = ["## 1b. ENABLEMENT PLAYBOOK", ""]
@@ -868,10 +844,6 @@ def _section_pd_disaggregation(inp: SpecialistPromptInputs) -> list[str]:
         "device selection affects decode start latency.",
         "- **Balance**: tune the prefill:decode node/TP ratio to the workload shape "
         + "— a saturated role caps end-to-end throughput.",
-        "",
-        "Per-role GPU telemetry is in the benchmark report's "
-        "`gpu_monitor_by_role` (prefill vs decode util / power / VRAM); use it to "
-        "confirm which role is the bottleneck BEFORE proposing changes.",
     ]
 
 

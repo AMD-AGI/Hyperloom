@@ -6,26 +6,34 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
-from hyperloom.inspector.session_layout import LEDGER_MARK, SESSION_FILES, SHARED_DB
+from hyperloom.inference_optimizer.session import paths
 
 _SEARCH_DEPTH = 3
-# A session directory holds one of these once it has started: a session file, the database every account opens, or
-# the mark that the database is kept outside it.
-_SESSION_MARKS = (*SESSION_FILES, SHARED_DB, LEDGER_MARK)
 #: The argparse action of a switch, an option that takes no value and is on when given.
 SWITCH = "store_true"
 
 
+def _session_marks(path: Path) -> list[Path]:
+    """What a session directory holds once it has started: a session file, the database every account opens, or the
+    mark that the database is kept outside it."""
+    return [
+        *(path / name for name in paths.SESSION_FILES),
+        paths.shared_db_path_for(path),
+        paths.ledger_mark_path(path),
+    ]
+
+
 def _is_session(path: Path) -> bool:
-    return any((path / mark).is_file() for mark in _SESSION_MARKS)
+    return any(mark.is_file() for mark in _session_marks(path))
 
 
 def _started_at(path: Path) -> float:
     """When the session at *path* last wrote one of its session files; 0 when it has none."""
-    times = [(path / name).stat().st_mtime for name in SESSION_FILES if (path / name).is_file()]
+    times = [(path / name).stat().st_mtime for name in paths.SESSION_FILES if (path / name).is_file()]
     return max(times, default=0.0)
 
 
@@ -46,7 +54,8 @@ def resolve_session_dir(path: Path) -> Path:
         level = [c for p in level for c in _subdirs(p)]
         found.extend(c for c in level if _is_session(c))
     if not found:
-        raise FileNotFoundError(f"no session ({', '.join(_SESSION_MARKS)}) under {path}")
+        marks = ", ".join(mark.relative_to(path).as_posix() for mark in _session_marks(path))
+        raise FileNotFoundError(f"no session ({marks}) under {path}")
     return max(found, key=lambda p: (_started_at(p), p.name))
 
 
@@ -58,7 +67,7 @@ def _subdirs(path: Path) -> list[Path]:
 
 
 def add_inspect_arguments(insp: argparse.ArgumentParser) -> None:
-    """The ``inspect`` options, shared by ``hyperloom inspect`` and ``python -m hyperloom.inspector``."""
+    """The options of ``hyperloom inspect``."""
     insp.add_argument(
         "--session-dir",
         type=Path,
@@ -69,7 +78,9 @@ def add_inspect_arguments(insp: argparse.ArgumentParser) -> None:
     insp.add_argument(
         "--host",
         default="127.0.0.1",
-        help="Bind address. Default: 127.0.0.1; reach it from a laptop with kubectl port-forward.",
+        help="Bind address. Default: 127.0.0.1; reach it from a laptop with kubectl port-forward. The Inspector has "
+        "no authentication: any other address (0.0.0.0 included) serves the session's prompts, logs and artifacts to "
+        "anyone who can reach it, and a warning says so.",
     )
     insp.add_argument("--port", type=int, default=8765, help="Port. Default: 8765.")
     insp.add_argument(
@@ -96,6 +107,7 @@ def add_inspect_arguments(insp: argparse.ArgumentParser) -> None:
         "else the same default.",
     )
     insp.add_argument("--no-token-file", action=SWITCH, help="Track tokens in memory only (no file).")
+    insp.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
 
 
 def run_inspect(args: argparse.Namespace) -> int:
@@ -104,6 +116,9 @@ def run_inspect(args: argparse.Namespace) -> int:
     from hyperloom.inspector.server import ServeOptions, serve
     from hyperloom.inspector.watcher import WatchOptions
 
+    logging.basicConfig(
+        level=logging.WARNING - 10 * min(args.verbose, 2), format="%(asctime)s %(name)s [%(levelname)s] %(message)s"
+    )
     try:
         session_dir = resolve_session_dir(Path(args.session_dir))
     except FileNotFoundError as exc:

@@ -31,6 +31,7 @@ from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE, 
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.policy import gate as policy
 from hyperloom.orchestrator.state.shared_state import SharedState
+from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD, publish_card
 from inference_suite import SourceFetchError, SourceSnapshot
 from inference_suite.contracts import BaseLaunch, BaseLaunchError, Redacted, SourceKind, Topology, Workload
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT
@@ -155,6 +156,14 @@ def test_a_fresh_session_freezes_the_recipe_base_it_resolves(tmp_path, fetched, 
     assert shared_state_fields(base) == {"base_launch_digest": base.digest()}
 
 
+def test_the_query_carries_what_the_session_card_reports(tmp_path, fetched, monkeypatch):
+    publish_card(monkeypatch, MI355X_CARD)
+    _resolve(tmp_path, _args(gpu_type="mi350x"))
+
+    query = fetched[0][0]
+    assert (query.board, query.gfx, query.memory_mib) == ("mi350x", "gfx950", MI355X_CARD.memory_mib)
+
+
 def test_a_new_session_state_carries_no_reference_launch(tmp_path, fetched):
     base = _resolve(tmp_path, _args())
 
@@ -191,6 +200,7 @@ def _banner_err(session_dir: Path, monkeypatch, capsys) -> str:
 
 
 def test_a_model_no_recipe_serves_runs_the_default_table_and_the_banner_says_so(tmp_path, fetched, monkeypatch, capsys):
+    publish_card(monkeypatch, MI325X_CARD)
     base = _resolve(tmp_path, _args(model="Kimi-K2.6", gpu_type="mi300x", operator_tp=1))
 
     assert base is not None and base.source.kind is SourceKind.DEFAULT_TABLE
@@ -199,6 +209,69 @@ def test_a_model_no_recipe_serves_runs_the_default_table_and_the_banner_says_so(
     assert "no recipe serves Kimi-K2.6; the default sglang launch for gfx942 runs it" in _banner_err(
         tmp_path, monkeypatch, capsys
     )
+
+
+@pytest.mark.parametrize(
+    ("board", "architecture"),
+    [("r9700", "Qwen3_5ForConditionalGeneration"), ("r9600d", "Qwen3_5MoeForConditionalGeneration")],
+)
+def test_gfx1201_sglang_freezes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, architecture):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
+    model = tmp_path / "renamed-checkpoint"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
+
+    base = _resolve(tmp_path, _args(model=str(model), gpu_type=board, operator_tp=1))
+
+    assert base.source.kind is SourceKind.DEFAULT_TABLE
+    assert "--disable-overlap-schedule" in base.args
+    assert "--disable-radix-cache" not in base.args
+    assert read_base_launch(tmp_path) == base
+    assert any("Mamba" in warning for warning in base.warnings)
+
+
+@pytest.mark.parametrize(
+    ("gfx", "architecture", "reference"),
+    [
+        ("gfx1201", "Qwen3ForCausalLM", False),
+        ("gfx942", "Qwen3_5ForConditionalGeneration", False),
+        ("gfx1201", "Qwen3_5ForConditionalGeneration", True),
+    ],
+)
+def test_sglang_hybrid_override_leaves_other_launches_alone(
+    tmp_path, fetched, monkeypatch, gfx, architecture, reference
+):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx=gfx))
+    model = tmp_path / "checkpoint"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"architectures": [architecture]}))
+    script = tmp_path / "launch.sh"
+    script.write_text("python3 -m sglang.launch_server --tp-size 1\n")
+
+    base = _resolve(
+        tmp_path,
+        _args(model=str(model), gpu_type="r9700", operator_tp=1, reference_script=str(script) if reference else ""),
+    )
+
+    assert base.source.kind is (SourceKind.USER_FILE if reference else SourceKind.DEFAULT_TABLE)
+    assert "--disable-overlap-schedule" not in base.args
+    assert "--disable-radix-cache" not in base.args
+
+
+def test_sglang_hybrid_override_does_not_change_an_explicit_frozen_default(tmp_path, fetched, monkeypatch):
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, gfx="gfx1201"))
+    model = tmp_path / "checkpoint"
+    model.mkdir()
+    args = _args(model=str(model), gpu_type="r9700", operator_tp=1)
+    original = _resolve(tmp_path, args)
+    assert original.source.kind is SourceKind.DEFAULT_TABLE
+    (model / "config.json").write_text(json.dumps({"architectures": ["Qwen3_5ForConditionalGeneration"]}))
+    args.reference_script = str(tmp_path / BASE_LAUNCH_FILE)
+
+    reused = _resolve(tmp_path / "replay", args)
+
+    assert reused.args == original.args
+    assert reused.digest() == original.digest()
 
 
 def test_a_session_that_froze_no_base_has_no_base_launch_warnings_in_its_banner(tmp_path, monkeypatch, capsys):
@@ -356,11 +429,17 @@ def test_an_unreadable_operator_file_exits_2_before_any_source_is_read(tmp_path,
     assert fetched == []
 
 
-def test_a_session_no_source_serves_exits_2_naming_every_miss(tmp_path, fetched, capsys):
-    err = _refused(tmp_path, _args(model="Kimi-K2.6", gpu_type="r9700", operator_tp=1), capsys)
+def test_a_fixed_session_on_an_arch_without_a_tuned_row_runs_the_fallback_and_says_so(
+    tmp_path, fetched, monkeypatch, capsys
+):
+    """An arch nobody tuned a default for still launches; ENABLEMENT takes it from there."""
+    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, name="AMD Radeon PRO W7900", gfx="gfx1100"))
+    base = _resolve(tmp_path, _args(model="Kimi-K2.6", gpu_type="w7900", operator_tp=1))
 
-    assert "no source serves" in err
-    assert "default_table: it has no sglang row for r9700 (gfx1201)" in err
+    assert base is not None and base.source.kind is SourceKind.DEFAULT_TABLE
+    assert "no sglang launch tuned for gfx1100, so its fallback launch runs it" in _banner_err(
+        tmp_path, monkeypatch, capsys
+    )
 
 
 @pytest.mark.parametrize(

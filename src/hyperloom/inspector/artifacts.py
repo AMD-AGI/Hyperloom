@@ -8,13 +8,15 @@ from __future__ import annotations
 import difflib
 import json
 import os
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import BinaryIO
 
+from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.collectors import resolve_inside
 from hyperloom.inspector.graph import producer_for
 from hyperloom.inspector.redact import redact, redact_text
-from hyperloom.inspector.session_layout import PRIVATE_SESSION_SUBDIRS
 
 _KIB = 1024
 _MIB = _KIB * _KIB
@@ -22,6 +24,8 @@ MAX_FILES = 20000
 MAX_JSON_BYTES = 16 * _MIB
 MAX_TEXT_BYTES = 256 * _KIB
 MAX_DIFF_BYTES = 2 * _MIB
+# difflib's matcher is quadratic in the line count when lines repeat (3000 identical lines take about a second).
+MAX_DIFF_LINES = 3000
 BULK_MIN_FILES = 200
 _SKIP_DIRS = {"__pycache__", ".git", "aiter_jit_backup", "node_modules"}
 
@@ -49,6 +53,8 @@ class Mode(str, Enum):
 
 
 _OPAQUE_KINDS = (Kind.TRACE, Kind.BINARY)
+# Masked by key as well as by pattern, so a client's ``mode`` must never route them to the pattern-only text path.
+_STRUCTURED_KINDS = (Kind.JSON, Kind.JSONL)
 _DEFAULT_MODE = {
     Kind.JSON: Mode.JSON,
     Kind.JSONL: Mode.JSONL,
@@ -89,7 +95,7 @@ def index(session_dir: Path, task_nodes: dict[str, str]) -> ArtifactIndex:
     subdirectories (``archive``) and links that lead out of the session or into one of those never listed."""
     out = ArtifactIndex()
     for dirpath, dirs, files in os.walk(session_dir):
-        skip = _SKIP_DIRS.union(PRIVATE_SESSION_SUBDIRS) if Path(dirpath) == Path(session_dir) else _SKIP_DIRS
+        skip = _SKIP_DIRS.union(paths.PRIVATE_SESSION_SUBDIRS) if Path(dirpath) == Path(session_dir) else _SKIP_DIRS
         dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith(".env"))
         for name in sorted(files):
             if name.startswith(".env"):
@@ -147,17 +153,75 @@ def _meta(path: Path, kind: Kind, rel: str) -> dict:
     return {"path": rel, "type": kind, "size": st.st_size, "mtime": st.st_mtime}
 
 
-def _read_text(path: Path, offset: int | None, max_bytes: int) -> tuple[str, int, int, bool]:
+@dataclass(frozen=True)
+class _TextWindow:
+    """Whole lines of a file: ``text`` is bytes ``start`` to ``end``, ``note`` says why it is not what was asked."""
+
+    text: str
+    start: int
+    end: int
+    note: str | None = None
+
+
+def _line_start(fh: BinaryIO, pos: int, max_bytes: int) -> int | None:
+    """Offset of the beginning of the line that holds byte *pos*; None when that is more than *max_bytes* back."""
+    lo = max(0, pos - max_bytes)
+    fh.seek(lo)
+    newline = fh.read(pos - lo).rfind(b"\n")
+    if newline >= 0:
+        return lo + newline + 1
+    return 0 if lo == 0 else None
+
+
+def _read_text(path: Path, offset: int | None, max_bytes: int) -> _TextWindow:
+    """The whole lines around *offset* (around the last *max_bytes* when None): at least those bytes, at most
+    *max_bytes* more on each side.
+
+    The caller masks the window, and a secret cut by the window's edge no longer matches a pattern, so an edge never
+    falls inside a line. A line that does not fit in *max_bytes* is refused, not cut.
+    """
     size = path.stat().st_size
-    start = max(0, size - max_bytes) if offset is None else min(max(0, offset), size)
+    want = max(0, size - max_bytes) if offset is None else min(max(0, offset), size)
+    if want == size:
+        return _TextWindow("", size, size)
+    refused = _TextWindow(
+        "",
+        want,
+        want,
+        f"the line holding byte {want} is longer than {max_bytes} bytes and is not shown: "
+        "a secret cut by the window could not be masked",
+    )
     with path.open("rb") as fh:
+        start = _line_start(fh, want, max_bytes)
+        if start is None:
+            return refused
         fh.seek(start)
-        data = fh.read(min(max_bytes, size - start))
-    return _decode(data), start, start + len(data), start > 0 and offset is None
+        data = fh.read(want - start + max_bytes)
+    if start + len(data) < size:
+        data = data[: data.rfind(b"\n") + 1]
+        if not data:
+            return refused
+    note = None
+    if offset is not None and start < want:
+        note = f"starts at byte {start}, the beginning of the line holding byte {want}"
+    return _TextWindow(_decode(data), start, start + len(data), note)
 
 
 def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
+
+
+def _mode_for(kind: Kind, requested: str | None) -> Mode:
+    """The mode to render in: the client's *requested* one, except that JSON and JSONL are always parsed."""
+    if requested is None:
+        return _DEFAULT_MODE.get(kind, Mode.META)
+    try:
+        asked = Mode(requested)
+    except ValueError:
+        raise ValueError(f"unknown mode {requested!r}; expected one of {[m.value for m in Mode]}") from None
+    if kind in _STRUCTURED_KINDS and asked is not Mode.META:
+        return _DEFAULT_MODE[kind]
+    return asked
 
 
 def view(session_dir: Path, rel: str, mode: str | None = None, offset: int | None = None, limit: int = 500) -> dict:
@@ -168,7 +232,7 @@ def view(session_dir: Path, rel: str, mode: str | None = None, offset: int | Non
     if not path.is_file():
         raise FileNotFoundError(rel)
     kind = classify(path.name)
-    mode = mode or _DEFAULT_MODE.get(kind, Mode.META)
+    mode = _mode_for(kind, mode)
     out = _meta(path, kind, rel)
     out["mode"] = mode
     if mode == Mode.META or kind in _OPAQUE_KINDS:
@@ -185,8 +249,18 @@ def view(session_dir: Path, rel: str, mode: str | None = None, offset: int | Non
                 out["mode"], out["note"] = Mode.TEXT, f"invalid JSON ({exc.msg}); showing text"
     if mode == Mode.JSONL:
         return {**out, **_jsonl_page(path, offset or 0, limit)}
-    text, start, end, truncated = _read_text(path, offset, MAX_TEXT_BYTES)
-    out.update({"mode": Mode.TEXT, "text": redact_text(text), "start": start, "end": end, "truncated": truncated})
+    window = _read_text(path, offset, MAX_TEXT_BYTES)
+    out.update(
+        {
+            "mode": Mode.TEXT,
+            "text": redact_text(window.text),
+            "start": window.start,
+            "end": window.end,
+            "truncated": window.start > 0 and offset is None,
+        }
+    )
+    if window.note:
+        out["note"] = "; ".join(filter(None, (out.get("note"), window.note)))
     return out
 
 
@@ -216,7 +290,10 @@ def diff(session_dir: Path, rel_a: str, rel_b: str, context: int = 3) -> dict:
             raise FileNotFoundError(rel)
         if classify(path.name) in _OPAQUE_KINDS or path.stat().st_size > MAX_DIFF_BYTES:
             raise ValueError(f"{rel}: not a diffable text file")
-        texts.append(redact_text(_decode(path.read_bytes())).splitlines())
+        lines = redact_text(_decode(path.read_bytes())).splitlines()
+        if len(lines) > MAX_DIFF_LINES:
+            raise ValueError(f"{rel}: {len(lines)} lines; a diff is limited to {MAX_DIFF_LINES} lines per file")
+        texts.append(lines)
     a, b = texts
     rows = []
     matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)

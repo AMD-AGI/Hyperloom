@@ -1,0 +1,4 @@
+- id: compaction-basic
+  config:
+    thresholdRatio: 0.25
+    retainTokens: 0

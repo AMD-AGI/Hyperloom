@@ -21,7 +21,7 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
         (),
         "Sweep a finished session's baseline and optimized launch over CONC",
     ),
-    "inspect": (f"{_IO}.cli", ("inspect",), "Serve a read-only web view of a live or finished session"),
+    "inspect": ("hyperloom.inspector.__main__", (), "Serve a read-only web view of a live or finished session"),
     "quantize": ("hyperloom.agents.quantization.cli", (), "Quantize a model with AMD Quark"),
     "multi-node": (f"{_IO}.multi_node.cli", (), "Operate the multi-node cluster of a session"),
     "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
@@ -29,7 +29,6 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
 
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {
     "breakdown": (f"{_IO}.tools.dump_session_breakdown", "Write session_breakdown.json for a session"),
-    "report": (f"{_IO}.tools.dump_session_report", "Render a session breakdown as markdown"),
     "backfill": (f"{_IO}.tools.backfill_langfuse", "Replay a session's trace into Langfuse"),
     "events": (f"{_IO}.tools.event_counts", "Count coordinator events of a session"),
     "state": (f"{_IO}.tools.read_optimizer_state", "Summarize a session's state.json"),
