@@ -545,7 +545,6 @@ class _SpecialistTools:
         change = RecipeDelta.from_document(arguments.get("change") or {})
         note = await self.briefing.direction_note(intent, change) if isinstance(self.briefing, DirectionNotes) else ""
         family = family_of(target, mechanism, layer, change)
-        learnt = await self.finder.about(snapshot, f"{target} {mechanism}", branch=self.branch, family=family)
         answer = await self.blackboard.lookup(key, _action(arguments))
         related = _related_work(snapshot, intent, answer.elsewhere)
         head = "\n".join(
@@ -556,7 +555,9 @@ class _SpecialistTools:
                 *([RELATED_TITLE, *related] if related else []),
             ]
         )
-        return "\n".join([head, *_fitted_notes(learnt, MAX_REPLY_CHARS - len(head))])
+        query, room = f"{target} {mechanism}", MAX_REPLY_CHARS - len(head)
+        learnt = await self.finder.about(snapshot, query, branch=self.branch, room=room, family=family)
+        return "\n".join([head, *learnt])
 
     async def release(self, arguments: Arguments) -> str:
         released = await self.blackboard.release(_key(arguments))
@@ -647,16 +648,6 @@ class _SpecialistTools:
         if text is None:
             return f"{ERROR} the replay of {canonical_id} leaves out no patch {ref}: name one of its 'left out: patch' lines"
         return render_reference(canonical_id, ref, text, offset)
-
-
-def _fitted_notes(learnt: list[str], room: int) -> list[str]:
-    """``learnt``, a heading over its notes, cut to the whole notes that fit ``room`` characters after a line break;
-    empty when none fits, so a reply never ends on a heading or half a note."""
-    if not learnt:
-        return []
-    heading, *notes = learnt
-    kept = fit_lines(notes, room - len(heading) - 1)
-    return [heading, *kept] if kept else []
 
 
 def _guarded(handler: Handler) -> Handler:

@@ -38,6 +38,8 @@ from hyperloom_multibranch.blackboard.learning_search import (
     NOTES_HEADING,
     RetrievalLog,
     SessionLearnings,
+    note_lines,
+    notes_within,
 )
 from hyperloom_multibranch.blackboard.tests.factories import TTL, FakeClock, delta, intent, judgement, request, result
 from hyperloom_multibranch.blackboard.tests.sessions import scripted_session
@@ -532,9 +534,9 @@ async def test_a_granted_claim_keeps_its_list_whole_and_drops_the_notes_that_do_
 
     class _Long:
         async def about(
-            self, snapshot: BlackboardSnapshot, query: str, *, branch: str, family: object = None
+            self, snapshot: BlackboardSnapshot, query: str, *, branch: str, room: int, family: object = None
         ) -> list[str]:
-            return [NOTES_HEADING, *notes]
+            return note_lines([notes[index] for index in notes_within(notes, room)])
 
         def knows(self, lesson_id: str) -> bool:
             return False
@@ -593,6 +595,27 @@ async def test_a_claim_and_the_learnings_tool_log_what_they_showed_the_branch(to
         ("s1", "claim", "attention flash decode", 1),
         ("s1", "tool", "block size", 1),
     ]
+
+
+async def test_a_claims_log_line_names_just_the_notes_its_reply_had_room_for(
+    tools_of: Tools, open_as: Open, tmp_path: Path
+) -> None:
+    path = tmp_path / "reports" / LEARNINGS_LOG
+    s2 = tools_of("s2")
+    for n in range(5):
+        content = f"pitfall {n}: " + "the block size decides whether flash decode stalls " * 10
+        await _call(s2, "learn", kind="pitfall", content=content, target="flash decode", mechanism="block size")
+    mechanism = "fuse the q, k and v matvecs of every decode step into one kernel launch so the gpu idles less"
+    for n in range(20):
+        await _start(open_as, f"q{n}", intent("s4", "c1", f"qkv projection {n}", mechanism), f"--fuse-qkv-{n}")
+
+    reply = await _call(tools_of("s1", learnings=SessionLearnings(RetrievalLog(path))), "claim", **FLASH_ON_C1)
+    found = reply.splitlines()
+    shown = [line[line.rindex("[") + 1 : -1] for line in found[found.index(NOTES_HEADING) + 1 :]]
+    (logged,) = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    assert len(reply) <= MAX_REPLY_CHARS and 0 < len(shown) < 5
+    assert logged["here"] == shown
 
 
 async def test_the_brief_comes_from_the_briefing_the_tools_are_given(tools_of: Tools) -> None:
