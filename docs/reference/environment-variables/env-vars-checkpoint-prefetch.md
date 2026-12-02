@@ -96,7 +96,6 @@ round. When it is on, the run_dir of the round that boots the server holds
 `weight_prefetch.json`: the files it chose, why it skipped, the bytes it read,
 and how many file reads failed.
 
-
 | Variable | Default | Description |
 |---|---|---|
 | `HYPERLOOM_WEIGHT_PREFETCH` | Unset (off) for every kind of run | `1` turns the prefetch on. It is read in the process that boots the round's server. A hosted measurement sandbox takes it from the `measurement` template's environment (see [Measurement sandbox template](../../how-to/hosted-multibranch-new-cluster.md#measurement-sandbox-template)); the runner never sets it. A local sandbox runner (the local toolbox) takes it from the environment that starts the session, and a round run in the session's own process reads that environment directly. |
