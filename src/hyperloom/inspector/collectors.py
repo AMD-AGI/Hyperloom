@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inspector.session_layout import PRIVATE_SESSION_SUBDIRS
+from hyperloom.inference_optimizer.session import paths
 
 log = logging.getLogger(__name__)
 
@@ -197,6 +197,32 @@ class CoordinatorDb:
         return out
 
 
+def coordinator_db(session_dir: Path) -> tuple[Path, str | None]:
+    """The coordinator database to read for the session, as ``paths.db_path_for`` finds it, and why its tasks cannot
+    be read, or ``None`` when they can.
+
+    It is this account's own outside the session directory once that exists, else the one in it. When the session says
+    it keeps its database outside (``paths.ledger_mark_path``) and this account has none (another account's run, or a
+    run in another container, whose ``TMPDIR`` is its own), the one left in the session is stale: a reason is returned,
+    and the path is not to be read.
+    """
+    try:
+        private: Path | None = paths.private_db_path_for(session_dir)
+    except ValueError as exc:
+        private, unusable = None, str(exc)
+    else:
+        unusable = f"this account has none at {private}"
+    if private is not None and paths.private_db_exists(session_dir):
+        return private, None
+    if not paths.ledger_mark_path(session_dir).is_file():
+        return paths.shared_db_path_for(session_dir), None
+    reason = (
+        "tasks not shown: the session keeps its coordinator database in a private ledger outside the session "
+        f"directory, and {unusable}; set {paths.ENV_LEDGER_DIR} to the ledger directory of the account that ran it"
+    )
+    return private or paths.shared_db_path_for(session_dir), reason
+
+
 def resolve_inside(session_dir: Path, rel: str) -> Path | None:
     """Resolve *rel* against the session dir; ``None`` if it escapes it, lands in a private subdirectory (``archive``)
     or names a ``.env`` file. Links are followed first, so none leads out of it or into a private one."""
@@ -209,7 +235,7 @@ def resolve_inside(session_dir: Path, rel: str) -> Path | None:
         return None
     if target.name.startswith(".env"):
         return None
-    if target != root and target.relative_to(root).parts[0] in PRIVATE_SESSION_SUBDIRS:
+    if target != root and target.relative_to(root).parts[0] in paths.PRIVATE_SESSION_SUBDIRS:
         return None
     return target
 

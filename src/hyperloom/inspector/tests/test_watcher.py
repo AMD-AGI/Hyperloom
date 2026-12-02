@@ -10,7 +10,8 @@ import socket
 import sqlite3
 import time
 
-from hyperloom.inspector import artifacts, session_layout
+from hyperloom.inference_optimizer.session import paths
+from hyperloom.inspector import artifacts
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, T0, iso
 from hyperloom.inspector.watcher import Clock, Stream, Watcher, WatchOptions
 
@@ -240,36 +241,44 @@ def test_snapshot_masks_what_hyperloom_masks(session_dir):
 
 
 def test_a_private_ledger_another_account_keeps_is_reported_not_read(session_dir, tmp_path, monkeypatch):
-    monkeypatch.setenv(session_layout.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
-    (session_dir / session_layout.LEDGER_MARK).parent.mkdir(exist_ok=True)
-    (session_dir / session_layout.LEDGER_MARK).write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(paths.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
+    paths.ledger_mark_path(session_dir).parent.mkdir(exist_ok=True)
+    paths.ledger_mark_path(session_dir).write_text("{}", encoding="utf-8")
     snap = _live(session_dir).snapshot(include_streams=False)
     assert snap["tasks"] == [], "the database left in the session is stale once the ledger moved out"
     assert snap["run"]["coordinator_db"]["problem"] and snap["badges"][0]["level"] == "error"
     assert "private ledger" in snap["badges"][0]["text"] and "HYPERLOOM_LEDGER_DIR" in snap["badges"][0]["text"]
 
 
+def test_a_relative_ledger_dir_is_reported_not_guessed(session_dir, monkeypatch):
+    monkeypatch.setenv(paths.ENV_LEDGER_DIR, "ledgers")
+    paths.ledger_mark_path(session_dir).parent.mkdir(exist_ok=True)
+    paths.ledger_mark_path(session_dir).write_text("{}", encoding="utf-8")
+    snap = _live(session_dir).snapshot(include_streams=False)
+    assert snap["tasks"] == [] and "must be an absolute path" in snap["run"]["coordinator_db"]["problem"]
+
+
 def test_the_ledger_is_followed_when_it_moves_out_of_the_session(session_dir, tmp_path, monkeypatch):
-    monkeypatch.setenv(session_layout.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
+    monkeypatch.setenv(paths.ENV_LEDGER_DIR, str(tmp_path / "ledgers"))
     w = _live(session_dir)
-    shared = session_dir / session_layout.SHARED_DB
+    shared = paths.shared_db_path_for(session_dir)
     assert w.db.path == shared and w.tasks
-    private = session_layout.private_db_path(session_dir)
+    private = paths.private_db_path_for(session_dir)
     private.parent.mkdir(parents=True)
     shutil.copyfile(shared, private)
     conn = sqlite3.connect(shared)
     conn.execute("DELETE FROM tasks")
     conn.commit()
     conn.close()
-    (session_dir / session_layout.LEDGER_MARK).parent.mkdir(exist_ok=True)
-    (session_dir / session_layout.LEDGER_MARK).write_text("{}", encoding="utf-8")
+    paths.ledger_mark_path(session_dir).parent.mkdir(exist_ok=True)
+    paths.ledger_mark_path(session_dir).write_text("{}", encoding="utf-8")
     w.poll()
     snap = w.snapshot(include_streams=False)
     assert w.db.path == private and snap["tasks"] and snap["run"]["coordinator_db"]["problem"] is None
 
 
 def test_a_coordinator_db_the_inspector_cannot_query_is_reported_not_shown_empty(session_dir, caplog):
-    conn = sqlite3.connect(session_dir / session_layout.SHARED_DB)
+    conn = sqlite3.connect(paths.shared_db_path_for(session_dir))
     conn.execute("ALTER TABLE events RENAME COLUMN topic TO kind")
     conn.commit()
     conn.close()

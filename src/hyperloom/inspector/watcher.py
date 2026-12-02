@@ -31,11 +31,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hyperloom.inference_optimizer.session.session_paths import session_failures_dir, state_path
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
 from hyperloom.inspector.collectors import (
     CoordinatorDb,
     JsonlTail,
+    coordinator_db,
     first_exception,
     newest_mtime,
     parse_ts,
@@ -44,7 +46,6 @@ from hyperloom.inspector.collectors import (
     specialist_turn,
 )
 from hyperloom.inspector.redact import redact
-from hyperloom.inspector.session_layout import FAILURES_DIR, STATE_FILE, coordinator_db, variant_dir_name
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,14 @@ _BASELINE_KIND = "baseline"
 _RUNNING_STATE = "running"
 _TS_KEYS = ("ts_unix", "ts", "recorded_unix", "completed_at", "started_at", "start_time", "created_at")
 _INDEX_EVERY_SEC = 10.0
+_VARIANT_NAME_MAX = 60
+
+
+def variant_dir_name(name: str) -> str:
+    """The name the grid runner gives variant *name* in its slot's directory, ``variant_<NN>_<this>``. A copy of
+    ``_grid_base._safe``, which is private and whose module loads the orchestrator, kernelforge and the benchmark
+    suite; a contract test holds the two equal."""
+    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:_VARIANT_NAME_MAX]
 
 
 def item_time(rec: dict) -> float | None:
@@ -224,7 +233,7 @@ class Watcher:
 
     def _poll_files(self) -> bool:
         changed = False
-        state = read_json(self.session_dir / STATE_FILE)
+        state = read_json(state_path(self.session_dir))
         if isinstance(state, dict) and state != self.state:
             self.state, changed = state, True
         if not self.manifest:
@@ -388,7 +397,7 @@ class Watcher:
 
     def _failures_by(self, clock: float | None) -> int:
         """The failure packets written by *clock* (None: all)."""
-        packets = (self.session_dir / FAILURES_DIR).glob("*.json")
+        packets = session_failures_dir(self.session_dir).glob("*.json")
         return sum(1 for p in packets if clock is None or p.stat().st_mtime <= clock)
 
     def _replay_summary(self, summary: dict, clock: float) -> dict:

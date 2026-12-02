@@ -19,7 +19,7 @@ Hyperloom it ships with, and no Python package the `hyperloom` command does not 
 
 ```bash
 hyperloom inspect --session-dir "$SESSION_DIR"
-# the same, needing only the inspector package:
+# the same, from a source tree that holds only what the Inspector imports (see "In a pod"):
 python3 -m hyperloom.inspector --session-dir "$SESSION_DIR"
 ```
 
@@ -29,10 +29,11 @@ Options:
 
 - `--session-dir DIR`: a session directory, or a directory above sessions (`$USER_DATA_PATH/<model>`), where the
   newest session is used.
-- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`.
+- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication: bound to
+  any other address (`0.0.0.0` included) it serves the session's prompts, logs and artifacts to anyone who can reach
+  that address, and it says so with a warning at start-up. Keep `127.0.0.1` and reach it with `kubectl port-forward`.
 - `--replay [--speed N]`: replay the session on a virtual clock from its first record. Default speed 1.0.
-- `--verbose`, `-v`: `hyperloom inspect` only. `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP
-  request.
+- `--verbose`, `-v`: `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP request.
 
 ### In a pod
 
@@ -43,7 +44,9 @@ Copy the tree in, start the Inspector and forward its port:
 
 ```bash
 tar -c --exclude=__pycache__ --exclude='.env*' \
-    src/hyperloom/__init__.py src/hyperloom/inspector src/hyperloom/common src/hyperloom_common \
+    src/hyperloom/__init__.py src/hyperloom/inspector src/hyperloom/common \
+    src/hyperloom/inference_optimizer/__init__.py src/hyperloom/inference_optimizer/session \
+    src/hyperloom/inference_optimizer/protocol src/hyperloom_common \
   | kubectl -n <namespace> exec -i deploy/<deployment> -- \
       sh -c 'mkdir -p /tmp/hl-insp && tar -x -C /tmp/hl-insp'
 kubectl -n <namespace> exec deploy/<deployment> -- sh -c \
@@ -52,10 +55,11 @@ kubectl -n <namespace> exec deploy/<deployment> -- sh -c \
 kubectl -n <namespace> port-forward deploy/<deployment> 8765:8765
 ```
 
-`src/hyperloom/common` holds the secret masking the Inspector applies before it serves anything, and
-`src/hyperloom_common` what that masking imports. For a replay
-next to the live view, start a second Inspector with `--port 8766 --replay --speed 600` and forward `8766:8766` as
-well.
+`src/hyperloom/common` holds the secret masking the Inspector applies before it serves anything,
+`src/hyperloom/inference_optimizer/session` the session layout it reads (where Hyperloom puts the session files and the
+coordinator database; its `protocol` package is what that imports), and `src/hyperloom_common` what both import. For a
+replay next to the live view, start a second Inspector with `--port 8766 --replay --speed 600` and forward `8766:8766`
+as well.
 
 A session whose operator pins hold a credential keeps its coordinator database outside the session directory, in the
 running account's private ledger: below `HYPERLOOM_LEDGER_DIR`, else below `TMPDIR`. To see its tasks, run the
@@ -65,15 +69,26 @@ reports an error badge saying that the tasks cannot be read, rather than an empt
 ## Features
 
 - **Run information**: model, GPU, TP/EP, workload, framework and stack fingerprint, budget, phase, baseline and best
-  tok/s, start and resume history, and a badge when the tasks cannot be read because the coordinator database is in
-  another account's private ledger.
+  tok/s, start and resume history, and an error badge when the tasks cannot be read: the coordinator database is in
+  another account's private ledger, or a query on it fails. The failure is logged with its traceback and appears as
+  `run.coordinator_db.error` in the snapshot until the table reads again.
 - **Artifacts**: every file grouped by the node and task that produced it, read as JSON, JSONL, text and
   live-following logs, and a side-by-side diff of two text files. Profiler traces show metadata only.
+  - JSON and JSONL are always parsed and masked by key, whatever `mode` a request asks for; an unknown `mode` is a
+    400 error.
+  - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
+    masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
+    refused, not shown, and the `note` says so.
+  - A diff is limited to 3000 lines per file.
 - **Replay** with speed control.
 
 ## Security
 
-- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound host.
+- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound host. It has no
+  authentication, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported
+  as "all interfaces".
+- `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
+  allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
 - Everything it serves is redacted: secret-shaped keys and tokens are masked.
 - Treat the Inspector as operator-only all the same: prompts and logs can hold sensitive content that redaction doesn't

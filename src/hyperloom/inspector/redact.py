@@ -23,6 +23,7 @@ from typing import Any
 from hyperloom.common.env_safety import (
     BENCHMARK_SECRET_ENV_NAMES,
     is_credential_name,
+    is_env_field,
     is_secret_shaped_env_name,
     redact_secret_values,
 )
@@ -94,13 +95,6 @@ def is_secret_key(key: str) -> bool:
     """Whether a dict key names a secret anywhere in a document: a credential-shaped key or one of Hyperloom's own
     secret environment names."""
     return bool(_SECRET_KEY.search(key)) or key.upper() in BENCHMARK_SECRET_ENV_NAMES
-
-
-def is_env_field(key: object) -> bool:
-    """Whether a document field named *key* holds environment variables (``env``, ``extra_envs``, ``launch_env``), as
-    Hyperloom decides it (``env_safety._is_env_field``, private there; a contract test holds the two equal)."""
-    name = str(key).lower()
-    return name in ("environment", "environ") or name.rstrip("s").endswith("env")
 
 
 def _is_secret_env_name(key: str) -> bool:

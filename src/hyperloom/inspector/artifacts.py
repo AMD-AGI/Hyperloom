@@ -13,10 +13,10 @@ from enum import Enum
 from pathlib import Path
 from typing import BinaryIO
 
+from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.collectors import resolve_inside
 from hyperloom.inspector.graph import producer_for
 from hyperloom.inspector.redact import redact, redact_text
-from hyperloom.inspector.session_layout import PRIVATE_SESSION_SUBDIRS
 
 _KIB = 1024
 _MIB = _KIB * _KIB
@@ -95,7 +95,7 @@ def index(session_dir: Path, task_nodes: dict[str, str]) -> ArtifactIndex:
     subdirectories (``archive``) and links that lead out of the session or into one of those never listed."""
     out = ArtifactIndex()
     for dirpath, dirs, files in os.walk(session_dir):
-        skip = _SKIP_DIRS.union(PRIVATE_SESSION_SUBDIRS) if Path(dirpath) == Path(session_dir) else _SKIP_DIRS
+        skip = _SKIP_DIRS.union(paths.PRIVATE_SESSION_SUBDIRS) if Path(dirpath) == Path(session_dir) else _SKIP_DIRS
         dirs[:] = sorted(d for d in dirs if d not in skip and not d.startswith(".env"))
         for name in sorted(files):
             if name.startswith(".env"):
