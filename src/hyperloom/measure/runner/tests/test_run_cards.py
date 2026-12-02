@@ -46,6 +46,14 @@ def tree(tmp_path: Path, env, monkeypatch: pytest.MonkeyPatch) -> KernelTree:
     return machine
 
 
+@pytest.fixture
+def ok_backend(monkeypatch: pytest.MonkeyPatch) -> _Backend:
+    """The runner's backend, every test of which ends well; its ``calls`` are the tests the runner ran."""
+    backend = _Backend(_ok)
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
+    return backend
+
+
 def _manifest(tmp_path: Path) -> ResultManifest:
     return ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
 
@@ -64,23 +72,19 @@ def _refused_with_nothing_run(tmp_path: Path, env, backend: _Backend) -> dict:
 
 
 def test_a_process_on_the_card_when_the_runner_starts_refuses_the_test_before_any_of_it_runs(
-    tmp_path, env, tree, monkeypatch
+    tmp_path, env, tree, ok_backend
 ) -> None:
     _intruder(tree)
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
 
-    status = _refused_with_nothing_run(tmp_path, env, backend)
+    status = _refused_with_nothing_run(tmp_path, env, ok_backend)
 
     assert "pid 900 on card 0" in status["message"] and "before the test: python3 -c import torch" in status["message"]
 
 
 def test_a_process_that_takes_the_card_after_the_start_check_is_caught_before_the_test_starts(
-    tmp_path, env, tree, monkeypatch
+    tmp_path, env, tree, monkeypatch, ok_backend
 ) -> None:
     """The sheet arrives (it can take minutes), then the environment is rebuilt: the card is looked at again at launch."""
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
     real_prepare = runner._prepare
 
     def prepare_then_the_intruder_arrives(*args, **kwargs):
@@ -90,7 +94,7 @@ def test_a_process_that_takes_the_card_after_the_start_check_is_caught_before_th
 
     monkeypatch.setattr(runner, "_prepare", prepare_then_the_intruder_arrives)
 
-    status = _refused_with_nothing_run(tmp_path, env, backend)
+    status = _refused_with_nothing_run(tmp_path, env, ok_backend)
 
     assert "before the test" in status["message"]
 
@@ -248,50 +252,43 @@ def test_a_guard_that_observes_keeps_a_result_measured_beside_a_process_and_sign
 
 
 def test_a_guard_that_observes_runs_a_test_whose_card_a_process_held_when_the_runner_started(
-    tmp_path, env, tree, monkeypatch
+    tmp_path, env, tree, ok_backend
 ) -> None:
     env[CARD_GUARD_ENV] = "observe"
     _intruder(tree)
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
 
     assert _go(tmp_path, env, _sheet()) == 0
 
-    assert len(backend.calls) == 1
+    assert len(ok_backend.calls) == 1
     occupancy = _manifest(tmp_path).runner.card_occupancy
     assert occupancy is not None and occupancy.state == "foreign" and "before the test" in (occupancy.reason or "")
 
 
-def test_a_guard_named_nothing_enforces(tmp_path, env, tree, monkeypatch) -> None:
+def test_a_guard_named_nothing_enforces(tmp_path, env, tree, ok_backend) -> None:
     del env[CARD_GUARD_ENV]
     _intruder(tree)
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
 
-    _refused_with_nothing_run(tmp_path, env, backend)
+    _refused_with_nothing_run(tmp_path, env, ok_backend)
 
 
-def test_a_guard_that_is_not_one_stops_the_runner_before_anything_runs(tmp_path, env, monkeypatch) -> None:
+def test_a_guard_that_is_not_one_stops_the_runner_before_anything_runs(tmp_path, env, ok_backend) -> None:
     env[CARD_GUARD_ENV] = "enfroce"
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
 
     assert _go(tmp_path, env, _sheet()) == 2
 
     status = _status(tmp_path)
     assert status["error_class"] == "runner_start_failed" and "HYPERLOOM_CARD_GUARD is 'enfroce'" in status["message"]
-    assert backend.calls == []
+    assert ok_backend.calls == []
 
 
 def test_a_list_nobody_could_read_leaves_the_result_unknown_with_the_reason_never_clean(
-    tmp_path, env, monkeypatch
+    tmp_path, env, monkeypatch, ok_backend
 ) -> None:
     monkeypatch.setattr(
         card_occupancy,
         "read_holders",
         lambda cards: CardReading(unavailable="this process runs in a pid namespace of its own"),
     )
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
 
     assert _go(tmp_path, env, _sheet()) == 0
 
@@ -302,10 +299,9 @@ def test_a_list_nobody_could_read_leaves_the_result_unknown_with_the_reason_neve
 
 
 def test_a_runner_with_no_card_named_states_nothing_of_its_cards_and_says_it_checked_none(
-    tmp_path, env, monkeypatch
+    tmp_path, env, ok_backend
 ) -> None:
     del env["ROCR_VISIBLE_DEVICES"]
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
 
     assert _go(tmp_path, env, _sheet()) == 0
 

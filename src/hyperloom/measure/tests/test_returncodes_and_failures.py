@@ -16,6 +16,7 @@ from hyperloom.common import failure_signature
 from hyperloom.measure import failures, returncodes
 from hyperloom.measure.tests import test_log_causes
 from hyperloom.measure.failures import (
+    CARDS_UNOBSERVABLE,
     LOG_TAIL_CHARS,
     Disposition,
     FailureClass,
@@ -294,7 +295,8 @@ def test_runner_and_platform_error_classes_are_infrastructure_whatever_the_log_s
     assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.INFRA, error_class)
 
 
-@pytest.mark.parametrize("error_class", ["spec_rejected", "result_rejected"])
+# A runner refused its cards' list is not retried: another sandbox would be refused alike.
+@pytest.mark.parametrize("error_class", ["spec_rejected", "result_rejected", CARDS_UNOBSERVABLE])
 def test_a_rejected_spec_or_result_is_a_program_error_with_no_failure_class(error_class: str) -> None:
     verdict = classify_test_failure(
         returncode=1, error_class=error_class, evidence=FailureEvidence(logs=(IMPORT_ERROR_LOG,))
