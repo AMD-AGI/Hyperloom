@@ -183,10 +183,11 @@ it.
   coordinator database, so a relative value no longer ends the run with
   return code 2. `hyperloom optimize`, `recover` and `session events` still
   refuse one.
-- **The `hosted` extra keeps `e2b` below 2.67.** e2b 2.67.0 reads
-  `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with no
-  default, and a sandbox service that does not send them fails every lookup
-  with a `KeyError`, which stopped hosted runs whose app installed it.
+- **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
+  read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
+  no default; the sandbox service now sends both, so the `<2.67` bound added
+  earlier is lifted. A sandbox service that omits them fails every lookup with
+  a `KeyError` on those releases.
 - **The multi-branch toolbox no longer serves the `kernel_tune` analysis
   tool.** `start_analysis` no longer offers `kernel_tune`, a call naming it is
   refused, and the specialist prompts no longer point at it. Tune GEMM shapes outside the session and put the rows with
