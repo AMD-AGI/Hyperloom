@@ -107,8 +107,7 @@ say). The app creates the launch's `process.log` fresh, as for a local launch, a
 file: a link or anything else put at the name is refused, never written through.
 
 A specialist's sandbox has a network of its own (`--unshare-net`): nothing that listens on this host or beyond is
-reachable from it, the run's Ray head included (its dashboard Jobs API, client server and workers run what they are
-sent as the app). What it needs is relayed in over Unix sockets in its scratch `/tmp` by the app
+reachable from it. What it needs is relayed in over Unix sockets in its scratch `/tmp` by the app
 (`orchestrator/specialists/sandbox_network.py`): each loopback endpoint its launch names (an HTTP MCP server, an LLM
 gateway on this host) at the same port on the sandbox's own loopback, and an HTTP proxy, which the sandbox's
 `HTTPS_PROXY` and `HTTP_PROXY` name (loopback exempt), that connects only to the other LLM endpoints and MCP

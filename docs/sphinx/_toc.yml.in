@@ -151,6 +151,8 @@ subtrees:
         title: Targeted builds (Rung 5)
       - file: reference/environment-variables/env-vars-security.md
         title: Security compatibility switches
+      - file: reference/environment-variables/env-vars-knowledge-base.md
+        title: Knowledge base
       - file: reference/environment-variables/env-vars-session-handoff.md
         title: Session / observability hand-off
       - file: reference/environment-variables/env-vars-agentx-performance.md

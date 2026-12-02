@@ -1,8 +1,8 @@
 ---
 myst:
     html_meta:
-        "description": "Phase tuning variables for Hyperloom: macro-cycle duration, backend error streak threshold, minimum remaining time for a new cycle, kernel idle ticks and seconds, and SWEEP variant timeout."
-        "keywords": "Hyperloom, environment variables, phase tuning, INFERENCE_OPTIMIZER_CYCLE_HOURS, INFERENCE_OPTIMIZER_KERNEL_IDLE_MAX_TICKS, SWEEP_VARIANT_TIMEOUT_SEC, macro-cycle"
+        "description": "Phase tuning variables for Hyperloom: macro-cycle duration, backend error streak threshold, minimum remaining time for a new cycle, and kernel idle ticks and seconds."
+        "keywords": "Hyperloom, environment variables, phase tuning, INFERENCE_OPTIMIZER_CYCLE_HOURS, INFERENCE_OPTIMIZER_KERNEL_IDLE_MAX_TICKS, macro-cycle"
 ---
 # Hyperloom Phase tuning
 
