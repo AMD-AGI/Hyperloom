@@ -26,7 +26,8 @@ it.
   credential-ranked choice, and `deepseek` runs them, and the onboarding of an
   autonomous branch's agent, on the harness (the `deepseek` extra, the
   `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, the model `DSH_MODEL` names;
-  `HYPERLOOM_DSH_MAX_TOKENS` applies). A harness specialist keeps one
+  `HYPERLOOM_DSH_MAX_TOKENS` applies). The extra now requires
+  `deepseek-harness-sdk` 0.2.2rc2 or later. A harness specialist keeps one
   conversation across turns, is woken with what arrives for its branch, and is
   resumed after a crash or an idle end, as a `claude` one is; its session log
   is in the branch's `session/.dsh`. Its prompt is cached for as long as a
