@@ -6,7 +6,7 @@ myst:
 ---
 # Hyperloom knowledge base
 
-The following variables configure the knowledge base component.
+The following variables configure the knowledge base components.
 
 | Variable                              | Default                | Description                                                                                                                          |
 |---------------------------------------|------------------------|--------------------------------------------------------------------------------------------------------------------------------------|
