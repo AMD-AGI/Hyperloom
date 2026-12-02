@@ -111,13 +111,7 @@ def _variant(root: Path, planners: list[FakeRunnerPlanner]) -> tuple[Variant, Re
     original = "print('serve')\n"
     (framework / PATCHED_FILE).write_text(original, encoding="utf-8")
     package = PackageBase("sglang", framework, "sglang", "0.0")
-    spec = spec_context(
-        root,
-        image_ref="local",
-        image_digest=IMAGE,
-        blob_root=str(blobs.root),
-        blobs=blobs,
-    )
+    spec = spec_context(root, image_ref="local", image_digest=IMAGE, blobs=blobs)
     canonical = default_canonical(
         root / "canonical", primary_concurrency=4, config_path=default_baseline_config(), model_path=str(root / "model")
     )

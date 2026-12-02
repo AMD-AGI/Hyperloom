@@ -35,7 +35,7 @@ from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts
 from hyperloom.measure.long_context.plan import LongContextPlan
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
-from hyperloom.measure.tests._recipes import IMAGE, recipe_with
+from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
 from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.bundle_factory import (
@@ -46,6 +46,7 @@ from hyperloom.measure.tests.bundle_factory import (
     spec_document,
     stage_into,
 )
+from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.rounds.workload.workload_envs import default_baseline_config
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
@@ -969,28 +970,7 @@ def test_a_changed_surface_input_changes_the_signed_hash(tmp_path, env, key, mon
 @pytest.fixture
 def accepted(tmp_path, monkeypatch):
     """What acceptance makes of a request: the canonical surface and the YAML of its point, from the real renderer."""
-    for name in (
-        "CONC",
-        "ISL",
-        "OSL",
-        "RANDOM_RANGE_RATIO",
-        "RUN_EVAL",
-        "TP",
-        "EP",
-        "PORT",
-        "MAX_MODEL_LEN",
-        "PRECISION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    for name in (
-        "HYPERLOOM_EVAL_TASKS",
-        "HYPERLOOM_EVAL_LIMIT",
-        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
+    clear_workload_env(monkeypatch, tmp_path)
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text("{}")
@@ -1054,15 +1034,7 @@ def test_the_boot_budget_of_the_sheet_is_the_one_the_call_carries(tmp_path, env,
     assert call.boot_budget_sec == carried
 
 
-LONG_CONTEXT = {
-    "prompt_set": "long-context-0123456789abcdef",
-    "prompts_sha256": "a" * 64,
-    "length": 131072,
-    "max_new_tokens": 128,
-    "concurrency": 4,
-    "phase_cap_sec": 2400.0,
-    "trigger": ["request long_context_check"],
-}
+LONG_CONTEXT = _long_context()
 
 
 def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):

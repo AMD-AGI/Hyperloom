@@ -26,6 +26,7 @@ from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtur
     key,
     rig,
 )
+from hyperloom.measure.tests._recipes import write_tree
 
 PATCHED_K = b"// patched k.cu\n"
 CSRC = "f'{AITER_CSRC_DIR}/kernels/"
@@ -46,10 +47,7 @@ def image(rig: Rig) -> Rig:
         "csrc/kernels/k.cu": "// image k.cu\n",
         "csrc/kernels/other.cu": "// other.cu\n",
     }
-    for relative, text in files.items():
-        path = rig.bases / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_tree(rig.bases, files)
     return rig
 
 

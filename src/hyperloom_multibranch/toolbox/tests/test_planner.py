@@ -25,7 +25,7 @@ from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, w
 from hyperloom.measure.compile import EnvironmentCompiler, LocalBlobStore, PackageBase
 from hyperloom.measure.farm import server_environment
 from hyperloom.measure.points import AcceptedMeasurement, default_canonical
-from hyperloom.measure.tests._recipes import IMAGE, recipe_with
+from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
 from hyperloom.rounds.workload.workload_envs import default_baseline_config
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, WorkloadKind
 from hyperloom_multibranch.toolbox.planner import HIT_LOGGING_ON, HostedPlanner
@@ -37,28 +37,7 @@ from hyperloom_multibranch.toolbox.tests.test_table_hits import MERGED, MISS, RO
 
 @pytest.fixture(autouse=True)
 def clean_process_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    for name in (
-        "CONC",
-        "ISL",
-        "OSL",
-        "RANDOM_RANGE_RATIO",
-        "RUN_EVAL",
-        "TP",
-        "EP",
-        "PORT",
-        "MAX_MODEL_LEN",
-        "PRECISION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    for name in (
-        "HYPERLOOM_EVAL_TASKS",
-        "HYPERLOOM_EVAL_LIMIT",
-        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
+    clear_workload_env(monkeypatch, tmp_path)
 
 
 def _planner(tmp_path: Path) -> HostedPlanner:
@@ -75,8 +54,7 @@ def _planner(tmp_path: Path) -> HostedPlanner:
 
 async def test_a_request_is_accepted_with_its_compiled_environment_and_points(tmp_path: Path) -> None:
     rig = build(tmp_path, repo=FakeRepo(recipe_with()), planner=_planner(tmp_path))
-    request_id = await rig.toolbox.submit_test(req(server_args="--max-running-requests 77", concurrency=(8, 64)))
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req(server_args="--max-running-requests 77", concurrency=(8, 64)))
     accepted = rig.executor.jobs[0].environment
     assert isinstance(accepted, AcceptedMeasurement) and len(accepted.points) == 2
     assert (await rig.blackboard.record(request_id)).result is not None
@@ -137,8 +115,7 @@ async def test_a_launch_that_serves_the_evaluation_context_or_sets_none_is_accep
     tmp_path: Path, server_args: str
 ) -> None:
     rig = build(tmp_path, repo=FakeRepo(recipe_with()), planner=_planner(tmp_path))
-    await rig.toolbox.submit_test(req(server_args=server_args))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(server_args=server_args))
     assert len(rig.executor.jobs) == 1
 
 
@@ -182,8 +159,7 @@ def _server_env_values(accepted: AcceptedMeasurement) -> list[object]:
 )
 async def test_every_point_of_every_test_asks_its_server_for_aiter_hits(tmp_path: Path, fields: dict) -> None:
     rig = build(tmp_path, repo=FakeRepo(recipe_with()), planner=_planner(tmp_path))
-    await rig.toolbox.submit_test(req(**fields))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(**fields))
     accepted = rig.executor.jobs[0].environment
     assert len(accepted.points) == len(fields.get("concurrency", (0,)))
     assert _server_env_values(accepted) == [HIT_LOGGING_ON] * len(accepted.points)
@@ -198,8 +174,7 @@ async def test_an_agentx_point_launches_its_server_with_aiter_hits_which_its_ren
     rig = build(
         tmp_path, repo=FakeRepo(recipe_with()), planner=_agentx_planner(tmp_path), workload_kind=WorkloadKind.AGENTX
     )
-    await rig.toolbox.submit_test(req(purpose=purpose, concurrency=(8, 64)))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(purpose=purpose, concurrency=(8, 64)))
     accepted = rig.executor.jobs[0].environment
     for path in accepted.points:
         bench = yaml.safe_load(path.read_text())["benchmark"]
@@ -222,8 +197,7 @@ async def test_a_recipe_that_sets_the_variable_to_the_same_value_or_unsets_it_is
 ) -> None:
     repo = FakeRepo(recipe_with(launch=LaunchConfig(envs=parent_envs)))
     rig = build(tmp_path, repo=repo, planner=_planner(tmp_path))
-    await rig.toolbox.submit_test(req(change=change))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(change=change))
     assert _server_env_values(rig.executor.jobs[0].environment) == [HIT_LOGGING_ON]
 
 

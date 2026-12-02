@@ -5,10 +5,7 @@
 
 from __future__ import annotations
 
-import os
 import stat
-from collections.abc import Iterator
-from contextlib import contextmanager
 
 import pytest
 
@@ -21,15 +18,7 @@ from hyperloom.measure.hosted_log import (
     MeasurementJournal,
     Record,
 )
-
-
-@contextmanager
-def _umask(mask: int) -> Iterator[None]:
-    previous = os.umask(mask)
-    try:
-        yield
-    finally:
-        os.umask(previous)
+from hyperloom_common.tests.fs_modes import umasked
 
 
 def _record(request_id: str = "r1", attempt: int = 1, state: str = STATE_SUBMITTED, **extra) -> Record:
@@ -90,7 +79,7 @@ def test_the_stop_code_is_the_one_the_local_flow_uses() -> None:
 
 def test_the_journal_a_restarted_leg_re_attaches_from_is_the_group_s(tmp_path) -> None:
     tmp_path.chmod(0o2775)  # storage set up to be shared: setgid, group-writable, closed to others
-    with _umask(0o077):  # the umask does not narrow it there
+    with umasked(0o077):  # the umask does not narrow it there
         journal = MeasurementJournal(tmp_path / "hosted")
         journal.append(_record("a", 1))
 
@@ -102,7 +91,7 @@ def test_the_journal_a_restarted_leg_re_attaches_from_is_the_group_s(tmp_path) -
 @pytest.mark.parametrize("mask", [0o022, 0o002, 0o000], ids=["umask-022", "umask-002", "umask-000"])
 def test_off_shared_storage_the_journal_stays_owner_only_whatever_the_umask(tmp_path, mask) -> None:
     tmp_path.chmod(0o755)  # not set up to be shared
-    with _umask(mask):
+    with umasked(mask):
         journal = MeasurementJournal(tmp_path / "hosted")
         journal.append(_record("a", 1))
         journal.append(_record("a", 2))

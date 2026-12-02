@@ -14,7 +14,6 @@ in the bundle. A set the runner does not find, or finds with other prompts, refu
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -45,7 +44,7 @@ from hyperloom_multibranch.toolbox.long_context import (
 )
 from hyperloom_multibranch.toolbox.check_triggers import MODEL_PATH_ENV
 from hyperloom_multibranch.toolbox.submission_log import SubmissionLog
-from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req
+from hyperloom_multibranch.toolbox.tests.helpers import IMAGE, FakeRepo, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import POLICY, PointPlanner
 from hyperloom_multibranch.toolbox.toolbox import AcceptanceSetup, RealToolbox, ToolboxStores, ToolboxTuning
 
@@ -135,10 +134,7 @@ async def _final_test(toolbox: RealToolbox) -> TestResult:
     await toolbox.start()
     try:
         request_id = await toolbox.submit_test(req(purpose=Purpose.FINAL))
-        await asyncio.wait_for(toolbox.drain(), 60)
-        entry = toolbox._log.get(request_id)
-        assert entry is not None and entry.outcome is not None and "result" in entry.outcome, entry
-        return TestResult.from_document(entry.outcome["result"])
+        return await settled_result(toolbox, request_id)
     finally:
         await toolbox.close()
 

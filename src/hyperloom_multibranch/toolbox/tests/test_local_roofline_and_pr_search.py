@@ -10,7 +10,6 @@ trace: no card and no model. The PR search runs against a GitHub that answers fr
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import gzip
 import json
@@ -25,20 +24,11 @@ from typing import Any
 
 import pytest
 
-from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
-from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
-from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.toolbox.local_hosted import LocalOptions, LocalSession, _runner_template
-from hyperloom_multibranch.toolbox.mcp_tools import (
-    McpSpecialistTokens,
-    SpecialistToolOptions,
-    register_specialist_tools,
-)
-from hyperloom_multibranch.toolbox.tests.helpers import PARENT, FakeRepo
-from hyperloom_multibranch.toolbox.tests.test_analysis_route import Stack, _Analysis
-from hyperloom_multibranch.toolbox.tests.test_local_analysis import LOCATION, Local, _toolbox
+from hyperloom_multibranch.toolbox.tests.test_analysis_route import _Analysis
+from hyperloom_multibranch.toolbox.tests.test_local_analysis import LOCATION, Local, serve
 from hyperloom_multibranch.toolbox.tools import JobStatus
 from hyperloom_multibranch.toolbox.tools import roofline as roofline_module
 
@@ -175,26 +165,8 @@ def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("GH_TOKEN", raising=False)
 
 
-async def _serve(tmp_path: Path, **options: Any) -> AsyncIterator[Local]:
-    blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    repo = FakeRepo()
-    repo.heads["b1"] = PARENT
-    toolbox = _toolbox(tmp_path, blackboard, repo, **options)
-    await toolbox.start()
-    server = McpServer(McpServerConfig(), campaign="roofline")
-    register_specialist_tools(
-        server,
-        toolbox=toolbox,
-        blackboards=lambda b: LocalBlackboard(tmp_path / "blackboard", Writer(Role.SPECIALIST_RUNTIME, b, b)),
-        options=SpecialistToolOptions(analysis=toolbox, toolbox_loop=asyncio.get_running_loop()),
-    )
-    server.start()
-    try:
-        stack = Stack(None, toolbox._tools, None, {}, server, McpSpecialistTokens(server))  # type: ignore[arg-type]
-        yield Local(stack, toolbox, blackboard, tmp_path / "session", _Analysis("tracelens"))
-    finally:
-        server.stop()
-        await toolbox.close()
+def _serve(tmp_path: Path, **options: Any) -> AsyncIterator[Local]:
+    return serve(tmp_path, "roofline", _Analysis("tracelens"), **options)
 
 
 @pytest.fixture
