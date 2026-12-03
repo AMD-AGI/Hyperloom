@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -175,3 +176,13 @@ def test_a_diff_of_structured_files_masks_by_key(session_dir, name):
     shown = json.dumps(out)
     assert not out["identical"] and "<redacted>" in shown
     assert not any(v in shown for v in ("HEADERVALUE", "LISTVALUE", "31415926535")), shown
+
+
+def test_a_diff_of_repeated_lines_is_bounded(session_dir):
+    alternating = ["x" if i % 2 else "y" for i in range(artifacts.MAX_DIFF_LINES)]
+    (session_dir / "a.txt").write_text("\n".join(alternating) + "\n", encoding="utf-8")
+    (session_dir / "b.txt").write_text("\n".join(sorted(alternating)) + "\n", encoding="utf-8")
+    started = time.monotonic()
+    out = artifacts.diff(session_dir, "a.txt", "b.txt")
+    assert time.monotonic() - started < 2.0
+    assert not out["identical"]

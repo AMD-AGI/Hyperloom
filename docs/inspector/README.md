@@ -80,7 +80,9 @@ reports an error badge saying that the tasks cannot be read, rather than an empt
   - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
     masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
     refused, not shown, and the `note` says so.
-  - A diff is limited to 3000 lines per file.
+  - A diff is limited to 3000 lines per file. When the second file has 200 lines or more, a line that makes up more
+    than 1% of it is not used to align the two (difflib's `autojunk`), which keeps a diff under a second; a run of
+    such lines may show as changed rather than matched.
 - **Replay** with speed control.
 
 ## Security

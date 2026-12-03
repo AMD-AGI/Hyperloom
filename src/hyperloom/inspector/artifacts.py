@@ -24,7 +24,8 @@ MAX_FILES = 20000
 MAX_JSON_BYTES = 16 * _MIB
 MAX_TEXT_BYTES = 256 * _KIB
 MAX_DIFF_BYTES = 2 * _MIB
-# difflib's matcher is quadratic in the line count when lines repeat (3000 identical lines take about a second).
+# Bounds the diff's matcher together with difflib's autojunk, which leaves a line that makes up more than 1% of the
+# second file (of 200 lines or more) out of the matcher's index; without it, repeated lines make the match cubic.
 MAX_DIFF_LINES = 3000
 BULK_MIN_FILES = 200
 _UNPARSED_ROW_CHARS = 2000
@@ -328,7 +329,7 @@ def diff(session_dir: Path, rel_a: str, rel_b: str, context: int = 3) -> dict:
     """Side-by-side diff rows ``[tag, a_line_no, a_text, b_line_no, b_text]`` of two text artifacts."""
     a, b = _diffable_lines(session_dir, rel_a), _diffable_lines(session_dir, rel_b)
     rows = []
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=True)
     for group in matcher.get_grouped_opcodes(context):
         rows.append(["hunk", None, "", None, ""])
         for tag, i1, i2, j1, j2 in group:
