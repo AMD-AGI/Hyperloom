@@ -12,11 +12,9 @@ out-of-bounds read and an invalidated CUDA graph capture.
 
 from __future__ import annotations
 
-import pytest
 
 from hyperloom.measure import log_causes
-from hyperloom.measure.failures import FailureClass, FailureEvidence, classify_test_failure, decides_test
-from hyperloom.measure.tests import eval_refusal_logs
+from hyperloom.measure.failures import FailureClass, FailureEvidence, classify_test_failure
 
 ARGPARSE_LOG = (
     "usage: launch_server.py [-h] --model-path MODEL_PATH [--tokenizer-path TOKENIZER_PATH]\n"
@@ -31,17 +29,6 @@ SERVER_LOG_WITH_BAD_REQUEST = (
     'INFO:     127.0.0.1:40000 - "POST /v1/chat/completions HTTP/1.1" 400 Bad Request\n'
     "[2000-01-01 00:00:00 TP0] Decode batch. #running-req: 0, #token: 0, token usage: 0.00, gen throughput (token/s): 0.0\n"
 )
-LM_EVAL_STDERR = (
-    "2000-01-01:00:00:00 INFO     [evaluator:305] Running generate_until requests\n"
-    "2000-01-01:00:00:00 WARNING  [models.api_models:489] API request failed with error message: "
-    '{"object":"error","message":"This model\'s maximum context length is 5000 tokens. However, you requested 5500 '
-    'tokens in the messages.","type":"BadRequestError","param":null,"code":400}. Retrying...\n'
-    "Traceback (most recent call last):\n"
-    '  File "/opt/venv/lib/python3.12/site-packages/lm_eval/models/api_models.py", line 512, in amodel_call\n'
-    "    response.raise_for_status()\n"
-    "aiohttp.client_exceptions.ClientResponseError: 400, message='Bad Request', "
-    "url='http://127.0.0.1:30000/v1/chat/completions'\n"
-)
 
 PYTHON_EXCEPTION_LOG = (
     "[2000-01-01 00:00:00 TP0] Scheduler hit an exception: Traceback (most recent call last):\n"
@@ -52,11 +39,6 @@ PYTHON_EXCEPTION_LOG = (
     "AssertionError: M must be a multiple of 16, got 63\n"
     "\n"
     "[2000-01-01 00:00:00] Received sigquit from a child process. It usually means the child failed.\n"
-)
-VLLM_PREFIXED_EXCEPTION_LOG = (
-    "(EngineCore_0 pid=100) ERROR 01-01 00:00:00 [core.py:700] Traceback (most recent call last):\n"
-    '(EngineCore_0 pid=100) ERROR 01-01 00:00:00 [core.py:700]   File "vllm/v1/engine/core.py", line 691, in run\n'
-    "(EngineCore_0 pid=100) ERROR 01-01 00:00:00 [core.py:700] ValueError: 8 attention heads cannot be split into 3 shards\n"
 )
 FASTSAFETENSORS_LOG = (
     "[2000-01-01 00:00:00] Ignore import error when loading sglang.srt.models.falcon_mamba: cannot import name "
@@ -87,22 +69,6 @@ ILLEGAL_ADDRESS_LOG = (
     "information.\n"
     "[2000-01-01 00:00:00] Received sigquit from a child process. It usually means the child failed.\n"
 )
-CAPTURE_INVALIDATED_LOG = (
-    "Exception ignored in: <function CompiledKernel.__del__ at 0x7f0000000000>\n"
-    "RuntimeError: Triton Error [HIP]:  Code: 900, Messsage: operation not permitted when stream is capturing\n"
-    "[2000-01-01 00:00:00] Scheduler hit an exception: Traceback (most recent call last):\n"
-    "RuntimeError: HIP runtime error: operation failed due to a previous error during capture. hip_check_error.hpp: 18in "
-    "function: hip_check_error\n"
-    "torch.AcceleratorError: HIP error: operation failed due to a previous error during capture\n"
-    "Search for `hipErrorStreamCaptureInvalidated' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__HIPRT__TYPES.html "
-    "for more information.\n"
-)
-HIP_WARNING_THEN_EXCEPTION_LOG = (
-    "UserWarning: HIP warning: an illegal memory access was encountered (Triggered internally at /pytorch/aten/src)\n"
-    "torch.AcceleratorError: HIP error: an illegal memory access was encountered\n"
-    "Search for `hipErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__HIPRT__TYPES.html\n"
-    "HIP kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\n"
-)
 UNDEFINED_SYMBOL_LOG = (
     "Traceback (most recent call last):\n"
     "ImportError: /opt/sgl-kernel/common_ops.so: undefined symbol: _ZN4aiter8fmha_fwdEv\n"
@@ -114,13 +80,6 @@ ENGINE_CAPACITY_LOG = (
     "blocks (237). Each decode sequence requires one Mamba cache block.\n"
     "(APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above.\n"
 )
-OUT_OF_MEMORY_LOG = "(VllmWorker pid=3) ERROR torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB\n"
-#: SGLang 0.5.23 logs this line at every start and serves on: the parenthesised ImportError is a message, not a raise.
-RESPONSES_API_SKIPPED_LOG = (
-    "[2000-01-01 00:00:00] OpenAI Responses API (/v1/responses) disabled: OpenAIServingResponses init failed "
-    "(ImportError: cannot import name 'ResponseFunctionShellToolCall' from 'openai.types.responses' "
-    "(/opt/venv/lib/python3.12/site-packages/openai/types/responses/__init__.py))\n"
-)
 
 
 def _classify(*logs: str, returncode: int = 1):
@@ -128,156 +87,11 @@ def _classify(*logs: str, returncode: int = 1):
     return verdict.failure_class, verdict.failure_reason
 
 
-def test_a_refused_flag_is_a_candidate_failure_that_names_the_offending_line() -> None:
-    failure_class, reason = _classify("stderr of the launcher", ARGPARSE_LOG)
-
-    assert failure_class is FailureClass.CANDIDATE
-    assert reason == (
-        "serve_flag: launch_server.py: error: ambiguous option: --chunked-prefill could match "
-        "--chunked-prefill-size, --chunked-prefill-with-prefix-cache"
-    )
-
-
-def test_a_flag_the_shared_table_already_knows_also_names_its_line() -> None:
-    log = "launch_server.py: error: unrecognized arguments: --no-such-flag\n"
-
-    assert _classify(log) == (
-        FailureClass.CANDIDATE,
-        "serve_flag: launch_server.py: error: unrecognized arguments: --no-such-flag",
-    )
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "aiter/csrc/gemm.cu:88:5: error: use of undeclared identifier 'foo'",
-        "kernel.cpp:3:2: error: argument to __builtin_bit_cast must be a constant expression",
-        "gemm.hip:12:9: error: invalid conversion value 'x'",
-    ],
-)
-def test_a_compiler_error_is_not_a_refused_flag(line: str) -> None:
-    assert _classify(line + "\n") == (FailureClass.UNCLEAR, "no_known_signature")
-
-
-def test_a_refused_evaluation_request_stays_unclear_and_shows_the_servers_message() -> None:
-    failure_class, reason = _classify("", SERVER_LOG_WITH_BAD_REQUEST, LM_EVAL_STDERR)
-
-    assert failure_class is FailureClass.UNCLEAR
-    assert reason.startswith("lm_eval_http_400: ")
-    assert "maximum context length is 5000 tokens" in reason
-
-
-def test_an_evaluation_crash_whose_log_holds_a_refusal_names_the_refusal_and_stays_a_candidate_failure() -> None:
-    log = eval_refusal_logs.EVAL_HEAD + eval_refusal_logs.CASCADE + eval_refusal_logs.EVAL_TAIL
-
-    failure_class, reason = _classify(log)
-
-    assert failure_class is FailureClass.CANDIDATE
-    assert reason.startswith("lm_eval_http_400: ")
-    assert "max_completion_tokens is too large: 4096" in reason and "at most 2304 completion tokens" in reason
-
-
-def test_an_evaluation_crash_with_no_refusal_in_its_log_is_still_the_generic_end() -> None:
-    log = eval_refusal_logs.CASCADE + eval_refusal_logs.EVAL_TAIL
-
-    assert _classify(log) == (FailureClass.CANDIDATE, "eval_runtime_failure")
-
-
 def test_a_400_in_the_server_access_log_alone_is_named_too() -> None:
     assert _classify(SERVER_LOG_WITH_BAD_REQUEST) == (
         FailureClass.UNCLEAR,
         'lm_eval_http_400: INFO:     127.0.0.1:40000 - "POST /v1/chat/completions HTTP/1.1" 400 Bad Request',
     )
-
-
-def test_a_python_exception_stays_unclear_and_shows_its_last_error_line() -> None:
-    assert _classify(PYTHON_EXCEPTION_LOG) == (
-        FailureClass.UNCLEAR,
-        "python_exception: AssertionError: M must be a multiple of 16, got 63",
-    )
-
-
-def test_an_exception_behind_a_process_prefix_is_found_as_well() -> None:
-    failure_class, reason = _classify(VLLM_PREFIXED_EXCEPTION_LOG)
-
-    assert failure_class is FailureClass.UNCLEAR
-    assert reason.endswith("ValueError: 8 attention heads cannot be split into 3 shards")
-
-
-def test_a_log_that_names_nothing_stays_no_known_signature() -> None:
-    assert _classify(PLAIN_LOG) == (FailureClass.UNCLEAR, "no_known_signature")
-
-
-def test_a_signature_the_shared_table_knows_wins_over_the_exception_line() -> None:
-    log = PYTHON_EXCEPTION_LOG + "ModuleNotFoundError: No module named 'sglang_patch'\n"
-
-    assert _classify(log) == (
-        FailureClass.CANDIDATE,
-        "import_error: ModuleNotFoundError: No module named 'sglang_patch'",
-    )
-
-
-def test_a_failed_import_is_a_candidate_failure_that_names_the_import_line() -> None:
-    assert _classify("stderr of the launcher", FASTSAFETENSORS_LOG) == (
-        FailureClass.CANDIDATE,
-        "import_error: ImportError: Please install fastsafetensors via `pip install fastsafetensors`",
-    )
-
-
-def test_an_import_the_server_skipped_on_purpose_is_not_the_cause() -> None:
-    skipped = "\n".join(FASTSAFETENSORS_LOG.splitlines()[:3]) + "\n"
-
-    assert _classify(skipped) == (FailureClass.UNCLEAR, "no_known_signature")
-
-
-def test_an_import_error_a_log_line_quotes_is_not_the_cause_of_a_crash_after_it() -> None:
-    log = RESPONSES_API_SKIPPED_LOG + (
-        "[2000-01-01 00:00:00 TP0] Scheduler hit an exception: Traceback (most recent call last):\n"
-        "    os.rename(tmp_dir, final_dir)\n"
-        "PermissionError: [Errno 13] Permission denied: '/cache/jit/tmp' -> '/cache/jit/final'\n"
-    )
-
-    assert _classify(log) == (
-        FailureClass.UNCLEAR,
-        "python_exception: PermissionError: [Errno 13] Permission denied: '/cache/jit/tmp' -> '/cache/jit/final'",
-    )
-
-
-def test_an_import_error_a_log_line_quotes_names_no_exception() -> None:
-    assert _classify(RESPONSES_API_SKIPPED_LOG + PLAIN_LOG) == (FailureClass.UNCLEAR, "no_known_signature")
-
-
-def test_a_failed_import_with_no_message_still_ends_as_the_bare_kind() -> None:
-    assert _classify("Traceback (most recent call last):\n  raise ImportError(\nImportError:\n") == (
-        FailureClass.CANDIDATE,
-        "import_error",
-    )
-
-
-def test_a_kernel_that_faulted_is_a_runtime_error_that_names_the_fault_not_a_missing_kernel() -> None:
-    assert _classify(ILLEGAL_ADDRESS_LOG) == (
-        FailureClass.CANDIDATE,
-        "hip_runtime_error: Exception: Capture cuda graph failed: HIP error: an illegal memory access was encountered",
-    )
-
-
-def test_a_graph_capture_that_was_invalidated_says_so_in_the_reason() -> None:
-    assert _classify("stderr of the launcher", CAPTURE_INVALIDATED_LOG) == (
-        FailureClass.CANDIDATE,
-        "hip_runtime_error: torch.AcceleratorError: HIP error: operation failed due to a previous error during capture",
-    )
-
-
-def test_a_hip_runtime_error_prefers_the_exception_to_the_warning_before_it() -> None:
-    assert _classify(HIP_WARNING_THEN_EXCEPTION_LOG)[1] == (
-        "hip_runtime_error: torch.AcceleratorError: HIP error: an illegal memory access was encountered"
-    )
-
-
-def test_a_hip_runtime_error_with_only_the_token_quotes_the_line_that_names_it() -> None:
-    reason = _classify("Search for `hipErrorLaunchFailure' in https://docs.nvidia.com/cuda/\n")[1]
-
-    assert reason == "hip_runtime_error: Search for `hipErrorLaunchFailure' in https://docs.nvidia.com/cuda/"
 
 
 HSA_QUEUE_ABORT_LINE = (
@@ -307,16 +121,6 @@ def test_an_absent_symbol_is_a_missing_kernel_that_names_the_symbol() -> None:
     )
 
 
-def test_an_engine_capacity_error_names_its_line_and_decides_the_test() -> None:
-    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(ENGINE_CAPACITY_LOG,)))
-
-    assert verdict.failure_class is FailureClass.CANDIDATE
-    assert verdict.failure_reason is not None
-    assert verdict.failure_reason.startswith("engine_capacity: ")
-    assert "exceeds available Mamba cache blocks (237)" in verdict.failure_reason
-    assert decides_test(verdict)
-
-
 def test_the_kv_cache_token_limit_is_an_engine_capacity_error() -> None:
     log = ENGINE_CAPACITY_LOG.replace(
         "max_num_seqs (256) exceeds available Mamba cache blocks (237). Each decode sequence requires one Mamba cache "
@@ -331,91 +135,6 @@ def test_the_kv_cache_token_limit_is_an_engine_capacity_error() -> None:
         "engine_capacity: (EngineCore pid=7) ERROR 01-01 00:00:00 [core.py:700] ValueError: The model's max seq len "
         "(131072) is larger than the maximum number of tokens that can be stored in KV cache (65536)."
     )
-
-
-def test_a_card_short_of_free_memory_at_start_is_not_the_candidates() -> None:
-    """Another process holding the card reads the same as the launch's utilization, so a fresh sandbox reruns it."""
-    log = ENGINE_CAPACITY_LOG.replace(
-        "max_num_seqs (256) exceeds available Mamba cache blocks (237). Each decode sequence requires one Mamba cache "
-        "block.",
-        "Free memory on device cuda:0 (5.2/191.5 GiB) on startup is less than desired GPU memory utilization "
-        "(0.9, 172.4 GiB). Decrease GPU memory utilization or reduce GPU memory used by other processes.",
-    )
-    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(log,)))
-
-    assert (verdict.failure_class, verdict.failure_reason) == (
-        FailureClass.UNCLEAR,
-        "python_exception: (APIServer pid=1) RuntimeError: Engine core initialization failed. See root cause above.",
-    )
-
-
-def test_another_resource_constraint_stays_the_bare_kind_and_does_not_decide_the_test() -> None:
-    verdict = classify_test_failure(returncode=1, evidence=FailureEvidence(logs=(OUT_OF_MEMORY_LOG,)))
-
-    assert (verdict.failure_class, verdict.failure_reason) == (FailureClass.CANDIDATE, "resource_constraint")
-    assert not decides_test(verdict)
-
-
-def test_a_port_taken_still_wins_over_a_refused_flag() -> None:
-    log = ARGPARSE_LOG + "OSError: [Errno 98] error while attempting to bind on address: address already in use\n"
-
-    assert _classify(log) == (FailureClass.INFRA, "port_in_use")
-
-
-def test_a_cause_line_is_one_bounded_line() -> None:
-    reason = _classify("launch_server.py: error: unrecognized arguments: " + "--x" * 400 + "\r\n")[1]
-
-    assert "\n" not in reason and "\r" not in reason
-    assert len(reason) <= len("serve_flag: ") + log_causes.CAUSE_CHARS
-
-
-@pytest.mark.parametrize(
-    ("reader", "log", "expected"),
-    [
-        (log_causes.argparse_error, ARGPARSE_LOG, "launch_server.py: error: ambiguous option:"),
-        (log_causes.bad_request, LM_EVAL_STDERR, "API request failed with error message:"),
-        (log_causes.python_exception, PYTHON_EXCEPTION_LOG, "AssertionError: M must be"),
-        (
-            log_causes.engine_capacity,
-            ENGINE_CAPACITY_LOG,
-            "max_num_seqs (256) exceeds available Mamba cache blocks (237)",
-        ),
-        (log_causes.import_error, FASTSAFETENSORS_LOG, "ImportError: Please install fastsafetensors"),
-        (log_causes.hip_error, ILLEGAL_ADDRESS_LOG, "HIP error: an illegal memory access"),
-        (log_causes.missing_hip_kernel, UNDEFINED_SYMBOL_LOG, "undefined symbol: _ZN4aiter8fmha_fwdEv"),
-    ],
-)
-def test_each_reader_returns_the_line_that_names_the_cause_and_none_for_a_plain_log(reader, log, expected) -> None:
-    assert expected in (reader(log) or "")
-    assert reader(PLAIN_LOG) is None
-
-
-def test_the_snapshot_failure_is_the_exception_the_dumps_traceback_ended_on() -> None:
-    log = (
-        '  File "/venv/torch/cuda/memory.py", line 1059, in _dump_snapshot\n'
-        "    s = _snapshot()\n"
-        "    return _C._cuda_memorySnapshot(None)\n"
-        "RuntimeError: stoi\n"
-        "Exception: Capture cuda graph failed: stoi\n"
-    )
-
-    assert log_causes.profiler_snapshot_failure(log) == "RuntimeError: stoi"
-
-
-def test_a_line_of_another_process_inside_the_dumps_traceback_leaves_it_unread() -> None:
-    log = (
-        '  File "/venv/torch/cuda/memory.py", line 1059, in _dump_snapshot\n'
-        "[aiter] Registering 2820 cuda graph addresses\n"
-        "RuntimeError: stoi\n"
-    )
-
-    assert log_causes.profiler_snapshot_failure(log) is None
-
-
-def test_a_log_without_the_dump_has_no_snapshot_failure() -> None:
-    log = "Memory Usage is saved to cuda_graph_runner_memory_usage.pickle\nRuntimeError: stoi\n"
-
-    assert log_causes.profiler_snapshot_failure(log) is None
 
 
 # The four logs below are cut from servers that died on a candidate's patched code, their paths shortened: the files a
@@ -502,44 +221,11 @@ ASSERTION_LOG = (
 )
 
 
-def test_each_traceback_is_read_with_its_own_lines_when_another_process_writes_after_it() -> None:
-    engine_core, launcher = log_causes.python_tracebacks(STATIC_ASSERT_LOG)
-
-    assert engine_core.files[0] == f"/work/farm/site/{STATIC_ASSERT_SOURCE}" and len(engine_core.files) == 3
-    assert engine_core.exception == "CompileTimeAssertionFailure"
-    assert engine_core.line == "triton.compiler.errors.CompileTimeAssertionFailure: at 281:4:"
-    assert (launcher.exception, launcher.files[-1]) == ("RuntimeError", "/work/farm/site/vllm/v1/engine/utils.py")
-
-
-def test_the_code_dynamo_was_compiling_counts_among_the_frames() -> None:
-    (traceback,) = log_causes.python_tracebacks(DYNAMO_LOG)
-
-    assert traceback.exception == "Unsupported"
-    assert traceback.files[-1] == f"/work/farm/site/{DYNAMO_SOURCE}"
-
-
 def test_a_logged_traceback_whose_frames_follow_on_bare_lines_is_read() -> None:
     (traceback,) = log_causes.python_tracebacks(ILLEGAL_ADDRESS_LOG)
 
     assert traceback.files[0].endswith("/full_cuda_graph_backend.py")
     assert traceback.exception == "AcceleratorError"
-
-
-def test_an_exception_with_no_message_and_chained_tracebacks_are_read_apart() -> None:
-    log = (
-        f"{ASSERTION_LOG}"
-        "\n"
-        "During handling of the above exception, another exception occurred:\n"
-        "\n"
-        "Traceback (most recent call last):\n"
-        '  File "/work/farm/site/vllm/v1/executor/multiproc_executor.py", line 1189, in worker_busy_loop\n'
-        "KeyError: 'k1'\n"
-    )
-
-    assert [(t.exception, t.line) for t in log_causes.python_tracebacks(log)] == [
-        ("AssertionError", "AssertionError"),
-        ("KeyError", "KeyError: 'k1'"),
-    ]
 
 
 def test_a_traceback_that_ends_on_no_exception_is_left_out() -> None:

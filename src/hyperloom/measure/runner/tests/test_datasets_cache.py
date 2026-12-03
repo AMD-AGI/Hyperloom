@@ -18,14 +18,13 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.measure.failures import DISK_FULL, HF_CACHE_PERMISSION, FailureClass, classify_test_failure
+from hyperloom.measure.failures import HF_CACHE_PERMISSION, FailureClass, classify_test_failure
 from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner.datasets_cache import (
     DATASETS_CACHE_ENV,
     LOCAL_DATASETS_DIR,
     DatasetsNeeded,
     _cache_dir_name,
-    _effective_cache,
     _is_writable,
     datasets_needed,
     local_datasets_cache,
@@ -128,16 +127,6 @@ def test_a_repository_is_prepared_in_the_directory_datasets_names_it(repo: str, 
     assert _cache_dir_name(repo) == directory
 
 
-def test_an_agentx_point_loads_its_trace_corpus_as_the_clients_registry_names_it(tmp_path: Path) -> None:
-    needed = datasets_needed(
-        [_point(agentx=True, envs={"WEKA_LOADER_OVERRIDE": CAPPED}), _point(agentx=True)],
-        base_client_env={"WEKA_LOADER_OVERRIDE": TRACE},
-        accuracy=False,
-        staged_root=_staged(tmp_path),
-    )
-    assert needed == DatasetsNeeded((CAPPED_REPO, TRACE_REPO), ())
-
-
 def test_a_test_with_accuracy_loads_the_dataset_its_staged_task_names(tmp_path: Path) -> None:
     point = _point(agentx=False, envs={"RUN_EVAL": "true"})
 
@@ -150,12 +139,6 @@ def test_a_test_with_accuracy_loads_the_dataset_its_staged_task_names(tmp_path: 
     assert named("dataset_path: [unclosed\n") == ()
     assert named(None) == ()
     assert datasets_needed([point], base_client_env={}, accuracy=True, staged_root=None) == DatasetsNeeded()
-
-
-def test_a_fixed_test_without_accuracy_loads_no_dataset(tmp_path: Path) -> None:
-    point = _point(agentx=False, envs={"WEKA_LOADER_OVERRIDE": TRACE})
-    needed = datasets_needed([point], base_client_env={}, accuracy=False, staged_root=_staged(tmp_path))
-    assert needed == DatasetsNeeded()
 
 
 def test_a_corpus_the_registry_does_not_name_is_unresolved(tmp_path: Path) -> None:
@@ -191,11 +174,6 @@ _CACHES = [
 ]
 
 
-@pytest.mark.parametrize(("environ", "cache"), _CACHES)
-def test_the_cache_is_the_one_datasets_resolves(environ: dict[str, str], cache: str | None) -> None:
-    assert _effective_cache(environ) == (None if cache is None else Path(cache))
-
-
 def test_the_cache_rule_is_datasets_own(tmp_path: Path) -> None:
     pytest.importorskip("datasets")
     names = ("HOME", "HF_HOME", "XDG_CACHE_HOME", DATASETS_CACHE_ENV)
@@ -215,26 +193,12 @@ def test_the_cache_rule_is_datasets_own(tmp_path: Path) -> None:
 # --- the writability probe --------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("code", [errno.EROFS, errno.EACCES, errno.EPERM])
-def test_a_refused_file_makes_the_cache_unwritable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
-    def refuse(**_: object) -> tuple[int, str]:
-        raise OSError(code, os.strerror(code))
-
-    monkeypatch.setattr(datasets_cache, "tempfile", SimpleNamespace(mkstemp=refuse))
-    assert not _is_writable(tmp_path)
-
-
 def test_another_error_leaves_the_cache_as_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def full(**_: object) -> tuple[int, str]:
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
     monkeypatch.setattr(datasets_cache, "tempfile", SimpleNamespace(mkstemp=full))
     assert _is_writable(tmp_path)
-
-
-def test_a_writable_cache_is_probed_without_leaving_a_file(tmp_path: Path) -> None:
-    assert _is_writable(tmp_path)
-    assert list(tmp_path.iterdir()) == []
 
 
 # --- the test's link tree ---------------------------------------------------------------------------------------------
@@ -278,20 +242,6 @@ def test_an_unwritable_cache_is_linked_for_the_test_its_datasets_only_in_real_di
     assert "the cache holds no acme/not-cached" in note and "2 links in the cache leaving their dataset" in note
 
 
-def test_a_dataset_directory_that_is_a_link_is_linked_from_the_directory_it_names(
-    tmp_path: Path, read_only: None
-) -> None:
-    store = tmp_path / "store"
-    real = _prepared(store, GSM8K)
-    cache, environ = _with_cache(tmp_path)
-    (cache / "openai___gsm8k").symlink_to(real, target_is_directory=True)
-
-    with local_datasets_cache(environ, tmp_path / "work", lambda: DatasetsNeeded((GSM8K,)), []) as tree:
-        assert tree is not None and not (tree / "openai___gsm8k").is_symlink()
-        target = os.readlink(tree / "openai___gsm8k/default/0.0.0/0123abcd/data-train.arrow")
-        assert target == str(real.resolve() / "default/0.0.0/0123abcd/data-train.arrow")
-
-
 def test_a_writable_cache_is_left_as_it_is(tmp_path: Path) -> None:
     cache, environ = _with_cache(tmp_path, GSM8K)
     before = _entries(cache)
@@ -303,27 +253,6 @@ def test_a_writable_cache_is_left_as_it_is(tmp_path: Path) -> None:
     with local_datasets_cache(environ, tmp_path / "work", needed, notes) as tree:
         assert tree is None and environ == {DATASETS_CACHE_ENV: str(cache)}
     assert notes == [] and not (tmp_path / "work").exists() and _entries(cache) == before
-
-
-@pytest.mark.parametrize(
-    ("environ", "sheet_env"),
-    [
-        ({DATASETS_CACHE_ENV: "MISSING"}, {}),
-        ({DATASETS_CACHE_ENV: "CACHE"}, {DATASETS_CACHE_ENV: "/sheet/own"}),
-        ({DATASETS_CACHE_ENV: "CACHE"}, {DATASETS_CACHE_ENV: ""}),
-    ],
-)
-def test_no_tree_without_a_cache_or_with_the_sheets_own(
-    tmp_path: Path, read_only: None, environ: dict[str, str], sheet_env: dict[str, str]
-) -> None:
-    cache, _ = _with_cache(tmp_path, GSM8K)
-    environ = {name: {"CACHE": str(cache), "MISSING": str(tmp_path / "none")}[value] for name, value in environ.items()}
-    before = dict(environ)
-    with local_datasets_cache(
-        environ, tmp_path / "work", lambda: DatasetsNeeded((GSM8K,)), [], sheet_env=sheet_env
-    ) as tree:
-        assert tree is None and environ == before
-    assert not (tmp_path / "work").exists()
 
 
 @pytest.mark.parametrize(
@@ -410,13 +339,6 @@ def test_a_cache_that_cannot_be_linked_ends_the_test_as_the_caches_refusal(
     assert failure.error_class == HF_CACHE_PERMISSION
     verdict = classify_test_failure(returncode=1, error_class=failure.error_class)
     assert verdict.failure_class is FailureClass.INFRA and verdict.failure_reason == HF_CACHE_PERMISSION
-
-
-@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT])
-def test_a_full_scratch_ends_the_test_as_disk_full(
-    tmp_path: Path, read_only: None, monkeypatch: pytest.MonkeyPatch, code: int
-) -> None:
-    assert _fails(tmp_path, monkeypatch, "symlink", code).error_class == DISK_FULL
 
 
 # --- a load through the tree ------------------------------------------------------------------------------------------

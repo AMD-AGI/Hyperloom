@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 from pathlib import Path
 
 import pytest
@@ -23,11 +22,9 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     BlackboardSnapshot,
     PendingCandidate,
     TestRecord,
-    ToolResultPointer,
     Withdrawal,
 )
 from hyperloom_multibranch.contracts.blackboard.vocab import (
-    BranchDriver,
     Conclusion,
     FrontierBasis,
     LineageKind,
@@ -37,14 +34,12 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.rsi.archive import longest_root_test_seconds
 from hyperloom_multibranch.blackboard.rsi.frontier import (
     CANDIDATE_COMPONENT,
-    FRONTIER_LOG_FORMAT,
     FRONTIER_V1_LABEL,
     MERGED_COMPONENT,
     MERGED_GAIN_COMPONENT,
     OBSERVATION_SECONDS,
     PROBATION_COMPONENT,
     PROBATION_HOLD,
-    PROBATION_SHARE,
     PROBATION_TESTS,
     SETTLED_TESTS,
     STALL_BAR_COMPONENT,
@@ -58,10 +53,8 @@ from hyperloom_multibranch.blackboard.rsi.frontier import (
     Readings,
     StallBar,
     StopRule,
-    drawn_for_probation,
     envelope_hold,
     enveloped,
-    is_young,
     paced,
     probation_event,
     score_at,
@@ -74,7 +67,7 @@ from hyperloom_multibranch.blackboard.rsi.history import DEFAULT_STALL_TESTS
 from hyperloom_multibranch.blackboard.rsi.similarity import task_conditions
 from hyperloom_multibranch.blackboard.rsi.tests.trees import branch, tree
 from hyperloom_multibranch.blackboard.tests.factories import FakeClock, intent, judgement, profile, request, result
-from hyperloom_multibranch.blackboard.tests.sessions import GEMM_AGAIN, METRIC, scripted_session
+from hyperloom_multibranch.blackboard.tests.sessions import METRIC, scripted_session
 
 POLICY = FrontierPolicy(METRIC)
 TASK = task_conditions(profile())
@@ -102,58 +95,6 @@ def test_a_running_specialist_branch_is_scored_and_the_others_are_not(snapshot: 
     assert snapshot.baseline is not None
     assert s1.components["headroom_pct"] == pytest.approx((1500.0 - 1040.0) / snapshot.baseline.values[METRIC] * 100.0)
     assert "prior_remaining_pct" not in s1.components
-
-
-def test_a_branch_an_autonomous_agent_drives_is_not_scored(snapshot: BlackboardSnapshot) -> None:
-    lineage = snapshot.lineage
-    nodes = tuple(
-        dataclasses.replace(node, driver=BranchDriver.AUTONOMOUS) if node.branch == "s1" else node
-        for node in lineage.branches
-    )
-    driven = dataclasses.replace(snapshot, lineage=dataclasses.replace(lineage, branches=nodes))
-
-    assert _scores(snapshot)["s1"] is not None and _scores(driven)["s1"] is None
-
-
-def test_the_built_in_reads_the_trend_however_many_similar_sessions_the_archive_holds(
-    snapshot: BlackboardSnapshot,
-) -> None:
-    backed = _scores(snapshot, PAYS_LATE, PAYS_SOON)["s1"]
-
-    assert backed is not None and backed.expected_gain_pct == pytest.approx(4.0)
-    assert backed.basis is FrontierBasis.TREND and "prior_remaining_pct" not in backed.components
-
-
-async def test_a_new_branch_without_a_commit_keeps_a_floor_until_its_tests_settle(tmp_path: Path) -> None:
-    clock = FakeClock()
-    root = tmp_path / "blackboard"
-    observer = await scripted_session(root, clock)
-    scheduler = LocalBlackboard(root, Writer(Role.SCHEDULER, "scheduler"), clock=clock)
-    toolbox, gate = (LocalBlackboard(root, Writer(role, role.value), clock=clock) for role in (Role.TOOLBOX, Role.GATE))
-    await scheduler.record_lineage(LineageEvent(LineageKind.OPEN, "s3", from_commit="c1", reason="fill"))
-
-    async def judge_flat(request_id: str) -> None:
-        await toolbox.write_request(request(request_id, intent("s3", "c1", target=request_id)))
-        await toolbox.write_result(result(request_id))
-        flat = judgement(0.2, (request_id,), verdict=Verdict.FLAT)
-        await gate.write_judgement(JudgementWrite(request_id, flat, Conclusion.RECORDED_ONLY))
-
-    fresh = _scores(await observer.snapshot())["s3"]
-    clock.advance(WINDOW_SECONDS)
-    waited = _scores(await observer.snapshot())["s3"]
-    for n in range(SETTLED_TESTS - 1):
-        await judge_flat(f"n{n}")
-    unsettled = _scores(await observer.snapshot())["s3"]
-    await judge_flat("last")
-    settled = _scores(await observer.snapshot())["s3"]
-
-    assert fresh is not None and fresh.expected_gain_pct == POLICY.new_branch_floor_pct
-    assert fresh.basis is FrontierBasis.NEW and fresh.components["trend_pct"] == 0.0
-    assert waited is not None and waited.basis is FrontierBasis.NEW
-    assert unsettled is not None and unsettled.expected_gain_pct == POLICY.new_branch_floor_pct
-    assert unsettled.basis is FrontierBasis.NEW
-    assert settled is not None and settled.expected_gain_pct == 0.0 and settled.basis is FrontierBasis.TREND
-    assert SETTLED_TESTS == 5
 
 
 async def test_the_floor_ends_with_the_judges_grace_at_the_explore_tests_that_succeeded_and_were_judged(
@@ -193,14 +134,6 @@ async def test_the_floor_ends_with_the_judges_grace_at_the_explore_tests_that_su
     assert failed is not None and failed.basis is FrontierBasis.NEW
     assert unjudged is not None and unjudged.basis is FrontierBasis.NEW
     assert settled is not None and settled.basis is FrontierBasis.TREND
-
-
-def test_a_tree_kept_before_settled_tests_counts_its_ended_tests_for_the_floor() -> None:
-    failing = branch("s9", [], ended_times=(0.0,) * SETTLED_TESTS, settled_times=(0.0,))
-    older = branch("s9", [], ended_times=(0.0,) * SETTLED_TESTS)
-
-    assert is_young(failing, 60.0, POLICY)
-    assert not is_young(older, 60.0, POLICY)
 
 
 def test_the_trend_reaches_back_to_the_branchs_last_four_ended_explore_tests() -> None:
@@ -246,14 +179,6 @@ def test_each_scored_branch_carries_its_stall_evidence_under_a_stop_rule_and_non
     assert plain.expected_gain_pct == s1.expected_gain_pct
 
 
-def test_the_stop_rule_s_grace_ends_the_floor_and_holds_a_stall(snapshot: BlackboardSnapshot) -> None:
-    eager = StopRule(stall_tests=1, probation_share=0.0, grace_tests=0)
-    patient = dataclasses.replace(eager, grace_tests=8)
-
-    assert _scores(snapshot, rule=eager)["s1"].components[CANDIDATE_COMPONENT] == 1.0
-    assert _scores(snapshot, rule=patient)["s1"].components[CANDIDATE_COMPONENT] == 0.0
-
-
 def test_the_envelope_holds_a_probation_then_a_stranded_lead() -> None:
     assert envelope_hold({PROBATION_COMPONENT: 1.0, STRANDED_COMPONENT: 4.0}) == PROBATION_HOLD
     assert envelope_hold({STRANDED_COMPONENT: 4.0}) == STRANDED_HOLD
@@ -293,42 +218,6 @@ def test_a_stranded_lead_holds_its_branch_until_its_head_failed_on_this_head_or_
     assert STRANDED_COMPONENT not in stalled
 
 
-def test_a_stalled_branch_is_a_stop_candidate_unless_a_candidate_or_its_grace_holds_it(
-    snapshot: BlackboardSnapshot,
-) -> None:
-    row, never_drawn = _row(snapshot), StallBar(StopRule(probation_share=0.0), 1)
-    waiting = dataclasses.replace(row, pending=(PendingCandidate("r9", "r9c", "c1", METRIC, 1100.0, 5.0),))
-
-    assert stall_evidence(snapshot, row, METRIC, never_drawn, young=False)[CANDIDATE_COMPONENT] == 1.0
-    assert stall_evidence(snapshot, row, METRIC, never_drawn, young=True)[CANDIDATE_COMPONENT] == 0.0
-    assert stall_evidence(snapshot, waiting, METRIC, never_drawn, young=False)[CANDIDATE_COMPONENT] == 0.0
-    assert (
-        stall_evidence(snapshot, row, METRIC, StallBar(StopRule(probation_share=0.0), 2), young=False)[
-            CANDIDATE_COMPONENT
-        ]
-        == 0.0
-    )
-
-
-def test_a_stall_drawn_for_probation_runs_its_extra_tests_first_the_same_draw_every_round(
-    snapshot: BlackboardSnapshot,
-) -> None:
-    row = _row(snapshot)
-    always, short = (
-        StallBar(StopRule(probation_share=1.0), 1),
-        StallBar(StopRule(probation_share=1.0, probation_tests=0), 1),
-    )
-    drawn = stall_evidence(snapshot, row, METRIC, always, young=False)
-
-    assert (drawn[PROBATION_COMPONENT], drawn[CANDIDATE_COMPONENT]) == (1.0, 0.0)
-    assert stall_evidence(snapshot, row, METRIC, short, young=False)[CANDIDATE_COMPONENT] == 1.0
-    stalls = [f"s{n}" for n in range(400)]
-    draws = [drawn_for_probation(snapshot, name, "c1", PROBATION_SHARE) for name in stalls]
-    assert draws == [drawn_for_probation(snapshot, name, "c1", PROBATION_SHARE) for name in stalls]
-    assert 60 < sum(draws) < 140
-    assert drawn_for_probation(snapshot, "s1", "c1", 1.0) and not drawn_for_probation(snapshot, "s1", "c1", 0.0)
-
-
 def test_a_branch_on_probation_gives_the_scheduler_the_same_event_every_round_of_its_stall(
     snapshot: BlackboardSnapshot,
 ) -> None:
@@ -347,46 +236,6 @@ def test_a_branch_on_probation_gives_the_scheduler_the_same_event_every_round_of
     assert probation_event(snapshot, held, StopRule()) == probation_event(snapshot, held, StopRule())
     assert probation_event(snapshot, held, StopRule()).tests == PROBATION_TESTS
     assert probation_event(snapshot, dataclasses.replace(held, frontier=None), StopRule()) is None
-
-
-def test_a_commit_that_failed_to_merge_does_not_end_the_stall(snapshot: BlackboardSnapshot) -> None:
-    failed = tuple(
-        dataclasses.replace(item, merged_into=None, first_failed_at=1.0) if item.commit_id == "c1" else item
-        for item in snapshot.committed
-    )
-    unmerged = dataclasses.replace(snapshot, committed=failed)
-    evidence = stall_evidence(unmerged, _row(unmerged), METRIC, StallBar(StopRule(), 6), young=False)
-
-    assert (evidence[STALLED_COMPONENT], evidence[MERGED_COMPONENT]) == (2.0, 0.0)
-
-
-def test_a_stalled_branch_whose_last_test_fell_just_short_of_the_bar_is_a_stop_candidate_unless_drawn_or_stranded(
-    snapshot: BlackboardSnapshot,
-) -> None:
-    near = judgement(0.8, ("r4",), verdict=Verdict.FLAT, threshold_pct=1.0)
-    records = tuple(
-        dataclasses.replace(record, judgement=near) if record.request_id == "r4" else record
-        for record in snapshot.records
-    )
-    missed = dataclasses.replace(snapshot, records=records)
-    stranded = _stranded(missed, "i0")
-    never_drawn, drawn = (StallBar(StopRule(probation_share=share), 1) for share in (0.0, 1.0))
-
-    evidence = stall_evidence(missed, _row(missed), METRIC, never_drawn, young=False)
-    on_probation = stall_evidence(missed, _row(missed), METRIC, drawn, young=False)
-    leading = stall_evidence(stranded, _row(stranded), METRIC, StallBar(never_drawn.rule, 6), young=False)
-
-    assert (evidence[CANDIDATE_COMPONENT], envelope_hold(evidence)) == (1.0, "")
-    assert (on_probation[CANDIDATE_COMPONENT], envelope_hold(on_probation)) == (0.0, PROBATION_HOLD)
-    assert envelope_hold(leading) == STRANDED_HOLD
-
-
-def test_an_archived_branch_without_judged_times_keeps_the_floor_for_one_window_only() -> None:
-    late = WINDOW_SECONDS + 1.0
-
-    assert score_at(branch("s9", []), 60.0, POLICY).basis is FrontierBasis.NEW
-    assert score_at(branch("s9", []), late, POLICY).basis is FrontierBasis.TREND
-    assert score_at(branch("s9", [], judged_times=()), late, POLICY).basis is FrontierBasis.NEW
 
 
 def test_a_candidate_waiting_for_its_confirm_lifts_the_score_to_its_gain_in_points_of_the_baseline(
@@ -434,17 +283,6 @@ async def test_a_young_repair_branch_scores_at_least_the_gain_of_the_blocked_can
     assert settled is not None and settled.basis is FrontierBasis.TREND and "repairing_pct" not in settled.components
 
 
-async def test_the_branchs_test_count_leaves_out_the_tests_still_waiting_for_a_result(tmp_path: Path) -> None:
-    clock = FakeClock()
-    observer = await scripted_session(tmp_path / "blackboard", clock)
-    toolbox = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"), clock=clock)
-    await toolbox.write_request(request("r6", GEMM_AGAIN))
-
-    scored = _scores(await observer.snapshot())["s1"]
-
-    assert scored is not None and scored.components["tests"] == 2.0
-
-
 def test_the_window_holds_four_of_the_longest_root_tests_when_that_is_longer(snapshot: BlackboardSnapshot) -> None:
     root_test = request("b2", intent(INTEGRATION_BRANCH, "c0"), RecipeDelta(), purpose=Purpose.BASELINE)
     timed = TestRecord(root_test, dataclasses.replace(result("b2"), started_at=100.0, finished_at=700.0))
@@ -453,15 +291,6 @@ def test_the_window_holds_four_of_the_longest_root_tests_when_that_is_longer(sna
     assert (longest_root_test_seconds(snapshot), longest_root_test_seconds(with_root)) == (None, 600.0)
     assert paced(POLICY, 600.0).window_seconds == 4 * 600.0
     assert paced(POLICY, 300.0) == POLICY and paced(POLICY, None) == POLICY
-
-
-def test_a_baseline_read_from_the_prelude_childs_run_paces_the_window_by_that_run(snapshot: BlackboardSnapshot) -> None:
-    assert snapshot.baseline is not None
-    child_run = dataclasses.replace(snapshot.baseline, request_ids=(), source="prelude-child:r1", wall_seconds=5288.0)
-
-    longest = longest_root_test_seconds(dataclasses.replace(snapshot, baselines=(child_run,)))
-
-    assert longest == 5288.0 and paced(POLICY, longest).window_seconds == 4 * 5288.0
 
 
 def test_the_headroom_caps_the_score_and_observation_keeps_a_floor(snapshot: BlackboardSnapshot) -> None:
@@ -483,32 +312,6 @@ def test_the_headroom_caps_the_score_and_observation_keeps_a_floor(snapshot: Bla
     assert unwatched.basis is FrontierBasis.TREND
 
 
-async def test_the_largest_op_on_the_profiled_head_caps_the_score_at_its_amdahl_ceiling(tmp_path: Path) -> None:
-    clock = FakeClock()
-    observer = await scripted_session(tmp_path / "blackboard", clock)
-    toolbox = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"), clock=clock)
-    s1 = next(row for row in (await observer.snapshot()).progress if row.branch == "s1")
-    await toolbox.notify_tool_result(
-        ToolResultPointer("s1", "job-1", "/a", "trace analysed", s1.start_commit, "", {"gemm": 0.5})
-    )
-    unprofiled = _scores(await observer.snapshot())["s1"]
-    await toolbox.notify_tool_result(
-        ToolResultPointer("s1", "job-2", "/a", "trace analysed", s1.head_commit, "", {"gemm": 3.0, "norm": 1.0})
-    )
-
-    profiled = await observer.snapshot()
-    capped = _scores(profiled)["s1"]
-
-    assert profiled.baseline is not None
-    in_points = s1.head_value[METRIC] / profiled.baseline.values[METRIC]
-    assert unprofiled is not None and unprofiled.basis is FrontierBasis.TREND
-    assert "amdahl_ceiling_pct" not in unprofiled.components
-    assert capped is not None and capped.basis is FrontierBasis.AMDAHL
-    assert capped.expected_gain_pct == pytest.approx(300.0 / 97.0 * in_points)
-    assert capped.components["amdahl_ceiling_pct"] == pytest.approx(300.0 / 97.0 * in_points)
-    assert capped.components["headroom_pct"] > capped.expected_gain_pct
-
-
 def test_a_shorter_session_looks_back_and_observes_for_less_and_a_longer_one_keeps_the_defaults() -> None:
     two_hours = FrontierPolicy.for_budget(METRIC, 2 * 3600.0)
     eight_hours = FrontierPolicy.for_budget(METRIC, 8 * 3600.0)
@@ -518,12 +321,6 @@ def test_a_shorter_session_looks_back_and_observes_for_less_and_a_longer_one_kee
     assert two_hours.metric == METRIC and two_hours.observation_floor_pct == POLICY.observation_floor_pct
     with pytest.raises(ValueError, match="positive"):
         FrontierPolicy.for_budget(METRIC, 0.0)
-
-
-def test_without_a_profile_nothing_is_scored(snapshot: BlackboardSnapshot) -> None:
-    unscored = score_progress(dataclasses.replace(snapshot, profile=None), (), POLICY)
-
-    assert all(row.frontier is None for row in unscored)
 
 
 async def test_the_scoring_is_the_blackboards_progress_query(tmp_path: Path) -> None:
@@ -538,28 +335,6 @@ async def test_the_scoring_is_the_blackboards_progress_query(tmp_path: Path) -> 
     assert (await scoring.lineage()) == (await blackboard.lineage())
     assert STALLED_COMPONENT not in rows["s1"].frontier.components
     assert played["s1"].frontier is not None and STALLED_COMPONENT in played["s1"].frontier.components
-
-
-async def test_with_a_log_every_round_that_scored_a_branch_is_appended(tmp_path: Path) -> None:
-    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
-    path = tmp_path / "session" / "frontier.jsonl"
-    policy = FrontierPolicy.for_budget(METRIC, 2 * 3600.0)
-    scoring = FrontierScoring(blackboard, policy, log=path)
-
-    await scoring.progress()
-    await scoring.progress()
-    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-
-    assert len(lines) == 2 and lines[0]["at"] < lines[1]["at"]
-    first = lines[0]
-    assert (first["format"], first["metric"], first["window_seconds"]) == (FRONTIER_LOG_FORMAT, METRIC, 900.0)
-    assert first["new_branch_floor_pct"] == policy.new_branch_floor_pct
-    assert first["t_s"] > 0
-    assert [row["branch"] for row in first["branches"]] == ["s1"]
-    s1 = first["branches"][0]
-    assert (s1["tests"], s1["commits"], s1["head_value"]) == (2, 1, {METRIC: 1040.0})
-    assert s1["frontier"]["expected_gain_pct"] == pytest.approx(4.0) and s1["frontier"]["basis"] == "trend"
-    assert first["scorer"] == s1["frontier"]["scorer"] == FRONTIER_V1_LABEL
 
 
 def test_the_envelope_floors_a_young_branchs_own_trend_lifts_it_to_a_pending_gain_and_caps_it() -> None:

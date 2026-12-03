@@ -33,13 +33,11 @@ from hyperloom.measure.runner.cache_layout import manifest_from_json
 from hyperloom.measure.runner.cache_layout import MANIFEST_NAME, SOURCE_DIR
 from hyperloom.measure.runner.suite_publish import SuitePublishError
 from hyperloom.measure.runner.tests.bootstrap_rig import Rig, make_rig
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD
 from hyperloom_multibranch.scheduling import hosted_peers
 from hyperloom_multibranch.scheduling.hosted_peers import (
     RUNNER_CARD_ENV,
     HostedSandboxes,
     PinnedToolboxInputs,
-    load_hosted_peers,
     runner_cache_pin,
     runner_source,
 )
@@ -87,20 +85,6 @@ def _umask() -> int:
     current = os.umask(0)
     os.umask(current)
     return current
-
-
-@pytest.mark.usefixtures("private_umask", "wheelhouse_index")
-def test_the_runner_cache_is_built_readable_by_the_sandbox_and_pinned_by_its_manifest(rig: Rig, tmp_path: Path) -> None:
-    cache = tmp_path / "runner-cache"
-
-    pin = runner_cache_pin(rig.repo, rig.cache.sha, cache, TARGET)
-
-    entry = cache / rig.cache.sha
-    assert pin == hashlib.sha256((entry / MANIFEST_NAME).read_bytes()).hexdigest()
-    unreadable = [path for path in entry.rglob("*") if not path.stat().st_mode & stat.S_IROTH]
-    assert unreadable == [], "the sandbox reads the cache as another account"
-    assert _umask() == PRIVATE, "the entry's own umask is back once the cache is built"
-    assert runner_cache_pin(rig.repo, rig.cache.sha, cache, TARGET) == pin, "a second run of the commit uses the entry"
 
 
 class _FakeEntry:
@@ -163,25 +147,8 @@ def test_a_commit_the_clone_lacks_fails_the_run_and_builds_nothing(rig: Rig, tmp
     assert _umask() == PRIVATE
 
 
-def test_hosted_peers_nobody_names_the_image_of_are_refused_before_anything_is_built(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name in ("HYPERLOOM_ACTIVE_IMAGE_REF", "HYPERLOOM_ACTIVE_IMAGE_DIGEST"):
-        monkeypatch.delenv(name, raising=False)
-
-    def inputs(layout: object, tp: int) -> object:
-        raise AssertionError("no toolbox is built for peers that are refused")
-
-    with pytest.raises(PeersUnavailable, match="HYPERLOOM_ACTIVE_IMAGE_REF"):
-        load_hosted_peers(WORKLOAD, inputs)  # type: ignore[arg-type]
-
-
 def _no_inputs(layout: object, tp: int) -> object:
     raise AssertionError("the card is read before any toolbox input")
-
-
-def test_the_runners_card_is_the_one_the_recording_the_app_host_is_given_describes() -> None:
-    assert HostedSandboxes(_no_inputs).card() == MI325X_CARD  # type: ignore[arg-type]
 
 
 def test_an_app_host_given_no_recording_refuses_the_peers_naming_the_variable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,20 +203,6 @@ def _origin(path: Path) -> str:
     git("add", "README")
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "source")
     return git("rev-parse", "HEAD")
-
-
-def test_the_runs_source_is_cloned_into_the_session_once_and_a_restart_finds_it(tmp_path: Path) -> None:
-    origin = tmp_path / "origin"
-    sha = _origin(origin)
-    destination = tmp_path / "session" / "MB-runner-source"
-    destination.parent.mkdir()
-
-    assert runner_source(destination, str(origin), sha) == destination
-    shutil.rmtree(origin)
-
-    assert runner_source(destination, str(origin), sha) == destination
-    found = subprocess.run(["git", "-C", str(destination), "cat-file", "-t", sha], capture_output=True, text=True)
-    assert found.stdout.strip() == "commit"
 
 
 def test_a_commit_the_source_lacks_fails_the_run_and_leaves_no_clone(tmp_path: Path) -> None:

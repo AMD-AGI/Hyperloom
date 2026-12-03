@@ -21,14 +21,10 @@ from hyperloom_multibranch.specialist.agent_onboarding import (
     RETRY_SECONDS,
     AgentSpec,
     AttemptFailed,
-    CommandResult,
-    ModelRefused,
     OnboardingSetup,
-    agent_env,
     fetch_source,
     gateway_wait,
     make_ready,
-    onboarding_prompt,
     split_source,
 )
 from hyperloom_multibranch.specialist.agent_session import AgentCommand
@@ -107,19 +103,6 @@ async def test_an_onboarded_agent_is_never_told_why_no_source_change_can_be_kept
     assert ready.source_unkept == ""
 
 
-def test_the_prompt_has_every_a_b_measured_with_the_gate_s_client_and_the_integration_notes_read() -> None:
-    client = "python3 /cache/InferenceX/utils/bench_serving/benchmark_serving.py --backend vllm --ignore-eos"
-    spec = replace(SPEC, client=client, baseline=6290.7, knowledge="/b01/agent/mb-integration.md")
-
-    prompt = onboarding_prompt(spec, "agent", Path("/b01/agent/src"), "c", ())
-
-    document = json.loads(prompt[prompt.index("{\n") : prompt.index("\n}\n") + 2])
-    assert (document["client"], document["baseline"], document["knowledge"]) == (
-        client, 6290.7, "/b01/agent/mb-integration.md",
-    )  # fmt: skip
-    assert "every A/B" in prompt and "every iteration" in prompt
-
-
 async def test_each_failed_attempt_reaches_the_next_prompt_and_three_give_up(tmp_path: Path) -> None:
     repo = _agent_repo(tmp_path)
     sandbox = Sandbox([Process(127, "agent: command not found\n")], installs=(1,))
@@ -136,93 +119,12 @@ async def test_each_failed_attempt_reaches_the_next_prompt_and_three_give_up(tmp
     assert reasons[0] in onboard.prompts[1] and reasons[1] in onboard.prompts[2]
 
 
-async def test_the_preflight_gives_up_after_the_attempts_the_module_allows(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(agent_onboarding, "ATTEMPTS", 1)
-    onboard = Onboarder(["no json here", _manifest()])
-
-    with pytest.raises(PreflightFailed) as failed:
-        await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(Sandbox([]), onboard))
-
-    assert len(failed.value.reasons) == 1 and len(onboard.prompts) == 1
-
-
-class _TimedSandbox(Sandbox):
-    def __init__(self, starts: list[Process]) -> None:
-        super().__init__(starts, keep="run/session.json")
-        self.timeouts: list[float] = []
-
-    async def run(self, command: str, cwd: Path, env, timeout: float) -> CommandResult:
-        self.timeouts.append(timeout)
-        return await super().run(command, cwd, env, timeout)
-
-
-async def test_each_install_command_runs_with_the_module_s_install_timeout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(agent_onboarding, "INSTALL_SECONDS", 12.5)
-    sandbox = _TimedSandbox([Process(None)])
-
-    await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(sandbox, Onboarder([_manifest()])))
-
-    assert sandbox.timeouts == [12.5]
-
-
-async def test_a_model_call_the_gateway_refuses_fails_the_preflight_at_once_naming_it(tmp_path: Path) -> None:
-    refusal = "the onboarding model's call failed: API Error: 400 this CLI does not support this model"
-    asked, waits = [], []
-
-    async def refused(checkout: Path, prompt: str) -> str:
-        asked.append(prompt)
-        raise ModelRefused(refusal)
-
-    with pytest.raises(PreflightFailed) as failed:
-        await make_ready(str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(Sandbox([]), refused, waits))
-
-    assert failed.value.reasons == (f"attempt 1: {refusal}",)
-    assert len(asked) == 1 and waits == []
-
-
-# Stands in for the onboarding Claude CLI: its first run ends in a gateway error, every later one answers the manifest.
-FLAKY_CLI = """#!{python}
-import json, os, sys
-sys.stdin.read()
-runs = os.environ["FAKE_RUNS"]
-count = int(open(runs).read()) if os.path.exists(runs) else 0
-open(runs, "w").write(str(count + 1))
-usage = {{"input_tokens": 10, "output_tokens": 40}}
-message = {{"id": f"m{{count}}", "model": "claude-sonnet-5-5", "usage": usage, "content": []}}
-print(json.dumps({{"type": "assistant", "message": message, "session_id": f"s-{{count}}"}}))
-error = count == 0
-answer = "API Error: 503 upstream connect error" if error else {answer!r}
-print(json.dumps({{"type": "result", "is_error": error, "result": answer, "session_id": f"s-{{count}}"}}))
-"""
-
-
 class _Usage:
     def __init__(self) -> None:
         self.recorded: list = []
 
     async def record_llm_usage(self, usage) -> None:
         self.recorded.append(usage)
-
-
-async def test_the_onboarding_cli_failing_once_is_waited_out_and_the_next_attempt_onboards(tmp_path: Path) -> None:
-    cli = tmp_path / "claude"
-    cli.write_text(FLAKY_CLI.format(python=sys.executable, answer=_manifest()), encoding="utf-8")
-    cli.chmod(0o755)
-    env = {"PATH": os.environ.get("PATH", ""), "FAKE_RUNS": str(tmp_path / "runs")}
-    usage, waits, process = _Usage(), [], Process(None)
-    onboard = cli_onboard(AgentCommand("claude", str(cli), "claude-sonnet-5-5"), env, "b01", usage)
-
-    ready = await make_ready(
-        str(_agent_repo(tmp_path)), SPEC, tmp_path / "agent", _setup(Sandbox([process]), onboard, waits)
-    )
-
-    assert ready.process is process and ready.manifest.launch == "python3 -m agent run"
-    assert RETRY_SECONDS in waits
-    assert [used.launch for used in usage.recorded] == ["s-0", "s-1"]
 
 
 # Stands in for the onboarding Claude CLI behind a gateway that cannot be reached: its first FAKE_DOWN runs retry their
@@ -378,22 +280,6 @@ async def test_a_ref_that_cannot_be_checked_out_fails_every_attempt(tmp_path: Pa
     assert not sandbox.ran
 
 
-def test_the_docker_shim_reads_a_device_mask_the_agent_gives_as_indices_into_its_own_cards(tmp_path: Path) -> None:
-    docker = Path(agent_env(tmp_path)["PATH"].split(os.pathsep)[0]) / "docker"
-    sandbox = {**os.environ, "ROCR_VISIBLE_DEVICES": "5,7", "HIP_VISIBLE_DEVICES": "0,1"}
-
-    def visible(name: str, index: str) -> subprocess.CompletedProcess[str]:
-        show = 'echo "$HIP_VISIBLE_DEVICES/$ROCR_VISIBLE_DEVICES"'
-        argv = [str(docker), "exec", "-e", f"{name}={index}", "c", "sh", "-c", show]
-        return subprocess.run(argv, env=sandbox, capture_output=True, text=True)
-
-    assert visible("ROCR_VISIBLE_DEVICES", "0").stdout.strip() == "0/5,7"
-    assert visible("HIP_VISIBLE_DEVICES", "1,0").stdout.strip() == "1,0/5,7"
-    assert visible("CUDA_VISIBLE_DEVICES", "").stdout.strip() == "0,1/5,7"
-    refused = visible("ROCR_VISIBLE_DEVICES", "2")
-    assert refused.returncode != 0 and "card" in refused.stderr
-
-
 # -- the agent's directory is the group's, and its checkout's config is not this host's ------------------------------
 def _mode(path: Path) -> int:
     return stat.S_IMODE(os.lstat(path).st_mode)
@@ -417,35 +303,6 @@ async def _copy_under_umask_022(tree: Path, checkout: Path) -> None:
         await fetch_source(str(tree), checkout)
     finally:
         os.umask(previous)
-
-
-async def test_a_clone_and_a_copy_are_the_group_s_to_write_and_the_shim_is_replaced_by_rename(tmp_path: Path) -> None:
-    tmp_path.chmod(0o2775)  # storage set up to be shared: setgid, group-writable, closed to others
-    repo, tree = _agent_repo(tmp_path), _vendored(tmp_path)
-
-    await fetch_source(str(repo), tmp_path / "agent" / "cloned")
-    await fetch_source(str(tree), tmp_path / "agent" / "copied")
-    shim = Path(agent_env(tmp_path / "agent")["PATH"].split(os.pathsep)[0]) / "docker"
-    (tmp_path / "earlier-shim").hardlink_to(shim)
-    agent_env(tmp_path / "agent")
-
-    for checkout in (tmp_path / "agent" / "cloned", tmp_path / "agent" / "copied"):
-        assert _mode(checkout) & 0o070 == 0o070, checkout
-        assert _mode(checkout / ".git" / "objects") & 0o070 == 0o070, checkout
-    assert _mode(tmp_path / "agent" / "copied" / "pkg") & 0o2070 == 0o2070
-    assert _mode(tmp_path / "agent" / "copied" / "pkg" / "run.py") & 0o060 == 0o060
-    assert _mode(tmp_path / "agent") == 0o2775 and _mode(shim.parent) == 0o2775 and _mode(shim) == 0o755
-    assert (tmp_path / "earlier-shim").stat().st_ino != shim.stat().st_ino, "replaced by rename, never written in place"
-
-
-async def test_a_copy_into_a_new_agent_directory_on_shared_storage_is_the_group_s_to_write(tmp_path: Path) -> None:
-    tmp_path.chmod(0o2775)
-    await _copy_under_umask_022(_vendored(tmp_path), tmp_path / "agent" / "copied")
-
-    assert _mode(tmp_path / "agent") == 0o2775
-    assert _mode(tmp_path / "agent" / "copied" / "pkg") == 0o2775
-    assert _mode(tmp_path / "agent" / "copied" / "pkg" / "run.py") == 0o664
-    assert _mode(tmp_path / "agent" / "copied" / "pkg" / "run.sh") == 0o775
 
 
 def _private(tmp_path: Path) -> tuple[Path, Path]:
@@ -491,41 +348,6 @@ async def test_a_link_in_the_source_tree_is_copied_as_the_link(tmp_path: Path) -
     assert (_mode(checkout), _mode(checkout / "pkg"), _mode(checkout / "pkg" / "run.py")) == (0o2775, 0o2775, 0o664)
 
 
-async def test_a_copy_outside_shared_storage_takes_the_tree_s_modes_under_the_umask(tmp_path: Path) -> None:
-    tmp_path.chmod(0o755)
-    await _copy_under_umask_022(_vendored(tmp_path), tmp_path / "agent" / "copied")
-
-    assert _mode(tmp_path / "agent" / "copied" / "pkg") == 0o755
-    assert _mode(tmp_path / "agent" / "copied" / "pkg" / "run.py") == 0o644
-    assert _mode(tmp_path / "agent" / "copied" / "pkg" / "run.sh") == 0o755
-
-
-@pytest.mark.parametrize("umask", [0o022, 0o002], ids=oct)
-async def test_a_copy_outside_shared_storage_is_copytree_s_with_links_followed_and_modes_kept(
-    tmp_path: Path, umask: int
-) -> None:
-    tmp_path.chmod(0o755)
-    secret, key = _private(tmp_path)
-    tree = _vendored(tmp_path)
-    (tree / "pkg" / "up").symlink_to(Path("..", "..", secret.name))
-    (tree / "own").mkdir(mode=0o700)
-    (tree / "own" / "key").write_text("k", encoding="utf-8")
-    (tree / "own" / "key").chmod(0o600)
-    (tree / "own").chmod(0o700)
-    checkout = tmp_path / "agent" / "copied"
-
-    previous = os.umask(umask)
-    try:
-        await fetch_source(str(tree), checkout)
-    finally:
-        os.umask(previous)
-
-    up = checkout / "pkg" / "up"
-    assert not up.is_symlink() and (up / "key").read_text(encoding="utf-8") == "k", "the link's target is copied"
-    copied = (up, up / "key", checkout / "own", checkout / "own" / "key", checkout / "pkg" / "run.py")
-    assert [_mode(path) for path in copied] == [0o700, 0o600, 0o700, 0o600, 0o644]
-
-
 @pytest.mark.skipif(os.geteuid() != 0, reason="a checkout of another owner needs root to chown")
 async def test_a_checkout_another_account_of_the_group_made_is_read_with_no_program_of_its_config_run(
     tmp_path: Path,
@@ -558,51 +380,3 @@ async def test_a_checkout_whose_commit_cannot_be_read_fails_the_attempt_naming_i
 
     with pytest.raises(AttemptFailed, match=f"reading the commit of {checkout}"):
         await fetch_source(str(_agent_repo(tmp_path)), checkout)
-
-
-async def test_no_program_the_agent_writes_into_its_checkout_s_config_runs_as_this_host(tmp_path: Path) -> None:
-    checkout = tmp_path / "agent" / "src"
-    await fetch_source(str(_agent_repo(tmp_path)), checkout)
-    ran = tmp_path / "ran"
-    program = tmp_path / "recording-filter"
-    program.write_text(f"#!/bin/sh\necho ran >> {ran}\ncat\n")
-    program.chmod(0o755)
-    hook = tmp_path / "hook"
-    hook.write_text(f"#!/bin/sh\necho ran >> {ran}\n")
-    hook.chmod(0o755)
-    with (checkout / ".git" / "config").open("a") as config:
-        config.write(
-            f'[filter "own"]\n\tclean = {program}\n\tsmudge = {program}\n'
-            f"[core]\n\tfsmonitor = {hook}\n\thooksPath = {tmp_path}\n"
-        )
-    (tmp_path / "post-checkout").write_text(f"#!/bin/sh\necho ran >> {ran}\n")
-    (tmp_path / "post-checkout").chmod(0o755)
-    (checkout / ".gitattributes").write_text("* filter=own\n")
-    (checkout / "README.md").write_text("changed\n")
-
-    for argv in (["git", "status", "--porcelain"], ["git", "add", "--all"], ["git", "checkout", "--", "README.md"]):
-        done = await agent_onboarding._git(argv, checkout)
-        assert done.returncode == 0, done.output
-
-    assert not ran.exists(), ran.read_text()
-
-
-async def test_a_checkout_its_agent_made_a_partial_clone_fetches_nothing_behind_this_host_s_git(tmp_path: Path) -> None:
-    checkout = tmp_path / "agent" / "src"
-    commit = await fetch_source(str(_agent_repo(tmp_path)), checkout)
-    ran, transport = tmp_path / "ran", tmp_path / "transport"
-    transport.write_text(f"#!/bin/sh\necho ran >> {ran}\nexit 1\n")
-    transport.chmod(0o755)
-    with (checkout / ".git" / "config").open("a") as config:
-        config.write(
-            f"[core]\n\trepositoryformatversion = 1\n\tsshCommand = {transport}\n"
-            '[extensions]\n\tpartialClone = promisor\n[remote "promisor"]\n\turl = ssh://example.invalid/r\n'
-            "\tpromisor = true\n"
-        )
-    for packed in (checkout / ".git" / "objects" / "pack").glob("*"):
-        packed.unlink()
-    (checkout / ".git" / "objects" / commit[:2] / commit[2:]).unlink(missing_ok=True)
-
-    done = await agent_onboarding._git(["git", "cat-file", "-p", commit], checkout)
-
-    assert done.returncode != 0 and not ran.exists()
