@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV
 from inference_suite.contracts import AGENTX_DEFAULT_DURATION_SEC
-from hyperloom_common.llm.llm_config import preferred_agent_backend, provider_model_defaults, resolve_forge_llm_model
+from hyperloom_common.llm.llm_config import provider_model_defaults, resolve_agent_backend, resolve_forge_llm_model
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.outside_facts import ENV_MAX_MODEL_LEN
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
@@ -721,22 +721,25 @@ def machine_parallel_tests(tp: int) -> int:
 
 
 def specialist_model(env: Mapping[str, str]) -> str:
-    """The model every specialist of a session runs on: the one ``env`` names for the backend it is credentialed
-    for."""
+    """The model every specialist of a session runs on: the one ``env`` names for the backend its specialists run
+    (:func:`specialist_command`); raises ValueError as that does."""
 
-    return resolve_forge_llm_model(preferred_agent_backend(env), env={**env, **provider_model_defaults(env)})
+    return resolve_forge_llm_model(resolve_agent_backend(env), env={**env, **provider_model_defaults(env)})
 
 
 def specialist_command(env: Mapping[str, str]) -> AgentCommand:
-    """The agent CLI every specialist of a session runs: the backend ``env`` is credentialed for, as that backend
-    finds it (:meth:`~hyperloom_multibranch.specialist.backends.base.AgentBackend.executable`), on
-    :func:`specialist_model`; raises :class:`PeersUnavailable` when that CLI is not installed. A model the price sheet
+    """The agent CLI every specialist of a session runs, on :func:`specialist_model`: that of the backend
+    ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` names in ``env``, as it names the main flow's, else of the one ``env`` is
+    credentialed for, as that backend finds it
+    (:meth:`~hyperloom_multibranch.specialist.backends.base.AgentBackend.executable`). The DeepSeek Harness runs only
+    when named. Raises :class:`PeersUnavailable` when that CLI is not installed, or the harness has no gateway, and
+    ValueError when the variable names no backend, or the harness without its SDK installed. A model the price sheet
     does not list records its tokens only, which the command line accepts only without a dollar cap, and says so
     here."""
 
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
 
-    backend = preferred_agent_backend(env)
+    backend = resolve_agent_backend(env)
     try:
         executable = BACKENDS[backend].executable(env)
     except BackendUnavailable as exc:
@@ -797,13 +800,17 @@ INFERENCEX_PROMPT_CACHE_TTL = "1h"
 
 def specialist_env(workload: Workload, backend: AgentBackend) -> dict[str, str]:
     """The environment a branch's specialist runs ``backend``'s CLI with: the main flow's allowlisted one, which
-    carries the prompt-cache TTL an operator sets, with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL the CLI reads
+    carries the prompt-cache TTL an operator sets, with the operator's variables only that CLI reads
+    (``backend.operator_env``) and with :data:`INFERENCEX_PROMPT_CACHE_TTL` for each TTL the CLI reads
     (``backend.prompt_cache_ttl_env``) and the environment lacks on an InferenceX workload; on an AgentX one, whose
     test outlasts even an hour's cache, the CLI keeps its own default."""
 
     from hyperloom.orchestrator.specialists.agent_runner import build_specialist_env
 
     env = dict(build_specialist_env())
+    for name in backend.operator_env:
+        if os.environ.get(name, "").strip():
+            env[name] = os.environ[name]
     if workload.inferencex is not None:
         for name in backend.prompt_cache_ttl_env:
             env.setdefault(name, INFERENCEX_PROMPT_CACHE_TTL)

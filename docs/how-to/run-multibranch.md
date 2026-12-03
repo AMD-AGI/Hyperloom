@@ -4,7 +4,7 @@ myst:
         "description": "Run a multi-branch Hyperloom session with hyperloom-multibranch run: the environment it needs, its options grouped by what they control, and its exit codes."
         "keywords": "Hyperloom, multi-branch, MB, hyperloom-multibranch, run, RSI archive, runner cache, Recipe KB"
 ---
-# Running a multi-branch session
+# Running a Hyperloom multi-branch session
 
 `hyperloom-multibranch` (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` starts one
 session: PRELUDE, EXPLORE, FINAL and CLOSE; `run --resume SESSION_DIR` continues one that stopped before FINAL (see
@@ -62,9 +62,37 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 throughput verdict.
 
 `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
-agent CLI the specialists run must be installed: on `PATH`, or, for `claude`, in `~/.local/bin`, where `install.sh`
-puts it (only a shell that sourced the kernel-agent env file has that on `PATH`). `--measurement hosted` also needs the grant variables its help lists
-(see [Hosted run inputs](../reference/environment-variables.md#hosted-run-inputs)).
+agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
+puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
+(`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
+(see [Hosted run inputs](../reference/environment-variables/env-vars-hosted-inputs.md)).
+
+The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
+names one, as it does for `hyperloom optimize`. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
+onboarding of an autonomous branch's agent, on the DeepSeek Harness: it needs the `deepseek` extra and the
+`OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
+specialist's harness runtime is the one the extra installs. A harness specialist works as a `claude` one does: one
+conversation across turns, woken with what arrives for its branch, resumed after a crash or an idle end from the
+session log its runtime keeps in the branch's `session/.dsh`, with the session's tools as its MCP server and its token
+spend priced at the harness model's rates. It runs with the harness's own sandbox off, in the sandbox its launch is
+given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
+agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
+checkout. The judge, the patch resolver, the fix critic and the playbook author of a harness session ask the same model
+at the same gateway, so the session needs the harness's configuration alone; a session on `claude` asks them on the
+Anthropic line (`CLAUDE_MODEL`), and one on `codex` asks `CODEX_MODEL` over the OpenAI gateway's chat completions, so
+it needs only the OpenAI side's credentials. A harness or `codex` session whose gateway is not configured is refused
+before anything is created.
+
+A `codex` specialist runs Codex's app-server through the Codex SDK, which ships the `codex` binary, so it needs no
+`codex` on `PATH`; it needs the `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway and runs the model `CODEX_MODEL` names.
+It keeps one conversation across turns, is woken with what arrives for its branch, and is resumed after a crash or an
+idle end from the thread Codex keeps in the branch's `session/.codex`, as a `claude` one is. The session's tools are
+its MCP server, and its token spend is priced at the model's rates. It asks for no approval and runs with Codex's own
+sandbox off, in the sandbox its launch is given. Onboarding an autonomous branch's agent on `codex` reads the agent's
+checkout with commands that only print: Codex asks before every command, and only a lone `ls`, `cat`, `head`, `tail`,
+`wc`, `grep`, `pwd`, `sed -n` of a line range, `rg` that runs no other program, or `git ls-files` is let run; every
+other command and every file change is declined. The checkout's `AGENTS.md`, skills and project configuration are not
+read, and no MCP server, web search or sub-agent is used.
 
 Before a test that carries patches is given a sandbox or cards, its toolbox byte-compiles every Python file the patch
 stack changes and imports each patched component on CPU, with no GPU visible (the merge smoke). A file that does not

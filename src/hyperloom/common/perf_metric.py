@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.common.benchmark_config import configured_benchmark, is_agentx
+from hyperloom.common.benchmark_config import DATASET_PATH_ENV, configured_benchmark, is_agentx
 from hyperloom_common.coerce import optional_positive_float
 
 import os
@@ -18,8 +18,6 @@ from hyperloom_common.env import env_bool, env_float, env_str
 INTVTY_V1 = "intvty_v1"
 
 _AGENTX_ENV = "HYPERLOOM_AGENTX"
-#: The JSONL file of real prompts a fixed round sends in place of InferenceX's random ones.
-DATASET_PATH_ENV = "DATASET_PATH"
 _PROMPT_DATASET_FIELD = "prompt_dataset"
 
 # The value ``SharedState.benchmark_mode`` carries for an AgentX session, stamped at seed so it outlives the shell

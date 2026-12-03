@@ -40,6 +40,8 @@ SAME = task_conditions(profile())
 CORRECTION = "the bare --cuda-graph-max-bs is ambiguous; --cuda-graph-max-bs-decode sets the decode graph size"
 MEASURED = (LessonEvidence("past-1", "42cc8632", "the candidate failed (no_known_signature)", measured=True),)
 FP8_KV = Family("KV cache", Mechanism.PRECISION, IntentLayer.CONFIG)
+#: Room enough for every note a claim lists.
+ROOM = 4000
 
 
 def lesson(
@@ -175,7 +177,7 @@ async def test_a_claim_lists_this_sessions_learnings_then_past_lessons_and_logs_
     log = tmp_path / LEARNINGS_LOG
     recall = LessonRecall(pool=pool, log=RetrievalLog(log))
 
-    listed = await recall.about(snapshot, "cuda graph max batch size", branch="s1")
+    listed = await recall.about(snapshot, "cuda graph max batch size", branch="s1", room=ROOM)
     told = await recall.lines(snapshot, "cuda graph", limit=5, branch="s1")
     (claimed, asked) = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
@@ -203,16 +205,41 @@ async def test_a_claim_names_a_lesson_its_launch_was_shown_already_by_its_gist_a
     await CrossSessionBriefing(
         blackboard, recalls=RecallCache(), champions={}, refused={}, focus="cuda graph", branch="s1", learnings=recall
     ).startup_brief("c0")
-    again = await recall.about(snapshot, query, branch="s1")
-    elsewhere = await recall.about(snapshot, query, branch="s2")
+    again = await recall.about(snapshot, query, branch="s1", room=ROOM)
+    elsewhere = await recall.about(snapshot, query, branch="s2", room=ROOM)
     asked = await recall.lines(snapshot, "cuda graph", limit=5, branch="s1")
     await CrossSessionBriefing(
         blackboard, recalls=RecallCache(), champions={}, refused={}, focus="moe", branch="s1", learnings=recall
     ).startup_brief("c0")
-    relaunched = await recall.about(snapshot, query, branch="s1")
+    relaunched = await recall.about(snapshot, query, branch="s1", room=ROOM)
 
     assert again == [NOTES_HEADING, f"- {SHOWN_BEFORE} {CORRECTION[: GIST_CHARS - 3]}... [{graph}]"]
     assert elsewhere == asked == relaunched == [NOTES_HEADING, whole]
+
+
+async def test_a_lesson_a_claim_had_no_room_for_is_neither_logged_nor_named_again_later(
+    tmp_path: Path, pool: LessonPool
+) -> None:
+    blackboard = await scripted_session(tmp_path / "blackboard", FakeClock())
+    snapshot = await blackboard.snapshot()
+    graph = lesson(pool, "graph", CORRECTION, evidence=MEASURED)
+    eager = lesson(pool, "eager", "cuda graph capture needs eager prefill on this model")
+    log = tmp_path / LEARNINGS_LOG
+    recall = LessonRecall(pool=pool, log=RetrievalLog(log))
+    whole = f"- [past-1, same conditions, measured] {CORRECTION} [{graph}]"
+    query = "cuda graph max batch size"
+    await CrossSessionBriefing(
+        blackboard, recalls=RecallCache(), champions={}, refused={}, focus="moe", branch="s1", learnings=recall
+    ).startup_brief("c0")
+
+    tight = await recall.about(snapshot, query, branch="s1", room=len(NOTES_HEADING) + len(whole) + 2)
+    roomy = await recall.about(snapshot, query, branch="s1", room=ROOM)
+    claims = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()][-2:]
+
+    assert tight == [NOTES_HEADING, whole]
+    assert [claim["past"] for claim in claims] == [[graph], [graph, eager]]
+    assert roomy[1].startswith(f"- {SHOWN_BEFORE} ") and roomy[1].endswith(f"[{graph}]")
+    assert SHOWN_BEFORE not in roomy[2] and roomy[2].endswith(f"[{eager}]")
 
 
 async def test_the_brief_shows_past_lessons_as_learnt_before(tmp_path: Path, pool: LessonPool) -> None:
@@ -259,7 +286,7 @@ async def test_the_brief_and_the_learnings_tool_fill_the_slots_left_with_the_kbs
     kb = "[sess-0, same conditions, measured] cuda graph capture needs eager prefill on this model [exp-kb]"
 
     told = await recall.lines(snapshot, "cuda graph", limit=5, branch="s1")
-    await recall.about(snapshot, "cuda graph max batch size", branch="s1")
+    await recall.about(snapshot, "cuda graph max batch size", branch="s1", room=ROOM)
     brief = await CrossSessionBriefing(
         blackboard, recalls=RecallCache(), champions={}, refused={}, focus="cuda graph", branch="s2", learnings=recall
     ).startup_brief("c0")

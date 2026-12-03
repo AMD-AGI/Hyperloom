@@ -40,7 +40,7 @@ llm = [
 # out of ``llm`` because no role selects it on credentials alone: it is reachable
 # only by naming it, so a deployment that does not is not made to carry it.
 deepseek = [
-    "deepseek-harness-sdk>=0.1.5rc1",
+    "deepseek-harness-sdk>=0.2.2rc2",
 ]
 # The Experience KB service on a PostgreSQL server (``HYPERLOOM_KB_DATABASE_URL``), as a global KB runs; a workspace's
 # service keeps its database in SQLite and needs none of this. The connection pool checks each connection it hands
@@ -171,7 +171,7 @@ claude = [
 # (HYPERLOOM_EXPLORE_PROJECTION=1), lazy-imported by
 # ``orchestrator.actions.executors.explore_prefilter.inferasim_bridge``. Pinned: the
 # bridge imports Infera's internal module paths. A projection also needs Origami,
-# which is not on PyPI (see docs/reference/environment-variables.md).
+# which is not on PyPI (see docs/reference/environment-variables/env-vars-explore-prefilters.md).
 # HYPERLOOM_INFERASIM_ROOT, pointing at an Infera checkout, takes precedence.
 inferasim = [
     "amd-infera[projection]==0.3.3",
@@ -344,6 +344,7 @@ hyperloom_multibranch = [
     "contracts/llm_prices.json",
     "blackboard/knowledge/declarations/*.yaml",
     "blackboard/knowledge/mappings/*.yaml",
+    "specialist/backends/*.yml",
 ]
 # The runner's bootstrap entry point: install.sh <tool-cache-dir> stages the tools a round runs; the AgentX client lock;
 # the sealed runner's locks lm-eval installs from (copies of requirements/'s, held equal by a test).

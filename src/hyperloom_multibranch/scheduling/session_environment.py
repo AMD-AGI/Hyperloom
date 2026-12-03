@@ -16,6 +16,7 @@ from pathlib import Path
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path
 from hyperloom_common.env import EnvValueError
+from hyperloom_common.llm.llm_config import resolve_agent_backend
 from hyperloom_common.shared_storage import setgid_warnings, writable_problems
 from hyperloom.common.perf_metric import agentx_enabled
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
@@ -23,9 +24,9 @@ from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeCl
 from hyperloom_multibranch.contracts.llm_prices import price_of
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV
-from hyperloom_multibranch.scheduling.llm import default_model
 from hyperloom_multibranch.scheduling.local_peers import AGENTX_ENV, specialist_model
 from hyperloom_multibranch.scheduling.settings import RunSettings, Workload
+from hyperloom_multibranch.specialist.backends import BACKENDS, BackendUnavailable, SingleCall
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,18 @@ def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
         raise ValueError(f"{AGENTX_ENV}={env[AGENTX_ENV]!r} contradicts --workload {workload.kind.value}")
 
 
+def single_call(env: Mapping[str, str]) -> SingleCall:
+    """Where a session of ``env`` sends the questions that take one reply each (the judge's, the patch resolver's, the
+    fix critic's and the playbook author's): the model and the endpoint of the backend its specialists run on, so
+    one backend serves every role of a session. Raises ValueError when ``env`` names no backend, and
+    :class:`EnvironmentIncomplete` when the backend cannot reach its model."""
+
+    try:
+        return BACKENDS[resolve_agent_backend(env)].single_call(env)
+    except BackendUnavailable as exc:
+        raise EnvironmentIncomplete(str(exc)) from exc
+
+
 def require_priced_models(max_llm_usd: float, env: Mapping[str, str]) -> None:
     """Raise ValueError when ``max_llm_usd`` caps the session's LLM dollars and the price sheet lists no rate for the
     model the judge, the patch resolver and the fix critic ask or the one the specialists of ``env`` run on: their
@@ -58,7 +71,7 @@ def require_priced_models(max_llm_usd: float, env: Mapping[str, str]) -> None:
 
     if not max_llm_usd:
         return
-    models = {"the judge's": default_model(), "the specialists'": specialist_model(env)}
+    models = {"the judge's": single_call(env).model, "the specialists'": specialist_model(env)}
     unpriced = [f"{whose} model {model}" for whose, model in models.items() if price_of(model) is None]
     if unpriced:
         raise ValueError(
@@ -105,9 +118,13 @@ def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -
 
 
 def require_session_environment(settings: RunSettings, env: Mapping[str, str]) -> None:
-    """Raise ValueError when ``env`` contradicts the workload of ``settings`` or cannot price its dollar cap."""
+    """Raise ValueError when ``env`` contradicts the workload of ``settings``, names in
+    ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` an agent backend the specialists cannot run (none there is, or the DeepSeek
+    Harness without its SDK installed), or cannot price its dollar cap, and :class:`EnvironmentIncomplete` when the
+    backend cannot reach the model its roles run on."""
 
     require_workload_switch(settings.workload, env)
+    single_call(env)
     require_priced_models(settings.max_llm_usd, env)
 
 
@@ -133,4 +150,5 @@ __all__ = [
     "require_session_environment",
     "require_workload_switch",
     "require_writable_storage",
+    "single_call",
 ]

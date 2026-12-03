@@ -150,7 +150,7 @@ from hyperloom_multibranch.cli_options import (
     refuse_options_beside_resume,
     settings_from,
 )
-from hyperloom_multibranch.rulegate.critic import LlmCritic, anthropic_critic
+from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom.orchestrator.conc_sweep.report import SETTLED
 from hyperloom_multibranch.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
@@ -189,8 +189,7 @@ from hyperloom_multibranch.scheduling.lifecycle import Session
 from hyperloom_multibranch.scheduling.llm import (
     MB_RESOLVER_MAX_TOKENS,
     MB_RESOLVER_READ_TIMEOUT_SECONDS,
-    anthropic_completion,
-    default_model,
+    completion,
 )
 from hyperloom_multibranch.scheduling.experience_kb import start_experience_kb
 from hyperloom_multibranch.scheduling.manifest import read_manifest
@@ -212,6 +211,7 @@ from hyperloom_multibranch.scheduling.session_environment import (
     recipe_kb_from_env,
     require_session_environment,
     require_writable_storage,
+    single_call,
 )
 from hyperloom_multibranch.scheduling.session_types import SessionHost, SessionOutcome, SessionServices
 from hyperloom_multibranch.scheduling.specialist_reach import require_specialist_reach
@@ -231,21 +231,27 @@ HANDED_GRANT = (HostGroup.SANDBOX, HostGroup.MEASUREMENT_KEY, HostGroup.GRANT, H
 
 
 def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
-    """The judge, the patch resolver, the fix critic and CLOSE's playbook author and curator on the default model,
-    and ``recipe_kb``."""
+    """The judge, the patch resolver, the fix critic and CLOSE's playbook author and curator, each asked where the
+    backend the session runs on sends its single questions, and ``recipe_kb``."""
 
-    model = default_model()
-    judge = anthropic_completion(model, component=PROG, operation="judge")
-    resolver = anthropic_completion(
-        model,
+    call = single_call(os.environ)
+    judge = completion(call, component=PROG, operation="judge")
+    resolver = completion(
+        call,
         component=PROG,
         operation="patch_resolve",
         read_seconds=MB_RESOLVER_READ_TIMEOUT_SECONDS,
         max_tokens=MB_RESOLVER_MAX_TOKENS,
     )
-    critic = partial(LlmCritic, anthropic_critic(model, component=PROG))
-    author = anthropic_completion(model, component=PROG, operation="rsi_authoring")
-    return SessionServices(judge, resolver, recipe_kb, critic, author, model, model)
+    critic = completion(
+        call,
+        component=PROG,
+        operation="fix_critic",
+        read_seconds=CRITIC_TIMEOUT_SECONDS,
+        max_tokens=CRITIC_MAX_TOKENS,
+    )
+    author = completion(call, component=PROG, operation="rsi_authoring")
+    return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), author, call.model, call.model)
 
 
 def _print_root(root: Path) -> None:
@@ -680,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_usage(sys.stderr)
         print(f"{parser.prog}: error: {exc}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE) from exc
+    except EnvironmentIncomplete as exc:
+        print(f"{PROG}: cannot run a session, {exc}", file=sys.stderr)
+        return EXIT_FAILED
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=LOG_FORMAT)
     try:
         if swept is not None:

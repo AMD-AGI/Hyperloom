@@ -21,6 +21,7 @@ import yaml
 from hyperloom.measure import local
 from hyperloom.measure.runner import run as runner_flow
 from hyperloom.measure.tests.bundle_factory import lm_eval_at_its_pin
+from hyperloom.measure.tests.phase_rounds import result
 from hyperloom.orchestrator.actions.executors import GridRecipe, VariantResult
 
 PORT = 8123
@@ -39,29 +40,10 @@ async def fake_run_grid(
         log = workspace / "server.log"
         log.write_text(BOOT_FAILURE_LOG)
         return [
-            VariantResult(
-                name=name,
-                extra_server_args="",
-                extra_envs={},
-                status="failed",
-                returncode=1,
-                workspace=str(workspace),
-                server_log_path=str(log),
-                error=BOOT_FAILURE_LOG,
-            )
+            result(name, workspace, status="failed", returncode=1, server_log_path=str(log), error=BOOT_FAILURE_LOG)
         ]
     assert kwargs["launch"].lifecycle_boot_only is True, "a repro test boots the server and measures nothing"
-    return [
-        VariantResult(
-            name=name,
-            extra_server_args="",
-            extra_envs={},
-            status="succeeded",
-            returncode=0,
-            workspace=str(workspace),
-            note="server_lifecycle_boot_only",
-        )
-    ]
+    return [result(name, workspace, note="server_lifecycle_boot_only")]
 
 
 def main() -> int:
