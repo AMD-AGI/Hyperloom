@@ -6,6 +6,8 @@ throughput, and the objective's guards, retested only when they block a gain."""
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -204,19 +206,21 @@ def partial_window(judgement: Judgement) -> bool:
     return CHECKPOINT_TRAILED in judgement.refused_by
 
 
+class Against(NamedTuple):
+    """What a retest is judged against: the parent's record and the root's baseline values (empty: no root check)."""
+
+    parent: Mapping[str, float]
+    root: Mapping[str, float] = MappingProxyType({})
+
+
 def confirm(
-    first: Judgement,
-    retest: Mapping[str, float],
-    parent: Mapping[str, float],
-    request_id: str,
-    objective: AgentXObjective,
-    root: Mapping[str, float] = MappingProxyType({}),
+    first: Judgement, retest: Mapping[str, float], against: Against, request_id: str, objective: AgentXObjective
 ) -> Judgement:
     """Settles a gain on ``objective`` held back by a defect: blocked when the retest shows the gain and a defect again,
     so the specialist diagnoses it for a repair; inconclusive, and only recorded, when it does not."""
     if first.verdict is not Verdict.NEEDS_CONFIRM:
         raise ValueError(f"only a provisional judgement is retested, not a {first.verdict.value} one")
-    reading = _read(retest, parent, objective, root)
+    reading = _read(retest, against.parent, objective, against.root)
     recorded = {
         key: (value + first.recorded_value[key]) / 2.0
         for key, value in _recorded(retest).items()
@@ -234,6 +238,7 @@ def confirm(
 
 
 __all__ = [
+    "Against",
     "BELOW_THRESHOLD",
     "CHECKPOINT_TRAILED",
     "DECODE_SPEED_BELOW_ROOT",

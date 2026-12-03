@@ -151,7 +151,9 @@ class AgentXRule(Rule):
     async def retest(
         self, first: Judgement, record: TestRecord, parent: Mapping[str, float], root: Mapping[str, float]
     ) -> Judgement:
-        return agentx.confirm(first, self._reading(record), parent, record.request_id, self.objective, root)
+        return agentx.confirm(
+            first, self._reading(record), agentx.Against(parent, root), record.request_id, self.objective
+        )
 
     async def accuracy_passes(self, record: TestRecord) -> bool:
         return agentx_accuracy_ok(self._reading(record).get(GRADED_ERROR_RATE))
