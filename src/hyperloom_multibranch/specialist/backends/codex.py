@@ -3,13 +3,15 @@
 
 """Codex as the agent CLI a specialist runs: its app-server, driven through the Codex SDK by the bridge
 :mod:`~hyperloom_multibranch.specialist.backends.codex_cli`, which keeps one thread across turns and reads and writes
-what a Claude CLI does. It has no read-only headless run to onboard with. A session's single questions are asked on
-the same model over the gateway's chat completions."""
+what a Claude CLI does. Onboarding runs the bridge's read-only one-shot on a home of the run's own. A session's single
+questions are asked on the same model over the gateway's chat completions."""
 
 from __future__ import annotations
 
+import contextlib
+import shutil
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,7 +31,9 @@ if TYPE_CHECKING:
 
 #: The module a session runs as its CLI: ``python -m`` this.
 MODULE = "hyperloom_multibranch.specialist.backends.codex_cli"
-#: The home a launch gives the CLI, in the task's workspace.
+#: The variable that names Codex's home, where it keeps its threads and finds its MCP servers.
+HOME_ENV = "CODEX_HOME"
+#: The home a launch gives the CLI, in the task's workspace, and the suffix of an onboarding run's beside its log.
 HOME_DIRNAME = ".codex"
 
 
@@ -60,6 +64,21 @@ class Codex(AgentBackend):
         # The bridge works in the directory it is started in, which the socket makes the worktree.
         return (command.executable, "-m", MODULE, *role, *model, *conversation, CODEX_BYPASS_FLAG, *command.extra_args)
 
+    def onboard_argv(self, command: AgentCommand) -> tuple[str, ...]:
+        model = ("--model", command.model) if command.model else ()
+        return (command.executable, "-m", MODULE, "--print", "--read-only", *model)
+
+    @contextlib.contextmanager
+    def onboard_home(self, log: Path) -> Iterator[Mapping[str, str]]:
+        """The run's home is beside ``log``, so the thread Codex keeps there does not persist; Codex refuses a home
+        that does not exist."""
+        home = log.with_suffix(HOME_DIRNAME)
+        try:
+            home.mkdir(mode=0o700)
+            yield {HOME_ENV: str(home)}
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+
     def single_call(self, env: Mapping[str, str]) -> SingleCall:
         """The specialists' model, over the chat completions of the gateway Codex calls, so a codex session needs the
         OpenAI side alone. Raises :class:`BackendUnavailable` when ``env`` configures no such gateway."""
@@ -78,7 +97,7 @@ class Codex(AgentBackend):
         from hyperloom.orchestrator.specialists.agent_runner import wire_codex_mcp
         from hyperloom.orchestrator.specialists.launch_env import codex_sandbox_off, without_codex_sandbox
 
-        wiring.env["CODEX_HOME"] = str(wiring.spec.workspace / HOME_DIRNAME)
+        wiring.env[HOME_ENV] = str(wiring.spec.workspace / HOME_DIRNAME)
         if wiring.mcp_json is not None:
             wire_codex_mcp(wiring.spec, wiring.env, wiring.mcp_json)
         if codex_sandbox_off(wiring.isolation):
@@ -92,4 +111,4 @@ class Codex(AgentBackend):
         return codex_sdk_version()
 
 
-__all__ = ["MODULE", "Codex"]
+__all__ = ["HOME_ENV", "MODULE", "Codex"]

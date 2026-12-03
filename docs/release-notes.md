@@ -62,8 +62,12 @@ it.
   The judge, the patch resolver, the fix critic and the playbook author of
   a Codex session ask the Codex model over the OpenAI side's chat
   completions, so a Codex session needs no Anthropic credential and
-  `--max-llm-usd` prices only the Codex model. See
-  [Run a multi-branch session](how-to/run-multibranch.md).
+  `--max-llm-usd` prices only the Codex model. The onboarding of an
+  autonomous branch's agent, which refused `codex`, now runs on it too:
+  Codex reads the agent's checkout behind its bridge, asks before every
+  command, lets only a lone command that prints run, declines every file
+  change, and reads none of the checkout's `AGENTS.md`, skills or project
+  configuration. See [Run a multi-branch session](how-to/run-multibranch.md).
 - **Fields and Python names nothing read are removed.** A result manifest no
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,
