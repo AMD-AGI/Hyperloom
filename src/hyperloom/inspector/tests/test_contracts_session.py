@@ -496,7 +496,7 @@ _TOKENS = "tokens.py (TokenTracker)"
 
 
 # Ledger fields the Inspector reads although llm_trace._ROW_FIELDS has none of them: ``web_searches`` comes from a
-# Claude CLI specialist's process.log result line, and a ledger row only ever counts 0 of them (B14).
+# Claude CLI specialist's process.log result line, and a ledger row only ever counts 0 of them.
 _NOT_FROM_THE_LEDGER = frozenset({"web_searches"})
 
 
