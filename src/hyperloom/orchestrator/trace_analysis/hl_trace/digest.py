@@ -35,8 +35,8 @@ from typing import Any
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom_common.jsonio import read_json
 
-from ._capture_shapes import discover_capture_folder, is_capture_fragment
-from ._trace_inputs import discover_trace_inputs
+from .._capture_shapes import discover_capture_folder, is_capture_fragment
+from .._trace_inputs import discover_trace_inputs
 from .kernel_launchers import GRAPH_LAUNCH, read_launched_trace
 from .kernel_shares import (
     COLLECTIVE,
@@ -402,9 +402,9 @@ def _markdown(digest: TraceDigest) -> str:
         "",
         "## Executive Summary",
         "",
-        f"- GPU span {line.span_ms:.1f} ms: busy {100 * line.busy_ms / span:.1f}%, idle {100 * line.idle_ms / span:.1f}%, "
-        f"compute {100 * line.compute_ms / span:.1f}%, exposed communication {100 * line.exposed_comm_ms / span:.1f}%, "
-        f"exposed memcpy {100 * line.exposed_memcpy_ms / span:.1f}%",
+        f"- GPU span {line.span_ms:.1f} ms: busy {line.busy_ms / span:.1%}, idle {line.idle_ms / span:.1%}, "
+        f"compute {line.compute_ms / span:.1%}, exposed communication {line.exposed_comm_ms / span:.1%}, "
+        f"exposed memcpy {line.exposed_memcpy_ms / span:.1%}",
         *(
             f"- {name} {phase.steps} steps, {phase.step_gpu_ms:.2f} ms GPU per step"
             for name, phase in digest.phases.items()

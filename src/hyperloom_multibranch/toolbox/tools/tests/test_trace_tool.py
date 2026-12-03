@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis import tracelens_report as tl
-from hyperloom.orchestrator.trace_analysis.tests import final_probe as probe
+from hyperloom.orchestrator.trace_analysis.tracelens import report as tl
+from hyperloom.orchestrator.trace_analysis.hl_trace.tests import final_probe as probe
 from hyperloom_multibranch.toolbox.tools import ToolRequest, trace_tool
 from hyperloom_multibranch.toolbox.tools.trace import trace_handler
 

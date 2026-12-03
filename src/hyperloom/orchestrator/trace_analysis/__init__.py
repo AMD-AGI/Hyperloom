@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Profile-trace analysis: the trace digest, its trace reading, and trace self-certification."""
+"""Profile-trace analysis. This package finds, reads and self-certifies a profile's trace files; ``hl_trace`` is
+Hyperloom's trace digest, the analysis every reader uses, and ``tracelens`` runs TraceLens's perf report beside it as
+optional reference material."""
 
 from __future__ import annotations
 

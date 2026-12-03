@@ -39,7 +39,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from ._trace_rank import trace_rank
+from .._trace_rank import trace_rank
 from .kernel_shares import MODULE_FRAME, RUNTIME_COPY, GpuEvent, KernelTraceError, gpu_event, trace_events
 from .steps import Step, read_steps, step_index
 

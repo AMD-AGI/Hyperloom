@@ -17,10 +17,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis.digest import WHOLE, analyse, write_digest
-from hyperloom.orchestrator.trace_analysis.phase_mix import Workload
-from hyperloom.orchestrator.trace_analysis.steps import DECODE, PREFILL
-from hyperloom.orchestrator.trace_analysis.tests import final_probe as probe
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import WHOLE, analyse, write_digest
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import Workload
+from hyperloom.orchestrator.trace_analysis.hl_trace.steps import DECODE, PREFILL
+from hyperloom.orchestrator.trace_analysis.hl_trace.tests import final_probe as probe
 
 
 @pytest.fixture

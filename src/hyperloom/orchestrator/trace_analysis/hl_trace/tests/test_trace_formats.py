@@ -10,10 +10,10 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD
-from hyperloom.orchestrator.trace_analysis.digest import _labelled_by_name
-from hyperloom.orchestrator.trace_analysis.kernel_shares import GpuEvent
-from hyperloom.orchestrator.trace_analysis.ops import category, gemm_roofline, not_rewritable, op_rows
-from hyperloom.orchestrator.trace_analysis.steps import DECODE, MIXED, PREFILL, read_steps, step_windows
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import _labelled_by_name
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import GpuEvent
+from hyperloom.orchestrator.trace_analysis.hl_trace.ops import category, gemm_roofline, not_rewritable, op_rows
+from hyperloom.orchestrator.trace_analysis.hl_trace.steps import DECODE, MIXED, PREFILL, read_steps, step_windows
 
 _TENSILE = "Cijk_Alik_Bljk_BBS_BH_MT64x16x256_MI16x16x1_SN_K1"
 _BF16 = ("(64,5120) c10::BFloat16", "(5120,1024) c10::BFloat16")

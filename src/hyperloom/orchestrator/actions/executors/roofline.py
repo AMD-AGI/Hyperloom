@@ -26,7 +26,7 @@ from hyperloom.inference_optimizer.multi_node.pd_session import (
     stage_geak_profile,
 )
 from ._pd_role_trace import analyze_role_traces, hot_kernels
-from hyperloom.orchestrator.trace_analysis.digest import DEGRADING_WARNINGS
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DEGRADING_WARNINGS
 from .profile import profile_trace_path
 from .serving._profile_evidence import (
     marker_hit_context,

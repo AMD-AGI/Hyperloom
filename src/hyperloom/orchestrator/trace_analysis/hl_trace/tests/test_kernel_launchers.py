@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis.kernel_launchers import (
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_launchers import (
     Replay,
     TraceWindow,
     capture_traces,
@@ -31,7 +31,12 @@ from hyperloom.orchestrator.trace_analysis.kernel_launchers import (
     read_window,
     relabel_replays,
 )
-from hyperloom.orchestrator.trace_analysis.kernel_shares import GpuEvent, gpu_event, kernel_window, trace_events
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import (
+    GpuEvent,
+    gpu_event,
+    kernel_window,
+    trace_events,
+)
 
 DATA = Path(__file__).parent / "data"
 GEMM = "kernel_gemm_0"

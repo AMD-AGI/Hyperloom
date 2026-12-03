@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis.kernel_launchers import read_launched_trace, read_window
-from hyperloom.orchestrator.trace_analysis.kernel_shares import kernel_window, trace_events
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_launchers import read_launched_trace, read_window
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import kernel_window, trace_events
 
 DATA = Path(__file__).parent / "data"
 WINDOW = DATA / "nodewise_decode4_window_launch_events.json.gz"
