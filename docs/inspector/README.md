@@ -29,9 +29,12 @@ Options:
 
 - `--session-dir DIR`: a session directory, or a directory above sessions (`$USER_DATA_PATH/<model>`), where the
   newest session is used.
-- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication: bound to
-  any other address (`0.0.0.0` included) it serves the session's prompts, logs and artifacts to anyone who can reach
-  that address, and it says so with a warning at start-up. Keep `127.0.0.1` and reach it with `kubectl port-forward`.
+- `--host`, `--port`: bind address and port. Default `127.0.0.1:8765`. The Inspector has no authentication. Bound to a
+  wildcard address (`0.0.0.0`, `::`) it listens on all interfaces and serves requests whose `Host` header names a
+  loopback address, as a `kubectl port-forward`'s does: open it at `http://localhost:<port>/`. A client that reaches
+  the machine by its IP is refused, but one on the network that sends `Host: localhost` is served. Bound to another
+  address it serves anyone who can reach that address. Either way a warning says so at start-up. Keep `127.0.0.1` and
+  reach it with `kubectl port-forward`.
 - `--replay [--speed N]`: replay the session on a virtual clock from its first record. Default speed 1.0.
 - `--verbose`, `-v`: `-v` logs INFO messages; `-vv` adds DEBUG, with a line per HTTP request.
 
@@ -87,9 +90,10 @@ reports an error badge saying that the tasks cannot be read, rather than an empt
 
 ## Security
 
-- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound host. It has no
-  authentication, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported
-  as "all interfaces".
+- It binds to `127.0.0.1` by default and accepts requests only for a loopback address or the bound address (a
+  wildcard bind: loopback names only). This `Host` check guards against DNS rebinding; it is not authentication, and
+  there is none, so a bind to any other address is announced at start-up with a warning, and `0.0.0.0` is reported as
+  "all interfaces" reached through a port-forward.
 - `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
   allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
