@@ -505,6 +505,17 @@ async def test_an_override_flag_removed_from_the_resolved_launch_is_refused(tmp_
             '--hf-overrides \'{"max_position_embeddings": 65536, "torch_dtype": "bfloat16"}\'',
         ),
         ('--hf-overrides \'{"torch_dtype": "bfloat16"}\'', "--hf-overrides.torch_dtype bfloat16"),
+        # Given more than once: vLLM merges the dotted occurrences of one spelling, ``_`` read as ``-``, into one value.
+        ("--hf-overrides.torch_dtype bfloat16", "--hf-overrides.max_position_embeddings 4096"),
+        ("--hf-overrides.torch_dtype bfloat16", "--hf_overrides.max_position_embeddings 4096"),
+        # Given more than once, no occurrence sets a key.
+        ("--hf-overrides '{\"max_position_embeddings\": 32768}'", "--hf_overrides '{\"rope_theta\": 1000000}'"),
+        ("--hf-overrides '{\"max_position_embeddings\": 32768}'", "--hf-overrides.rope_theta 1000000"),
+        # Given more than once, every occurrence sets the root's value under the keys.
+        (
+            '--hf-overrides \'{"torch_dtype": "bfloat16"}\'',
+            '--hf_overrides \'{"torch_dtype": "bfloat16", "max_position_embeddings": 4096}\'',
+        ),
     ],
 )
 async def test_an_override_that_keeps_what_the_root_sets_under_the_keys_is_accepted(
@@ -559,25 +570,6 @@ async def test_an_occurrence_that_can_drop_what_the_root_sets_under_a_key_is_ref
     tmp_path: Path, root_args: str, server_args: str, change: str
 ) -> None:
     await _refused_naming(tmp_path, _repo(root_args), _delta(server_args), change)
-
-
-@pytest.mark.parametrize(
-    ("root_args", "server_args"),
-    [
-        # vLLM merges the dotted occurrences of one spelling, ``_`` read as ``-``, into one value.
-        ("--hf-overrides.torch_dtype bfloat16", "--hf-overrides.max_position_embeddings 4096"),
-        ("--hf-overrides.torch_dtype bfloat16", "--hf_overrides.max_position_embeddings 4096"),
-        # No occurrence sets a key.
-        ("--hf-overrides '{\"max_position_embeddings\": 32768}'", "--hf_overrides '{\"rope_theta\": 1000000}'"),
-        ("--hf-overrides '{\"max_position_embeddings\": 32768}'", "--hf-overrides.rope_theta 1000000"),
-        # Every occurrence sets the root's value under the keys.
-        (ROOT_DTYPE, '--hf_overrides \'{"torch_dtype": "bfloat16", "max_position_embeddings": 4096}\''),
-    ],
-)
-async def test_occurrences_that_keep_what_the_root_sets_under_the_keys_are_accepted(
-    tmp_path: Path, root_args: str, server_args: str
-) -> None:
-    assert await _refusal(tmp_path, _repo(root_args), _delta(server_args)) is None
 
 
 def test_dotted_occurrences_merge_as_vllm_merges_them() -> None:

@@ -21,6 +21,11 @@ from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
+from hyperloom.inference_optimizer.multi_node.pd_session import (
+    PdSessionError,
+    drop_geak_profile,
+    stage_geak_profile,
+)
 from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
 from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
@@ -55,6 +60,8 @@ from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
 
 log = logging.getLogger(__name__)
 
+#: The session subdirectory holding, per roofline task, the PD node traces handed to GEAK.
+GEAK_PROFILE_TRACE_DIR = "geak_profile_trace"
 #: Task params copied into a capture-failure diagnosis. A capture failure is judged against the shape that was
 #: being captured, so the diagnosis has to carry the shape rather than expect a reader to rejoin it by task id.
 _CAPTURE_DIAGNOSIS_WORKLOAD_KEYS = (
@@ -636,6 +643,29 @@ def _pd_multi_trace_input(profile_result: dict[str, Any]) -> dict[str, Any] | No
     return {"role_node_traces": node_traces}
 
 
+def _analysed_role_node_traces(analysis: _AnalysisOutcome) -> dict[str, list[str]]:
+    """The per-role node traces a multi-trace PD analysis, one that built PD jobs, read; empty for any other."""
+    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
+    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
+    return (pd_input or {}).get("role_node_traces") or {}
+
+
+def _hand_pd_profile_to_geak(root: Path, analysis: _AnalysisOutcome, steady_state_trace: str) -> None:
+    """Name a multi-trace PD analysis's node traces in the multi-node state under ``root``; any other analysis drops
+    the profile an earlier roofline named, so GEAK finds a profile on its own."""
+    role_node_traces = _analysed_role_node_traces(analysis)
+    try:
+        if role_node_traces:
+            stage_geak_profile(role_node_traces, steady_state_trace, root)
+            return
+    except PdSessionError as exc:
+        log.warning("roofline: the PD profile is not handed to GEAK: %s", exc)
+    try:
+        drop_geak_profile()
+    except PdSessionError as exc:
+        log.warning("roofline: an earlier PD profile stays handed to GEAK: %s", exc)
+
+
 def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:
     """Each PD node's top kernels from the analysis's ``analysis.json``, the focus node carrying its warning codes.
 
@@ -645,10 +675,9 @@ def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis:
     report = str(analysis.result.get("trace_report_path") or "")
     if not report:
         return {}
-    selection = (analysis.result.get("analysis_meta") or {}).get("selection") or {}
-    pd_input = analysis.payload.get("pd_node_traces") if selection.get("pd_jobs") else None
-    if pd_input:
-        node_traces = pd_node_traces(pd_input.get("role_node_traces") or {})
+    role_node_traces = _analysed_role_node_traces(analysis)
+    if role_node_traces:
+        node_traces = pd_node_traces(role_node_traces)
     else:
         node_traces = {main_role: str((profile_result.get("role_traces") or {}).get(main_role) or "")}
     warnings = [
@@ -1051,6 +1080,11 @@ class RooflineExecutor:
         self.shared_state.record_trace_analyze(analysis.payload, analysis.result)
         self.shared_state.roofline_runtime_sec = max(self.shared_state.roofline_runtime_sec, time.monotonic() - started)
         cached = self.shared_state.last_trace_analyze or {}
+        _hand_pd_profile_to_geak(
+            Path(ctx.extra["session_dir"]) / GEAK_PROFILE_TRACE_DIR / ctx.task.task_id,
+            analysis,
+            str(cached.get("steady_state_trace") or ""),
+        )
         if recorder is not None:
             recorder.adopt_analysis_run(run_index=analysis.run_index, ta_result=analysis.result, trace_input=trace_path)
         self._record_lifecycle(
