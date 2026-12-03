@@ -110,9 +110,14 @@ class ContextLengthFlag:
 
     aliases: tuple[str, ...]
 
+    @property
+    def names(self) -> frozenset[str]:
+        """The canonical names of every spelling: one option, so the last copy under any of them is the one served."""
+        return frozenset(map(canonical_flag_name, self.aliases))
+
     def value(self, args: Sequence[str]) -> str | None:
         """The context ``args`` set last, as they spell it; ``None`` when they set none."""
-        return last_alias_value(argv_flag_occurrences(args), frozenset(map(canonical_flag_name, self.aliases)))
+        return last_alias_value(argv_flag_occurrences(args), self.names)
 
 
 @dataclass(frozen=True)
@@ -237,6 +242,8 @@ class FrameworkFacts:
     ``draft_spelling`` is how its argv names a speculative draft, ``None`` when it drafts none InferenceX reads.
     ``srtctl`` is how srtctl starts it, ``None`` when srtctl starts no worker of it. ``agentx`` is whether AgentX
     launches are published for it, by InferenceX or by its cookbook.
+    ``aliased_options`` holds the other options the server takes under more than one spelling, each by every
+    spelling.
     """
 
     kind: FrameworkKind
@@ -260,6 +267,21 @@ class FrameworkFacts:
     draft_spelling: DraftSpelling | None = None
     srtctl: SrtctlRules | None = None
     agentx: bool = False
+    aliased_options: tuple[tuple[str, ...], ...] = ()
+
+    def options(self) -> tuple[tuple[str, ...], ...]:
+        """Each server option these facts name, by every spelling of it: the server options the pin rule knows."""
+        flags = self.server_flags
+        named = () if flags is None else (flags.context_length.aliases, *((flag,) for flag in flags.guarded()))
+        allocated = tuple((flag,) for flag in self.allocated_flags)
+        spelled: tuple[ExpertParallelFlag | DataParallelFlag | RequestSlotsFlag | None, ...] = (
+            self.expert_parallel,
+            self.data_parallel,
+            self.request_slots,
+        )
+        tensor_parallel = (self.tensor_parallel,) if self.tensor_parallel else ()
+        aliased = (*tensor_parallel, *(fact.aliases for fact in spelled if fact is not None), *self.aliased_options)
+        return (*named, *allocated, *aliased)
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -361,6 +383,32 @@ _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
 _TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
 SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
 _SGLANG_SERVER_MODULE = "sglang.launch_server"
+#: vLLM's other short spellings, read from vLLM 0.33.0's serve parser (``-tp``, ``-dp`` and ``-ep`` are its facts'),
+#: and the ``-O`` its parser rewrites to ``--optimization-level``. One a version lacks is harmless: that version refuses
+#: the flag, and the pin rule only refuses more.
+_VLLM_ALIASED_OPTIONS = (
+    ("--pipeline-parallel-size", "-pp"),
+    ("--decode-context-parallel-size", "-dcp"),
+    ("--prefill-context-parallel-size", "-pcp"),
+    ("--data-parallel-rank", "-dpn"),
+    ("--data-parallel-start-rank", "-dpr"),
+    ("--data-parallel-size-local", "-dpl"),
+    ("--data-parallel-address", "-dpa"),
+    ("--data-parallel-rpc-port", "-dpp"),
+    ("--data-parallel-backend", "-dpb"),
+    ("--data-parallel-hybrid-lb", "-dph"),
+    ("--data-parallel-external-lb", "-dpe"),
+    ("--data-parallel-multi-port-external-lb", "-dpm"),
+    ("--nnodes", "-n"),
+    ("--node-rank", "-r"),
+    ("--quantization", "-q"),
+    ("--speculative-config", "-sc"),
+    ("--diffusion-config", "-dc"),
+    ("--compilation-config", "-cc"),
+    ("--attention-config", "-ac"),
+    ("--api-server-count", "-asc"),
+    ("--optimization-level", "-O"),
+)
 
 _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.SGLANG: FrameworkFacts(
@@ -423,6 +471,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
             frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
         ),
         agentx=True,
+        aliased_options=_VLLM_ALIASED_OPTIONS,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
