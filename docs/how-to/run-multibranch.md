@@ -183,8 +183,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `--boot-budget-sec` (see **Boot budget** below);
   `--inferencex-commit SHA` to resolve the session's base launch from InferenceX at that commit instead of `main`
   (see [Base launch](../reference/inference-suite.md#base-launch)).
-- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes, the Recipe KB, the
-  TraceLens arch spec the analyses read), in any case; any name is accepted. The facts come from the card itself: when
+- **GPU type and card:** `--gpu-type` is the label the session files its results under (recipes and the Recipe KB),
+  in any case; any name is accepted. The facts come from the card itself: when
   the session starts it reads the cards it measures on (`amd-smi`, else `rocm-smi`, else torch; in a hosted session,
   the recording `HYPERLOOM_RUNNER_GPU_CARD` names) and every test's base launch, roofline and measurement sheet follow
   that card's arch, compute units, memory and clocks. Cards of more than one kind, or cards no probe describes, refuse the

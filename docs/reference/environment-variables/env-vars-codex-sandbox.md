@@ -6,8 +6,7 @@ myst:
 ---
 # Hyperloom Codex agent sandbox
 
-Selects how a Codex agent session (TraceLens analysis and every future
-Codex-based agent) is contained. The secure default is `workspace-write`.
+Selects how a Codex agent session (every Codex-based agent) is contained. The secure default is `workspace-write`.
 Codex implements both contained presets with bubblewrap, so Hyperloom executes
 a real namespace-and-mount capability probe before starting the SDK. Merely
 finding a `bwrap` executable is insufficient: if the current kernel or

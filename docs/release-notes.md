@@ -715,7 +715,7 @@ variables, report fields and defaults move; see the
   no `task_queued` event, and a refused admission is a
   `custom_specialist_refused` observation and a log line naming the rule
   instead of a `policy_denied` addressed to Orchestration. The prompt's
-  `analysis_md=` line before the first TraceLens snapshot says a `delegate`
+  `analysis_md=` line before the first roofline snapshot says a `delegate`
   of `roofline` or `profile` is denied, where it said a proposal. See
   [Upgrade](reference/upgrade.md).
 
