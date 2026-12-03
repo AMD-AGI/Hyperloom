@@ -26,9 +26,14 @@ per-concurrency arm selection maintainers apply before submitting:
 
 - **KEEP** — E2E normalised interactivity P50 (median) gain ≥ 2%, and the P90
   slow tail, total token throughput and the P50 decode speed per user
-  (`1000 / tpot_p50_ms`) each no worse than the noise band, and the pair is
-  comparable: benchmark windows within 5% of each other and no more failed
-  requests than the anchor.
+  (`1000 / tpot_p50_ms`) each no worse than the noise band below the anchor
+  (`p90_regressed`, `total_regressed`, `decode_speed_regressed`), and the P50
+  decode speed no more than a fixed 5% below the session's baseline
+  measurement (`decode_speed_below_root`, `DECODE_SPEED_FLOOR_PCT` in
+  `hyperloom.common.agentx_objective`; the noise band does not widen it, and
+  one side reporting a positive `tpot_p50_ms` while the other does not fails
+  it), and the pair is comparable: benchmark windows within 5% of each other
+  and no more failed requests than the anchor.
 - **REVERT** — anything short of all of that.
 
 The median bar is the P50 objective's fixed `bar_pct` in
