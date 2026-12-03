@@ -126,7 +126,7 @@ function verb(outcome: unknown): string {
   return o === "revert" ? "reverted" : o === "drop" ? "dropped" : o;
 }
 
-/** The fixed question per kind (D6), worded as in the plan's contract. */
+/** The one question asked for each kind of item, so pressing Explain on the same item always asks the same thing. */
 export function questionFor(ref: ItemRef, rec: Records): string {
   switch (ref.kind) {
     case "node":

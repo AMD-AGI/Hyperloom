@@ -104,7 +104,7 @@ export class NarratorStore {
    * Explain one item: the action behind the drawer's Explain button and the context menus. Opens the panel, asks the
    * fixed question about the item (after a call in flight, as `ask` does) and, once answered, keeps the item for
    * follow-up questions. A press on the item already pending is ignored; one on another item waits its turn and
-   * shows as the pending one. The pinned focus is left alone (D5).
+   * shows as the pending one. The pinned focus is left alone: the question is about the item, not the focus.
    */
   async explain(ref: ItemRef, question: string, label: string): Promise<boolean> {
     const q = question.trim().slice(0, 500);
