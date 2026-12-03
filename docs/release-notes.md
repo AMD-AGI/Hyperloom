@@ -299,131 +299,131 @@ The following capabilities are new in 1.2.0.
   run on any framework image from a layer directory, without an image per
   framework.
 
-`hyperloom-multibranch` is new in 1.2.0; 1.1.5 had neither the command nor
-its package. The entries after the first two record how it changed on `main`
-before this release, so a "Before" in them describes an earlier `main` build,
-not 1.1.5.
+- `hyperloom-multibranch` is new in 1.2.0; 1.1.5 had neither the command nor
+  its package. The entries after the first two record how it changed on `main`
+  before this release, so a "Before" in them describes an earlier `main` build,
+  not 1.1.5.
 
-- **`hyperloom-multibranch` runs one optimization session as several branches at once.** The new command (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` takes a fixed workload (`--workload inferencex` or `agentx`, `--model`, `--framework`, `--gpu-type` of `mi300x`, `mi325x`, `mi350x` or `mi355x`, `--tp`, `--ep`, `--conc`) and runs PRELUDE (baseline and profile), EXPLORE, FINAL and CLOSE. In EXPLORE up to `--max-branches` (default 4) specialist branches each work in a worktree of their own, a judge opens, holds and stops them, and an integration branch merges what they keep; every test is measured through InferenceSuite on cards the session leases (`--measurement local`, or `hosted` in a grant's sandboxes) and kept or refused by a fixed rule. Before a test gets a card, the Python its patches change is compiled and imported on CPU (`merge_smoke`; `HYPERLOOM_MERGE_SMOKE=off` skips it). `--autonomous-agent SOURCE` adds a third-party agent; an adapter package declared under the `hyperloom_multibranch.component_agents` entry-point group makes it a component agent, and Hyperloom ships none. `run --resume SESSION_DIR` continues a session that stopped before FINAL without a second PRELUDE, and `final-only SESSION_DIR` finishes one that cannot be resumed. A session needs `HYPERLOOM_RSI_ARCHIVE`, the shared archive it reads earlier sessions from and archives its search tree into; `python -m hyperloom_multibranch.blackboard.rsi.lessons` lists and edits that archive's lessons. The image check runs before PRELUDE as `HYPERLOOM_IMAGE_CHECK` says (`warn`, the default, `strict` or `off`). The session writes `MB-manifest.json`, `MB-decisions.jsonl` and `MB-report.md`, stops at `--max-hours` (default 2), `--max-gpu-hours` or `--max-llm-usd`, and exits 0, 1, or 2. See [Running a multi-branch session](how-to/run-multibranch.md).
+  - **`hyperloom-multibranch` runs one optimization session as several branches at once.** The new command (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` takes a fixed workload (`--workload inferencex` or `agentx`, `--model`, `--framework`, `--gpu-type` of `mi300x`, `mi325x`, `mi350x` or `mi355x`, `--tp`, `--ep`, `--conc`) and runs PRELUDE (baseline and profile), EXPLORE, FINAL and CLOSE. In EXPLORE up to `--max-branches` (default 4) specialist branches each work in a worktree of their own, a judge opens, holds and stops them, and an integration branch merges what they keep; every test is measured through InferenceSuite on cards the session leases (`--measurement local`, or `hosted` in a grant's sandboxes) and kept or refused by a fixed rule. Before a test gets a card, the Python its patches change is compiled and imported on CPU (`merge_smoke`; `HYPERLOOM_MERGE_SMOKE=off` skips it). `--autonomous-agent SOURCE` adds a third-party agent; an adapter package declared under the `hyperloom_multibranch.component_agents` entry-point group makes it a component agent, and Hyperloom ships none. `run --resume SESSION_DIR` continues a session that stopped before FINAL without a second PRELUDE, and `final-only SESSION_DIR` finishes one that cannot be resumed. A session needs `HYPERLOOM_RSI_ARCHIVE`, the shared archive it reads earlier sessions from and archives its search tree into; `python -m hyperloom_multibranch.blackboard.rsi.lessons` lists and edits that archive's lessons. The image check runs before PRELUDE as `HYPERLOOM_IMAGE_CHECK` says (`warn`, the default, `strict` or `off`). The session writes `MB-manifest.json`, `MB-decisions.jsonl` and `MB-report.md`, stops at `--max-hours` (default 2), `--max-gpu-hours` or `--max-llm-usd`, and exits 0, 1, or 2. See [Running a multi-branch session](how-to/run-multibranch.md).
 
-- **A hosting platform can run a multi-branch session.** `hyperloom hosted run` on a multi-branch campaign spec runs the packaged `install.sh` first (`install.log` in `$HYPERLOOM_STATE_DIR`; a failing installer ends the run for good with exit 2) and then hands the run to `hyperloom-multibranch hosted run`, which reads the campaign spec and host inputs and measures in the grant's sandboxes or, with `placement.measurement: local`, on the app container's own cards. `multibranch.reference_script` becomes the session's `--reference-script` and `hardware.ep` its `--ep`. A restart resumes a session past its baseline, up to the deadline its first start set, or finishes it; a restart that finishes a preempted session whose FINAL chose ends with exit 0 and `stop_reason: finished_after_restart`. EXPLORE ends early enough for FINAL's validation to finish inside the grant. The run refuses a spec that sets `launch.server_args` or `launch.extra_env` (exit 2), a host where its specialists cannot be isolated (exit 1, `agents cannot be isolated on this host`), and a leg whose account cannot write the runner cache or the RSI archive. The hosting layer image now ships a static, non-setuid bubblewrap as `/layer/bin/bwrap`. See [Run hosted multi-branch on a new cluster](how-to/hosted-multibranch-new-cluster.md).
+  - **A hosting platform can run a multi-branch session.** `hyperloom hosted run` on a multi-branch campaign spec runs the packaged `install.sh` first (`install.log` in `$HYPERLOOM_STATE_DIR`; a failing installer ends the run for good with exit 2) and then hands the run to `hyperloom-multibranch hosted run`, which reads the campaign spec and host inputs and measures in the grant's sandboxes or, with `placement.measurement: local`, on the app container's own cards. `multibranch.reference_script` becomes the session's `--reference-script` and `hardware.ep` its `--ep`. A restart resumes a session past its baseline, up to the deadline its first start set, or finishes it; a restart that finishes a preempted session whose FINAL chose ends with exit 0 and `stop_reason: finished_after_restart`. EXPLORE ends early enough for FINAL's validation to finish inside the grant. The run refuses a spec that sets `launch.server_args` or `launch.extra_env` (exit 2), a host where its specialists cannot be isolated (exit 1, `agents cannot be isolated on this host`), and a leg whose account cannot write the runner cache or the RSI archive. The hosting layer image now ships a static, non-setuid bubblewrap as `/layer/bin/bwrap`. See [Run hosted multi-branch on a new cluster](how-to/hosted-multibranch-new-cluster.md).
 
-- **A multi-branch session runs on MI325X.** `hyperloom-multibranch run`
-  accepts `--gpu-type mi325x`. Before, it refused MI325X, a limit left from
-  Magpie, which had no benchmark script of MI325X's own; InferenceSuite
-  measures MI325X as it measures the other boards. A Qwen3-14B-FP8 InferenceX
-  session (SGLang, TP1) and a DeepSeek-V4.1-Flash AgentX session (vLLM, TP4)
-  each ran its 12 hours to the end on an 8-GPU MI325X node.
+  - **A multi-branch session runs on MI325X.** `hyperloom-multibranch run`
+    accepts `--gpu-type mi325x`. Before, it refused MI325X, a limit left from
+    Magpie, which had no benchmark script of MI325X's own; InferenceSuite
+    measures MI325X as it measures the other boards. A Qwen3-14B-FP8 InferenceX
+    session (SGLang, TP1) and a DeepSeek-V4.1-Flash AgentX session (vLLM, TP4)
+    each ran its 12 hours to the end on an 8-GPU MI325X node.
 
-- **A multi-branch InferenceX session caches its branches' prompts for an
-  hour.** Each branch's Claude CLI now runs with `CLAUDE_CODE_PROMPT_CACHE_TTL`
-  and `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` at `1h` on an InferenceX
-  workload, and at the CLI's default `5m` on an AgentX one. Either variable set
-  in the session's environment wins, and now reaches a single-lineage
-  specialist too. Before, the specialist allowlist dropped both, so every
-  specialist ran at `5m`, and a branch that waited past 5 minutes for its test
-  wrote its whole conversation to the cache again. In a 12-hour Qwen3-14B
-  InferenceX session on MI325X those rewrites were 74% of the cache writes, and
-  the same calls priced at `1h` cost 20% less.
+  - **A multi-branch InferenceX session caches its branches' prompts for an
+    hour.** Each branch's Claude CLI now runs with `CLAUDE_CODE_PROMPT_CACHE_TTL`
+    and `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` at `1h` on an InferenceX
+    workload, and at the CLI's default `5m` on an AgentX one. Either variable set
+    in the session's environment wins, and now reaches a single-lineage
+    specialist too. Before, the specialist allowlist dropped both, so every
+    specialist ran at `5m`, and a branch that waited past 5 minutes for its test
+    wrote its whole conversation to the cache again. In a 12-hour Qwen3-14B
+    InferenceX session on MI325X those rewrites were 74% of the cache writes, and
+    the same calls priced at `1h` cost 20% less.
 
-- **A component agent's own commits work in an agent sandbox.** An agent
-  sandbox's home, bubblewrap or hosted, has no git config and the sandbox kept
-  no git identity, so a component agent that commits its own checkpoints
-  failed its first commit with `Author identity unknown`, and its share branch
-  never started. The sandbox's commands now carry an agent git identity
-  (`hyperloom-agent`), apart from the session's own (`hyperloom-multibranch`).
+  - **A component agent's own commits work in an agent sandbox.** An agent
+    sandbox's home, bubblewrap or hosted, has no git config and the sandbox kept
+    no git identity, so a component agent that commits its own checkpoints
+    failed its first commit with `Author identity unknown`, and its share branch
+    never started. The sandbox's commands now carry an agent git identity
+    (`hyperloom-agent`), apart from the session's own (`hyperloom-multibranch`).
 
-- **A multi-branch AgentX session with a component agent needs no launch
-  flag.** `hyperloom-multibranch run --autonomous-agent` now serves every
-  component agent (an agent an installed adapter recognizes) the session's
-  frozen base launch, resolved from InferenceX or the framework's cookbook,
-  when neither `--agent-launch` nor `--reference-script` is given. Before, an
-  AgentX branch without one of those flags was refused before PRELUDE.
-  `--agent-launch` still replaces the base. A credential the base exports,
-  which the session froze as its sha256, is served from the host's variable of
-  the same name; a host that holds no value of it, or another one, refuses the
-  agent at preflight.
+  - **A multi-branch AgentX session with a component agent needs no launch
+    flag.** `hyperloom-multibranch run --autonomous-agent` now serves every
+    component agent (an agent an installed adapter recognizes) the session's
+    frozen base launch, resolved from InferenceX or the framework's cookbook,
+    when neither `--agent-launch` nor `--reference-script` is given. Before, an
+    AgentX branch without one of those flags was refused before PRELUDE.
+    `--agent-launch` still replaces the base. A credential the base exports,
+    which the session froze as its sha256, is served from the host's variable of
+    the same name; a host that holds no value of it, or another one, refuses the
+    agent at preflight.
 
-- **MB records the AgentX checkpoint's ruling on its explores.** In a
-  `hyperloom-multibranch` AgentX session graded on `p50_interactivity`, each
-  explore test is now held to the single-lineage 1800 s checkpoint against its
-  parent commit's median. By default (`HYPERLOOM_AGENTX_EARLY_STOP=shadow` for
-  MB) nothing is stopped: the result carries the ruling and `MB-report.md` gets
-  an "AgentX checkpoint" section with how many explores it would have stopped
-  and how those ended, to decide on `enforce`. With `enforce` a trailing explore
-  is stopped, not retried, and judged REGRESSED with the refusal
-  `checkpoint_trailed`. Committed candidates now record
-  `e2e_norm_intvty_p50_1800s`, the reference of their children. The mode is read
-  once at session start and kept in `MB-manifest.json`. Confirm, integration,
-  FINAL, baseline, correctness-fix and retraction tests, and sessions on
-  `total_token_throughput`, are not judged. Before, an MB explore that trailed
-  its parent ran its full 75-90 min with no early signal.
+  - **MB records the AgentX checkpoint's ruling on its explores.** In a
+    `hyperloom-multibranch` AgentX session graded on `p50_interactivity`, each
+    explore test is now held to the single-lineage 1800 s checkpoint against its
+    parent commit's median. By default (`HYPERLOOM_AGENTX_EARLY_STOP=shadow` for
+    MB) nothing is stopped: the result carries the ruling and `MB-report.md` gets
+    an "AgentX checkpoint" section with how many explores it would have stopped
+    and how those ended, to decide on `enforce`. With `enforce` a trailing explore
+    is stopped, not retried, and judged REGRESSED with the refusal
+    `checkpoint_trailed`. Committed candidates now record
+    `e2e_norm_intvty_p50_1800s`, the reference of their children. The mode is read
+    once at session start and kept in `MB-manifest.json`. Confirm, integration,
+    FINAL, baseline, correctness-fix and retraction tests, and sessions on
+    `total_token_throughput`, are not judged. Before, an MB explore that trailed
+    its parent ran its full 75-90 min with no early signal.
 
-- **MB's AgentX bar drops to 2% and its guards follow the objective.** A
-  `hyperloom-multibranch` AgentX session keeps a change on a 2% gain on its
-  objective, not 3%. Under `p50_interactivity` the guards are P90 interactivity
-  and total token throughput (new refusal `total_regressed`); under
-  `total_token_throughput` they are P90 and P50 interactivity
-  (`p50_regressed`). Output throughput no longer guards either, so
-  `output_regressed` is no longer given; it is still recorded. A resumed
-  session judges by the new rule. Before, a real 2-3% gain was refused, and a
-  gain was held back when the replayed window's output-length mix lowered
-  output throughput.
+  - **MB's AgentX bar drops to 2% and its guards follow the objective.** A
+    `hyperloom-multibranch` AgentX session keeps a change on a 2% gain on its
+    objective, not 3%. Under `p50_interactivity` the guards are P90 interactivity
+    and total token throughput (new refusal `total_regressed`); under
+    `total_token_throughput` they are P90 and P50 interactivity
+    (`p50_regressed`). Output throughput no longer guards either, so
+    `output_regressed` is no longer given; it is still recorded. A resumed
+    session judges by the new rule. Before, a real 2-3% gain was refused, and a
+    gain was held back when the replayed window's output-length mix lowered
+    output throughput.
 
-- **An MB AgentX session can be graded on total token throughput.**
-  `hyperloom-multibranch run --workload agentx --agentx-objective
-  total_token_throughput` keeps a change on the round's
-  `total_token_throughput` instead of `e2e_norm_intvty_p50`; the default,
-  `p50_interactivity`, leaves existing sessions as they were. The retest and
-  the error-rate threshold are the same under either objective. The objective
-  is recorded in the manifest and kept on resume; FINAL, the dashboard and
-  `MB-report.md` name it, and the bar's refusal reads
-  `total_throughput_gain_below_threshold`. It writes no Recipe KB record
-  (`objective_not_partitioned`): the KB files AgentX records by workload, not
-  objective, so its record would sit beside the interactivity champions of the
-  same workload. `--agentx-objective` with `--workload inferencex` exits 2.
-  Before, an operator had to patch the source to grade on total throughput.
+  - **An MB AgentX session can be graded on total token throughput.**
+    `hyperloom-multibranch run --workload agentx --agentx-objective
+    total_token_throughput` keeps a change on the round's
+    `total_token_throughput` instead of `e2e_norm_intvty_p50`; the default,
+    `p50_interactivity`, leaves existing sessions as they were. The retest and
+    the error-rate threshold are the same under either objective. The objective
+    is recorded in the manifest and kept on resume; FINAL, the dashboard and
+    `MB-report.md` name it, and the bar's refusal reads
+    `total_throughput_gain_below_threshold`. It writes no Recipe KB record
+    (`objective_not_partitioned`): the KB files AgentX records by workload, not
+    objective, so its record would sit beside the interactivity champions of the
+    same workload. `--agentx-objective` with `--workload inferencex` exits 2.
+    Before, an operator had to patch the source to grade on total throughput.
 
-- **An MB AgentX session's Recipe KB record carries both total throughputs.**
-  The gate now records `total_token_throughput` on each AgentX judgement, so
-  `total_throughput` and `baseline_total_throughput` are written beside the
-  interactivity gain; before, they were always left out.
+  - **An MB AgentX session's Recipe KB record carries both total throughputs.**
+    The gate now records `total_token_throughput` on each AgentX judgement, so
+    `total_throughput` and `baseline_total_throughput` are written beside the
+    interactivity gain; before, they were always left out.
 
-- **An autonomous agent on an AgentX session is given the gate's own round to
-  measure with.** The client MB gives it is `python -m inference_suite run`
-  against its server, on the session's frozen base, trace corpus, seed,
-  concurrency and trace window, writing `report.json` per run. A session whose
-  base or staged tools cannot run that round now refuses to start, naming why.
-  Upgrade note: an `--agent-launch` file no longer takes a `client` key,
-  which the gate's client always overrode; a file that names one is refused
-  (`keys a launch does not: client`), so remove it.
+  - **An autonomous agent on an AgentX session is given the gate's own round to
+    measure with.** The client MB gives it is `python -m inference_suite run`
+    against its server, on the session's frozen base, trace corpus, seed,
+    concurrency and trace window, writing `report.json` per run. A session whose
+    base or staged tools cannot run that round now refuses to start, naming why.
+    Upgrade note: an `--agent-launch` file no longer takes a `client` key,
+    which the gate's client always overrode; a file that names one is refused
+    (`keys a launch does not: client`), so remove it.
 
-- **`hyperloom-multibranch run` takes the operator's base launch as
-  `--reference-script FILE`, with or without an autonomous agent.** It is the
-  file `hyperloom optimize --reference-script` takes: a shell launch script or
-  a `base_launch.json` frozen elsewhere, which the session freezes as its base
-  without reading any recipe source. Before, only a session with an
-  `--autonomous-agent` could take a base, as an `--agent-launch` record. Every
-  component agent of such a session is served the frozen base. **Upgrade
-  note:** an `--agent-launch` that is a base launch record, or any
-  `--agent-launch` beside `--reference-script`, now exits 2; pass the record as
-  `--reference-script`. See [Options of
-  `run`](how-to/run-multibranch.md#options-of-run).
+  - **`hyperloom-multibranch run` takes the operator's base launch as
+    `--reference-script FILE`, with or without an autonomous agent.** It is the
+    file `hyperloom optimize --reference-script` takes: a shell launch script or
+    a `base_launch.json` frozen elsewhere, which the session freezes as its base
+    without reading any recipe source. Before, only a session with an
+    `--autonomous-agent` could take a base, as an `--agent-launch` record. Every
+    component agent of such a session is served the frozen base. **Upgrade
+    note:** an `--agent-launch` that is a base launch record, or any
+    `--agent-launch` beside `--reference-script`, now exits 2; pass the record as
+    `--reference-script`. See [Options of
+    `run`](how-to/run-multibranch.md#options-of-run).
 
-- **A local `hyperloom-multibranch run`, `run --resume` or `final-only`
-  needs its
-  model on the machine.** `--model` must be a checkpoint directory, or a hub ID
-  found under `HL_MODEL_BASE` or in the Hugging Face cache; otherwise `run`
-  refuses before the session directory exists, and `run --resume` and `final-only`
-  refuse a session recorded with such a model. Before, the local test's server, whose
-  home is its sandbox directory, fetched the hub ID from the hub.
+  - **A local `hyperloom-multibranch run`, `run --resume` or `final-only`
+    needs its model on the machine.** `--model` must be a checkpoint directory,
+    or a hub ID found under `HL_MODEL_BASE` or in the Hugging Face cache;
+    otherwise `run` refuses before the session directory exists, and
+    `run --resume` and `final-only` refuse a session recorded with such a model.
+    Before, the local test's server, whose home is its sandbox directory, fetched
+    the hub ID from the hub.
 
-- **A hosted `hyperloom-multibranch` run publishes its own inference_suite
-  staging.** When it pins its runner cache entry, the run now also publishes
-  the commit's inference_suite staging into the runner cache; a staging it
-  cannot publish ends the run with exit 1 (`CacheBuildError`) before anything
-  is measured. Before, a hosted runner found only the staging a `cache_build`
-  run had published for the commit.
+  - **A hosted `hyperloom-multibranch` run publishes its own inference_suite
+    staging.** When it pins its runner cache entry, the run now also publishes
+    the commit's inference_suite staging into the runner cache; a staging it
+    cannot publish ends the run with exit 1 (`CacheBuildError`) before anything
+    is measured. Before, a hosted runner found only the staging a `cache_build`
+    run had published for the commit.
 
 ### Changed
 

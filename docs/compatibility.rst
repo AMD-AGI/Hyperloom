@@ -77,12 +77,11 @@ The following table lists the validated Hyperloom version and component combinat
 |                   |                           | Radeon AI PRO R9600D,  |                                    |               |             |                             |
 |                   |                           | Strix Halo             |                                    |               |             |                             |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `KernelForge 1.2.0`_      | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
+|                   | :doc:`KernelForge 1.2.0 <components/kernelforge/what-is-kernelforge>` | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 
 .. _TraceLens 1.1.0: https://rocm.docs.amd.com/projects/tracelens/en/docs-1.1.0/
 .. _GEAK 4.3.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.3.0/
-.. _KernelForge 1.2.0: components/kernelforge/what-is-kernelforge
 
 .. note::
 
