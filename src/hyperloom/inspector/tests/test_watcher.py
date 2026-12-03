@@ -11,6 +11,8 @@ import socket
 import sqlite3
 import time
 
+import pytest
+
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector import artifacts, collectors, digest
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, T0, iso
@@ -306,9 +308,10 @@ def test_accuracy_from_state_appears_once_the_clock_passes_it(session_dir):
     assert _replay_at(session_dir, T0 + 1).snapshot()["summary"]["accuracy"]["baseline"] is None
 
 
-def test_running_task_shows_its_step_and_failed_variants_their_root_cause(session_dir):
+def _fail_variant(session_dir, label, slot_logs):
+    """Mark variant *label* of the running roofline task failed, with each ``{slot: server.log text}`` below it."""
     notes = [
-        {"progress": {"unit": "variant", "label": "k7", "status": "failed"}, "ts": iso(T0 + 720)},
+        {"progress": {"unit": "variant", "label": label, "status": "failed"}, "ts": iso(T0 + 720)},
         {"progress": {"unit": "variant_step", "label": "q4:benchmark", "status": "started"}, "ts": iso(T0 + 730)},
     ]
     db = sqlite3.connect(session_dir / "storage" / "coordinator.db")
@@ -316,9 +319,21 @@ def test_running_task_shows_its_step_and_failed_variants_their_root_cause(sessio
     db.execute("UPDATE tasks SET history=? WHERE task_id='t-roof'", (json.dumps(json.loads(history) + notes),))
     db.commit()
     db.close()
-    log = session_dir / "runs" / "roofline" / "t-roof" / "v00_k7" / "warmup_round" / "server.log"
-    log.parent.mkdir(parents=True)
-    log.write_text("ERROR [x.py:1] ValueError: Mixed FP8 tensors\nRuntimeError: wrapped\n")
+    for slot, text in slot_logs.items():
+        log = session_dir / "runs" / "roofline" / "t-roof" / slot / "warmup_round" / "server.log"
+        log.parent.mkdir(parents=True)
+        log.write_text(text)
+
+
+def _unit_errors(session_dir):
+    tasks = {t["task_id"]: t for t in _live(session_dir).snapshot()["tasks"]}
+    return [u["error"] for u in tasks["t-roof"]["progress"]["units"]]
+
+
+def test_running_task_shows_its_step_and_failed_variants_their_root_cause(session_dir):
+    _fail_variant(
+        session_dir, "k7", {"v00_k7": "ERROR [x.py:1] ValueError: Mixed FP8 tensors\nRuntimeError: wrapped\n"}
+    )
     tasks = {t["task_id"]: t for t in _live(session_dir).snapshot()["tasks"]}
     progress = tasks["t-roof"]["progress"]
     assert progress["current"]["label"] == "q4:benchmark"
@@ -463,3 +478,69 @@ def test_a_coordinator_db_the_inspector_cannot_query_is_reported_not_shown_empty
     assert {"level": "error", "text": error} in snap["badges"]
     assert snap["tasks"], "the table that still matches is read"
     assert any(r.exc_info for r in caplog.records), "the failure is logged with its traceback"
+
+
+def _serve_unparsed_jsonl_row(session_dir, text):
+    (session_dir / "torn.jsonl").write_text(text + "\n", encoding="utf-8")
+    return artifacts.view(session_dir, "torn.jsonl")
+
+
+def _serve_first_exception(session_dir, text):
+    _fail_variant(session_dir, "k7", {"v00_k7": text + "\n"})
+    return _unit_errors(session_dir)
+
+
+def _serve_specialist_turn(session_dir, assistant_text, tool_result):
+    msg = {"id": "m1", "content": [{"type": "text", "text": assistant_text}]}
+    result = {"content": [{"type": "tool_result", "content": tool_result}]}
+    lines = [{"type": "assistant", "message": msg}, {"type": "user", "message": result}]
+    log = session_dir / "runs" / "specialist" / "t-scout" / "process.log"
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+    return _live(session_dir).conversation(task_id="t-scout", turn="1")
+
+
+_READER_CUTS = {
+    "an unparsed JSONL row": (2000, "torn ", _serve_unparsed_jsonl_row),
+    "a server log's first exception": (400, "ValueError: ", _serve_first_exception),
+    "a specialist turn's text": (20_000, "", lambda d, text: _serve_specialist_turn(d, text, "ok")),
+    "a specialist turn's tool result": (4_000, "", lambda d, text: _serve_specialist_turn(d, "ok", text)),
+}
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [f"postgresql://admin:{FAKE_SECRET}@db.example:5432/app", f'"credentials": "{FAKE_SECRET}"'],
+    ids=["url", "keyed"],
+)
+@pytest.mark.parametrize("reader", list(_READER_CUTS))
+def test_a_secret_cut_by_a_reader_s_cap_is_masked_before_the_cut(session_dir, reader, credential):
+    cap, lead, serve = _READER_CUTS[reader]
+    pad = cap - 8 - len(lead) - credential.index(FAKE_SECRET) - 1
+    served = json.dumps(serve(session_dir, lead + "f" * pad + " " + credential))
+    assert "ffff" in served, "the text reached the client"
+    assert FAKE_SECRET[:4] not in served
+
+
+def test_a_failed_variant_s_error_comes_from_its_own_slot(session_dir):
+    slots = {"v00_x_tp2": "ValueError: from x_tp2\n", "v01_tp2": "ValueError: from tp2\n"}
+    _fail_variant(session_dir, "tp2", slots)
+    assert _unit_errors(session_dir) == ["ValueError: from tp2"]
+
+
+def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(session_dir, caplog, monkeypatch):
+    w = _live(session_dir)
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "llm_calls.jsonl")
+
+    monkeypatch.setattr(w._llm_tail, "read_new", unreadable)
+    w._tick()
+    w._tick()
+    snap = w.snapshot(include_streams=False)
+    error = snap["run"]["watcher_error"]
+    assert error and "PermissionError" in error and {"level": "error", "text": error} in snap["badges"]
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING and r.exc_info]
+    assert len(warned) == 1, "logged with its traceback once, not on every tick"
+    monkeypatch.undo()
+    w._tick()
+    assert w.snapshot(include_streams=False)["run"]["watcher_error"] is None

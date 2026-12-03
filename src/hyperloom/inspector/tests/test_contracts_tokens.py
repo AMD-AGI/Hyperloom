@@ -62,17 +62,17 @@ def test_baseline_raw_result_is_read_from_its_measure_round(tmp_path: Path) -> N
 
 
 def _result_path(session: Path, task_id: str, name: str, *below: str) -> Path:
-    from hyperloom.inference_optimizer.session.session_paths import runs_dir
+    from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
     from hyperloom.orchestrator.actions.executors._suite.rounds import RUN_DIR_PREFIX
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import _safe, variant_slot
+    from hyperloom.orchestrator.actions.executors.grid._grid_base import variant_slot
 
-    # explore.py names its slot f"v{idx:02d}_{_safe(gv.name)}" inline; run_grid puts the variant's own slot below it.
-    slot = runs_dir(session, "explore", task_id) / f"v00_{_safe(name)}"
+    # explore.py names its slot f"v{idx:02d}_{variant_slug(gv.name)}"; run_grid puts the variant's own slot below it.
+    slot = runs_dir(session, "explore", task_id) / f"v00_{variant_slug(name)}"
     return variant_slot(slot, 0, name).joinpath(*below, f"{RUN_DIR_PREFIX}0", "inferencex_result.json")
 
 
 def test_benchmark_result_written_by_the_dataset_client_is_a_point(tmp_path: Path) -> None:
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import _safe
+    from hyperloom.inference_optimizer.session.session_paths import variant_slug
 
     session = producers.new_session(tmp_path)
     path = _result_path(session, "t-exp", "tp=2 mnbt")
@@ -80,8 +80,8 @@ def test_benchmark_result_written_by_the_dataset_client_is_a_point(tmp_path: Pat
     path.write_text(json.dumps(producers.dataset_client_result()), encoding="utf-8")
     points = producers.watch(session).streams["benchmark"].items
     where = "derive.py (benchmark_point)"
-    assert len(points) == 1 and points[0]["variant"] == _safe("tp=2 mnbt"), contract_message(
-        "_grid_base._safe / variant_slot", where, points
+    assert len(points) == 1 and points[0]["variant"] == variant_slug("tp=2 mnbt"), contract_message(
+        "explore.py slot / _grid_base.variant_slot", where, points
     )
     missing = [f"{s}_{k}" for k, stats in points[0]["latency"].items() for s, v in stats.items() if v is None]
     assert not missing and points[0]["ts"] == 1004.0, contract_message(

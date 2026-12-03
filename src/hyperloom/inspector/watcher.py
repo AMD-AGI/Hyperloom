@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import bisect
 import contextlib
-import glob
 import json
 import logging
 import os
@@ -47,6 +46,7 @@ from hyperloom.inference_optimizer.session.session_paths import (
     sbd_v6_timeline_dir,
     session_failures_dir,
     state_path,
+    variant_slug,
 )
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
@@ -84,14 +84,6 @@ _METRIC_EVERY_SEC = 5.0
 _INDEX_EVERY_SEC = 10.0
 _BENCH_EVERY_SEC = 10.0
 _ACTIVE_SEC = 600.0
-_VARIANT_NAME_MAX = 60
-
-
-def variant_dir_name(name: str) -> str:
-    """The name the grid runner gives variant *name* in its slot's directory, ``variant_<NN>_<this>``. A copy of
-    ``_grid_base._safe``, which is private and whose module loads the orchestrator, kernelforge and the benchmark
-    suite; a contract test holds the two equal."""
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:_VARIANT_NAME_MAX]
 
 
 def item_time(rec: dict) -> float | None:
@@ -230,6 +222,7 @@ class Watcher:
         self.results: dict[str, Any] = {}
         self.unit_errors: dict[tuple[str, str], str | None] = {}
         self.timeline: dict[str, dict] = {}
+        self.watcher_error: str | None = None
         self.journal_seen = 0
         self._baselines: set[str] = set()
         self.artifact_index = artifacts_mod.ArtifactIndex()
@@ -258,10 +251,21 @@ class Watcher:
 
     def _run(self) -> None:
         while not self._stop.wait(self.poll_sec):
-            try:
-                self.poll()
-            except Exception:  # a bad read must never kill the watcher
-                log.debug("inspector: poll failed", exc_info=True)
+            self._tick()
+
+    def _tick(self) -> None:
+        """One poll of the watcher thread. A poll that fails is logged with its traceback once per distinct error and
+        shown as :attr:`watcher_error` (``run.watcher_error`` and an error badge) until a poll succeeds."""
+        error = None
+        try:
+            self.poll()
+        except Exception as exc:  # outermost loop of the watcher thread: logged, and shown in the snapshot
+            error = f"polling {self.session_dir}: {type(exc).__name__}: {exc}"
+            if error != self.watcher_error:
+                log.warning("inspector: %s", error, exc_info=True)
+        with self.lock:
+            if error != self.watcher_error:
+                self.watcher_error, self.version = error, self.version + 1
 
     def poll(self) -> None:
         with self.lock:
@@ -441,14 +445,12 @@ class Watcher:
         return progress
 
     def _unit_error(self, task: dict, label: str) -> str | None:
-        """First exception in a failed variant's (or baseline round's) server log; cached once found. A variant's is
-        below its grid slot, ``v<NN>_<its directory name>``."""
+        """First exception in a failed variant's (or baseline round's) server log; cached once found."""
         key = (task["task_id"], label)
         if key in self.unit_errors or not label:
             return self.unit_errors.get(key)
         base = runs_root(self.session_dir) / str(task.get("kind")) / task["task_id"]
-        slot, name = glob.escape(variant_dir_name(label)), glob.escape(label)
-        logs = sorted({*base.glob(f"v*_{slot}/**/server.log"), *base.glob(f"{name}_round/**/server.log")})
+        logs = sorted(log for unit_dir in _unit_dirs(base, label) for log in unit_dir.glob("**/server.log"))
         error = next((e for e in map(first_exception, logs) if e), None)
         if error or task.get("state") != _RUNNING_STATE:
             self.unit_errors[key] = error
@@ -484,6 +486,7 @@ class Watcher:
             "pod_history": self.pod_history,
             "optimizer": self.optimizer_status(),
             "coordinator_db": {"path": str(self.db.path), "problem": self.db_problem, "error": self.db.error},
+            "watcher_error": self.watcher_error,
         }
 
     def optimizer_status(self) -> dict:
@@ -624,7 +627,7 @@ class Watcher:
                 "timeline": self.timeline_view(tasks, clock),
                 "llm": derive.llm_summary(calls),
                 "tokens": self.tokens.view(clock, *self._token_window(clock)),
-                "badges": self._collector_badges() + derive.health_badges(summary, tasks, memory),
+                "badges": self._error_badges() + derive.health_badges(summary, tasks, memory),
                 "artifact_count": len(artifacts),
                 "artifacts_cut_at": artifacts_mod.MAX_FILES if self.artifact_index.truncated else None,
                 "released": released,
@@ -633,10 +636,12 @@ class Watcher:
                 view["streams"] = {name: self.streams[name].upto(n) for name, n in released.items()}
             return redact(view)
 
-    def _collector_badges(self) -> list[dict]:
-        """An error badge for each reason the session's database is not read (it is in a private ledger elsewhere, or a
-        read of it failed), and a warning when the GPUs' readings are missing."""
-        badges = [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
+    def _error_badges(self) -> list[dict]:
+        """A badge for each reason what is shown may be stale or incomplete: an error when the session's database is in
+        a private ledger elsewhere, a read of it failed, or the last poll of the session failed, and a warning when the
+        GPUs' readings are missing."""
+        reasons = (self.db_problem, self.db.error, self.watcher_error)
+        badges = [{"level": "error", "text": why} for why in reasons if why]
         if self.gpu_problem:
             badges.append({"level": "warn", "text": f"GPU metrics unavailable: {self.gpu_problem}"})
         return badges
@@ -744,6 +749,20 @@ def _conversation_matches(rec: dict, call_id: str, task_id: str, turn: str) -> b
     if rec.get("task_id") != task_id:
         return False
     return not turn or str(rec.get("turn")) == turn
+
+
+def _unit_dirs(base: Path, label: str) -> list[Path]:
+    """The directories directly below a task's *base* that hold unit *label*'s logs: a variant's slot, whose slug
+    (:func:`derive.variant_slot_slug`) is ``variant_slug(label)`` whole, so variant ``tp2`` does not take ``x_tp2``'s
+    slot, and a baseline round's ``<label>_round``."""
+    slug = variant_slug(label)
+    try:
+        children = list(base.iterdir())
+    except FileNotFoundError:
+        return []
+    return [
+        d for d in children if d.is_dir() and (derive.variant_slot_slug(d.name) == slug or d.name == f"{label}_round")
+    ]
 
 
 def _read_jsonl(path: Path) -> list[dict]:

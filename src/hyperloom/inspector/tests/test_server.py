@@ -19,11 +19,11 @@ from hyperloom.inspector.token_terms import TERMS
 from hyperloom.inspector.watcher import Watcher, WatchOptions
 
 
-def _start(session_dir, replay=False):
+def _start(session_dir, replay=False, host="127.0.0.1"):
     """A server on *session_dir*, its tokens priced by the built-in price sheet, as the Inspector does."""
     watcher = Watcher(session_dir, WatchOptions(replay=replay, poll_sec=0.05, sample_metrics=False))
     watcher.poll()
-    httpd = InspectorServer(("127.0.0.1", 0), watcher)
+    httpd = InspectorServer((host, 0), watcher)
     threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return httpd
 
@@ -284,8 +284,18 @@ def test_a_bind_beyond_loopback_is_announced_and_warned_about(session_dir, monke
     server_mod.serve(session_dir, ServeOptions(host=host, port=0))
     started = capsys.readouterr().out
     warnings = " ".join(r.getMessage() for r in caplog.records if r.levelno == logging.WARNING)
-    assert ("all interfaces" in started) == warned and "localhost" not in started
-    assert ("no authentication" in warnings and "kubectl port-forward" in warnings) == warned
+    assert ("all interfaces" in started) == warned
+    assert ("port-forward" in started and "http://localhost:" in started) == warned
+    assert ("no authentication" in warnings and "Host: localhost" in warnings) == warned
+
+
+def test_a_wildcard_bind_serves_loopback_host_names_only(session_dir):
+    httpd = _start(session_dir, host="0.0.0.0")
+    try:
+        statuses = {host: _get(httpd, "/api/snapshot", host=host)[0] for host in ("localhost", "192.0.2.10", "0.0.0.0")}
+    finally:
+        _stop(httpd)
+    assert statuses == {"localhost": 200, "192.0.2.10": 403, "0.0.0.0": 403}
 
 
 def test_sse_sends_hello_then_items_then_reset(replay_server):

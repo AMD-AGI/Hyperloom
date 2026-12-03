@@ -10,6 +10,7 @@ shows up only as files that stop growing.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # Keys of state.json the header and panels read. Everything else stays server-side.
@@ -297,6 +298,15 @@ def _has_latency(latency: dict) -> bool:
 # the Inspector may not import the orchestrator (the import-linter layers and acyclic contracts), and _grid_base would
 # add about half a second to its start; test_discarded_rounds_are_not_points reads the producer's constants.
 DISCARDED_ROUND_DIRS = frozenset({"warmup_round", "mn_warmup"})
+# A grid variant's slot directory: v<NN>_<session_paths.variant_slug(name)>, with two or more digits as explore.py and
+# _grid_base.variant_slot write {index:02d}.
+_VARIANT_SLOT = re.compile(r"v\d{2,}_(?P<slug>.+)")
+
+
+def variant_slot_slug(dir_name: str) -> str | None:
+    """The variant slug of a grid slot directory named *dir_name*, matched whole; None for any other directory."""
+    m = _VARIANT_SLOT.fullmatch(dir_name)
+    return m["slug"] if m else None
 
 
 def benchmark_point(parts: tuple[str, ...], raw: Any, mtime: float | None) -> dict | None:
@@ -317,7 +327,7 @@ def benchmark_point(parts: tuple[str, ...], raw: Any, mtime: float | None) -> di
     latency = _latencies(raw, lambda kind, stat: f"{stat}_{kind}_ms")
     if not _numbers(tput) or not _has_latency(latency):
         return None
-    variant = next((p.split("_", 1)[1] for p in parts[2:] if p[:1] == "v" and p[1:3].isdigit() and "_" in p), None)
+    variant = next((slug for slug in map(variant_slot_slug, parts[2:]) if slug), None)
     return {
         "ts": raw.get("benchmark_end_time_unix") or mtime,
         "kind": parts[0],

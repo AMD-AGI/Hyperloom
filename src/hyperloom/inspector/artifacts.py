@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from hyperloom.inference_optimizer.session import paths
 from hyperloom.inspector.collectors import resolve_inside
@@ -24,9 +24,11 @@ MAX_FILES = 20000
 MAX_JSON_BYTES = 16 * _MIB
 MAX_TEXT_BYTES = 256 * _KIB
 MAX_DIFF_BYTES = 2 * _MIB
-# difflib's matcher is quadratic in the line count when lines repeat (3000 identical lines take about a second).
+# Bounds the diff's matcher together with difflib's autojunk, which leaves a line that makes up more than 1% of the
+# second file (of 200 lines or more) out of the matcher's index; without it, repeated lines make the match cubic.
 MAX_DIFF_LINES = 3000
 BULK_MIN_FILES = 200
+_UNPARSED_ROW_CHARS = 2000
 _SKIP_DIRS = {"__pycache__", ".git", "aiter_jit_backup", "node_modules"}
 
 
@@ -264,6 +266,15 @@ def view(session_dir: Path, rel: str, mode: str | None = None, offset: int | Non
     return out
 
 
+def _jsonl_row(line: bytes) -> Any:
+    """One JSONL line as it is served: parsed and masked by key, or, when it does not parse, its text masked and then
+    cut, since a secret cut short no longer matches a pattern."""
+    try:
+        return redact(json.loads(line))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return {"_unparsed": redact_text(_decode(line))[:_UNPARSED_ROW_CHARS]}
+
+
 def _jsonl_page(path: Path, offset: int, limit: int) -> dict:
     rows, total = [], 0
     with path.open("rb") as fh:
@@ -271,25 +282,44 @@ def _jsonl_page(path: Path, offset: int, limit: int) -> dict:
             if not line.strip():
                 continue
             if offset <= total < offset + limit:
-                try:
-                    rows.append(redact(json.loads(line)))
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    rows.append({"_unparsed": redact_text(_decode(line)[:2000])})
+                rows.append(_jsonl_row(line))
             total += 1
     return {"rows": rows, "offset": offset, "total": total}
 
 
+def _masked_json_lines(text: str) -> list[str]:
+    """A JSON document's lines, masked by key, in the file's key order. Text that does not parse is masked as
+    :func:`view` shows it: by pattern, and by the key a quoted value follows."""
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError:
+        return redact_text(text).splitlines()
+    return json.dumps(redact(doc), indent=1, ensure_ascii=False).splitlines()
+
+
+def _masked_lines(data: bytes, kind: Kind) -> list[str]:
+    """The lines of a file as a diff shows them, masked as :func:`view` masks the same file: a JSON document and each
+    JSONL row by key, other text by pattern."""
+    if kind is Kind.JSONL:
+        return [json.dumps(_jsonl_row(line), ensure_ascii=False) if line.strip() else "" for line in data.splitlines()]
+    if kind is Kind.JSON:
+        return _masked_json_lines(_decode(data))
+    return redact_text(_decode(data)).splitlines()
+
+
 def _diffable_lines(session_dir: Path, rel: str) -> list[str]:
-    """The masked lines of one side of a diff. Raises ``PermissionError`` / ``FileNotFoundError``, and ``ValueError``
-    for a file that is opaque, over :data:`MAX_DIFF_BYTES` or over :data:`MAX_DIFF_LINES`."""
+    """The masked lines of one side of a diff (:func:`_masked_lines`). Raises ``PermissionError`` /
+    ``FileNotFoundError``, and ``ValueError`` for a file that is opaque, over :data:`MAX_DIFF_BYTES` or over
+    :data:`MAX_DIFF_LINES`."""
     path = resolve_inside(session_dir, rel)
     if path is None:
         raise PermissionError(rel)
     if not path.is_file():
         raise FileNotFoundError(rel)
-    if classify(path.name) in _OPAQUE_KINDS or path.stat().st_size > MAX_DIFF_BYTES:
+    kind = classify(path.name)
+    if kind in _OPAQUE_KINDS or path.stat().st_size > MAX_DIFF_BYTES:
         raise ValueError(f"{rel}: not a diffable text file")
-    lines = redact_text(_decode(path.read_bytes())).splitlines()
+    lines = _masked_lines(path.read_bytes(), kind)
     if len(lines) > MAX_DIFF_LINES:
         raise ValueError(f"{rel}: {len(lines)} lines; a diff is limited to {MAX_DIFF_LINES} lines per file")
     return lines
@@ -299,7 +329,7 @@ def diff(session_dir: Path, rel_a: str, rel_b: str, context: int = 3) -> dict:
     """Side-by-side diff rows ``[tag, a_line_no, a_text, b_line_no, b_text]`` of two text artifacts."""
     a, b = _diffable_lines(session_dir, rel_a), _diffable_lines(session_dir, rel_b)
     rows = []
-    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
+    matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=True)
     for group in matcher.get_grouped_opcodes(context):
         rows.append(["hunk", None, "", None, ""])
         for tag, i1, i2, j1, j2 in group:
