@@ -24,6 +24,7 @@ loopback is announced and warned about at start-up.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -333,9 +334,8 @@ def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
     if history is not None:
         print(f"Resource history: {history.path}", flush=True)
     try:
-        httpd.serve_forever(poll_interval=0.5)
-    except KeyboardInterrupt:
-        pass
+        with contextlib.suppress(KeyboardInterrupt):  # Ctrl-C is how the Inspector is stopped
+            httpd.serve_forever(poll_interval=0.5)
     finally:
         httpd.closing = True
         watcher.stop()

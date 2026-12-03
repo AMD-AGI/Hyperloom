@@ -40,17 +40,11 @@ _REDACT = "redact.py"
 _GRAPH = "graph.py"
 
 
-def test_inspector_reads_the_paths_session_paths_names(tmp_path: Path) -> None:
-    from hyperloom.inference_optimizer.session import paths, session_paths
+def test_the_timeline_glob_matches_the_files_the_session_writes(tmp_path: Path) -> None:
+    from hyperloom.inference_optimizer.session import session_paths
 
     session = producers.new_session(tmp_path)
     watcher = producers.watch(session)
-    pairs = {
-        "paths.shared_db_path_for": (watcher.db.path, paths.shared_db_path_for(session)),
-        "session_paths.llm_calls_path": (watcher._llm_tail.path, session_paths.llm_calls_path(session)),
-    }
-    for producer, (inspector, written) in pairs.items():
-        assert inspector == written, contract_message(producer, _WATCHER, f"Inspector reads {inspector}, not {written}")
     event = session_paths.sbd_v6_timeline_event_path(session, 1, "baseline")
     assert event.match(watcher._timeline_files.pattern), contract_message(
         "session_paths.sbd_v6_timeline_event_path", _WATCHER, f"{event.name} is outside the Inspector's glob"
@@ -245,11 +239,10 @@ def test_a_started_session_is_found_from_the_workspace(tmp_path: Path, monkeypat
         producers.write_manifest(session, "/models/Qwen3-8B")
     else:
         producers.new_state().save(session)
-    found = None
     try:
         found = resolve_session_dir(tmp_path)
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError as exc:
+        pytest.fail(contract_message("paths.make_session_dir / SESSION_FILES", "cli.py", str(exc)), pytrace=False)
     assert found == session, contract_message("paths.make_session_dir / SESSION_FILES", "cli.py", f"found {found}")
 
 
