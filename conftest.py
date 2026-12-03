@@ -26,9 +26,15 @@ _pin_child_processes_to_this_tree()
 
 
 @pytest.fixture(autouse=True)
-def _dsh_context_window_stated(monkeypatch):
-    """State the DeepSeek Harness model window, so a test that starts a harness never reads the gateway's model table."""
-    monkeypatch.setenv("HYPERLOOM_DSH_CONTEXT_WINDOW", "1000000")
+def _dsh_context_window_stated():
+    """State the DeepSeek Harness model window, so a test that starts a harness never reads the gateway's model table.
+
+    It patches through a context of its own: asking for ``monkeypatch`` here would set that fixture up before every
+    fixture a test names, and so undo a test's patches after those fixtures are torn down instead of before.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HYPERLOOM_DSH_CONTEXT_WINDOW", "1000000")
+        yield
 
 
 @pytest.fixture

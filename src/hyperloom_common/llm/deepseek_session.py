@@ -173,7 +173,7 @@ def _gateway_model_info(url: str, api_key: str) -> tuple[dict[str, Any], ...]:
     """The rows of the gateway's model table at ``url``, read once per process."""
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"})
     with urllib.request.urlopen(request, timeout=_MODEL_INFO_TIMEOUT_SEC) as response:
-        body = json.loads(response.read().decode("utf-8"))
+        body = json.loads(response.read())
     rows = body.get("data") if isinstance(body, dict) else None
     if not isinstance(rows, list):
         raise ValueError("the response has no 'data' list")
