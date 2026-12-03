@@ -226,6 +226,14 @@ it.
   `HostedMeasurementBackend` its `events=`; `McpServerConfig` drops
   `host_token=`. Each has its replacement in
   [Upgrade](reference/upgrade.md).
+- **`phase_report`, `PHASE_ORDER` and `socket_versions` are removed.**
+  `python -m hyperloom_multibranch.toolbox.phase_report` is gone with
+  `hyperloom.measure.phases.PHASE_ORDER`, which only it read; each test's
+  `phases` and `unaccounted_seconds` stay in `toolbox/submissions.jsonl`.
+  `hyperloom.measure.versions.socket_versions` is gone too, so a new
+  multi-branch session's manifest fingerprint keeps `sockets` empty and the
+  blackboard's manifest summary no longer counts it. See
+  [Upgrade](reference/upgrade.md).
 - **The sandbox socket's `Role` is `measurement` or `dev`.** The `subrun`
   role is gone from `hyperloom.sandbox.socket.Role`, so a local template
   declared with it is refused. No Hyperloom code ever created a sub-run
