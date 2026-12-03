@@ -14,7 +14,7 @@ from typing import Any
 
 from hyperloom_common.coerce import to_float
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective, holds_root_decode_speed
 from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     GradedComparison,
@@ -103,9 +103,14 @@ def resolve_graded_comparison(
             gain = gain_pct_or_zero(axis_of(cand_perf, objective.metric), axis_of(ref_perf, objective.metric))
             # The chip count divides both sides of each throughput ratio, so the band holds identically per GPU.
             holds = partial(guard_holds, cand_perf, ref_perf, noise_pct=noise_pct)
+            baseline_perf = getattr(state, "baseline_perf", None)
             gates = (
                 (objective.below_threshold, gain >= objective.bar_pct),
                 *((guard.refusal, holds(snapshot_axis(guard.metric))) for guard in objective.guards),
+                (
+                    DECODE_SPEED_BELOW_ROOT if objective.holds_decode_speed else "",
+                    holds_root_decode_speed(cand_perf, baseline_perf),
+                ),
                 (incomparability_reason(cand_perf, ref_perf), False),
             )
             refused = [gate for gate, held in gates if gate and not held]

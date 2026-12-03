@@ -55,8 +55,12 @@ it.
   alike. The objective counts the time to first token, so a faster prefill
   could pay for slower decode and still clear the bar. A multi-branch
   judgement records `decode_speed_p50` and `tpot_p50_ms`, and a root test
-  without `tpot_p50_ms` sets no baseline. `total_token_throughput` sessions
-  are unchanged. See [Upgrade](reference/upgrade.md).
+  without `tpot_p50_ms` sets no baseline. Each step holds the band against
+  its parent only, so a candidate is also refused as `decode_speed_below_root`
+  when its decode speed falls more than a fixed 5% below the root's baseline,
+  however many steps each inside the band led there; the noise band does not
+  widen that 5%. `total_token_throughput` sessions are unchanged. See
+  [Upgrade](reference/upgrade.md).
 - **A multi-branch session's Codex specialists keep their conversation.**
   A `codex` specialist ran `codex exec`: one prompt per launch, so it was
   never woken with what arrived for its branch, never resumed, and its

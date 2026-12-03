@@ -232,6 +232,37 @@ async def test_intvty_fix_that_fails_extra_requests_names_the_gate(tmp_path):
     )
 
 
+#: Each user's decode speed in tokens per second as the TPOT a round reports, in milliseconds.
+def _tpot(decode_speed: float) -> float:
+    return 1000.0 / decode_speed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("candidate_speed", "kept"), [(47.0, False), (48.0, True)])
+async def test_intvty_fix_holds_decode_speed_within_the_floor_of_the_baseline(tmp_path, candidate_speed, kept):
+    """The parent already slipped 5% from the baseline; a fix within the 2% band of it still owes the root's floor."""
+    out = await _gate(
+        tmp_path,
+        after_log=CLEAN_LOG,
+        tput=1000.0,
+        accuracy_pass=True,
+        state_fields={
+            "grading": {"objective": "e2e_norm_intvty_p90", "noise_pct": 2.0},
+            "current_best": {**_intvty_axes(100.0, 1000.0), "tpot_p50_ms": _tpot(47.5)},
+            "baseline_perf": {**_intvty_axes(95.0, 1000.0), "tpot_p50_ms": _tpot(50.0)},
+        },
+        bench_fields={**_intvty_axes(99.0, 1000.0), "tpot_p50_ms": _tpot(candidate_speed)},
+    )
+
+    if kept:
+        assert (out["status"], out["keep_reason"]) == ("kept", "correctness_fix")
+    else:
+        assert out["status"] == "reverted"
+        assert out["reason"].endswith(
+            f"correctness fix {FINDING} refused: decode_speed_below_root: fell more than 5.0% below the baseline"
+        )
+
+
 def _coord(tmp_path: Path) -> Coordinator:
     coord = Coordinator.__new__(Coordinator)
     coord.session_dir = tmp_path
