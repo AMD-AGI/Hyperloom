@@ -8,7 +8,7 @@ The root recipe is the framework checkout the session runs on, at its ``HEAD``, 
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 main flow's roofline models for the workload (:func:`roofline_ceiling`). Three
 things then run together, any of them failing ending the others: as many tests of the root as the rule gate asks for,
-from which the gate writes the baseline and its bar; a PROFILE test of the root and its TraceLens analysis in the
+from which the gate writes the baseline and its bar; a PROFILE test of the root and its trace digest in the
 toolbox (:meth:`~hyperloom_multibranch.scheduling.events.IntegrationProfiler.profile_root`), which PRELUDE waits for so
 the opening judge call reads the root's op shares, and which a backend that cannot profile or analyse leaves as its
 decision only; and the replay of the Recipe KB's champion. An AgentX root's analysis is submitted once the baseline

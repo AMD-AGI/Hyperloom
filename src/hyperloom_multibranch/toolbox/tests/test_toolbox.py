@@ -455,7 +455,7 @@ async def test_a_stopped_branch_has_every_queued_and_running_test_withdrawn(tmp_
 
 
 async def test_cancelling_a_branchs_tool_jobs_leaves_its_tests_queued_and_running(tmp_path: Path) -> None:
-    tool = ScriptedTool("roofline")
+    tool = ScriptedTool("trace")
     tool.block = asyncio.Event()
     executor, jobs = _gated(), []
 
@@ -465,8 +465,8 @@ async def test_cancelling_a_branchs_tool_jobs_leaves_its_tests_queued_and_runnin
 
     rig = build(tmp_path, executor=executor, policy=K1, tools=tools)
     running, queued = [await rig.toolbox.submit_test(req("b1", server_args=f"--{n}")) for n in "ab"]
-    job = rig.toolbox.submit_tool(ToolRequest("roofline", "b1", {}))
-    other = rig.toolbox.submit_tool(ToolRequest("roofline", "b2", {}))
+    job = rig.toolbox.submit_tool(ToolRequest("trace", "b1", {}))
+    other = rig.toolbox.submit_tool(ToolRequest("trace", "b2", {}))
     await tool.started.wait()
     assert rig.toolbox.cancel_tool_jobs("b1") == 1
     assert rig.toolbox.cancel_tool_jobs("b1") == 0, "a branch's cancelled jobs are not counted again"

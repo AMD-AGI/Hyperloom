@@ -96,7 +96,7 @@ WORKLOAD = Workload(
     inferencex=InferenceXShape(isl=1024, osl=1024),
 )
 AGENTX = replace(WORKLOAD, inferencex=None)
-#: The op shares :class:`AnalysingToolbox`'s TraceLens job finds in every profile.
+#: The op shares :class:`AnalysingToolbox`'s trace job finds in every profile.
 ROOT_SHARES = {"gemm": 48.0, "attention": 31.0}
 
 
@@ -110,7 +110,7 @@ def framework(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 class AnalysingToolbox(RecordingToolbox):
-    """The recording toolbox with a TraceLens route whose job ends at once, leaving :data:`ROOT_SHARES` on the commit
+    """The recording toolbox with a trace route whose job ends at once, leaving :data:`ROOT_SHARES` on the commit
     the profile test measured, or refused with ``analysis_refusal``; ``analysed`` holds each profile test analysed, and
     ``baseline_written`` whether the rule gate had written the baseline when its analysis was submitted. A double for a
     backend that profiles, not a placeholder: the fake has no tool jobs of its own."""
@@ -131,7 +131,7 @@ class AnalysingToolbox(RecordingToolbox):
             self.baseline_written.append(bool(await self.blackboard.baseline()))
         except NotRecorded:
             self.baseline_written.append(False)
-        job = f"tracelens-{len(self.analysed)}"
+        job = f"trace-{len(self.analysed)}"
         commit = self.requests[profile_request_id].parent_commit
         pointer = ToolResultPointer(branch, job, "/analysis", "trace analysed", commit, profile_request_id, ROOT_SHARES)
         await self.blackboard.notify_tool_result(pointer)
@@ -288,7 +288,7 @@ async def test_prelude_starts_no_process_and_roots_on_the_checkout_with_root_tes
     assert (session_profile.model_type, session_profile.architectures) == ("", ())
     shares = await _blackboard(layout).op_shares(root)
     assert shares is not None and (dict(shares.shares), shares.profile_request_id) == (ROOT_SHARES, profile)
-    assert result.root_profile_job == "tracelens-1"
+    assert result.root_profile_job == "trace-1"
     assert peers.replays == [("inference:champion", False)]
     rows = _logged(layout)
     [rooted] = [entry["detail"] for entry in rows if entry["reason"] == "root committed"]
@@ -362,13 +362,6 @@ def _main_flow_ceiling(tmp_path: Path, workload: Workload) -> float:
     return compute_roofline_breakdown_from_state(state, arm="baseline").peak_tok_per_sec
 
 
-@pytest.fixture
-def no_measured_peaks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A TraceLens checkout with no arch spec, so a ceiling rests on the session's card alone, not on this host's."""
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "TraceLens"))
-
-
-@pytest.mark.usefixtures("no_measured_peaks")
 async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_decode_ceiling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -384,7 +377,6 @@ async def test_the_session_profile_bounds_output_throughput_by_the_main_flows_de
     assert await _blackboard(layout).session_profile() == result.profile
 
 
-@pytest.mark.usefixtures("no_measured_peaks")
 def test_a_session_that_published_no_card_has_no_ceiling(tmp_path: Path) -> None:
     assert roofline_ceiling(replace(WORKLOAD, model=str(model_checkout(tmp_path)))) == {}
 
@@ -430,7 +422,7 @@ async def test_the_session_profile_records_the_prompt_dataset_of_the_workload_no
 async def test_a_prelude_whose_backend_cannot_analyse_the_root_profile_records_it_and_goes_on(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
-    peers.toolbox.analysis_refusal = RequestRejected("no TraceLens on this backend", CODE_TOOL_UNAVAILABLE)
+    peers.toolbox.analysis_refusal = RequestRejected("no trace digest on this backend", CODE_TOOL_UNAVAILABLE)
 
     result = await _run(_prelude(layout, peers))
 

@@ -1,17 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``roofline`` and ``upstream_pr_search`` on the toolbox the real local factory builds, over real HTTP (CPU only).
+"""``upstream_pr_search`` on the toolbox the real local factory builds, over real HTTP (CPU only).
 
-The roofline reads the trace a profile test left, with the orchestrator's own ``non-llm`` analysis run for real on a small
-trace: no card and no model. The PR search runs against a GitHub that answers from a fixture; a failure of that GitHub
-(no network, no quota, a refused token) is the job's failure, not an empty list.
+The PR search runs against a GitHub that answers from a fixture; a failure of that GitHub (no network, no quota, a refused
+token) is the job's failure, not an empty list.
 """
 
 from __future__ import annotations
 
-import dataclasses
-import gzip
 import json
 import logging
 import os
@@ -24,76 +21,16 @@ from typing import Any
 
 import pytest
 
-from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
 from hyperloom_multibranch.toolbox.local_hosted import LocalOptions, LocalSession, _runner_template
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _Analysis
-from hyperloom_multibranch.toolbox.tests.test_local_analysis import LOCATION, Local, serve
+from hyperloom_multibranch.toolbox.tests.test_local_analysis import Local, serve
 from hyperloom_multibranch.toolbox.tools import JobStatus
-from hyperloom_multibranch.toolbox.tools import roofline as roofline_module
 
 SGLANG = "https://github.com/sgl-project/sglang"
 GITHUB_API = "https://api.github.com/"
 _REAL_URLOPEN = urllib.request.urlopen
 HOST_TOKEN = "ghp_host_token_not_for_the_result"
-#: The GPU label the session exports as ``GPU_TYPE``.
-SESSION_LABEL = "mi355x"
-#: One serving step: TraceLens' perf report links a kernel (on the GPU's pid) to its op through the launch's correlation
-#: and ``External id``.
-STEP = [
-    ("aten::paged_attn", "paged_attention_v1", 300),
-    ("aten::mm", "Cijk_Alik_Bljk_HHS", 200),
-]
-STEP_US = 540
-#: The vLLM step annotation TraceLens' splitter finds the steady state by (batch 16, decode only).
-STEP_ANNOTATION = "execute_16_context_0(sq0sk0sqsq0sqsk0)_generation_16(sq16sk16000sqsq16sqsk16000)"
-
-
-def _step(index: int) -> list[dict[str, Any]]:
-    start = 1_000_000 + index * STEP_US
-    events: list[dict[str, Any]] = [
-        {"ph": "X", "cat": "user_annotation", "name": STEP_ANNOTATION, "ts": start, "dur": STEP_US, "pid": 1, "tid": 1}
-    ]
-    kernel_ts = start + 20  # back to back: the GPU is busy, so the idle and compute gates keep the kernels
-    for slot, (op, kernel, dur) in enumerate(STEP):
-        ref, host = index * len(STEP) + slot + 1, {"pid": 1, "tid": 1}
-        events += [
-            {
-                "ph": "X",
-                "cat": "cpu_op",
-                "name": op,
-                "ts": start + slot * 5,
-                "dur": 4,
-                **host,
-                "args": {"External id": ref},
-            },
-            {
-                "ph": "X",
-                "cat": "cuda_runtime",
-                "name": "hipLaunchKernel",
-                "ts": start + slot * 5 + 1,
-                "dur": 2,
-                **host,
-                "args": {"correlation": ref, "External id": ref},
-            },
-            {
-                "ph": "X",
-                "cat": "kernel",
-                "name": kernel,
-                "ts": kernel_ts,
-                "dur": dur,
-                "pid": 0,
-                "tid": 7,
-                "args": {"correlation": ref},
-            },
-        ]
-        kernel_ts += dur
-    return events
-
-
-#: Ten serving steps: a trace TraceLens can split to a steady state and report on.
-TRACE = [event for index in range(10) for event in _step(index)]
-CPU_ONLY = [event for event in TRACE if event["cat"] != "kernel"]
 
 
 class _Response:
@@ -150,23 +87,13 @@ def _pr(number: int, title: str) -> dict[str, Any]:
 
 @pytest.fixture(autouse=True)
 def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A TraceLens checkout that is only a directory with a ``.git`` (the non-llm analysis does not read it), a session
-    that exports its GPU label, and a host that holds a GitHub token."""
-    (tmp_path / "TraceLens" / ".git").mkdir(parents=True)
-    skill = (
-        tmp_path / "TraceLens" / "TraceLens" / "Agent" / "Analysis" / "skills" / "analysis-orchestrator" / "SKILL.md"
-    )
-    skill.parent.mkdir(parents=True)
-    skill.write_text("the agent route's skill; the non-llm route only checks it is there\n", encoding="utf-8")
-    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "TraceLens"))
-    monkeypatch.delenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", raising=False)
-    monkeypatch.setenv("GPU_TYPE", SESSION_LABEL)
+    """A host that holds a GitHub token."""
     monkeypatch.setenv("GITHUB_TOKEN", HOST_TOKEN)
     monkeypatch.delenv("GH_TOKEN", raising=False)
 
 
 def _serve(tmp_path: Path, **options: Any) -> AsyncIterator[Local]:
-    return serve(tmp_path, "roofline", _Analysis("tracelens"), **options)
+    return serve(tmp_path, "pr-search", _Analysis("trace"), **options)
 
 
 @pytest.fixture
@@ -176,27 +103,12 @@ async def served(tmp_path: Path) -> AsyncIterator[Local]:
         yield local
 
 
-def _write_trace(local: Local, events: list[dict[str, Any]]) -> None:
-    directory = local.session / LOCATION
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "rank0.trace.json.gz").write_bytes(gzip.compress(json.dumps({"traceEvents": events}).encode()))
-
-
 async def _finish(local: Local, reply: dict[str, Any]) -> tuple[JobStatus, dict[str, Any]]:
     """The status of the job a started analysis names, and the record it left."""
     assert reply["result"]["isError"] is False, reply
     job = json.loads(reply["result"]["content"][0]["text"])["job_id"]
     status = await local.toolbox._tools.wait(job)  # type: ignore[union-attr]
     return status, json.loads((local.session / "tool-results" / job / "result.json").read_text(encoding="utf-8"))
-
-
-async def _roofline(
-    local: Local, events: list[dict[str, Any]] | None, **params: Any
-) -> tuple[JobStatus, dict[str, Any]]:
-    profile = await local.profile_test()
-    if events is not None:
-        _write_trace(local, events)
-    return await _finish(local, await local.stack.start(tool="roofline", profile_request_id=profile, params=params))
 
 
 async def _search(local: Local, **params: Any) -> tuple[JobStatus, dict[str, Any]]:
@@ -215,152 +127,29 @@ def _install(monkeypatch: pytest.MonkeyPatch, github: Github) -> Github:
 
 async def test_the_default_local_toolbox_serves_and_advertises_each_analysis_tool(served: Local) -> None:
     entry = served.stack.advertised()
-    assert served.toolbox.analysis_tools == ("tracelens", "roofline", "upstream_pr_search")
+    assert served.toolbox.analysis_tools == ("trace", "upstream_pr_search")
     assert entry["inputSchema"]["properties"]["tool"]["enum"] == list(served.toolbox.analysis_tools)
     assert "upstream_pr_search" in entry["description"] and "sgl-project/sglang" in entry["description"]
-    assert "required for tracelens and roofline" in json.dumps(entry["inputSchema"])
+    assert "required for trace" in json.dumps(entry["inputSchema"])
 
 
-@pytest.mark.parametrize("name", ["roofline", "upstream_pr_search"])
-async def test_a_tool_is_listed_only_when_the_toolbox_serves_it(tmp_path: Path, name: str) -> None:
-    async for local in _serve(tmp_path, tools=[_Analysis("tracelens")]):
+async def test_the_search_is_listed_only_when_the_toolbox_serves_it(tmp_path: Path) -> None:
+    name = "upstream_pr_search"
+    async for local in _serve(tmp_path, tools=[_Analysis("trace")]):
         entry = local.stack.advertised()
-        assert entry["inputSchema"]["properties"]["tool"]["enum"] == ["tracelens"]
+        assert entry["inputSchema"]["properties"]["tool"]["enum"] == ["trace"]
         assert name not in entry["description"] and name not in json.dumps(entry["inputSchema"])
-        assert "must be one of ['tracelens']" in await local.stack.refused(tool=name)
+        assert "must be one of ['trace']" in await local.stack.refused(tool=name)
         with pytest.raises(RequestRejected) as stale:
             await local.toolbox.submit_analysis("b1", name, {}, "p1")
         assert stale.value.code == "tool_unavailable_on_backend"
 
 
-@pytest.mark.parametrize("name", ["roofline", "upstream_pr_search"])
-async def test_a_served_stand_in_is_listed_by_its_name(tmp_path: Path, name: str) -> None:
+async def test_a_served_stand_in_is_listed_by_its_name(tmp_path: Path) -> None:
+    name = "upstream_pr_search"
     async for local in _serve(tmp_path, tools=[_Analysis(name)]):
         assert local.toolbox.analysis_tools == (name,)
         assert local.stack.advertised()["inputSchema"]["properties"]["tool"]["enum"] == [name]
-
-
-# --- roofline -----------------------------------------------------------------------------------------------------
-
-
-def _analysed_platform(result: dict[str, Any]) -> str:
-    """The platform the analysis ran for, as its TraceLens summary records it."""
-    return json.loads(Path(result["tracelens_summary_path"]).read_text(encoding="utf-8"))["target_platform"]
-
-
-def _arch_used(result: dict[str, Any]) -> dict[str, Any]:
-    return json.loads(Path(result["artifact_paths"]["tracelens_gpu_arch_json"]).read_text(encoding="utf-8"))
-
-
-async def _never(payload: dict, *, session_dir: Path) -> dict:
-    raise AssertionError("the analysis must not start")
-
-
-@pytest.fixture
-def mi355x_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The session published an MI355X as its card."""
-    publish_card(monkeypatch, MI355X_CARD)
-
-
-@pytest.mark.usefixtures("mi355x_session")
-async def test_a_specialist_gets_the_roofline_of_the_trace_its_profile_test_left_for_the_sessions_gpu(
-    served: Local,
-) -> None:
-    status, record = await _roofline(served, TRACE)
-    result = record["result"]
-    assert status is JobStatus.SUCCEEDED and record["summary"] == "roofline analysed"
-    assert (result["status"], result["analysis_meta"]["route"], _analysed_platform(result).upper()) == (
-        "ok",
-        "non-llm",
-        SESSION_LABEL.upper(),
-    )
-    # TraceLens bundles no MI355X: its report read the vendor peaks of the session's card.
-    assert _arch_used(result)["mem_bw_gbps"] == MI355X_CARD.memory_bandwidth_gbps
-    roofline = Path(result["kernel_roofline_path"])
-    assert roofline.is_file() and roofline.is_relative_to(
-        served.session / "tool-results"
-    )  # kept with the job, not in scratch
-    kernels = json.loads(roofline.read_text(encoding="utf-8"))["kernels"]
-    assert [kernel["name"] for kernel in kernels] == ["aten::paged_attn", "aten::mm"]  # 300 us and 200 us of each step
-
-
-async def test_the_platform_of_the_request_is_the_one_analysed_for(served: Local) -> None:
-    status, record = await _roofline(served, TRACE, target_platform="MI300X")
-    assert status is JobStatus.SUCCEEDED and _analysed_platform(record["result"]) == "MI300X"
-    assert _arch_used(record["result"])["name"] == "MI300X"  # the arch TraceLens bundles
-
-
-async def test_a_gpu_tracelens_has_no_spec_for_in_a_session_without_a_card_fails_the_job_by_name_and_starts_no_analysis(
-    served: Local, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(roofline_module, "trace_analyze_handler", _never)
-    status, record = await _roofline(served, TRACE, target_platform="MI999X")
-    assert status is JobStatus.FAILED and record["result"]["error_class"] == "unknown_gpu_arch"
-    assert "'MI999X'" in record["summary"]
-
-
-async def test_a_card_that_reports_no_memory_bandwidth_gives_no_vendor_peaks_so_the_job_fails_by_name(
-    served: Local, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    publish_card(monkeypatch, dataclasses.replace(MI355X_CARD, memory_bandwidth_gbps=None))
-    monkeypatch.setattr(roofline_module, "trace_analyze_handler", _never)
-    status, record = await _roofline(served, TRACE)
-    assert status is JobStatus.FAILED and record["result"]["error_class"] == "unknown_gpu_arch"
-    assert f"'{SESSION_LABEL}'" in record["summary"]
-
-
-async def test_the_roofline_needs_a_profile_test_it_does_not_profile_itself(served: Local) -> None:
-    text = await served.stack.refused(tool="roofline")
-    assert "profile_required" in text and "reads the trace of a profile test" in text
-
-
-@pytest.mark.parametrize("route", ["agent", "report"])
-async def test_a_route_other_than_non_llm_fails_the_job_by_name_and_starts_no_analysis(
-    served: Local, monkeypatch: pytest.MonkeyPatch, route: str
-) -> None:
-    monkeypatch.setattr(roofline_module, "trace_analyze_handler", _never)
-    status, record = await _roofline(served, TRACE, analysis_route=route)
-    assert status is JobStatus.FAILED and f"not {route!r}" in record["summary"]
-    assert record["result"]["error_class"] == "invalid_analysis_route"
-
-
-@pytest.mark.usefixtures("mi355x_session")
-async def test_the_route_the_host_environment_names_is_not_the_rooflines(
-    served: Local, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HYPERLOOM_TRACE_ANALYSIS_ROUTE", "agent")  # an agent route would start a model session
-    status, record = await _roofline(served, TRACE)
-    assert status is JobStatus.SUCCEEDED and record["result"]["analysis_meta"]["route"] == "non-llm"
-
-
-@pytest.mark.parametrize(
-    ("events", "error_class"),
-    [(CPU_ONLY, "trace_without_gpu_kernels"), (None, "trace_input_missing")],
-)
-async def test_a_trace_with_no_kernel_or_no_trace_fails_the_job_instead_of_answering_ok_with_nothing(
-    served: Local, events: list[dict[str, Any]] | None, error_class: str
-) -> None:
-    status, record = await _roofline(served, events)
-    assert status is JobStatus.FAILED and record["result"]["error_class"] == error_class
-    assert record["summary"].startswith(("none of the first", "trace_input does not exist", "no trace files"))
-
-
-@pytest.mark.usefixtures("mi355x_session")
-async def test_an_analysis_that_scanned_none_of_the_traces_kernels_fails_the_job_instead_of_answering_ok(
-    served: Local, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A roofline analysis that scanned none of the trace's kernels (``Events scanned: 0`` over a trace with GPU kernels)
-    must not answer ``ok``."""
-
-    async def scanned_nothing(payload: dict, *, session_dir: Path) -> dict:
-        warning = {"code": "bypass_trace_aggregation_truncated", "severity": "warning"}
-        return {"status": "ok", "route": "non-llm", "hot_kernels": [], "trace_health_warnings": [warning]}
-
-    monkeypatch.setattr(roofline_module, "trace_analyze_handler", scanned_nothing)
-    status, record = await _roofline(served, TRACE)
-
-    assert status is JobStatus.FAILED and record["result"]["error_class"] == "roofline_without_kernels"
-    assert "no hot kernel" in record["summary"] and "bypass_trace_aggregation_truncated" in record["result"]["error"]
 
 
 # --- upstream PR search ---------------------------------------------------------------------------------------------
