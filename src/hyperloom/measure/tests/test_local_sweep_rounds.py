@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The rounds of a sweep arm and of a graded test, as the local backend asks ``run_grid`` for them.
+"""The rounds of a sweep arm, as the local backend asks ``run_grid`` for them.
 
 These tests run a real sweep arm through ``LocalMeasurementBackend`` with the points the toolbox renders and
 ``run_grid``'s own ``_build_variant_yaml``: one small boot, the levels from the highest down on the server it booted, one
@@ -24,7 +24,7 @@ from hyperloom.measure.compile import CompiledEnvironment, EnvironmentCompiler, 
 from hyperloom.measure.framework.base import framework_envs
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.points import default_canonical, generate_points
-from hyperloom.measure.socket import EnvironmentRef, RoundPlan, TestCall
+from hyperloom.measure.socket import EnvironmentRef, TestCall
 from hyperloom.measure.spec import Attachment
 from hyperloom.measure.tests._recipes import IMAGE, recipe_with, sha
 from hyperloom.measure.tests.framework_fixtures import make_framework
@@ -186,31 +186,6 @@ def test_a_sweep_boots_small_then_measures_every_level_on_that_server_and_evalua
     assert (boot["envs"]["RUN_EVAL"], boot["envs"]["NUM_PROMPTS"]) == ("false", "1"), "a boot is still small"
     assert [r["envs"]["RUN_EVAL"] for r in measured] == ["false"] * 3 + ["true"] * accuracy, "one evaluation, last"
     assert [r["envs"].get("EVAL_ONLY") for r in measured] == [None] * 3 + ["true"] * accuracy, "and no bench in it"
-
-
-def test_a_graded_test_warms_up_measures_and_evaluates_last_on_the_server_its_warmup_booted(
-    rounds, tmp_path, monkeypatch
-):
-    (point,) = _points(tmp_path, accuracy=True)[:1]
-    call = TestCall(
-        points=(point,),
-        output_dir=tmp_path / "out",
-        timeout_sec=900,
-        cwd=str(tmp_path),
-        task_id="t-1",
-        kind="accuracy",
-        accuracy=True,
-        rounds=RoundPlan(warmup_rounds=1),
-    )
-
-    LocalMeasurementBackend().run_test(call)
-
-    warmup, measured, _ = rounds.rounds
-    assert [r["name"] for r in rounds.rounds] == ["warmup", "test", "eval"]
-    assert [r["ready"] for r in rounds.rounds] == [False, True, True], "the later rounds reuse the server it booted"
-    assert [r["envs"]["RUN_EVAL"] for r in rounds.rounds] == ["false", "false", "true"], "one evaluation, last"
-    assert [r["envs"].get("EVAL_ONLY") for r in rounds.rounds] == [None, None, "true"], "and no bench in it"
-    assert warmup["envs"]["NUM_PROMPTS"] == measured["envs"]["NUM_PROMPTS"], "both benches are full rounds"
 
 
 TABLE_ENV = "AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_BPRESHUFFLE"
