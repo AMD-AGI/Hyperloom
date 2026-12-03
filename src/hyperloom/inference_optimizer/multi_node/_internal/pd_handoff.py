@@ -28,6 +28,10 @@ PODS_KEY = "pods"
 #: The multi-node state keys recording whether the engine hosts share the profile trace root, and why not.
 TRACE_SHARED_KEY = "profile_trace_shared"
 TRACE_SHARE_ERROR_KEY = "profile_trace_share_error"
+#: The multi-node state keys naming, for GEAK, the PD profile a roofline analysed: a directory of one
+#: ``<podIP>_<role>/`` per engine pod holding its first GPU's trace, and the steady-state trace TraceLens read.
+PROFILE_TRACE_KEY = "profile_trace"
+STEADY_STATE_TRACE_KEY = "steady_state_trace"
 
 _FRONTEND_BACKEND = {"atomesh": ATOMESH, "sglang-router": SGLANGROUTER, "infera": INFERA}
 _FRAMEWORK_BACKEND = {"atom": ATOMESH, "sglang": SGLANGROUTER}
@@ -125,7 +129,9 @@ __all__ = [
     "NODE_LIST_KEY",
     "PODS_KEY",
     "PD_BACKENDS",
+    "PROFILE_TRACE_KEY",
     "SSH_BACKENDS",
+    "STEADY_STATE_TRACE_KEY",
     "handed_node_list",
     "is_pd_backend",
     "is_pd_state",
