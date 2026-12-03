@@ -19,9 +19,10 @@ from kernelforge.utils.process_group import communicate_process_group
 
 CANONICAL_CONFIG_FILENAME = "config.yaml"
 
-# ``_DEFAULT_COMPILE_TIMEOUT_S`` and ``_DEFAULT_CORRECTNESS_TIMEOUT_S`` in the arena's evaluator.
-ARENA_DEFAULT_COMPILE_TIMEOUT_SEC = 3600
-ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC = 3600
+# The timeout of each command of a step whose timeout the task's config.yaml does not declare; the caller's cap still
+# applies.
+DEFAULT_COMPILE_TIMEOUT_SEC = 3600
+DEFAULT_CORRECTNESS_TIMEOUT_SEC = 3600
 
 # The suite's failure text is what the agent reads instead of "SNR=33.4dB PASS", and the assertion that names the
 # exceeded tolerance -- or the shape the kernel refused to compile for -- is the last thing a task runner prints.
@@ -30,13 +31,13 @@ _OUTPUT_TAIL_CHARS = 2000
 
 @dataclass(frozen=True)
 class CanonicalCorrectnessResult:
-    """The arena's verdict on this candidate, or the reason there is none."""
+    """The acceptance suite's verdict on this candidate, or the reason there is none."""
 
     passed: bool
     detail: str
     output: str = ""
     unverified_reason: str = ""
-    # "timeout" when the suite was killed, so the run's decision label separates a candidate the arena rejected from
+    # "timeout" when the suite was killed, so the run's decision label separates a candidate the suite rejected from
     # one it never finished judging.
     outcome: str = ""
     numerical_evidence: dict | None = None
@@ -44,7 +45,7 @@ class CanonicalCorrectnessResult:
 
 @dataclass(frozen=True)
 class _CompileStep:
-    """The arena's Step 1: ``evaluate_compilation``."""
+    """The compilation step: the task's ``compile_command`` list, run first."""
 
     commands: tuple[str, ...]
     timeout_sec: int
@@ -57,7 +58,7 @@ class _CompileStep:
 
 @dataclass(frozen=True)
 class _CorrectnessStep:
-    """The arena's Step 2: ``evaluate_correctness``."""
+    """The correctness step: the task's ``correctness_command`` list, run once compilation passed."""
 
     commands: tuple[str, ...]
     timeout_sec: int
@@ -71,7 +72,7 @@ class _CorrectnessStep:
 
 @dataclass(frozen=True)
 class _CanonicalSuite:
-    """The steps the arena would run for this task, in the order it runs them."""
+    """The steps the acceptance suite runs for this task, in the order it runs them."""
 
     compile_step: _CompileStep
     correctness_step: _CorrectnessStep
@@ -86,20 +87,20 @@ def _declared_commands(path: Path, document: dict[str, Any], key: str) -> tuple[
     """Return the declared command list, or the reason it is unusable."""
     declared = document.get(key)
     if not declared:
-        # The arena's absent-command branch returns a failure, not a skip: "No compile_command specified" / "No
-        # correctness_command specified".
+        # An absent command is a failure, not a skip: a task that declares no compile or correctness command has
+        # given the suite nothing to accept the candidate on.
         return f"{path} declares no {key!r}"
-    # The arena iterates this value directly, so a bare string would be run one character at a time.
+    # The value is iterated command by command, so a bare string would be run one character at a time.
     if not isinstance(declared, (list, tuple)) or not all(
         isinstance(command, str) and command.strip() for command in declared
     ):
-        return f"{path} declares {key!r} as {declared!r}; the arena runs it as a list of shell command strings"
+        return f"{path} declares {key!r} as {declared!r}; it must be a list of shell command strings"
     return tuple(str(command) for command in declared)
 
 
-def _declared_timeout(path: Path, document: dict[str, Any], key: str, arena_default_sec: int) -> int | str:
+def _declared_timeout(path: Path, document: dict[str, Any], key: str, default_sec: int) -> int | str:
     """Return the declared timeout in seconds, or the reason it is unusable."""
-    raw_timeout = document.get(key, arena_default_sec)
+    raw_timeout = document.get(key, default_sec)
     try:
         timeout_sec = int(raw_timeout)
     except (TypeError, ValueError):
@@ -124,16 +125,14 @@ def _load_suite(workspace_dir: str) -> _CanonicalSuite | str | None:
     compile_commands = _declared_commands(path, document, "compile_command")
     if isinstance(compile_commands, str):
         return compile_commands
-    compile_timeout = _declared_timeout(path, document, "compile_timeout", ARENA_DEFAULT_COMPILE_TIMEOUT_SEC)
+    compile_timeout = _declared_timeout(path, document, "compile_timeout", DEFAULT_COMPILE_TIMEOUT_SEC)
     if isinstance(compile_timeout, str):
         return compile_timeout
 
     correctness_commands = _declared_commands(path, document, "correctness_command")
     if isinstance(correctness_commands, str):
         return correctness_commands
-    correctness_timeout = _declared_timeout(
-        path, document, "correctness_timeout", ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC
-    )
+    correctness_timeout = _declared_timeout(path, document, "correctness_timeout", DEFAULT_CORRECTNESS_TIMEOUT_SEC)
     if isinstance(correctness_timeout, str):
         return correctness_timeout
 
@@ -183,7 +182,7 @@ def _runnable_suite(workspace_dir: str, kernel_backend: str) -> _CanonicalSuite 
 async def _start_command(command: str, workspace_dir: str, request_id: str) -> asyncio.subprocess.Process:
     """Start one suite command in its own session, tagged with the suite's request id.
 
-    The command is a shell line from the workspace's protected ``config.yaml``, run through the shell as the arena does.
+    The command is a shell line from the workspace's protected ``config.yaml``, run through the shell.
     """
     return await asyncio.create_subprocess_shell(
         command,
@@ -201,7 +200,7 @@ async def _run_canonical_suite(
     timeout_cap_sec: int,
     kernel_backend: str = "",
 ) -> CanonicalCorrectnessResult:
-    """Run the arena's Step 1 then Step 2 and stop at the first failure."""
+    """Run compilation then correctness and stop at the first failure."""
     suite = _runnable_suite(workspace_dir, kernel_backend)
     if isinstance(suite, CanonicalCorrectnessResult):
         return suite
@@ -271,9 +270,7 @@ async def accept_candidate(
     kernel_backend: str = "",
 ) -> CanonicalCorrectnessResult:
     """Judge a candidate every other gate has already accepted."""
-    print(
-        f"  [canonical] Running the arena's acceptance suite (compilation, then correctness) for {candidate_label}..."
-    )
+    print(f"  [canonical] Running the acceptance suite (compilation, then correctness) for {candidate_label}...")
     result = await _run_canonical_suite(
         workspace_dir,
         timeout_cap_sec=timeout_cap_sec,
