@@ -50,11 +50,11 @@ class Upstream:
         try:
             return getattr(importlib.import_module(self.module), name)
         except (ImportError, AttributeError) as exc:
-            pytest.fail(
+            raise pytest.fail.Exception(
                 f"upstream producer {self.module}.{name} is gone ({exc}): re-point this fixture in "
                 "src/hyperloom/inspector/tests/producers.py; no Inspector contract is known to be broken",
                 pytrace=False,
-            )
+            ) from exc
 
 
 _PATHS = Upstream("hyperloom.inference_optimizer.session.paths")
@@ -86,7 +86,10 @@ def watch(session_dir: Path, *, replay: bool = False) -> Any:
 
 
 class RecordingDict(dict):
-    """A dict that records every key read from it, so a test can list the keys an Inspector reader asks for."""
+    """A dict that records every key read from it, so a test can list the keys an Inspector reader asks for.
+
+    Equality stays the dict's: which keys were read is bookkeeping, not part of the value.
+    """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

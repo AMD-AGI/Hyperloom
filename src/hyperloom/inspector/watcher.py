@@ -23,6 +23,7 @@ counted and priced by the built-in price sheet (:mod:`hyperloom.inspector.price_
 from __future__ import annotations
 
 import bisect
+import contextlib
 import glob
 import json
 import logging
@@ -34,13 +35,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.session.session_paths import sbd_v6_timeline_dir, session_failures_dir, state_path
+from hyperloom.inference_optimizer.session.optimization_journal import journal_path
+from hyperloom.inference_optimizer.session.session_paths import (
+    conversations_path,
+    llm_calls_path,
+    manifest_path,
+    optimizer_lock_path,
+    pod_history_path,
+    runs_dir,
+    runs_root,
+    sbd_v6_timeline_dir,
+    session_failures_dir,
+    state_path,
+)
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
 from hyperloom.inspector.collectors import (
     ENDED_STATES,
     ChangedFiles,
     CoordinatorDb,
+    GpuMetricsError,
     JsonlTail,
     container_memory,
     coordinator_db,
@@ -51,6 +65,7 @@ from hyperloom.inspector.collectors import (
     read_json,
     resolve_inside,
     specialist_turn,
+    warn_once,
 )
 from hyperloom.inspector.history import MetricsHistory
 from hyperloom.inspector.redact import redact
@@ -60,9 +75,7 @@ log = logging.getLogger(__name__)
 
 _METRICS_STREAM = "metrics"
 STREAMS = ("event", "llm_call", "journal", _METRICS_STREAM, "benchmark")
-# Folders of a session directory and the task kind and state the watcher looks for.
-_REPORTS_DIR = "reports"
-_RUNS_DIR = "runs"
+# The task kind and state the watcher looks for.
 _BASELINE_KIND = "baseline"
 _RUNNING_STATE = "running"
 _TS_KEYS = ("ts_unix", "ts", "recorded_unix", "completed_at", "started_at", "start_time", "created_at")
@@ -207,10 +220,9 @@ class Watcher:
         self.streams = {name: Stream() for name in STREAMS}
         db_path, self.db_problem = coordinator_db(self.session_dir)
         self.db = CoordinatorDb(db_path)
-        reports = self.session_dir / _REPORTS_DIR
-        self._llm_tail = JsonlTail(reports / "trace" / "llm_calls.jsonl")
+        self._llm_tail = JsonlTail(llm_calls_path(self.session_dir))
         self._timeline_files = ChangedFiles(sbd_v6_timeline_dir(self.session_dir), "*.json")
-        self._benchmarks = ChangedFiles(self.session_dir / _RUNS_DIR, "*/*/**/inferencex_result.json")
+        self._benchmarks = ChangedFiles(runs_root(self.session_dir), "*/*/**/inferencex_result.json")
         self.state: dict = {}
         self.manifest: dict = {}
         self.pod_history: list[dict] = []
@@ -225,6 +237,7 @@ class Watcher:
         self._last_bench = 0.0
         self._last_sample = 0.0
         self.history = history
+        self.gpu_problem: str | None = None
         if history is not None:
             for rec in history.load():
                 self.streams[_METRICS_STREAM].add({k: v for k, v in rec.items() if k != "t"}, rec["t"])
@@ -271,8 +284,8 @@ class Watcher:
         if isinstance(state, dict) and state != self.state:
             self.state, changed = state, True
         if not self.manifest:
-            self.manifest = read_json(self.session_dir / "manifest.json") or {}
-        history = _read_jsonl(self.session_dir / "runtime" / "pod_history.jsonl")
+            self.manifest = read_json(manifest_path(self.session_dir)) or {}
+        history = _read_jsonl(pod_history_path(self.session_dir))
         if len(history) != len(self.pod_history):
             self.pod_history, changed = history, True
         for rec in self._llm_tail.read_new():
@@ -293,9 +306,10 @@ class Watcher:
 
     def _baseline_raw(self, task_id: str) -> Any:
         """The baseline's measured-round result file, which has the percentiles its timeline record lacks."""
-        if Path(task_id).name != task_id:
+        try:
+            runs = runs_dir(self.session_dir, _BASELINE_KIND, task_id)
+        except ValueError:  # an id that is not one directory name under runs/baseline
             return None
-        runs = self.session_dir / _RUNS_DIR / _BASELINE_KIND / task_id
         path = next(iter(sorted(runs.glob("measure_round/*/inferencex_result.json"))), None)
         return read_json(path) if path else None
 
@@ -314,7 +328,7 @@ class Watcher:
         return changed
 
     def _poll_journal(self) -> bool:
-        journal = read_json(self.session_dir / _REPORTS_DIR / "optimization_journal.json")
+        journal = read_json(journal_path(self.session_dir))
         entries = derive.throughput_series(journal if isinstance(journal, dict) else None)
         if len(entries) <= self.journal_seen:
             return False
@@ -359,13 +373,24 @@ class Watcher:
         self._last_sample = now
         if self.optimizer_status().get("host"):
             return False
-        sample = {"memory": container_memory(), "gpus": gpu_metrics()}
+        sample = {"memory": container_memory(), "gpus": self._gpu_sample()}
         stream = self.streams[_METRICS_STREAM]
         stream.add(sample, now)
         stream.trim(_METRIC_SAMPLES)
         if self.history is not None:
             self.history.append({"t": now, **sample})
         return True
+
+    def _gpu_sample(self) -> list[dict]:
+        """The GPUs' readings; none, with the reason kept for a badge, when ``amd-smi`` is there and gave none."""
+        try:
+            gpus = gpu_metrics()
+        except GpuMetricsError as exc:
+            warn_once("inspector: GPU metrics unavailable: %s", exc)
+            self.gpu_problem = str(exc)
+            return []
+        self.gpu_problem = None
+        return gpus
 
     def _update_range(self) -> None:
         # Resource samples can come from the history file and outlive the run, so they don't set the range.
@@ -421,7 +446,7 @@ class Watcher:
         key = (task["task_id"], label)
         if key in self.unit_errors or not label:
             return self.unit_errors.get(key)
-        base = self.session_dir / _RUNS_DIR / str(task.get("kind")) / task["task_id"]
+        base = runs_root(self.session_dir) / str(task.get("kind")) / task["task_id"]
         slot, name = glob.escape(variant_dir_name(label)), glob.escape(label)
         logs = sorted({*base.glob(f"v*_{slot}/**/server.log"), *base.glob(f"{name}_round/**/server.log")})
         error = next((e for e in map(first_exception, logs) if e), None)
@@ -430,7 +455,7 @@ class Watcher:
         return error
 
     def _log_age(self, task: dict) -> float | None:
-        base = self.session_dir / _RUNS_DIR
+        base = runs_root(self.session_dir)
         candidates = [base / str(task.get("kind")) / task["task_id"], base / "specialist" / task["task_id"]]
         mtimes = [m for m in (newest_mtime(p) for p in candidates if p.exists()) if m is not None]
         return time.time() - max(mtimes) if mtimes else None
@@ -465,7 +490,7 @@ class Watcher:
         """Is an optimizer process alive for this session? Only answerable in live mode on the same host."""
         if self.clock.replay:
             return {"alive": None, "reason": "replay"}
-        owner = read_json(self.session_dir / "runtime" / "optimizer.lock")
+        owner = read_json(optimizer_lock_path(self.session_dir))
         last = self.pod_history[-1] if self.pod_history else {}
         owner = owner if isinstance(owner, dict) else last
         host, pid = owner.get("hostname"), owner.get("pid")
@@ -599,7 +624,7 @@ class Watcher:
                 "timeline": self.timeline_view(tasks, clock),
                 "llm": derive.llm_summary(calls),
                 "tokens": self.tokens.view(clock, *self._token_window(clock)),
-                "badges": self._db_badges() + derive.health_badges(summary, tasks, memory),
+                "badges": self._collector_badges() + derive.health_badges(summary, tasks, memory),
                 "artifact_count": len(artifacts),
                 "artifacts_cut_at": artifacts_mod.MAX_FILES if self.artifact_index.truncated else None,
                 "released": released,
@@ -608,10 +633,13 @@ class Watcher:
                 view["streams"] = {name: self.streams[name].upto(n) for name, n in released.items()}
             return redact(view)
 
-    def _db_badges(self) -> list[dict]:
-        """An error badge for each reason the session's database is not read: it is in a private ledger elsewhere, or
-        a read of it failed."""
-        return [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
+    def _collector_badges(self) -> list[dict]:
+        """An error badge for each reason the session's database is not read (it is in a private ledger elsewhere, or a
+        read of it failed), and a warning when the GPUs' readings are missing."""
+        badges = [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
+        if self.gpu_problem:
+            badges.append({"level": "warn", "text": f"GPU metrics unavailable: {self.gpu_problem}"})
+        return badges
 
     def _token_window(self, clock: float) -> tuple[float | None, float | None, float | None]:
         """(cut-off, chart start, chart end). Replay cuts at the clock. Live shows everything from the session
@@ -674,9 +702,9 @@ class Watcher:
         """
         if not call_id and not task_id:
             return None
-        path = self.session_dir / _REPORTS_DIR / "trace" / "conversations.jsonl"
+        path = conversations_path(self.session_dir)
         needle = json.dumps(call_id or task_id)
-        try:
+        with contextlib.suppress(FileNotFoundError):  # no conversations recorded yet
             with path.open("r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     if needle not in line:
@@ -687,8 +715,6 @@ class Watcher:
                         continue
                     if isinstance(rec, dict) and _conversation_matches(rec, call_id, task_id, turn):
                         return redact(rec)
-        except FileNotFoundError:
-            pass
         return self._specialist_turn(task_id, turn) if task_id and turn.isdigit() else None
 
     def _specialist_turn(self, task_id: str, turn: str) -> dict | None:
