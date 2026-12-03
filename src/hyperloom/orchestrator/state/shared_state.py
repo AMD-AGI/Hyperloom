@@ -23,7 +23,7 @@ from hyperloom.common.perf_metric import (
     VERDICT_REVERT,
     axis_of,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     output_tput_of,
     perf_snapshot_from_mapping,
@@ -102,7 +102,7 @@ def resolve_graded_comparison(
             objective = AgentXObjective.P50_INTERACTIVITY
             gain = gain_pct_or_zero(axis_of(cand_perf, objective.metric), axis_of(ref_perf, objective.metric))
             # The chip count divides both sides of each throughput ratio, so the band holds identically per GPU.
-            holds = partial(holds_within_band, cand_perf, ref_perf, noise_pct=noise_pct)
+            holds = partial(guard_holds, cand_perf, ref_perf, noise_pct=noise_pct)
             gates = (
                 (objective.below_threshold, gain >= objective.bar_pct),
                 *((guard.refusal, holds(snapshot_axis(guard.metric))) for guard in objective.guards),

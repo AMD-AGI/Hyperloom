@@ -14,7 +14,7 @@ from hyperloom.common.agentx_objective import AgentXObjective
 from hyperloom.common.perf_metric import (
     VERDICT_KEEP,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     perf_snapshot_from_mapping,
     resolve_grading_anchor_perf,
@@ -148,7 +148,7 @@ def _intvty_guard_refusals(shared_state: Any, bench_result: dict[str, Any]) -> l
     refusals = [
         f"{key} fell outside the {band}"
         for key in axes
-        if not holds_within_band(cand_perf, ref_perf, key, noise_pct=noise_pct)
+        if not guard_holds(cand_perf, ref_perf, key, noise_pct=noise_pct)
     ]
     incomparable = incomparability_reason(cand_perf, ref_perf)
     if incomparable:

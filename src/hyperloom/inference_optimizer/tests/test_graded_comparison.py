@@ -220,12 +220,18 @@ def test_agentx_holds_each_user_s_decode_speed_within_the_band(
     assert (graded.verdict, graded.refused_by) == (verdict, refused_by)
 
 
-def test_agentx_a_candidate_without_a_tpot_breaks_the_decode_speed_guard(native_benchmark, monkeypatch):
+@pytest.mark.parametrize(("anchor_tpot", "candidate_tpot"), [(20.0, None), (None, 20.0)], ids=["candidate", "anchor"])
+def test_agentx_a_side_without_a_tpot_breaks_the_decode_speed_guard(
+    native_benchmark, monkeypatch, anchor_tpot, candidate_tpot
+):
+    """Neither side's missing decode speed reads as 0.0, which the band would let pass."""
     _agentx(monkeypatch, native_benchmark)
-    state = _State(current_best={**_ANCHOR, TPOT_P50_MS: 20.0}, baseline_tput=180.0)
-    graded = resolve_graded_comparison(
-        state, _full_measurement(total=25984.0, output=183.0, intvty=24.0), keep_threshold_pct=2.0
-    )
+    anchor = _ANCHOR if anchor_tpot is None else {**_ANCHOR, TPOT_P50_MS: anchor_tpot}
+    state = _State(current_best=anchor, baseline_tput=180.0)
+    candidate = _full_measurement(total=25984.0, output=183.0, intvty=24.0)
+    if candidate_tpot is not None:
+        candidate = {**candidate, TPOT_P50_MS: candidate_tpot}
+    graded = resolve_graded_comparison(state, candidate, keep_threshold_pct=2.0)
     assert (graded.verdict, graded.refused_by) == (VERDICT_REVERT, "decode_speed_regressed")
 
 
