@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""The inference frameworks a session handles in a way of their own, one module each. Everything else reaches a
+framework through :data:`FRAMEWORKS`, by its name; a framework with no module here needs nothing of its own.
+
+A sandbox does not know its session's framework, so what it applies is every registered framework's."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from hyperloom_multibranch.frameworks.base import FrameworkTraits
+from hyperloom_multibranch.frameworks.sglang import SGLang
+from hyperloom_multibranch.frameworks.vllm import VLLM
+
+FRAMEWORKS: Mapping[str, FrameworkTraits] = {framework.name: framework for framework in (SGLang(), VLLM())}
+
+
+def read_only_components() -> tuple[str, ...]:
+    """The components whose installed package no sandbox command may write, of every framework."""
+    return tuple(component for framework in FRAMEWORKS.values() for component in framework.read_only_components)
+
+
+def sandbox_env(cache_dir: str) -> dict[str, str]:
+    """The variables a sandbox's commands run with for every framework, their caches below ``cache_dir``."""
+    return {
+        name: value for framework in FRAMEWORKS.values() for name, value in framework.sandbox_env(cache_dir).items()
+    }
+
+
+__all__ = ["FRAMEWORKS", "FrameworkTraits", "read_only_components", "sandbox_env"]
