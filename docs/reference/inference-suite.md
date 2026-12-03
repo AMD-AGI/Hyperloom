@@ -4,7 +4,7 @@ myst:
         "description": "Reference for InferenceSuite, the package that resolves a session's base launch and runs every Hyperloom benchmark round: recipe sources, framework checks, launch layers, server lifecycle, staging, the run directory and report.json."
         "keywords": "Hyperloom, InferenceSuite, inference_suite, base launch, recipe, InferenceX, SGLang cookbook, vLLM recipes, ATOM, AgentX, run_round, report.json, staging, lm-eval, GSM8K, AMD GPU, ROCm"
 ---
-# InferenceSuite reference
+# Hyperloom InferenceSuite reference
 
 InferenceSuite (`src/inference_suite/`) resolves a session's base launch and runs
 every benchmark round Hyperloom measures. It builds only on `hyperloom_common` and
@@ -227,7 +227,12 @@ sent), sends those prompts instead through `inference_suite.load.dataset_client`
 one user message each to `/v1/chat/completions`, rendered by the server's chat
 template, at temperature 0 with `max_tokens` the `OSL` and EOS honoured.
 Each pass sends its prompt count from the file's lines, shuffled by its seed and
-cycled, so every arm sends the same requests. A measured round's count is the number
+cycled, so every arm sends the same requests. Only a measured pass sends the file: the
+warmup requests before it and a discarded warmup round send InferenceX's random
+prompts of `ISL` tokens, answered to `OSL`, so the measured pass meets no prompt a
+server that keeps state across requests (a prefix cache, a draft's n-gram table) has
+already answered; the served model's path then needs a tokenizer, as a point without a
+dataset does. A measured round's count is the number
 of prompts in the file, so it sends the whole file once at every concurrency level;
 a point without a dataset sends its concurrency times 10, 5, 3 or 2, fewer the
 longer `ISL` + `OSL`. The count is written
@@ -387,7 +392,7 @@ One round writes one run directory and leaves it unchanged once the round ends.
 | `phase_marks.json` | The instants the round passed from one phase to the next. |
 | `kv_metrics.json`, `agentx_timeline.jsonl` | KV-cache samples and the AgentX request timeline. |
 | `power.json` | Every power reading the node gave over the whole round; see [Power](#power). |
-| `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables.md#checkpoint-prefetch)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables.md#checkpoint-prefetch). |
+| `weight_prefetch.json` | What the checkpoint prefetch did while the server booted, only when `HYPERLOOM_WEIGHT_PREFETCH=1` turned it on: the chosen files, the skip reason, the totals, the bytes read and the unreadable file count; one entry per pass (`pass_log`: why it was read, `first`, `collapse` or `level` with the wait before it (`settle_sec`, `settle_capped`), or `gap` with `gap_bytes`, what it read, whether a drop ended it), one per drop found (`drops`: the rule, `collapse` or `level`, and the sampled cache before and after), the most the sampled cache held (`cache_peak_bytes`, `cache_peak_at`), while no drop was found, its recent samples (`cache_samples_gib`), and the gap rule's last look between passes (`gap`: `fired`, `last_check_at`, `last_reason` one of `already_used`, `no_cgroup_limit`, `gap_below_threshold`, `cache_falling` or `headroom_low`, `gap_bytes`, `headroom_bytes`, and `counts` per reason), and why and when the reads were stopped (`stopped_by`: `weights_loaded` when the log said every rank had ended all the weight loads the launch runs, a speculative server's draft loads included where the launch says how many (which launches do, and which read until ready, is under [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md)), `ready`, or `boot_stopped` when the boot ended without ready; `stopped_at`). See [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md). |
 | `client/` | `stdout.log`, `stderr.log`, `agentx_client.log`, `agentx_prep.log` (and, only while the round runs, `agentx_prep/` and `aiperf_dataset_cache/`), `inferencex_result.json`, `aiperf_artifacts/` (`profile_export.jsonl`, `profile_export_aiperf.json`, `logs/aiperf.log`) and, on an MLPerf round, `mlperf_artifacts/` (the harness's `result_summary.json` and `scores.json`). |
 | `eval/` | `stdout.log`, `stderr.log`, lm-eval's `results_<time>.json`, `hyperloom_eval_probe.json` and `definition.json`. |
 | `profile/` | `torch_trace/`, `capture_traces/`, `graph_capture_profile/` and `capture.json`. |
@@ -491,7 +496,5 @@ An AgentX round's counts are recounted from `profile_export.jsonl`, except
 `context_overflow`: the profiling requests aiperf skipped because the server
 refused them as longer than the context it serves. aiperf keeps those out of the
 export and every metric, so the count is read from its summary,
-`profile_export_aiperf.json`. A report of the first schema,
-`inference-suite-report/1`, still reads, with `context_overflow` `null`; a report
-of it or of `inference-suite-report/2` reads with `dataset_cache_hit` `null`.
+`profile_export_aiperf.json`.
 

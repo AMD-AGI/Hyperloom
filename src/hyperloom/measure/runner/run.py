@@ -53,7 +53,7 @@ from hyperloom.measure.phases import (
 )
 from hyperloom.measure.pins import IMAGE_DIGEST_VAR
 from hyperloom.measure.jit.native.config import store_from_environment
-from hyperloom.measure.jit.native.laying import NamedBuild, NativeLayError, SheetBuilds, sheet_builds
+from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds, sheet_builds
 from hyperloom.measure.jit import serve as jit_serve
 from hyperloom.measure.jit.session import JitCacheSession
 from hyperloom.measure.runner import hardware
@@ -78,11 +78,10 @@ from hyperloom.measure.farm import (
 from hyperloom.measure.runner.jit import (
     JIT_CACHE_ENV,
     STAGING_DIR,
-    ColdStart,
     Surroundings,
     build_session,
     card_arch,
-    cold_start,
+    server_builds,
 )
 from hyperloom.measure.runner.datasets_cache import DatasetsNeeded, datasets_needed, local_datasets_cache
 from hyperloom.measure.runner.import_outcome import clear_import_notes, install_import_watch, refine_imports
@@ -345,7 +344,7 @@ def _prepend_base_bins(environ: MutableMapping[str, str]) -> None:
 
 def _sheet_builds(spec: MeasurementSpec, environ: Mapping[str, str]) -> SheetBuilds | None:
     """The native builds the sheet names, read from the store this runner's environment names."""
-    named = tuple(NamedBuild(b.root_id, b.key, b.manifest_sha256) for b in spec.environment.builds)
+    named = spec.environment.builds
     return sheet_builds(named, store_from_environment(environ) if named else None, spec.image.digest)
 
 
@@ -382,7 +381,6 @@ def _call(ctx: _Context, spec: MeasurementSpec, points: list[Path], inferencex: 
         session_facts=SessionFacts(inferencex_path=str(inferencex), staging=ctx.staging, base_launch=p.base_launch),
         attachments=_case_attachments(spec),
         phases=ctx.phases,
-        short_prompts=p.short_prompts,
         long_context=p.long_context,
         checkpoint=p.checkpoint,
     )
@@ -628,20 +626,9 @@ def _own_directories(
     return dataclasses.replace(call, env_overrides={**call.env_overrides, **own})
 
 
-def _cold_start_timing(cold: ColdStart) -> dict[str, float]:
-    """The two parts of a start the result states beside its phases, when the server's logs gave them."""
-    timing = {}
-    if cold.logs:
-        timing["jit_compile_sec"] = round(cold.builds.compile_seconds, 3)
-    if cold.model_load_sec is not None:
-        timing["model_load_sec"] = cold.model_load_sec
-    return timing
-
-
 def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     raw = spec_path.read_bytes()
-    received = time.time()
-    ctx.phases.begin(PREFLIGHT, at=received)
+    ctx.phases.begin(PREFLIGHT)
     spec = _parse(raw)
     visible = _visible(ctx.environ)
     _check_runs_on_inference_suite(spec)
@@ -683,15 +670,15 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
     write_rounds(ctx.files, outcome)
     document = _outcome_document(outcome, timed_out)
     files = _inventory(ctx, spec, document)
-    cold = cold_start(ctx.files)
-    report = None if session is None else session.report(cold.builds)
+    builds = server_builds(ctx.files)
+    report = None if session is None else session.report(builds)
     if report is not None:
         ctx.notes.extend(report.notes)
-    timing = _timing(ctx, received, cold)
+    timing = {"phases": manifest_document(ctx.phases.finish())}
     _write_bundle(
         ctx,
         _Signed(spec, raw, key),
-        refine_imports(refine_outcome(document, session, cold.builds), farm),
+        refine_imports(refine_outcome(document, session, builds), farm),
         _Findings(files, facts, changed, timing, visible, surface, None if report is None else report.document()),
     )
 
@@ -708,19 +695,6 @@ def _inventory(ctx: _Context, spec: MeasurementSpec, outcome: dict) -> tuple[Man
         return inventory(ctx.files, max_total_bytes=cap)
     except OutputRejected as exc:
         raise RunnerFailure(exc.error_class, str(exc)) from exc
-
-
-def _timing(ctx: _Context, received: float, cold: ColdStart) -> dict[str, object]:
-    """The result's timing: when the run started, received its spec and finished, its phases, which end now, and the
-    two parts of its cold start."""
-    return {
-        "runner_started_unix": ctx.started,
-        "spec_received_unix": received,
-        "server_ready_unix": None,
-        "finished_unix": time.time(),
-        "phases": manifest_document(ctx.phases.finish()),
-        **_cold_start_timing(cold),
-    }
 
 
 def _unix_time(ctx: _Context, name: str) -> float | None:

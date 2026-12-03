@@ -58,7 +58,6 @@ from .._subprocess_kill import (
     session_deadline_to_remaining_sec,
 )
 from .config import (
-    CHECK_SERVER_PHASE,
     _GPU_MASK_ENV,
     _PORT_ENV,
     _RUN_PHASE_ENV,
@@ -122,8 +121,8 @@ class SuiteRoute:
 class SuiteRound:
     """One round of an attempt: the point it runs, the directory it writes below, and how it holds the server.
 
-    ``warmup`` marks a discarded round, which draws its prompts with the warmup seed so it cannot prime the measured
-    round's prefix cache. ``boot_only`` marks a round that only brings the server up, running the point as a
+    ``warmup`` marks a discarded round, which draws its prompts with the warmup seed, and a fixed one sends InferenceX's
+    random prompts in place of the point's dataset, so it cannot prime what the measured round sends. ``boot_only`` marks a round that only brings the server up, running the point as a
     ``HYPERLOOM_RUN_PHASE=server`` point: no load and no eval. ``env_drop`` names host variables the round's server and client do not inherit.
     ``checkpoint`` stops an AgentX round that trails its reference; its ruling lands in ``round_dir``.
     """
@@ -172,12 +171,8 @@ def _round_point(config_path: Path, cards: int) -> Mapping[str, object]:
 
 
 def _server_phase_point(document: Mapping[str, object]) -> Mapping[str, object]:
-    """``document`` as a boot round runs it: a server-only phase, unless it boots the check server, itself a boot."""
     bench = _bench(document)
-    envs = _envs(bench)
-    if str(envs.get(_RUN_PHASE_ENV, "")).lower() == CHECK_SERVER_PHASE:
-        return document
-    return {**document, "benchmark": {**bench, "envs": {**envs, _RUN_PHASE_ENV: _SERVER_ONLY_PHASE}}}
+    return {**document, "benchmark": {**bench, "envs": {**_envs(bench), _RUN_PHASE_ENV: _SERVER_ONLY_PHASE}}}
 
 
 def staged_tool_cache() -> Path:
@@ -305,7 +300,7 @@ def run_suite_round(route: SuiteRoute, request: SuiteRound, *, on_poll: Callable
     except ConfigError as exc:
         raise _refused_at(FailedStep.CONFIG_INVALID, str(exc)) from exc
     if request.warmup and config.fixed is not None:
-        config = replace(config, fixed=replace(config.fixed, seed=WARMUP_SEED))
+        config = replace(config, fixed=replace(config.fixed, seed=WARMUP_SEED, dataset=None))
     if request.warmup and config.agentx is not None:
         config = replace(config, agentx=replace(config.agentx, seed=WARMUP_SEED, warmup_seed=WARMUP_SEED))
     checkpoint = None

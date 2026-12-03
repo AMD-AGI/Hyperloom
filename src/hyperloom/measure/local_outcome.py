@@ -15,7 +15,6 @@ from hyperloom.measure import log_causes
 from hyperloom.measure.accuracy import read_accuracy
 from hyperloom.measure.boot_watch import BOOT_CANCEL_REASON, BootGuard
 from hyperloom.measure.failures import FailureClassification, FailureEvidence, StepFailure, classify_test_failure
-from hyperloom.measure.long_context.held import HeldAnswers
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.round_marks import ROLE_WARMUP, step_failure
@@ -62,9 +61,7 @@ class Run:
     boot: BootGuard | None = None
     #: Where the test's phases are stamped: the caller's recorder when the call carries one, else the backend's own.
     phases: PhaseRecorder = field(default_factory=PhaseRecorder)
-    #: What the accuracy checks left on the test's own server before its teardown; ``None`` until they ran there.
-    held: HeldAnswers | None = None
-    #: Whether the long-context check wrote its outputs on a server (or why a check server gave none).
+    #: Whether the long-context check ran on the test's held server and wrote its outputs there.
     long_context_ran: bool = False
     #: The second tracer that traces the test's server (a profile's); ``None`` when it runs untraced.
     traced: _Tracer | None = None

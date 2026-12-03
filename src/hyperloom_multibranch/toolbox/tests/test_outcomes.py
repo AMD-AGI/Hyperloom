@@ -39,8 +39,7 @@ async def test_outcome_waits_for_the_result_and_returns_it(tmp_path: Path) -> No
 
 async def test_outcome_of_a_finished_test_returns_at_once(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     assert (await asyncio.wait_for(rig.toolbox.outcome(request_id), 1)).request_id == request_id
 
 

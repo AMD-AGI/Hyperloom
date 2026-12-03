@@ -161,9 +161,9 @@ def _kernel_exit(inputs: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
                 "reason": str(pending.get("controller_reason") or ""),
             }
         if not work_pending:
-            if pending.get("geak_status") == _phase_state.GEAK_STATUS_ERROR:
+            if pending.get("geak_status") in (_phase_state.GEAK_STATUS_ERROR, _phase_state.GEAK_STATUS_TIMEOUT):
                 return "kernel_geak_failed", {
-                    "geak_status": _phase_state.GEAK_STATUS_ERROR,
+                    "geak_status": pending["geak_status"],
                     "error_class": pending.get("geak_error_class"),
                     "error": pending.get("geak_error"),
                 }

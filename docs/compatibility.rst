@@ -18,13 +18,9 @@ Hyperloom compatibility matrix
 
    <a href="https://github.com/AMD-AGI/GEAK"><i class="fab fa-github"></i></a>
 
-.. |intellikit-github| raw:: html
+.. |kernelforge-github| raw:: html
 
-   <a href="https://github.com/AMDResearch/intellikit"><i class="fab fa-github"></i></a>
-
-.. |agent-kernel-arena-github| raw:: html
-
-   <a href="https://github.com/AMD-AGI/AgentKernelArena"><i class="fab fa-github"></i></a>
+   <a href="https://github.com/AMD-AGI/Hyperloom/tree/main/src/kernelforge"><i class="fab fa-github"></i></a>
 
 This topic lists the hardware, inference frameworks, and container images that
 Hyperloom is validated against.
@@ -43,7 +39,8 @@ The following table lists the minimum requirements for running Hyperloom.
 +=====================+========================================================+
 | AMD Instinct™ GPU   | MI300X, MI325X, MI355X                                 |
 +---------------------+--------------------------------------------------------+
-| AMD Radeon™ GPU     | Radeon AI PRO R9700 (gfx1201), vLLM and llama.cpp;     |
+| AMD Radeon™ GPU     | Radeon AI PRO R9700 (gfx1201), vLLM, SGLang, llama.cpp;|
+|                     | Radeon AI PRO R9600D (gfx1201), vLLM and SGLang;       |
 |                     | Radeon PRO W7900D (gfx1100), vLLM and llama.cpp        |
 +---------------------+--------------------------------------------------------+
 | Operating System    | Ubuntu 24.04 (recommended); Ubuntu 22.04 (legacy)      |
@@ -62,6 +59,10 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 
 .. note::
+
+  The R9700 and R9600D SGLang entries and the R9600D vLLM entry are based on
+  downstream single-GPU runs of Qwen3.5-9B in BF16 at concurrency 15. These runs
+  do not validate this revision on both boards or cover other workloads.
 
   Hyperloom keeps no list of supported GPUs. It reads each card's architecture,
   compute units, memory and clocks from ``amd-smi static`` at session start, so
@@ -84,19 +85,18 @@ The following table lists the validated Hyperloom version and component combinat
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 | Hyperloom version | Component                 | GPU                    | ROCm version                       | Ubuntu        | Python      | GitHub                      |
 +===================+===========================+========================+====================================+===============+=============+=============================+
-| 1.2.0             | `TraceLens 1.0.0`_        | Hardware-agnostic      | No dependency                      | OS-independent| >= 3.6      | |tracelens-github|          |
+| 1.2.0             | `TraceLens 1.1.0`_        | Hardware-agnostic      | No dependency                      | OS-independent| >= 3.6      | |tracelens-github|          |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `GEAK 4.0.0`_             | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
+|                   | `GEAK 4.3.0`_             | MI300X, MI325X, MI355X | 6.4.x, 7.0.x, 7.1.x, 7.2.x, 10.0.0 | 22.04, 24.04  | 3.8, 3.12   | |geak-github|               |
+|                   |                           | Radeon AI PRO R9700,   |                                    |               |             |                             |
+|                   |                           | Radeon AI PRO R9600D,  |                                    |               |             |                             |
+|                   |                           | Strix Halo             |                                    |               |             |                             |
 +                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `IntelliKit 0.1.1`_       | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |intellikit-github|         |
-+                   +---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
-|                   | `AgentKernelArena 0.2.0`_ | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |agent-kernel-arena-github| |
+|                   | KernelForge 1.2.0         | MI300X, MI325X, MI355X | 7.2.x, 10.0.0                      | 22.04, 24.04  | >= 3.10     | |kernelforge-github|        |
 +-------------------+---------------------------+------------------------+------------------------------------+---------------+-------------+-----------------------------+
 
-.. _TraceLens 1.0.0: https://rocm.docs.amd.com/projects/tracelens/en/docs-1.0.0/
-.. _GEAK 4.0.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.0.0/
-.. _IntelliKit 0.1.1: https://rocm.docs.amd.com/projects/intellikit/en/docs-0.1.1/
-.. _AgentKernelArena 0.2.0: https://rocm.docs.amd.com/projects/agent-kernel-arena/en/docs-0.2.0/
+.. _TraceLens 1.1.0: https://rocm.docs.amd.com/projects/tracelens/en/docs-1.1.0/
+.. _GEAK 4.3.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.3.0/
 
 .. note::
 

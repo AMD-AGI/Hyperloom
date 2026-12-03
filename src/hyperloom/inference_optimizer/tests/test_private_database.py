@@ -69,8 +69,7 @@ def own_tmp(tmp_path, monkeypatch) -> Path:
 
 
 def _write(connection: SqliteConnection, value: str) -> None:
-    connection.raw.execute("CREATE TABLE IF NOT EXISTS leftover (value TEXT)")
-    connection.raw.execute("INSERT INTO leftover VALUES (?)", (value,))
+    connection.raw.execute("INSERT INTO cursors VALUES (?, 0)", (value,))
 
 
 def _tree(root: Path) -> dict[str, tuple[int, bytes | None]]:
@@ -536,8 +535,7 @@ def test_a_second_account_resumes_with_a_database_of_its_own_and_the_first_is_ne
             + textwrap.dedent(
                 """
                 connection = SqliteConnection(shared_db_path_for(session), file_mode=0o664)
-                connection.raw.execute("CREATE TABLE leg (name TEXT)")
-                connection.raw.execute("INSERT INTO leg VALUES ('first')")
+                connection.raw.execute("INSERT INTO cursors VALUES ('first', 0)")
                 connection.raw.close()
                 """
             ),
@@ -554,8 +552,7 @@ def test_a_second_account_resumes_with_a_database_of_its_own_and_the_first_is_ne
             f"""
             where = private_db_path_for(session)
             connection = SqliteConnection(where, file_mode=0o600)
-            connection.raw.execute("CREATE TABLE leg (name TEXT)")
-            connection.raw.execute("INSERT INTO leg VALUES ({_SECRET!r})")
+            connection.raw.execute("INSERT INTO cursors VALUES ({_SECRET!r}, 0)")
             connection.raw.close()
             print(json.dumps({{"where": str(where)}}))
             """,
@@ -575,7 +572,7 @@ def test_a_second_account_resumes_with_a_database_of_its_own_and_the_first_is_ne
             import errno
             kept = db_path_for(session)
             connection = SqliteConnection(kept, file_mode=0o664)
-            rows = connection.raw.execute("SELECT name FROM leg").fetchall()
+            rows = connection.raw.execute("SELECT agent FROM cursors").fetchall()
             connection.raw.close()
             try:
                 open({str(second_database)!r}, "rb")
@@ -644,12 +641,11 @@ _SWAPPER = textwrap.dedent(
 
 _OPENER = """
 rows = 0
-for _ in range(40):
+for attempt in range(40):
     where = private_db_path_for(session)
     connection = SqliteConnection(where, journal_mode="DELETE", file_mode=0o600)
-    connection.raw.execute("CREATE TABLE IF NOT EXISTS leg (value TEXT)")
-    connection.raw.execute("INSERT INTO leg VALUES (?)", ({secret!r},))
-    rows = connection.raw.execute("SELECT count(*) FROM leg").fetchone()[0]
+    connection.raw.execute("INSERT INTO cursors VALUES (?, ?)", ({secret!r} + str(attempt), attempt))
+    rows = connection.raw.execute("SELECT count(*) FROM cursors").fetchone()[0]
     connection.raw.close()
     if not os.path.exists({marker!r}):
         Path({marker!r}).write_text(str(where))

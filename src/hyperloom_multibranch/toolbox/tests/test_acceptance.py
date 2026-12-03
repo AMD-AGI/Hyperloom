@@ -163,8 +163,7 @@ async def test_a_profile_or_repro_test_that_asks_for_accuracy_is_refused_and_nev
 async def test_a_repro_test_is_accepted_without_accuracy_whatever_the_workload(tmp_path: Path) -> None:
     rig = build(tmp_path)  # an InferenceX campaign: a repro is not a purpose the gate reads accuracy from
     case = AttachmentRef("case-1", "dir", "a" * 64)
-    request_id = await rig.toolbox.submit_test(req(kind=TestKind.REPRO, purpose=Purpose.REPRO, attachments=(case,)))
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req(kind=TestKind.REPRO, purpose=Purpose.REPRO, attachments=(case,)))
     ran = next(j for j in rig.executor.jobs if j.request.request_id == request_id)
     assert ran.request.kind is TestKind.REPRO and ran.request.accuracy is False and ran.request.attachments == (case,)
 
@@ -175,8 +174,7 @@ async def test_a_repro_test_is_accepted_without_accuracy_whatever_the_workload(t
 async def _accepted_accuracy(rig, request) -> tuple[bool, bool]:
     """(the accuracy flag the submit log recorded, the flag the executor received)."""
 
-    request_id = await rig.toolbox.submit_test(request)
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(request)
     logged = next(e for e in rig.toolbox._log.entries() if e.request_id == request_id)
     ran = next(j for j in rig.executor.jobs if j.request.request_id == request_id)
     return bool(logged.request["accuracy"]), ran.request.accuracy
@@ -348,8 +346,8 @@ def test_a_plain_explore_skips_accuracy_and_its_request_records_the_skip_when_ex
     assert accepted.accuracy is False
 
 
-def test_an_explore_that_adopts_a_lead_with_the_consistency_check_still_runs_accuracy() -> None:
-    request = req(purpose=Purpose.EXPLORE, consistency_check=True)
+def test_an_explore_that_forces_the_long_context_check_still_runs_accuracy() -> None:
+    request = req(purpose=Purpose.EXPLORE, long_context_check=True)
 
     assert _skipping_explore().with_required_accuracy(request).accuracy is True
 
