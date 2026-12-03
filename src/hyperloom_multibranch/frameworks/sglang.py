@@ -16,6 +16,12 @@ from inference_suite.frameworks import Framework
 
 #: SGLang's JIT kernel cache, below a sandbox's local directory.
 JIT_CACHE_DIRNAME = "sglang-jit"
+#: The native component SGLang's images build from the checkout they install SGLang from.
+IMAGE_COMPONENT = "sgl_kernel"
+#: Where SGLang's images keep that checkout.
+IMAGE_CHECKOUT = Path("/sgl-workspace/sglang")
+#: The variable naming :data:`IMAGE_COMPONENT`'s upstream commit for an image that names none.
+COMMIT_ENV = "HYPERLOOM_BUILD_SGLANG_REF"
 
 
 class SGLang(FrameworkTraits):
@@ -25,9 +31,10 @@ class SGLang(FrameworkTraits):
         # The Qwen3.8 monokernel replaces ReplaySSM's linear-attention spec path, whose server asserts with both on.
         "SGLANG_ENABLE_QWEN4_MONOKERNEL": ("--enable-linear-replayssm-spec",),
     }
-    image_component = "sgl_kernel"
-    image_checkout = Path("/sgl-workspace/sglang")
-    commit_env = "HYPERLOOM_BUILD_SGLANG_REF"
+    image_component = IMAGE_COMPONENT
+    distribution = Framework.SGLANG.value
+    image_checkout = IMAGE_CHECKOUT
+    commit_env = COMMIT_ENV
 
     # SGLang looks every prompt token up.
     prefix_cache_counters = ("prompt_tokens_total", "cached_tokens_total")
@@ -61,4 +68,4 @@ class SGLang(FrameworkTraits):
         return {SGLANG_JIT_CACHE_ENV: str(local_dir / JIT_CACHE_DIRNAME)}
 
 
-__all__ = ["JIT_CACHE_DIRNAME", "SGLang"]
+__all__ = ["COMMIT_ENV", "IMAGE_CHECKOUT", "IMAGE_COMPONENT", "JIT_CACHE_DIRNAME", "SGLang"]

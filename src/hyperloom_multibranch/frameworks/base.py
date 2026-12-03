@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path, PurePath
+from types import MappingProxyType
 from typing import ClassVar
 
 from inference_suite.frameworks import Framework
@@ -17,13 +18,13 @@ from inference_suite.frameworks import Framework
 class FrameworkTraits:
     """One inference framework as a session handles it."""
 
-    #: The framework, as a session's workload names it.
+    #: The framework, as a session's workload names it; the defaults a framework with no module gets carry none.
     name: ClassVar[Framework]
     #: The components, as ``COMPONENT_LAYOUTS`` names them, whose installed package a sandbox's commands may not write.
     read_only_components: ClassVar[tuple[str, ...]] = ()
     #: The server flags a variable of the framework's needs off, by the variable: a server run with the variable set
     #: (to anything but off) runs without them.
-    flag_conflicts: ClassVar[Mapping[str, tuple[str, ...]]] = {}
+    flag_conflicts: ClassVar[Mapping[str, tuple[str, ...]]] = MappingProxyType({})
     #: The counters of a round's ``kv_metrics.json`` that split the prompt tokens the server looked up in its prefix
     #: cache from those it found there, in that order; ``None`` when it records no such pair.
     prefix_cache_counters: ClassVar[tuple[str, str] | None] = None
@@ -33,13 +34,16 @@ class FrameworkTraits:
     #: The native component, as ``RECIPE_FACTORIES`` names it, built from the upstream whose commit the framework's
     #: package an image installs names (its recipe's commit source is ``CommitSource.IMAGE_DIST``); ``None`` for none.
     image_component: ClassVar[str | None] = None
+    #: The distribution an image installs the framework's package as, whose record names :attr:`image_component`'s
+    #: upstream commit; ``None`` for none.
+    distribution: ClassVar[str | None] = None
     #: Where the framework's images keep the checkout its package is installed from; ``None`` where they keep none.
     image_checkout: ClassVar[Path | None] = None
     #: The variable naming :attr:`image_component`'s upstream commit for an image that names none.
     commit_env: ClassVar[str | None] = None
     #: The server flags that set the served weights' precision, by the name a change of one is reported under, each
     #: with the framework's spellings of it.
-    weight_precision_flags: ClassVar[Mapping[str, tuple[str, ...]]] = {}
+    weight_precision_flags: ClassVar[Mapping[str, tuple[str, ...]]] = MappingProxyType({})
     #: The server flags, with other uses, whose JSON value overrides the model's config.
     config_override_flags: ClassVar[tuple[str, ...]] = ()
     #: The server options that are a strict prefix of a weight-precision spelling: argparse reads each as itself,

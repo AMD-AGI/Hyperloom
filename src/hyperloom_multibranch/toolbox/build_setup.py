@@ -54,7 +54,7 @@ from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
 from hyperloom.measure.runner.native.builder import BUILD_PYTHON_ENV
 from hyperloom.measure.runner.native.recipes import native_recipes
 from hyperloom.measure.runner.native.session import pinned_checkouts
-from hyperloom_multibranch.frameworks import FRAMEWORK_TRAITS
+from hyperloom_multibranch.frameworks.sglang import COMMIT_ENV, IMAGE_CHECKOUT, IMAGE_COMPONENT
 from hyperloom_multibranch.toolbox.build_preflight import (
     FULL_COMMIT,
     IMAGE_CHECKOUTS,
@@ -75,7 +75,6 @@ from hyperloom_multibranch.toolbox.native_builds import (
     BUILDER_IMAGE_ENV,
     named_commits,
 )
-from inference_suite.frameworks import Framework
 
 __all__ = ["BuildSetup", "SetupError", "main", "host_problems", "set_up"]
 
@@ -88,8 +87,6 @@ _ENV_FILE = "build.env"
 #: What each step says of what it found: made now, or already in place and left as it is.
 _CREATED, _KEPT = "created", "kept"
 _QUIET = "--quiet"
-#: The framework whose image commit ``--sglang-ref`` and ``--sglang-repo`` override.
-_SGLANG = FRAMEWORK_TRAITS[Framework.SGLANG]
 
 
 class SetupError(Exception):
@@ -212,7 +209,7 @@ def _framework(setup: BuildSetup) -> dict[str, str]:
 def _clones(setup: BuildSetup) -> list[_Clone]:
     """The checkout of each upstream the image installs (``--sglang-ref`` and ``--sglang-repo`` override sglang's)."""
     own = dict(setup.image_checkouts)
-    component = _SGLANG.image_component
+    component = IMAGE_COMPONENT
     if setup.sglang_repo and Path(setup.sglang_repo).is_dir():
         own[component] = Path(setup.sglang_repo)
     clones = {
@@ -276,9 +273,9 @@ def _environment(setup: BuildSetup, clones: Sequence[_Clone]) -> dict[str, str]:
     }
     if setup.builder_image:
         variables[BUILDER_IMAGE_ENV] = setup.builder_image
-    overridden = [clone.ref for clone in clones if clone.component == _SGLANG.image_component]
+    overridden = [clone.ref for clone in clones if clone.component == IMAGE_COMPONENT]
     if overridden and (setup.sglang_ref or setup.sglang_repo):
-        variables[_SGLANG.commit_env] = overridden[0]
+        variables[COMMIT_ENV] = overridden[0]
     return variables
 
 
@@ -355,7 +352,7 @@ def _parser() -> argparse.ArgumentParser:
         "--sglang-ref",
         help="the image's sglang commit: a full id, or a name the local checkout resolves (default: read from the image)",
     )
-    parser.add_argument("--sglang-repo", help=f"where to clone sglang from (default: {_SGLANG.image_checkout})")
+    parser.add_argument("--sglang-repo", help=f"where to clone sglang from (default: {IMAGE_CHECKOUT})")
     parser.add_argument(
         "--framework-repo",
         type=Path,

@@ -61,7 +61,6 @@ from hyperloom.measure.jit.native.config import BuildStoreConfigError
 from hyperloom.measure.runner.native.isolated import NOBODY, SOURCE_ROOT, account_problem, compile_bwrap, unisolated
 from hyperloom.orchestrator.trace_analysis import TRACELENS_REF
 from hyperloom_multibranch.frameworks import image_components
-from inference_suite.frameworks import framework_facts
 
 __all__ = [
     "FULL_COMMIT",
@@ -189,7 +188,7 @@ def image_upstreams(image_root: Path, checkouts: Mapping[str, Path] = IMAGE_CHEC
     checkout in ``checkouts``. A component none of them names is left out."""
     found = []
     for component, framework in image_components().items():
-        installed = _installed_upstream(image_root, component, framework_facts(framework.name).python_package)
+        installed = _installed_upstream(image_root, component, framework.distribution)
         own = checkouts.get(component)
         head = git_head(own) if installed is None and own is not None and own.is_dir() else None
         if head is not None:
@@ -393,7 +392,7 @@ def sources_problems(site: PreflightSite, upstreams: Sequence[ImageUpstream]) ->
     """Whether ``HYPERLOOM_BUILD_SOURCES`` holds the checkouts of ``upstreams``, the image's (see the module)."""
     if not upstreams:
         frameworks = image_components().values()
-        distributions = [framework_facts(framework.name).python_package for framework in frameworks]
+        distributions = [framework.distribution for framework in frameworks]
         envs = [framework.commit_env for framework in frameworks if framework.commit_env]
         names, checkouts, refs = (
             " or ".join(map(str, items)) for items in (distributions, IMAGE_CHECKOUTS.values(), envs)

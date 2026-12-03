@@ -53,7 +53,7 @@ def sandbox_env(local_dir: PurePath) -> dict[str, str]:
 
 def framework_traits(framework: str) -> FrameworkTraits:
     """The traits of ``framework`` as a workload or a reference names it: the defaults for a framework with no module
-    here, or a name no framework has."""
+    here, or a name no framework has, which carry no :attr:`~FrameworkTraits.name`."""
     # A Framework is a str, so the name finds its member.
     return FRAMEWORK_TRAITS.get(framework, _UNREGISTERED)
 

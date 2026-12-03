@@ -23,6 +23,7 @@ class VLLM(FrameworkTraits):
     read_only_components = ("vllm",)
     prefix_cache_counters = ("prefix_cache_queries", "prefix_cache_hits")
     image_component = "vllm"
+    distribution = Framework.VLLM.value
     weight_precision_flags = {
         "--quantization": ("--quantization", "-q"),
         "--quantization-config": ("--quantization-config",),
