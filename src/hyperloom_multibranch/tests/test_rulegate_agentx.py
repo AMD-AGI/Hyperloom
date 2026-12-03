@@ -26,6 +26,7 @@ from hyperloom_multibranch.rulegate.agentx import (
     TOTAL_BELOW_THRESHOLD,
     AgentXObjective,
     compare,
+    Against,
     confirm,
 )
 from hyperloom_multibranch.rulegate.decision import Action, decide
@@ -189,7 +190,7 @@ def test_the_error_rate_bar_blocks_a_gain_and_fails_the_accuracy_gate():
 )
 def test_a_retest_settles_a_blocked_gain(retest, verdict, refused_by):
     first = compare({**PARENT, **P90_BROKEN}, PARENT, "r1", P50)
-    judgement = confirm(first, {**PARENT, **retest}, PARENT, "r2", P50)
+    judgement = confirm(first, {**PARENT, **retest}, Against(PARENT), "r2", P50)
     assert judgement.verdict is verdict
     assert judgement.refused_by == refused_by
     assert judgement.request_ids == ("r1", "r2")
@@ -198,7 +199,7 @@ def test_a_retest_settles_a_blocked_gain(retest, verdict, refused_by):
 
 def test_only_a_provisional_judgement_is_retested():
     with pytest.raises(ValueError, match="provisional"):
-        confirm(compare({**PARENT, GRADED_INTVTY_P50: 104.0}, PARENT, "r1", P50), PARENT, PARENT, "r2", P50)
+        confirm(compare({**PARENT, GRADED_INTVTY_P50: 104.0}, PARENT, "r1", P50), PARENT, Against(PARENT), "r2", P50)
 
 
 def test_a_pair_missing_a_comparability_input_counts_as_regressed():
@@ -287,7 +288,7 @@ def test_more_failed_requests_refuse_unless_the_unserved_count_shows_none_more(c
 )
 def test_a_total_throughput_gain_the_p50_guard_held_back_is_retested(retest, verdict):
     first = compare({**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, GRADED_INTVTY_P50: 94.0}, PARENT, "r1", TOTAL)
-    judgement = confirm(first, {**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, **retest}, PARENT, "r2", TOTAL)
+    judgement = confirm(first, {**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, **retest}, Against(PARENT), "r2", TOTAL)
     assert first.verdict is Verdict.NEEDS_CONFIRM
     assert (judgement.verdict, judgement.refused_by) == (verdict, ("p50_regressed",))
     assert judgement.threshold_pct == pytest.approx(2.0)
@@ -303,7 +304,7 @@ def test_the_checkpoint_median_is_recorded_so_a_committed_candidate_is_the_next_
 def test_a_retest_averages_the_checkpoint_median_like_every_recorded_axis():
     first = compare({**PARENT, **P90_BROKEN, GRADED_INTVTY_P50_CHECKPOINT: 50.0}, PARENT, "r1", P50)
     retest = {**PARENT, GRADED_INTVTY_P50: 105.0, GRADED_INTVTY: 74.0, GRADED_INTVTY_P50_CHECKPOINT: 54.0}
-    judgement = confirm(first, retest, PARENT, "r2", P50)
+    judgement = confirm(first, retest, Against(PARENT), "r2", P50)
     assert judgement.recorded_value[GRADED_INTVTY_P50_CHECKPOINT] == pytest.approx(52.0)
 
 
@@ -350,10 +351,10 @@ def test_a_child_of_the_root_is_held_to_the_root_by_the_floor_and_to_its_parent_
 def test_a_retest_below_the_root_again_blocks_the_gain():
     candidate = {**SLIPPED, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}
     first = compare(candidate, SLIPPED, "r1", P50, ROOT)
-    judgement = confirm(first, {**candidate, GRADED_INTVTY_P50: 105.0}, SLIPPED, "r2", P50, ROOT)
+    judgement = confirm(first, {**candidate, GRADED_INTVTY_P50: 105.0}, Against(SLIPPED, ROOT), "r2", P50)
     assert (judgement.verdict, judgement.refused_by) == (Verdict.BLOCKED, (DECODE_SPEED_BELOW_ROOT,))
     assert decide(judgement) is Action.DIAGNOSE
-    recovered = confirm(first, {**candidate, DECODE_SPEED_P50: 48.0}, SLIPPED, "r2", P50, ROOT)
+    recovered = confirm(first, {**candidate, DECODE_SPEED_P50: 48.0}, Against(SLIPPED, ROOT), "r2", P50)
     assert recovered.verdict is Verdict.INCONCLUSIVE
 
 
