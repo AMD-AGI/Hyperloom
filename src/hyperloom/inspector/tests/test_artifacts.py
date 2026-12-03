@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -156,3 +157,32 @@ def test_a_torn_json_file_shown_as_text_is_masked_by_key(session_dir):
     (session_dir / "torn.json").write_text('{"credentials": "CREDVALUE", "x": ', encoding="utf-8")
     out = artifacts.view(session_dir, "torn.json")
     assert out["mode"] == "text" and "CREDVALUE" not in out["text"]
+
+
+_STRUCTURED_SECRETS = {
+    "ANTHROPIC_CUSTOM_HEADERS": {"X-Gateway-Auth": "gw-HEADERVALUE"},
+    "credentials": ["LISTVALUE1", "LISTVALUE2"],
+    "db_password": 31415926535,
+}
+
+
+@pytest.mark.parametrize("name", ["c.json", "c.jsonl"])
+def test_a_diff_of_structured_files_masks_by_key(session_dir, name):
+    for side, n in (("a", 1), ("b", 2)):
+        (session_dir / f"{side}_{name}").write_text(
+            json.dumps({**_STRUCTURED_SECRETS, "n": n}) + "\n", encoding="utf-8"
+        )
+    out = artifacts.diff(session_dir, f"a_{name}", f"b_{name}", context=10)
+    shown = json.dumps(out)
+    assert not out["identical"] and "<redacted>" in shown
+    assert not any(v in shown for v in ("HEADERVALUE", "LISTVALUE", "31415926535")), shown
+
+
+def test_a_diff_of_repeated_lines_is_bounded(session_dir):
+    alternating = ["x" if i % 2 else "y" for i in range(artifacts.MAX_DIFF_LINES)]
+    (session_dir / "a.txt").write_text("\n".join(alternating) + "\n", encoding="utf-8")
+    (session_dir / "b.txt").write_text("\n".join(sorted(alternating)) + "\n", encoding="utf-8")
+    started = time.monotonic()
+    out = artifacts.diff(session_dir, "a.txt", "b.txt")
+    assert time.monotonic() - started < 2.0
+    assert not out["identical"]

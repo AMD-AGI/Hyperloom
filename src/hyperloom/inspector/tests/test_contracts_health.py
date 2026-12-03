@@ -110,21 +110,21 @@ async def test_failed_variant_outcome_is_matched_to_its_progress_note(tmp_path: 
 
 @pytest.mark.parametrize("name", ["mnbt_8192", "max-num-seqs=64 tp=2"])
 async def test_a_failed_variant_s_server_log_is_found(tmp_path: Path, name: str) -> None:
-    from hyperloom.inference_optimizer.session.session_paths import runs_dir
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import _safe, variant_slot
+    from hyperloom.inference_optimizer.session.session_paths import runs_dir, variant_slug
+    from hyperloom.orchestrator.actions.executors.grid._grid_base import variant_slot
 
     session = producers.new_session(tmp_path)
     notes = producers.variant_progress_notes([name], ["failed"], [None])
     async with producers.coordinator_db(session) as coord:
         task = await producers.run_task(coord, producers.TaskRun(kind="explore", progress=notes))
-    # explore.py names the slot f"v{idx:02d}_{_safe(gv.name)}" inline; run_grid puts the variant's own slot below it.
-    slot = runs_dir(session, "explore", task.task_id) / f"v00_{_safe(name)}"
+    # explore.py names the slot f"v{idx:02d}_{variant_slug(gv.name)}"; run_grid puts the variant's own slot below it.
+    slot = runs_dir(session, "explore", task.task_id) / f"v00_{variant_slug(name)}"
     log = variant_slot(slot, 0, name) / "suite_run_0" / "server.log"
     log.parent.mkdir(parents=True)
     log.write_text("INFO start\nRuntimeError: HIP out of memory\n", encoding="utf-8")
     units = producers.watch(session).tasks_at(float("inf"))[0]["progress"]["units"]
     assert units and units[0]["error"] == "RuntimeError: HIP out of memory", contract_message(
-        "_grid_base._safe / variant_slot", "watcher.py (_unit_error)", units
+        "explore.py slot / _grid_base.variant_slot", "watcher.py (_unit_dirs)", units
     )
 
 
