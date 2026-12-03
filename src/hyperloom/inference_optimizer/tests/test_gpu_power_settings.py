@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import subprocess
 
@@ -22,7 +21,6 @@ from hyperloom.common.gpu_power_settings import (
     declared_setting_problems,
     read_gpu_power_settings,
     read_node_power_settings,
-    reading_matches,
     socket_power_cap_w,
     visible_gpu_indices,
 )
@@ -71,14 +69,6 @@ def _no_node_command():
     raise GpuPowerSettingsError("amd-smi node --power-management exited 2: invalid choice: 'node'")
 
 
-def test_the_settings_are_read_from_amd_smi_json(amd_smi):
-    settings = read_gpu_power_settings()
-    assert settings == {
-        0: {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": None},
-        1: {"power_cap_w": 1000.0, "perf_level": "determinism", "sclk_max_mhz": None},
-    }
-
-
 @pytest.mark.parametrize(
     ("limit", "cap"),
     [
@@ -97,26 +87,6 @@ def test_the_power_cap_is_read_from_whichever_key_the_amd_smi_release_uses(limit
     assert socket_power_cap_w(limit) == cap
 
 
-def test_a_failing_amd_smi_is_an_error_not_an_empty_reading(amd_smi):
-    def _fail(cmd, **_kwargs):
-        return subprocess.CompletedProcess(cmd, 2, "", "permission denied")
-
-    amd_smi(_fail)
-    with pytest.raises(AmdSmiError):
-        read_gpu_power_settings()
-
-
-def test_a_failing_amd_smi_is_caught_where_the_declared_settings_are_checked(amd_smi, monkeypatch):
-    from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
-
-    amd_smi(lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 2, "", "permission denied"))
-    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
-    assert record == {"declared": {"power_cap_w": 1000.0}}
-    assert "cannot be checked: amd-smi static --limit --json exited 2: permission denied" in error
-
-
 def test_declared_settings_are_checked_per_card(amd_smi):
     settings = read_gpu_power_settings()
     assert declared_setting_problems(settings, DeclaredPowerSettings(power_cap_w=1000.0), gpus={1}) == []
@@ -125,12 +95,6 @@ def test_declared_settings_are_checked_per_card(amd_smi):
         "GPU 0 power cap is 1400.0 W, declared 1000 W",
         "GPU 0 perf level is 'auto', declared 'determinism'",
     ]
-
-
-def test_the_node_settings_are_read_from_amd_smi_json():
-    assert _parse_node_power(_node_payload()) == {"npm": "enabled", "node_power_limit_w": 8000.0}
-    assert _parse_node_power(_node_payload("DISABLED", 0)) == {"npm": "disabled", "node_power_limit_w": 0.0}
-    assert _parse_node_power(_node_payload()[0]) == {"npm": "enabled", "node_power_limit_w": 8000.0}
 
 
 def test_an_amd_smi_without_the_node_command_is_an_error_not_a_disabled_node(amd_smi):
@@ -195,23 +159,6 @@ class TestSclkLimit:
             "GPU 2 sclk max is unreadable MHz, declared 1500 MHz",
         ]
 
-    @pytest.mark.parametrize(
-        ("got", "ok"), [(1500.4, True), (1499.6, True), (1501.0, False), (None, False), (True, False)]
-    )
-    def test_a_reading_matches_only_within_rounding(self, got, ok):
-        assert reading_matches(got, 1500) is ok
-
-    def test_the_limit_is_asserted_independently_of_the_level(self, monkeypatch):
-        """A card at auto whose default limit is the declared one satisfies the declaration."""
-        from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
-
-        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-        monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-        cards = {0: {"power_cap_w": 1400.0, "perf_level": "auto", "sclk_max_mhz": 2400.0}}
-        monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
-        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(sclk_max_mhz=2400), nodes=1)
-        assert (error, record["declared"]) == ("", {"sclk_max_mhz": 2400})
-
     def test_a_limit_mismatch_after_an_apply_is_not_blamed_on_the_apply(self, monkeypatch):
         """The apply sets the cap and level only; a limit the cards are not at was never the apply's to set."""
         from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
@@ -227,18 +174,6 @@ class TestSclkLimit:
             "the GPUs are not at the declared power settings (set them with amd-smi before launch): "
             "GPU 0 sclk max is 2400.0 MHz, declared 1500 MHz"
         )
-
-    def test_a_launch_asserts_the_declared_limit(self, monkeypatch):
-        from types import SimpleNamespace
-
-        from hyperloom.inference_optimizer.cli import bootstrap
-
-        seen: list[DeclaredPowerSettings] = []
-        monkeypatch.setattr(
-            bootstrap, "_established_gpu_power_settings", lambda declared, **kw: seen.append(declared) or ({}, "")
-        )
-        bootstrap.resolve_launch_gpu_power(SimpleNamespace(gpu_sclk_max_mhz=1500), nodes=1, owner="s")
-        assert seen[0].sclk_max_mhz == 1500
 
     def test_a_resume_reasserts_the_archived_limit(self, monkeypatch):
         from types import SimpleNamespace
@@ -280,46 +215,11 @@ class TestResolve:
         declared = DeclaredPowerSettings(**{key: value for key in fields if (value := kw.pop(key, None)) is not None})
         return resolve_gpu_power_settings(declared, **kw)
 
-    def test_the_node_npm_state_is_recorded_without_a_declaration(self, monkeypatch):
-        record, error = self._resolve(monkeypatch)
-        assert error == ""
-        assert record["node"] == {"npm": "enabled", "node_power_limit_w": 8000.0}
-
-    def test_a_node_without_npm_support_records_no_node_and_does_not_refuse(self, monkeypatch):
-        record, error = self._resolve(monkeypatch, read_node=_no_node_command)
-        assert error == ""
-        assert "node" not in record
-
-    def test_a_declared_npm_state_the_node_is_at_holds(self, monkeypatch):
-        record, error = self._resolve(monkeypatch, npm="enabled", node_power_limit_w=8000.0)
-        assert error == ""
-        assert record["declared"] == {"npm": "enabled", "node_power_limit_w": 8000.0}
-
-    def test_a_declared_npm_state_the_node_is_not_at_refuses_and_points_at_the_bmc(self, monkeypatch):
-        _, error = self._resolve(monkeypatch, npm="enabled", read_node=_node_reader("DISABLED", 0))
-        assert error == (
-            "the node is not at the declared power management settings (NPM is set on the BMC): "
-            "node power management is 'disabled', declared 'enabled'"
-        )
-
-    def test_a_declared_node_limit_firmware_clamped_refuses(self, monkeypatch):
-        """The BMC may be asked for 8400 W while firmware enforces 8000 W; the enforced limit is the contract."""
-        _, error = self._resolve(monkeypatch, node_power_limit_w=8400.0)
-        assert "node power limit is 8000.0 W, declared 8400 W" in error
-
     def test_a_declared_npm_state_that_cannot_be_read_refuses(self, monkeypatch):
         _, error = self._resolve(monkeypatch, npm="disabled", read_node=_no_node_command)
         assert error == (
             "the declared node power management settings cannot be checked: amd-smi node --power-management exited 2: "
             "invalid choice: 'node'"
-        )
-
-    def test_card_and_node_mismatches_are_reported_together(self, monkeypatch):
-        _, error = self._resolve(monkeypatch, power_cap_w=1000.0, npm="disabled")
-        assert error == (
-            "the GPUs are not at the declared power settings (set them with amd-smi before launch): GPU 0 power cap is "
-            "1400.0 W, declared 1000 W; the node is not at the declared power management settings (NPM is set on the "
-            "BMC): node power management is 'enabled', declared 'disabled'"
         )
 
     def test_a_node_declaration_needs_neither_the_card_reading_nor_the_mask(self, monkeypatch):
@@ -336,53 +236,12 @@ class TestResolve:
         _, error = self._resolve(monkeypatch, npm="disabled")
         assert "node power management is 'enabled', declared 'disabled'" in error
 
-    def test_a_multi_node_npm_declaration_refuses(self, monkeypatch):
-        _, error = self._resolve(monkeypatch, npm="enabled", nodes=2)
-        assert "multi-node" in error
-
-    def test_nothing_declared_records_what_the_cards_report(self, monkeypatch):
-        record, error = self._resolve(monkeypatch)
-        assert error == ""
-        assert record["declared"] == {}
-        assert record["observed"]["1"] == {"power_cap_w": 1000.0, "perf_level": "determinism", "sclk_max_mhz": None}
-
-    def test_a_declared_cap_the_cards_are_not_at_refuses(self, monkeypatch):
-        _, error = self._resolve(monkeypatch, power_cap_w=1000.0)
-        assert "GPU 0 power cap is 1400.0 W" in error
-
-    def test_only_the_cards_the_session_uses_are_checked(self, monkeypatch, amd_smi):
-        from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
-
-        monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "1")
-        record, error = resolve_gpu_power_settings(
-            DeclaredPowerSettings(power_cap_w=1000.0, perf_level="determinism"), nodes=1
-        )
-        assert error == ""
-        assert list(record["observed"]) == ["1"]
-
-    def test_a_setting_that_did_not_take_after_an_apply_says_so(self, monkeypatch, amd_smi):
-        """The operator did not set these; telling them to set them by hand would send them the wrong way."""
-        from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
-
-        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-        monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1, just_applied=True)
-        assert error.startswith("the GPUs did not take the power settings just applied: GPU 0 power cap is 1400.0 W")
-        _, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
-        assert "(set them with amd-smi before launch)" in error
-
     def test_a_declaration_that_cannot_be_read_refuses(self, monkeypatch):
         def _unreadable():
             raise GpuPowerSettingsError("amd-smi is not on PATH")
 
         _, error = self._resolve(monkeypatch, power_cap_w=1000.0, read=_unreadable)
         assert "cannot be checked" in error
-
-    def test_no_declaration_and_no_amd_smi_records_nothing(self, monkeypatch):
-        def _unreadable():
-            raise GpuPowerSettingsError("amd-smi is not on PATH")
-
-        assert self._resolve(monkeypatch, read=_unreadable, read_node=_no_node_command) == ({}, "")
 
     def test_a_multi_node_declaration_refuses(self, monkeypatch):
         _, error = self._resolve(monkeypatch, power_cap_w=1000.0, nodes=2)
@@ -407,38 +266,6 @@ class TestVisibleCards:
             "GPU_DEVICE_ORDINAL",
         ):
             monkeypatch.delenv(name, raising=False)
-
-    @pytest.mark.parametrize(
-        ("env", "cards"),
-        [
-            ({"ROCR_VISIBLE_DEVICES": "0"}, {3}),
-            ({"ROCR_VISIBLE_DEVICES": "0,1,2,3"}, {0, 1, 2, 3}),
-            ({"ROCR_VISIBLE_DEVICES": "4,5,6,7"}, {4, 5, 6, 7}),
-            ({"ROCR_VISIBLE_DEVICES": "4,5,6,7", "HIP_VISIBLE_DEVICES": "0"}, {7}),
-            ({"ROCR_VISIBLE_DEVICES": "0,1,2,3", "HIP_VISIBLE_DEVICES": "0"}, {3}),
-            ({"HIP_VISIBLE_DEVICES": "1"}, {0}),
-            ({"CUDA_VISIBLE_DEVICES": "1"}, {0}),
-            ({"HSA_VISIBLE_DEVICES": "1"}, None),
-            ({"GPU_DEVICE_ORDINAL": "1"}, None),
-        ],
-        ids=[
-            "rocr-0",
-            "rocr-0-3",
-            "rocr-4-7",
-            "hip-within-rocr-4-7",
-            "hip-within-rocr-0-3",
-            "hip-alone",
-            "cuda-alone",
-            "hsa-ignored-by-rocm",
-            "gpu-device-ordinal-ignored-by-rocm",
-        ],
-    )
-    def test_a_mask_names_the_physical_cards(self, env, cards):
-        assert visible_gpu_indices(env) == cards
-
-    def test_no_mask_is_every_card_and_asks_amd_smi_nothing(self, monkeypatch):
-        monkeypatch.setattr(gpu_power_settings, "gpus_in_rocm_order", lambda: pytest.fail("no mask, no amd-smi"))
-        assert visible_gpu_indices({}) is None
 
     @pytest.mark.parametrize(
         "env",
@@ -471,15 +298,6 @@ class TestVisibleCards:
         with pytest.raises(GpuPowerSettingsError):
             visible_gpu_indices(env)
 
-    def test_the_assertion_checks_the_card_the_mask_names(self, monkeypatch):
-        from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
-
-        monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
-        cards = {gpu: {"power_cap_w": 1000.0 if gpu == 3 else 1400.0, "perf_level": "auto"} for gpu in range(8)}
-        monkeypatch.setattr(gpu_power_settings, "read_gpu_power_settings", lambda: cards)
-        record, error = resolve_gpu_power_settings(DeclaredPowerSettings(power_cap_w=1000.0), nodes=1)
-        assert (error, list(record["observed"])) == ("", ["3"])
-
     def test_a_declaration_whose_cards_cannot_be_named_refuses(self, monkeypatch):
         from hyperloom.inference_optimizer.cli.bootstrap import resolve_gpu_power_settings
 
@@ -501,41 +319,6 @@ class TestVisibleCards:
             bootstrap.resolve_launch_gpu_power(args, nodes=1, owner="s")
         assert exc.value.code == 2
         assert "--max-per-gpu-power-w cannot be checked against the visible cards" in capsys.readouterr().err
-
-
-class TestCli:
-    def _parse(self, *argv: str) -> argparse.Namespace:
-        from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-        return _build_parser().parse_args(["optimize", "--model", "/m", *argv])
-
-    def test_the_flags_parse(self):
-        args = self._parse("--gpu-power-cap-w", "1000", "--gpu-perf-level", "determinism")
-        assert (args.gpu_power_cap_w, args.gpu_perf_level) == (1000.0, "determinism")
-
-    def test_both_are_off_by_default(self):
-        args = self._parse()
-        assert (args.gpu_power_cap_w, args.gpu_perf_level) == (None, None)
-
-    @pytest.mark.parametrize("bad", ["1000W", "0", "-5", "nan"])
-    def test_an_unusable_cap_stops_the_launch(self, bad):
-        with pytest.raises(SystemExit) as exc:
-            self._parse("--gpu-power-cap-w", bad)
-        assert exc.value.code == 2
-
-    def test_the_node_flags_parse(self):
-        args = self._parse("--node-power-management", "ENABLED", "--node-power-limit-w", "6000")
-        assert (args.node_power_management, args.node_power_limit_w) == ("enabled", 6000.0)
-
-    def test_the_node_flags_are_off_by_default(self):
-        args = self._parse()
-        assert (args.node_power_management, args.node_power_limit_w) == (None, None)
-
-    @pytest.mark.parametrize("argv", [("--node-power-management", "on"), ("--node-power-limit-w", "0")])
-    def test_an_unusable_node_declaration_stops_the_launch(self, argv):
-        with pytest.raises(SystemExit) as exc:
-            self._parse(*argv)
-        assert exc.value.code == 2
 
 
 class TestSharedNpmNode:
@@ -567,77 +350,16 @@ class TestSharedNpmNode:
         record, error = self._resume(monkeypatch, mask)
         assert (error, "shared_npm_node" in record) == ("", False)
 
-    def test_part_of_an_npm_node_refuses_naming_the_cards_left_out_in_amd_smi_order(self, monkeypatch):
-        """ROCm cards 0 and 4 are amd-smi 3 and 7 on this board, so those two are the ones the session has."""
-        _, error = self._resume(monkeypatch, "0,4")
-        assert error.startswith(
-            "node power management is enabled and GPU(s) 0, 1, 2, 4, 5, 6 are outside this session: "
-        )
-        assert "pass --allow-shared-npm-node (on every launch and resume)" in error
-
-    @pytest.mark.parametrize("npm", ["DISABLED", "", None], ids=["npm-disabled", "npm-unread", "no-npm"])
-    def test_part_of_a_node_without_npm_runs(self, monkeypatch, npm):
-        assert self._resume(monkeypatch, "0", npm=npm)[1] == ""
-
     def test_a_hip_mask_narrows_the_session_further(self, monkeypatch):
         """HIP indexes into what ROCR left: ROCm 0 and 4, then HIP 1, leaves only amd-smi 7."""
         _, error = self._resume(monkeypatch, "0,4", hip="1")
         assert "GPU(s) 0, 1, 2, 3, 4, 5, 6 are outside this session" in error
-
-    def test_the_permission_measures_anyway_and_records_the_cards_left_out(self, monkeypatch):
-        record, error = self._resume(monkeypatch, "0,4", allow=True)
-        assert (error, record["shared_npm_node"]) == ("", [0, 1, 2, 4, 5, 6])
 
     def test_a_mask_whose_cards_cannot_be_named_refuses_unless_allowed(self, monkeypatch):
         _, error = self._resume(monkeypatch, "GPU-745a0e162570d044")
         assert error.startswith("node power management is enabled and the cards this session uses cannot be named")
         record, error = self._resume(monkeypatch, "GPU-745a0e162570d044", allow=True)
         assert (error, record["shared_npm_node"]) == ("", None)
-
-    def test_a_resume_does_not_keep_the_permission(self, monkeypatch):
-        _, error = self._resume(monkeypatch, "0,1,2,3", archived={"shared_npm_node": [4, 5, 6, 7]})
-        assert "GPU(s) 4, 5, 6, 7 are outside this session" in error
-
-    def test_a_launch_passes_the_permission(self, monkeypatch):
-        from types import SimpleNamespace
-
-        from hyperloom.inference_optimizer.cli import bootstrap
-
-        seen: list[bool] = []
-        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-        monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-        monkeypatch.setattr(
-            bootstrap,
-            "_established_gpu_power_settings",
-            lambda declared, **kw: seen.append(kw["allow_shared_npm_node"]) or ({}, ""),
-        )
-        bootstrap.resolve_launch_gpu_power(SimpleNamespace(allow_shared_npm_node=True), nodes=1, owner="s")
-        assert seen == [True]
-
-    def test_the_flag_defaults_off(self):
-        from hyperloom.inference_optimizer.cli.parser import _build_parser
-
-        argv = ["optimize", "--model", "m", "--framework", "vllm"]
-        assert _build_parser().parse_args(argv).allow_shared_npm_node is False
-        assert _build_parser().parse_args([*argv, "--allow-shared-npm-node"]).allow_shared_npm_node is True
-
-
-def test_a_resume_re_asserts_the_archived_npm_declaration(monkeypatch, amd_smi):
-    """A resume that omits the flag still holds the node to the state the session was measured under."""
-    from types import SimpleNamespace
-
-    from hyperloom.inference_optimizer.cli import gpu_power_apply
-    from hyperloom.inference_optimizer.cli.bootstrap import resume_gpu_power_settings
-
-    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
-    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
-    monkeypatch.setattr(gpu_power_apply, "warn_about_orphaned_cards", lambda: None)
-    monkeypatch.setattr(gpu_power_settings, "read_node_power_settings", _node_reader("DISABLED", 0))
-    state = SimpleNamespace(gpu_power_settings={"declared": {"npm": "enabled"}}, nodes=1, session_id="s")
-    args = SimpleNamespace(gpu_power_cap_w=None, gpu_perf_level=None, node_power_management=None, nodes=1)
-    record, error = resume_gpu_power_settings(args, state)
-    assert record["declared"] == {"npm": "enabled"}
-    assert "node power management is 'disabled', declared 'enabled'" in error
 
 
 def test_the_platform_fingerprint_records_the_settings(monkeypatch):

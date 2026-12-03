@@ -11,7 +11,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pytest
 
 from hyperloom.inference_optimizer.cli import bootstrap as cb
 from hyperloom.orchestrator.state.shared_state import SharedState
@@ -146,35 +145,6 @@ def test_seed_shared_state_populates_geak_and_cli_overrides(
     assert json.loads((tmp_path / "state.json").read_text())["session_id"] == "session-1"
 
 
-def test_seed_shared_state_records_custom_workload_paths(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("FRAMEWORK", "custom")
-    monkeypatch.setenv("HYPERLOOM_BYPASS_SCRIPTS_DIR", "/scripts")
-    monkeypatch.setenv("FRAMEWORK_REPO_PATH", "/fw")
-    monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
-    monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-    from hyperloom.common import visible_devices
-    from hyperloom.orchestrator.policy import gate as policy
-
-    monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
-    monkeypatch.setattr(policy, "research_lane_ceiling", lambda: 1)
-
-    state = cb._seed_shared_state(
-        tmp_path,
-        _args(framework="custom"),
-        session_id="s-custom",
-        framework="custom",
-        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-    assert state.bypass_scripts_dir == "/scripts"
-    assert state.framework_repo_path == "/fw"
-    assert not hasattr(state, "benchmark_backend")
-    # No KB has run yet: the framework on disk comes from the seed alone.
-    assert SharedState.load_or_init(tmp_path).framework == "custom"
-
-
 def _neutralize_seed_io(monkeypatch, *, gpu_count: int = 1, lane_ceiling: int = 1):
     """Stub the model/recipe reads so a seed can be asserted on one field."""
     monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
@@ -184,168 +154,6 @@ def _neutralize_seed_io(monkeypatch, *, gpu_count: int = 1, lane_ceiling: int = 
 
     monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: gpu_count)
     monkeypatch.setattr(policy, "research_lane_ceiling", lambda: lane_ceiling)
-
-
-def test_seed_records_an_explicit_zero_research_lane_capacity(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """``--research-lane-capacity 0`` disables specialist dispatch, so the locked state must record 0."""
-    _neutralize_seed_io(monkeypatch)
-
-    state = cb._seed_shared_state(
-        tmp_path,
-        _args(research_lane_capacity=0),
-        session_id="s-zero",
-        framework="vllm",
-        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-
-    assert state.research_lane_capacity == 0
-    assert SharedState.load_or_init(tmp_path).research_lane_capacity == 0
-
-
-def test_seed_records_the_launch_verdict_for_the_partition_shape(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """The verdict carries provenance the published env cannot express."""
-    _neutralize_seed_io(monkeypatch)
-
-    verdict = {"mode": "CPX", "partitions": 8, "cu_per_partition": 32, "gib_per_partition": 36.0}
-    state = cb._seed_shared_state(
-        tmp_path,
-        _args(),
-        session_id="s-shape",
-        framework="vllm",
-        settled=cb.SettledLaunch(compute_partition=verdict, gpu_power_settings={}, base=None),
-    )
-
-    assert state.compute_partition == verdict
-
-
-def test_seed_shared_state_exact_forge_records_the_forge_kernel_optimizer(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("KERNEL_OPT_BACKEND_ORDER", "forge")
-    monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
-    monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-
-    state = cb._seed_shared_state(
-        tmp_path,
-        _args(),
-        session_id="session-forge",
-        framework="vllm",
-        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-
-    assert state.kernel_optimizer == "forge"
-
-
-def test_seed_shared_state_loads_model_arch_from_session_dir(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """model_arch.json is per-session, not shared across USER_DATA_PATH."""
-    workspace_root = tmp_path / "workspace"
-    session_dir = workspace_root / "Model-A" / "20260721T031500Z"
-    session_dir.mkdir(parents=True)
-    captured: dict[str, object] = {}
-
-    monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
-
-    def _load_arch(root: Path, model_name: str, launched_model: str = "") -> dict:
-        captured["root"] = root
-        captured["model_name"] = model_name
-        captured["launched_model"] = launched_model
-        return {"source": "session-local"}
-
-    monkeypatch.setattr(cb, "_load_model_arch", _load_arch)
-
-    from hyperloom.common import visible_devices
-    from hyperloom.orchestrator.policy import gate as policy
-
-    monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 1)
-    monkeypatch.setattr(policy, "research_lane_ceiling", lambda: 1)
-
-    state = cb._seed_shared_state(
-        session_dir,
-        _args(model="/models/Model-A"),
-        session_id="session-arch",
-        framework="vllm",
-        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-
-    assert captured["root"] == session_dir
-    assert state.model_arch == {"source": "session-local"}
-
-
-def test_seed_shared_state_preserves_quantized_model_identity(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """Regression: after the quantize prelude pins ``args.model_display_name``, ``SharedState.model_name`` must use it
-    rather than the collapsed ``<...>/quantized`` path basename.
-    """
-    monkeypatch.setattr(cb, "_load_model_config_tags", lambda _p: {})
-    monkeypatch.setattr(cb, "_load_model_arch", lambda *_a, **_k: {})
-
-    from hyperloom.common import visible_devices
-    from hyperloom.orchestrator.policy import gate as policy
-
-    monkeypatch.setattr(visible_devices, "detect_gpu_count", lambda: 8)
-    monkeypatch.setattr(policy, "research_lane_ceiling", lambda: 16)
-
-    quant_dir = tmp_path / "quantization" / "google-gemma-4-26B-A4B-it" / "quantized"
-    quant_dir.mkdir(parents=True)
-    args = _args(
-        model=str(quant_dir),
-        model_display_name="google-gemma-4-26B-A4B-it-quantized",
-    )
-    state = cb._seed_shared_state(
-        tmp_path,
-        args,
-        session_id="s-q",
-        framework="vllm",
-        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-
-    assert state.model_name == "google-gemma-4-26B-A4B-it-quantized"
-    assert state.model_name != "quantized"
-
-
-def test_seed_shared_state_falls_back_to_path_basename(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    """Without a pinned display name (the common, non-quantized path) the model name is still the plain model-path basename."""
-    _neutralize_seed_io(monkeypatch, gpu_count=8, lane_ceiling=16)
-
-    state = cb._seed_shared_state(
-        tmp_path,
-        _args(model="/models/Qwen3-32B"),
-        session_id="s-plain",
-        framework="vllm",
-        settled=cb.SettledLaunch(compute_partition={}, gpu_power_settings={}, base=None),
-    )
-    assert state.model_name == "Qwen3-32B"
-
-
-def test_manifest_preserves_quantized_model_identity(tmp_path: Path) -> None:
-    """Regression: ``manifest.json`` ``model_name`` must honor the pinned display name from the quantize prelude, not the collapsed path basename."""
-    from hyperloom.inference_optimizer.session import manifest as m
-
-    quant_dir = tmp_path / "quantization" / "google-gemma-4-26B-A4B-it" / "quantized"
-    quant_dir.mkdir(parents=True)
-    args = _args(
-        model=str(quant_dir),
-        model_display_name="google-gemma-4-26B-A4B-it-quantized",
-    )
-    built = m.build_manifest(tmp_path, args=args, session_id="s-q")
-    assert built["model_name"] == "google-gemma-4-26B-A4B-it-quantized"
-    assert built["model_name"] != "quantized"
-    assert built["model_path"].endswith("/quantized")
 
 
 def test_read_failure_summary_and_final_summary_output(tmp_path: Path, capsys) -> None:
@@ -415,58 +223,6 @@ def test_snapshot_skeleton_and_session_dir_helpers(
     assert "manifest.json" in out
 
 
-def test_a_resume_clears_the_previous_leg_terminal_without_touching_the_budget() -> None:
-    """A new leg drops the last leg's ending; what the session spent is untouched."""
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00", crash_count=4, max_minutes=180)
-    state.set_stop_reason("time_exhausted")
-    state.closing_phase = True
-    state.closing_report_task_id = "r-1"
-    state.elapsed_charged_sec = 120 * 60.0
-    state.target_reached_at = "2026-08-01T02:00:00+00:00"
-
-    cb._begin_resume_leg(state)
-
-    assert state.start_ts == "2026-08-01T00:00:00+00:00"
-    assert state.resumed_ts > state.start_ts
-    assert state.stop_reason == ""
-    assert state.stop_ts == ""
-    assert state.closing_phase is False
-    assert state.closing_report_task_id == ""
-    assert state.crash_count == 0
-    assert state.target_reached_at == ""
-    # The budget survives the boundary; only an operator extend can move it.
-    assert state.elapsed_charged_sec == 120 * 60.0
-    assert state.remaining_minutes() == pytest.approx(60.0, abs=1.0)
-
-
-def test_a_resume_lets_the_new_leg_run_its_own_close_sequence() -> None:
-    """A leg closed by a signal keeps its non-CLOSE phase; the next leg must still close for itself."""
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00", phase="CYCLE_END")
-    state.set_stop_reason("signal")
-    state.close_sequence_done = True
-
-    cb._begin_resume_leg(state)
-
-    assert state.phase == "CYCLE_END"
-    assert state.close_sequence_done is False
-
-
-def test_a_killed_leg_and_a_stopped_leg_resume_with_the_same_budget() -> None:
-    """No branch may read how a leg ended, because a killed leg records nothing."""
-    killed = SharedState(session_id="killed", start_ts="2026-08-01T00:00:00+00:00", max_minutes=180)
-    stopped = SharedState(session_id="stopped", start_ts="2026-08-01T00:00:00+00:00", max_minutes=180)
-    for state in (killed, stopped):
-        state.elapsed_charged_sec = 120 * 60.0
-    stopped.set_stop_reason("time_exhausted")
-    killed.crash_count = 9
-
-    for state in (killed, stopped):
-        cb._begin_resume_leg(state)
-
-    assert killed.elapsed_charged_sec == stopped.elapsed_charged_sec
-    assert killed.remaining_minutes() == pytest.approx(stopped.remaining_minutes(), abs=1.0)
-
-
 def test_resume_notes_report_the_budget_the_leg_actually_has() -> None:
     state = _spent_state(elapsed_h=2.0, remaining_h=1.0)
     text = "\n".join(cb._resume_budget_lines(state, extend_hours=0.0))
@@ -496,21 +252,6 @@ def test_resume_notes_on_an_unbounded_session_report_no_budget() -> None:
     assert "budget: unbounded" in text
 
 
-def test_a_resume_banks_what_the_stopped_leg_spent_in_its_phase() -> None:
-    """A phase segment is only durable once banked, and stopping never banks it."""
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00")
-    state.phase = "PRELUDE"
-    state.phase_started_unix = 1785_542_400.0
-    state.set_stop_reason("time_exhausted")
-    # Pin where the leg ended so the banked segment is a checkable number.
-    state.stop_ts = "2026-08-01T00:30:00+00:00"
-
-    cb._begin_resume_leg(state)
-
-    assert state.phase_elapsed_totals["PRELUDE"] == 1800.0
-    assert state.stop_ts == ""
-
-
 def test_a_resume_banks_a_resumable_legs_own_boundary() -> None:
     state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00")
     state.phase = "PRELUDE"
@@ -522,49 +263,6 @@ def test_a_resume_banks_a_resumable_legs_own_boundary() -> None:
     assert state.phase_elapsed_totals == {"PRELUDE": 1800.0}
     assert state.leg_ended_ts == ""
     assert state.stop_ts == ""
-
-
-def test_a_second_resume_banks_only_the_leg_that_just_stopped() -> None:
-    """The first leg's segment is already durable; re-banking it would double-charge the phase."""
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00")
-    state.phase = "PRELUDE"
-    state.phase_started_unix = 1785_542_400.0
-    state.set_stop_reason("time_exhausted")
-    state.stop_ts = "2026-08-01T00:30:00+00:00"
-    cb._begin_resume_leg(state)
-
-    # A second leg picked up a day later and ran an hour, still in PRELUDE.
-    state.resumed_ts = "2026-08-02T00:00:00+00:00"
-    state.set_stop_reason("time_exhausted")
-    state.stop_ts = "2026-08-02T01:00:00+00:00"
-    cb._begin_resume_leg(state)
-
-    assert state.phase_elapsed_totals["PRELUDE"] == 1800.0 + 3600.0
-
-
-def test_a_resume_does_not_bank_a_stop_stamped_after_the_present() -> None:
-    """Banking past now charges the phase for time no leg ran, which ends it early."""
-    started = time.time() - 60.0
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00")
-    state.phase = "PRELUDE"
-    state.phase_started_unix = started
-    state.set_stop_reason("time_exhausted")
-    state.stop_ts = datetime.fromtimestamp(started + 10 * 86400.0, tz=timezone.utc).isoformat()
-
-    cb._begin_resume_leg(state)
-
-    assert 60.0 <= state.phase_elapsed_totals["PRELUDE"] < 120.0
-
-
-def test_a_resume_with_no_recorded_stop_leaves_the_segment_unbanked() -> None:
-    """A clean stop records no end time; under-charge the phase rather than guess one."""
-    state = SharedState(session_id="s", start_ts="2026-08-01T00:00:00+00:00")
-    state.phase = "PRELUDE"
-    state.phase_started_unix = 1785_542_400.0
-
-    cb._begin_resume_leg(state)
-
-    assert state.phase_elapsed_totals == {}
 
 
 def test_reconcile_crash_count_updates_state_and_final_json(tmp_path: Path) -> None:

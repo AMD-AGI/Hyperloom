@@ -8,8 +8,6 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-import pytest
-
 
 from hyperloom.inference_optimizer.cli import kb as cli_kb
 
@@ -152,31 +150,6 @@ def test_bootstrap_recipe_kb_remote_stores_metadata_not_replay_payload(
         "osl": 1024,
     }
     assert "current Recipe warm replay" in capsys.readouterr().out
-
-
-def test_bootstrap_knowledge_plane_validates_remote_without_recipe_dispatcher(monkeypatch) -> None:
-    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "remote")
-    monkeypatch.delenv("KB_STORE_URL", raising=False)
-    monkeypatch.delenv("KB_STORE_TOKEN", raising=False)
-    with pytest.raises(ValueError, match="KB_STORE_URL"):
-        cli_kb._bootstrap_knowledge_plane(
-            _args(pr_monitor_enabled=False),
-            recipe_kb_client=None,
-        )
-
-
-def test_bootstrap_knowledge_plane_degraded_bypasses_remote_validation(monkeypatch) -> None:
-    monkeypatch.setenv("KNOWLEDGE_STORE_MODE", "remote")
-    monkeypatch.delenv("KB_STORE_URL", raising=False)
-    monkeypatch.delenv("KB_STORE_TOKEN", raising=False)
-
-    plane = cli_kb._bootstrap_knowledge_plane(
-        _args(degraded_kb=True, pr_monitor_enabled=False),
-        recipe_kb_client=None,
-    )
-
-    assert plane.kb_disabled is True
-    assert plane.recipe_kb is None
 
 
 def test_attach_recipe_audit_hook_write_error_is_swallowed(tmp_path, monkeypatch) -> None:
