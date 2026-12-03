@@ -316,9 +316,13 @@ def _log_tail(watcher: Watcher, task: dict, clock: float) -> list[str]:
     path = _main_log(watcher, task, clock)
     if path is None:
         return []
-    # Masked before a line is clipped: a secret cut by the clip would no longer match a pattern.
-    lines = redact_text(tail_file(path, _LOG_BYTES)).splitlines()[-_LOG_LINES:]
     rel = path.relative_to(watcher.session_dir.resolve()).as_posix()
+    try:
+        tail = tail_file(path, _LOG_BYTES)
+    except PermissionError as exc:
+        return [f"Log {rel} cannot be read: {exc.strerror or exc}"]
+    # Masked before a line is clipped: a secret cut by the clip would no longer match a pattern.
+    lines = redact_text(tail).splitlines()[-_LOG_LINES:]
     if not lines:
         return [f"Log {rel} is empty"]
     return [f"Last {len(lines)} lines of {rel}:"] + ["  " + _clip(line, _LOG_LINE) for line in lines]

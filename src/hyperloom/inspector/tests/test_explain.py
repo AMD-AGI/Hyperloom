@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -140,6 +141,20 @@ def test_task_has_its_history_result_and_redacted_log_tail(session_dir):
     assert "Result: status" not in text and "runner_status=stale" in text
     assert "runs/specialist/t-scout/process.log" in text and "Error: model refused" in text
     assert FAKE_KEY not in text and "<redacted>" in text
+
+
+def test_a_log_that_may_not_be_read_is_said_so_not_shown_as_empty(session_dir, monkeypatch):
+    real_open = Path.open
+
+    def deny_process_logs(self, *args, **kwargs):
+        if self.name == "process.log":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_process_logs)
+    _, text = _section(_live(session_dir), {"kind": "task", "id": "t-scout"})
+    assert "runs/specialist/t-scout/process.log cannot be read: " in text and "Permission denied" in text
+    assert "is empty" not in text
 
 
 def test_explore_task_shows_params_without_the_grid_body_variants_and_newest_log(session_dir):
