@@ -34,7 +34,7 @@ from hyperloom.orchestrator.trace_analysis.digest import (
 )
 from hyperloom.orchestrator.trace_analysis.ops import OpRow
 from hyperloom.orchestrator.trace_analysis.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
-from hyperloom.orchestrator.trace_analysis.tracelens_report import start_report
+from hyperloom.orchestrator.trace_analysis.tracelens_report import report_enabled, start_report
 from hyperloom_common.gpu_card import session_card
 from hyperloom_common.io import JsonFormat, atomic_write_json
 from hyperloom_common.timeutil import now_iso
@@ -145,7 +145,7 @@ def _analyse(payload: dict, session_dir: Path, workload: Workload | None) -> Han
     roofline_name = str(payload.get("roofline_output_name") or "").strip() or DEFAULT_ROOFLINE_FILE
     rows = candidate_rows(digest)
     files = _write_run(digest, run_dir, workspace / "reports" / roofline_name, rows)
-    tracelens = start_report(digest, files.digest)
+    tracelens = start_report(digest.trace, digest.capture, files.digest.markdown.parent) if report_enabled() else None
     return {
         "status": "ok",
         "tool": TOOL,

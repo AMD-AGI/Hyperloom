@@ -11,10 +11,14 @@ The profile is the probe's two eager prefill steps followed by its four decode s
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import time
 from pathlib import Path
 
 import pytest
 
+from hyperloom.orchestrator.trace_analysis import tracelens_report as tl
 from hyperloom.orchestrator.trace_analysis.tests import final_probe as probe
 from hyperloom_multibranch.toolbox.tools import ToolRequest, trace_tool
 from hyperloom_multibranch.toolbox.tools.trace import trace_handler
@@ -52,3 +56,31 @@ def test_a_trace_input_that_is_not_there_fails_by_name(tmp_path: Path) -> None:
 
     assert (result["status"], result["error_class"]) == ("failed", "trace_input_missing")
     assert not trace_tool().output(result, ToolRequest("trace", "b1", {"trace_input": "/nowhere"})).ok
+
+
+def test_the_optional_tracelens_report_runs_on_the_digests_trace_and_lands_in_the_jobs_directory(
+    profile: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handler runs in scratch that is removed once it returns, so the report starts beside the digest's copy."""
+    monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "1")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cli = bin_dir / tl.TRACELENS_CLI
+    cli.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/args"\n', encoding="utf-8")
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    job = tmp_path / "job"
+    job.mkdir()
+
+    output = asyncio.run(trace_tool().run(ToolRequest("trace", "b1", {"trace_input": str(profile)}), job))
+
+    report = Path(output.result["tracelens_report_dir"])
+    assert report.is_relative_to(job) and str(report) in output.summary
+    status_file, stop = report / tl.STATUS_FILE, time.monotonic() + 30
+    while not (status_file.is_file() and json.loads(status_file.read_text())["state"] != tl.RUNNING):
+        assert time.monotonic() < stop, "the TraceLens report never settled"
+        time.sleep(0.2)
+    assert json.loads(status_file.read_text())["state"] == tl.SUCCEEDED
+    args = (bin_dir / "args").read_text()
+    assert f"--profile_json_path {output.result['analysed_trace']}" in args
+    assert f"--capture_folder {output.result['capture_folder']}" in args

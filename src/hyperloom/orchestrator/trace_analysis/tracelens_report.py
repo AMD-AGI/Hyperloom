@@ -4,121 +4,106 @@
 """An optional TraceLens perf report beside a trace digest.
 
 With :data:`TRACELENS_REPORT_ENV` true, the rank trace a digest read is also given to TraceLens's inference perf report
-(:data:`TRACELENS_CLI`, with the digest's graph-capture folder), in the background, into ``tracelens/`` beside the
-digest. The report is reference material for a person or a model reading the digest: nothing decides on it, and a report
-that is slow, times out or fails costs nothing but itself. ``status.json`` in that directory says whether it is running,
-succeeded, timed out or failed, and the digest's ``digest.md`` ends with where to find it.
+(:data:`TRACELENS_CLI`, with the digest's graph-capture folder), in the background, into :data:`REPORT_DIR` beside the
+digest's files. The report is reference material for a person or a model reading the digest: nothing decides on it, and
+the analysis that starts it does not wait for it.
 
-The report runs as ``python -m`` this module in its own session, so the analysis that started it returns at once and the
-report outlives it; it is ended after :data:`TRACELENS_REPORT_TIMEOUT_ENV` seconds (:data:`DEFAULT_TIMEOUT_SEC` by
-default). ``assets/install.sh`` installs TraceLens only when :data:`TRACELENS_REPORT_ENV` is true.
+The report runs as ``python -m`` this module in its own session, at the lowest CPU priority since it shares the host with
+benchmark rounds. That process alone writes :data:`STATUS_FILE`: ``running`` with its ``pid`` when it starts, then
+``succeeded``, ``failed`` or ``timed_out``. A report still running after :data:`TIMEOUT_SEC` is ended with every process it
+started. ``assets/install.sh`` installs TraceLens only when :data:`TRACELENS_REPORT_ENV` is true.
 """
 
 from __future__ import annotations
 
-import argparse
-import json
+import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from hyperloom_common.env import env_flag, env_int
-
-from .digest import DigestFiles, TraceDigest
+from hyperloom_common.env import env_flag
+from hyperloom_common.io import atomic_write_json
 
 TRACELENS_REPORT_ENV = "HYPERLOOM_TRACELENS_REPORT"
-TRACELENS_REPORT_TIMEOUT_ENV = "HYPERLOOM_TRACELENS_REPORT_TIMEOUT_SEC"
-DEFAULT_TIMEOUT_SEC = 3600
+TIMEOUT_SEC = 3600
 TRACELENS_CLI = "TraceLens_generate_perf_report_pytorch_inference"
 REPORT_DIR = "tracelens"
 STATUS_FILE = "status.json"
 RUNNING, SUCCEEDED, TIMED_OUT, FAILED = "running", "succeeded", "timed_out", "failed"
-_ENCODING = "utf-8"
+_LOWEST_PRIORITY = 19
 
 
-def _write_status(out_dir: Path, state: str, **fields: object) -> None:
-    (out_dir / STATUS_FILE).write_text(json.dumps({"state": state, **fields}, indent=1), encoding=_ENCODING)
+def _write_status(report: Path, state: str, **fields: object) -> None:
+    atomic_write_json(report / STATUS_FILE, {"state": state, **fields})
 
 
-def _command(trace: Path, capture: Path | None, out_dir: Path) -> list[str]:
-    command = [TRACELENS_CLI, "--profile_json_path", str(trace), "--output_csvs_dir", str(out_dir / "csvs")]
-    command += ["--output_xlsx_path", str(out_dir / "report.xlsx"), "--enable_kernel_summary"]
+def _command(trace: Path, capture: Path | None, report: Path) -> list[str]:
+    command = [TRACELENS_CLI, "--profile_json_path", str(trace), "--output_csvs_dir", str(report / "csvs")]
+    command += ["--output_xlsx_path", str(report / "report.xlsx"), "--enable_kernel_summary"]
     return command + (["--capture_folder", str(capture)] if capture else [])
 
 
-def start_report(digest: TraceDigest, files: DigestFiles) -> Path | None:
-    """Start the TraceLens report of ``digest``'s trace beside ``files`` when :data:`TRACELENS_REPORT_ENV` is true, and
-    note it at the end of the digest's markdown; return its directory, ``None`` when the report is off."""
-    if not env_flag(TRACELENS_REPORT_ENV):
-        return None
-    out_dir = files.markdown.parent / REPORT_DIR
-    out_dir.mkdir(parents=True, exist_ok=True)
-    timeout = env_int(TRACELENS_REPORT_TIMEOUT_ENV, DEFAULT_TIMEOUT_SEC)
-    command = _command(digest.trace, digest.capture, out_dir)
+def report_enabled() -> bool:
+    """Whether the operator asked for the TraceLens report (:data:`TRACELENS_REPORT_ENV`)."""
+    return env_flag(TRACELENS_REPORT_ENV)
+
+
+def start_report(trace: Path, capture: Path | None, digest_dir: Path) -> Path:
+    """Start the TraceLens report of ``trace`` (and its graph captures ``capture``) into :data:`REPORT_DIR` under
+    ``digest_dir``, and return that directory."""
+    report = digest_dir / REPORT_DIR
+    report.mkdir(parents=True, exist_ok=True)
+    command = _command(trace, capture, report)
     if shutil.which(TRACELENS_CLI) is None:
-        _write_status(
-            out_dir,
-            FAILED,
-            error=f"{TRACELENS_CLI} is not installed: run assets/install.sh with {TRACELENS_REPORT_ENV}=1",
-            command=command,
+        error = f"{TRACELENS_CLI} is not installed: run assets/install.sh with {TRACELENS_REPORT_ENV}=1"
+        _write_status(report, FAILED, error=error, command=command)
+        return report
+    with (report / "tracelens.log").open("ab") as log:
+        subprocess.Popen(
+            [sys.executable, "-m", __name__, str(report), str(TIMEOUT_SEC), *command],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
         )
-    else:
-        _write_status(out_dir, RUNNING, started_unix=round(time.time(), 3), timeout_sec=timeout, command=command)
-        with (out_dir / "tracelens.log").open("ab") as log:
-            subprocess.Popen(
-                [sys.executable, "-m", __name__, str(out_dir), str(timeout), "--", *command],
-                stdout=log,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-    with files.markdown.open("a", encoding=_ENCODING) as handle:
-        handle.write(
-            f"\n## TraceLens report\n\nTraceLens's perf report of the same trace is in `{out_dir}`; "
-            f"`{STATUS_FILE}` there says whether it is done. It is reference only: this digest is the analysis.\n"
-        )
-    return out_dir
+    return report
 
 
-def _run(out_dir: Path, timeout: int, command: list[str]) -> None:
+def _run(report: Path, timeout: int, command: list[str]) -> None:
+    os.nice(_LOWEST_PRIORITY)
     started = time.time()
-    try:
-        completed = subprocess.run(command, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        _write_status(out_dir, TIMED_OUT, seconds=round(time.time() - started, 1), timeout_sec=timeout, command=command)
-        return
-    state = SUCCEEDED if completed.returncode == 0 else FAILED
     _write_status(
-        out_dir, state, seconds=round(time.time() - started, 1), returncode=completed.returncode, command=command
+        report, RUNNING, pid=os.getpid(), started_unix=round(started, 3), timeout_sec=timeout, command=command
     )
-
-
-def main(argv: list[str] | None = None) -> None:
-    """Run one report: ``<out_dir> <timeout_sec> -- <command...>``."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("out_dir", type=Path)
-    parser.add_argument("timeout", type=int)
-    parser.add_argument("command", nargs=argparse.REMAINDER)
-    args = parser.parse_args(argv)
-    _run(args.out_dir, args.timeout, args.command[1:] if args.command[:1] == ["--"] else args.command)
+    process = subprocess.Popen(command, start_new_session=True)
+    try:
+        returncode = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        _write_status(report, TIMED_OUT, seconds=round(time.time() - started, 1), timeout_sec=timeout, command=command)
+        return
+    state = SUCCEEDED if returncode == 0 else FAILED
+    _write_status(report, state, seconds=round(time.time() - started, 1), returncode=returncode, command=command)
 
 
 if __name__ == "__main__":
-    main()
+    _run(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3:])
 
 
 __all__ = [
-    "DEFAULT_TIMEOUT_SEC",
     "FAILED",
     "REPORT_DIR",
     "RUNNING",
     "STATUS_FILE",
     "SUCCEEDED",
     "TIMED_OUT",
+    "TIMEOUT_SEC",
     "TRACELENS_CLI",
     "TRACELENS_REPORT_ENV",
-    "TRACELENS_REPORT_TIMEOUT_ENV",
+    "report_enabled",
     "start_report",
 ]

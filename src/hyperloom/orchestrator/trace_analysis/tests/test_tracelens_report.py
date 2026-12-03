@@ -1,27 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The optional TraceLens report: off by default, run in the background beside the digest when switched on, and its
-outcome, including a timeout, recorded in ``status.json`` without touching the digest's own analysis."""
+"""The optional TraceLens report: off by default, and its outcome, a missing CLI and a timeout included, recorded in
+``status.json``; a report past its budget is ended with every process it started."""
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 from hyperloom.orchestrator.trace_analysis import tracelens_report as tl
-from hyperloom.orchestrator.trace_analysis.digest import DigestFiles, TraceDigest, analyse, write_digest
-from hyperloom.orchestrator.trace_analysis.tests import final_probe as probe
-
-
-@pytest.fixture
-def digested(tmp_path: Path) -> tuple[TraceDigest, DigestFiles]:
-    digest = analyse(probe.write_profile(tmp_path / "profile"), workload=None, card=None)
-    return digest, write_digest(digest, tmp_path / "digest")
 
 
 def _fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
@@ -33,47 +27,31 @@ def _fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> Non
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
 
 
-def _settled(out_dir: Path, deadline_sec: float = 30.0) -> dict:
-    stop = time.monotonic() + deadline_sec
-    while time.monotonic() < stop:
-        status = json.loads((out_dir / tl.STATUS_FILE).read_text())
-        if status["state"] != tl.RUNNING:
-            return status
-        time.sleep(0.2)
-    raise AssertionError("the TraceLens report never settled")
-
-
-def test_the_report_is_off_by_default_and_leaves_the_digest_alone(digested, monkeypatch) -> None:
+def test_the_report_is_off_by_default(monkeypatch) -> None:
     monkeypatch.delenv(tl.TRACELENS_REPORT_ENV, raising=False)
-    digest, files = digested
-    before = files.markdown.read_text()
-
-    assert tl.start_report(digest, files) is None
-    assert files.markdown.read_text() == before and not (files.markdown.parent / tl.REPORT_DIR).exists()
+    assert not tl.report_enabled()
+    monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "on")
+    assert tl.report_enabled()
 
 
-def test_a_switched_on_report_runs_on_the_digests_trace_and_the_digest_points_at_it(
-    digested, tmp_path, monkeypatch
-) -> None:
-    monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "1")
-    _fake_cli(tmp_path, monkeypatch, 'echo "$@" > "$(dirname "$0")/args"')
-    digest, files = digested
+def test_a_missing_cli_is_recorded_as_failed_with_the_fix(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
 
-    out_dir = tl.start_report(digest, files)
+    status = json.loads((tl.start_report(tmp_path / "trace.json.gz", None, tmp_path) / tl.STATUS_FILE).read_text())
 
-    assert out_dir == files.markdown.parent / tl.REPORT_DIR
-    assert _settled(out_dir)["state"] == tl.SUCCEEDED
-    args = (tmp_path / "bin" / "args").read_text()
-    assert f"--profile_json_path {digest.trace}" in args and f"--capture_folder {digest.capture}" in args
-    assert f"`{out_dir}`" in files.markdown.read_text()
+    assert status["state"] == tl.FAILED and f"{tl.TRACELENS_REPORT_ENV}=1" in status["error"]
 
 
-def test_a_report_past_its_budget_is_recorded_as_timed_out(digested, tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "1")
-    monkeypatch.setenv(tl.TRACELENS_REPORT_TIMEOUT_ENV, "1")
-    _fake_cli(tmp_path, monkeypatch, "sleep 30")
-    digest, files = digested
+def test_a_report_past_its_budget_is_ended_with_its_processes_and_recorded_as_timed_out(tmp_path, monkeypatch) -> None:
+    _fake_cli(tmp_path, monkeypatch, f'sleep 30 & echo $! > "{tmp_path}/child"; wait')
+    report = tmp_path / tl.REPORT_DIR
+    report.mkdir()
 
-    status = _settled(tl.start_report(digest, files))
+    command = tl._command(tmp_path / "trace.json.gz", None, report)
+    subprocess.run([sys.executable, "-m", tl.__name__, str(report), "1", *command], timeout=30, check=True)
 
-    assert (status["state"], status["timeout_sec"]) == (tl.TIMED_OUT, 1)
+    assert json.loads((report / tl.STATUS_FILE).read_text())["state"] == tl.TIMED_OUT
+    child, stop = int((tmp_path / "child").read_text()), time.monotonic() + 5
+    while Path(f"/proc/{child}").exists() and time.monotonic() < stop:
+        time.sleep(0.1)
+    assert not Path(f"/proc/{child}").exists(), "the report's own child outlived the timeout"
