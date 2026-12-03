@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import socket
@@ -11,7 +12,7 @@ import sqlite3
 import time
 
 from hyperloom.inference_optimizer.session import paths
-from hyperloom.inspector import artifacts
+from hyperloom.inspector import artifacts, collectors
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, T0, iso
 from hyperloom.inspector.watcher import Clock, Stream, Watcher, WatchOptions
 
@@ -272,6 +273,31 @@ def test_resource_history_backfills_and_records_outside_the_session(session_dir,
     # History samples, including the one written just now, don't stretch the replay range.
     assert replay.clock.end < metrics[1]["_t"]
     assert len(path.read_text().splitlines()) == 2
+
+
+def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge(session_dir, monkeypatch, caplog):
+    from hyperloom.inspector import watcher as watcher_mod
+
+    failure = "amd-smi exited 1: driver not loaded (test_a_failing_amd_smi)"
+
+    def failing_gpu_metrics():
+        raise collectors.GpuMetricsError(failure)
+
+    monkeypatch.setattr(watcher_mod, "container_memory", lambda: {"used_bytes": 2, "limit_bytes": 4})
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", failing_gpu_metrics)
+    monkeypatch.setattr(watcher_mod.socket, "gethostname", lambda: "pod-a")  # the optimizer's host
+    w = Watcher(session_dir)
+    with caplog.at_level(logging.WARNING, logger=collectors.log.name):
+        w.poll()
+        w._last_sample = 0.0
+        w.poll()
+    assert len([r for r in caplog.records if failure in r.getMessage()]) == 1
+    assert {"level": "warn", "text": f"GPU metrics unavailable: {failure}"} in w.snapshot()["badges"]
+    assert w.streams["metrics"].items[-1]["gpus"] == []
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", lambda: [{"gfx_pct": 50.0}])
+    w._last_sample = 0.0
+    w.poll()
+    assert not [b for b in w.snapshot()["badges"] if "GPU metrics" in b["text"]]
 
 
 def test_no_resources_are_sampled_while_the_optimizer_runs_on_another_host(session_dir, monkeypatch):

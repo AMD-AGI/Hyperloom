@@ -50,6 +50,7 @@ from hyperloom.inspector.collectors import (
     ENDED_STATES,
     ChangedFiles,
     CoordinatorDb,
+    GpuMetricsError,
     JsonlTail,
     container_memory,
     coordinator_db,
@@ -60,6 +61,7 @@ from hyperloom.inspector.collectors import (
     read_json,
     resolve_inside,
     specialist_turn,
+    warn_once,
 )
 from hyperloom.inspector.history import MetricsHistory
 from hyperloom.inspector.redact import redact
@@ -224,6 +226,7 @@ class Watcher:
         self._last_index = 0.0
         self._last_sample = 0.0
         self.history = history
+        self.gpu_problem: str | None = None
         if history is not None:
             for rec in history.load():
                 self.streams[_METRICS_STREAM].add({k: v for k, v in rec.items() if k != "t"}, rec["t"])
@@ -321,13 +324,24 @@ class Watcher:
         self._last_sample = now
         if self.optimizer_status().get("host"):
             return False
-        sample = {"memory": container_memory(), "gpus": gpu_metrics()}
+        sample = {"memory": container_memory(), "gpus": self._gpu_sample()}
         stream = self.streams[_METRICS_STREAM]
         stream.add(sample, now)
         stream.trim(_METRIC_SAMPLES)
         if self.history is not None:
             self.history.append({"t": now, **sample})
         return True
+
+    def _gpu_sample(self) -> list[dict]:
+        """The GPUs' readings; none, with the reason kept for a badge, when ``amd-smi`` is there and gave none."""
+        try:
+            gpus = gpu_metrics()
+        except GpuMetricsError as exc:
+            warn_once("inspector: GPU metrics unavailable: %s", exc)
+            self.gpu_problem = str(exc)
+            return []
+        self.gpu_problem = None
+        return gpus
 
     def _update_range(self) -> None:
         # Resource samples can come from the history file and outlive the run, so they don't set the range.
@@ -554,7 +568,7 @@ class Watcher:
                 "graph": graph.build_graph(tasks, events, calls, artifacts),
                 "timeline": self.timeline_view(tasks, clock),
                 "llm": derive.llm_summary(calls),
-                "badges": self._db_badges() + derive.health_badges(summary, tasks, memory),
+                "badges": self._collector_badges() + derive.health_badges(summary, tasks, memory),
                 "artifact_count": len(artifacts),
                 "artifacts_cut_at": artifacts_mod.MAX_FILES if self.artifact_index.truncated else None,
                 "released": released,
@@ -563,10 +577,13 @@ class Watcher:
                 view["streams"] = {name: self.streams[name].upto(n) for name, n in released.items()}
             return redact(view)
 
-    def _db_badges(self) -> list[dict]:
-        """An error badge for each reason the session's database is not read: it is in a private ledger elsewhere, or
-        a read of it failed."""
-        return [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
+    def _collector_badges(self) -> list[dict]:
+        """An error badge for each reason the session's database is not read (it is in a private ledger elsewhere, or a
+        read of it failed), and a warning when the GPUs' readings are missing."""
+        badges = [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
+        if self.gpu_problem:
+            badges.append({"level": "warn", "text": f"GPU metrics unavailable: {self.gpu_problem}"})
+        return badges
 
     def _run_end(self, clock: float) -> float | None:
         """Live, the run's last activity once it has gone quiet (its optimizer not known to be alive, and nothing new
