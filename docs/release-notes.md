@@ -21,19 +21,63 @@ This section covers all changes shipped in version 1.2.0.
 ### Release highlights
 
 The [1.2.0 release](https://github.com/AMD-AGI/Hyperloom/releases/tag/v1.2.0)
-follows 1.1.5. Every round now runs through InferenceSuite: Magpie and the
-`bypass` backend are removed, and a session resolves its base launch from
-InferenceX or the framework's cookbook and freezes it as `base_launch.json`.
-The release adds the `hyperloom-multibranch` command, sandboxes specialists
-with bubblewrap where the host allows it, records each round's energy in
-`power.json`, runs the agent roles on the DeepSeek Harness on request, and
-recognizes the MI350X, AMD Radeon™ AI PRO R9600D graphics, AMD Radeon PRO W7900 and W7900D, and AMD Radeon 8060S. The validated stacks move to SGLang 0.5.23 and vLLM 0.33.0.
-Sessions started by 1.1.5 or earlier cannot be resumed, and several options,
-environment variables, module paths and report fields move; see the
-[upgrade guide](reference/upgrade.md#upgrading-from-115) for migration steps.
-The 1.1.5 known issue (a removal KEEP on a Magpie
-AgentX recipe that pins golden acceptance) does not apply: that Magpie path is
+follows 1.1.5 and ships InferenceSuite-driven benchmarking, multi-branch
+sessions, bubblewrap agent isolation, per-round power tracking, DeepSeek Harness
+support, and new GPU recognition. Sessions started by 1.1.5 or earlier cannot be
+resumed; see the [upgrade guide](reference/upgrade.md#upgrading-from-115) for
+migration steps.
+
+#### InferenceSuite as the universal benchmark layer
+
+Every round — baseline, explore, grid, KEEP, and profile — now runs as an
+InferenceSuite run directory with a `report.json`. Magpie and the `bypass`
+backend are removed. A session resolves its base launch once from InferenceX or
+the framework's cookbook and freezes it as `base_launch.json`; a resumed session
+reads the frozen file. The 1.1.5 known issue (a removal KEEP on a Magpie AgentX
+recipe that pins golden acceptance) does not apply because that Magpie path is
 gone.
+
+#### Multi-branch optimization
+
+`hyperloom-multibranch` is a new top-level command that runs one optimization
+session as several parallel specialist branches. A judge opens, holds, and stops
+branches; an integration branch merges what they keep. `hyperloom hosted run` on
+a multi-branch campaign spec hands the run to `hyperloom-multibranch hosted run`.
+
+#### Agent sandboxing with bubblewrap
+
+Specialists run in a bubblewrap sandbox where the host allows it. A sandboxed
+specialist cannot read the application's home directory, credentials, or state,
+and can only reach the LLM endpoints and MCP servers its launch names. A hosted
+run requires isolation; a local run logs one warning and runs unconfined where
+neither the specialist account nor bubblewrap is available.
+
+#### Per-round power and energy tracking
+
+Each round writes `power.json` in place of `gpu_power.json` and
+`gpu_samples.csv`. The file records every card's sysfs power, temperatures,
+clocks, voltage, busy, and memory each second; energy accumulators at every
+phase mark; and NPM and CPU RAPL counters where the node has them. `report.json`
+gains a `power` section with the four `joules_per_*` figures and `power_valid`.
+
+#### DeepSeek Harness agent backend
+
+Setting `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs orchestration,
+specialists, TraceLens, and quantization roles on the DeepSeek Harness; the
+Forge backend takes `--agent-backend deepseek`. It requires the `deepseek` extra
+and the `OPENAI_BASE_URL` and `OPENAI_API_KEY` gateway credentials.
+
+#### New GPU support
+
+Hyperloom recognizes the MI350X, AMD Radeon™ AI PRO R9600D graphics, AMD Radeon
+PRO W7900 and W7900D, and AMD Radeon 8060S. The Radeon 8060S (gfx1151) is
+identified by device ID or product name and uses published roofline figures.
+
+#### Updated validated stacks
+
+The recommended stacks move to SGLang 0.5.23
+(`lmsysorg/sglang-rocm:v0.5.23-rocm10`) and vLLM 0.33.0
+(`docker.io/vllm/vllm-openai-rocm:v0.33.0-rocm100`), both on ROCm™ 10.
 
 ### Added
 
