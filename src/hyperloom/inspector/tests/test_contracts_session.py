@@ -268,19 +268,6 @@ def test_retried_run_dirs_are_attributed_to_their_task(tmp_path: Path) -> None:
     assert attributed == [("n", "t-int")] * 2, contract_message("session_paths.unique_runs_dir", _GRAPH, attributed)
 
 
-_VARIANT_NAMES = ["mnbt_8192", "max-num-seqs=64 tp=2", "a/b", "ünï.cödé", "x" * 80]
-
-
-@pytest.mark.parametrize("name", _VARIANT_NAMES)
-def test_variant_dir_names_are_the_grid_runner_s(name: str) -> None:
-    from hyperloom.inspector.watcher import variant_dir_name
-    from hyperloom.orchestrator.actions.executors.grid._grid_base import _safe
-
-    assert variant_dir_name(name) == _safe(name), contract_message(
-        "_grid_base._safe", "watcher.py (variant_dir_name)", variant_dir_name(name)
-    )
-
-
 # The node each task kind of ACTION_CATALOGUE maps to; a kind the catalogue gains fails until it is placed here.
 _NODE_OF_KIND = {
     "baseline": "exec:baseline",

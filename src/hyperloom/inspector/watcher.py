@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import bisect
 import contextlib
-import glob
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
@@ -42,6 +42,7 @@ from hyperloom.inference_optimizer.session.session_paths import (
     runs_root,
     session_failures_dir,
     state_path,
+    variant_slug,
 )
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
@@ -66,14 +67,6 @@ _BASELINE_KIND = "baseline"
 _RUNNING_STATE = "running"
 _TS_KEYS = ("ts_unix", "ts", "recorded_unix", "completed_at", "started_at", "start_time", "created_at")
 _INDEX_EVERY_SEC = 10.0
-_VARIANT_NAME_MAX = 60
-
-
-def variant_dir_name(name: str) -> str:
-    """The name the grid runner gives variant *name* in its slot's directory, ``variant_<NN>_<this>``. A copy of
-    ``_grid_base._safe``, which is private and whose module loads the orchestrator, kernelforge and the benchmark
-    suite; a contract test holds the two equal."""
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:_VARIANT_NAME_MAX]
 
 
 def item_time(rec: dict) -> float | None:
@@ -331,14 +324,12 @@ class Watcher:
         return progress
 
     def _unit_error(self, task: dict, label: str) -> str | None:
-        """First exception in a failed variant's (or baseline round's) server log; cached once found. A variant's is
-        below its grid slot, ``v<NN>_<its directory name>``."""
+        """First exception in a failed variant's (or baseline round's) server log; cached once found."""
         key = (task["task_id"], label)
         if key in self.unit_errors or not label:
             return self.unit_errors.get(key)
         base = runs_root(self.session_dir) / str(task.get("kind")) / task["task_id"]
-        slot, name = glob.escape(variant_dir_name(label)), glob.escape(label)
-        logs = sorted({*base.glob(f"v*_{slot}/**/server.log"), *base.glob(f"{name}_round/**/server.log")})
+        logs = sorted(log for unit_dir in _unit_dirs(base, label) for log in unit_dir.glob("**/server.log"))
         error = next((e for e in map(first_exception, logs) if e), None)
         if error or task.get("state") != _RUNNING_STATE:
             self.unit_errors[key] = error
@@ -556,6 +547,18 @@ def _conversation_matches(rec: dict, call_id: str, task_id: str, turn: str) -> b
     if rec.get("task_id") != task_id:
         return False
     return not turn or str(rec.get("turn")) == turn
+
+
+def _unit_dirs(base: Path, label: str) -> list[Path]:
+    """The directories directly below a task's *base* that hold unit *label*'s logs: a variant's slot,
+    ``v<NN>_<variant_slug(label)>`` with two or more digits as ``{index:02d}`` writes them, matched whole so variant
+    ``tp2`` does not take ``x_tp2``'s slot, and a baseline round's ``<label>_round``."""
+    slot = re.compile(rf"v\d{{2,}}_{re.escape(variant_slug(label))}")
+    try:
+        children = list(base.iterdir())
+    except FileNotFoundError:
+        return []
+    return [d for d in children if d.is_dir() and (slot.fullmatch(d.name) or d.name == f"{label}_round")]
 
 
 def _read_jsonl(path: Path) -> list[dict]:

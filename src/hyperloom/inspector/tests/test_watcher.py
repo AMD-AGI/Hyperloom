@@ -344,3 +344,9 @@ def test_a_secret_cut_by_a_reader_s_cap_is_masked_before_the_cut(session_dir, re
     served = json.dumps(serve(session_dir, lead + "f" * pad + " " + credential))
     assert "ffff" in served, "the text reached the client"
     assert FAKE_SECRET[:4] not in served
+
+
+def test_a_failed_variant_s_error_comes_from_its_own_slot(session_dir):
+    slots = {"v00_x_tp2": "ValueError: from x_tp2\n", "v01_tp2": "ValueError: from tp2\n"}
+    _fail_variant(session_dir, "tp2", slots)
+    assert _unit_errors(session_dir) == ["ValueError: from tp2"]
