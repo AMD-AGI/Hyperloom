@@ -279,22 +279,25 @@ def _jsonl_page(path: Path, offset: int, limit: int) -> dict:
     return {"rows": rows, "offset": offset, "total": total}
 
 
+def _diffable_lines(session_dir: Path, rel: str) -> list[str]:
+    """The masked lines of one side of a diff. Raises ``PermissionError`` / ``FileNotFoundError``, and ``ValueError``
+    for a file that is opaque, over :data:`MAX_DIFF_BYTES` or over :data:`MAX_DIFF_LINES`."""
+    path = resolve_inside(session_dir, rel)
+    if path is None:
+        raise PermissionError(rel)
+    if not path.is_file():
+        raise FileNotFoundError(rel)
+    if classify(path.name) in _OPAQUE_KINDS or path.stat().st_size > MAX_DIFF_BYTES:
+        raise ValueError(f"{rel}: not a diffable text file")
+    lines = redact_text(_decode(path.read_bytes())).splitlines()
+    if len(lines) > MAX_DIFF_LINES:
+        raise ValueError(f"{rel}: {len(lines)} lines; a diff is limited to {MAX_DIFF_LINES} lines per file")
+    return lines
+
+
 def diff(session_dir: Path, rel_a: str, rel_b: str, context: int = 3) -> dict:
     """Side-by-side diff rows ``[tag, a_line_no, a_text, b_line_no, b_text]`` of two text artifacts."""
-    texts = []
-    for rel in (rel_a, rel_b):
-        path = resolve_inside(session_dir, rel)
-        if path is None:
-            raise PermissionError(rel)
-        if not path.is_file():
-            raise FileNotFoundError(rel)
-        if classify(path.name) in _OPAQUE_KINDS or path.stat().st_size > MAX_DIFF_BYTES:
-            raise ValueError(f"{rel}: not a diffable text file")
-        lines = redact_text(_decode(path.read_bytes())).splitlines()
-        if len(lines) > MAX_DIFF_LINES:
-            raise ValueError(f"{rel}: {len(lines)} lines; a diff is limited to {MAX_DIFF_LINES} lines per file")
-        texts.append(lines)
-    a, b = texts
+    a, b = _diffable_lines(session_dir, rel_a), _diffable_lines(session_dir, rel_b)
     rows = []
     matcher = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
     for group in matcher.get_grouped_opcodes(context):
