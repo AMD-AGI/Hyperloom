@@ -24,6 +24,7 @@ stops before the grant ends as ``hosted run`` does.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import json
 import logging
@@ -48,7 +49,7 @@ from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.shared_storage import current_umask
-from hyperloom.common import agent_isolation, visible_devices
+from hyperloom.common import agent_isolation, codex_session, visible_devices
 from hyperloom.common.env_safety import RunAs
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
@@ -1203,69 +1204,67 @@ def test_an_unnamed_image_fails_loudly_before_creating_anything(
 
 
 def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
-    """Credential only the OpenAI side, so the specialists run the codex CLI on ``model`` while the judge keeps
-    ``CLAUDE_MODEL``."""
+    """Credential only the OpenAI side, so every agent of the session runs Codex on ``model``; its SDK counts as
+    installed."""
 
     for name in (*ANTHROPIC_CREDENTIAL_ENV_ORDER, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
     monkeypatch.setenv("CODEX_MODEL", model)
+    monkeypatch.setattr(codex_session, "load_codex_sdk", SimpleNamespace)
 
 
-@pytest.mark.parametrize(
-    ("judge", "specialists", "warned"),
-    [
-        ("no-such-model", DEFAULT_CODEX_MODEL, "judge runs on no-such-model"),
-        (DEFAULT_CLAUDE_MODEL, "no-such-model", "the specialists run on no-such-model"),
-    ],
-)
 @pytest.mark.usefixtures("ready_environment")
 def test_a_model_without_a_price_runs_the_session_on_its_tokens_and_says_so(
-    judge: str,
-    specialists: str,
-    warned: str,
     agent_cli: list[RunSettings],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    _codex_specialists(monkeypatch, specialists)
-    monkeypatch.setenv("CLAUDE_MODEL", judge)
+    _codex_specialists(monkeypatch, "no-such-model")
 
     assert cli.main(["run", *WORKLOAD_ARGS]) == 0
 
     assert len(agent_cli) == 1
-    assert f"{warned}, which the price sheet does not list" in caplog.text
+    for warned in ("judge runs on no-such-model", "the specialists run on no-such-model"):
+        assert f"{warned}, which the price sheet does not list" in caplog.text
 
 
-@pytest.mark.parametrize(
-    ("judge", "specialists", "named"),
-    [
-        ("no-such-model", DEFAULT_CODEX_MODEL, "the judge's model no-such-model"),
-        (DEFAULT_CLAUDE_MODEL, "no-such-model", "the specialists' model no-such-model"),
-    ],
-)
+@pytest.mark.usefixtures("ready_environment")
+def test_a_codex_session_s_dollar_cap_does_not_price_the_claude_model(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    _codex_specialists(monkeypatch, DEFAULT_CODEX_MODEL)
+    monkeypatch.setenv("CLAUDE_MODEL", "no-such-model")
+
+    assert cli.main(["run", *WORKLOAD_ARGS, "--max-llm-usd", "5"]) == 0
+
+    assert len(agent_cli) == 1
+
+
 @pytest.mark.usefixtures("ready_environment")
 def test_a_dollar_cap_over_a_model_without_a_price_exits_two_before_creating_anything(
-    judge: str,
-    specialists: str,
-    named: str,
     agent_cli: list[RunSettings],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
-    _codex_specialists(monkeypatch, specialists)
-    monkeypatch.setenv("CLAUDE_MODEL", judge)
+    _codex_specialists(monkeypatch, "no-such-model")
+    monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
 
     with pytest.raises(SystemExit) as exc:
         cli.main(["run", *WORKLOAD_ARGS, "--max-llm-usd", "5"])
 
     assert exc.value.code == cli.EXIT_USAGE
     captured = capsys.readouterr()
-    assert f"--max-llm-usd cannot count the dollars of {named}, which the price sheet does not list" in captured.err
+    assert (
+        "--max-llm-usd cannot count the dollars of the judge's model no-such-model or the specialists' model"
+        " no-such-model, which the price sheet does not list" in captured.err
+    )
     assert captured.out == ""
     assert agent_cli == []
     assert not any(tmp_path.iterdir())
@@ -1380,6 +1379,45 @@ def test_every_single_question_of_a_deepseek_harness_session_goes_to_the_harness
     }
     assert asked["fix_critic"][2:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
     assert (services.author_model, services.resolver_model) == (DEFAULT_DEEPSEEK_HARNESS_MODEL,) * 2
+
+
+def test_every_single_question_of_a_codex_session_goes_to_codex_s_chat_completions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The judge, the patch resolver, the fix critic and the playbook author run on Codex's model over the gateway's
+    chat completions, whatever Claude configuration stands beside it."""
+
+    _codex_specialists(monkeypatch, "gpt-6-astra")
+    monkeypatch.setenv(AGENT_BACKEND_ENV, "codex")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://claude.invalid")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-key")
+    monkeypatch.setenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
+    asked: dict[str, tuple[object, ...]] = {}
+
+    @contextlib.asynccontextmanager
+    async def client(*, timeout):
+        yield SimpleNamespace(read=timeout.read)
+
+    async def chat(client, *, component, operation, model, messages, max_completion_tokens, **_):
+        asked[operation] = (model, max_completion_tokens, client.read)
+        return SimpleNamespace(text="reply", finish_reason="stop", usage=None)
+
+    async def anthropic(**_):
+        raise AssertionError("a codex session asked the Anthropic side")
+
+    monkeypatch.setattr(llm_module, "get_async_openai_client", client)
+    monkeypatch.setattr(llm_module, "achat_completion", chat)
+    monkeypatch.setattr(llm_module, "aanthropic_completion", anthropic)
+    services = cli.session_services(None)
+    [critic] = services.critic.args
+
+    for completion in (services.judge_completion, services.resolver_completion, critic, services.author_completion):
+        asyncio.run(completion("the system", "the user"))
+
+    assert set(asked) == {"judge", "patch_resolve", "fix_critic", "rsi_authoring"}
+    assert {model for model, _cap, _wait in asked.values()} == {"gpt-6-astra"}
+    assert asked["fix_critic"][1:] == (CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS)
+    assert (services.author_model, services.resolver_model) == ("gpt-6-astra",) * 2
 
 
 @pytest.mark.usefixtures("ready_environment")

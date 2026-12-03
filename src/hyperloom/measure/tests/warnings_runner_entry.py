@@ -23,6 +23,7 @@ from hyperloom.measure import local
 from hyperloom.measure.runner import hardware
 from hyperloom.measure.runner import run as runner_flow
 from hyperloom.measure.tests.bundle_factory import lm_eval_at_its_pin
+from hyperloom.measure.tests.phase_rounds import result
 from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.sandbox import card_occupancy
@@ -34,17 +35,7 @@ WARNINGS = ["warmup_round_seed:1", "served_slowly", "warmup_round_seed:1"]
 async def fake_run_grid(*, grid: list[Any], output_root: Path, **_: Any) -> list[VariantResult]:
     name = grid[0].name
     workspace = write_run_dir(Path(output_root) / name / "suite_run_0")
-    return [
-        VariantResult(
-            name=name,
-            extra_server_args="",
-            extra_envs={},
-            status="succeeded",
-            returncode=0,
-            workspace=str(workspace),
-            nonfatal_warnings=list(WARNINGS),
-        )
-    ]
+    return [result(name, workspace, nonfatal_warnings=list(WARNINGS))]
 
 
 def _idle_machine() -> None:

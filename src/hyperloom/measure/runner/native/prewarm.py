@@ -28,8 +28,8 @@ the built modules must pass the launch preflight's own coverage test for it
 launch loads) before anything is installed, or that preflight would move them aside again.
 
 The build runs under the environment a test's server has when nothing of the test sets a build variable
-(:func:`build_environment`: the image's variables the local runner's template carries, not every variable of the process
-that runs this), and the manifest records the value of each variable a module's build reads
+(:func:`build_environment`: the image's variables of the runner's environment, which a test's server has too, not every
+variable of the process that runs this), and the manifest records the value of each variable a module's build reads
 (:func:`~hyperloom.measure.jit.prewarmed.build_record`): a test whose server sets one otherwise is not given the module
 (:func:`~hyperloom.measure.jit.prewarmed.unlike_prewarmed`) and builds its own.
 
@@ -152,10 +152,10 @@ def _missing(jit: Path, config: Mapping[str, Any], tables: Collection[str] | Non
 
 
 def build_environment(environ: Mapping[str, str], cu_num: int | None) -> dict[str, str]:
-    """The environment the modules are built under: what a test's server has when nothing of the test sets a build
-    variable -- the image's variables of ``environ`` that the local runner's template carries
-    (:func:`~hyperloom.measure.local_templates.image_env`) -- with the card's CU count as ``CU_NUM`` when it is given. The
-    build sets ``GPU_ARCHS`` to the target itself."""
+    """The environment the modules are built under: the image's variables of ``environ``
+    (:func:`~hyperloom.measure.local_templates.image_env`), which a test's server has too when nothing of the test sets a
+    build variable, with the card's CU count as ``CU_NUM`` when it is given. The build sets ``GPU_ARCHS`` to the target
+    itself."""
     built = image_env(environ)
     built.pop(CU_NUM, None)
     if cu_num is not None:
