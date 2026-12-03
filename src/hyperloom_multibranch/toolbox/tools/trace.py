@@ -31,6 +31,7 @@ from hyperloom.measure.profile_traces import PROFILE_DIR
 from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, UNATTRIBUTED
 from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
 from hyperloom.orchestrator.trace_analysis.digest import TraceInputError, analyse, write_digest
+from hyperloom.orchestrator.trace_analysis.tracelens_report import start_report
 from hyperloom.orchestrator.trace_analysis.kernel_shares import KERNEL_SHARES_FILE
 from hyperloom.orchestrator.trace_analysis.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
 from hyperloom_common.gpu_card import session_card
@@ -123,6 +124,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     digest = analyse(trace_input, workload=workload, card=session_card(), capture=capture)
     out_dir = session_dir / "trace"
     files = write_digest(digest, out_dir)
+    tracelens = start_report(digest, files)
     return {
         "status": "ok",
         "tool": TRACE_TOOL,
@@ -132,6 +134,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
         "digest_md_path": str(files.markdown),
         "ops_csv_path": str(files.ops),
         "trace_digest_path": str(files.summary),
+        "tracelens_report_dir": str(tracelens or ""),
         "workload_hints": hints,
         "coverage": {name: round(value, 4) for name, value in vars(digest.coverage).items()},
         "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],

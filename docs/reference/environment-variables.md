@@ -44,6 +44,7 @@ Each group of variables has its own reference page:
 | [Checkpoint prefetch](environment-variables/env-vars-checkpoint-prefetch.md) | Reading model weights into the page cache while the server boots |
 | [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, projection, and InferaSim anchors |
 | [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
+| [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md) | TraceLens's report of a profile's trace beside the trace digest, as reference material |
 | [Framework / source-tree discovery](environment-variables/env-vars-framework-discovery.md) | Framework detection and source-tree search settings |
 | [Targeted builds (Rung 5)](environment-variables/env-vars-targeted-builds.md) | Rung 5 targeted-build controls and overrides |
 | [Security compatibility switches](environment-variables/env-vars-security.md) | Agent isolation, bubblewrap, and security policy switches |

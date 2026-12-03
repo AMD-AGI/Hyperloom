@@ -139,6 +139,8 @@ subtrees:
         title: EXPLORE pre-filters
       - file: reference/environment-variables/env-vars-reactor-budgets.md
         title: Reactor budgets
+      - file: reference/environment-variables/env-vars-tracelens-report.md
+        title: Optional TraceLens report
       - file: reference/environment-variables/env-vars-framework-discovery.md
         title: Framework / source-tree discovery
       - file: reference/environment-variables/env-vars-targeted-builds.md
