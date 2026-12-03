@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hyperloom.inference_optimizer.session.session_paths import runs_root
 from hyperloom.inspector import derive
 from hyperloom.inspector.collectors import parse_ts, tail_file
 from hyperloom.inspector.digest import _clip, _compact, _fields, _task_times, ago, hms
@@ -329,7 +330,7 @@ def _main_log(watcher: Watcher, task: dict, clock: float) -> Path | None:
     In replay a log counts once the clock passes its mtime (or the replay is at its end), as artifacts do.
     """
     root = watcher.session_dir.resolve()
-    base = (root / "runs" / str(task.get("kind")) / str(task.get("task_id"))).resolve()
+    base = (runs_root(root) / str(task.get("kind")) / str(task.get("task_id"))).resolve()
     if root not in base.parents or not base.is_dir():
         return None
     found = [base / "process.log"] if task.get("kind") == "specialist" else []
