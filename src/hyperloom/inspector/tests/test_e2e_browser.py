@@ -137,8 +137,9 @@ def browser():
             )
         except sync_api.Error as exc:
             pytest.skip(f"no Chromium for playwright: {str(exc).splitlines()[0]}")
-        yield chromium
-        chromium.close()
+        else:
+            yield chromium
+            chromium.close()
 
 
 @pytest.fixture
