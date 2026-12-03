@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from datetime import datetime
@@ -175,6 +176,16 @@ def test_turns_are_read_incrementally_and_restart_on_rewrite(tmp_path):
     path.write_text(TURNS[1] + "\n", encoding="utf-8")
     assert turns.read()
     assert len(turns.turns) == 1
+
+
+def test_a_log_that_cannot_be_read_is_warned_about_once_and_a_missing_one_is_not(tmp_path, caplog):
+    unreadable = tmp_path / "process.log"
+    unreadable.mkdir()  # stat works, open fails with an OSError that is not "no such file"
+    turns = StreamTurns(unreadable)
+    with caplog.at_level(logging.WARNING):
+        assert not turns.read() and not turns.read()
+        assert not StreamTurns(tmp_path / "missing.log").read()
+    assert [str(unreadable) in r.getMessage() for r in caplog.records] == [True]
 
 
 def test_a_line_longer_than_a_chunk_is_dropped_not_stalled(tmp_path, monkeypatch):

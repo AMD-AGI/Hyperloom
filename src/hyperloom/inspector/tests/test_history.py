@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from hyperloom.inspector.history import MetricsHistory, history_path
@@ -29,6 +31,18 @@ def test_ring_keeps_the_newest_samples_and_skips_a_torn_line(tmp_path):
         fh.write('{"t": 7, "mem')
     assert [r["t"] for r in MetricsHistory(tmp_path / "h.jsonl", keep=3).load()] == [5.0, 6.0]
     assert MetricsHistory(tmp_path / "missing.jsonl").load() == []
+
+
+def test_a_history_file_that_cannot_be_read_is_warned_about_once(tmp_path, caplog):
+    unreadable = tmp_path / "h.jsonl"
+    unreadable.mkdir()  # reading a directory fails with an OSError that is not "no such file"
+    history = MetricsHistory(unreadable)
+    with caplog.at_level(logging.WARNING):
+        assert history.load() == []
+        assert history.load() == []
+    assert [str(unreadable) in r.getMessage() for r in caplog.records] == [True]
+    assert MetricsHistory(tmp_path / "missing.jsonl").load() == []
+    assert len(caplog.records) == 1
 
 
 def test_a_write_error_disables_the_history(tmp_path):

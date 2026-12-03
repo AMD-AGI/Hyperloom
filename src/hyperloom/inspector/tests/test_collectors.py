@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 
+from hyperloom.inspector import collectors
 from hyperloom.inspector.collectors import (
     ChangedFiles,
     CoordinatorDb,
     JsonlTail,
     first_exception,
+    gpu_metrics,
     newest_mtime,
     parse_ts,
     read_json,
@@ -114,6 +117,14 @@ def test_tail_file_reads_the_end_of_a_file(session_dir):
     # A line longer than the window is left out, not cut: a cut secret would slip past the masking.
     (session_dir / "runs" / "one.log").write_text("x" * 100, encoding="utf-8")
     assert tail_file(session_dir / "runs" / "one.log", max_bytes=20) == ""
+
+
+def test_gpu_metrics_says_why_an_amd_smi_that_is_there_gave_none(monkeypatch):
+    monkeypatch.setattr(collectors.shutil, "which", lambda _name: "/usr/bin/amd-smi")
+    failed = subprocess.CompletedProcess([], 1, stdout="", stderr="driver not loaded")
+    monkeypatch.setattr(collectors.subprocess, "run", lambda *_args, **_kwargs: failed)
+    with pytest.raises(collectors.GpuMetricsError, match="driver not loaded"):
+        gpu_metrics()
 
 
 def test_newest_mtime(session_dir, tmp_path):

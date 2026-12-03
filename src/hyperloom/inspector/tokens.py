@@ -46,7 +46,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from hyperloom.inspector.collectors import ENDED_STATES, parse_ts, resolve_inside
+from hyperloom.inspector.collectors import ENDED_STATES, parse_ts, resolve_inside, warn_once
 from hyperloom.inspector.graph import agent_node, task_node
 from hyperloom.inspector.price_sheet import SHEET, SheetPrice
 from hyperloom.inspector.model_names import normalize
@@ -262,11 +262,17 @@ class StreamTurns:
         self.last_ts: float | None = None
         self._skip = False
 
+    def _unreadable(self, exc: OSError) -> None:
+        """A log not written yet is normal; one that exists and cannot be read is reported, once."""
+        if not isinstance(exc, FileNotFoundError):
+            warn_once("inspector: cannot read specialist log %s: %s", self.path, exc)
+
     def read(self) -> bool:
         """Consume new complete lines; True when the turns changed."""
         try:
             st = self.path.stat()
-        except OSError:
+        except OSError as exc:
+            self._unreadable(exc)
             return False
         self.mtime = st.st_mtime
         reset = st.st_size < self.offset
@@ -278,7 +284,8 @@ class StreamTurns:
             with self.path.open("rb") as fh:
                 fh.seek(self.offset)
                 chunk = fh.read(min(st.st_size - self.offset, _CHUNK))
-        except OSError:
+        except OSError as exc:
+            self._unreadable(exc)
             return reset
         end = chunk.rfind(b"\n")
         if end < 0:

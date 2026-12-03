@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import subprocess  # nosec B404 - runs amd-smi with a fixed argv only.
+import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -38,6 +39,21 @@ _MIB = _KIB * _KIB
 _ENCODING = "utf-8"
 _DECODE_ERRORS = "replace"
 _ASSISTANT = "assistant"
+_GPU_ERROR_CHARS = 200
+
+_warned: set[str] = set()
+_warned_lock = threading.Lock()
+
+
+def warn_once(message: str, *args: object) -> None:
+    """Log a WARNING the first time this text is seen in the process: a read that fails on every poll is reported once,
+    not once per poll."""
+    text = message % args
+    with _warned_lock:
+        if text in _warned:
+            return
+        _warned.add(text)
+    log.warning("%s", text)
 
 
 def parse_ts(value: Any) -> float | None:
@@ -424,8 +440,15 @@ def _metric_value(obj: Any) -> float | None:
     return float(obj) if isinstance(obj, (int, float)) else None
 
 
+class GpuMetricsError(RuntimeError):
+    """``amd-smi`` is on this host but gave no readable metrics."""
+
+
 def gpu_metrics(timeout: float = 8.0) -> list[dict]:
-    """Per-GPU utilisation and VRAM from ``amd-smi metric --json``; empty when unavailable."""
+    """Per-GPU utilisation and VRAM from ``amd-smi metric --json``; empty on a host without ``amd-smi``.
+
+    Raises :class:`GpuMetricsError` when ``amd-smi`` is there and does not run, times out or prints no JSON.
+    """
     exe = shutil.which("amd-smi") or ("/opt/rocm/bin/amd-smi" if Path("/opt/rocm/bin/amd-smi").exists() else None)
     if not exe:
         return []
@@ -433,9 +456,13 @@ def gpu_metrics(timeout: float = 8.0) -> list[dict]:
         proc = subprocess.run(  # nosec B603 - fixed argv, no caller input.
             [exe, "metric", "-u", "-m", "--json"], capture_output=True, text=True, timeout=timeout, check=False
         )
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise GpuMetricsError(f"{exe} did not run: {exc}") from exc
+    try:
         data = json.loads(proc.stdout)
-    except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
-        return []
+    except json.JSONDecodeError as exc:
+        detail = (proc.stderr or proc.stdout).strip()[:_GPU_ERROR_CHARS] or exc.msg
+        raise GpuMetricsError(f"{exe} exited {proc.returncode} without JSON: {detail}") from exc
     gpus = data.get("gpu_data", data) if isinstance(data, dict) else data
     out = []
     for g in gpus if isinstance(gpus, list) else []:

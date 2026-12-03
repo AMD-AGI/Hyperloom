@@ -14,6 +14,8 @@ import logging
 import os
 from pathlib import Path
 
+from hyperloom.inspector.collectors import warn_once
+
 log = logging.getLogger(__name__)
 
 _ENCODING = "utf-8"
@@ -56,7 +58,10 @@ class MetricsHistory:
             return []
         try:
             lines = self.path.read_text(encoding=_ENCODING, errors="replace").splitlines()
-        except OSError:
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            warn_once("inspector: resource history not read, cannot open %s: %s", self.path, exc)
             return []
         self._lines = len(lines)
         out = []
