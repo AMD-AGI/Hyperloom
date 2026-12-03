@@ -616,9 +616,7 @@ def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
 
 
 def _runner_template(session: LocalSession, options: LocalOptions, variables: Mapping[str, str]) -> LocalTemplate:
-    """The runner template: ``variables`` (a test's runner takes the environment this process was launched with,
-    :func:`~hyperloom.measure.local_templates.launch_env`; an agent's card lease only the image's variables of this
-    process, :func:`~hyperloom.measure.local_templates.image_env`), the host's Hugging Face settings
+    """The runner template: ``variables``, the host's Hugging Face settings
     (:func:`~hyperloom.measure.local_templates.host_hf_env`), its checkpoint prefetch switch
     (:func:`~hyperloom.measure.local_templates.host_prefetch_env`) and tool repositories (:func:`host_tool_repos`),
     ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to
@@ -785,6 +783,7 @@ def build_local_toolbox(
         jit_store=jit_store,
     )
     template = _runner_template(session, options, launch_env())
+    # An agent's lease takes the image's variables of this process alone, not the operator's or the Pod's others.
     lease_envs = _runner_template(session, options, image_env()).envs
     if jit_root is None:  # a refused store is not read either, whatever the runner environment names
         template = replace(template, envs={name: v for name, v in template.envs.items() if name != JIT_CACHE_ENV})

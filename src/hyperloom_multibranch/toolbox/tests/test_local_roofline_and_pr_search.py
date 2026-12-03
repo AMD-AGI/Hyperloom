@@ -26,8 +26,6 @@ import pytest
 
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
-from hyperloom.measure import local_templates
-from hyperloom.measure.local_templates import launch_env
 from hyperloom_multibranch.toolbox.local_hosted import LocalOptions, LocalSession, _runner_template
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _Analysis
 from hyperloom_multibranch.toolbox.tests.test_local_analysis import LOCATION, Local, serve
@@ -425,11 +423,8 @@ async def test_a_toolbox_that_searches_logs_once_whether_it_asks_github_with_a_t
     assert HOST_TOKEN not in caplog.text
 
 
-def test_a_sandbox_is_not_given_the_hosts_github_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    launched = tmp_path / "environ"
-    launched.write_bytes(b"GITHUB_TOKEN=" + HOST_TOKEN.encode() + b"\0GH_TOKEN=" + HOST_TOKEN.encode() + b"\0")
-    monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", launched)
-    template = _runner_template(LocalSession(tmp_path / "session", "run-1", [0]), LocalOptions(), launch_env())
+def test_a_sandbox_is_not_given_the_hosts_github_token(tmp_path: Path) -> None:
+    template = _runner_template(LocalSession(tmp_path / "session", "run-1", [0]), LocalOptions(), {})
     assert not {"GITHUB_TOKEN", "GH_TOKEN"} & set(template.envs)
 
 

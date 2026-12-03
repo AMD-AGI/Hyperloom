@@ -132,12 +132,14 @@ def test_the_gpu_masks_are_left_out_even_when_a_prefix_matches() -> None:
     assert image_env({**IMAGE, **masks}) == IMAGE
 
 
-def test_a_template_without_envs_starts_from_the_environment_this_process_was_launched_with(
-    launched: Launch, monkeypatch: pytest.MonkeyPatch
+def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_and_credentials_do_not_own(
+    launched: Launch,
 ) -> None:
     """Every variable the container, the Pod or the operator's shell set reaches a test's runner, as it does a hosted
-    one, whatever its name; what the application set later does not."""
-    started = {
+    one, whatever its name. The sandbox's own search paths and home, the platform's names (a template naming one is
+    refused) and the card masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a
+    start-up hook, a host-only input a hosted run removes once read, and a credential are no test's."""
+    kept = {
         **IMAGE,
         "ROCPROFILER_QUEUE_INTERPOSITION": "0",
         "KINETO_CONFIG": "/app/libkineto.conf",
@@ -145,29 +147,22 @@ def test_a_template_without_envs_starts_from_the_environment_this_process_was_la
         "SAFETENSORS_FAST_GPU": "1",
         "MASTER_ADDR": "10.0.0.2",
     }
-    launched(started)
-    monkeypatch.setenv("SGLANG_USE_AITER", "0")
-    monkeypatch.setenv("SET_BY_THE_APPLICATION", "1")
-
-    envs = local_runner_template().envs
-
-    assert {name: envs[name] for name in started} == started
-    assert "SET_BY_THE_APPLICATION" not in envs
-
-
-def test_what_the_sandbox_or_the_platform_sets_hooks_host_inputs_and_credentials_stay_out(launched: Launch) -> None:
-    """The sandbox's own search paths and home, the platform's names (a template naming one is refused) and the card
-    masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a start-up hook, a host-only
-    input a hosted run removes once read, and a credential are no test's."""
     owned = {"PATH": "/usr/bin", "PYTHONPATH": "/app", "HOME": "/root", "SGLANG_JIT_CACHE_DIR": "/cache"}
     platform = {"NODE_NAME": "node-1", "HIP_VISIBLE_DEVICES": "0,1,2,3", "ROCR_VISIBLE_DEVICES": "0,1,2,3"}
     hooks = {"LD_PRELOAD": "/lib/hook.so", "PYTHONSTARTUP": "/etc/startup.py"}
     host_inputs = {"HYPERLOOM_STATE_DIR": "/state", "HYPERLOOM_RUN_ID": "run-1", "E2B_API_URL": "https://e2b.example"}
-    credentials = {"ANTHROPIC_API_KEY": "k", "HF_TOKEN": "t", "AWS_ACCESS_KEY_ID": "a"}
-    launched({**IMAGE, **owned, **platform, **hooks, **host_inputs, **credentials})
+    credentials = {
+        "ANTHROPIC_API_KEY": "k",
+        "HF_TOKEN": "t",
+        "AWS_ACCESS_KEY_ID": "a",
+        "GITHUB_TOKEN": "g",
+        "GH_TOKEN": "g",
+        "INFERENCE_OPTIMIZER_EXTRA_ENV": "HF_TOKEN=t",
+    }
+    launched({**kept, **owned, **platform, **hooks, **host_inputs, **credentials})
 
-    assert launch_env() == IMAGE
-    assert local_runner_template("r", gpus=4).envs.keys() >= IMAGE.keys()
+    assert launch_env() == kept
+    assert {name: local_runner_template().envs[name] for name in kept} == kept
 
 
 def test_the_launch_environment_is_the_block_exec_gave_the_process_whatever_it_changed_since() -> None:
@@ -195,7 +190,9 @@ def test_the_launch_environment_is_the_block_exec_gave_the_process_whatever_it_c
 
 def test_the_multi_branch_process_imports_nothing_that_rewrites_its_launch_environment() -> None:
     """``setproctitle`` writes the process title over the memory ``/proc/self/environ`` reads, so a launch
-    environment read after it would be garbage; the multi-branch entry point and its local toolbox must not load it."""
+    environment read after it would be garbage; the multi-branch entry point and its local toolbox must not load it.
+    Only a machine that has the module installed can show it loaded."""
+    pytest.importorskip("setproctitle")
     script = (
         "import sys\n"
         "import hyperloom_multibranch.cli, hyperloom_multibranch.toolbox.local_hosted\n"

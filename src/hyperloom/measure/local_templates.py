@@ -21,7 +21,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import BLOCKED_CHILD_ENV_NAMES, is_credential_name, is_secret_shaped_env_name
+from hyperloom.common.env_safety import is_credential_name, is_secret_shaped_env_name, scrub_benchmark_process_env
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
@@ -42,9 +42,8 @@ __all__ = [
     "local_runner_template",
 ]
 
-#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths), for
-#: what must not see the whole launch environment: an agent's sandbox and card lease, and the aiter prewarm's build. A
-#: test's runner takes the launch environment instead (:func:`launch_env`).
+#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths): what
+#: a sandbox that must not see the whole environment is given of it.
 IMAGE_ENV_PREFIXES: Final = ("SGLANG_", "HIP_", "HSA_", "AITER_", "ROCM", "PYTORCH_", "TORCH", "TRITON_")
 IMAGE_ENV_NAMES: Final = frozenset({"LD_LIBRARY_PATH"})
 #: The host's Hugging Face caches, offline switches and mirror. A model named by repo id (a speculative draft, say)
@@ -74,15 +73,16 @@ _LAUNCH_ENVIRON = Path("/proc/self/environ")
 def launch_env() -> dict[str, str]:
     """The environment this process was launched with, as a local test's runner starts from it.
 
-    Names the sandbox sets itself stay out: its search paths, home and JIT cache (:data:`BASE_ENV_NAMES`), the
-    platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name more cards than the sandbox leased. So
-    do hooks that run code at start-up (:data:`BLOCKED_CHILD_ENV_NAMES`), the host-only inputs a hosted run removes once
-    read (:data:`HOST_ONLY_VARS`), and credential-named variables. The job topology a Pod may carry is the runner's to
-    remove, as a hosted runner does.
+    It is scrubbed as a benchmark's environment is (:func:`~hyperloom.common.env_safety.scrub_benchmark_process_env`),
+    and credential-named variables stay out. So do the names the sandbox sets itself: its search paths, home and JIT
+    cache (:data:`BASE_ENV_NAMES`), the platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name
+    more cards than the sandbox leased; and the host-only inputs a hosted run removes once read (:data:`HOST_ONLY_VARS`).
+    The job topology a Pod may carry is the runner's to remove, as a hosted runner does.
     """
-    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | BLOCKED_CHILD_ENV_NAMES | set(HOST_ONLY_VARS)
     pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
-    return {name: value for name, _, value in pairs if name not in dropped and not is_credential_name(name)}
+    launched = scrub_benchmark_process_env({name: value for name, _, value in pairs})
+    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | set(HOST_ONLY_VARS)
+    return {name: value for name, value in launched.items() if name not in dropped and not is_credential_name(name)}
 
 
 def image_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
