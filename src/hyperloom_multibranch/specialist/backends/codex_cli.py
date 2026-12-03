@@ -124,8 +124,10 @@ READING_FEATURES_OFF = (
     "multi_agent",
     "plugins",
 )
-#: The shells Codex wraps a command in, and how it hands them the command.
-SHELLS = frozenset({"bash", "sh", "zsh"})
+#: The shells Codex wraps a command in, by the exact program it names, and how it hands them the command.
+SHELLS = frozenset(
+    {"bash", "sh", "zsh", "/bin/bash", "/usr/bin/bash", "/bin/sh", "/usr/bin/sh", "/bin/zsh", "/usr/bin/zsh"}
+)
 SHELL_SWITCHES = frozenset({"-c", "-lc"})
 #: What a shell does more with than pass on as a word, outside quotes and inside double quotes: redirections, chains,
 #: substitutions, expansions, escapes and comments; and, outside quotes only, globs, which a file named like an option
@@ -134,8 +136,40 @@ UNQUOTED_SPECIAL = frozenset("$`\\!;&|<>(){}#*?[\n\r")
 DOUBLE_QUOTED_SPECIAL = frozenset("$`\\!")
 #: The commands a reading run may run whatever their arguments; ``sed``, ``rg`` and ``git`` only as :func:`prints` says.
 PRINTING = frozenset({"cat", "grep", "head", "ls", "pwd", "tail", "wc"})
-#: The options with which ``rg`` runs another program on what it searches.
-RG_RUNS = ("--pre", "--search-zip")
+#: The options ``rg`` may take in a reading run, each one that only selects, matches or formats what it prints.
+RG_SHORT_OPTIONS = frozenset("ABCFHLNSTceghilmnostuvwx")
+RG_LONG_OPTIONS = frozenset(
+    {
+        "--after-context",
+        "--before-context",
+        "--case-sensitive",
+        "--context",
+        "--count",
+        "--files",
+        "--files-with-matches",
+        "--files-without-match",
+        "--fixed-strings",
+        "--follow",
+        "--glob",
+        "--hidden",
+        "--ignore-case",
+        "--invert-match",
+        "--line-number",
+        "--line-regexp",
+        "--max-count",
+        "--max-depth",
+        "--no-filename",
+        "--no-heading",
+        "--no-ignore",
+        "--only-matching",
+        "--regexp",
+        "--smart-case",
+        "--type",
+        "--type-not",
+        "--with-filename",
+        "--word-regexp",
+    }
+)
 _SED_PRINT = re.compile(r"\d+(,\d+)?p")
 
 
@@ -488,9 +522,9 @@ def reading_decision(method: str, params: Mapping[str, object] | None) -> dict[s
 def prints(command: str) -> bool:
     """Whether ``command``, as Codex asks to run it (one wrapped in a shell, or a bare one), only prints: one command,
     with nothing a shell would expand, redirect or chain, of :data:`PRINTING`, ``sed -n`` of a line range, ``rg``
-    with no option that runs another program, or ``git ls-files``."""
+    with only the options :data:`RG_SHORT_OPTIONS` and :data:`RG_LONG_OPTIONS` name, or ``git ls-files``."""
     words = _words(command)
-    if words is not None and len(words) == 3 and Path(words[0]).name in SHELLS and words[1] in SHELL_SWITCHES:
+    if words is not None and len(words) == 3 and words[0] in SHELLS and words[1] in SHELL_SWITCHES:
         command = words[2]
     words = _words(command) if _plain_words(command) else None
     if not words:
@@ -503,7 +537,7 @@ def prints(command: str) -> bool:
         printed = len(arguments) > 2 and arguments[0] == "-n" and _SED_PRINT.fullmatch(arguments[1]) is not None
         return printed and not any(name.startswith("-") for name in files)
     if program == "rg":
-        return not any(_rg_runs(argument) for argument in arguments)
+        return _rg_reads(arguments)
     return program in PRINTING
 
 
@@ -531,10 +565,18 @@ def _plain_words(command: str) -> bool:
     return not quote
 
 
-def _rg_runs(argument: str) -> bool:
-    if argument.startswith("--"):
-        return argument.startswith(RG_RUNS)
-    return argument.startswith("-") and "z" in argument
+def _rg_reads(arguments: Sequence[str]) -> bool:
+    """Whether every option of ``rg arguments`` is one a reading run may take; past ``--`` every word is a pattern
+    or a path."""
+    for argument in arguments:
+        if argument == "--":
+            return True
+        if argument.startswith("--"):
+            if argument.partition("=")[0] not in RG_LONG_OPTIONS:
+                return False
+        elif argument.startswith("-") and not set(argument[1:]) <= RG_SHORT_OPTIONS:
+            return False
+    return True
 
 
 class Bridge:

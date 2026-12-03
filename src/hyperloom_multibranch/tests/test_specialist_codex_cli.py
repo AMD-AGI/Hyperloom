@@ -678,7 +678,12 @@ def test_a_reading_run_takes_nothing_from_the_checkout_and_reaches_nothing_past_
         "/bin/bash -lc 'git ls-files'",
         "/bin/bash -lc 'head -n 50 pyproject.toml'",
         "/bin/sh -c 'wc -l src/a.py'",
+        "/usr/bin/bash -c 'pwd'",
+        "bash -lc 'ls'",
         "cat README.md",
+        "rg -il --hidden -t py -C 2 -e main src",
+        "rg --files --glob=src/a.py",
+        "rg -n -- --pre src",
     ],
 )
 def test_a_command_that_only_prints_runs(command: str) -> None:
@@ -697,6 +702,11 @@ def test_a_command_that_only_prints_runs(command: str) -> None:
         "/bin/bash -lc \"python3 -c \\\"open('/tmp/marks/python','w')\\\"\"",
         "/bin/bash -lc \"git -c core.pager='touch /tmp/marks/pager' log -1\"",
         "/bin/bash -lc \"bash -lc 'cat README.md | head -1'\"",
+        # A shell, or a program rg runs, that the checkout carries.
+        "./bash -c cat",
+        "./sh -c ls",
+        "/srv/agent/src/bash -lc 'ls'",
+        "/bin/bash -lc 'rg --hostname-bin ./payload.sh --hyperlink-format default foo'",
         # What a shell would make more of than words.
         "/bin/bash -lc 'cat README.md | head -1'",
         "/bin/bash -lc 'cat a; rm b'",
@@ -714,6 +724,8 @@ def test_a_command_that_only_prints_runs(command: str) -> None:
         "/bin/bash -lc 'rg -iz foo'",
         "/bin/bash -lc 'rg --search-zip foo'",
         "/bin/bash -lc 'rg --pre=sh foo'",
+        "/bin/bash -lc 'rg -C2 foo'",
+        "/bin/bash -lc 'rg --type-add x foo'",
         "/bin/bash -lc 'sed -i s/a/b/ f'",
         "/bin/bash -lc 'sed -n 1p -i f'",
         "/bin/bash -lc \"sed -n '1w out' f\"",
