@@ -87,7 +87,7 @@ def weight_precision_flags() -> dict[str, tuple[str, ...]]:
     flags: dict[str, tuple[str, ...]] = {}
     for framework in FRAMEWORK_TRAITS.values():
         for name, spellings in framework.weight_precision_flags.items():
-            flags[name] = (*flags.get(name, ()), *spellings)
+            flags[name] = tuple(dict.fromkeys((*flags.get(name, ()), *spellings)))
     return flags
 
 
