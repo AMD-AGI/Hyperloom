@@ -1,7 +1,7 @@
 ---
 myst:
   html_meta:
-    "description": "Hyperloom release notes: headline capabilities and breaking changes for versions 1.2.0."
+    "description": "Hyperloom release notes for version 1.2.0: multi-branch sessions, bubblewrap agent isolation, every round through InferenceSuite, DeepSeek Harness agent backend, MI350X and Radeon GPU support, per-round power tracking, and breaking changes with migration steps."
     "keywords": "Hyperloom, release notes, LLM inference, AMD GPU, ROCm, agentic optimization, TraceLens, GEAK, KernelForge, Primus-Claw, bare metal, kernel optimization"
 ---
 
@@ -16,6 +16,8 @@ release has shipped yet.
 
 ## Hyperloom 1.2.0
 
+This section covers all changes shipped in version 1.2.0.
+
 ### Release highlights
 
 The [1.2.0 release](https://github.com/AMD-AGI/Hyperloom/releases/tag/v1.2.0)
@@ -25,7 +27,7 @@ InferenceX or the framework's cookbook and freezes it as `base_launch.json`.
 The release adds the `hyperloom-multibranch` command, sandboxes specialists
 with bubblewrap where the host allows it, records each round's energy in
 `power.json`, runs the agent roles on the DeepSeek Harness on request, and
-recognizes the MI350X, AMD Radeon AI PRO R9600D graphics, AMD Radeon PRO W7900 and W7900D, and AMD Radeon 8060S. The validated stacks move to SGLang 0.5.23 and vLLM 0.33.0.
+recognizes the MI350X, AMD Radeon™ AI PRO R9600D graphics, AMD Radeon PRO W7900 and W7900D, and AMD Radeon 8060S. The validated stacks move to SGLang 0.5.23 and vLLM 0.33.0.
 Sessions started by 1.1.5 or earlier cannot be resumed, and several options,
 environment variables, module paths and report fields move; see the
 [upgrade guide](reference/upgrade.md#upgrading-from-115) for migration steps.
@@ -35,12 +37,14 @@ gone.
 
 ### Added
 
+The following capabilities are new in 1.2.0.
+
 - **A recipe can bound the SGLang draft its deployment runs.** A benchmark YAML
   can declare `speculative_draft_limits` (`draft_length`, `draft_tokens`,
   `topk`, each with `min` and/or `max`). An explore variant outside them is
   dropped before the round with reason `capability_unsupported`, and a launch
   outside them is refused before its server boots. SGLang's
-  `--speculative-num-steps`, `--speculative-num-draft-tokens` and
+  `--speculative-num-steps`, `--speculative-num-draft-tokens`, and
   `--speculative-eagle-topk` are now read for this check, and the
   speculative-decoding specialist is told the bounds.
 
@@ -101,7 +105,7 @@ gone.
 
 - **A single-lineage AgentX decision round that trails its reference at 1800 s is stopped.** Every AgentX measurement now records `e2e_norm_intvty_p50_1800s`, the median interactivity over the requests finished in the first 1800 s of profiling, and writes the ruling to `agentx_checkpoint.json` in the round's slot. Under `HYPERLOOM_AGENTX_EARLY_STOP=enforce`, the single-lineage default, an explore decision round that trails its reference by more than 2% there is stopped and recorded as REVERT; `shadow` only writes the ruling and `off` skips it. Replayed over 808 graded rounds, the rule stopped 196, all of them REVERT or NO_PROMOTE, and saved 99 of 812 measured hours. Before, every decision round measured for its full hour.
 
-- **Hyperloom recognizes the MI350X, the AMD Radeon AI PRO R9600D graphics, and the AMD Radeon PRO W7900 and W7900D.** `--gpu-type mi350x`, `r9600d`, `w7900` and `w7900d` are accepted, and each board is identified from its device id or product name at its own roofline figures; a multi-branch session also takes `mi350x`. R9600D, W7900 and W7900D run with `--framework vllm` only, as R9700 does, and a vLLM session on gfx1100 resolves its base launch from the default table. KernelForge runs forge-loop campaigns on gfx1100 with RDNA 3 hardware notes, refuses `aiter`, `flydsl`, `assembly`, `gluon`, `fusion` and `ave` campaigns there, and files gfx1100 experience-KB records under `w7900`. On gfx1201 the automatic AITER FP4/MXFP4 tuners are skipped.
+- **Hyperloom recognizes the MI350X, the AMD Radeon AI PRO R9600D graphics, and the AMD Radeon PRO W7900 and W7900D.** `--gpu-type mi350x`, `r9600d`, `w7900`, and `w7900d` are accepted, and each board is identified from its device id or product name at its own roofline figures; a multi-branch session also takes `mi350x`. R9600D, W7900 and W7900D run with `--framework vllm` only, as R9700 does, and a vLLM session on gfx1100 resolves its base launch from the default table. KernelForge runs forge-loop campaigns on gfx1100 with RDNA™ 3 architecture hardware notes, refuses `aiter`, `flydsl`, `assembly`, `gluon`, `fusion`, and `ave` campaigns there, and files gfx1100 experience-KB records under `w7900`. On gfx1201 the automatic AITER FP4/MXFP4 tuners are skipped.
 
 - **KernelForge has an AveLang backend.** `--kernel-backend ave` selects it and backend inference recognizes AveLang imports after the existing checks, so Hyperloom dispatches Ave tasks through its Forge path.
 
@@ -118,7 +122,7 @@ gone.
   vLLM variant on a cheap offline probe (one GPU by default) and drops one that
   reads well behind the stack. `HYPERLOOM_EXPLORE_PROJECTION=1` asks InferaSim,
   without a GPU, about variants that only move what it models (parallelism,
-  concurrency, the running-batch cap, sequence lengths, dtypes) and drops those
+  concurrency, the running-batch cap, sequence lengths, and dtypes) and drops those
   decisively behind. A dropped variant is a `SKIPPED_DEDUP` row naming its
   reason. The projection needs the `inferasim` extra
   (`pip install 'hyperloom-inference-optimizer[inferasim]'`, which pins
@@ -153,7 +157,7 @@ gone.
   above 0), a run refuses to boot when no `dsh` is found.
 
 - **Node power management is recorded and asserted, and a shared NPM node is refused.**
-  On ROCm 7.2+ where `amd-smi` has the `node` command, the GPU power record in
+  On the ROCm™ platform, version 7.2+, where `amd-smi` has the `node` command, the GPU power record in
   state and in the platform fingerprint gains a `node` block (`npm`,
   `node_power_limit_w`). `--node-power-management enabled|disabled` and
   `--node-power-limit-w W` refuse a launch or resume with exit `2` when the
@@ -379,6 +383,8 @@ not 1.1.5.
 
 ### Changed
 
+The following behaviors, formats, and defaults changed in 1.2.0.
+
 - **A new specialist waits while the untested-proposal queue is full.** In
   FRAMEWORK_AGENT, a `specialist` delegate is refused with `policy_denied`
   rule `specialist_untested_backlog_full` while 8 proposals, twice the
@@ -394,13 +400,13 @@ not 1.1.5.
   custom specialist is not.
 
 - **Every round runs through InferenceSuite; Magpie and the `bypass` backend
-  are removed.** Baseline, explore, grid, KEEP and profile rounds are
+  are removed.** Baseline, explore, grid, KEEP, and profile rounds are
   inference_suite run directories with a `report.json`, and `failed_step`
   follows the step it names; a GEAK replay runs its own script and is not one.
   Magpie is no longer installed or imported, and no InferenceX checkout is
   configured any more: `install.sh` fetches the pinned client commit into
   `INFERENCE_SUITE_TOOL_CACHE`, and base-launch resolution reads InferenceX
-  itself. `MAGPIE_*`, `HYPERLOOM_BENCHMARK_BACKEND` and
+  itself. `MAGPIE_*`, `HYPERLOOM_BENCHMARK_BACKEND`, and
   `INFERENCEX_REF` are no longer read; `MAGPIE_EVAL_LIMIT` is now
   `HYPERLOOM_EVAL_LIMIT`. Upgrade note: hosted measurement sheets and
   result manifests are v2 and nothing reads v1 ones any more: a session
@@ -436,7 +442,7 @@ not 1.1.5.
   window now opens at the instant the phase mark carries; on an AgentX round it
   opened up to one sample interval late. `report.json` gains a `power` section,
   and a round's measurement gains `gpu_energy_j`, `gpu_power_p75_w`,
-  `gpu_power_p90_w`, the four `joules_per_*` figures and `power_valid` (0/1),
+  `gpu_power_p90_w`, the four `joules_per_*` figures, and `power_valid` (0/1),
   which MB rounds publish. `gpu_power_avg_w` and `gpu_power_by_gpu_w` are now
   the window's energy over its duration and are `null` when `power_valid` is 0,
   so the power budget refuses such a round as unmeasured. A card `amd-smi`
@@ -525,10 +531,10 @@ not 1.1.5.
 - **Code Hyperloom and KernelForge share lives in the `hyperloom_common`
   package.** `aiter_jit_cache`, `checkpoint_quant`, `coerce`, `env`,
   `fs_utils`, `git_safety`, `gpu_identity`, `io`, `jsonio`,
-  `pr_monitor_urls`, `proctree`, `timeutil` and `unified_diff` move from `hyperloom.common`
+  `pr_monitor_urls`, `proctree`, `timeutil`, and `unified_diff` move from `hyperloom.common`
   to `hyperloom_common`; `llm_config`, `llm_headers`, `llm_attribution`,
   `llm_request_hooks`, `llm_stability_env`, `token_usage`,
-  `reasoning_effort` and `claude_oneshot` to `hyperloom_common.llm`. `kernelforge.tools.durable_io` is removed:
+  `reasoning_effort`, and `claude_oneshot` to `hyperloom_common.llm`. `kernelforge.tools.durable_io` is removed:
   `hyperloom_common.io` writes with `options=DURABLE` and provides
   `fsync_directory`, `fsync_tree` and `fsync_tree_directories`. Code that
   imports one of these modules must import it from its new place; no aliases
@@ -564,7 +570,7 @@ not 1.1.5.
   recorded at close (`close.geak_candidate`), and a kernel's
   `e2e.e2e_gain_pct` comes from the rebench, with the self-reported figure kept
   as `e2e.self_reported_e2e_gain_pct`. In `kernel_optimization_summary.json`,
-  `totals` counts `claimed`, `adopted`, `rejected`, `failed`, `needs_review`
+  `totals` counts `claimed`, `adopted`, `rejected`, `failed`, `needs_review`,
   and `not_dispatched`, `rejection_breakdown` is gone and `by_kernel` has one
   row per candidate. Upgrade note: readers must accept both throughput
   keys, since 6.0 documents and those exported by 1.1.x keep the old one.
@@ -587,7 +593,7 @@ not 1.1.5.
   not run on any GPU.
 
 - **`hyperloom setup` configures the Codex (OpenAI) side.** Setup offers
-  Codex and asks for the OpenAI endpoint, key and model, and the bare-metal
+  Codex and asks for the OpenAI endpoint, key, and model, and the bare-metal
   installer keeps a complete OpenAI side (`OPENAI_BASE_URL`, `OPENAI_API_KEY`,
   `OPENAI_CUSTOM_HEADERS`) on another host than the Anthropic side. In
   Anthropic-only mode it still drops an OpenAI side that is incomplete or whose
@@ -667,7 +673,7 @@ not 1.1.5.
   checkout. Upgrade note: the `bypass_trace_analysis` module is gone, and
   `KERNEL_AGENT_USE_LLM_ORCHESTRATOR`, `HYPERLOOM_BYPASS_STEADY_STATE`,
   `HYPERLOOM_BYPASS_CORR_WARN_PCT`, `HYPERLOOM_BYPASS_OTHERS_WARN_PCT`,
-  `HYPERLOOM_TRACE_SHAPE_MANIFEST` and
+  `HYPERLOOM_TRACE_SHAPE_MANIFEST`, and
   `HYPERLOOM_TRACE_SHAPE_MANIFEST_MAX_CAPTURES` are ignored.
 
 - **Recipe KB rows key on the framework release, not the build.**
@@ -727,10 +733,12 @@ not 1.1.5.
 
 ### Removed
 
+The following options, modules, and behaviors are removed in 1.2.0.
+
 - **Environment variables nothing honors any more.**
   `HYPERLOOM_SPECIALIST_PERMISSION_MODE`,
   `INFERENCE_OPTIMIZER_KERNEL_OPT_MAX_FAILURES`,
-  `HYPERLOOM_ROCPROF_ROOFLINE_ENRICH`, `HYPERLOOM_ROCPROF_ROOFLINE_TIMEOUT_SEC`
+  `HYPERLOOM_ROCPROF_ROOFLINE_ENRICH`, `HYPERLOOM_ROCPROF_ROOFLINE_TIMEOUT_SEC`,
   and `INFERENCE_OPTIMIZER_CLAUDE_KERNEL_EFFORT` are no longer read; a box
   that exports one starts normally and behaves as though it were unset.
 
@@ -739,14 +747,16 @@ not 1.1.5.
   `framework_deps` row, which was always `skipped`.
 
 - **The Critic's unused request kinds and KB batch path are removed.**
-  `request.json`, `judge_bundle.json` and `emit.json` lose `kind`
-  (`judge_bundle.json` also `messages`, `decision` and
+  `request.json`, `judge_bundle.json`, and `emit.json` lose `kind`
+  (`judge_bundle.json` also `messages`, `decision`, and
   `kb_priors_for_decision`), and the critic dead-letter queue no longer writes
   `batch_insert.jsonl`. Upgrade note: a leftover `batch_insert.jsonl` stays
   queued as an unknown endpoint, so clear it before upgrading a live
   critic-KB deployment.
 
-### Resolved Issues
+### Resolved issues
+
+The following issues are resolved in 1.2.0.
 
 - **The automatic bench moves past a grid that ended without a verdict.**
   When the automatic explore grid of the untested-proposal queue's head ended
@@ -764,7 +774,7 @@ not 1.1.5.
   handoff's serving context and the reference launch script now carry launch
   settings such as `SGLANG_SIMULATE_ACC_TOKEN_MODE`,
   `SGLANG_USE_AITER_FP8_PER_TOKEN` and `MAX_NUM_BATCHED_TOKENS`, and GEAK or a
-  reference script may unset one. Before, any name containing `TOKEN` was taken
+  reference script can unset one. Before, any name containing `TOKEN` was taken
   for a credential: the reproduction ran without the setting the original
   launch had, so its baseline was not the measured configuration, and a GEAK
   result unsetting one was rejected. Credentials (`HF_TOKEN`,
@@ -858,7 +868,7 @@ not 1.1.5.
 
 - **The operator's launch settings reach every candidate.** `--server-args`
   and `--extra-env` pins now apply to grid candidates benchmarked before a
-  baseline is accepted; a KEEP that declares no `remove_args`, `unset_envs` or
+  baseline is accepted; a KEEP that declares no `remove_args`, `unset_envs`, or
   `args_mode` keeps the stack's replace-mode controls instead of reverting it
   to append mode; and cumulative KEEP args no longer drop a base flag that is a
   character prefix of a candidate flag (`--disable-cuda-graph` beside
