@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """SGLang as a session's framework: its installed package is read-only in a sandbox, its JIT kernel cache is kept on
-the sandbox's own disk, and some of its variables need a server flag off."""
+the sandbox's own disk, some of its variables need a server flag off, and its images build ``sgl_kernel`` from the
+checkout they install SGLang from."""
 
 from __future__ import annotations
 
