@@ -64,12 +64,12 @@ def test_the_launch_and_operator_counts_cover_the_whole_trace(tmp_path):
     ("trace_input", "certified"),
     [
         pytest.param(".", "rank0.pt.trace.json", id="directory"),
-        pytest.param("trace_split/chunk.pt.trace.json", "chunk.pt.trace.json", id="file"),
+        pytest.param("other/chunk.pt.trace.json", "chunk.pt.trace.json", id="file"),
     ],
 )
 def test_the_certificate_reads_the_file_the_analysis_reads(tmp_path, trace_input, certified):
     _write(tmp_path / "rank0.pt.trace.json", _EVENTS)
-    _write(tmp_path / "trace_split" / "chunk.pt.trace.json", _EVENTS)
+    _write(tmp_path / "other" / "chunk.pt.trace.json", _EVENTS[:1])
 
     record = certify_trace_dir(tmp_path, tmp_path / trace_input, framework="sglang")
 
