@@ -744,6 +744,26 @@ report_status() {
   fi
 }
 
+# TraceLens's inference perf report is an optional reference beside the trace
+# digest, run only when HYPERLOOM_TRACELENS_REPORT is true
+# (orchestrator/trace_analysis/tracelens_report.py); nothing else needs it.
+TRACELENS_REPO="https://github.com/AMD-AGI/TraceLens.git"
+TRACELENS_REF="a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
+ensure_tracelens_report() {
+  case "$(printf '%s' "${HYPERLOOM_TRACELENS_REPORT:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) ;;
+    *) return 0 ;;
+  esac
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    command -v TraceLens_generate_perf_report_pytorch_inference >/dev/null 2>&1 \
+      || warn "TraceLens is not installed; the optional TraceLens report is unavailable"
+    return 0
+  fi
+  run python3 -m pip install -q --no-cache-dir --break-system-packages \
+    "TraceLens @ git+${TRACELENS_REPO}@${TRACELENS_REF}" \
+    || warn "TraceLens install failed; the optional TraceLens report is unavailable"
+}
+
 install_kernel_tools() {
   ensure_python
   ensure_patch_tools
@@ -757,6 +777,7 @@ install_kernel_tools() {
   # The GEAK clone runs under the install lock install.sh holds.
   ensure_geak
   _prune_dep_cache "GEAK"
+  ensure_tracelens_report
   write_env_file
 
   report_status
