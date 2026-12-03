@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis.kernel_shares import (
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import (
     COLLECTIVE,
     JITTER_US,
     MAX_COLLECTIVE_STALL,

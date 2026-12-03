@@ -746,7 +746,7 @@ report_status() {
 
 # TraceLens's inference perf report is an optional reference beside the trace
 # digest, run only when HYPERLOOM_TRACELENS_REPORT is true
-# (orchestrator/trace_analysis/tracelens_report.py); nothing else needs it.
+# (orchestrator/trace_analysis/tracelens/report.py); nothing else needs it.
 # TraceLens's build fetches its torch CPU requirements from download.pytorch.org.
 ensure_tracelens_report() {
   local repo="https://github.com/AMD-AGI/TraceLens.git"

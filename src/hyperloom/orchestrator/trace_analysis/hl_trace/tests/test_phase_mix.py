@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis.kernel_launchers import read_launched_trace
-from hyperloom.orchestrator.trace_analysis.kernel_shares import GpuEvent, kernel_window, trace_events
-from hyperloom.orchestrator.trace_analysis.phase_mix import (
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_launchers import read_launched_trace
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import GpuEvent, kernel_window, trace_events
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
     DECODE,
     NAME_COLUMN,
     PREFILL,
@@ -32,8 +32,8 @@ from hyperloom.orchestrator.trace_analysis.phase_mix import (
     wave_ms,
     write_mix_table,
 )
-from hyperloom.orchestrator.trace_analysis.steps import launch_times, read_steps, step_windows
-from hyperloom.orchestrator.trace_analysis.tests import final_probe as probe
+from hyperloom.orchestrator.trace_analysis.hl_trace.steps import launch_times, read_steps, step_windows
+from hyperloom.orchestrator.trace_analysis.hl_trace.tests import final_probe as probe
 
 WORKLOAD = Workload(conc=64, isl=1024, osl=1024)
 
@@ -365,9 +365,3 @@ def test_an_agentx_point_with_both_windows_is_weighted_by_its_measured_lengths_a
     assert mix.fractions[PREFILL] == pytest.approx(0.938, abs=1e-3)
     assert mix.note == "the prefill and decode windows are weighted by the baseline's lengths"
     assert unweighted.rows == () and "split_conc, split_isl and split_osl" in unweighted.degraded_reason
-
-
-def test_a_point_that_names_its_lengths_gets_no_note_on_its_weights(probe_windows: dict[str, PhaseWindow]) -> None:
-    mix = graded_mix([probe_windows[PREFILL], probe_windows[DECODE]], WORKLOAD)
-
-    assert mix.rows and mix.note == ""

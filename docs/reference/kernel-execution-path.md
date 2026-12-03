@@ -227,8 +227,10 @@ across ranks before reporting.
 The `roofline` action profiles the server and hands the trace to
 `trace_analyze_handler` (`orchestrator/actions/executors/trace_analyze.py`),
 which digests it in process with no LLM
-(`orchestrator/trace_analysis/digest.py`). The multi-branch `trace` tool runs
-the same digest.
+(`orchestrator/trace_analysis/hl_trace/digest.py`). The multi-branch `trace` tool runs
+the same digest. `orchestrator/trace_analysis/` holds the trace-file reading
+both analyses share, with `hl_trace/` (the digest) and `tracelens/` (the
+optional TraceLens report) beneath it.
 
 - **What it reads.** One rank trace: the first trace of the profile that holds
   GPU kernels, never a graph-capture sidecar. Beside it, the framework's

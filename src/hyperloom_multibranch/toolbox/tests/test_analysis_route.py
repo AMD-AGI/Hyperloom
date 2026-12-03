@@ -43,8 +43,8 @@ from hyperloom_multibranch.toolbox.tools.baseline_lengths import measuring_run_d
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.events import PROFILE_NOT_ANALYSED, PROFILED, IntegrationProfiler
 from hyperloom_multibranch.scheduling.requests import SessionTests
-from hyperloom.orchestrator.trace_analysis.kernel_shares import KERNEL_SHARES_FILE, GpuEvent, kernel_window
-from hyperloom.orchestrator.trace_analysis.phase_mix import (
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE, GpuEvent, kernel_window
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
     DECODE,
     MEASURED_LENGTH_KEYS,
     OWN_DEGRADED_KEY,

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.trace_analysis import tracelens_report as tl
+from hyperloom.orchestrator.trace_analysis.tracelens import report as tl
 
 
 def _fake_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:

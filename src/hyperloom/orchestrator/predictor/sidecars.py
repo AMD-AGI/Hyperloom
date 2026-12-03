@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.jsonio import read_json
-from hyperloom.orchestrator.trace_analysis.digest import DIGEST_JSON, OPS_CSV
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import DIGEST_JSON, OPS_CSV
 
 _PERCENT = 100.0
 #: The digest's categories the predictor names otherwise; the others it names as the digest does.

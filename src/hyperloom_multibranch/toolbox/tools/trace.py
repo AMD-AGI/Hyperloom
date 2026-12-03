@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The ``trace`` tool: the digest of the trace a profile test left (:mod:`hyperloom.orchestrator.trace_analysis.digest`).
+"""The ``trace`` tool: the digest of the trace a profile test left (:mod:`hyperloom.orchestrator.trace_analysis.hl_trace.digest`).
 
 It reads the rank trace that holds GPU kernels and the graph captures beside it, and writes the digest's files: each
 phase's op table with the module, host op and shapes of each kernel and a GEMM's roofline against the session card's
 vendor peaks, the timeline, how much of the trace it could label, and the op shares of a graded wave
-(:mod:`~hyperloom.orchestrator.trace_analysis.phase_mix`), which the pointer carries (:mod:`~.op_shares`). The digest
+(:mod:`~hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix`), which the pointer carries (:mod:`~.op_shares`). The digest
 needs no card and no model session.
 
 The workload the graded wave is weighted by (``CONC``, ``ISL``, ``OSL`` of the profile test's own point, or the lengths
@@ -30,10 +30,10 @@ from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_OSL
 from hyperloom.measure.profile_traces import PROFILE_DIR
 from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, UNATTRIBUTED
 from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
-from hyperloom.orchestrator.trace_analysis.digest import TraceInputError, analyse, write_digest
-from hyperloom.orchestrator.trace_analysis.kernel_shares import KERNEL_SHARES_FILE
-from hyperloom.orchestrator.trace_analysis.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
-from hyperloom.orchestrator.trace_analysis.tracelens_report import report_enabled, start_report
+from hyperloom.orchestrator.trace_analysis.hl_trace.digest import TraceInputError, analyse, write_digest
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
+from hyperloom.orchestrator.trace_analysis.tracelens.report import report_enabled, start_report
 from hyperloom_common.gpu_card import session_card
 from hyperloom_multibranch.toolbox.tools.base import ToolOutput, ToolRequest
 from hyperloom_multibranch.toolbox.tools.executor_tool import ScratchHandlerTool
