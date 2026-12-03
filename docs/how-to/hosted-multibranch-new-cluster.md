@@ -4,7 +4,7 @@ myst:
         "description": "What to configure to run a hosted multi-branch Hyperloom session on a new cluster: every storage location, whether it is required, what it points at and which side reads it."
         "keywords": "Hyperloom, hosted, multi-branch, shared storage, runner cache, RSI archive, JIT cache, sandbox template, cluster"
 ---
-# Running hosted multi-branch on a new cluster: what to configure
+# Configure Hyperloom hosted multi-branch on a new cluster
 
 A hosted multi-branch session runs in two places:
 
@@ -73,7 +73,7 @@ template's values to the paths inside the sandbox.
 | `HYPERLOOM_BASE_BINS` | set by the hosted multi-branch entry | Only for a session whose framework's server is built from its pinned checkout (`--framework llamacpp`): the entry lays that base build below `<session_dir>` and passes the directories of its executables on every create, and the runner puts them first on its `PATH`, so a test that does not rebuild the framework runs that build. The template must list it in its accepted create environment, and the sandbox must see the session directory at the same path. |
 | `INFERENCEX_REPO` | no | Where InferenceX is fetched from (default: upstream on GitHub): on the app host by `cache_build`, which fills `tools/InferenceX.git` from it (see `HYPERLOOM_RUNNER_CACHE` above), and in the sandbox by a test whose commit that repository lacks, as a fallback only. When the app host fills the repository, a sandbox without egress needs no mirror; set it on the host, to a mirror the host can read, where the host has no egress. A path or `file://` URL may name a mirror another account owns: the runner fetches from its resolved path, and that fetch alone runs with a global git config of its own whose `safe.directory` names that path and its `.git`, so no system-wide `safe.directory` is needed. |
 | `HYPERLOOM_JIT_CACHE` | no | Leave it unset in the `measurement` template, and mount no directory of the app's `HYPERLOOM_JIT_STORE` there: code a candidate runs could put snapshots into a store a sandbox can reach that later tests load. Runners in the grant's sandboxes have no compiled-code cache yet, so every test there builds its kernels cold (slower, measures the same), and a test that patches aiter's `csrc` or `hsa` is refused because it needs its own JIT directory. The variable is for a runner on the store's own machine (the local toolbox sets it for its own runners, as in a run with `placement.measurement: local`). |
-| `HYPERLOOM_WEIGHT_PREFETCH` | no | `1` reads the model's checkpoint into the page cache while each server boots, for a model on a network file system. Unset, it is off. With it on, the round that boots the server leaves `weight_prefetch.json` in its run_dir. See [Checkpoint prefetch](../reference/environment-variables.md#checkpoint-prefetch). |
+| `HYPERLOOM_WEIGHT_PREFETCH` | no | `1` reads the model's checkpoint into the page cache while each server boots, for a model on a network file system. Unset, it is off. With it on, the round that boots the server leaves `weight_prefetch.json` in its run_dir. See [Checkpoint prefetch](../reference/environment-variables/env-vars-checkpoint-prefetch.md). |
 
 The sandbox serves the model at the path the campaign spec names, so the template must mount the model storage at
 that same path.
