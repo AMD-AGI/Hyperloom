@@ -55,16 +55,21 @@ it.
   alike. The objective counts the time to first token, so a faster prefill
   could pay for slower decode and still clear the bar. A multi-branch
   judgement records `decode_speed_p50` and `tpot_p50_ms`, and a root test
-  without `tpot_p50_ms` sets no baseline. `total_token_throughput` sessions
-  are unchanged. See [Upgrade](reference/upgrade.md).
+  without `tpot_p50_ms` sets no baseline. Each step holds the band against
+  its parent only, so a candidate is also refused as `decode_speed_below_root`
+  when its decode speed falls more than a fixed 5% below the root's baseline,
+  however many steps each inside the band led there; the noise band does not
+  widen that 5%. `total_token_throughput` sessions are unchanged. See
+  [Upgrade](reference/upgrade.md).
 - **Multi-branch FINAL holds decode speed to the root.** Under
-  `p50_interactivity`, a FINAL candidate other than the root whose
-  reproduction measures the P50 decode speed more than 5% below the root's
-  PRELUDE baseline, or reports none, is not eligible; its check records
-  `decode_speed_pct` and `below_root` (`decode_speed_below_root`), and the
-  choice's reason names it. Each commit is held only to its parent, so a
-  chain of commits each inside the guard band could otherwise end further
-  below. When no candidate is eligible FINAL chooses none, as before.
+  `p50_interactivity`, a FINAL candidate other than the root whose cold-start
+  reproduction measures the P50 decode speed more than the same fixed 5%
+  (`DECODE_SPEED_FLOOR_PCT`) below the root's PRELUDE baseline, or reports
+  none, is not eligible; its check records `decode_speed_pct` and
+  `below_root` (`decode_speed_below_root`), and the choice's reason names it.
+  The keep-time check reads the measurement that won the commit; FINAL reads
+  a cold start, so a reading that was high by chance is caught there. When no
+  candidate is eligible FINAL chooses none, as before.
   `total_token_throughput` and InferenceX sessions are unchanged. See
   [Upgrade](reference/upgrade.md).
 - **A multi-branch session's Codex specialists keep their conversation.**

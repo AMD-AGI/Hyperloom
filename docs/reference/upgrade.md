@@ -749,9 +749,14 @@ per second per user, falls more than the guard band
 `decode_speed_regressed`; like the other guards it holds a gain back for a
 retest and refuses a candidate short of the bar outright. A multi-branch
 judgement's `recorded_value` gains `decode_speed_p50` and `tpot_p50_ms`, and a
-root test that reports no `tpot_p50_ms` sets no baseline. Match the new refusal
-wherever you match `p90_regressed` or `total_regressed`. A
-`total_token_throughput` session is unchanged.
+root test that reports no `tpot_p50_ms` sets no baseline. The session also
+refuses a candidate whose P50 decode speed falls more than a fixed 5% below the
+root's baseline as `decode_speed_below_root`, a bound on the whole chain of
+commits that the guard band does not move: in a multi-branch session against
+the PRELUDE baseline, every candidate but the root itself; in a single-lineage
+session against the baseline measurement, at a KEEP and a correctness-fix KEEP
+alike. Match both new refusals wherever you match `p90_regressed` or
+`total_regressed`. A `total_token_throughput` session is unchanged.
 
 ### Recommended: multi-branch FINAL refuses a decode speed below the root's
 

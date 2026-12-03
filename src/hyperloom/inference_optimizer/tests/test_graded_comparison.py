@@ -235,6 +235,45 @@ def test_agentx_a_side_without_a_tpot_breaks_the_decode_speed_guard(
     assert (graded.verdict, graded.refused_by) == (VERDICT_REVERT, "decode_speed_regressed")
 
 
+def _with_decode_speed(source: dict, decode_speed: float | None) -> dict:
+    return dict(source) if decode_speed is None else {**source, TPOT_P50_MS: 1000.0 / decode_speed}
+
+
+@pytest.mark.parametrize(
+    ("baseline_speed", "candidate_speed", "verdict", "refused_by"),
+    [
+        (50.0, 47.0, VERDICT_REVERT, "decode_speed_below_root"),
+        (50.0, 48.0, VERDICT_KEEP, ""),
+        (None, 47.0, VERDICT_REVERT, "decode_speed_below_root"),
+    ],
+    ids=["6pct-below", "4pct-below", "baseline-without-tpot"],
+)
+def test_agentx_holds_decode_speed_within_a_fixed_floor_of_the_baseline(
+    native_benchmark, monkeypatch, baseline_speed, candidate_speed, verdict, refused_by
+):
+    """The parent already slipped 5% from the baseline; a step inside the band of it still owes the baseline's floor,
+    which the band does not widen."""
+    _agentx(monkeypatch, native_benchmark)
+    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "8")
+    state = _State(
+        current_best=_with_decode_speed(_ANCHOR, 47.5),
+        baseline_perf=_with_decode_speed(_ANCHOR, baseline_speed),
+        baseline_tput=180.0,
+    )
+    candidate = _with_decode_speed(_full_measurement(total=25984.0, output=183.0, intvty=24.0), candidate_speed)
+    graded = resolve_graded_comparison(state, candidate, keep_threshold_pct=2.0)
+    assert (graded.verdict, graded.refused_by) == (verdict, refused_by)
+
+
+def test_agentx_without_a_decode_speed_on_either_side_holds_nothing_to_the_baseline(native_benchmark, monkeypatch):
+    _agentx(monkeypatch, native_benchmark)
+    state = _State(current_best=_ANCHOR, baseline_perf=_ANCHOR, baseline_tput=180.0)
+    graded = resolve_graded_comparison(
+        state, _full_measurement(total=25984.0, output=183.0, intvty=24.0), keep_threshold_pct=2.0
+    )
+    assert (graded.verdict, graded.refused_by) == (VERDICT_KEEP, "")
+
+
 def test_snapshot_derives_the_decode_speed_from_the_tpot():
     assert perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 20.0})[DECODE_SPEED_P50] == pytest.approx(50.0)
     assert DECODE_SPEED_P50 not in perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 0.0})
