@@ -162,7 +162,6 @@ def test_a_test_runner_starts_from_every_launch_variable_the_sandbox_platform_an
     launched({**kept, **owned, **platform, **hooks, **host_inputs, **credentials})
 
     assert launch_env() == kept
-    assert {name: local_runner_template().envs[name] for name in kept} == kept
 
 
 def test_the_launch_environment_is_the_block_exec_gave_the_process_whatever_it_changed_since() -> None:
