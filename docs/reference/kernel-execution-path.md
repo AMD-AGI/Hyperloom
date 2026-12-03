@@ -263,9 +263,9 @@ the same digest.
   (orchestration, a specialist or Forge) reads the raw trace itself.
 - **Optional TraceLens report.** With `HYPERLOOM_TRACELENS_REPORT` on, each
   digest also starts TraceLens's inference perf report of the same trace in the
-  background, into `tracelens/` beside it, and `digest.md` ends with where it
-  is. It is reference only: no decision reads it, and its `status.json` records
-  a timeout or failure without affecting the digest. See
+  background, into `tracelens/` beside the digest's files. It is reference
+  only: no decision reads it, and its `status.json` records a timeout or
+  failure without affecting the digest. See
   [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 
 ## Toolkit installation

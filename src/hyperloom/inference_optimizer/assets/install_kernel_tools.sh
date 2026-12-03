@@ -747,20 +747,26 @@ report_status() {
 # TraceLens's inference perf report is an optional reference beside the trace
 # digest, run only when HYPERLOOM_TRACELENS_REPORT is true
 # (orchestrator/trace_analysis/tracelens_report.py); nothing else needs it.
-TRACELENS_REPO="https://github.com/AMD-AGI/TraceLens.git"
-TRACELENS_REF="a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
+# TraceLens's build fetches its torch CPU requirements from download.pytorch.org.
 ensure_tracelens_report() {
+  local repo="https://github.com/AMD-AGI/TraceLens.git"
+  local ref="a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
   case "$(printf '%s' "${HYPERLOOM_TRACELENS_REPORT:-}" | tr '[:upper:]' '[:lower:]')" in
     1|true|yes|on) ;;
     *) return 0 ;;
   esac
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    command -v TraceLens_generate_perf_report_pytorch_inference >/dev/null 2>&1 \
-      || warn "TraceLens is not installed; the optional TraceLens report is unavailable"
+  # The installed version ends in +g<short sha> of the commit it was built from.
+  if python3 -m pip show TraceLens 2>/dev/null | grep -q "^Version: .*+g${ref:0:7}"; then
+    log "TraceLens ${ref:0:7} already installed"
     return 0
   fi
-  run python3 -m pip install -q --no-cache-dir --break-system-packages \
-    "TraceLens @ git+${TRACELENS_REPO}@${TRACELENS_REF}" \
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "TraceLens ${ref:0:7} is not installed; the optional TraceLens report is unavailable"
+    return 0
+  fi
+  # TraceLens at this commit fails on pandas 3's string dtype, as rocprof-compute
+  # does (install.sh pins pandas<3 for it too).
+  run python3 -m pip install -q --no-cache-dir --break-system-packages "TraceLens @ git+${repo}@${ref}" "pandas<3" \
     || warn "TraceLens install failed; the optional TraceLens report is unavailable"
 }
 

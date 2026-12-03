@@ -31,9 +31,9 @@ from hyperloom.measure.profile_traces import PROFILE_DIR
 from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, UNATTRIBUTED
 from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
 from hyperloom.orchestrator.trace_analysis.digest import TraceInputError, analyse, write_digest
-from hyperloom.orchestrator.trace_analysis.tracelens_report import start_report
 from hyperloom.orchestrator.trace_analysis.kernel_shares import KERNEL_SHARES_FILE
 from hyperloom.orchestrator.trace_analysis.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
+from hyperloom.orchestrator.trace_analysis.tracelens_report import report_enabled, start_report
 from hyperloom_common.gpu_card import session_card
 from hyperloom_multibranch.toolbox.tools.base import ToolOutput, ToolRequest
 from hyperloom_multibranch.toolbox.tools.executor_tool import ScratchHandlerTool
@@ -124,7 +124,6 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     digest = analyse(trace_input, workload=workload, card=session_card(), capture=capture)
     out_dir = session_dir / "trace"
     files = write_digest(digest, out_dir)
-    tracelens = start_report(digest, files)
     return {
         "status": "ok",
         "tool": TRACE_TOOL,
@@ -134,7 +133,6 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
         "digest_md_path": str(files.markdown),
         "ops_csv_path": str(files.ops),
         "trace_digest_path": str(files.summary),
-        "tracelens_report_dir": str(tracelens or ""),
         "workload_hints": hints,
         "coverage": {name: round(value, 4) for name, value in vars(digest.coverage).items()},
         "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],
@@ -153,8 +151,24 @@ async def trace_handler(payload: dict, *, session_dir: Path) -> dict[str, Any]:
 
 
 class _TraceTool(ScratchHandlerTool):
-    """The tool's pointer carries the analysed profile's op shares, when the request names its commit, and the raw trace
-    to read when the digest warns."""
+    """The tool's pointer carries the analysed profile's op shares, when the request names its commit, the raw trace to
+    read when the digest warns, and where the optional TraceLens report is."""
+
+    async def run(self, request: ToolRequest, workdir: Path) -> ToolOutput:
+        """The digest, then the optional TraceLens report started beside its copy in ``workdir``: the handler's own
+        directory is scratch, removed once the handler returns."""
+        output = await super().run(request, workdir)
+        if not (output.ok and report_enabled()):
+            return output
+        result = output.result
+        capture = str(result.get("capture_folder") or "")
+        report = start_report(
+            Path(result["analysed_trace"]), Path(capture) if capture else None, Path(result["digest_md_path"]).parent
+        )
+        note = f"TraceLens's report of the same trace, reference only, is in {report}"
+        return replace(
+            output, result={**result, "tracelens_report_dir": str(report)}, summary=f"{output.summary} | {note}"
+        )
 
     def output(self, result: Mapping[str, Any], request: ToolRequest) -> ToolOutput:
         output = with_op_shares(super().output(result, request), request)
