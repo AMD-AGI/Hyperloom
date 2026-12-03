@@ -10,10 +10,6 @@ Hyperloom compatibility matrix
 
    <i class="fab fa-github"></i>
 
-.. |tracelens-github| raw:: html
-
-   <a href="https://github.com/AMD-AGI/TraceLens"><i class="fab fa-github"></i></a>
-
 .. |geak-github| raw:: html
 
    <a href="https://github.com/AMD-AGI/GEAK"><i class="fab fa-github"></i></a>
@@ -101,15 +97,6 @@ The following table lists the validated Hyperloom version and component combinat
 
 .. note::
 
-   TraceLens does not have hard requirements for the GPU, ROCm version, or the OS; it has scripts to verify whether a trace is valid/parseable. TraceLens is:
-
-   - OS-independent and runs anywhere Python does.
-   - Not limited to MI300X/MI325X/MI355X; it's hardware-agnostic.
-
-   See the `TraceLens documentation <https://rocm.docs.amd.com/projects/tracelens/en/latest/reference/compatibility.html>`_ for more information.
-
-.. note::
-
    MI325X shares the gfx942/CDNA3 family with MI300X. Hyperloom keeps the
    resolved GPU types distinct.
 
@@ -139,7 +126,7 @@ The following inference frameworks are supported:
        not mix frameworks within one session
    * - ATOM
      - 7.2.4 (recorded image stack)
-     - AMD out-of-tree engine, launched as ``python3 -m atom.entrypoints.openai_server``. Supports Docker, direct execution in a preinstalled ATOM/ROCm torch environment, or a bare-metal source install with ``--install-framework atom``. The recorded image-based stack used ``rocm/atom-dev:v0.1.7-rc0`` on MI355X. ATOM v0.1.6 is the minimum: every round passes ``--served-model-name``, which older servers do not take, so the pre-launch flag check refuses them as ``flag_unknown``. An AgentX profile on v0.1.6 records no tensor shapes (``ATOM_PROFILER_RECORD_SHAPES`` arrived in v0.1.7). Other builds require local validation. An unset or empty ``KERNEL_OPT_BACKEND_ORDER`` resolves to GEAK here as it does for every framework, and explicit values are preserved.
+     - AMD out-of-tree engine, launched as ``python3 -m atom.entrypoints.openai_server``. Supports Docker, direct execution in a preinstalled ATOM/ROCm torch environment, or a bare-metal source install with ``--install-framework atom``. The recorded image-based stack used ``rocm/atom-dev:v0.1.7-rc0`` on MI355X. ATOM v0.1.6 is the minimum: every round passes ``--served-model-name``, which older servers do not take, so the pre-launch flag check refuses them as ``flag_unknown``. ATOM records tensor shapes only under ``ATOM_PROFILER_MORE=1``, which an AgentX profile leaves off, so an AgentX profile records none. Other builds require local validation. An unset or empty ``KERNEL_OPT_BACKEND_ORDER`` resolves to GEAK here as it does for every framework, and explicit values are preserved.
    * - llama.cpp
      - The image's own (HIP build)
      - Served by a ``llama-server`` the session builds from the checkout ``--framework-path`` (or ``FRAMEWORK_REPO_PATH``) names, with HIP on for the card's architecture; no image or wheel is installed. Run with GGUF models on Radeon PRO W7900D (gfx1100), in single-branch and multi-branch sessions, and on Radeon AI PRO R9700 (gfx1201), in a multi-branch session; a single-branch session has not been run on R9700. Pass ``--framework llamacpp --gpu-type w7900d`` (or ``r9700``) and the base launch as ``--reference-script``. See :doc:`/how-to/framework-from-checkout`.
@@ -251,7 +238,7 @@ end-to-end validation of every stack.
      - Preinstalled by the operator; not managed by Hyperloom.
    * - SGLang
      - 0.5.23 (rocm10), pinned to commit ``297e54fd105e``
-     - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v0.5.23-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v0.5.23`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index. Kernel-shape profiling for SGLang >= 0.5.18 uses TraceLens ``kernel_shape_tool`` rather than git-applying SGLang roofline patches.
+     - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v0.5.23-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v0.5.23`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index.
    * - vLLM
      - v0.34.0 source build, pinned to commit ``62d4bc3c7e33``, on ROCm 10; isolated venv
      - On ROCm 7.2.x, installs ``vllm==VLLM_VERSION+VLLM_ROCM_VARIANT`` from the wheels.vllm.ai pip index on Ubuntu 24.04+. vLLM's ROCm wheel pins its own torch, so it installs into a dedicated venv (``--framework-env isolated``, the default for vLLM) and never touches the host torch. vLLM 0.34.0 publishes only a ROCm 10 wheel (``rocm100``), so with the defaults this route stops before any change; ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`` installs ``vllm==0.33.0+rocm72`` instead. On ROCm 10 (``torch.version.hip`` 7.15) the installer checks out ``VLLM_SOURCE_REF`` (the ``v0.34.0`` release commit) into ``VLLM_ROOT`` (default ``/opt/hyperloom/vllm``) and builds it into ``VLLM_VENV_ROOT`` as a system-site-packages venv over the host ROCm torch. The source route requires ``--framework-env isolated``, ``git``, ``gcc``/``g++`` >= 11.3, ``cmake`` >= 3.26.1, ``ninja``, ``hipcc`` and the ROCm devel headers, installs AITER into the same venv when it is not already importable, and writes ``VLLM_ROCM_USE_AITER=1`` to ``.env`` when ``aiter`` imports. ``VLLM_INSTALL_METHOD`` (``auto``, ``wheel``, ``source``) can only confirm the detected route; a ROCm stack other than 7.2.x or 10 is rejected.

@@ -10,7 +10,9 @@ Hyperloom orchestrates several specialized tools. Each has its own
 documentation page; the overarching optimization flow that ties them together
 is described in [Hyperloom optimization loop](../conceptual/optimization-loop.md).
 Benchmark rounds run in-tree, through InferenceSuite; see the
-[InferenceSuite reference](../reference/inference-suite.md).
+[InferenceSuite reference](../reference/inference-suite.md). Trace analysis is
+in-tree too: Hyperloom's own trace digest, described in
+[Kernel execution path](../reference/kernel-execution-path.md).
 
 The following table lists each component with its role, source repository, and documentation link.
 

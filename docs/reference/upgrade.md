@@ -1320,7 +1320,7 @@ or run the agentic roles on another backend with
 [Environment variables](environment-variables.md)). Those backends take the
 turn's intents from a JSON reply, not from a tool call, and still decode a
 `payload` their model returned as a string. The variable moves the
-specialists, Forge and TraceLens to that backend as well.
+specialists and Forge to that backend as well.
 
 Also on the Claude backend:
 
@@ -1418,7 +1418,7 @@ names either needs the same change.
   are unchanged; the section on a task's result below lists what four of them
   answer differently.
 * `show_analysis_md` replaced each embedded base64 image of `analysis.md` with
-  a placeholder. The file itself holds the images as TraceLens wrote them.
+  a placeholder.
 * `last_trace_analyze` in `state.json` no longer has `analysis_md_text`, the
   whole text of `analysis.md`, embedded images included, which only
   `show_analysis_md` returned and every save rewrote. Read the file at
@@ -1427,7 +1427,7 @@ names either needs the same change.
   at the time the roofline was recorded, and `false` for a report that was
   missing or empty, which 1.2.0 stored as an empty `analysis_md_text`.
 * In the session-state block, the `analysis_md=` line of a session with a
-  TraceLens snapshot ends `Report file: <path>` where it named the tool.
+  roofline snapshot ends `Report file: <path>` where it named the tool.
   Before the first snapshot the line said that `roofline` and `profile` could
   also be proposed directly; no phase admits that proposal
   (`phase_incompatible`), and the line now says it is denied.
@@ -1794,7 +1794,7 @@ Two smaller changes:
   `task_description`, and its hard rules say that the Coordinator keys every
   delegate. The hint of rule `specialist_freeform_empty_description` reads
   `A freeform specialist needs a natural-language task_description (the whole
-  mandate).` Before the first TraceLens snapshot, the `analysis_md=` line of
+  mandate).` Before the first roofline snapshot, the `analysis_md=` line of
   the session-state block ends `a delegate for either is denied` where it
   said `a proposal`.
 
@@ -2624,7 +2624,7 @@ For any minor or patch upgrade:
 
 1. Pull the new Hyperloom revision into `$REPO_ROOT`.
 2. Re-run `bash "$REPO_ROOT/hyperloom/inference_optimizer/assets/install.sh"`. The
-   installer is idempotent: it picks up new GEAK / TraceLens versions,
+   installer is idempotent: it picks up new GEAK versions,
    refreshes generated LLM gateway aliases, and regenerates `kernel-agent.env.sh`.
 3. Re-source the env file. `runtime_env.sh` prints it only when `install.sh` wrote it in this
    container and no other account could have changed it; otherwise it says why and nothing is sourced:
