@@ -10,7 +10,7 @@ from inference_suite.frameworks import Framework
 
 
 class VLLM(FrameworkTraits):
-    name = Framework.VLLM.value
+    name = Framework.VLLM
     read_only_components = ("vllm",)
 
 

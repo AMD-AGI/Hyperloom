@@ -295,7 +295,8 @@ class RemoteAgentSandbox:
             "CLAUDE_CONFIG_DIR": str(claude_config_dir(self.root)),
             "XDG_CACHE_HOME": str(self.root / CACHE_DIR),
             "TMPDIR": SANDBOX_TMP,
-            # On the sandbox's own disk, not :attr:`cache_root`, which is on the shared storage.
+            # On the sandbox's own disk, not :attr:`cache_root`: the shared storage refuses the directory renames a
+            # framework's JIT cache makes (SGLang's, :mod:`hyperloom_multibranch.frameworks.sglang`).
             **sandbox_env(PurePosixPath(SANDBOX_TMP)),
             "PYTHONDONTWRITEBYTECODE": "1",
             # Commands run as root, which the Claude CLI's --dangerously-skip-permissions refuses outside a sandbox.

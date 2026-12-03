@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 
 """The inference frameworks a session handles in a way of their own, one module each. Everything else reaches a
-framework through :data:`FRAMEWORK_TRAITS`, by its name; a framework with no module here needs nothing of its own.
+framework through :data:`FRAMEWORK_TRAITS`, by its :class:`~inference_suite.frameworks.Framework`; a framework with no
+module here gets :class:`FrameworkTraits`' defaults.
 
 A sandbox does not know its session's framework, so what it applies is every registered framework's."""
 
@@ -14,8 +15,9 @@ from pathlib import PurePath
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
 from hyperloom_multibranch.frameworks.sglang import SGLang
 from hyperloom_multibranch.frameworks.vllm import VLLM
+from inference_suite.frameworks import Framework
 
-FRAMEWORK_TRAITS: Mapping[str, FrameworkTraits] = {framework.name: framework for framework in (SGLang(), VLLM())}
+FRAMEWORK_TRAITS: Mapping[Framework, FrameworkTraits] = {framework.name: framework for framework in (SGLang(), VLLM())}
 
 
 def read_only_components() -> tuple[str, ...]:
@@ -23,12 +25,13 @@ def read_only_components() -> tuple[str, ...]:
     return tuple(component for framework in FRAMEWORK_TRAITS.values() for component in framework.read_only_components)
 
 
-def sandbox_env(cache_dir: PurePath) -> dict[str, str]:
-    """The variables a sandbox's commands run with for every framework, their caches below ``cache_dir``."""
+def sandbox_env(local_dir: PurePath) -> dict[str, str]:
+    """The variables a sandbox's commands run with for every framework, their caches below ``local_dir``, a directory
+    on the sandbox's own disk."""
     return {
         name: value
         for framework in FRAMEWORK_TRAITS.values()
-        for name, value in framework.sandbox_env(cache_dir).items()
+        for name, value in framework.sandbox_env(local_dir).items()
     }
 
 
