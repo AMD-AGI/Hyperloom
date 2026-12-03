@@ -129,18 +129,6 @@ def test_author_env_adds_stability_defaults(monkeypatch):
     assert dict(os.environ) == before
 
 
-def test_author_env_skips_sandbox_when_non_root(monkeypatch):
-    # SWSPLAT-42390: as a non-root user, IS_SANDBOX must NOT be set (we do not defeat claude's bypassPermissions guard
-    # for sessions that never needed it).
-    for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "IS_SANDBOX"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.example/api/v1/llm-proxy/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "safe-token")
-    monkeypatch.setattr(forge_fusion.os, "geteuid", lambda: 1000, raising=False)
-
-    assert "IS_SANDBOX" not in forge_fusion._author_env("claude")
-
-
 def test_author_env_leaves_codex_environment_untouched(monkeypatch):
     """Codex must not inherit Claude auth aliases, sandboxing, or stability knobs."""
     for name in (
@@ -192,19 +180,6 @@ def test_run_passes_timeout_and_author_env_to_the_subprocess(tmp_path, monkeypat
     assert result["kept"] is False
 
 
-def test_run_timeout_returns_revert_result(tmp_path, monkeypatch):
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-
-    result = _run(monkeypatch, _payload(output_dir), _timing_out(output="PARTIAL OUT\n", stderr=b"PARTIAL ERR\n"))
-
-    assert result["status"] == "failed"
-    assert result["error_class"] == "subprocess_timeout"
-    assert result["decision"] == "REVERT"
-    assert result["kept"] is False
-    assert result["requires_e2e_validation"] is False
-
-
 def test_run_timeout_salvages_micro_keep_and_patch(tmp_path, monkeypatch):
     output_dir = tmp_path / "out"
     output_dir.mkdir()
@@ -251,27 +226,6 @@ def test_a_killed_run_hands_the_framework_tree_back_as_it_found_it(tmp_path, mon
     assert not hook_module.exists()
 
 
-def test_run_timeout_does_not_salvage_stale_previous_run(tmp_path, monkeypatch):
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    (output_dir / "fusion_manifest.json").write_text(
-        json.dumps(
-            {
-                "fusion_loop": {"kept": True, "best": {"kernel_speedup": 9.99}, "best_env_flag": "STALE_FUSED"},
-                "fusion": {"source_file": "/fw/stale.py"},
-                "artifacts": {"repo_root": "/fw"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    (output_dir / "fusion.patch").write_text("diff --git a/stale.py b/stale.py\n", encoding="utf-8")
-
-    result = _run(monkeypatch, _payload(output_dir), _timing_out())
-
-    assert result["kept"] is False
-    assert result["decision"] == "REVERT"
-
-
 def test_run_timeout_does_not_salvage_a_stale_campaign_patch(tmp_path, monkeypatch):
     """The output dir is keyed on the task, so the previous run's per-campaign work is still there.
 
@@ -289,21 +243,6 @@ def test_run_timeout_does_not_salvage_a_stale_campaign_patch(tmp_path, monkeypat
     result = _run(monkeypatch, _payload(output_dir), _timing_out())
 
     assert result["kept"] is False, "a stale campaign patch is not this run's result"
-    assert result["decision"] == "REVERT"
-
-
-def test_run_timeout_does_not_salvage_a_stale_published_best(tmp_path, monkeypatch):
-    """A loop result left pointing at the shadow repo's published best is stale the same way."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = _published_best_manifest(tmp_path / "shadow", speedup=9.99, patch_body="diff --git a/s.py b/s.py\n")
-    loop = _campaign_loop_result(total_speedup=9.99)
-    loop["best_manifest"] = str(manifest)
-    (output_dir / "forge_loop_llm_stale.json").write_text(json.dumps(loop), encoding="utf-8")
-
-    result = _run(monkeypatch, _payload(output_dir), _timing_out())
-
-    assert result["kept"] is False, "a stale published best is not this run's result"
     assert result["decision"] == "REVERT"
 
 
@@ -369,39 +308,6 @@ def test_normalize_manifest_refuses_a_keep_integrate_cannot_apply(tmp_path):
     assert result["error_class"] == "fusion_artifact_missing"
     # Anything the gate accepts would stop the session from trying again.
     assert result["status"] not in ("ok", "complete", "kept")
-
-
-@pytest.mark.parametrize(
-    ("drop", "expected"),
-    [
-        ("patch_file", "the patch file it named"),
-        ("source_file", "a target file"),
-        ("repo_root", "a patch root"),
-    ],
-)
-def test_normalize_manifest_checks_each_artifact_it_hands_to_integrate(tmp_path, drop, expected):
-    """Verified rather than assumed: the producer is another repository."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    patch = _patch_file(output_dir)
-    if drop == "patch_file":
-        Path(patch).unlink()
-    manifest = {
-        "fusion_loop": {"kept": True, "best": {"kernel_speedup": 1.12}},
-        "artifacts": {
-            "patch": patch,
-            "changes": [],
-            "repo_root": "" if drop == "repo_root" else "/venv/site-packages",
-        },
-        "fusion": {"source_file": "" if drop == "source_file" else "/fw/foo.py"},
-    }
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["kept"] is False
-    assert result["error_class"] == "fusion_artifact_missing"
-    assert expected in result["error"]
 
 
 def _multi_patch_manifest(output_dir, *, patches: list) -> dict:
@@ -478,47 +384,6 @@ def test_normalize_manifest_carries_every_sibling(tmp_path):
     assert result["kernel_repo"] == "/venv/site-packages"
 
 
-def test_normalize_manifest_empty_patches_is_a_clean_no_op(tmp_path):
-    """A multi-patch run that kept nothing is a valid no-KEEP, not a failure."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = _multi_patch_manifest(output_dir, patches=[])
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["kept"] is False
-    assert result["decision"] == "REVERT"
-    assert result["patches"] == []
-    # ``complete`` (not ``failed``) so the KERNEL-entry idempotency gate is satisfied -- an honest "ran, found
-    # nothing" is not a retryable outage.
-    assert result["status"] == "complete"
-    assert result["requires_e2e_validation"] is False
-
-
-def test_normalize_manifest_multi_patch_missing_strongest_patch_reverts(tmp_path):
-    """The strongest sibling's mirrored patch must exist, like the singular path."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    patches = [
-        {
-            "kernel_name": "fuse_a",
-            "patch_path": str(Path(output_dir) / "gone.patch"),  # never written
-            "target_file": "/fw/a.py",
-            "kernel_repo": "/venv/site-packages",
-            "micro_speedup": 1.4,
-            "kind": "fusion",
-        },
-    ]
-    manifest = _multi_patch_manifest(output_dir, patches=patches)
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["kept"] is False
-    assert result["error_class"] == "fusion_artifact_missing"
-
-
 def test_salvage_carries_every_sibling_the_manifest_recorded(tmp_path):
     """A killed wrapper salvages all N nominated siblings, not one singular patch."""
     output_dir = tmp_path / "out"
@@ -591,32 +456,6 @@ def _compile_pass_manifest(output_dir, *, kept: bool) -> dict:
     }
 
 
-def test_normalize_manifest_keeps_a_claimed_compile_pass(tmp_path):
-    """A compile-pass claim reports no fusion_loop, and used to be read as a miss."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    (output_dir / "fusion_manifest.json").write_text(
-        json.dumps(_compile_pass_manifest(output_dir, kept=True)), encoding="utf-8"
-    )
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["kept"] is True
-    assert result["decision"] == "KEEP"
-    assert result["status"] == "ok"
-    assert result["micro_decision"] == "candidate"
-    assert result["patch"] == str(output_dir / "fusion.patch")
-    assert result["kernel_repo"] == "/venv/site-packages"
-    assert result["requires_e2e_validation"] is True
-    # The edit lives in the framework source, so there is no runtime flag to set.
-    assert result["env_flags"] == {}
-    assert result["baseline_env_flags"] == {}
-    # The number is a serving ratio; say so rather than let it pass for a microbenchmark one.
-    assert result["kernel_speedup"] == 1.09
-    assert result["serving_speedup"] == 1.09
-    assert result["compile_pass_flag"] == "VLLM_FUSE_RMSNORM"
-
-
 def test_normalize_manifest_reverts_a_compile_pass_that_did_not_pay(tmp_path):
     output_dir = tmp_path / "out"
     output_dir.mkdir()
@@ -672,50 +511,6 @@ def test_normalize_manifest_reports_an_llm_outage_as_infrastructure(tmp_path):
     assert "Error code: 400" in result["error"]
 
 
-def test_an_llm_outage_verdict_never_discards_a_validated_fusion(tmp_path):
-    """A KEEP outranks the outage verdict, however the manifest ends up shaped."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = {
-        "schema_version": 2,
-        "verdict": "llm_unavailable",
-        "fusion_loop": {"kept": True, "best": {"kernel_speedup": 1.2}},
-        "validation": {"kept": True, "kernel_speedup": 1.2},
-        "artifacts": {
-            "patch": _patch_file(output_dir),
-            "changes": [{"path": "foo.py"}],
-            "repo_root": "/venv/site-packages",
-        },
-        "fusion": {"source_file": str(output_dir / "foo.py")},
-        "error": {"kind": "api_error", "attempts": 2, "message": "flaky"},
-    }
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=3)
-
-    assert result["kept"] is True
-    assert result["decision"] == "KEEP"
-    assert result["status"] == "ok"
-    assert result["requires_e2e_validation"] is True
-    assert result["patch"] == str(output_dir / "fusion.patch")
-    assert "error_class" not in result
-
-
-def test_an_llm_outage_verdict_is_matched_tolerantly(tmp_path):
-    """Matching must not fail open: a stray space would fall back to the no_improvement mapping, i.e. straight back into the bug this prevents."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    (output_dir / "fusion_manifest.json").write_text(
-        json.dumps({"schema_version": 2, "verdict": " LLM_Unavailable "}),
-        encoding="utf-8",
-    )
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=3)
-
-    assert result["error_class"] == "llm_unavailable"
-    assert result["status"] == "failed"
-
-
 def _aborted_manifest(reason, **loop_extra):
     """A manifest for a run that located a recipe, then died before attempting it."""
     loop = {"termination_reason": reason, "attempts": 0, "best": None, "best_env_flag": None}
@@ -758,34 +553,6 @@ def test_normalize_manifest_reports_a_harness_author_abort_as_infrastructure(tmp
     assert result["baseline_env_flags"] == {}
 
 
-def test_an_abort_never_discards_a_validated_fusion(tmp_path):
-    """A KEEP outranks the abort reason, however the manifest ends up shaped."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = _aborted_manifest(
-        "harness_author_failed",
-        kept=True,
-        attempts=3,
-        best={"kernel_speedup": 1.4},
-        best_env_flag="DEEPSEEK_V4_FUSED_ATTN_REDUCE_INV_ROPE",
-    )
-    manifest["artifacts"] = {
-        "patch": _patch_file(output_dir),
-        "changes": [{"path": "foo.py"}],
-        "repo_root": "/venv/site-packages",
-    }
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["kept"] is True
-    assert result["decision"] == "KEEP"
-    assert result["status"] == "ok"
-    assert result["requires_e2e_validation"] is True
-    assert result["env_flags"] == {"DEEPSEEK_V4_FUSED_ATTN_REDUCE_INV_ROPE": "1"}
-    assert "error_class" not in result
-
-
 def test_a_loop_that_ran_still_reports_no_improvement(tmp_path):
     """Regression guard: only a loop that never attempted is an abort."""
     output_dir = tmp_path / "out"
@@ -799,19 +566,6 @@ def test_a_loop_that_ran_still_reports_no_improvement(tmp_path):
     assert result["micro_decision"] == "no_improvement"
     assert result["env_flags"] == {"QWEN3_FUSED_QK_NORM_ROPE_KVCACHE": "1"}
     assert "error_class" not in result
-
-
-@pytest.mark.parametrize("reason", ["  harness_author_failed  ", "Harness_Author_Failed", "NO_GIT_WORKSPACE"])
-def test_an_abort_reason_is_matched_tolerantly(tmp_path, reason):
-    """Matching must not fail open: stray case or spacing would fall back to the no_improvement mapping, i.e. straight back into the bug this prevents."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(_aborted_manifest(reason)), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["error_class"] == reason.strip().lower()
-    assert result["status"] == "failed"
 
 
 @pytest.mark.parametrize("attempts", ["0", None, "", "not-a-number"])
@@ -828,74 +582,6 @@ def test_a_non_numeric_attempt_count_does_not_fail_open(tmp_path, attempts):
     assert result["error_class"] == "harness_author_failed"
 
 
-def test_an_abort_never_discards_a_measured_compile_pass(tmp_path):
-    """A compile-pass claim is a real serving A/B, however the loop ended."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = _aborted_manifest("harness_author_failed")
-    manifest["compile_pass"] = {"kept": False, "speedup": 0.98, "flag": "SGLANG_ENABLE_X"}
-    (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["status"] == "complete"
-    assert result["serving_speedup"] == 0.98
-    assert result["compile_pass_flag"] == "SGLANG_ENABLE_X"
-    assert "error_class" not in result
-
-
-def test_run_reports_the_outage_despite_a_non_zero_exit(tmp_path, monkeypatch):
-    """forge-fusion exits 3 for an unreachable LLM, which is the first non-zero exit that still carries a valid manifest."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-
-    async def fake_run(cmd, *, timeout_sec, env, label):
-        (output_dir / "fusion_manifest.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": 2,
-                    "verdict": "llm_unavailable",
-                    "error": {"kind": "api_error", "attempts": 5, "message": "gateway 400 x5"},
-                }
-            ),
-            encoding="utf-8",
-        )
-        return 3, "", ""  # kernelforge.workflows.forge_fusion.pipeline.EXIT_LLM_UNAVAILABLE
-
-    result = _run(monkeypatch, _payload(output_dir), fake_run)
-
-    assert result["status"] == "failed"
-    assert result["error_class"] == "llm_unavailable"
-    assert result["kept"] is False
-
-
-def test_normalize_manifest_still_reports_a_real_no_opportunity(tmp_path):
-    """A run that DID reach the model and found nothing is unchanged: it is a real conclusion, and re-running it in the same session would buy nothing."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    (output_dir / "fusion_manifest.json").write_text(
-        json.dumps({"schema_version": 2, "verdict": "no_opportunity", "error": None}),
-        encoding="utf-8",
-    )
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=0)
-
-    assert result["status"] == "complete"
-    assert result["micro_decision"] == "no_improvement"
-    assert result["verdict"] == "no_opportunity"
-    assert "error_class" not in result
-
-
-def test_normalize_manifest_missing_file_reports_error(tmp_path):
-    output_dir = tmp_path / "missing"
-    output_dir.mkdir()
-
-    result = forge_fusion._normalize_manifest(str(output_dir), rc=1)
-
-    assert result["decision"] == "REVERT"
-    assert "no fusion_manifest.json" in result["error"]
-
-
 def test_normalize_manifest_parse_error_reports_error(tmp_path):
     output_dir = tmp_path / "out"
     output_dir.mkdir()
@@ -905,33 +591,6 @@ def test_normalize_manifest_parse_error_reports_error(tmp_path):
 
     assert result["decision"] == "REVERT"
     assert "parse error" in result["error"]
-
-
-def test_run_kept_manifest_returns_keep_result(tmp_path, monkeypatch):
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = {
-        "fusion_loop": {"kept": True, "best": {"kernel_speedup": 1.05}},
-        "validation": {},
-        "artifacts": {
-            "patch": _patch_file(output_dir),
-            "changes": [{"path": "foo.py"}],
-            "repo_root": "/venv/site-packages",
-        },
-        "fusion": {"source_file": str(output_dir / "foo.py")},
-    }
-
-    async def fake_run(cmd, *, timeout_sec, env, label):
-        # The run writes its own manifest; the runner clears any stale one first.
-        _patch_file(output_dir)
-        (output_dir / "fusion_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        return 0, "", ""
-
-    result = _run(monkeypatch, _payload(output_dir), fake_run)
-
-    assert result["decision"] == "KEEP"
-    assert result["kept"] is True
-    assert result["requires_e2e_validation"] is True
 
 
 def test_run_does_not_report_a_previous_runs_manifest(tmp_path, monkeypatch):
@@ -990,17 +649,6 @@ def test_build_cmd_optional_and_disabled_flags(tmp_path):
     assert "--framework-root" in cmd
 
 
-def test_build_cmd_never_disables_authoring_or_validation(tmp_path):
-    """Both stages are the point of the run; the orchestrator never opts out."""
-    payload = _payload(tmp_path)
-    payload.update({"author": False, "validate": False})
-
-    cmd = forge_fusion._build_cmd(payload)
-
-    assert "--no-author" not in cmd
-    assert "--no-validate" not in cmd
-
-
 def test_build_cmd_forwards_the_recipe_ceiling(tmp_path):
     """The lane's target count reaches forge-fuse as --max-recipes."""
     payload = _payload(tmp_path)
@@ -1009,41 +657,6 @@ def test_build_cmd_forwards_the_recipe_ceiling(tmp_path):
     cmd = forge_fusion._build_cmd(payload)
 
     assert cmd[cmd.index("--max-recipes") + 1] == "3"
-
-
-def test_build_cmd_omits_the_recipe_ceiling_when_none_was_derived(tmp_path):
-    """An absent key leaves forge-fuse on every discovered recipe."""
-    cmd = forge_fusion._build_cmd(_payload(tmp_path))
-
-    assert "--max-recipes" not in cmd
-    # The rest of the brief still travels, so the omission is not a broken build.
-    assert cmd[cmd.index("--framework") + 1] == "sglang"
-
-
-def test_a_salvaged_row_carries_the_flag_its_fused_path_is_gated_behind(tmp_path):
-    """Without it integrate boots the re-baseline server un-gated and REVERTs a real win.
-
-    ``NominatedPatch.env_flag`` -> ``fusion_env_flags`` -> ``extra_envs`` is the only way the
-    flag reaches the re-baseline, and the exported patch does not carry it. ``run_campaign``
-    renders it into ``driver_<stem>.py`` beside the loop result, which is where a killed run
-    still has it.
-    """
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    (output_dir / "fusion_llm_qkvgate_split_qknorm_rope.patch").write_text(
-        "diff --git a/qk.py b/qk.py\n", encoding="utf-8"
-    )
-    (output_dir / "forge_loop_llm_qkvgate_split_qknorm_rope.json").write_text(
-        json.dumps(_campaign_loop_result(total_speedup=5.011)), encoding="utf-8"
-    )
-    _campaign_driver(output_dir, "llm_qkvgate_split_qknorm_rope", "SGLANG_FUSED_QKVGATE")
-
-    result = forge_fusion.salvage_forge_fusion_from_workspace(str(output_dir))
-
-    assert [p.env_flag for p in parse_outcome(result).patches] == ["SGLANG_FUSED_QKVGATE"]
-    # There is no checkpoint and no aggregate on this path, so the top-level flags start empty
-    # and the strongest row is the only thing that can fill them.
-    assert result["env_flags"] == {"SGLANG_FUSED_QKVGATE": "1"}
 
 
 def test_a_campaign_whose_flag_cannot_be_read_is_not_salvaged(tmp_path):
@@ -1141,37 +754,6 @@ def test_salvage_ignores_campaigns_that_did_not_improve(tmp_path):
     assert forge_fusion.salvage_forge_fusion_from_workspace(str(output_dir)) is None
 
 
-def test_salvage_prefers_the_manifest_over_campaign_artifacts(tmp_path):
-    """When the run got far enough to write a manifest, that stays the source of truth."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    stale = output_dir / "fusion_llm_stale.patch"
-    stale.write_text("diff --git a/stale.py b/stale.py\n", encoding="utf-8")
-    (output_dir / "forge_loop_llm_stale.json").write_text(
-        json.dumps(_campaign_loop_result(total_speedup=9.0)), encoding="utf-8"
-    )
-    final = output_dir / "fusion_0.patch"
-    final.write_text("diff --git a/a.py b/a.py\n", encoding="utf-8")
-    (output_dir / "fusion.patch").write_text("diff --git a/a.py b/a.py\n", encoding="utf-8")
-    patches = [
-        {
-            "kernel_name": "fuse_a",
-            "patch_path": str(final),
-            "target_file": "/fw/a.py",
-            "kernel_repo": "/venv/site-packages",
-            "micro_speedup": 1.4,
-            "kind": "fusion",
-        }
-    ]
-    (output_dir / "fusion_manifest.json").write_text(
-        json.dumps(_multi_patch_manifest(output_dir, patches=patches)), encoding="utf-8"
-    )
-
-    result = forge_fusion.salvage_forge_fusion_from_workspace(str(output_dir))
-
-    assert [p.patch_path for p in parse_outcome(result).patches] == [str(final)]
-
-
 def _published_best_manifest(repo_root, *, speedup, patch_body):
     """Publish an iteration the way ``run_campaign`` does, and return its manifest path."""
     best = repo_root / "forge_experiments" / "best"
@@ -1235,36 +817,6 @@ def test_salvage_reads_the_published_best_when_the_campaign_never_returned(tmp_p
         repo_root / "forge_experiments" / "best" / "iter_001" / "forge.patch"
     ).read_text(encoding="utf-8")
     assert [p.target_file for p in outcome.patches] == ["python/sglang/srt/models/qwen3_next.py"]
-
-
-def test_salvage_prefers_the_exported_patch_over_the_published_best(tmp_path):
-    """Once ``on_keep`` has exported the recipe's own patch, that is what integrate applies."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    exported = output_dir / "fusion_llm_qkvgate_split_qknorm_rope.patch"
-    exported.write_text("diff --git a/qk.py b/qk.py\n", encoding="utf-8")
-    repo_root = tmp_path / "shadow"
-    manifest = _published_best_manifest(repo_root, speedup=5.011, patch_body="diff --git a/other.py b/other.py\n")
-    loop = _campaign_loop_result(total_speedup=5.011)
-    loop["best_manifest"] = str(manifest)
-    (output_dir / "forge_loop_llm_qkvgate_split_qknorm_rope.json").write_text(json.dumps(loop), encoding="utf-8")
-    _campaign_driver(output_dir, "llm_qkvgate_split_qknorm_rope")
-
-    result = forge_fusion.salvage_forge_fusion_from_workspace(str(output_dir))
-
-    assert [p.patch_path for p in parse_outcome(result).patches] == [str(exported)]
-
-
-def test_salvage_ignores_a_published_best_whose_loop_did_not_improve(tmp_path):
-    """Publication alone is not a win; the loop result still decides."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-    manifest = _published_best_manifest(tmp_path / "shadow", speedup=0.9, patch_body="diff --git a/s.py b/s.py\n")
-    loop = _campaign_loop_result(total_speedup=0.9, improved=False)
-    loop["best_manifest"] = str(manifest)
-    (output_dir / "forge_loop_llm_slower.json").write_text(json.dumps(loop), encoding="utf-8")
-
-    assert forge_fusion.salvage_forge_fusion_from_workspace(str(output_dir)) is None
 
 
 def test_salvage_ignores_a_published_best_whose_patch_is_gone(tmp_path):

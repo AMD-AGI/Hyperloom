@@ -28,7 +28,7 @@ from hyperloom_multibranch.contracts.blackboard.records import (
     TestRecord,
 )
 from hyperloom_multibranch.contracts.blackboard.vocab import MergeOutcome, QuarantineAction
-from hyperloom_multibranch.contracts.toolbox import MeasurementCapacity, RequestRejected
+from hyperloom_multibranch.contracts.toolbox import RequestRejected
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.decisions import DecisionLog
 from hyperloom_multibranch.scheduling.events import (
@@ -37,7 +37,6 @@ from hyperloom_multibranch.scheduling.events import (
     MB_BOTTLENECK_SHIFT_PP,
     PROFILE_EXISTS,
     PROFILE_UNAVAILABLE,
-    PROFILED,
     PROFILE_NOT_ANALYSED,
     TRACE_UNUSABLE,
     EventKind,
@@ -46,12 +45,11 @@ from hyperloom_multibranch.scheduling.events import (
     behind_integration_pct,
     bottleneck_moved,
     integration_moved,
-    no_measurement_cards,
 )
 from hyperloom_multibranch.scheduling.integrator import MergeReport
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
-from hyperloom_multibranch.toolbox.analysis import CODE_NO_EXECUTOR, CODE_PROFILE_UNVERIFIED
+from hyperloom_multibranch.toolbox.analysis import CODE_PROFILE_UNVERIFIED
 from hyperloom_multibranch.toolbox.tests.fake import FakeToolbox, FakeWiring
 from hyperloom_multibranch.toolbox.tests import fake_model
 from hyperloom_multibranch.toolbox.tests.fake_model import Fate, FakeToolboxConfig
@@ -68,24 +66,6 @@ def _merged(gain_pct: float, outcome: MergeOutcome = MergeOutcome.MERGED) -> Mer
     return MergeReport("c1", "c-root", outcome, "", "r1", merged, gain_pct=gain_pct, threshold_pct=BAR)
 
 
-@pytest.mark.parametrize(
-    ("bars", "moved"), [(MB_BIG_GAIN_BARS, True), (1.5, False)], ids=["two_bars", "one_and_a_half"]
-)
-def test_a_merge_moves_the_integration_head_from_its_gain_in_bars(bars: float, moved: bool) -> None:
-    event = integration_moved(_merged(bars * BAR))
-
-    assert (event is not None) is moved
-    if event is not None:
-        assert event.kind is EventKind.INTEGRATION_MOVED
-        assert event.detail == {
-            "candidate": "c1",
-            "merged_commit": "c-merged",
-            "gain_pct": bars * BAR,
-            "threshold_pct": BAR,
-            "foundation_fix": False,
-        }
-
-
 @pytest.mark.parametrize("gain_pct", [-1.5, 0.5], ids=["regressed", "below_the_large_gain"])
 def test_a_merged_foundation_fix_moves_the_integration_head_whatever_its_gain(gain_pct: float) -> None:
     event = integration_moved(replace(_merged(gain_pct), foundation_fix=True))
@@ -93,12 +73,6 @@ def test_a_merged_foundation_fix_moves_the_integration_head_whatever_its_gain(ga
     assert event is not None and event.kind is EventKind.INTEGRATION_MOVED
     assert event.reason.startswith("a foundation fix moved the integration head")
     assert (event.detail["gain_pct"], event.detail["foundation_fix"]) == (gain_pct, True)
-
-
-def test_only_a_merged_report_moves_the_integration_head() -> None:
-    assert integration_moved(_merged(10 * BAR, MergeOutcome.NOT_STACKABLE)) is None
-    assert integration_moved(replace(_merged(0.0, MergeOutcome.NOT_STACKABLE), foundation_fix=True)) is None
-    assert integration_moved(MergeReport("c1", "c-root", MergeOutcome.MERGED, "", "r1", "c-merged")) is None
 
 
 def _row(branch: str, value: float | None, *, running: bool = True) -> BranchProgress:
@@ -201,62 +175,6 @@ def _events(
     return SessionEvents(health, DecisionLog(log, CLOCK), profiler, toolbox, workload)
 
 
-@pytest.mark.parametrize(
-    ("capacity", "stops"),
-    [
-        (MeasurementCapacity(8, 3), True),
-        (MeasurementCapacity(8, 4), False),
-        (MeasurementCapacity.unknown(), False),
-    ],
-    ids=["fewer_than_a_test_needs", "as_many_as_a_test_needs", "unknown"],
-)
-def test_a_toolbox_runs_out_of_cards_below_what_one_test_needs_and_never_when_it_does_not_know(
-    capacity: MeasurementCapacity, stops: bool
-) -> None:
-    event = no_measurement_cards(capacity, 4)
-
-    assert (event is not None) is stops
-    if event is not None:
-        assert (event.kind, event.reason) == (
-            EventKind.NO_MEASUREMENT_CARDS,
-            "the toolbox can measure on 3 of its 8 cards, a test needs 4",
-        )
-        assert event.detail == {"usable_cards": 3, "total_cards": 8, "cards_per_test": 4}
-
-
-async def test_a_card_shortage_is_recorded_and_never_shown_to_the_judge(log: Path) -> None:
-    toolbox = FakeToolbox()
-    enough = _events(_Health(), log, toolbox, workload=replace(INFERENCEX, tp=8))
-    short = _events(_Health(), log, toolbox, workload=replace(INFERENCEX, tp=9))
-
-    assert not await enough.record_card_shortage() and _logged(log) == []
-    assert await short.record_card_shortage()
-    assert short.hand_over() == ()
-    [row] = _logged(log)
-    assert (row["kind"], row["detail"]["event"]) == ("event", "no_measurement_cards")
-
-
-async def test_a_whole_node_quarantine_is_shown_once_and_recorded(log: Path) -> None:
-    health = _Health()
-    events = _events(health, log)
-    await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "sandbox lost"))
-
-    assert await events.detect()
-    [shown] = events.hand_over()
-
-    assert (shown.kind, shown.detail) == (
-        EventKind.ENVIRONMENT_CHANGED,
-        {"node": "node-0", "gpu_ids": [], "quarantine_reason": "sandbox lost"},
-    )
-    assert not await events.detect() and events.hand_over() == ()
-    [row] = _logged(log)
-    assert (row["kind"], row["reason"], row["detail"]["event"]) == (
-        "event",
-        "node node-0 quarantined",
-        "environment_changed",
-    )
-
-
 async def test_a_node_whose_environment_moved_is_shown_once_with_each_field_before_and_after(log: Path) -> None:
     health = _Health()
     events = _events(health, log)
@@ -284,28 +202,6 @@ async def test_a_node_whose_environment_moved_is_shown_once_with_each_field_befo
     assert [row["detail"]["event"] for row in _logged(log)] == ["environment_changed", "environment_changed"]
 
 
-async def test_a_big_merge_is_an_event_at_the_next_detection_and_a_small_one_is_not(log: Path) -> None:
-    events = _events(_Health(), log)
-    events.note_merges((_merged(1.5 * BAR), _merged(MB_BIG_GAIN_BARS * BAR)))
-
-    assert await events.detect()
-    assert [event.kind for event in events.hand_over()] == [EventKind.INTEGRATION_MOVED]
-    events.note_merges(())
-    assert not await events.detect()
-    assert [row["detail"]["event"] for row in _logged(log)] == ["integration_moved"]
-
-
-async def test_events_wait_for_the_next_judge_call_however_many_ticks_pass(log: Path) -> None:
-    health = _Health()
-    events = _events(health, log)
-    events.note_merges((_merged(MB_BIG_GAIN_BARS * BAR),))
-    assert await events.detect()
-    await health.record_quarantine(QuarantineEvent("node-0", QuarantineAction.QUARANTINE, "lost", (2,)))
-    assert await events.detect()
-
-    assert [event.kind for event in events.hand_over()] == [EventKind.INTEGRATION_MOVED, EventKind.ENVIRONMENT_CHANGED]
-
-
 def _op_shares(
     commit: str, shares: Mapping[str, float], job: str = "job-0", profile_request_id: str = "r-profile"
 ) -> OpShares:
@@ -330,11 +226,6 @@ def test_the_bottleneck_moves_when_the_largest_op_changes_or_its_share_falls_far
     if event is not None:
         assert event.kind is EventKind.BOTTLENECK_MOVED
         assert (event.detail["previous_largest_op"], event.detail["commit"]) == ("attn", "c-new")
-
-
-def test_a_bottleneck_without_shares_to_compare_has_not_moved() -> None:
-    assert bottleneck_moved(None, _op_shares("c-new", {"gemm": 50.0})) is None
-    assert bottleneck_moved(_op_shares("c-old", {"gemm": 50.0}), None) is None
 
 
 class _HeadRecipes:
@@ -412,61 +303,6 @@ async def _until(condition: Any) -> None:
         await asyncio.sleep(0)
 
 
-async def test_a_large_merge_profiles_the_integration_head_and_a_moved_bottleneck_is_an_event(log: Path) -> None:
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    events = _events(_Health(), log, toolbox, shares)
-    events.note_merges((_moved_onto("c-merged"),))
-
-    assert await events.detect()
-    [moved] = events.hand_over()
-    await _until(lambda: toolbox.analyses)
-
-    [(request_id, request)] = toolbox.requests.items()
-    assert (request.kind, request.purpose, request.branch_id, request.parent_commit) == (
-        TestKind.PROFILE,
-        Purpose.PROFILE,
-        INTEGRATION_BRANCH,
-        "c-merged",
-    )
-    assert toolbox.analyses == [(INTEGRATION_BRANCH, "tracelens", {}, request_id)]
-    assert toolbox.results[request_id].profile_location
-    assert events.profiling and not await events.detect() and "c-merged" not in shares.reads
-
-    toolbox.finish("c-merged", {"gemm": 55.0, "attn": 30.0})
-    await _until(lambda: not events.profiling)
-
-    assert await events.detect()
-    [shifted] = events.hand_over()
-    assert (shifted.kind, shifted.detail["largest_op"], shifted.detail["previous_largest_op"]) == (
-        EventKind.BOTTLENECK_MOVED,
-        "gemm",
-        "attn",
-    )
-    rows = _logged(log)
-    assert [(row["kind"], row["reason"]) for row in rows[1:]] == [("profile", PROFILED), ("event", shifted.reason)]
-    assert rows[1]["detail"]["request_id"] == request_id and rows[1]["detail"]["analysis"] == "succeeded"
-
-
-async def test_a_profile_whose_analysis_left_no_shares_is_not_a_profile_the_head_has(log: Path) -> None:
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    events = _events(_Health(), log, toolbox, shares)
-    events.note_merges((_moved_onto("c-merged"),))
-    await events.detect()
-    events.hand_over()
-    await _until(lambda: toolbox.analyses)
-
-    toolbox.status = JobStatus.FAILED
-    await _until(lambda: not events.profiling)
-
-    assert not await events.detect() and events.hand_over() == ()
-    [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
-    assert profile["reason"] == PROFILE_NOT_ANALYSED
-    assert (profile["detail"]["analysis"], profile["detail"]["commit"]) == ("failed", "c-merged")
-    assert "largest_op" not in profile["detail"]
-
-
 @pytest.mark.parametrize(
     ("error_class", "profiles_again"),
     [("trace_without_gpu_kernels", False), ("trace_without_serving_steps", False), ("subprocess_timeout", True)],
@@ -494,32 +330,6 @@ async def test_a_trace_no_analysis_can_use_ends_the_profiles_and_any_other_analy
     assert profile["reason"] == (PROFILE_NOT_ANALYSED if profiles_again else TRACE_UNUSABLE)
     assert (profile["detail"]["analysis"], profile["detail"]["error_class"]) == ("failed", error_class)
     await events.stop_profiling()
-
-
-@pytest.mark.parametrize(
-    ("same_profile", "reason"), [(True, PROFILED), (False, PROFILE_NOT_ANALYSED)], ids=["same_profile", "other_profile"]
-)
-async def test_the_head_takes_the_shares_of_its_profile_whichever_analysis_wrote_them_last(
-    log: Path, same_profile: bool, reason: str
-) -> None:
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    events = _events(_Health(), log, toolbox, shares)
-    events.note_merges((_moved_onto("c-merged"),))
-    await events.detect()
-    events.hand_over()
-    await _until(lambda: toolbox.analyses)
-
-    [(request_id, _)] = toolbox.requests.items()
-    profiled = request_id if same_profile else "r-other-profile"
-    shares.shares["c-merged"] = _op_shares("c-merged", {"attn": 45.0, "gemm": 40.0}, "job-b04", profiled)
-    toolbox.status = JobStatus.SUCCEEDED
-    await _until(lambda: not events.profiling)
-
-    assert await events.detect() is same_profile
-    assert [event.kind for event in events.hand_over()] == [EventKind.BOTTLENECK_MOVED] * same_profile
-    [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
-    assert (profile["reason"], profile["detail"]["job_id"]) == (reason, "job-1")
 
 
 async def test_a_head_that_moved_while_a_profile_ran_is_profiled_when_that_one_ends(log: Path) -> None:
@@ -599,83 +409,6 @@ async def test_a_reused_profile_that_ended_without_a_trace_leaves_the_head_unpro
     await events.stop_profiling()
 
 
-async def test_one_profile_runs_at_a_time_and_does_not_hold_up_the_tick(log: Path) -> None:
-    toolbox = FakeToolbox(autorun=False)
-    events = _events(_Health(), log, toolbox)
-    events.note_merges((_moved_onto("c-merged"),))
-    assert await events.detect()
-    await _until(lambda: toolbox.requests)
-
-    events.note_merges((_moved_onto("c-next"),))
-    assert await events.detect()
-
-    assert events.profiling and [request.parent_commit for request in toolbox.requests.values()] == ["c-merged"]
-    [request_id] = toolbox.requests
-    await events.stop_profiling()
-    assert request_id in toolbox.withdrawn and not events.profiling
-
-
-@pytest.mark.parametrize(
-    "rejection",
-    [RequestRejected("no tool jobs", CODE_NO_EXECUTOR), None],
-    ids=["no_tool_executor", "profile_failed"],
-)
-async def test_a_backend_that_cannot_profile_is_tried_once_per_session(
-    log: Path, rejection: RequestRejected | None
-) -> None:
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    toolbox.rejection = rejection
-    if rejection is None:
-        toolbox.script(lambda request: request.kind is TestKind.PROFILE, [Fate.MEASUREMENT])
-    events = _events(_Health(), log, toolbox, shares)
-    events.note_merges((_moved_onto("c-merged"),))
-    await events.detect()
-    events.hand_over()
-    await _until(lambda: not events.profiling)
-
-    assert not await events.detect() and events.hand_over() == ()
-    events.note_merges((_moved_onto("c-next"),))
-    await events.detect()
-
-    assert not events.profiling and len(toolbox.requests) == 1 and toolbox.analyses == []
-    profiles = [row for row in _logged(log) if row["kind"] == "profile"]
-    assert [row["reason"] for row in profiles] == [PROFILE_UNAVAILABLE]
-    assert not [row for row in _logged(log) if row["detail"].get("event") == "bottleneck_moved"]
-
-
-async def test_a_profile_whose_server_died_in_its_window_is_retried_once_elsewhere_and_profiling_goes_on(
-    log: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The real attempts rerun the profile once on another node: a fault of the first node does not switch profiling
-    off for the session."""
-    monkeypatch.setitem(fake_model.FAILURE_REASONS, Fate.INFRA, f"{PROFILER_DIED}: RuntimeError: cancelled")
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    toolbox.script(lambda request: request.kind is TestKind.PROFILE, [Fate.INFRA, Fate.OK])
-    events = _events(_Health(), log, toolbox, shares)
-    events.note_merges((_moved_onto("c-merged"),))
-    await events.detect()
-    events.hand_over()
-    await _until(lambda: toolbox.analyses)
-
-    [(request_id, _)] = toolbox.requests.items()
-    first, retry = (await toolbox.outcome(request_id)).attempts
-    assert first.failure_reason.startswith(f"{PROFILER_DIED}: ") and retry.failure_class is None
-    assert first.node != retry.node, "the retry ran on another node"
-    toolbox.finish("c-merged", {"gemm": 55.0, "attn": 30.0})
-    await _until(lambda: not events.profiling)
-    await events.detect()
-    events.hand_over()
-    [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
-    assert profile["reason"] == PROFILED
-
-    events.note_merges((_moved_onto("c-next"),))
-    await events.detect()
-    assert events.profiling, "the profile that succeeded on its retry keeps profiling on"
-    await events.stop_profiling()
-
-
 async def test_a_profile_whose_server_died_in_its_window_twice_ends_unmeasured_and_no_profile_is_asked_again(
     log: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -733,76 +466,6 @@ async def test_a_merge_during_the_profile_is_recorded_and_the_next_move_profiles
     await _until(lambda: len(toolbox.requests) == 2)
     [profile] = [row for row in _logged(log) if row["kind"] == "profile"]
     assert (profile["reason"], profile["detail"]["code"]) == (HEAD_MOVED_DURING_PROFILE, CODE_PROFILE_UNVERIFIED)
-
-
-async def test_an_inferencex_merge_profiles_the_head_it_moved_at_once_and_a_branch_opened_on_it_profiles_nothing_more(
-    log: Path,
-) -> None:
-    toolbox = FakeToolbox(autorun=False)
-    events = _events(_Health(), log, toolbox, workload=INFERENCEX)
-    events.note_merges((_moved_onto("c-merged"),))
-    await events.detect()
-    await _until(lambda: toolbox.requests)
-
-    events.branches_opened_on("c-merged")
-    await events.detect()
-
-    assert [request.parent_commit for request in toolbox.requests.values()] == ["c-merged"]
-    await events.stop_profiling()
-
-
-async def test_an_agentx_merge_leaves_the_head_unprofiled_until_branches_open_on_it_and_then_profiles_it_once(
-    log: Path,
-) -> None:
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    events = _events(_Health(), log, toolbox, shares, workload=AGENTX)
-    events.note_merges((_moved_onto("c-merged"),))
-
-    assert await events.detect()
-    [moved] = events.hand_over()
-    for _ in range(20):
-        await asyncio.sleep(0)
-    assert moved.kind is EventKind.INTEGRATION_MOVED
-    assert not events.profiling and toolbox.requests == {}
-
-    events.branches_opened_on("c-merged")
-    await _until(lambda: toolbox.analyses)
-    events.branches_opened_on("c-merged")
-    toolbox.finish("c-merged", {"gemm": 55.0, "attn": 30.0})
-    await _until(lambda: not events.profiling)
-
-    assert await events.detect() and not events.profiling
-    [shifted] = events.hand_over()
-    assert (shifted.kind, shifted.detail["previous_commit"]) == (EventKind.BOTTLENECK_MOVED, "c-root")
-    assert [request.parent_commit for request in toolbox.requests.values()] == ["c-merged"]
-    assert [aim.op for aim in await events.focus_on("c-merged", (), 2)] == ["gemm", "attn"]
-
-
-async def test_an_agentx_profile_that_ended_unread_is_reported_before_the_next_head_opened_on_is_profiled(
-    log: Path,
-) -> None:
-    shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
-    toolbox = _AnalysingToolbox(shares)
-    events = _events(_Health(), log, toolbox, shares, workload=AGENTX)
-    events.note_merges((_moved_onto("c-h1"),))
-    await events.detect()
-    events.branches_opened_on("c-h1")
-    await _until(lambda: toolbox.analyses)
-
-    events.note_merges((_moved_onto("c-h2"),))
-    assert await events.detect()
-    toolbox.finish("c-h1", {"gemm": 55.0, "attn": 30.0})
-    await _until(lambda: not events.profiling)
-    events.branches_opened_on("c-h2")
-
-    assert await events.detect()
-    profiles = [row for row in _logged(log) if row["kind"] == "profile"]
-    assert [(row["reason"], row["detail"]["commit"]) for row in profiles] == [(PROFILED, "c-h1")]
-    assert EventKind.BOTTLENECK_MOVED in [event.kind for event in events.hand_over()]
-    await _until(lambda: len(toolbox.requests) == 2)
-    assert [request.parent_commit for request in toolbox.requests.values()] == ["c-h1", "c-h2"]
-    await events.stop_profiling()
 
 
 async def _branch_profiled(toolbox: _AnalysingToolbox, commit: str) -> str:

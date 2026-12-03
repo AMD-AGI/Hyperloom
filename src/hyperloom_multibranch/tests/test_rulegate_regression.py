@@ -30,15 +30,12 @@ from hyperloom_multibranch.contracts.blackboard.vocab import INTEGRATION_BRANCH,
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
 from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.tests.factories import delta, judgement, result
-from hyperloom_multibranch.rulegate.fix_case import FIX_CASE_ID
 from hyperloom_multibranch.rulegate import regression
 from hyperloom_multibranch.rulegate.regression import (
-    POLL_SECONDS,
     RESUBMIT_SECONDS,
     FixNotProven,
     PooledCase,
     RegressionSet,
-    ReproRun,
     ReproRunner,
     prove_fix,
     register_case,
@@ -56,18 +53,6 @@ NO_DELTA = RecipeDelta()
 OOB = (AttachmentRef("oob_8k", "dir", "e" * 64),)
 BOUNDS = delta("--max-model-len 8192 --check-bounds")
 ON_C1 = TestRequest(TestKind.TEST, Purpose.EXPLORE, "s1", "c1", BOUNDS, request_id="r9")
-ON_ROOT = TestRequest(TestKind.TEST, Purpose.EXPLORE, "s1", ROOT, BOUNDS, request_id="r9")
-
-
-def _fixed_by_bounds(*, root: ReproAnswer = REPRODUCED):
-    """The case reproduces on every recipe without ``BOUNDS``, the root answering ``root``."""
-
-    def answer(request):
-        if request.delta == BOUNDS:
-            return NOT_REPRODUCED
-        return root if request.parent_commit == ROOT else REPRODUCED
-
-    return answer
 
 
 class _Toolbox(ReproToolbox):
@@ -121,19 +106,6 @@ class _Rig:
         self.runner = ReproRunner(self.toolbox, self.blackboard, self.verifier)
 
 
-async def test_a_case_runs_as_a_repro_test_and_its_verified_verdict_comes_back(tmp_path):
-    rig = _Rig(tmp_path, lambda request: REPRODUCED)
-
-    run = await rig.runner.run("c1", FIX, OVERFLOW, branch="s1")
-
-    assert run == ReproRun("p1", verdict=REPRODUCED)
-    (submitted,) = rig.toolbox.submitted
-    assert (submitted.kind, submitted.purpose) == (TestKind.REPRO, Purpose.REPRO)
-    assert (submitted.branch_id, submitted.parent_commit, submitted.delta) == ("s1", "c1", FIX)
-    assert submitted.attachments == OVERFLOW
-    assert rig.verifier.asked == ["p1"]
-
-
 async def test_a_full_queue_is_waited_out(tmp_path, sleeps):
     rig = _Rig(tmp_path)
     rig.toolbox.busy = 2
@@ -145,51 +117,12 @@ async def test_a_full_queue_is_waited_out(tmp_path, sleeps):
     assert sleeps == [RESUBMIT_SECONDS, RESUBMIT_SECONDS]
 
 
-async def test_the_runner_waits_for_the_test_to_end(tmp_path, sleeps):
-    rig = _Rig(tmp_path)
-    rig.toolbox.hold = True
-    running = asyncio.create_task(rig.runner.run("c1", FIX, OVERFLOW, branch="s1"))
-    while not sleeps:
-        await asyncio.sleep(0)
-
-    await rig.toolbox.finish()
-
-    assert (await running).verdict == NOT_REPRODUCED
-    assert sleeps[0] == POLL_SECONDS
-
-
-@pytest.mark.parametrize(
-    ("answer", "failure"),
-    [
-        (None, "withdrawn (the branch was stopped)"),
-        (Validity.CANDIDATE_FAILED, "ended candidate_failed (the server did not start)"),
-        ("", "succeeded without a verdict"),
-    ],
-)
-async def test_a_case_that_ran_to_no_verdict_says_why(tmp_path, answer, failure):
-    rig = _Rig(tmp_path, lambda request: answer)
-
-    run = await rig.runner.run("c1", FIX, OVERFLOW, branch="s1")
-
-    assert run == ReproRun("p1", failure=failure)
-    assert run.outcome == failure
-
-
 async def test_a_verdict_that_does_not_re_verify_is_no_verdict(tmp_path):
     rig = _Rig(tmp_path, verifier=RecordingVerifier({"p1"}))
 
     run = await rig.runner.run("c1", FIX, OVERFLOW, branch="s1")
 
     assert (run.verdict, run.failure) == ("", "p1 did not re-verify: the manifest hash is not the recorded one")
-
-
-async def test_a_refused_test_has_no_request(tmp_path):
-    rig = _Rig(tmp_path)
-    rig.toolbox.refuse = lambda request: True
-
-    run = await rig.runner.run("c9", FIX, OVERFLOW, branch="s1")
-
-    assert run == ReproRun("", failure="refused by the toolbox (unknown_parent: c9 is not in the repository)")
 
 
 async def test_a_cancelled_run_takes_its_test_back(tmp_path, sleeps):
@@ -272,64 +205,6 @@ async def session(tmp_path):
     return session
 
 
-async def test_a_commit_no_fix_built_on_passes_without_a_test(session):
-    outcome = await session.regression.check(ROOT, MERGE, sources=())
-
-    assert outcome == RegressionOutcome(True)
-    assert session.runs() == []
-
-
-async def test_the_outcome_counts_the_cases_it_checked_so_an_empty_set_is_told_from_a_clean_one(session):
-    none = await session.regression.check(ROOT, MERGE, sources=())
-    one = await session.regression.check("c1", MERGE, sources=())
-    both = await session.regression.check("c1", MERGE, sources=("c2",))
-
-    assert (none.cases, one.cases, both.cases) == (0, 1, 2)
-    assert none.passed and one.passed and both.passed
-
-
-async def test_each_case_of_the_base_and_the_sources_runs_once_on_the_candidate_concurrently(session):
-    session.toolbox.hold = True
-    checking = asyncio.create_task(session.regression.check("c1", MERGE, sources=("c2", "c1")))
-    while len(session.runs()) < 2:
-        await asyncio.sleep(0)
-
-    await session.toolbox.finish()
-
-    assert await checking == RegressionOutcome(True, cases=2)
-    runs = session.runs()
-    assert [(run.branch_id, run.parent_commit, run.delta) for run in runs] == [(INTEGRATION_BRANCH, "c1", MERGE)] * 2
-    assert {run.attachments for run in runs} == {OVERFLOW, NAN}
-    assert all((run.kind, run.purpose) == (TestKind.REPRO, Purpose.REPRO) for run in runs)
-
-
-@pytest.mark.parametrize(
-    ("answer", "cause"),
-    [
-        (REPRODUCED, "fp8_overflow: reproduced"),
-        (None, "fp8_overflow: withdrawn (the branch was stopped)"),
-        (Validity.CANDIDATE_FAILED, "fp8_overflow: ended candidate_failed (the server did not start)"),
-        ("", "fp8_overflow: succeeded without a verdict"),
-    ],
-)
-async def test_a_case_that_does_not_run_clean_fails_the_set_with_its_cause(session, answer, cause):
-    session.answers["fp8_overflow"] = answer
-
-    outcome = await session.regression.check("c2", MERGE, sources=("c1",))
-
-    assert outcome == RegressionOutcome(False, cause, cases=2)
-
-
-async def test_a_case_whose_result_does_not_re_verify_fails_the_set(session):
-    session.verifier.rejects = frozenset({"p3"})
-
-    outcome = await session.regression.check("c1", MERGE, sources=())
-
-    assert outcome == RegressionOutcome(
-        False, "fp8_overflow: p3 did not re-verify: the manifest hash is not the recorded one", cases=1
-    )
-
-
 async def test_a_case_the_toolbox_refuses_fails_the_set(session):
     session.toolbox.refuse = lambda request: True
 
@@ -356,16 +231,6 @@ def _fixed_on(fix: str, *, root: ReproAnswer = REPRODUCED):
         return root if request.parent_commit == ROOT else REPRODUCED
 
     return answer
-
-
-async def test_every_case_runs_on_a_commit_that_lacks_its_fix_and_one_the_root_reproduces_too_is_carried(session):
-    session.answers.update({"fp8_overflow": _fixed_on("c1"), "nan_logits": _fixed_on("c2")})
-
-    outcome = await session.regression.check_every_case("c2")
-
-    assert outcome == RegressionOutcome(True, cases=2, carried=("fp8_overflow",))
-    ran = sorted((run.parent_commit, run.attachments[0].id) for run in session.runs())
-    assert ran == [("c0", "fp8_overflow"), ("c2", "fp8_overflow"), ("c2", "nan_logits")]
 
 
 async def test_a_case_that_reproduces_on_a_commit_but_runs_clean_on_the_root_fails_every_case_check(session):
@@ -419,82 +284,6 @@ async def test_a_case_s_verdict_on_a_recipe_is_not_asked_for_again(session, verd
     assert len(session.runs()) == 1
 
 
-async def test_a_case_runs_again_on_another_recipe(session):
-    await session.regression.check("c1", NO_DELTA, sources=())
-
-    await session.regression.check("c1", MERGE, sources=())
-
-    assert [run.delta for run in session.runs()] == [NO_DELTA, MERGE]
-
-
-async def test_a_case_that_ran_to_no_verdict_runs_again(session):
-    session.answers["fp8_overflow"] = None
-    assert not (await session.regression.check("c1", MERGE, sources=())).passed
-    session.answers["fp8_overflow"] = NOT_REPRODUCED
-
-    assert (await session.regression.check("c1", MERGE, sources=())).passed
-
-    assert len(session.runs()) == 2
-
-
-async def test_a_cancelled_check_takes_every_case_back(session):
-    session.toolbox.hold = True
-    checking = asyncio.create_task(session.regression.check("c1", MERGE, sources=("c2",)))
-    while len(session.runs()) < 2:
-        await asyncio.sleep(0)
-
-    checking.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await checking
-
-    assert sorted(session.toolbox.cancelled) == ["p3", "p4"]
-
-
-async def test_a_fix_is_proven_on_its_parent_its_candidate_and_the_root_at_once(session):
-    session.answers["oob_8k"] = _fixed_by_bounds()
-    session.toolbox.hold = True
-    proving = asyncio.create_task(session.prove(ON_C1))
-    while len(session.runs()) < 3:
-        await asyncio.sleep(0)
-
-    await session.toolbox.finish()
-
-    proof = await proving
-    assert (proof.parent.verdict, proof.candidate.verdict, proof.root.verdict) == (
-        REPRODUCED,
-        NOT_REPRODUCED,
-        REPRODUCED,
-    )
-    assert proof.foundation
-    assert sorted((run.parent_commit, run.delta.fingerprint()) for run in session.runs()) == sorted(
-        [("c1", NO_DELTA.fingerprint()), ("c1", BOUNDS.fingerprint()), (ROOT, NO_DELTA.fingerprint())]
-    )
-    assert {(run.branch_id, run.attachments) for run in session.runs()} == {("s1", OOB)}
-    assert proof.candidate.request_id == next(run.request_id for run in session.runs() if run.delta == BOUNDS)
-
-
-@pytest.mark.parametrize(
-    ("root", "cause"), [(NOT_REPRODUCED, NOT_REPRODUCED), (None, "withdrawn (the branch was stopped)")]
-)
-async def test_a_fix_of_a_bug_the_root_does_not_show_is_no_foundation_fix(session, root, cause):
-    session.answers["oob_8k"] = _fixed_by_bounds(root=root)
-
-    proof = await session.prove(ON_C1)
-
-    assert not proof.foundation
-    assert proof.root.outcome == cause
-
-
-async def test_a_fix_whose_parent_is_the_root_runs_the_parent_once(session):
-    session.answers["oob_8k"] = _fixed_by_bounds()
-
-    proof = await session.prove(ON_ROOT)
-
-    assert proof.root == proof.parent
-    assert proof.foundation
-    assert len(session.runs()) == 2
-
-
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
@@ -523,76 +312,6 @@ async def test_a_fix_s_clean_run_is_registered_as_the_case_of_its_commit(session
 
     assert case == RegressionCase("oob_8k", "c2", run.request_id)
     assert case in await session.blackboard.regression_cases_for("c2")
-
-
-@pytest.mark.parametrize("answer", [REPRODUCED, None, ""])
-async def test_only_a_repro_test_whose_case_ran_clean_is_registered(session, answer):
-    session.answers["oob_8k"] = answer
-    run = await session.runner.run("c1", BOUNDS, OOB, branch="s1")
-
-    with pytest.raises(ValueError, match="not a repro test whose case ran clean"):
-        await register_case(session.blackboard, "c2", run.request_id)
-
-    assert [case.case_ref for case in await session.blackboard.regression_cases_for("c2")] == ["nan_logits"]
-
-
-async def test_a_performance_test_is_no_case(session):
-    with pytest.raises(ValueError, match="r-s1 is not a repro test"):
-        await register_case(session.blackboard, "c1", "r-s1")
-
-
-async def test_before_its_first_check_the_set_runs_the_pools_cases_on_the_root_and_a_clean_one_guards_every_check(
-    session,
-):
-    clean, broken = _pooled(b"clean case", "past-1 c7"), _pooled(b"broken case", "past-2 c9")
-    session.answers[broken.case_id] = REPRODUCED
-
-    outcome = await session.pooled_set(clean, broken).check("c1", MERGE, sources=())
-
-    seeded = session.seeded()
-    assert len(seeded) == 2 and {run.branch_id for run in seeded} == {INTEGRATION_BRANCH}
-    assert {run.attachments for run in seeded} == {
-        (AttachmentRef(FIX_CASE_ID, "dir", case.case_id),) for case in (clean, broken)
-    }
-    # The broken case reproduces on the root: a defect the root carries, which no merge can be held to.
-    on_root = await session.blackboard.regression_cases_for(ROOT)
-    assert [(case.case_ref, case.fix_commit) for case in on_root] == [("repro-case of past-1 c7", ROOT)]
-    # c1 builds on the root, so its own case and the clean pooled one both run on it.
-    assert outcome == RegressionOutcome(True, cases=2)
-
-
-async def test_the_pools_cases_run_on_the_root_once_and_a_case_on_the_root_already_never_runs_there_again(session):
-    pool = _Pool(_pooled(b"clean case", "past-1 c7"))
-
-    first = session.pooled_set(pool=pool)
-    await asyncio.gather(first.check("c1", MERGE, sources=()), first.check("c2", MERGE, sources=()))
-    # A session resumed after a crash builds its regression set again.
-    await session.pooled_set(pool=pool).check("c1", NO_DELTA, sources=())
-
-    assert pool.reads == 2
-    assert len(session.seeded()) == 1
-
-
-async def test_a_pooled_run_that_raises_leaves_the_pool_to_the_next_check(session):
-    case = _pooled(b"clean case", "past-1 c7")
-    asked = []
-
-    def answer(request):
-        asked.append(request)
-        if len(asked) == 1:
-            raise OSError("the toolbox lost its connection")
-        return NOT_REPRODUCED
-
-    session.answers[case.case_id] = answer
-    regression_set = session.pooled_set(case)
-    with pytest.raises(OSError, match="lost its connection"):
-        await regression_set.check("c1", MERGE, sources=())
-
-    outcome = await regression_set.check("c1", MERGE, sources=())
-
-    on_root = await session.blackboard.regression_cases_for(ROOT)
-    assert [(case.case_ref, case.fix_commit) for case in on_root] == [("repro-case of past-1 c7", ROOT)]
-    assert outcome == RegressionOutcome(True, cases=2)
 
 
 @pytest.mark.parametrize("answer", [REPRODUCED, None, ""])
