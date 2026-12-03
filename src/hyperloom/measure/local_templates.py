@@ -6,6 +6,11 @@
 The local sandbox provider maps no paths: a process inside it gets ``HYPERLOOM_SANDBOX_ROOT`` and finds ``in/``,
 ``out/`` and ``work/`` under it. The runner's defaults are global (``/in``, ``/out``, ``/scratch``), so concurrent
 sandboxes would collide; this template names the sandbox's own directories explicitly.
+
+A hosted runner is its sandbox Pod's main process and starts with the Pod's environment. The local sandbox starts from an
+emptied environment, so the local template carries the environment this process was launched with
+(:func:`launch_env`): in a container the image's and the platform's variables, on a host the operator's shell's, and
+none that Hyperloom set or removed in this process since.
 """
 
 from __future__ import annotations
@@ -13,11 +18,15 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Final
 
-from hyperloom.common.env_safety import is_secret_shaped_env_name
+from hyperloom.common.env_safety import is_credential_name, is_secret_shaped_env_name, scrub_benchmark_process_env
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
+from hyperloom.hosted.host_info import HOST_ONLY_VARS
 from hyperloom.sandbox.local import LocalTemplate
+from hyperloom.sandbox.local_sandbox import BASE_ENV_NAMES
+from hyperloom.sandbox.templates import RESERVED_ENV_NAMES
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
 __all__ = [
@@ -28,13 +37,13 @@ __all__ = [
     "host_hf_env",
     "host_prefetch_env",
     "image_env",
+    "launch_env",
     "local_runner_command",
     "local_runner_template",
 ]
 
-#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths). A
-#: hosted sandbox gets them from the image and its template; the local sandbox starts from an emptied environment, so
-#: the local template carries them, and a test then runs with the settings it would have in the image.
+#: Variables a framework image sets for itself (kernel backends, allocator and compiler settings, library paths): what
+#: a sandbox that must not see the whole environment is given of it.
 IMAGE_ENV_PREFIXES: Final = ("SGLANG_", "HIP_", "HSA_", "AITER_", "ROCM", "PYTORCH_", "TORCH", "TRITON_")
 IMAGE_ENV_NAMES: Final = frozenset({"LD_LIBRARY_PATH"})
 #: The host's Hugging Face caches, offline switches and mirror. A model named by repo id (a speculative draft, say)
@@ -56,6 +65,24 @@ RUNNER_SCRIPT: Final = (
     ' --spec-wait-sec "$1"'
 )
 _DEFAULT_SPEC_WAIT_SEC = 600
+#: The environment block ``exec`` gave this process: what Hyperloom sets or removes in ``os.environ`` later never
+#: shows here.
+_LAUNCH_ENVIRON = Path("/proc/self/environ")
+
+
+def launch_env() -> dict[str, str]:
+    """The environment this process was launched with, as a local test's runner starts from it.
+
+    It is scrubbed as a benchmark's environment is (:func:`~hyperloom.common.env_safety.scrub_benchmark_process_env`),
+    and credential-named variables stay out. So do the names the sandbox sets itself: its search paths, home and JIT
+    cache (:data:`BASE_ENV_NAMES`), the platform's (:data:`RESERVED_ENV_NAMES`) and the GPU masks, which would name
+    more cards than the sandbox leased; and the host-only inputs a hosted run removes once read (:data:`HOST_ONLY_VARS`).
+    The job topology a Pod may carry is the runner's to remove, as a hosted runner does.
+    """
+    pairs = (entry.partition("=") for entry in os.fsdecode(_LAUNCH_ENVIRON.read_bytes()).split("\0") if "=" in entry)
+    launched = scrub_benchmark_process_env({name: value for name, _, value in pairs})
+    dropped = BASE_ENV_NAMES | RESERVED_ENV_NAMES | GPU_MASK_ENV_NAMES | set(HOST_ONLY_VARS)
+    return {name: value for name, value in launched.items() if name not in dropped and not is_credential_name(name)}
 
 
 def image_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -130,9 +157,9 @@ def local_runner_template(
 ) -> LocalTemplate:
     """A sealed, signing ``measurement`` template for ``gpus`` cards whose startup command is the runner.
 
-    ``envs`` are the template's fixed variables; when omitted they are the image's variables of this process
-    (:func:`image_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
-    (:func:`host_prefetch_env`), the local stand-in for what a hosted image and template set.
+    ``envs`` are the template's fixed variables; when omitted they are the environment this process was launched with
+    (:func:`launch_env`), its Hugging Face settings (:func:`host_hf_env`) and its checkpoint prefetch switch
+    (:func:`host_prefetch_env`), the local stand-in for what a hosted Pod and template set.
     """
     return LocalTemplate(
         name,
@@ -141,5 +168,5 @@ def local_runner_template(
         gpus=gpus,
         sealed=True,
         signing=True,
-        envs={**image_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
+        envs={**launch_env(), **host_hf_env(), **host_prefetch_env()} if envs is None else dict(envs),
     )
