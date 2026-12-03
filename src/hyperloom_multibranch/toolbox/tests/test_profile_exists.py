@@ -128,16 +128,18 @@ async def _restarted(tmp_path: Path, rig: Rig, state: str) -> Rig:
 
 
 @pytest.mark.parametrize(
-    ("state", "restart"),
-    [("queued", False), ("measured", False), ("running", True), ("measured", True)],
+    ("state", "restart", "repeat_from"),
+    [("queued", False, "b1"), ("measured", False, "b2"), ("running", True, "b2"), ("measured", True, "b2")],
     ids=["queued", "measured", "running-after-restart", "measured-after-restart"],
 )
-async def test_a_live_or_measured_profile_covers_its_commit(tmp_path: Path, state: str, restart: bool) -> None:
+async def test_a_live_or_measured_profile_covers_its_commit(
+    tmp_path: Path, state: str, restart: bool, repeat_from: str
+) -> None:
     rig, first = await _profiled(tmp_path, state)
     if restart:
         rig = await _restarted(tmp_path, rig, state)
 
-    assert (await refused(rig, profile("b2"))).existing_request_id == first
+    assert (await refused(rig, profile(repeat_from))).existing_request_id == first
     await rig.toolbox.close()
 
 
