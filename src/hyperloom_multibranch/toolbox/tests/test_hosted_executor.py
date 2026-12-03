@@ -11,11 +11,21 @@ import json
 import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 
 from hyperloom.common.agentx_early_stop import EarlyStopMode
-from hyperloom.contracts.measurement import AgentxCheckpointRuling, FailureClass, SandboxFacts, TestResult, Validity
+from hyperloom.contracts.measurement import (
+    AgentxCheckpointRuling,
+    FailureClass,
+    Purpose,
+    SandboxFacts,
+    TestKind,
+    TestResult,
+    Validity,
+)
 from hyperloom.measure import sandboxes
 from hyperloom.measure.boot_watch import boot_seconds
 from hyperloom.measure.checkpoint import CheckpointPlan, read_ruling
@@ -522,6 +532,42 @@ async def test_every_attempt_carries_the_boot_budget_the_executor_was_given(tmp_
     await executor.run(_job(point_yaml(tmp_path)))
     (call,) = backend.calls
     assert (call.timeout_sec, call.boot_budget_sec) == (7200, budget)
+
+
+_DATASET = {"envs": {"DATASET_PATH": "/data/prompts.jsonl"}}
+
+
+@pytest.mark.parametrize(
+    ("levels", "block", "timeout"),
+    [
+        ((4, 8, 16), _DATASET, 3 * 3600),
+        ((4, 8, 16), {}, 3600),
+        ((4,), _DATASET, 3600),
+        ((4, 8, 16), {"agentx": True, **_DATASET}, 3600),
+    ],
+    ids=["dataset-sweep", "random-sweep", "dataset-single-point", "agentx-levels"],
+)
+async def test_a_prompt_dataset_sweep_may_run_as_long_as_its_levels_need(
+    tmp_path: Path, levels: tuple[int, ...], block: dict[str, Any], timeout: int
+) -> None:
+    """Each level of a dataset sweep boots a server of its own; levels sharing one server fit in one test's time, and
+    an AgentX test keeps the time it is given."""
+    points = tuple(_level_point(tmp_path, level, block) for level in levels)
+    request = req(purpose=Purpose.FINAL, kind=TestKind.SWEEP, concurrency=levels).accepted("b1-000001")
+    backend = _Stub(_outcome(1, FailureClass.UNCLEAR.value, "no_known_signature"))
+    executor = HostedExecutor(backend, tmp_path / "session", timeout_sec=3600)  # type: ignore[arg-type]
+
+    await executor.run(TestJob(request, 1, (), 2, AcceptedMeasurement(None, points)))  # type: ignore[arg-type]
+
+    (call,) = backend.calls
+    assert call.timeout_sec == timeout
+
+
+def _level_point(directory: Path, level: int, block: dict[str, Any]) -> Path:
+    envs = {"CONC": level, "RUN_EVAL": "false", **block.get("envs", {})}
+    path = directory / f"c{level}.yaml"
+    path.write_text(yaml.safe_dump({"benchmark": {**block, "envs": envs}}))
+    return path
 
 
 async def test_an_infrastructure_failure_keeps_the_beginning_of_what_the_runner_said(tmp_path: Path) -> None:

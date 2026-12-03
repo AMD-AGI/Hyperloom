@@ -6,7 +6,8 @@
 The points are the operator's ``--conc-sweep-concs``, else the concurrencies the InferenceX arm of the session's base
 publishes, with the session's own CONC among them. Each arm runs its
 points serially, the session's CONC first and then low to high; an arm keeps one server across its points unless the
-workload is an AgentX replay, whose points each boot their own (``BenchmarkPoint.sweeps_on_cold_servers``). The report
+workload is an AgentX replay or sends a prompt dataset, whose points each boot their own
+(``BenchmarkPoint.sweeps_on_cold_servers``). The report
 is rewritten after every point, and a later run measures only the points not yet measured.
 """
 
@@ -21,7 +22,13 @@ from typing import Any, Mapping, Sequence
 from hyperloom.common.gain_math import conc_pair_comparison
 from hyperloom.common.model_paths import resolve_session_model_path
 from hyperloom.common.overlay import is_safe_path_entry, overlay_is_loadable
-from hyperloom.common.perf_metric import GRADED_INTVTY, GRADED_OUTPUT, agentx_replay_session, is_agentx_mode
+from hyperloom.common.perf_metric import (
+    GRADED_INTVTY,
+    GRADED_OUTPUT,
+    agentx_replay_session,
+    is_agentx_mode,
+    prompt_dataset_session,
+)
 from hyperloom.inference_optimizer.framework_registry import is_scriptable, native_component
 from hyperloom.inference_optimizer.grid_server_args import (
     merge_server_args,
@@ -434,9 +441,10 @@ async def _run_rung(sweep: _Sweep, arm: Arm, conc: int, launch: GridLaunch) -> V
 
 async def _run_points(sweep: _Sweep) -> None:
     """Run both arms' pending points: arm by arm on held servers, else each point on its own server, a concurrency's
-    two arms one after the other, so a stop leaves pairs measured rather than an arm."""
+    two arms one after the other, so a stop leaves pairs measured rather than an arm. Every point of an AgentX replay
+    or a prompt dataset sends the same requests, so none is measured on a server another point fed."""
     lifecycle = resolve_lifecycle_params(sweep.setup.base_yaml_path)
-    if not lifecycle.get("eligible") or agentx_replay_session(sweep.state):
+    if not lifecycle.get("eligible") or agentx_replay_session(sweep.state) or prompt_dataset_session(sweep.state):
         await _run_cold(sweep)
         return
     for arm in sweep.arms:

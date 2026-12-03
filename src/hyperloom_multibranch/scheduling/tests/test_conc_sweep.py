@@ -142,6 +142,16 @@ def test_the_plan_sweeps_the_chosen_commit_over_the_recipes_points_with_the_work
     assert (plan.test_points(WORKLOAD), plan.test_points(AGENTX)) == (3, 1)
 
 
+def test_a_dataset_sweep_test_is_not_lengthened_by_the_session_as_its_executor_lengthens_it(
+    tmp_path: Path, inferencex_base: None
+):
+    """Its levels boot servers of their own, and the executor scales such a test by its points."""
+    plan = final.sweep_plan(_layout(tmp_path), _settings())
+    dataset = replace(WORKLOAD, inferencex=InferenceXShape(1024, 512, dataset="/data/prompts.jsonl"))
+
+    assert plan.test_points(dataset) == 1
+
+
 def test_the_operators_points_replace_the_recipes(tmp_path: Path, inferencex_base: None):
     plan = final.sweep_plan(_layout(tmp_path), _settings(concs=(2,)))
 

@@ -19,8 +19,8 @@ from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.scheduling.reference import ReferenceSource
 from hyperloom_multibranch.scheduling.roster import RosterCaps
 
-#: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is one of them.
-SWEEP_FACTORS = (0.5, 1.0, 2.0)
+#: FINAL's sweep concs as multiples of an InferenceX workload's conc; the primary operating point is not one of them.
+SWEEP_FACTORS = (0.5, 2.0)
 #: How long the dossier pass that maps two or more component agents' directions may run, unless the run says otherwise.
 #: A component agent starts its first iteration only with an hour and its 3 min margin left (its estimate with none
 #: measured), and ends the pass as soon as the map is set.
@@ -43,9 +43,9 @@ DEFAULT_CONC_SWEEP_PARALLEL = 2
 
 
 def sweep_concs(conc: int) -> tuple[int, ...]:
-    """The concs FINAL sweeps around ``conc``, ascending."""
+    """The concs FINAL sweeps around ``conc``, ascending, ``conc`` itself left to the reproduction."""
 
-    return tuple(sorted({max(round(conc * factor), 1) for factor in SWEEP_FACTORS}))
+    return tuple(sorted({max(round(conc * factor), 1) for factor in SWEEP_FACTORS} - {conc}))
 
 
 class KernelOptimizer(str, Enum):
@@ -148,11 +148,11 @@ class Workload:
         return self.inferencex is None
 
     @property
-    def final_concs(self) -> tuple[int, ...]:
-        """The concs FINAL measures a candidate at: the sweep around ``conc`` for InferenceX, and ``conc`` alone for
-        AgentX, which defines no other operating point."""
+    def final_sweep_concs(self) -> tuple[int, ...]:
+        """The concs FINAL sweeps a candidate at beside ``conc``, which its reproduction measures: the sweep around
+        ``conc`` for InferenceX, none for AgentX, which defines no other operating point."""
 
-        return (self.conc,) if self.inferencex is None else sweep_concs(self.conc)
+        return () if self.inferencex is None else sweep_concs(self.conc)
 
 
 @dataclass(frozen=True)

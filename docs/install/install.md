@@ -19,7 +19,7 @@ current directory is both the install target and the agent workspace. Prepare a
 dedicated clean directory first, then open that directory in Claude Code or
 Codex before running the install command.
 
-> **Recommended run mode: Docker** Running the demos inside the provided
+> Recommended run mode: Docker. Running the demos inside the provided
 > [ROCm container](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html#container-images)
 > ships a validated ROCm + framework stack, gives reproducible results,
 > and keeps your host untouched. Bare-metal mode is for advanced users: it
@@ -434,6 +434,8 @@ automatically, and the setup skill does not configure it. To run on it:
 
 The backend then runs orchestration, specialists, Forge, TraceLens and
 quantization. Specialists run on the `dsh` CLI without a sandbox of their own.
+A `hyperloom-multibranch` session runs its specialists on the harness the same
+way; see [Run a multi-branch session](../how-to/run-multibranch.md).
 See [environment variables](../reference/environment-variables.md) for
 `INFERENCE_OPTIMIZER_AGENT_BACKEND`, `DSH_MODEL` and `HYPERLOOM_DSH_MAX_TOKENS`.
 

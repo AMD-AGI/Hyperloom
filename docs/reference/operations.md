@@ -138,7 +138,7 @@ The following table describes the key lifecycle events for a Hyperloom session.
 | Phase           | Trigger                                            | Action                                                  |
 |-----------------|----------------------------------------------------|---------------------------------------------------------|
 | Session start   | API call / Job creation                            | Coordinator creates `$SESSION_DIR` and writes `manifest.json`, `state.json`. |
-| Heartbeat       | Every Coordinator tick (`--tick-interval-sec`, default `0` = no sleep) | Coordinator atomically rewrites `state.json` (temp `.state.json.*.tmp` + `os.replace`) inside `$SESSION_DIR`. |
+| Heartbeat       | Every Coordinator tick: back to back while work moves, else when running work finishes or every 10 s (`--tick-interval-sec` adds a wait after each tick, ended early when running work finishes or a stop arrives; default `0`) | Coordinator atomically rewrites `state.json` (temp `.state.json.*.tmp` + `os.replace`) inside `$SESSION_DIR`. |
 | Session end     | `target_reached` / `time_exhausted` / `global_converged` | Coordinator writes `session_breakdown.json`, exits 0. |
 | Crash recovery  | Pod OOM / preemption                               | Re-launch with `--resume-from "$SESSION_DIR"`; reads `manifest.json` + `state.json`. If the resume is refused because the lost pod's execution ownership cannot be established, confirm that pod is gone with `hyperloom recover --confirm-scope-gone` first ([Scenario A](#scenario-a-pod-was-oom-killed-mid-session)). |
 
@@ -200,7 +200,7 @@ or the split Anthropic/OpenAI credentials.
 
 Launchers can rely on these outputs of `hyperloom optimize`.
 
-**Exit codes**
+### Exit codes
 
 | Code | Meaning |
 |---|---|
@@ -213,7 +213,7 @@ Launchers can rely on these outputs of `hyperloom optimize`.
 `hyperloom recover` exits 0 on success (including a cleanup confirmation that found nothing to confirm), 1 when the breakdown
 rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--confirm-scope-gone` confirmation is refused.
 
-**Launch line**
+### Launch line
 
 Once the session directory exists, stdout carries one line
 
@@ -263,7 +263,7 @@ and inspect the failure before relaunching. SIGHUP follows normal terminal drain
 `--max-hours` is cooperative and cannot guarantee termination of a frozen
 Coordinator. Historical stop reasons remain readable but do not trigger a restart.
 
-**When the resume is refused.** A relaunch in a new pod (or a restarted
+When the resume is refused: A relaunch in a new pod (or a restarted
 container) is a different execution environment, so it cannot observe whether
 the tasks the lost pod was running have exited. The resume then exits 2 with
 `resume blocked: prior execution exit cannot be established in this

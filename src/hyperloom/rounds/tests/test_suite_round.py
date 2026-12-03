@@ -147,6 +147,21 @@ def test_a_discarded_warmup_round_draws_its_prompts_with_the_warmup_seed(session
     assert config.lifecycle == lifecycle
 
 
+@pytest.mark.parametrize(("warmup", "dataset"), [(False, "/data/prompts.jsonl"), (True, None)])
+def test_a_discarded_warmup_round_of_a_dataset_point_sends_random_prompts(
+    session, tmp_path, monkeypatch, warmup, dataset
+):
+    rounds = _rounds()
+    monkeypatch.setattr(suite_rounds, "run_round", rounds.run_round)
+    point = _write_point(tmp_path / "slot" / "point.yaml", DATASET_PATH="/data/prompts.jsonl")
+    lifecycle = Lifecycle(LifecycleMode.BOOT, str(point.parent)) if warmup else Lifecycle(LifecycleMode.OWN)
+
+    run_suite_round(suite_route(session), SuiteRound(point, point.parent, lifecycle, warmup), on_poll=lambda: None)
+
+    (config,) = [call.config for call in rounds.calls]
+    assert (config.fixed.dataset and config.fixed.dataset.path) == dataset
+
+
 @pytest.mark.parametrize(("session_mask", "gpus"), [("4,5,6,7", (4, 5)), (None, (0, 1))])
 def test_a_point_without_a_gpu_mask_runs_on_the_first_cards_of_the_sessions_mask(
     session, tmp_path, monkeypatch, session_mask, gpus

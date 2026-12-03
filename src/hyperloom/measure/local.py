@@ -619,7 +619,7 @@ async def _sweep(run: Run) -> None:
     last bench from the level it booted on (the quickest to evaluate), tear the server down."""
     order = sorted(range(len(run.call.points)), key=lambda i: -_levels(run.call.points)[i])
     if _point(run.call.points[0]).sweeps_on_cold_servers:
-        run.notes.append("server restarted per level: an AgentX replay is cache-sensitive")
+        run.notes.append("server restarted per level: every level sends the same requests")
         await _sweep_by_restart(run, order)
         return
     lifecycle = _Lifecycle(run)
