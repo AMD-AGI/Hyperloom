@@ -201,7 +201,28 @@ included. A launch that serves another value, or no longer carries the flag, is
 refused before the server starts (`pinned_arg_changed`), and the refusal names
 the layer that set the other value or removed the flag, or says that no layer
 sets it. A pin compares the values as written: `128k` and `131072` are different
-values to it. A config with no pins writes no `pinned_args` key.
+values to it, and a pinned switch is broken by a copy that carries a value. A
+pinned switch is also broken by its negation (`--no-x` for a pinned `--x`, and
+the reverse, and, as vLLM pairs them, `--disable-x` for a pinned `--enable-x`
+and the reverse, with or without `--no-`): the last of the two decides. A `--x.<key>` flag, which vLLM merges
+into the JSON object of `--x`, breaks a pin on `--x` wherever it stands. The
+spellings of the framework's context flag (llama.cpp's `--ctx-size` and `-c`)
+are one flag to a pin: the last copy under any of them holds or breaks it. So
+are the spellings of every other option a framework records more than one of:
+the TP, expert- and data-parallel sizes (`-tp`, SGLang's `--tp-size`), llama.cpp's
+`-np` and `--parallel`, and each short spelling vLLM 0.33.0 registers (`-q`,
+`-pp`, `-cc` and more) and its `-O`, read with a number attached (`-O3`) as
+`--optimization-level 3`. A one-letter flag is read with its case, so
+llama.cpp's `-C` (a CPU mask) is not the context flag. SGLang, vLLM and ATOM
+parse their flags with argparse, which takes an unambiguous prefix of a long
+option as that option (`--context-len` for `--context-length`), so a long flag whose name is a strict prefix of a
+pinned long flag (or, for a switch, of its negation; `--x.<key>` included) is
+read as that flag: with another value it breaks the pin, and it never holds one
+by itself. The check cannot tell such a prefix from another option of the
+server that shares it, so a launch that sets vLLM's `--tokenizer` beside a
+pinned `--tokenizer-mode` is refused; the flags the guard sets and the spellings
+above are known options and never read as prefixes. A config with no
+pins writes no `pinned_args` key.
 
 The golden layer carries a base's golden acceptance length (speculative decoding
 draft and simulation settings) as its own record. An AgentX session runs a GSM8K
