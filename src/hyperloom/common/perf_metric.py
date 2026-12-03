@@ -230,9 +230,8 @@ def perf_snapshot_from_mapping(source: Mapping[str, Any] | None) -> dict[str, fl
     """The graded axes from a measurement or a ``current_best``; None unless both interactivity percentiles and the
     total throughput are positive."""
     # Requiring all of them is what stops a lane half-applying the objective. A total that is absent, null or
-    # non-positive coalesces to input plus output. The decode speed is the exception: an anchor recorded without a TPOT
-    # reads as 0.0, which the band does not judge, while a candidate without one breaks the guard against an anchor
-    # that has it.
+    # non-positive coalesces to input plus output. The decode speed is the exception: it is added only with a positive
+    # TPOT, and :func:`guard_holds` breaks its guard when one side has it and the other does not.
     if not isinstance(source, Mapping):
         return None
     intvty = optional_positive_float(source.get(GRADED_INTVTY))
