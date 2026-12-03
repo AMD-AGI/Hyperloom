@@ -39,7 +39,6 @@ __all__ = [
     "LONG_CONTEXT",
     "MEASURED",
     "OTHER",
-    "PHASE_ORDER",
     "PREFLIGHT",
     "REPRO_CASE",
     "RESULT_LANDING",
@@ -101,36 +100,6 @@ LONG_CONTEXT = "long_context"
 #: A round whose marks cannot say where its parts began, and time between stamped phases that nothing stamps.
 ROUND = "round"
 OTHER = "other"
-
-#: The phases in the order a test goes through them; a reader that lists them sorts by it.
-PHASE_ORDER = (
-    SANDBOX_START,
-    BOOTSTRAP,
-    RUNNER_START,
-    SHEET_WAIT,
-    PREFLIGHT,
-    ENV_REBUILD,
-    JIT_CACHE,
-    KERNEL_TABLES,
-    ROUND_SETUP,
-    SERVER_BOOT,
-    CLIENT_START,
-    WARMUP,
-    MEASURED,
-    ACCURACY_EVAL,
-    REPRO_CASE,
-    LONG_CONTEXT,
-    ROUND_COLLECT,
-    TEARDOWN,
-    ROUND,
-    OTHER,
-    RESULT_SIGNING,
-    RUNNER_WAIT,
-    RUNNER_HANDOFF,
-    RESULT_LANDING,
-    SANDBOX_RELEASE,
-    RESULT_READ,
-)
 
 #: The instants the hosted backend marks on a :class:`HostTimeline`.
 ACQUIRED = "acquired"

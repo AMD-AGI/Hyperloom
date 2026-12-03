@@ -45,7 +45,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
-from hyperloom.measure.versions import socket_versions
 from hyperloom_multibranch.contracts.fork import ShareRequest
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, ManifestFingerprint
@@ -655,15 +654,13 @@ class Session:
 
     async def _record_versions(self) -> None:
         """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the
-        sockets' and the prompts' versions in the session's fingerprint on the blackboard."""
+        prompts' versions in the session's fingerprint on the blackboard."""
 
         manifest = read_manifest(self._layout.manifest)
         replace(manifest, policy_versions=self._policy_versions()).write(self._layout.manifest)
-        sockets = await asyncio.to_thread(socket_versions)
         await self._blackboard.write_manifest_fingerprint(
             ManifestFingerprint(
                 activity=self._layout.session_id,
-                sockets=sockets,
                 prompt_versions=prompt_versions(),
                 policy_versions=self._policy_versions(),
             )
