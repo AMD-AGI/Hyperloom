@@ -66,6 +66,7 @@ def test_steps_mode_sends_each_role_its_step_window(engines, monkeypatch: pytest
             "num_steps": 8,
             "profile_by_stage": True,
             "record_shapes": True,
+            "detailed_annotations": True,
             "with_stack": False,
             "output_dir": str(tmp_path / "prefill" / "0"),
         },
@@ -73,6 +74,7 @@ def test_steps_mode_sends_each_role_its_step_window(engines, monkeypatch: pytest
             "num_steps": 40,
             "profile_by_stage": False,
             "record_shapes": True,
+            "detailed_annotations": True,
             "with_stack": False,
             "output_dir": str(tmp_path / "decode" / "0"),
         },
@@ -243,3 +245,10 @@ def test_time_mode_window_starts_and_stops_every_engine(window, monkeypatch: pyt
     asyncio.run(_run_body("/t"))
 
     assert events == ["pd:start:all", "pd:stop:all"]
+
+
+def test_a_multi_node_start_body_asks_for_step_annotations_and_keeps_the_operators_output_dir(monkeypatch):
+    monkeypatch.delenv("PROFILE_EXTRA_BODY", raising=False)
+    assert profile._profile_start_body("/round") == {"detailed_annotations": True, "output_dir": "/round"}
+    monkeypatch.setenv("PROFILE_EXTRA_BODY", '{"output_dir": "/op", "num_steps": 3}')
+    assert profile._profile_start_body("/round") == {"detailed_annotations": True, "output_dir": "/op"}
