@@ -7,7 +7,7 @@ the sandbox's own disk, and some of its variables need a server flag off."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import PurePath
+from pathlib import Path, PurePath
 
 from hyperloom.sandbox.local_sandbox import SGLANG_JIT_CACHE_ENV
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
@@ -24,6 +24,9 @@ class SGLang(FrameworkTraits):
         # The Qwen3.8 monokernel replaces ReplaySSM's linear-attention spec path, whose server asserts with both on.
         "SGLANG_ENABLE_QWEN4_MONOKERNEL": ("--enable-linear-replayssm-spec",),
     }
+    image_component = "sgl_kernel"
+    image_checkout = Path("/sgl-workspace/sglang")
+    commit_env = "HYPERLOOM_BUILD_SGLANG_REF"
 
     # SGLang looks every prompt token up.
     prefix_cache_counters = ("prompt_tokens_total", "cached_tokens_total")

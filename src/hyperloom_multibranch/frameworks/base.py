@@ -8,7 +8,7 @@ that."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import ClassVar
 
 from inference_suite.frameworks import Framework
@@ -33,6 +33,13 @@ class FrameworkTraits:
     #: What InferenceX's single-node runners put after a launch script's base name when no script carries the
     #: framework's name.
     inferencex_script_infix: ClassVar[str] = ""
+    #: The native component, as ``RECIPE_FACTORIES`` names it, built from the upstream whose commit the framework's
+    #: package an image installs names (its recipe's commit source is ``CommitSource.IMAGE_DIST``); ``None`` for none.
+    image_component: ClassVar[str | None] = None
+    #: Where the framework's images keep the checkout its package is installed from; ``None`` where they keep none.
+    image_checkout: ClassVar[Path | None] = None
+    #: The variable naming :attr:`image_component`'s upstream commit for an image that names none.
+    commit_env: ClassVar[str | None] = None
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework; its caches go below ``local_dir``, a

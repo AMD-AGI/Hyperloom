@@ -71,12 +71,22 @@ def prefix_cache_counters() -> tuple[tuple[str, str], ...]:
     return tuple(framework.prefix_cache_counters for framework in ordered if framework.prefix_cache_counters)
 
 
+def image_components() -> dict[str, FrameworkTraits]:
+    """The framework each native component an image installs is built from, by the component."""
+    return {
+        framework.image_component: framework
+        for framework in FRAMEWORK_TRAITS.values()
+        if framework.image_component is not None
+    }
+
+
 __all__ = [
     "FRAMEWORK_TRAITS",
     "FrameworkTraits",
     "flag_conflicts",
     "framework_component",
     "framework_traits",
+    "image_components",
     "prefix_cache_counters",
     "read_only_components",
     "sandbox_env",

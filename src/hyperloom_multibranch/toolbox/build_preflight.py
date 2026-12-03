@@ -60,14 +60,14 @@ from hyperloom.common.agent_isolation import NoIsolation
 from hyperloom.measure.jit.native.config import BuildStoreConfigError
 from hyperloom.measure.runner.native.isolated import NOBODY, SOURCE_ROOT, account_problem, compile_bwrap, unisolated
 from hyperloom.orchestrator.trace_analysis import TRACELENS_REF
+from hyperloom_multibranch.frameworks import image_components
+from inference_suite.frameworks import framework_facts
 
 __all__ = [
     "FULL_COMMIT",
     "IMAGE_CHECKOUTS",
-    "IMAGE_SGLANG_CHECKOUT",
     "ImageUpstream",
     "PreflightSite",
-    "SGL_KERNEL",
     "build_preflight",
     "changeable_by_others",
     "git_head",
@@ -85,14 +85,14 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: The native component built from sglang's ``sgl-kernel``.
-SGL_KERNEL = "sgl_kernel"
 #: A full commit id as git names one: forty lowercase hexadecimal digits.
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
-#: Where the sglang images keep the checkout their ``sglang`` is installed from.
-IMAGE_SGLANG_CHECKOUT = Path("/sgl-workspace/sglang")
 #: The image's own checkout of a component's upstream, where it keeps one.
-IMAGE_CHECKOUTS = {SGL_KERNEL: IMAGE_SGLANG_CHECKOUT}
+IMAGE_CHECKOUTS = {
+    component: framework.image_checkout
+    for component, framework in image_components().items()
+    if framework.image_checkout is not None
+}
 _TRACELENS = "TraceLens"
 #: The modules of this repository that import TraceLens when the toolbox starts or analyses a trace.
 _TRACELENS_USERS = (
@@ -138,12 +138,6 @@ class ImageUpstream:
     component: str
     ref: str
     checkout: Path | None
-
-
-#: The installed distribution whose commit each native component the image installs is built from: every recipe of
-#: :data:`~hyperloom.measure.runner.native.recipes.RECIPE_FACTORIES` whose commit source is the image's
-#: (:attr:`~hyperloom.measure.runner.native.recipes.CommitSource.IMAGE_DIST`).
-_DISTRIBUTIONS = {SGL_KERNEL: "sglang", "vllm": "vllm"}
 
 
 def _git(directory: Path, *args: str) -> str | None:
@@ -194,8 +188,8 @@ def image_upstreams(image_root: Path, checkouts: Mapping[str, Path] = IMAGE_CHEC
     its installed upstream names, or the head of the checkout it was installed from, or else of the component's
     checkout in ``checkouts``. A component none of them names is left out."""
     found = []
-    for component, distribution in _DISTRIBUTIONS.items():
-        installed = _installed_upstream(image_root, component, distribution)
+    for component, framework in image_components().items():
+        installed = _installed_upstream(image_root, component, framework_facts(framework.name).python_package)
         own = checkouts.get(component)
         head = git_head(own) if installed is None and own is not None and own.is_dir() else None
         if head is not None:
@@ -398,11 +392,15 @@ def site_upstreams(site: PreflightSite) -> list[ImageUpstream]:
 def sources_problems(site: PreflightSite, upstreams: Sequence[ImageUpstream]) -> Iterator[str]:
     """Whether ``HYPERLOOM_BUILD_SOURCES`` holds the checkouts of ``upstreams``, the image's (see the module)."""
     if not upstreams:
-        names = " or ".join(_DISTRIBUTIONS.values())
+        frameworks = image_components().values()
+        distributions = [framework_facts(framework.name).python_package for framework in frameworks]
+        envs = [framework.commit_env for framework in frameworks if framework.commit_env]
+        names, checkouts, refs = (
+            " or ".join(map(str, items)) for items in (distributions, IMAGE_CHECKOUTS.values(), envs)
+        )
         yield (
             f"the image's upstream commits cannot be read: HYPERLOOM_BUILD_IMAGE_ROOT {site.image_root} installs no "
-            f"{names} that names one, {IMAGE_SGLANG_CHECKOUT} is not a git checkout and HYPERLOOM_BUILD_SGLANG_REF "
-            "is not set"
+            f"{names} that names one, {checkouts} is not a git checkout and {refs} is not set"
         )
         return
     for up in upstreams:
