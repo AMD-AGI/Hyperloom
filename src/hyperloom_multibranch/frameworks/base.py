@@ -21,6 +21,9 @@ class FrameworkTraits:
     name: ClassVar[Framework]
     #: The components, as ``COMPONENT_LAYOUTS`` names them, whose installed package a sandbox's commands may not write.
     read_only_components: ClassVar[tuple[str, ...]] = ()
+    #: The server flags a variable of the framework's needs off, by the variable: a server run with the variable set
+    #: (to anything but off) runs without them.
+    flag_conflicts: ClassVar[Mapping[str, tuple[str, ...]]] = {}
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework; its caches go below ``local_dir``, a

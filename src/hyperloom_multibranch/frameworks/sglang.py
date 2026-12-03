@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""SGLang as a session's framework: its installed package is read-only in a sandbox, and its JIT kernel cache is kept
-on the sandbox's own disk."""
+"""SGLang as a session's framework: its installed package is read-only in a sandbox, its JIT kernel cache is kept on
+the sandbox's own disk, and some of its variables need a server flag off."""
 
 from __future__ import annotations
 
@@ -20,6 +20,10 @@ JIT_CACHE_DIRNAME = "sglang-jit"
 class SGLang(FrameworkTraits):
     name = Framework.SGLANG
     read_only_components = ("sglang",)
+    flag_conflicts = {
+        # The Qwen3.8 monokernel replaces ReplaySSM's linear-attention spec path, whose server asserts with both on.
+        "SGLANG_ENABLE_QWEN4_MONOKERNEL": ("--enable-linear-replayssm-spec",),
+    }
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         # SGLang publishes a JIT build by renaming a directory, which a network file system refuses while it holds an

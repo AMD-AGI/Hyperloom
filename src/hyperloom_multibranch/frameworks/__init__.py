@@ -25,6 +25,16 @@ def read_only_components() -> tuple[str, ...]:
     return tuple(component for framework in FRAMEWORK_TRAITS.values() for component in framework.read_only_components)
 
 
+def flag_conflicts() -> dict[str, tuple[str, ...]]:
+    """The server flags a framework variable needs off, by the variable, of every framework: a keep carries no
+    framework, and a variable of one framework's is never set for another's server."""
+    return {
+        variable: flags
+        for framework in FRAMEWORK_TRAITS.values()
+        for variable, flags in framework.flag_conflicts.items()
+    }
+
+
 def sandbox_env(local_dir: PurePath) -> dict[str, str]:
     """The variables a sandbox's commands run with for every framework, their caches below ``local_dir``, a directory
     on the sandbox's own disk."""
@@ -35,4 +45,4 @@ def sandbox_env(local_dir: PurePath) -> dict[str, str]:
     }
 
 
-__all__ = ["FRAMEWORK_TRAITS", "FrameworkTraits", "read_only_components", "sandbox_env"]
+__all__ = ["FRAMEWORK_TRAITS", "FrameworkTraits", "flag_conflicts", "read_only_components", "sandbox_env"]
