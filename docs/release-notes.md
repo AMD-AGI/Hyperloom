@@ -48,6 +48,26 @@ it.
   its call, so each compaction summarized only the previous summary and
   rewrote the cached conversation on every step. A compaction, still at 25%
   of the model's window, now summarizes everything after the system prompt.
+- **A multi-branch session's Codex specialists keep their conversation.**
+  A `codex` specialist ran `codex exec`: one prompt per launch, so it was
+  never woken with what arrived for its branch, never resumed, and its
+  tokens were counted only when a launch ended. It now runs Codex's
+  app-server through the Codex SDK and works as a `claude` one does: one
+  conversation across turns, woken with what arrives, resumed after a crash
+  or an idle end from the thread kept in the branch's `session/.codex`, its
+  spend recorded at each turn's end and a call in flight said in its log
+  every minute. It needs the Codex SDK and the `OPENAI_BASE_URL` /
+  `OPENAI_API_KEY` gateway, and no `codex` on `PATH`; without the SDK or the
+  gateway the session is refused before it is created.
+  The judge, the patch resolver, the fix critic and the playbook author of
+  a Codex session ask the Codex model over the OpenAI side's chat
+  completions, so a Codex session needs no Anthropic credential and
+  `--max-llm-usd` prices only the Codex model. The onboarding of an
+  autonomous branch's agent, which refused `codex`, now runs on it too:
+  Codex reads the agent's checkout behind its bridge, asks before every
+  command, lets only a lone command that prints run, declines every file
+  change, and reads none of the checkout's `AGENTS.md`, skills or project
+  configuration. See [Run a multi-branch session](how-to/run-multibranch.md).
 - **Fields and Python names nothing read are removed.** A result manifest no
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,

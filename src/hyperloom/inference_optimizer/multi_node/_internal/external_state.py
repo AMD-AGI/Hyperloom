@@ -20,6 +20,8 @@ from .infera_support import ssh_role_port_offset
 from .pd_handoff import (
     NODE_LIST_KEY,
     PODS_KEY,
+    PROFILE_TRACE_KEY,
+    STEADY_STATE_TRACE_KEY,
     TRACE_SHARE_ERROR_KEY,
     TRACE_SHARED_KEY,
     handed_node_list,
@@ -44,6 +46,8 @@ _HANDOFF_CARRIED_KEYS = (
     "pd_launch_digest",
     TRACE_SHARED_KEY,
     TRACE_SHARE_ERROR_KEY,
+    PROFILE_TRACE_KEY,
+    STEADY_STATE_TRACE_KEY,
 )
 
 # The fields that identify *which* cluster a state describes.

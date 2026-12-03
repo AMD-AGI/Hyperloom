@@ -189,7 +189,7 @@ from hyperloom_multibranch.scheduling.lifecycle import Session
 from hyperloom_multibranch.scheduling.llm import (
     MB_RESOLVER_MAX_TOKENS,
     MB_RESOLVER_READ_TIMEOUT_SECONDS,
-    anthropic_completion,
+    completion,
 )
 from hyperloom_multibranch.scheduling.experience_kb import start_experience_kb
 from hyperloom_multibranch.scheduling.manifest import read_manifest
@@ -235,22 +235,22 @@ def session_services(recipe_kb: RemoteRecipeClient | None) -> SessionServices:
     backend the session runs on sends its single questions, and ``recipe_kb``."""
 
     call = single_call(os.environ)
-    judge = anthropic_completion(call, component=PROG, operation="judge")
-    resolver = anthropic_completion(
+    judge = completion(call, component=PROG, operation="judge")
+    resolver = completion(
         call,
         component=PROG,
         operation="patch_resolve",
         read_seconds=MB_RESOLVER_READ_TIMEOUT_SECONDS,
         max_tokens=MB_RESOLVER_MAX_TOKENS,
     )
-    critic = anthropic_completion(
+    critic = completion(
         call,
         component=PROG,
         operation="fix_critic",
         read_seconds=CRITIC_TIMEOUT_SECONDS,
         max_tokens=CRITIC_MAX_TOKENS,
     )
-    author = anthropic_completion(call, component=PROG, operation="rsi_authoring")
+    author = completion(call, component=PROG, operation="rsi_authoring")
     return SessionServices(judge, resolver, recipe_kb, partial(LlmCritic, critic), author, call.model, call.model)
 
 

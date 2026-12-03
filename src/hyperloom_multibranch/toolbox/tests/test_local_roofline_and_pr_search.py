@@ -424,7 +424,7 @@ async def test_a_toolbox_that_searches_logs_once_whether_it_asks_github_with_a_t
 
 
 def test_a_sandbox_is_not_given_the_hosts_github_token(tmp_path: Path) -> None:
-    template = _runner_template(LocalSession(tmp_path / "session", "run-1", [0]), LocalOptions())
+    template = _runner_template(LocalSession(tmp_path / "session", "run-1", [0]), LocalOptions(), {})
     assert not {"GITHUB_TOKEN", "GH_TOKEN"} & set(template.envs)
 
 

@@ -65,7 +65,13 @@ from hyperloom.measure.framework.base import (
     load_snapshot,
 )
 from hyperloom.measure.jit.native.config import BUILD_STORE_ENV, BUILD_TRUST_ENV
-from hyperloom.measure.local_templates import host_hf_env, host_prefetch_env, image_env, local_runner_template
+from hyperloom.measure.local_templates import (
+    host_hf_env,
+    host_prefetch_env,
+    image_env,
+    launch_env,
+    local_runner_template,
+)
 from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
@@ -348,7 +354,7 @@ class LocalOptions:
     """What :func:`build_local_toolbox` may be told besides the session, the blackboard, acceptance and the spec.
 
     ``policy`` is the quota and priority policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
-    ``runner_envs`` add to the image's variables the runner template carries (for example ``INFERENCEX_REPO``) and win
+    ``runner_envs`` add to the launch variables the runner template carries (for example ``INFERENCEX_REPO``) and win
     over the same name in the host's ``INFERENCEX_REPO``, which the template carries when set.
     ``archive`` is the result archive, a directory archive below ``session_dir`` when omitted. ``python`` is the interpreter the
     runner and the measurement run with. ``timeout_sec`` is the timeout of one attempt, ``boot_budget_sec`` how long, at
@@ -609,14 +615,20 @@ def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
         return ()  # no snapshot was taken: each test says so in its result
 
 
-def _runner_template(session: LocalSession, options: LocalOptions) -> LocalTemplate:
-    """The runner template: the image's variables, the host's Hugging Face settings
+def _runner_template(session: LocalSession, options: LocalOptions, variables: Mapping[str, str]) -> LocalTemplate:
+    """The runner template: ``variables``, the host's Hugging Face settings
     (:func:`~hyperloom.measure.local_templates.host_hf_env`), its checkpoint prefetch switch
     (:func:`~hyperloom.measure.local_templates.host_prefetch_env`) and tool repositories (:func:`host_tool_repos`),
-    ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to the image's variables, never
-    replace them: without ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner cannot import torch on an image whose ROCm
-    libraries are not in the loader's path."""
-    envs = {**image_env(), **host_hf_env(), **host_prefetch_env(), **host_tool_repos(), **(options.runner_envs or {})}
+    ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to
+    ``variables``, never replace them: without ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner cannot import torch on
+    an image whose ROCm libraries are not in the loader's path."""
+    envs = {
+        **variables,
+        **host_hf_env(),
+        **host_prefetch_env(),
+        **host_tool_repos(),
+        **(options.runner_envs or {}),
+    }
     template = local_runner_template(f"runner-{session.tp}", gpus=session.tp, python=options.python, envs=envs)
     pack = rule_pack_envs(Path(session.session_dir) / _RULE_PACK)
     return replace(template, envs={**template.envs, **pack})
@@ -770,16 +782,19 @@ def build_local_toolbox(
         poll_interval_sec=options.poll_interval_sec,
         jit_store=jit_store,
     )
-    template = _runner_template(session, options)
+    template = _runner_template(session, options, launch_env())
+    # An agent's lease takes the image's variables of this process alone, not the operator's or the Pod's others.
+    lease_envs = _runner_template(session, options, image_env()).envs
     if jit_root is None:  # a refused store is not read either, whatever the runner environment names
         template = replace(template, envs={name: v for name, v in template.envs.items() if name != JIT_CACHE_ENV})
+        lease_envs = {name: v for name, v in lease_envs.items() if name != JIT_CACHE_ENV}
     shared_dirs = {**_shared_dirs(jit_root, os.environ), **(native.runner_envs if native else {})}
     acceptance = replace(acceptance, aiter_builds_missing=aiter_builds_missing({**template.envs, **shared_dirs}))
     base_bins = base_bins_env(native, directory / _BASE_BUILDS)
     measured = _measured_template(session, template, options, shared_dirs, base_bins)
     provider = _provider(session, cards, measured, options, spec.model_dir)
     backend = started_backend(provider, config)
-    leases = BranchLeases(provider, directory / _BRANCH_SANDBOXES, tp, template.envs, CardDrain(options.card_memory))
+    leases = BranchLeases(provider, directory / _BRANCH_SANDBOXES, tp, lease_envs, CardDrain(options.card_memory))
     executor = HostedExecutor(
         backend,
         directory,

@@ -91,7 +91,7 @@ class BranchLeases:
 
     ``area`` is the directory the leases' working directories are made in, each holder's in a directory of its own
     (:meth:`holder_area`), so a holder's agent may be shown its own leases and no other's; ``cards_per_test`` the
-    cards one test of the session needs, ``image_env`` the environment the session's tests start from. All state is
+    cards one test of the session needs, ``image_env`` the environment a lease's commands start from. All state is
     guarded by one lock, so a lease and its release may race from any task or thread: a lease's cards go back exactly
     once. ``on_release`` is called after cards went back (on the thread that released, or on the one that waited for
     them to be freed), so the toolbox can start the tests they now let run. ``drain`` says how a released lease's

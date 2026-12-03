@@ -48,6 +48,7 @@ from hyperloom.sandbox.templates import RESERVED_ENV_NAMES, LocalTemplate
 log = logging.getLogger(__name__)
 
 __all__ = [
+    "BASE_ENV_NAMES",
     "SGLANG_JIT_CACHE_ENV",
     "SGLANG_JIT_CACHE_PREFIX",
     "WORK_DIR",
@@ -68,6 +69,9 @@ _INHERITED_ENV = ("PATH", "LANG", "LC_ALL", "PYTHONPATH", "VIRTUAL_ENV")
 #: where :meth:`LocalSandbox.kill` deletes it.
 SGLANG_JIT_CACHE_ENV = "SGLANG_JIT_CACHE_DIR"
 SGLANG_JIT_CACHE_PREFIX = "/tmp/hl-sglang-jit-"
+#: What a sandbox's own environment sets before its template's variables, which win over it: a template that names one
+#: replaces the sandbox's search paths, home or JIT cache.
+BASE_ENV_NAMES = frozenset({*_INHERITED_ENV, "HOME", SGLANG_JIT_CACHE_ENV})
 _READER_JOIN_SEC = 2.0
 _CHUNK = 1 << 20
 

@@ -70,11 +70,6 @@ def test_the_variables_the_build_reads_are_found_in_the_source_that_builds_and_g
     }, "the three ways of reading, the generators and codegen.py: and nothing a call-time op reads"
 
 
-def test_a_switch_read_only_by_a_call_time_op_is_not_a_build_input(checkout) -> None:
-    """The op picks which module is called; the module is named for what it was asked."""
-    assert "AITER_DISABLE_FMHA_OPUS" not in scan_env_names([checkout])
-
-
 def test_a_variable_a_patch_adds_to_the_build_path_is_found_in_the_patched_tree_too(checkout, tmp_path) -> None:
     patched = tmp_path / "farm" / "aiter"
     _write(patched, "jit/core.py", 'import os\nX = os.getenv("AITER_NEW_BUILD_SWITCH")\n')
@@ -132,6 +127,8 @@ def test_the_surface_is_the_content_of_tables_and_the_value_of_the_variables_the
         "AITER_JIT_DIR",
         "AITER_ROOT_DIR",
         "TRITON_CACHE_DIR",
+        "FLYDSL_RUNTIME_CACHE_DIR",
+        "SGLANG_AMD_MONO_CACHE_DIR",
         "HOME",
         "USERPROFILE",
         "TMPDIR",
@@ -481,8 +478,3 @@ def test_the_flydsl_key_holds_every_servers_variables_and_the_machine() -> None:
     assert flydsl_key(MACHINE, TREE, [FLYDSL_ENV, FLYDSL_ENV]) == base, "two points alike are one environment"
     assert flydsl_key(Machine(MACHINE.image_digest, "gfx942", "MI300X", None), TREE, [FLYDSL_ENV]) != base
     assert base not in {aiter_key(MACHINE, TREE, BuildSurface()), triton_key(MACHINE)}, "the kinds never share a key"
-
-
-@pytest.mark.parametrize("name", ["FLYDSL_RUNTIME_CACHE_DIR", "SGLANG_AMD_MONO_CACHE_DIR"])
-def test_flydsls_cache_directories_are_locations_for_the_aiter_key_too(name) -> None:
-    assert build_surface({name}, {name: "/somewhere"}, {}) == BuildSurface()
