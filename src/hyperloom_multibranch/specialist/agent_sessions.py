@@ -36,6 +36,7 @@ from hyperloom.sandbox import Sandbox, SandboxGone
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
+from hyperloom_multibranch.frameworks import framework_component
 from hyperloom_multibranch.specialist.agent_onboard import cli_onboard
 from hyperloom_multibranch.specialist.agent_onboarding import AgentSandbox, OnboardingSetup
 from hyperloom_multibranch.specialist.agent_spec import AgentSpec
@@ -208,7 +209,7 @@ class AgentSessions:
         directions when it has one, and the session's dossier when its dossier pass wrote one; for a mapping branch,
         the run of its dossier pass."""
 
-        branch, component = start.branch, self.spec.framework
+        branch, component = start.branch, framework_component(self.spec.framework)
         if start.task.map_for:
             if self.maps is None:
                 raise ValueError(f"{branch} is a mapping branch, and the session has no maps to hand out")
@@ -282,7 +283,7 @@ class AgentSessions:
         """The sandbox of a lease for ``holder`` in ``place``, the framework's source in its worktree imported first."""
 
         sandboxes = self._agent_sandboxes(holder)
-        layout = COMPONENT_LAYOUTS[self.spec.framework]
+        layout = COMPONENT_LAYOUTS[framework_component(self.spec.framework)]
         source = place.worktree.path / PurePosixPath(layout.upstream_prefix).parent
 
         def sandbox(lease: BranchLease) -> AgentSandbox:

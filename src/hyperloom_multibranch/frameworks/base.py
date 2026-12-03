@@ -24,6 +24,9 @@ class FrameworkTraits:
     #: The server flags a variable of the framework's needs off, by the variable: a server run with the variable set
     #: (to anything but off) runs without them.
     flag_conflicts: ClassVar[Mapping[str, tuple[str, ...]]] = {}
+    #: The component, as ``COMPONENT_LAYOUTS`` names it, holding the framework's own source; ``None`` for the one of
+    #: the framework's own name.
+    component: ClassVar[str | None] = None
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework; its caches go below ``local_dir``, a

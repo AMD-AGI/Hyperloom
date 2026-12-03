@@ -45,4 +45,19 @@ def sandbox_env(local_dir: PurePath) -> dict[str, str]:
     }
 
 
-__all__ = ["FRAMEWORK_TRAITS", "FrameworkTraits", "flag_conflicts", "read_only_components", "sandbox_env"]
+def framework_component(framework: str) -> str:
+    """The component, as ``COMPONENT_LAYOUTS`` names it, holding the source of ``framework``, a workload's framework:
+    the one of its own name unless its module names another."""
+    # A Framework is a str, so the workload's string finds its member; one no member has finds nothing.
+    traits = FRAMEWORK_TRAITS.get(framework)
+    return (traits and traits.component) or framework
+
+
+__all__ = [
+    "FRAMEWORK_TRAITS",
+    "FrameworkTraits",
+    "flag_conflicts",
+    "framework_component",
+    "read_only_components",
+    "sandbox_env",
+]
