@@ -303,7 +303,7 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         "and ATOM) an explicit --max-model-len / $MAX_MODEL_LEN; pinning a flag none of them set is an error. "
         "max-model-len names the framework's context flag (sglang's --context-length). A round whose launch serves "
         "a pinned flag at another value, or without it, is refused (pinned_arg_changed). --max-model-len alone pins "
-        "nothing. On a resume, passing it again re-pins; otherwise the session's pins are kept.",
+        "nothing. On a resume, passing it again re-pins; otherwise the session's pins are kept. Single-node only.",
     )
     opt.add_argument(
         "--ep",

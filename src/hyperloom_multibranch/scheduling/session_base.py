@@ -38,7 +38,8 @@ def freeze_session_base(
     one is not what the session recorded, or none can be resolved."""
 
     from hyperloom.inference_optimizer.cli.base_launch import BaseLaunchUnresolved, resolve_server_base
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, freeze_base, frozen_base
+    from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
+    from hyperloom.orchestrator.state.base_launch import freeze_base, frozen_base
 
     try:
         frozen = frozen_base(toolbox)

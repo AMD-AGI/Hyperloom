@@ -149,7 +149,7 @@ def _environment_now(toolbox_dir: Path, node: str, cards: int) -> MeasurementEnv
     named."""
 
     from hyperloom.measure.pins import ImagePinError, active_image
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch
+    from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
     from inference_suite.contracts import BaseLaunchError
 
     try:

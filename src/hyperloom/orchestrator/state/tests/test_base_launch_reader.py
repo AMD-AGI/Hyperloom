@@ -12,10 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE
+from hyperloom.inference_optimizer.session.base_launch import BASE_LAUNCH_FILE, BaseLaunchMismatch
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.state.base_launch import (
-    BaseLaunchMismatch,
     FrozenBase,
     ServerBase,
     frozen_base,
@@ -74,11 +73,8 @@ def test_no_module_reads_the_reference_fields():
     assert offenders == []
 
 
-def test_only_the_state_reader_reads_the_frozen_file_besides_the_banner_printing_its_warnings():
-    assert _users("read_base_launch") == {
-        Path("hyperloom/orchestrator/state/base_launch.py"),
-        Path("hyperloom/inference_optimizer/cli/lineup_banners.py"),
-    }
+def test_only_the_banner_printing_its_warnings_reads_the_frozen_file_without_its_digest_check():
+    assert _users("read_base_launch") == {Path("hyperloom/inference_optimizer/cli/lineup_banners.py")}
 
 
 @pytest.fixture

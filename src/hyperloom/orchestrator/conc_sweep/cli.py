@@ -7,7 +7,7 @@ The sweep holds the session's lock, so it refuses a session another process is r
 it: the points already measured stay in the report, which then reads ``cancelled``. It pins the session as the
 process's current one, which every round resolves its frozen base from, and packages the session again once its report
 is written. Run on its own, it publishes the card the session archived, which the rounds and the roofline ceiling
-read.
+read. The command carries the session's recorded server-flag pins into its rounds, as ``optimize`` does.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from typing import Any
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom_common import gpu_card
 from hyperloom_common.gpu_card import GpuCard
+from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV
 from hyperloom.inference_optimizer.breakdown import package_session_artifacts
 from hyperloom.inference_optimizer.cli.session_setup import read_session_card
 from hyperloom.inference_optimizer.session.lock import SessionAlreadyRunning, SessionLock
@@ -104,6 +105,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _publish_session_card(args.session_dir)
+    # This process never ran ``optimize``, so the pins its rounds check come from the session's record, not the shell.
+    if pins := SharedState.load_or_init(args.session_dir).operator_pinned_args:
+        os.environ[PINNED_SERVER_ARGS_ENV] = pins
+    else:
+        os.environ.pop(PINNED_SERVER_ARGS_ENV, None)
     try:
         payload = asyncio.run(sweep_session(args.session_dir, concs=args.concs))
     except SessionAlreadyRunning as exc:

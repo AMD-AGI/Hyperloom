@@ -27,6 +27,7 @@ from .model_gate import (
 )
 from .multi_node import _resolve_gpus_per_node, _resolve_mn_backend
 from .parser import _positive_int_arg
+from .pinned_server_args import refuse_multi_node_pins
 from .preflight import _resumed_session_state
 
 
@@ -314,8 +315,9 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     a caller in this process, so only it is returned. A resume runs its own
     ladder against the session's recorded values and skips the projection.
     """
-    # Surface --nodes (CLI flag wins) before _preflight runs.
+    # Surface --nodes (CLI flag wins) before _preflight runs, and refuse pins it cannot hold before anything exists.
     nodes_resolved = max(1, int(args.nodes))
+    refuse_multi_node_pins(nodes_resolved, args.pin_server_args, recorded="")
     # The operator's pins have to be in the environment before the ladder below reads them. A resume without pins of
     # its own takes the recorded ones here, so the gates that run before ``_resume_session`` read the same environment.
     server_args, extra_env = _launch_pins(args, *_recorded_launch_pins(args))

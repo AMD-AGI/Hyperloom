@@ -506,7 +506,8 @@ def sweep_plan(layout: SessionLayout, settings: RunSettings) -> SweepPlan | str:
     check = next(check for check in choice.checks if check.candidate == chosen)
     if not (check.gain_pct or 0.0) > 0:
         return NO_OPTIMIZATION
-    from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+    from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
+    from hyperloom.orchestrator.state.base_launch import frozen_base
     from inference_suite.contracts import BaseLaunchError
 
     try:

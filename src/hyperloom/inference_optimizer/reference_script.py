@@ -18,6 +18,8 @@ from typing import Any
 from hyperloom.common.env_safety import is_allowed_external_env_key, is_credential_name
 from hyperloom.common.overlay import validate_overlay_pythonpath
 from hyperloom.inference_optimizer.framework_registry import native_server, served_model
+from hyperloom.inference_optimizer.pinned_change import with_pins_served
+from inference_suite.frameworks import Framework
 
 _CONTROLS_PREFIX = "# hyperloom-launch-controls: "
 
@@ -59,8 +61,12 @@ def _launch_command(framework: str) -> str:
     return "python3 -m sglang.launch_server --model-path=$MODEL"
 
 
-def _shell_ready_server_args(server_args: Any) -> str:
-    """Return ``server_args`` with every token quoted for the shell that will run it.
+def _shell_ready_server_args(server_args: Any, pinned: tuple[str, ...], framework: str) -> str:
+    """Return ``server_args``, followed by each flag of ``pinned`` they do not serve as pinned, with every token quoted
+    for the shell that will run it.
+
+    The args come from a kept launch's record, which can hold the optimizer's delta alone; the pins are the operator's
+    own values, so the script serves them whatever the record held.
 
     The script this renders is executed by a shell, and the args were stored as
     a command line, not as shell source. ``--compilation-config
@@ -74,15 +80,15 @@ def _shell_ready_server_args(server_args: Any) -> str:
     opinion about where the tokens are.
     """
     text = str(server_args or "").strip()
-    if not text:
-        return ""
     from inference_suite.argv import split_args_preserving_json
 
-    tokens = split_args_preserving_json(text)
+    tokens = split_args_preserving_json(text) if text else []
     if tokens is None:
         # Unparseable to the canonical splitter: quote it whole rather than
         # guess where it breaks. A single odd operand beats three wrong ones.
-        return shlex.quote(text)
+        return " ".join(shlex.quote(tok) for tok in (text, *pinned))
+    if pinned:
+        tokens = list(with_pins_served(tokens, pinned, Framework(framework)))
     return " ".join(shlex.quote(tok) for tok in tokens)
 
 
@@ -100,12 +106,14 @@ class LaunchSettings:
 
 @dataclass(frozen=True)
 class ServingTarget:
-    """What a rendered script serves: the model and the TP, context length and GPU type it exports."""
+    """What a rendered script serves: the model, the TP, context length and GPU type it exports, and the session's
+    pinned argv (``--pin-server-args``), whose flags its launch line serves at the pinned values."""
 
     model: str | None = None
     tp: int | None = None
     max_model_len: int | None = None
     gpu_type: str | None = None
+    pinned_args: tuple[str, ...] = ()
 
 
 def _exports(launch: LaunchSettings, target: ServingTarget) -> list[str]:
@@ -162,7 +170,7 @@ def render_reference_script(
         lines.append(f"# model: {model}")
     lines += _exports(launch, target)
 
-    args = _shell_ready_server_args(launch.server_args)
+    args = _shell_ready_server_args(launch.server_args, target.pinned_args, framework)
     lines.append("")
     lines.append(f"{_launch_command(framework)} {args}".rstrip())
     return "\n".join(lines) + "\n"

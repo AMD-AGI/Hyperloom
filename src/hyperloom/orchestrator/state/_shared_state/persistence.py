@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
@@ -137,6 +138,7 @@ class _PersistenceMixin:
                         tp=int(self.tp or 0) or None,
                         max_model_len=int(self.max_model_len or 0) or None,
                         gpu_type=str(self.gpu_type or os.environ.get("GPU_TYPE", "")) or None,
+                        pinned_args=tuple(shlex.split(self.operator_pinned_args)),
                     ),
                 )
                 (Path(session_dir) / "current_setting.sh").write_text(text, encoding="utf-8")

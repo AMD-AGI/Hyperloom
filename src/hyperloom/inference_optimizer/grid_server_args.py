@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -118,9 +119,14 @@ def removals_absent_from_args(server_args: str | None, remove_args: Any) -> list
 _BENCHMARK_HARNESS_FLAG_DENYLIST: tuple[str, ...] = ("--no-enable-prefix-caching",)
 
 
-def strip_benchmark_harness_flags(server_args: str | None) -> str:
-    """Drop every :data:`_BENCHMARK_HARNESS_FLAG_DENYLIST` entry from ``server_args``."""
-    return _argv.remove_server_args(server_args, _BENCHMARK_HARNESS_FLAG_DENYLIST)
+def strip_benchmark_harness_flags(server_args: str | None, pinned: Sequence[str] = ()) -> str:
+    """Drop every :data:`_BENCHMARK_HARNESS_FLAG_DENYLIST` entry from ``server_args``, but one that a flag of ``pinned``
+    (the session's pinned argv) names or negates: the pin decides that flag on every launch, so a kept launch keeps it.
+    """
+    named = {_argv.canonical_flag_name(token) for token in pinned if _argv.is_flag(token)}
+    read = named | {negation for name in named for negation in _argv.negation_names(name)}
+    stripped = [flag for flag in _BENCHMARK_HARNESS_FLAG_DENYLIST if _argv.canonical_flag_name(flag) not in read]
+    return _argv.remove_server_args(server_args, stripped)
 
 
 def without_runner_owned(server_args: str | None, owned: RunnerOwned) -> str:

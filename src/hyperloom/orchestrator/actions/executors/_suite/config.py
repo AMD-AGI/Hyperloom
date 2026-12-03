@@ -62,7 +62,7 @@ from hyperloom.common.outside_facts import (
     ENV_TP,
 )
 from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
-from hyperloom.inference_optimizer.framework_registry import extra_args_env, shipped_config_name
+from hyperloom.inference_optimizer.framework_registry import extra_args_env, launcher_context_flag, shipped_config_name
 from hyperloom.inference_optimizer.session.paths import asset_root
 from inference_suite.argv import (
     argv_flag_occurrences,
@@ -181,8 +181,6 @@ _PROBE_LENGTH_RATIO = 0.75
 #: The few-shot count of InferenceX's ``infx/evals/gsm8k.yaml``.
 _GSM8K_FEWSHOT = 5
 
-#: The frameworks whose generic launcher always passes ``--max-model-len`` (sglang's leaves the context to the host).
-_LAUNCHER_CONTEXT_LENGTH = frozenset({Framework.VLLM, Framework.ATOM})
 #: A flag the launcher drops from its defaults when the point's args carry the flag it cannot run beside:
 #: sglang's HiCache is built on the radix cache.
 _LAUNCHER_CONFLICTS: Mapping[Framework, tuple[tuple[str, str], ...]] = MappingProxyType(
@@ -290,15 +288,6 @@ def _check_base(point: _Point, base: BaseLaunch) -> None:
     for name, value in ((ENV_TP, base.topology.tp), (ENV_EP, base.topology.ep)):
         if point.text(name) is not None and point.integer(name) != value:
             raise ConfigError(f"the point runs {name} {point.integer(name)}, its base runs {value}")
-
-
-def launcher_context_flag(framework: Framework) -> str | None:
-    """The context flag a round passes ``$MAX_MODEL_LEN`` (else 4096) to when the point's args name none; ``None``
-    when the launcher leaves the context to the host, as sglang's does."""
-    server_flags = framework_facts(framework).server_flags
-    if server_flags is None or framework not in _LAUNCHER_CONTEXT_LENGTH:
-        return None
-    return server_flags.context_length.aliases[0]
 
 
 def _user_args(point: _Point) -> tuple[str, ...]:
@@ -911,7 +900,6 @@ __all__ = [
     "agentx_client_config",
     "RoundSettings",
     "fixed_workload",
-    "launcher_context_flag",
     "suite_config",
     "scriptable_workload",
 ]
