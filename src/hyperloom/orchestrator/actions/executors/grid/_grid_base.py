@@ -257,6 +257,7 @@ class VariantResult:
     gpu_power_by_gpu_w: dict[str, float] | None = None
     tpot_mean_ms: float | None = None
     input_throughput: float | None = None
+    tpot_p50_ms: float | None = None
     tpot_p90_ms: float | None = None
     intvty_p90: float | None = None
     intvty_p50: float | None = None
@@ -307,6 +308,7 @@ class VariantResult:
             "gpu_power_by_gpu_w": self.gpu_power_by_gpu_w,
             "tpot_mean_ms": self.tpot_mean_ms,
             "input_throughput": self.input_throughput,
+            "tpot_p50_ms": self.tpot_p50_ms,
             "tpot_p90_ms": self.tpot_p90_ms,
             "e2e_norm_intvty_p90": self.intvty_p90,
             "e2e_norm_intvty_p50": self.intvty_p50,
