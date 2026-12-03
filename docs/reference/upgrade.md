@@ -753,6 +753,21 @@ root test that reports no `tpot_p50_ms` sets no baseline. Match the new refusal
 wherever you match `p90_regressed` or `total_regressed`. A
 `total_token_throughput` session is unchanged.
 
+### Recommended: multi-branch FINAL refuses a decode speed below the root's
+
+Under `p50_interactivity`, a multi-branch FINAL candidate other than the root
+is not eligible when its reproduction measures the P50 decode speed more than
+5% (`MB_DECODE_SPEED_FLOOR_PCT`, fixed, not `HYPERLOOM_PERF_NOISE_PCT`) below
+the root's PRELUDE baseline, or reports none. A candidate check in
+`close.selection` gains `decode_speed_pct` (how far it measured from the
+root's, `null` when unchecked) and `below_root` (`["decode_speed_below_root"]`
+when refused); its refusal in the choice's reason names it. A check stored
+before reads both as unset. A baseline written before the decode speed guard
+has it derived from its `tpot_p50_ms`; one with neither checks nothing. When
+every candidate is refused FINAL chooses none, as before, and the concurrency
+sweep reads `no_optimization`. `total_token_throughput` and InferenceX
+sessions are unchanged.
+
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 
 A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`

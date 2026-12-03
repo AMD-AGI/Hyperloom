@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.common.gain_math import gain_pct
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50
+from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_INTVTY_P50, TOTAL_TOKEN_THROUGHPUT, TPOT_P50_MS
 
 from hyperloom.contracts.measurement import (
     FailureClass,
@@ -30,6 +30,7 @@ from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role,
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, BranchProgress, LineageEvent
 from hyperloom_multibranch.contracts.blackboard.vocab import LineageKind
 from hyperloom_multibranch.blackboard import LocalBlackboard
+from hyperloom_multibranch.blackboard.codec import decode, encode
 from hyperloom_multibranch.repo.git_repo import GitExperimentRepo
 from hyperloom_multibranch.rulegate.gate import RuleGate
 from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS, DROPPED_REQUESTS, GAIN_BELOW_THRESHOLD
@@ -38,9 +39,12 @@ from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
 from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.final import (
     BELOW_REPRODUCTION_TOLERANCE,
+    DECODE_SPEED_BELOW_ROOT,
     CandidateCheck,
     FinalCandidate,
     FinalCandidates,
+    FinalChoice,
+    NONE_PASSED,
     PRIMARY_POINT_ONLY,
     FinalSelector,
     choose_candidates,
@@ -291,11 +295,10 @@ class Bench:
         await settler.settle(request, judged(Verdict.IMPROVED, gain, measured.request_id, value))
         return await self.repo.head(branch)
 
-    def candidates(self, both: bool = True) -> FinalCandidates:
+    def candidates(self, both: bool = True, baseline_values: dict[str, float] | None = None) -> FinalCandidates:
         integration = replace(INTEGRATION, commit=self.commits["i1"])
-        return FinalCandidates(
-            integration, replace(BRANCH, commit=self.commits["c7"]) if both else None, BASELINE_VALUE
-        )
+        branch = replace(BRANCH, commit=self.commits["c7"]) if both else None
+        return FinalCandidates(integration, branch, BASELINE_VALUE, baseline_values or {})
 
     async def baseline(self) -> BaselineRecord:
         return await self.handle(Role.OBSERVER).baseline()
@@ -607,6 +610,144 @@ async def test_a_reproduction_whose_judgement_is_flagged_keeps_the_flag_on_its_c
 
     (check,) = choice.checks
     assert check.reproduced and check.cache_states_differ == ("aiter_jit: miss vs hit",)
+
+
+ROOT_DECODE_SPEED = 50.0
+#: An AgentX workload graded on P50 interactivity, whose guards hold decode speed.
+AGENTX = replace(WORKLOAD, inferencex=None)
+ROOT_BASELINE = {GRADED_INTVTY_P50: BASELINE_VALUE, DECODE_SPEED_P50: ROOT_DECODE_SPEED}
+
+
+class DecodeSpeedGate(InteractivityGate):
+    """The rule gate's session service, whose judgement records the throughput the fake toolbox measured under either
+    AgentX objective's metric and the P50 decode speed ``speeds`` names for the commit the test measured, none for a
+    commit it does not name; the comparison is otherwise the real one."""
+
+    def __init__(self, bench: Bench, speeds: dict[str, float]) -> None:
+        gate = bench.handle(Role.GATE)
+        super().__init__(gate, bench.toolbox, InferenceXRule(gate, CONC), bench.toolbox)
+        self.measured = bench.toolbox
+        self.speeds = speeds
+
+    async def compare(self, request_id: str) -> Judgement:
+        judgement = await super().compare(request_id)
+        recorded = {**judgement.recorded_value, TOTAL_TOKEN_THROUGHPUT: judgement.recorded_value[METRIC]}
+        speed = self.speeds.get(self.measured.requests[request_id].parent_commit)
+        if speed is not None:
+            recorded[DECODE_SPEED_P50] = speed
+        return replace(judgement, recorded_value=recorded)
+
+
+async def _decode_speed_bench(tmp_path: Path, integration: float | None, branch: float | None) -> Bench:
+    """A bench whose integration head (recorded at 1040) and higher best branch (1060) reproduce at those decode speeds
+    in percent of the root's, ``None`` for one that reports none."""
+
+    bench = await Bench(tmp_path).build(CURVES)
+    speeds = {
+        bench.commits[tag]: ROOT_DECODE_SPEED * (1.0 + pct / 100.0)
+        for tag, pct in (("i1", integration), ("c7", branch))
+        if pct is not None
+    }
+    bench.gate = DecodeSpeedGate(bench, speeds)
+    return bench
+
+
+async def test_a_candidate_whose_decode_speed_fell_more_than_the_floor_below_the_root_is_refused(
+    tmp_path: Path,
+) -> None:
+    bench = await _decode_speed_bench(tmp_path, 0.0, -6.0)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(baseline_values=ROOT_BASELINE))
+
+    integration, branch = choice.checks
+    assert choice.chosen == bench.candidates().integration
+    assert branch.reproduced and branch.accuracy_passed and branch.regression_passed and not branch.eligible
+    assert branch.below_root == (DECODE_SPEED_BELOW_ROOT,) and branch.decode_speed_pct == pytest.approx(-6.0)
+    assert branch.refusal == f"{DECODE_SPEED_BELOW_ROOT} (-6.0% against the root's decode speed)"
+    assert integration.eligible and integration.below_root == () and integration.decode_speed_pct == pytest.approx(0)
+
+
+async def test_a_candidate_whose_decode_speed_stayed_within_the_floor_of_the_root_is_eligible(tmp_path: Path) -> None:
+    bench = await _decode_speed_bench(tmp_path, 0.0, -4.0)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(baseline_values=ROOT_BASELINE))
+
+    assert choice.chosen == bench.candidates().best_branch
+    assert choice.checks[1].below_root == () and choice.checks[1].decode_speed_pct == pytest.approx(-4.0)
+
+
+async def test_when_every_candidate_is_below_the_roots_decode_speed_nothing_is_chosen_and_the_reason_says_why(
+    tmp_path: Path,
+) -> None:
+    bench = await _decode_speed_bench(tmp_path, -8.0, None)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(baseline_values=ROOT_BASELINE))
+
+    assert choice.chosen is None
+    assert [check.below_root for check in choice.checks] == [(DECODE_SPEED_BELOW_ROOT,)] * 2
+    assert choice.reason.startswith(
+        f"{NONE_PASSED}: integration {DECODE_SPEED_BELOW_ROOT} (-8.0% against the root's decode speed); "
+        f"best_branch {DECODE_SPEED_BELOW_ROOT} (none reported against the root's decode speed)"
+    )
+
+
+async def test_the_root_is_not_held_to_its_own_decode_speed(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build({})
+    bench.gate = DecodeSpeedGate(bench, {bench.root: ROOT_DECODE_SPEED * 0.8})
+    candidates = replace(await _root_candidates(bench), baseline_values=ROOT_BASELINE)
+
+    choice = await bench.selector(AGENTX).select(candidates)
+
+    [check] = choice.checks
+    assert choice.chosen == candidates.integration
+    assert check.below_root == () and check.decode_speed_pct is None
+
+
+async def test_a_baseline_without_a_decode_speed_holds_no_candidate_to_one(tmp_path: Path) -> None:
+    bench = await _decode_speed_bench(tmp_path, 0.0, -20.0)
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(baseline_values={GRADED_INTVTY_P50: BASELINE_VALUE}))
+
+    assert choice.chosen == bench.candidates().best_branch
+    assert [(check.below_root, check.decode_speed_pct) for check in choice.checks] == [((), None)] * 2
+
+
+async def test_a_baseline_written_before_the_decode_speed_has_it_derived_from_its_tpot(tmp_path: Path) -> None:
+    bench = await _decode_speed_bench(tmp_path, 0.0, -6.0)
+    older = {GRADED_INTVTY_P50: BASELINE_VALUE, TPOT_P50_MS: 1000.0 / ROOT_DECODE_SPEED}
+
+    choice = await bench.selector(AGENTX).select(bench.candidates(baseline_values=older))
+
+    assert choice.chosen == bench.candidates().integration
+    assert choice.checks[1].below_root == (DECODE_SPEED_BELOW_ROOT,)
+
+
+@pytest.mark.parametrize(
+    "workload",
+    [replace(AGENTX, agentx_objective=AgentXObjective.TOTAL_TOKEN_THROUGHPUT), WORKLOAD],
+    ids=["total_token_throughput", "inferencex"],
+)
+async def test_a_workload_whose_objective_does_not_guard_decode_speed_holds_no_candidate_to_the_roots(
+    tmp_path: Path, workload: Workload
+) -> None:
+    bench = await _decode_speed_bench(tmp_path, 0.0, -20.0)
+    baseline = {**ROOT_BASELINE, workload.metric: BASELINE_VALUE}
+
+    choice = await bench.selector(workload).select(bench.candidates(baseline_values=baseline))
+
+    assert choice.chosen == bench.candidates().best_branch
+    assert [(check.below_root, check.decode_speed_pct) for check in choice.checks] == [((), None)] * 2
+
+
+def test_a_check_recorded_before_the_decode_speed_check_reads_as_one_it_did_not_refuse() -> None:
+    check = CandidateCheck(INTEGRATION, {}, True, True, True, gain_pct=4.0)
+    stored = encode(FinalChoice(INTEGRATION, (check,), "the higher", METRIC, CONC))
+    for field_name in ("decode_speed_pct", "below_root"):
+        del stored["checks"][0][field_name]
+
+    [read] = decode(FinalChoice, stored).checks
+
+    assert read == check and read.eligible
 
 
 class CrashedSweepTests(SessionTests):

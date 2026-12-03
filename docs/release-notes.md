@@ -57,6 +57,16 @@ it.
   judgement records `decode_speed_p50` and `tpot_p50_ms`, and a root test
   without `tpot_p50_ms` sets no baseline. `total_token_throughput` sessions
   are unchanged. See [Upgrade](reference/upgrade.md).
+- **Multi-branch FINAL holds decode speed to the root.** Under
+  `p50_interactivity`, a FINAL candidate other than the root whose
+  reproduction measures the P50 decode speed more than 5% below the root's
+  PRELUDE baseline, or reports none, is not eligible; its check records
+  `decode_speed_pct` and `below_root` (`decode_speed_below_root`), and the
+  choice's reason names it. Each commit is held only to its parent, so a
+  chain of commits each inside the guard band could otherwise end further
+  below. When no candidate is eligible FINAL chooses none, as before.
+  `total_token_throughput` and InferenceX sessions are unchanged. See
+  [Upgrade](reference/upgrade.md).
 - **Fields and Python names nothing read are removed.** A result manifest no
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,

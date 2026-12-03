@@ -21,6 +21,10 @@ back, as dropped or failed requests do. Every check records its reproduction's g
 what that reproduction measured against the commit's record, what refused it and, for the root, the speed refusals it
 was not held to; a FINAL that chooses nothing names each candidate's reason. FINAL waits for every validation test it
 started, past its reserve and the session's deadline if need be.
+Under an AgentX objective that guards decode speed, every candidate but the root is also held to the root itself: the
+rule gate holds each commit's decode speed within the guard band of its parent only, so a chain of commits each inside
+it can end further below the root. A candidate whose reproduction measured each user's P50 decode speed more than
+:data:`MB_DECODE_SPEED_FLOOR_PCT` below the root's PRELUDE baseline, or did not report it, is not eligible.
 A candidate whose sweep points fall more than :data:`MB_SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
@@ -51,6 +55,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
+from hyperloom.common.perf_metric import DECODE_SPEED_P50, decode_speed_of
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
 from hyperloom.orchestrator.conc_sweep.plot import ConcCurveOptions
 from hyperloom.measure.pins import ImagePinError, active_image
@@ -95,6 +100,15 @@ MB_REPRODUCTION_TOLERANCE_PCT = 5.0
 #: The refusal of a cold start that measured more than :data:`MB_REPRODUCTION_TOLERANCE_PCT` below its record.
 BELOW_REPRODUCTION_TOLERANCE = "below_reproduction_tolerance"
 
+#: How far below the root's PRELUDE baseline a candidate's reproduction may measure each user's P50 decode speed
+#: (:data:`~hyperloom.common.perf_metric.DECODE_SPEED_P50`) and still be eligible, under an AgentX objective that guards
+#: decode speed. A bound on the whole chain of commits from the root, fixed here: the guard band
+#: (``HYPERLOOM_PERF_NOISE_PCT``) holds each commit against its parent and does not move it.
+MB_DECODE_SPEED_FLOOR_PCT = 5.0
+#: The refusal of a reproduction whose decode speed measured more than :data:`MB_DECODE_SPEED_FLOOR_PCT` below the
+#: root's baseline, or reported none.
+DECODE_SPEED_BELOW_ROOT = "decode_speed_below_root"
+
 MEASURE_PHASE = "measure"
 PRIMARY_POINT_ONLY = "measured at the primary operating point alone: the workload defines no conc sweep"
 
@@ -129,11 +143,12 @@ class FinalCandidate:
 @dataclass(frozen=True)
 class FinalCandidates:
     """The candidates and ``baseline_value``, the root's PRELUDE baseline of the primary metric, which each gain is
-    over."""
+    over; ``baseline_values`` is that baseline of every metric it records, which the decode speed check reads."""
 
     integration: FinalCandidate
     best_branch: FinalCandidate | None
     baseline_value: float
+    baseline_values: Mapping[str, float] = field(default_factory=dict)
 
     @property
     def each(self) -> tuple[FinalCandidate, ...]:
@@ -173,7 +188,7 @@ async def choose_candidates(
         INTEGRATION_LABEL, INTEGRATION_BRANCH, head, integration.head_value.get(metric), head == root
     )
     best = await _best_of_its_own(ranked, head, repo)
-    return FinalCandidates(candidate, best, baseline.values[metric])
+    return FinalCandidates(candidate, best, baseline.values[metric], baseline.values)
 
 
 async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metric: str) -> FinalCandidates:
@@ -213,6 +228,9 @@ class CandidateCheck:
     ``gain_pct`` is its reproduction's gain over the root's PRELUDE baseline and ``reproduction_pct`` how far that
     reproduction measured from the commit's record, each ``None`` when none was judged; ``refused_by`` is what kept the
     reproduction from holding, and ``waived`` the speed refusals a root's reproduction was not held to.
+    ``decode_speed_pct`` is how far its reproduction's P50 decode speed measured from the root's PRELUDE baseline,
+    ``None`` when the check did not apply or the reproduction reported none, and ``below_root`` holds
+    :data:`DECODE_SPEED_BELOW_ROOT` when that kept it from being eligible.
     ``cache_states_differ`` is its reproduction judgement's (:attr:`~..contracts.judgement.Judgement.cache_states_differ`).
     """
 
@@ -231,11 +249,13 @@ class CandidateCheck:
     refused_by: tuple[str, ...] = ()
     waived: tuple[str, ...] = ()
     cache_states_differ: tuple[str, ...] = ()
+    decode_speed_pct: float | None = None
+    below_root: tuple[str, ...] = ()
 
     @property
     def eligible(self) -> bool:
         passed = self.accuracy_passed and self.reproduced and self.regression_passed
-        return passed and not self.error
+        return passed and not self.below_root and not self.error
 
     @property
     def refusal(self) -> str:
@@ -252,6 +272,9 @@ class CandidateCheck:
             reasons.append("accuracy failed")
         if not self.regression_passed:
             reasons.append("the regression set failed")
+        if self.below_root:
+            speed = "none reported" if self.decode_speed_pct is None else f"{self.decode_speed_pct:.1f}%"
+            reasons.append(f"{', '.join(self.below_root)} ({speed} against the root's decode speed)")
         return ", ".join(reasons)
 
 
@@ -347,7 +370,8 @@ class _Reproduction:
     ``refused_by`` is what kept it from holding and ``reproduction_pct`` how far it measured from the record.
 
     ``value`` is what it measured of the primary metric at the operating point that decides, which the candidate is
-    ranked on. ``cache_states_differ`` is the judgement's flag, kept for the candidate's check.
+    ranked on, and ``recorded_value`` every axis the judgement recorded of it. ``cache_states_differ`` is the
+    judgement's flag, kept for the candidate's check.
     """
 
     reproduced: bool
@@ -357,6 +381,25 @@ class _Reproduction:
     refused_by: tuple[str, ...]
     waived: tuple[str, ...]
     cache_states_differ: tuple[str, ...] = ()
+    recorded_value: Mapping[str, float] = field(default_factory=dict)
+
+
+def _decode_speed_against_root(
+    recorded: Mapping[str, float], baseline: Mapping[str, float]
+) -> tuple[float | None, tuple[str, ...]]:
+    """How far ``recorded``'s P50 decode speed measured from the root's ``baseline``, and :data:`DECODE_SPEED_BELOW_ROOT`
+    when it fell more than :data:`MB_DECODE_SPEED_FLOOR_PCT` below it or ``recorded`` reports none.
+
+    A baseline written before the axis existed has it derived from its ``tpot_p50_ms``; one without either checks
+    nothing. A P50 interactivity baseline the rule gate writes now always has it, as it writes none without it.
+    """
+
+    root = baseline.get(DECODE_SPEED_P50, decode_speed_of(baseline))
+    if root is None or root <= 0:
+        return None, ()
+    pct = gain_pct(recorded.get(DECODE_SPEED_P50), root)
+    below = pct is None or pct < -MB_DECODE_SPEED_FLOOR_PCT
+    return pct, (DECODE_SPEED_BELOW_ROOT,) if below else ()
 
 
 class FinalSelector:
@@ -370,13 +413,15 @@ class FinalSelector:
         self._workload = workload
         self._metric = workload.metric
         self._parallel = parallel
+        self._decode_speed_checked = workload.inferencex is None and any(
+            guard.metric == DECODE_SPEED_P50 for guard in workload.agentx_objective.guards
+        )
 
     async def select(self, candidates: FinalCandidates) -> FinalChoice:
         """Validate every candidate concurrently and pick one, however long the validation runs: no clock bounds it,
         the toolbox's per-test timeout bounds a test that hangs, and only a cancel cuts it short."""
 
-        baseline = candidates.baseline_value
-        checks = await asyncio.gather(*(self._validated(candidate, baseline) for candidate in candidates.each))
+        checks = await asyncio.gather(*(self._validated(candidate, candidates) for candidate in candidates.each))
         choice = pick_final(tuple(checks), self._metric, self._workload.conc)
         if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
@@ -396,9 +441,9 @@ class FinalSelector:
         tests.extend(await self._regression.final_case_seconds(commits, test_seconds))
         return FinalWork(sum(tests), max(tests), test_seconds, self._parallel)
 
-    async def _validated(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
+    async def _validated(self, candidate: FinalCandidate, candidates: FinalCandidates) -> CandidateCheck:
         try:
-            return await self._check(candidate, baseline)
+            return await self._check(candidate, candidates)
         except TestWithdrawn as exc:
             return CandidateCheck(candidate, error=f"a validation test was withdrawn: {exc}")
         except RequestRejected as exc:
@@ -406,7 +451,7 @@ class FinalSelector:
         except NotMeasured as exc:
             return CandidateCheck(candidate, error=f"the gate had nothing to judge: {exc}")
 
-    async def _check(self, candidate: FinalCandidate, baseline: float) -> CandidateCheck:
+    async def _check(self, candidate: FinalCandidate, candidates: FinalCandidates) -> CandidateCheck:
         sweep = asyncio.ensure_future(self._sweep(candidate.commit))
         repro = asyncio.ensure_future(self._reproduction(candidate))
         regression = asyncio.ensure_future(self._regression.check_every_case(candidate.commit))
@@ -420,6 +465,11 @@ class FinalSelector:
             else:
                 ended = f"{swept.validity.value} ({swept.failure_reason or 'no reason given'})"
                 note = f"the sweep of {candidate.label} ended {ended}, so it is compared at the primary conc alone"
+        decode_speed_pct, below_root = None, ()
+        if self._decode_speed_checked and not candidate.root:
+            decode_speed_pct, below_root = _decode_speed_against_root(
+                reproduction.recorded_value, candidates.baseline_values
+            )
         return CandidateCheck(
             candidate,
             {**measured, self._workload.conc: reproduction.value},
@@ -428,12 +478,14 @@ class FinalSelector:
             regressed.passed,
             regression_cases=regressed.cases,
             carried=regressed.carried,
-            gain_pct=gain_pct(reproduction.value, baseline),
+            gain_pct=gain_pct(reproduction.value, candidates.baseline_value),
             reproduction_pct=reproduction.reproduction_pct,
             refused_by=reproduction.refused_by,
             waived=reproduction.waived,
             cache_states_differ=reproduction.cache_states_differ,
             note=note,
+            decode_speed_pct=decode_speed_pct,
+            below_root=below_root,
         )
 
     async def _sweep(self, commit: str) -> TestResult | None:
@@ -460,9 +512,11 @@ class FinalSelector:
             speed = await self._gate.speed_gates()
             waived = (*tolerance, *(reason for reason in judgement.refused_by if reason in speed))
             refused_by = tuple(reason for reason in defects if reason not in speed)
-        value = judgement.recorded_value[self._metric]
+        recorded = judgement.recorded_value
         differ = judgement.cache_states_differ
-        return _Reproduction(not refused_by, accuracy, value, judgement.gain_pct, refused_by, waived, differ)
+        return _Reproduction(
+            not refused_by, accuracy, recorded[self._metric], judgement.gain_pct, refused_by, waived, differ, recorded
+        )
 
 
 BASELINE, OPTIMIZED = "baseline", "optimized"
@@ -794,6 +848,8 @@ __all__ = [
     "FrozenBaseUnusable",
     "BASELINE",
     "BELOW_REPRODUCTION_TOLERANCE",
+    "DECODE_SPEED_BELOW_ROOT",
+    "MB_DECODE_SPEED_FLOOR_PCT",
     "MB_REPRODUCTION_TOLERANCE_PCT",
     "MB_SWEEP_DEGRADATION_PCT",
     "NONE_PASSED",

@@ -192,7 +192,11 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   moves it (the same stack on GLM-5.3 TP4/EP4 gained +1.8% total per GPU at conc 4 and +7–14% at conc 8–16). The
   bar and guards are read from the code, so a resumed session judges by the current rule. The manifest records the
   objective, so a resumed session keeps it; the frontier, FINAL, the dashboard and `MB-report.md` all read that metric. A
-  `total_token_throughput` session writes no Recipe KB record: the KB partitions by workload, not objective.
+  `total_token_throughput` session writes no Recipe KB record: the KB partitions by workload, not objective. Under
+  `p50_interactivity`, FINAL also holds every candidate but the root to the root itself, as the guard holds each commit
+  only to its parent: one whose reproduction measures the decode speed more than 5% below the root's PRELUDE baseline,
+  or reports none, is not eligible (`decode_speed_below_root`, a fixed bound, not the noise band). When no candidate is
+  eligible, FINAL chooses none; it does not fall back to the root.
 - **Boot budget:** `--boot-budget-sec SECONDS` (a positive whole number, at most 21600, 6 h) is how long, at least, the
   server of a test may take to be ready, for a model whose checkpoint takes long to load. Without it, a test's timeout
   is 3600 s for `inferencex` and the trace window plus 3600 s for `agentx`, and a boot may take half of it. A budget
