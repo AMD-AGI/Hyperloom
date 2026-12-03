@@ -16,10 +16,10 @@ Endpoints (all GET unless noted):
 * ``/api/conversation?call_id=``: prompt/response of one LLM call.
 * ``POST /api/replay?t=&speed=&paused=``: move the replay clock.
 
-The Host header must name a loopback address or the bound host, so a page on
-another origin can't reach the server through DNS rebinding, and a POST that carries an Origin header must carry one
-of those hosts too, so a page on another origin can't move the replay clock. There is no authentication: a bind beyond
-loopback is announced and warned about at start-up.
+The Host header must name a loopback address or the bound address (not a wildcard one, which no client names), so a
+page on another origin can't reach the server through DNS rebinding, and a POST that carries an Origin header must
+carry one of those hosts too, so a page on another origin can't move the replay clock. Neither check is
+authentication, and there is none: a bind beyond loopback is announced and warned about at start-up.
 """
 
 from __future__ import annotations
@@ -106,7 +106,8 @@ class InspectorServer(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], watcher: Watcher) -> None:
         self.watcher = watcher
-        self.allowed_hosts = _LOOPBACK | {address[0]}
+        # No client names a wildcard address, so a wildcard bind serves loopback names: the port-forward case.
+        self.allowed_hosts = _LOOPBACK if _is_wildcard(address[0]) else _LOOPBACK | {address[0]}
         self.closing = False
         super().__init__(address, Handler)
 
@@ -291,18 +292,25 @@ def _is_loopback(host: str) -> bool:
 
 def _announce(host: str, port: int, session_dir: Path, mode: str) -> None:
     """Print where the Inspector listens; beyond loopback, warn that it has no authentication."""
-    wildcard = _is_wildcard(host)
-    where = f"all interfaces, port {port}" if wildcard else f"{host}:{port}"
-    url = f"http://{'<this host>' if wildcard else host}:{port}/"
-    listening = f"listening on {where} ({url})" if wildcard else url
+    if _is_wildcard(host):
+        listening = (
+            f"listening on all interfaces, port {port}; reach it through a port-forward at http://localhost:{port}/"
+        )
+        exposure = (
+            f"The Inspector listens on all interfaces, port {port}, and has no authentication. It serves a request "
+            "whose Host header names a loopback address, as a port-forward's does, and so serves this session's "
+            "prompts, logs and artifacts to any client on the network that sends `Host: localhost`: the Host check "
+            "guards against DNS rebinding and is not authentication."
+        )
+    else:
+        listening = f"http://{host}:{port}/"
+        exposure = (
+            f"The Inspector is bound to {host}:{port} and has no authentication: anyone who can reach that address can "
+            "read this session's prompts, logs and artifacts."
+        )
     print(f"Hyperloom Inspector ({mode}): {listening} for {session_dir}", flush=True)
     if not _is_loopback(host):
-        log.warning(
-            "The Inspector is bound to %s and has no authentication: anyone who can reach that address can read this "
-            "session's prompts, logs and artifacts. Unless that is intended, bind 127.0.0.1 and reach it with "
-            "`kubectl port-forward`.",
-            where,
-        )
+        log.warning("%s Unless that is intended, bind 127.0.0.1 and reach it with `kubectl port-forward`.", exposure)
 
 
 @dataclass(frozen=True)
