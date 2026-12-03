@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import socket
@@ -350,3 +351,22 @@ def test_a_failed_variant_s_error_comes_from_its_own_slot(session_dir):
     slots = {"v00_x_tp2": "ValueError: from x_tp2\n", "v01_tp2": "ValueError: from tp2\n"}
     _fail_variant(session_dir, "tp2", slots)
     assert _unit_errors(session_dir) == ["ValueError: from tp2"]
+
+
+def test_a_poll_that_fails_is_logged_once_and_shown_until_one_succeeds(session_dir, caplog, monkeypatch):
+    w = _live(session_dir)
+
+    def unreadable():
+        raise PermissionError(13, "Permission denied", "llm_calls.jsonl")
+
+    monkeypatch.setattr(w._llm_tail, "read_new", unreadable)
+    w._tick()
+    w._tick()
+    snap = w.snapshot(include_streams=False)
+    error = snap["run"]["watcher_error"]
+    assert error and "PermissionError" in error and {"level": "error", "text": error} in snap["badges"]
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING and r.exc_info]
+    assert len(warned) == 1, "logged with its traceback once, not on every tick"
+    monkeypatch.undo()
+    w._tick()
+    assert w.snapshot(include_streams=False)["run"]["watcher_error"] is None

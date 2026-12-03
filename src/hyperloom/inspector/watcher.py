@@ -197,6 +197,7 @@ class Watcher:
         self.tasks: list[dict] = []
         self.results: dict[str, Any] = {}
         self.unit_errors: dict[tuple[str, str], str | None] = {}
+        self.watcher_error: str | None = None
         self.journal_seen = 0
         self.artifact_index = artifacts_mod.ArtifactIndex()
         self._last_index = 0.0
@@ -215,10 +216,21 @@ class Watcher:
 
     def _run(self) -> None:
         while not self._stop.wait(self.poll_sec):
-            try:
-                self.poll()
-            except Exception:  # a bad read must never kill the watcher
-                log.debug("inspector: poll failed", exc_info=True)
+            self._tick()
+
+    def _tick(self) -> None:
+        """One poll of the watcher thread. A poll that fails is logged with its traceback once per distinct error and
+        shown as :attr:`watcher_error` (``run.watcher_error`` and an error badge) until a poll succeeds."""
+        error = None
+        try:
+            self.poll()
+        except Exception as exc:  # outermost loop of the watcher thread: logged, and shown in the snapshot
+            error = f"polling {self.session_dir}: {type(exc).__name__}: {exc}"
+            if error != self.watcher_error:
+                log.warning("inspector: %s", error, exc_info=True)
+        with self.lock:
+            if error != self.watcher_error:
+                self.watcher_error, self.version = error, self.version + 1
 
     def poll(self) -> None:
         with self.lock:
@@ -365,6 +377,7 @@ class Watcher:
             "pod_history": self.pod_history,
             "optimizer": self.optimizer_status(),
             "coordinator_db": {"path": str(self.db.path), "problem": self.db_problem, "error": self.db.error},
+            "watcher_error": self.watcher_error,
         }
 
     def optimizer_status(self) -> dict:
@@ -456,7 +469,7 @@ class Watcher:
                 "budget": derive.budget(summary),
                 "tasks": tasks,
                 "llm": derive.llm_summary(calls),
-                "badges": self._db_badges(),
+                "badges": self._error_badges(),
                 "artifact_count": len(artifacts),
                 "artifacts_cut_at": artifacts_mod.MAX_FILES if self.artifact_index.truncated else None,
                 "released": released,
@@ -465,10 +478,11 @@ class Watcher:
                 view["streams"] = {name: self.streams[name].upto(n) for name, n in released.items()}
             return redact(view)
 
-    def _db_badges(self) -> list[dict]:
-        """An error badge for each reason the session's database is not read: it is in a private ledger elsewhere, or
-        a read of it failed."""
-        return [{"level": "error", "text": why} for why in (self.db_problem, self.db.error) if why]
+    def _error_badges(self) -> list[dict]:
+        """An error badge for each reason what is shown may be stale: the session's database is in a private ledger
+        elsewhere, a read of it failed, or the last poll of the session failed."""
+        reasons = (self.db_problem, self.db.error, self.watcher_error)
+        return [{"level": "error", "text": why} for why in reasons if why]
 
     def delta(self, cursors: dict[str, int]) -> dict:
         """Stream items released since *cursors*; ``reset`` when the clock moved back past one."""

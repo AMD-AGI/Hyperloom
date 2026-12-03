@@ -74,7 +74,9 @@ reports an error badge saying that the tasks cannot be read, rather than an empt
 - **Run information**: model, GPU, TP/EP, workload, framework and stack fingerprint, budget, phase, baseline and best
   tok/s, start and resume history, and an error badge when the tasks cannot be read: the coordinator database is in
   another account's private ledger, or a query on it fails. The failure is logged with its traceback and appears as
-  `run.coordinator_db.error` in the snapshot until the table reads again.
+  `run.coordinator_db.error` in the snapshot until the table reads again. A poll of the session that fails (a session
+  file it may not open, say) is logged at WARNING with its traceback once per distinct error, and appears as
+  `run.watcher_error` and an error badge until a poll succeeds; what is shown meanwhile is the last good poll.
 - **Artifacts**: every file grouped by the node and task that produced it, read as JSON, JSONL, text and
   live-following logs, and a side-by-side diff of two text files. Profiler traces show metadata only.
   - JSON and JSONL are always parsed and masked by key, whatever `mode` a request asks for, and a diff of them
