@@ -74,8 +74,9 @@ reports an error badge saying that the tasks cannot be read, rather than an empt
   `run.coordinator_db.error` in the snapshot until the table reads again.
 - **Artifacts**: every file grouped by the node and task that produced it, read as JSON, JSONL, text and
   live-following logs, and a side-by-side diff of two text files. Profiler traces show metadata only.
-  - JSON and JSONL are always parsed and masked by key, whatever `mode` a request asks for; an unknown `mode` is a
-    400 error.
+  - JSON and JSONL are always parsed and masked by key, whatever `mode` a request asks for, and a diff of them
+    compares the masked documents (a JSON file pretty-printed in its own key order, a JSONL file row by row); an
+    unknown `mode` is a 400 error. A file that does not parse is shown, and diffed, as text.
   - A text window (`/api/artifact?offset=`) is whole lines, because a secret cut by the window's edge could not be
     masked: it may start before `offset`, and a `note` in the response says so. A line longer than 256 KiB is
     refused, not shown, and the `note` says so.
@@ -90,6 +91,8 @@ reports an error badge saying that the tasks cannot be read, rather than an empt
 - `POST /api/replay` (the replay clock) refuses a request whose `Origin` header names anything but `http` on an
   allowed host, so a page on another site cannot move it; a request without an `Origin` (`curl`) is accepted.
 - `.env*` files are never listed or served, and paths can't leave the session directory.
-- Everything it serves is redacted: secret-shaped keys and tokens are masked.
+- Everything it serves is redacted: secret-shaped keys and tokens are masked. Text shown cut short (an unparsed JSONL
+  row, a server log's first exception, a specialist turn's text and tool results) is masked before it is cut, so a
+  secret the cut runs through is still recognised.
 - Treat the Inspector as operator-only all the same: prompts and logs can hold sensitive content that redaction doesn't
   recognise.
