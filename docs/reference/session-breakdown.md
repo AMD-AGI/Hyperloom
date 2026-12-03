@@ -173,7 +173,7 @@ Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
 carries it, and a consumer that read the breakdown at CLOSE has to read it again
 for the sweep.
 
-The section is the schema `2.0` report, under the key breakdowns carried the
+The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
 fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths

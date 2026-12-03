@@ -43,7 +43,22 @@ host the CLI defaults to `session/` under the current directory instead. Prefer
 
 ---
 
-## Upgrading from 1.2.x
+## Upgrading from 1.2.0
+
+### Required: finish sessions started by 1.2.0 before upgrading
+
+The session database loses the `lane_capacity` and `round_events` tables, the
+`in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
+entries below say what replaces each), and there are no in-place migrations.
+`storage/coordinator.db` now records schema version 9, and `--resume-from`
+refuses a session an earlier release wrote before anything is read from its
+state or written to it, exit 2:
+
+```text
+ERROR: --resume-from coordinator.db is at schema version 8, older than this build's 9: sessions created before this release cannot be resumed. Finish the session under the build that started it, or start a new session.
+```
+
+`hyperloom recover` refuses such a session with the same reason.
 
 ### Required: removed flags
 
@@ -61,6 +76,16 @@ These flags are rejected with `unrecognized arguments`:
   `--implementation`, `--abi` and `--platform`: name the image's interpreter
   and platform with `--wheel-target` instead, for example
   `--wheel-target cp314-manylinux_2_28_x86_64`.
+* `--phase-budget-sweep-pct` and `--conc-sweep-total-budget-sec` (the SWEEP
+  phase is gone): drop them. See
+  [`SWEEP` is renamed `CYCLE_END`](#required-sweep-is-renamed-cycle_end-and-runs-no-concurrency-sweep).
+* `--plug-profile`, `--manifest`, `--plug` and `--plug-config` (the plug
+  kernel is removed): drop them.
+
+`python -m hyperloom.measure.consistency` and
+`python -m hyperloom.measure.consistency_resume`, the local-versus-hosted
+consistency check, are removed and fail with `No module named`; nothing in
+Hyperloom runs them, so drop any script that does.
 
 A campaign spec may keep `multibranch.make_before_break`, which is ignored with a
 warning. Where the grant fits three or more tests, a hosted session now runs one more
@@ -154,7 +179,7 @@ one it acted on.
 The schema stays `v6.1`, but `critic_review` on a phase or framework proposal
 no longer carries `variants`. A `review_verdict` rules on a proposal with one
 `verdict`; its per-variant `verdict_map` form had no producer and is now
-rejected as a `review_verdict` with no `verdict`. 1.2.x wrote `variants` as an
+rejected as a `review_verdict` with no `verdict`. 1.2.0 wrote `variants` as an
 empty list on every reviewed phase proposal. Consumers that read it should stop.
 
 ### Required: `state.json` drops the policy denial log
@@ -162,8 +187,7 @@ empty list on every reviewed phase proposal. Consumers that read it should stop.
 `state.json` no longer carries `policy_denial_history` or
 `policy_denial_streak`, the Orchestration prompt no longer has a
 `=== Recent policy denials ===` block, and the `why_denied` context tool is
-removed. A session written by an earlier release still resumes: the two keys
-are dropped on load. A denial is still recorded where it was read from before:
+removed. A denial is still recorded where it was read from before:
 as a `policy_denied` observation in the denied agent's inbox, as a `denials`
 row on the phase event in `session_breakdown.json`, and as a
 `PolicyGate denied intent` warning in the log. Anything that read the two
@@ -189,6 +213,13 @@ Do these first:
   reads `CRITIC_WEB_TOOLS_ENABLED`, and the `web` packaging extra
   (`markdownify`, `cachetools`) is removed, so drop `web` from any install
   command that names it.
+* Drop the Critic's knowledge-base settings, which are no longer read:
+  `CRITIC_KB_CLIENT_MODE`, `KB_BASE_URL`, `KB_READ_ENABLED`,
+  `KB_WRITE_ENABLED`, `KB_TIMEOUT_MS`, `KB_RETRY_MAX`, `KB_DEAD_LETTER_DIR`,
+  `KB_SERVICE_TOKEN`, `CRITIC_PRIOR_CACHE_TTL_SECONDS`,
+  `CRITIC_KB_PRIOR_LIMIT`, `CRITIC_KB_BREAKER_THRESHOLD` and
+  `CRITIC_KB_BREAKER_COOLDOWN_SECONDS`. `optimize` no longer exits 2 on an
+  unknown `CRITIC_KB_CLIENT_MODE`, or on `live` without `KB_BASE_URL`.
 * Stop calling `python -m hyperloom.agents.critic.runtime.cli`: the
   `hyperloom.agents.critic` package is deleted.
 * Finish in-flight sessions under the build that started them: resuming a
@@ -211,7 +242,7 @@ What a proposal and a specialist deliverable now do:
 * Nothing waits for a review. Orchestration queues every action with a
   `delegate`, which passes PolicyGate and the admission chain and is queued in
   the same step, announced by a `task_queued` event. The `propose_action`
-  intent, which 1.2.x held until the Critic ruled, is removed: see
+  intent, which 1.2.0 held until the Critic ruled, is removed: see
   [`propose_action` is removed](#required-propose_action-is-removed-and-delegate-queues-every-task).
 * When a specialist finishes with a patch or a routable artifact, or an
   ENABLEMENT round finishes with a config-only deliverable, the Coordinator
@@ -265,7 +296,7 @@ Update anything that matches on the following, which no longer occur:
 
 Three observations are renamed:
 
-| 1.2.x | Now |
+| 1.2.0 | Now |
 |---|---|
 | `specialist_patch_autosubmitted_for_review` | `specialist_patch_integrate_queued` |
 | `framework_config_autosubmitted_for_review` | `enablement_config_integrate_queued` |
@@ -300,6 +331,170 @@ A session no longer writes `critic-workdir/`, `critic-session-memory/`,
 `reports/trace/llm_calls.jsonl` has no `component=critic` rows and no
 `reviewed_msg_ids` key, and the trajectory ledger has no `proposal` event type.
 
+### Required: pass `--workspace-path` to `tracelens_analysis`
+
+`python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis` now
+requires `--workspace-path` and exits 2 without it; it no longer falls back to
+`$USER_DATA_PATH`, `$WORKSPACE_PATH` or the workspace root. Scripts that run
+the tool directly must pass the root its output lands under
+(`<workspace_path>/kernel-agent/runs/<session_id>/`); the optimizer's
+`trace_analyze` step already passes the session directory.
+
+### Required: the multi-branch image check is removed
+
+A multi-branch session no longer checks the rule pack's facts against its
+environment before PRELUDE.
+
+`HYPERLOOM_IMAGE_CHECK` is no longer read and is silently ignored, so drop it:
+`strict` no longer stops a session before PRELUDE, and a value that is no mode
+is no longer refused as a usage error.
+
+`python -m hyperloom.common.outside_facts.image_check` is removed. A session no
+longer writes the `image_check` field of `MB-manifest.json` or
+`MB-reports/image_check.json`; consumers that read them should stop. A manifest
+an earlier session wrote with the field still reads.
+
+A rule pack named by `HYPERLOOM_RULE_PACK` must drop the `image_check` block of
+every entry: a pack that keeps one fails every import of
+`hyperloom.common.outside_facts` with `RulePackError`. The shipped pack
+no longer holds `aiter_merged_view`; see
+[a rule pack of your own](#required-a-rule-pack-of-your-own-follows-the-shipped-pack).
+
+### Required: a rule pack of your own follows the shipped pack
+
+A rule pack named by `HYPERLOOM_RULE_PACK` is checked when
+`hyperloom.common.outside_facts` is imported, so a pack that misses an entry
+the code reads fails every command. The shipped pack moves from version 24 to
+29. Start again from it, or make these changes to your own:
+
+* Drop the `image_check` block of every entry (see above).
+* Name `llamacpp` under `upstream_pr_repos` (the shipped pack maps it to
+  `ggml-org/llama.cpp`).
+* Add `component_layout_llamacpp`, `llamacpp_backend_ops_bench`,
+  `native_serving_llamacpp`, `native_request_timing_llamacpp` and
+  `native_speculative_stats_llamacpp`: without one, the import fails with
+  `has no entry '<name>', which the code reads`.
+* `kernel_knob` entries are optional. `sglang_cuda_graph_decode_bs`,
+  `forge_rel_norm_err` and the `kernel_tune` entries are no longer read.
+
+### Required: stop the local Ray head and end running sessions
+
+A single-node `hyperloom optimize` no longer uses Ray: serving rounds and GPU
+specialists run as local subprocesses, and GPU specialists get their GPUs from
+the session's GPU pool. The installer no longer installs Ray or starts a Ray
+head, and preflight no longer checks Ray. A head that an earlier installer
+started keeps running until you stop it, so run this once on each host or
+container that ran an earlier version:
+
+```bash
+ray stop --force
+```
+
+There is no migration for a session in flight: end running `optimize` sessions
+before upgrading. These environment variables are no longer read and can be
+removed from `.env` and launchers: `INFERENCE_OPTIMIZER_RAY_EXEC`,
+`INFERENCE_OPTIMIZER_RAY_GPU_PENDING_LIMIT`,
+`INFERENCE_OPTIMIZER_RAY_SERVING_PRIORITY`,
+`INFERENCE_OPTIMIZER_RAY_ROUND_WAIT_SEC`, `INFERENCE_OPTIMIZER_RAY_NUM_GPUS`,
+`INFERENCE_OPTIMIZER_RAY_SPECIALIST_SCHED_TIMEOUT_SEC`,
+`HYPERLOOM_RAY_{CONNECT_PROBE,READY,STATUS,STOP,INIT}_TIMEOUT_SEC`,
+`HL_RAY_HEAD_PORT`, `RAY_MIN_NOFILE`, `RAY_VERSION`, `RAY_NUM_GPUS` and
+`SKIP_RAY_START`. The failure classes `ray_round_unplaced`,
+`ray_cluster_infeasible` and `ray_actor_error` and the return codes -913 and
+-916 no longer occur, and `session_breakdown.json` no longer reports the
+conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
+Multi-node runs (RayJob through the Ray Dashboard) are unchanged.
+
+### Required: name the session package destination if you collect it from `/workspace`
+
+With `HYPERLOOM_SESSION_PACKAGE_DEST` unset, `hyperloom optimize` and
+`hyperloom recover` write the session package and its loose copies to
+`<session dir>/archive/` instead of `/workspace`. A deployment that collects
+the package from `/workspace`, such as a sandbox that syncs that directory,
+exports `HYPERLOOM_SESSION_PACKAGE_DEST=/workspace` in the environment the
+two commands inherit.
+
+### Required: set `HYPERLOOM_RUNNER_GPU_CARD` on a hosted multi-branch app host
+
+A hosted multi-branch session reads its card from the recording of
+`amd-smi static --json` that `HYPERLOOM_RUNNER_GPU_CARD` names on the app host,
+and stops before any test when the variable is unset or the recording
+describes no one kind of card. Upgrade the app and its runners together: a
+runner of an earlier build refuses the new measurement sheet with
+`spec.hardware: unknown key 'card'`. See
+[Run hosted multi-branch on a new cluster](../how-to/hosted-multibranch-new-cluster.md).
+
+### Required: the DeepSeek Harness gateway answers Anthropic Messages
+
+The DeepSeek Harness now reaches its gateway through the `llm-pi-ai` route. It
+drops a trailing `/v1` from `OPENAI_BASE_URL` and posts to
+`<root>/v1/messages`, so the gateway must answer Anthropic Messages requests
+there; a gateway that answers only the OpenAI protocol no longer works. With
+`HYPERLOOM_DSH_MAX_TOKENS` unset, a request's output cap is 128000.
+
+### Required: forge-loop options and campaigns from 1.2.0
+
+* `kernelforge forge-loop --merge-stacking`, `--specialist-probe` and
+  `--specialist-probe-{max,budget-sec,scratch-root}` are removed; passing one
+  is an error. `FORGE_SPECIALIST_PROBE*` and `FORGE_PREFLIGHT_PROFILE_TIMEOUT`
+  are no longer read.
+* `--resume` does not resume a campaign started by 1.2.0: its
+  `run_state.json` carries fields the loader rejects. Finish the campaign on
+  the build that started it.
+* A driver needs no `--profile-run` mode. `rocpc_profile.py --driver` is
+  removed: pass the command to profile after `--`.
+* `kernelforge export-runs` no longer emits `plan_file`, `plan` or
+  `analysis_report`, and writes one unit per round. Experiences collected
+  from now on carry a new `schema_ref`.
+
+### Required: a kernel-rewrite-controller handoff names its repositories
+
+`kernelforge kernel-rewrite-controller --handoff-dir DIR` now requires
+`DIR/repositories.json`: `{"repositories": ["<absolute Git top-level>", ...]}`
+with at least one entry, and optionally `"served_trees": {"<repository>":
+"<installed package directory>"}`. The controller edits only those
+repositories and refuses a task that names any other. Hyperloom writes the
+file itself; add it to a handoff you build by hand.
+
+### Recommended: expect specialists under bubblewrap after reinstalling
+
+`install.sh` now installs `bubblewrap` with apt when `bwrap` is missing and
+the install runs as root. On a local host that had no `bwrap`, specialists then
+run in the bubblewrap sandbox, as they already do wherever `bwrap` works: each
+reaches only the LLM endpoints and MCP servers its launch names. A Codex
+orchestration run on a host where `bwrap` cannot create the sandbox now stops
+at preflight with exit 2: install bubblewrap, run the container with
+`--cap-add SYS_ADMIN --security-opt apparmor=unconfined`, or set
+`HYPERLOOM_CODEX_SANDBOX_MODE=bypass`.
+
+### Recommended: drop variables the optimizer no longer reads
+
+These are no longer read and are silently ignored, so drop them:
+
+* `SWEEP_VARIANT_TIMEOUT_SEC`: it bounded the replay of a GEAK candidate on
+  GEAK's own harness, which is removed; only an InferenceSuite round can
+  promote a GEAK candidate.
+* `INFERENCE_OPTIMIZER_FA_KB_PATH`, `HL_HONEST_E2E`,
+  `HL_CONFIRM_SOURCE_IMPORTED` and `HL_CONFIRM_SOURCE_IMPORTED_STRICT`. The
+  framework lessons ledger (`lessons.jsonl` under the framework KB) is neither
+  written nor read; no KEEP is downgraded with `source_not_confirmed_imported`,
+  so match `error_class` `patch_outside_served_roots` instead.
+
+### Recommended: the model gate no longer refuses models by name
+
+`hyperloom optimize` still refuses a model whose input is broken (a corrupt
+`config.json`, missing tokenizer files, an adapter without base weights and the
+like), but no longer refuses model types or architectures from hand-kept lists
+(`model_config_incompatible` / `unsupported_model_arch`). Such a model now
+boots, and the baseline fails with the framework's own error if it cannot
+serve it. A launcher that relied on the gate to skip a model skips it itself.
+
+### Recommended: accept `inference-suite-report/3`
+
+`report.json` is written as `inference-suite-report/3`, with
+`agentx.dataset_cache_hit`. A script that checks the schema string must accept
+it; `/1` and `/2` reports still read.
+
 ### Required: `SWEEP` is renamed `CYCLE_END` and runs no concurrency sweep
 
 The phase between `KERNEL_AGENT` and `CLOSE` is now `CYCLE_END`. It integrates
@@ -309,9 +504,9 @@ dispatches a `conc_sweep` task. Update anything that matches on the old names:
 * The phase is `CYCLE_END` in `state.json`, `phase_history` and
   `session_breakdown.json`.
 * It has no phase budget and no budget flag: the session budget alone gates it.
-  The SWEEP budget flag is rejected with `unrecognized arguments`, and so is
-  `--conc-sweep-total-budget-sec`. The share SWEEP held moves to the
-  optimisation phases: `FRAMEWORK_AGENT` defaults to 0.40 and `KERNEL_AGENT` to
+  `--phase-budget-sweep-pct` is rejected with `unrecognized arguments`, and so
+  is `--conc-sweep-total-budget-sec`. The share SWEEP held moves to the
+  optimization phases: `FRAMEWORK_AGENT` defaults to 0.40 and `KERNEL_AGENT` to
   0.50, what a session with the sweep off already ran with.
 * Its exit is `cycle_end_done` (also the stop reason when no further cycle
   runs); the SWEEP stop reasons no longer occur.
@@ -338,12 +533,26 @@ The sweep also adds its report to `session_breakdown.json` as the top-level
 `conc_sweep_summary`, rewritten after every point. A consumer that read the
 sweep from the `conc_sweep` timeline event reads it there instead, and has to
 read the breakdown again after CLOSE to see it. The key is the one breakdowns
-carried the sweep under before #1455, but the section is the schema `2.0`
+carried the sweep under before #1455, but the section is the schema `2.1`
 report: its point rows, `comparison` and `summary` keep their fields, while its
 header names the ladder `concs`, drops the budget keys, `was_skipped` and the
 report paths, and adds `partial`, `in_progress` and `cancelled` to `status`.
 Both lineages' shapes are in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
+
+The sweep's points are no longer a fixed ladder. In 1.2.0 a fixed workload
+swept `256,128,64,32,16,8,4,2` (an MLPerf one `1,4,8,10,14,20,28`) unless
+`--conc-sweep-concs` named others; now the points are those of the InferenceX
+arm the base came from, each launched as the recipe launches that
+concurrency, and a session whose base is a cookbook, the default table or a
+`--reference-script` is skipped as `no_sweep_points` unless
+`--conc-sweep-concs` names them. `--conc-sweep-concs` replaces the recipe's
+points. The sweep is now on by default for native AgentX sessions, and is
+skipped for multi-node sessions (`multi_node`) and the MLPerf AgentX backend
+(`mlperf_backend`). A session whose frozen InferenceX base predates
+per-concurrency launches is skipped as `no_source_launches`. A
+`conc_sweep_summary.json` of an earlier schema is set aside as
+`conc_sweep_summary.<version>.json` and its points are measured again.
 
 ### Required: the hosted application image's `Dockerfile` and `build.sh` are removed
 
@@ -568,8 +777,7 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * `state.json`: `last_trace_analyze` no longer has `task_groups` or
   `skipped_kernels_top`, its hot-kernel rows drop `kernel_contract`,
   `patch_strategy` and the `vendor_playbook_*` fields, and a queued kernel
-  integration drops `legacy_task_group_keys`. A session written by an earlier
-  release still resumes: the retired keys are ignored.
+  integration drops `legacy_task_group_keys`.
 * mori EP dispatch and combine kernels are classified like any other row, by
   the source the trace resolved for them. They are compiled bindings, so they
   come out `reusable_native_kernel: false` and no longer hold
@@ -578,26 +786,11 @@ only to fill the removed `kernel_params` and `kernel_contract`.
 * The wheel no longer ships
   `hyperloom/orchestrator/trace_analysis/vendor_operator_playbooks.json`.
 
-### Required: finish sessions started by 1.2.x before upgrading
-
-The session database loses the `lane_capacity` and `round_events` tables, the
-`in_reply_to` column of `events` and the `bringup_round` rows of `leases` (the
-entries below say what replaces each), and there are no in-place migrations.
-`storage/coordinator.db` now records schema version 9, and `--resume-from`
-refuses a session an earlier release wrote before anything is read from its
-state or written to it, exit 2:
-
-```text
-ERROR: --resume-from coordinator.db is at schema version 8, older than this build's 9: sessions created before this release cannot be resumed. Finish the session under the build that started it, or start a new session.
-```
-
-`hyperloom recover` refuses such a session with the same reason.
-
 ### Recommended: stop matching the `role` and `custom_specialist_only` denial rules
 
 A `policy_denied` observation, and the `denials` row it becomes on a phase
 event in `session_breakdown.json`, no longer carries rule `role` or rule
-`custom_specialist_only`. Neither could fire in 1.2.x once Orchestration was
+`custom_specialist_only`. Neither could fire in 1.2.0 once Orchestration was
 the only agent taking turns: `role` refused an unknown agent or an intent type
 outside an agent's set, and Orchestration's set was every intent type;
 `custom_specialist_only` refused Orchestration's `specialist`, `explore` and
@@ -669,26 +862,26 @@ Five behaviours change at the edges:
   repeats the same query later in that tick. If the reconciler's query fails
   on a database error, the reclaim is retried on the next tick instead of
   later in the same one. The failure charged for such a task (`error_class`
-  `dead_holder_reaped`) ends `task reclaimed by the reconciler`; 1.2.x ended
+  `dead_holder_reaped`) ends `task reclaimed by the reconciler`; 1.2.0 ended
   it `task reclaimed by dead_holder_pump`.
 * A delegate whose key names a task another author created is answered like
   any other repeated key: with `duplicate_idempotency_key` or
   `duplicate_idempotency_key_running`, or with a new task under
-  `<key>-retry<n>` when the earlier one ended unmeasured. 1.2.x raised
+  `<key>-retry<n>` when the earlier one ended unmeasured. 1.2.0 raised
   `idempotent task dispatch_class mismatch`, recorded as a
   `handle_intent_exception` observation. The existing task keeps the dispatch
   class it was created with.
 * `get_inbox` shows the text of Orchestration's own `alert` as it was written;
-  1.2.x rewrote prompt-structure markers in it. Orchestration is the only
+  1.2.0 rewrote prompt-structure markers in it. Orchestration is the only
   author of an `alert`, and its own rows are not part of the inbox it is sent
   each turn.
 * A baseline result whose `output_throughput` is a numeric string anchors as
-  the number it spells. 1.2.x admitted such a result to promotion and then
+  the number it spells. 1.2.0 admitted such a result to promotion and then
   recorded it `discarded`, neither anchoring it nor counting a failure. The
   optimizer's own executors report the throughput as a number.
 * A `claude-agent-sdk` that lacks `tool` or `create_sdk_mcp_server` ends
   `hyperloom optimize` at start-up with `claude_agent_sdk loaded but missing
-  ...`. 1.2.x started the session without the `emit_intent` tool, and it ended
+  ...`. 1.2.0 started the session without the `emit_intent` tool, and it ended
   later on turns that emitted no intent. Every SDK the `llm` extra allows
   (`>=0.2.110`) has both.
 
@@ -718,7 +911,7 @@ report and in the crash-safe one. `optimization_stack_len` stays.
 `storage/coordinator.db` no longer has a `lane_capacity` table. The capacity of
 `research_lane` is the session's `--research-lane-capacity`, held in
 `state.json` as `research_lane_capacity`; every other lane admits one holder.
-Editing the table during a session, which 1.2.x read on every lease, no longer
+Editing the table during a session, which 1.2.0 read on every lease, no longer
 changes a capacity.
 
 The Orchestration prompt changes with them:
@@ -727,7 +920,7 @@ The Orchestration prompt changes with them:
   is gone.
 * `elapsed=` in the `=== Time budget ===` block is the time the session has
   been charged across every run of it, so `elapsed` plus `remaining` is the
-  budget on a resumed session. 1.2.x printed the time since the current
+  budget on a resumed session. 1.2.0 printed the time since the current
   process started next to a `remaining` that already counted earlier runs.
 * The `=== Shared session state ===` block has no `params_no_promote_streak=`
   or `gain_gated_action_count=` line, and the first line under
@@ -736,7 +929,7 @@ The Orchestration prompt changes with them:
 
 Six behaviours change:
 
-* No `<workload>#explore_plateau` gap is created. 1.2.x added it to
+* No `<workload>#explore_plateau` gap is created. 1.2.0 added it to
   `state.json` `gaps`, the `=== Current gaps ===` block, `get_gaps` and the
   `remaining_gaps` of a published recipe after three explore tasks in a row
   set no new `current_best` and none of the last five recorded winners had a
@@ -744,10 +937,10 @@ Six behaviours change:
   `attempts`, and the plateau advisory still reports it.
 * A research-scout task's `params` have no `seen_pr_ids`; the specialist was
   never shown them. Its `already_proven` list names the warm recipe's proven
-  items and the explore variants on `optimization_stack`; 1.2.x listed every
+  items and the explore variants on `optimization_stack`; 1.2.0 listed every
   winner an explore round reported, adopted or not.
 * FRAMEWORK candidate discovery drops a proposed pull request as already known
-  only when an earlier discovery batch holds it. 1.2.x also dropped one whose
+  only when an earlier discovery batch holds it. 1.2.0 also dropped one whose
   URL a research hint gave as its `source`, a specialist proposal cited in
   `pr_evidence` or `source_evidence`, or a specialist listed in the `research`
   block of its result (`prs_fetched`, `pr_diffs_read`, `nvidia_refs`), so a
@@ -756,14 +949,14 @@ Six behaviours change:
   longer says the Coordinator de-duplicates by pull-request id.
 * The `trigger` block of the enablement event in `session_breakdown.json`
   reports `observed_accuracy: null` when the failed baseline eval scored
-  nothing (an `eval_runtime_failure`, for example). 1.2.x reported `0.0`.
+  nothing (an `eval_runtime_failure`, for example). 1.2.0 reported `0.0`.
 * A queued task that still holds a row on a lane it needs is dispatched; the
-  lease refreshes its row. 1.2.x counted the task's own row against the lane
+  lease refreshes its row. 1.2.0 counted the task's own row against the lane
   and left it queued on every pass. Two tasks that need the same lane, or
   lanes that exclude each other, still never run together.
 * `explore_search.rejected` is removed as well (see the section on a task's
   result below), so a variant that a later round measures KEEP has one row,
-  its `tested` row, and that row says KEEP. In 1.2.x its `rejected` row
+  its `tested` row, and that row says KEEP. In 1.2.0 its `rejected` row
   stayed behind whenever the KEEP came from a stack-revalidation round.
 
 The log no longer prints `depth: aggregated N new research reference(s) into
@@ -781,14 +974,14 @@ keeping a record of it.
   `last_discarded_escalate_hint_ts`. `pending_escalate_hint` stays, and is
   empty after every phase transition, as before.
 * The Orchestration prompt has no `=== Discarded escalation hint (advisory)
-  ===` section. 1.2.x showed it for one turn after a phase transition dropped
+  ===` section. 1.2.0 showed it for one turn after a phase transition dropped
   a pending hint, and asked for the hint to be sent again. By then the session
   had left the phase the hint was about, so a re-sent `skip_to_kernel` was
   denied (`escalate_hint_phase`); and the section also reported a
   `skip_to_sweep` the Coordinator had set itself as Orchestration's own. The
   Phase block reports the transition.
 * `escalate_strategy_change{next_action_hint='skip_to_sweep'}` from
-  Orchestration is denied with rule `escalate_hint_not_in_vocab`. 1.2.x
+  Orchestration is denied with rule `escalate_hint_not_in_vocab`. 1.2.0
   accepted it in every phase, and in FRAMEWORK_AGENT it ended the phase with
   no round run, which `skip_to_kernel` does not. The Coordinator still sets
   `skip_to_sweep` itself when a custom-specialist-only cycle
@@ -810,7 +1003,7 @@ keeping a record of it.
 number of seconds. `INFERENCE_OPTIMIZER_LLM_RETRY_ATTEMPTS`, `_BASE_S`,
 `_MAX_S`, `_MULT` and `_JITTER_S` must be a non-negative finite number. Any
 other value ends `hyperloom optimize` with an `EnvValueError` that names the
-variable, when the Orchestration backend is built at start-up. 1.2.x logged a
+variable, when the Orchestration backend is built at start-up. 1.2.0 logged a
 warning and ran on the default, so a session could run to its end on a
 timeout its operator had not set. Unset and blank still mean the default, and
 `INFERENCE_OPTIMIZER_LLM_RETRY_ATTEMPTS=0` still means one attempt.
@@ -827,7 +1020,7 @@ a JSON string, or its `payload` as one.
 
 An `emit_intent` call is now decided once. The tool validates the input,
 keeps the intent it validated, and answers `ok`; the Coordinator routes
-exactly those intents after the turn. 1.2.x answered the call from the tool
+exactly those intents after the turn. 1.2.0 answered the call from the tool
 and then read the intents a second time out of the message stream with a
 looser rule, so three inputs were answered with an error and routed anyway: a
 whole input sent as a JSON string, a `payload` sent as a JSON string, and an
@@ -849,7 +1042,7 @@ What a deployment behind such a gateway sees after upgrading:
 * The 50th turn in a row without an intent writes one high-severity
   `no_intent_streak` observation and stops the session with
   `stop_reason=backend_unhealthy`. There is no time limit of its own: the
-  session ends after the time those 50 turns take. 1.2.x ran every intent of
+  session ends after the time those 50 turns take. 1.2.0 ran every intent of
   such a session, some of them twice.
 
 What to do: route the Anthropic side (`ANTHROPIC_BASE_URL`) through a gateway
@@ -887,10 +1080,16 @@ Checks that refused an intent for its shape, or that repeated a decision
 another component owns, are removed. Each input is now handled by the code
 that acts on it, and none of them is recorded as a failed action.
 
+* A delegated Coordinator-managed action (`roofline`, `profile`,
+  `replay_warm_recipe`, `targeted_build`, `kernel_agent`), or a tool name sent
+  as an action, is denied with rule `phase_incompatible` and a hint listing
+  what the phase offers. Match that instead of `coordinator_managed_action`,
+  or `tool_whitelist_role` for an action (a kernel request still gets
+  `tool_whitelist_role`). `request_role` no longer occurs.
 * `send_message` is never denied with rule `payload`. A blank `topic` is
   stored under `observation`, as an unknown topic already was. A `to` that is
   an empty string or an empty list broadcasts. Any other `to` is addressed as
-  written: one message per list entry, each name converted to a string. 1.2.x
+  written: one message per list entry, each name converted to a string. 1.2.0
   denied a blank topic, and a `to` that was neither a non-empty string nor a
   non-empty list of them.
 * `prune_branch` is never denied with rule `prune_scope`. `scope='family'`,
@@ -919,7 +1118,7 @@ that acts on it, and none of them is recorded as a failed action.
   `not validating` warning in the log. A current one still restamps
   `cumulative_gain_validated`, which is where a lower re-measurement shows.
 * The Claude backend keeps every `emit_intent` call of a turn that was
-  answered `ok`. 1.2.x dropped a call whose input arrived in Claude Code's
+  answered `ok`. 1.2.0 dropped a call whose input arrived in Claude Code's
   `__unparsedToolInput` wrapper when the turn had already carried the same
   intent, and logged `claude fallback intent deduped`. The wrapper is still
   accepted when it holds one JSON object.
@@ -930,6 +1129,10 @@ Orchestration's read-only context server no longer mounts five tools. Four
 returned a block every turn's prompt already carries, and the fifth returned a
 file the prompt now names. A model that calls one gets a tool error inside its
 turn; no session state changes.
+
+`get_proposal_scores` (with the advisory proposal scorer) and `why_denied`
+(with the policy denial log) are removed as well, so an `--orch-prompt` that
+names either needs the same change.
 
 | Removed tool (`mcp__inference_optimizer_context__...`) | Where the same content is |
 |---|---|
@@ -955,7 +1158,7 @@ turn; no session state changes.
   `last_trace_analyze.analysis_md_path`. The new
   `last_trace_analyze.has_analysis_md` is `true` when that file held anything
   at the time the roofline was recorded, and `false` for a report that was
-  missing or empty, which 1.2.x stored as an empty `analysis_md_text`.
+  missing or empty, which 1.2.0 stored as an empty `analysis_md_text`.
 * In the session-state block, the `analysis_md=` line of a session with a
   TraceLens snapshot ends `Report file: <path>` where it named the tool.
   Before the first snapshot the line said that `roofline` and `profile` could
@@ -986,14 +1189,14 @@ changes what the Coordinator admits or dispatches:
 ### Recommended: stop reading the pruning counts; the session database keeps every row
 
 The Coordinator no longer deletes anything from `storage/coordinator.db`.
-1.2.x deleted rows on every maintenance pass (every 30 minutes) and at the
+1.2.0 deleted rows on every maintenance pass (every 30 minutes) and at the
 start of each macro-cycle: the rows of `events` older than the newest 5,000,
 except a `proposal` the Critic had not ruled on yet, and every `succeeded` or
 `cancelled` row of `tasks` but the 2,000 most recently updated.
 
 The 5,000 counted events of every topic, so in a session that wrote more, the
 deleted rows included `delegated_result`, the record of what each task
-returned. In 1.2.x `--resume-from` read those rows to replay a KEEP whose
+returned. In 1.2.0 `--resume-from` read those rows to replay a KEEP whose
 promotion a crash interrupted, and `reports/final.json` counts them: such a
 session resumed without its earlier results and reported only its newest
 events.
@@ -1007,7 +1210,7 @@ action could have been queued a second time.
 * A session that runs for about three days or longer is packaged without its
   database. The must-ship files of a session package share a ceiling of 64 MB,
   and `storage/coordinator.db` is left out once it is larger than that. In
-  1.2.x the two limits kept the file under the ceiling (it levelled off near
+  1.2.0 the two limits kept the file under the ceiling (it levelled off near
   54 MB at the row sizes of one recorded session); at 20 MB a day it now
   passes 64 MB on the fourth day. The package says so: `PACKAGE_MANIFEST.json`
   has `complete: false`, `truncated: true` and `reserved_overflow: true` and
@@ -1023,7 +1226,7 @@ action could have been queued a second time.
   {...}` line of the log and from the payload of the `cycle_soft_restart`
   observation. Stop parsing them; the other keys are unchanged.
 * `event_counts_by_topic` and the highlights of `reports/final.json` and
-  `reports/final.md` are taken from the newest 10,000 events. In 1.2.x they
+  `reports/final.md` are taken from the newest 10,000 events. In 1.2.0 they
   covered what the last pass had left: the newest 5,000 events and those
   written since.
 * `hyperloom session events --all` counts every event of the session, where it
@@ -1101,7 +1304,7 @@ In `reports/`:
 
 * Each `delegated_result` entry of `highlights` in `final.json` has the
   three-key payload above, and its `summary` is `kind=<kind> state=<state>`.
-  1.2.x embedded the whole result in `payload` and ended the summary with
+  1.2.0 embedded the whole result in `payload` and ended the summary with
   `tput=` and `decision=`.
 * The stop report of a `baseline_failed` session (`failure_summary` in
   `final.json`) is built from `last_baseline`, which holds the same fields as
@@ -1116,14 +1319,14 @@ In `reports/`:
   When the round was booked while an Orchestration turn was running, the
   exception is only the log line `turn_pump: the dispatcher pump beside a
   reactor turn raised; paused until the turn ends`, with its traceback, and
-  nothing is written to `state.json`. 1.2.x logged it at debug level and
+  nothing is written to `state.json`. 1.2.0 logged it at debug level and
   kept the copy in `state.json`.
 
 In `session_breakdown.json`, `outcome.stage_reached` of a session that ended in
 PRELUDE with no typed timeline event no longer counts a `profile` task that
 failed, which PRELUDE runs in place of the roofline under
 `--no-enable-roofline`: a session whose only profile failed reports the stage
-before it (`warm_replay` or `baseline`), where 1.2.x reported `profile` from
+before it (`warm_replay` or `baseline`), where 1.2.0 reported `profile` from
 the failed attempt's row. A roofline that failed is still reported as
 `roofline`, from `roofline_failure_streak`.
 
@@ -1142,9 +1345,9 @@ What Orchestration reads changes with them:
   `last_gemm_tuning=` stay. The first line under `explore_search=` has no
   `rejected=N`.
 * The `=== Acceptance threshold (advisory) ===` block lists each measured
-  variant once. 1.2.x listed every variant that was not a KEEP twice, and
+  variant once. 1.2.0 listed every variant that was not a KEEP twice, and
   listed the warm recipe's failed rows that carried a gain.
-* `get_failure` returns any packet of the session. 1.2.x answered `not in
+* `get_failure` returns any packet of the session. 1.2.0 answered `not in
   memory` for all but the 30 newest and named the file to read.
   `get_variant_failures` lists from the same files, newest first, up to
   `top_k` (50 at most), so it also reaches past the 30 newest.
@@ -1160,7 +1363,7 @@ What Orchestration reads changes with them:
 Four behaviours change on `--resume-from`:
 
 * A KEEP whose promotion a crash interrupted is adopted from the task row and
-  the `pending_integrate` sentinel alone. This is where 1.2.x looked second;
+  the `pending_integrate` sentinel alone. This is where 1.2.0 looked second;
   it first searched every `delegated_result` event for a `kept` result. The
   row is written before the event and holds the same result, so the same
   KEEPs are adopted, and one whose event was never written is too. The
@@ -1180,13 +1383,13 @@ Four behaviours change on `--resume-from`:
   `hyperloom KEEP`), and nothing in the new state records them:
   `optimization_stack` starts empty, no stack rebench is queued, the next
   baseline is measured on a tree that carries them, and the recipe the
-  session publishes has no step for them. 1.2.x adopted them again from the
+  session publishes has no step for them. 1.2.0 adopted them again from the
   event log and queued a rebench of the stack. Put the framework tree back
   to what it was before the session before you pass `--reset-state`; the
   `optimization_stack` of the backup `state.json.preReset.<unix time>` lists
   what was kept. Otherwise the new baseline includes those patches.
 * A database error while the open integrate window is read ends the start-up
-  with that error, and no stop reason is set. 1.2.x ended it with `pending
+  with that error, and no stop reason is set. 1.2.0 ended it with `pending
   integrate recovery is incomplete; refusing resume before measurement` and
   `stop_reason=patch_recovery_incomplete`. Either way the window is left as
   it was.
@@ -1197,7 +1400,7 @@ Four behaviours change on `--resume-from`:
 ### Required: `propose_action` is removed and `delegate` queues every task
 
 Orchestration had two intents that queue an action. `propose_action` waited
-for the Critic in 1.2.x; with the Critic gone it created the same task as
+for the Critic in 1.2.0; with the Critic gone it created the same task as
 `delegate`, seeded and keyed a little differently, and for a `specialist` it
 skipped the specialist contract and took only `research_lane`, so a bench
 specialist sent that way could start beside a serving benchmark. `delegate` is
@@ -1219,7 +1422,7 @@ Do these first:
   `predicted_gain_pct` on each row the task writes to
   `optimization_journal.json`, on the KEEP and REVERT decisions of
   `reports/trace/decision_trace.jsonl`, and as the Langfuse score
-  `predicted_gain_pct`. 1.2.x required the estimate on every `propose_action`,
+  `predicted_gain_pct`. 1.2.0 required the estimate on every `propose_action`,
   so the rows of a proposed `baseline` or `target_analysis` carried one too;
   those rows now carry none, and neither do an `explore` round's when its
   delegate sends no estimate. A prompt that wants it on another action asks
@@ -1233,7 +1436,7 @@ Do these first:
   `specialist_freeform_empty_description`; beside a `task_description` the
   list is not read. A delegate that names a `domain` and a
   `gap_canonical_id` and carries `tasks` was a wave of freeform tasks in
-  1.2.x too: it is now one specialist of that domain on that gap, the list
+  1.2.0 too: it is now one specialist of that domain on that gap, the list
   is not read, and nothing is denied. `task_summary` is not read on any
   delegate: only the wave read it, and the prompt's free-form example no
   longer sends it.
@@ -1246,17 +1449,17 @@ the Coordinator:
 |---|---|---|
 | `integrate_patch` naming a specialist | `integrate_patch:<specialist_task_id>` | The deliverable, as before. |
 | `baseline` | `baseline:<16 hex>` | The seven launch fields: `benchmark_script`, `result_dir`, `extra_server_args`, `extra_envs`, `model_path`, `gpu_type`, `config_path`. |
-| `explore` | `explore:<16 hex>` (1.2.x: `explore:<10 hex>`) | The grid with the stack, KEEP bar and round cursor the Coordinator seeds it with, as before. |
+| `explore` | `explore:<16 hex>` (1.2.0: `explore:<10 hex>`) | The grid with the stack, KEEP bar and round cursor the Coordinator seeds it with, as before. |
 | `specialist` | `specialist:<16 hex>` | The params as delegated, with its owner and a cited predictor mandate resolved, before the dispatch is warmed with session context. |
 | any other action | `<action>:<16 hex>` | Its `params`. |
 
-For a `delegate` other than an `explore`, 1.2.x took the `idempotency_key`
+For a `delegate` other than an `explore`, 1.2.0 took the `idempotency_key`
 Orchestration sent, and without one used
 `orchestration:<action>:t<tick>:<10 hex>`, which changed every tick. What
 that changes:
 
 * A `delegate` that repeats work whose task is still queued or running is
-  denied with rule `duplicate_idempotency_key_running`. In 1.2.x a `baseline`
+  denied with rule `duplicate_idempotency_key_running`. In 1.2.0 a `baseline`
   delegated again on a later tick was a second bring-up, and a specialist
   delegated again with the same params was a second task. A refused
   specialist is not warmed: it reads no Experience KB and adds no row to
@@ -1279,7 +1482,7 @@ Update anything that matches on the following, which no longer occur:
 * The observation `proposal_materialize_skipped` and its reasons. A refused
   repeat is a `policy_denied` observation instead:
 
-  | 1.2.x reason | Now, rule of the `policy_denied` |
+  | 1.2.0 reason | Now, rule of the `policy_denied` |
   |---|---|
   | `duplicate_proposal_content` | `duplicate_idempotency_key_running` |
   | `baseline_already_succeeded`, `integrate_patch_already_measured` | `duplicate_idempotency_key` |
@@ -1301,13 +1504,13 @@ task itself. The task, its key, its lanes and its owner are what they were.
 What you can see change:
 
 * Its dispatch row in `ext.actions.rows[]` has `dispatch_class` `coordinator`;
-  1.2.x recorded `llm`.
+  1.2.0 recorded `llm`.
 * No `task_queued` event and no `delegate_pruned_advisory` observation is
   written for it.
 * When the admission chain refuses it, the log line
   `custom specialist: dispatch <key> refused (<rule>); not retried this cycle`
   names the rule and one `custom_specialist_refused` observation carries
-  `rule` and `reason`. 1.2.x recorded that refusal as a `policy_denied`
+  `rule` and `reason`. 1.2.0 recorded that refusal as a `policy_denied`
   observation addressed to Orchestration, for an intent it had not sent, and
   as a `denials` row of the phase event with actor `orchestration`; neither
   is written now.
@@ -1316,7 +1519,7 @@ Two smaller changes:
 
 * A patch-mode specialist refused because no git source tree backs it leaves
   a row in `last_action_failures` whose `task_id` is empty. No task exists for
-  it; 1.2.x copied the `idempotency_key` Orchestration had sent into that
+  it; 1.2.0 copied the `idempotency_key` Orchestration had sent into that
   field.
 * The Orchestration prompt shows `EMIT: delegate{action_name='<action>',
   params?={...}}` for `baseline`, `target_analysis`, `explore`, `report` and
@@ -1332,7 +1535,7 @@ Two smaller changes:
 
 The gap ledger (`gaps` in `state.json`, the `=== Current gaps ===` block of
 the Orchestration prompt, the `get_gaps` tool, and `remaining_gaps` of a
-published recipe) restated four facts the prompt already shows. 1.2.x
+published recipe) restated four facts the prompt already shows. 1.2.0
 re-derived the first three rows below after every baseline, explore round and
 specialist round, and upserted one row per research hint after every
 specialist round that returned findings; it no longer does either:
@@ -1354,19 +1557,21 @@ A gap row has no `severity`. The removed objective and failure rows were the
 only ones that set anything but `medium`, so the field said nothing. It is
 gone from the rows of `gaps` in `state.json`; from the rows of the
 `=== Current gaps ===` block and of `get_gaps`, which read
-`<canonical_id> [<layer>] <symptom>` where 1.2.x wrote
+`<canonical_id> [<layer>] <symptom>` where 1.2.0 wrote
 `[<layer>/<severity>]`; from the `gap_evidence` the Coordinator fills for a
 specialist from a ledger row, which is `{"recent_attempts": [...]}`; and
 from the rows of `=== Untested proposals (current cycle) ===`, which start
-`• <name> [<domain>]` where 1.2.x wrote `[<domain>·<severity>]`.
+`• <name> [<domain>]` where 1.2.0 wrote `[<domain>·<severity>]`.
 
 What changes for a session:
 
-* A specialist `delegate` still needs a `gap_canonical_id`
-  (rule `specialist_dispatch_source`), and any non-empty id is accepted, as
-  before. An id the ledger does not hold gives the dispatch nothing: name the
+* A specialist `delegate` needs a `gap_canonical_id`
+  (rule `specialist_dispatch_source`), and any non-empty id is accepted. In
+  1.2.0 a `delegate` with a domain or tags and no id was bound to a gap whose
+  domain hint matched; it is now denied. `params.gap` is no longer read as an
+  alias of `gap_canonical_id`: send `gap_canonical_id`. An id the ledger does not hold gives the dispatch nothing: name the
   `domain` (or `tags`) on the delegate, and pass `gap_symptom`, `gap_layer`
-  and `gap_evidence` when the specialist should see them. In 1.2.x a delegate
+  and `gap_evidence` when the specialist should see them. In 1.2.0 a delegate
   that cited one of the removed rows and no domain took the row's domain
   (`system_specialist` for `#baseline_unstable` and a failed baseline,
   `kernel_switch_specialist` for a failed kernel, profile or roofline action,
@@ -1377,20 +1582,20 @@ What changes for a session:
   `task_description`. The round's outcome is recorded as a gap attempt only
   when the ledger holds the id.
 * `=== Untested proposals (current cycle) ===` lists predictor rows first,
-  then the proposals of the most recent specialist round first. 1.2.x ranked
+  then the proposals of the most recent specialist round first. 1.2.0 ranked
   specialist rounds by the severity of the gap each cited before it looked
   at recency: a round that cited the `high` `#throughput_below_target` row
   first, a round whose gap id the ledger did not hold last. The Coordinator
   benches the head of this list, so the order it benches specialist
   proposals in changes with it.
 * The operator-defined specialist (`--custom-specialist-prompt-file`) is sent
-  at the least-attempted, then oldest, gap on the ledger; 1.2.x put the
+  at the least-attempted, then oldest, gap on the ledger; 1.2.0 put the
   highest severity first, so it went to the `high` target row when there was
   one. With an empty ledger it still takes the session gap, which is now
   also the case for a session whose ledger held research-hint rows only.
 * A published recipe's `what_failed` no longer lists a variant as
   `{"name": "<variant>", "reason": "reverted"}` when it failed before it
-  measured anything. 1.2.x labelled every `last_action_failures` row
+  measured anything. 1.2.0 labelled every `last_action_failures` row
   `REVERT` on its `#fail:` gap and published each one that named a variant
   that way. The failure still reaches `what_failed` as
   `{"name": "<action>", "reason": "<error_class>"}` from the ten most recent
@@ -1398,13 +1603,13 @@ What changes for a session:
   the KEEP bar is still listed as `reverted`. The next session's warm start
   counts fewer `avoid` rows.
 * A published recipe's `what_worked` row no longer takes a research hint's
-  `source`. 1.2.x copied it from the hint's gap row when a KEEP was recorded
+  `source`. 1.2.0 copied it from the hint's gap row when a KEEP was recorded
   against that row. A KEEP recorded against a static-recon gap still gives
   the row that gap's predicate file as its `source`. The help of
   `--recipe-sediment` says so, and the help of `--research-scout` no longer
   says the scout seeds gaps.
 * The ledger still holds at most 50 rows and still drops the least recently
-  updated one. In 1.2.x a research scout that returned more than 50 hints
+  updated one. In 1.2.0 a research scout that returned more than 50 hints
   filled it and pushed out the rows carrying explore and specialist
   outcomes, because every harvest re-stamped every hint as the newest row;
   with no hint rows that no longer happens.
@@ -1469,10 +1674,10 @@ Rules that stay and read live state:
 * `enablement_round_in_flight` asks the round store when the `baseline`
   delegate is handled and again when a queued `baseline` is dispatched. A
   round opened during the Orchestration turn now refuses the baseline of that
-  turn, and a round settled during the turn no longer refuses it; 1.2.x
+  turn, and a round settled during the turn no longer refuses it; 1.2.0
   answered both from the rounds open at the start of the tick.
 * `specialist_gpu_request_exceeds_capacity` compares the count the
-  dispatcher will lease with the size of the pool it will lease from. 1.2.x
+  dispatcher will lease with the size of the pool it will lease from. 1.2.0
   sized the request a second time with different defaults, so a request could
   be admitted and then wait for cards for good: a `needs_gpu` research
   specialist with `bench=true` was judged at its own `gpu_count` and leased
@@ -1493,7 +1698,7 @@ and the denial row in `session_breakdown.json` are unchanged, but the
 `intent` event in the trajectory ledger (`trajectory/*.jsonl`) of a `baseline`
 refused by `enablement_round_in_flight`, or of a `specialist` refused by
 `specialist_gpu_request_exceeds_capacity`, now carries `admitted: true` and
-no `denied` attribute; 1.2.x wrote `admitted: false` with the reason.
+no `denied` attribute; 1.2.0 wrote `admitted: false` with the reason.
 `admitted` on that event says only that PolicyGate passed the intent.
 
 One `policy_<rule>` cancellation remains at dispatch. `error_class`
@@ -1515,7 +1720,7 @@ What moved in front of the work it guards:
   `{"status": "skipped", "reason": "target is outside the Session framework
   root ...: <path>"}`, the warm-replay event in `session_breakdown.json`
   lists it as not applied with that reason, and the replay runs with the
-  remaining items. 1.2.x applied the patch first and refused the replay task
+  remaining items. 1.2.0 applied the patch first and refused the replay task
   afterwards, which left the patch in the tree and `warm_replay_outcome` at
   `in_flight`. In a session that names no framework checkout
   (`--framework-path`) every kernel patch is left out this way.
@@ -1526,7 +1731,7 @@ What moved in front of the work it guards:
   `specialist_task_id`, `rule` (`path_outside_session_dir`) and `error`, and
   a `deliverable not queued` warning in the log; an `integrate_patch`
   delegate that names that specialist is denied with
-  `path_outside_session_dir`. 1.2.x queued the task and cancelled it at
+  `path_outside_session_dir`. 1.2.0 queued the task and cancelled it at
   dispatch.
 
 Smaller changes:
@@ -1538,18 +1743,18 @@ Smaller changes:
   dispatch check, and an intent that carries a key of that name is no longer
   walked for it.
 * A kernel item whose recorded checkout is a directory inside the session's
-  framework checkout is replayed. 1.2.x applied it and then cancelled the
+  framework checkout is replayed. 1.2.0 applied it and then cancelled the
   replay as `warm_replay_patch_target_mismatch`.
 * `serving_disjoint_gpu_pool=` and `whole_machine_gpu_pool=` in the
   `=== Resource pools ===` block of the Orchestration prompt print the size
   of the two pools carved at launch, which are the pools a request is
-  admitted against. 1.2.x recomputed both from the environment on every
+  admitted against. 1.2.0 recomputed both from the environment on every
   turn.
 * The `specialist` line of the prompt's action list reads
-  `max_turns?=<int turn cap; omit or 0 for the default>`; 1.2.x wrote
+  `max_turns?=<int turn cap; omit or 0 for the default>`; 1.2.0 wrote
   `max_turns?=<int<=1000 or 0=unbounded>`.
 * The log line that reports a bench specialist floored to serving TP starts
-  `specialist: bench=true with gpu_count=` (1.2.x named the task id) and is
+  `specialist: bench=true with gpu_count=` (1.2.0 named the task id) and is
   also written when the delegate is admitted. `specialist dispatch
   gpu_count=... not an integer` is no longer logged; such a value takes the
   default count.
@@ -1565,7 +1770,7 @@ Rows that are no longer written:
 
 * `backend_error` (one per failed Orchestration call), `backend_unhealthy`
   (once, when a run of failed calls reached a threshold) and
-  `reactor_exception`, all `observation` rows. 1.2.x put them in the inbox of
+  `reactor_exception`, all `observation` rows. 1.2.0 put them in the inbox of
   the agent whose call had failed, where each counted as something for it to
   act on. A failed call is the `failed` `llm.call` row of
   `reports/trace/trajectory/*.jsonl`; its `error_type` and `error_message`
@@ -1592,19 +1797,19 @@ Rows that are no longer written:
   charged. `baseline_failure_streak=`, `last_baseline=`,
   `last_action_failures=` and `stop_reason=` of the session-state block
   carry the same facts on every turn, as before. A baseline the previous
-  process left running books no result, so in 1.2.x this event was what
+  process left running books no result, so in 1.2.0 this event was what
   admitted a turn able to read its failure. The failure of a task the
   previous process left running, of any kind, is now charged at the start of
   the tick, before Orchestration's turn is composed: the first turn after a
-  restart already carries it, where 1.2.x charged it after that turn. It is
-  also charged on a tick that is already stopping, where 1.2.x did not
+  restart already carries it, where 1.2.0 charged it after that turn. It is
+  also charged on a tick that is already stopping, where 1.2.0 did not
   charge it at all.
 
 Rows that change:
 
 * A `send_message` from Orchestration is always stored under the topic
   `observation`, and the topic it named stays in the row's payload as
-  `topic`. 1.2.x stored it under the named topic when that was a bus topic
+  `topic`. 1.2.0 stored it under the named topic when that was a bus topic
   (`event`, `decision`, `alert`, `delegated_result`, `request`, `response`,
   `strategy_change`), so a message that named `delegated_result` or
   `response` was read back as a booked result or a kernel reply by
@@ -1614,7 +1819,7 @@ Rows that change:
   lists a message that named `decision`, and no row has the topic
   `decision`: only Orchestration's own choice of topic ever produced one.
 * An inbox line (the `=== Inbox for orchestration ===` block, `get_inbox`,
-  `get_recent_outcomes`) starts `seq=<n> from=<agent> topic=<topic>`. 1.2.x
+  `get_recent_outcomes`) starts `seq=<n> from=<agent> topic=<topic>`. 1.2.0
   printed `msg_id=<32 hex>` after `seq`, an id nothing Orchestration can send
   refers to.
 
@@ -1864,7 +2069,7 @@ launchers, skills and scripts:
 | `quantization-agent ...` | `hyperloom quantize ...` |
 | `python -m hyperloom.inference_optimizer.multi_node SUB ...` | `hyperloom multi-node SUB ...` |
 | `python -m hyperloom.inference_optimizer.tools.dump_session_breakdown` | `hyperloom session breakdown` |
-| `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.x* above |
+| `python -m hyperloom.inference_optimizer.tools.dump_session_report` | removed; see *Upgrading from 1.2.0* above |
 | `python -m hyperloom.inference_optimizer.tools.backfill_langfuse` | `hyperloom session backfill` |
 | `.../tools/event_counts.py` | `hyperloom session events` |
 | `.../tools/read_optimizer_state.py` | `hyperloom session state` |
@@ -1896,10 +2101,6 @@ These flags are rejected with `unrecognized arguments`:
   `--precision` fed the removed diffusion latency roofline: drop them.
 * `python -m hyperloom.orchestrator.trace_analysis.bypass_trace_analysis` is
   removed and fails with `No module named`; use `tracelens_analysis --route non-llm`.
-* `python -m hyperloom.measure.consistency` and
-  `python -m hyperloom.measure.consistency_resume`, the local-versus-hosted
-  consistency check, are removed and fail with `No module named`; nothing in
-  Hyperloom runs them, so drop any script that does.
 
 ### Required: the `bypass` trace-analysis route is replaced by `non-llm`
 
@@ -1917,15 +2118,6 @@ These are no longer read and are silently ignored, so drop them:
   `model_path`, `precision` and `analysis_mode`.
 * `KERNEL_AGENT_USE_LLM_ORCHESTRATOR`; the agent route always runs unless
   `--route non-llm` is given.
-
-### Required: pass `--workspace-path` to `tracelens_analysis`
-
-`python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis` now
-requires `--workspace-path` and exits 2 without it; it no longer falls back to
-`$USER_DATA_PATH`, `$WORKSPACE_PATH` or the workspace root. Scripts that run
-the tool directly must pass the root its output lands under
-(`<workspace_path>/kernel-agent/runs/<session_id>/`); the optimizer's
-`trace_analyze` step already passes the session directory.
 
 ### Required: sessions created before this release do not resume
 
@@ -1962,95 +2154,12 @@ or the `bypass` route produced; read `ceiling_available` instead of
 Versioning in [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 The trace certificate's `production_*` keys go with them; read `selected_role`.
 
-### Required: the Critic's knowledge-base client is removed
-
-`python -m hyperloom.agents.critic.runtime.cli replay-dead-letter` is removed
-and exits 2 as an unknown subcommand; there was never anything to replay.
-
-These are no longer read and are silently ignored, so drop them:
-
-* `CRITIC_KB_CLIENT_MODE` and `KB_BASE_URL`; `optimize` no longer exits 2 on
-  an unknown mode, or on `live` without a base URL.
-* `KB_READ_ENABLED`, `KB_WRITE_ENABLED`, `KB_TIMEOUT_MS`, `KB_RETRY_MAX`,
-  `KB_DEAD_LETTER_DIR` and `KB_SERVICE_TOKEN`.
-* `CRITIC_PRIOR_CACHE_TTL_SECONDS`, `CRITIC_KB_PRIOR_LIMIT`,
-  `CRITIC_KB_BREAKER_THRESHOLD` and `CRITIC_KB_BREAKER_COOLDOWN_SECONDS`.
-
-`session_breakdown.json` drops `kb_priors` from critic iteration rows and `kb`
-from `critic_review` on framework proposals. Consumers that read them should
-stop.
-
-### Required: the Critic stops writing unread session memory
-
-`critic-session-memory/<session_id>/decisions.jsonl` and `context.json` are no
-longer written. Every verdict is still in `critic-workdir/<NNNNNN>/emit.json`,
-which keeps the newest 50 turns, and the applied ones are in the session
-breakdown's phase-event `proposal` rows under `critic_review`.
-`judge_bundle.json` renames `merged_context` to `context` and drops
-`missing_context`; it, `emit.json` and the `reviewed_msg_ids.json` entries
-drop the always-null `decision_id`. Consumers that read them should stop.
-
-`python -m hyperloom.agents.critic.runtime.cli` ignores a request's
-`proposals`, `options` and `decision_id`, and no longer fills an empty
-`context` from the prompt's `Shared session state` section: a request
-without `context` now lists `model` and `framework` in `required_context`.
-Pass `context` explicitly.
-
-`hyperloom optimize` no longer sets `WORKSPACE_PATH`, which nothing read.
-
-### Required: the multi-branch image check is removed
-
-A multi-branch session no longer checks the rule pack's facts against its
-environment before PRELUDE.
-
-`HYPERLOOM_IMAGE_CHECK` is no longer read and is silently ignored, so drop it:
-`strict` no longer stops a session before PRELUDE, and a value that is no mode
-is no longer refused as a usage error.
-
-`python -m hyperloom.common.outside_facts.image_check` is removed. A session no
-longer writes the `image_check` field of `MB-manifest.json` or
-`MB-reports/image_check.json`; consumers that read them should stop. A manifest
-an earlier session wrote with the field still reads.
-
-A rule pack named by `HYPERLOOM_RULE_PACK` must drop the `image_check` block of
-every entry: a pack that keeps one fails every import of
-`hyperloom.common.outside_facts` with `RulePackError`. The shipped pack is
-version 25 and no longer holds `aiter_merged_view`.
-
 ### Required: quantization failure exits 4
 
 A failed `--quantize` prelude now exits 4 instead of 3; exit 3 means only
 that another optimizer holds the session lock. Launchers that branch on the
 exit code should treat 4 as a non-retryable failure. See also
 [operations.md](operations.md) for the full exit-code table.
-
-### Required: stop the local Ray head and end running sessions
-
-A single-node `hyperloom optimize` no longer uses Ray: serving rounds and GPU
-specialists run as local subprocesses, and GPU specialists get their GPUs from
-the session's GPU pool. The installer no longer installs Ray or starts a Ray
-head, and preflight no longer checks Ray. A head that an earlier installer
-started keeps running until you stop it, so run this once on each host or
-container that ran an earlier version:
-
-```bash
-ray stop --force
-```
-
-There is no migration for a session in flight: end running `optimize` sessions
-before upgrading. These environment variables are no longer read and can be
-removed from `.env` and launchers: `INFERENCE_OPTIMIZER_RAY_EXEC`,
-`INFERENCE_OPTIMIZER_RAY_GPU_PENDING_LIMIT`,
-`INFERENCE_OPTIMIZER_RAY_SERVING_PRIORITY`,
-`INFERENCE_OPTIMIZER_RAY_ROUND_WAIT_SEC`, `INFERENCE_OPTIMIZER_RAY_NUM_GPUS`,
-`INFERENCE_OPTIMIZER_RAY_SPECIALIST_SCHED_TIMEOUT_SEC`,
-`HYPERLOOM_RAY_{CONNECT_PROBE,READY,STATUS,STOP,INIT}_TIMEOUT_SEC`,
-`HL_RAY_HEAD_PORT`, `RAY_MIN_NOFILE`, `RAY_VERSION`, `RAY_NUM_GPUS` and
-`SKIP_RAY_START`. The failure classes `ray_round_unplaced`,
-`ray_cluster_infeasible` and `ray_actor_error` and the return codes -913 and
--916 no longer occur, and `session_breakdown.json` no longer reports the
-conc-sweep arm strategy `serving_lease_held` or the `ensure_ray` install step.
-Multi-node runs (RayJob through the Ray Dashboard) are unchanged.
 
 ### Recommended: commands that stay outside `hyperloom.cli`
 
