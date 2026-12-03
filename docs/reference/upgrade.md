@@ -740,6 +740,19 @@ These names are removed:
 | InferenceSuite `GoldenUse.REAL_ACCEPTANCE` (`golden: real_acceptance` in a config) | `apply` or `exclude`; a config naming `real_acceptance` is refused. To launch without the acceptance simulation, pass the args and env through `inference_suite.golden.real_acceptance`, which stays. |
 | `hyperloom.orchestrator.actions.executors.CHECK_SERVER_ENVS`, and `HYPERLOOM_RUN_PHASE=check_server` as a check-server boot | None: an AgentX test boots no check server. |
 
+### Recommended: a `p50_interactivity` session also guards decode speed
+
+A multi-branch or single-lineage AgentX session graded on P50 interactivity now
+also refuses a candidate whose P50 decode speed, `1000 / tpot_p50_ms` in tokens
+per second per user, falls more than the guard band
+(`HYPERLOOM_PERF_NOISE_PCT`, default 5%) below its parent's. The refusal is
+`decode_speed_regressed`; like the other guards it holds a gain back for a
+retest and refuses a candidate short of the bar outright. A multi-branch
+judgement's `recorded_value` gains `decode_speed_p50` and `tpot_p50_ms`, and a
+root test that reports no `tpot_p50_ms` sets no baseline. Match the new refusal
+wherever you match `p90_regressed` or `total_regressed`. A
+`total_token_throughput` session is unchanged.
+
 ### Recommended: denial rules, skip reasons and a note that no longer occur
 
 A `policy_denied` event no longer carries the rules `specialist_domain_in_flight`

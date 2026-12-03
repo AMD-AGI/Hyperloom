@@ -48,6 +48,15 @@ it.
   its call, so each compaction summarized only the previous summary and
   rewrote the cached conversation on every step. A compaction, still at 25%
   of the model's window, now summarizes everything after the system prompt.
+- **AgentX P50 interactivity also guards decode speed.** A candidate whose
+  P50 decode speed per user, `1000 / tpot_p50_ms`, falls more than the guard
+  band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%) below its parent's is refused
+  as `decode_speed_regressed`, in a multi-branch and a single-lineage session
+  alike. The objective counts the time to first token, so a faster prefill
+  could pay for slower decode and still clear the bar. A multi-branch
+  judgement records `decode_speed_p50` and `tpot_p50_ms`, and a root test
+  without `tpot_p50_ms` sets no baseline. `total_token_throughput` sessions
+  are unchanged. See [Upgrade](reference/upgrade.md).
 - **Fields and Python names nothing read are removed.** A result manifest no
   longer carries `runner.ecc_delta` or the six `timing` fields besides
   `phases` (`runner_started_unix`, `spec_received_unix`, `server_ready_unix`,

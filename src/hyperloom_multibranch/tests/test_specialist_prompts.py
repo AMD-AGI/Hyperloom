@@ -214,9 +214,16 @@ def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objectiv
     assert f"bar of +{objective.bar_pct:g}% on it" in role and "+2%" in role
     assert " and ".join(f"{guard.name} ({guard.metric})" for guard in guards) + " each hold within 4%" in role
     assert all(f"{guard.name} as {guard.refusal}" in role for guard in guards)
-    assert f"a {objective.title} gain bought with {guards[0].name} or {guards[1].name}" in role
+    assert f"a {objective.title} gain bought with {' or '.join(guard.name for guard in guards)}" in role
     assert "output throughput" not in role and "dropped_requests" not in role
     assert "spread of the baseline measurements" not in role
+
+
+def test_a_p50_interactivity_role_names_the_decode_speed_guard():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+
+    assert "P50 decode speed (decode_speed_p50)" in role
+    assert "P50 decode speed as decode_speed_regressed" in role
 
 
 def test_a_resumed_cli_hears_why_it_stopped_its_worktree_and_what_arrived_meanwhile():

@@ -103,6 +103,7 @@ def test_the_grading_block_names_the_axis_and_both_verdicts():
     assert "E2E normalised interactivity P50" in body
     assert "P90 interactivity" in body
     assert "total token throughput" in body
+    assert "P50 decode speed (`decode_speed_p50`)" in body
     assert "REVERT" in body
     assert "RECORDED" not in body
     assert "neither the objective nor a guard" in body

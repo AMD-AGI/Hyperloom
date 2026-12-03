@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
     TOTAL_TOKEN_THROUGHPUT,
@@ -82,6 +83,7 @@ _TITLES = {
     GRADED_INTVTY_P50: "P50 interactivity",
     GRADED_INTVTY: "P90 interactivity",
     TOTAL_TOKEN_THROUGHPUT: "total token throughput",
+    DECODE_SPEED_P50: "P50 decode speed",
 }
 _DESCRIPTIONS = {
     AgentXObjective.P50_INTERACTIVITY: (
@@ -98,9 +100,15 @@ _DESCRIPTIONS = {
 # A property of the objective, not of how far into a session a round lands, so no decaying session threshold applies.
 _BAR_PCT = 2.0
 _P90_GUARD = Guard("p90_regressed", GRADED_INTVTY)
-# Output throughput guards neither: it follows the trace window's output-length mix, not the server.
+# The P50 objective folds time to first token into each request's speed, so a faster prefill can pay for slower decode
+# on it; the decode speed guard holds decode itself. Output throughput guards neither objective: it follows the trace
+# window's output-length mix, not the server.
 _GUARDS = {
-    AgentXObjective.P50_INTERACTIVITY: (_P90_GUARD, Guard("total_regressed", TOTAL_TOKEN_THROUGHPUT)),
+    AgentXObjective.P50_INTERACTIVITY: (
+        _P90_GUARD,
+        Guard("total_regressed", TOTAL_TOKEN_THROUGHPUT),
+        Guard("decode_speed_regressed", DECODE_SPEED_P50),
+    ),
     AgentXObjective.TOTAL_TOKEN_THROUGHPUT: (_P90_GUARD, Guard("p50_regressed", GRADED_INTVTY_P50)),
 }
 #: The refusals that say only that a candidate did not clear its objective's bar, under any objective.

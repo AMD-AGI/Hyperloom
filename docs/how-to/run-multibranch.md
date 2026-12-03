@@ -183,7 +183,10 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   change is kept on a 2% gain on that metric in one measurement, while P90 interactivity and the other axis hold
   within the noise band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%): total token throughput under `p50_interactivity`
   (refusal `total_regressed`), P50 interactivity under `total_token_throughput` (`p50_regressed`); P90 refuses as
-  `p90_regressed`. Output throughput is recorded but guards neither, as it follows the trace window's output-length
+  `p90_regressed`. `p50_interactivity` also holds each user's P50 decode speed, `1000 / tpot_p50_ms` in tokens per
+  second, in the same band (`decode_speed_regressed`): its objective counts the time to first token, so a faster
+  prefill could otherwise pay for slower decode. A judgement records the decode speed and the `tpot_p50_ms` it was
+  derived from, and a root test without a `tpot_p50_ms` sets no baseline. Output throughput is recorded but guards neither, as it follows the trace window's output-length
   mix. A gain a guard holds back is retested once; the error-rate threshold holds under both. `total_token_throughput`
   suits a high `--conc` only: at a low one the trace's tool and think time paces the lanes, so a server gain barely
   moves it (the same stack on GLM-5.3 TP4/EP4 gained +1.8% total per GPU at conc 4 and +7–14% at conc 8–16). The

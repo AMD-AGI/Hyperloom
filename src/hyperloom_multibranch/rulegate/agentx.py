@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """The AgentX rule: a bar on the session's objective, P50 interactivity unless the session names total token
-throughput, and the objective's two guards, retested only when they block a gain."""
+throughput, and the objective's guards, retested only when they block a gain."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from hyperloom.common.agentx_objective import (
 )
 from hyperloom.common.gain_math import gain_pct
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY,
@@ -27,6 +28,7 @@ from hyperloom.common.perf_metric import (
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
     TOTAL_TOKEN_THROUGHPUT,
+    TPOT_P50_MS,
     axis_of,
     holds_within_band,
     incomparability_reason,
@@ -50,12 +52,15 @@ SPEED_GATES = frozenset(
 )
 #: Every axis any objective's bar or guards read is among them, so a judgement records what its session is graded on.
 #: The checkpoint median is read by no bar or guard: a committed candidate records it as the reference its children's
-#: AgentX checkpoint compares against.
+#: AgentX checkpoint compares against. The TPOT the decode speed is derived from is recorded beside it, so a record
+#: still reads back if the derivation changes.
 _RECORDED_AXES = (
     GRADED_INTVTY_P50,
     GRADED_INTVTY_P50_CHECKPOINT,
     TOTAL_TOKEN_THROUGHPUT,
     GRADED_INTVTY,
+    DECODE_SPEED_P50,
+    TPOT_P50_MS,
     GRADED_OUTPUT,
     GRADED_DURATION,
     GRADED_ERROR_RATE,

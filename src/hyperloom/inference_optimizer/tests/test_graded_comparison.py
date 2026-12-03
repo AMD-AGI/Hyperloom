@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY_P50,
@@ -19,6 +20,7 @@ from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
+    TPOT_P50_MS,
     VERDICT_KEEP,
     VERDICT_REVERT,
     graded_axes_of,
@@ -199,6 +201,37 @@ def test_agentx_revert_when_the_total_guard_fails(native_benchmark, monkeypatch)
     )
     assert graded.verdict == VERDICT_REVERT
     assert graded.refused_by == "total_regressed"
+
+
+@pytest.mark.parametrize(
+    ("slower_pct", "verdict", "refused_by"), [(6.0, VERDICT_REVERT, "decode_speed_regressed"), (4.0, VERDICT_KEEP, "")]
+)
+def test_agentx_holds_each_user_s_decode_speed_within_the_band(
+    native_benchmark, monkeypatch, slower_pct, verdict, refused_by
+):
+    """A median win bought with slower decode, a faster first token paying for it, is not a win past the band."""
+    _agentx(monkeypatch, native_benchmark)
+    state = _State(current_best={**_ANCHOR, TPOT_P50_MS: 20.0}, baseline_tput=180.0)
+    candidate = {
+        **_full_measurement(total=25984.0, output=183.0, intvty=24.0),
+        TPOT_P50_MS: 20.0 / (1.0 - slower_pct / 100.0),
+    }
+    graded = resolve_graded_comparison(state, candidate, keep_threshold_pct=2.0)
+    assert (graded.verdict, graded.refused_by) == (verdict, refused_by)
+
+
+def test_agentx_a_candidate_without_a_tpot_breaks_the_decode_speed_guard(native_benchmark, monkeypatch):
+    _agentx(monkeypatch, native_benchmark)
+    state = _State(current_best={**_ANCHOR, TPOT_P50_MS: 20.0}, baseline_tput=180.0)
+    graded = resolve_graded_comparison(
+        state, _full_measurement(total=25984.0, output=183.0, intvty=24.0), keep_threshold_pct=2.0
+    )
+    assert (graded.verdict, graded.refused_by) == (VERDICT_REVERT, "decode_speed_regressed")
+
+
+def test_snapshot_derives_the_decode_speed_from_the_tpot():
+    assert perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 20.0})[DECODE_SPEED_P50] == pytest.approx(50.0)
+    assert DECODE_SPEED_P50 not in perf_snapshot_from_mapping({**_ANCHOR, TPOT_P50_MS: 0.0})
 
 
 def test_a_degraded_pair_never_reports_a_keep_verdict(native_benchmark, monkeypatch):
