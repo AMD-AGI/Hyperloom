@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``record_trace_analyze`` records the TraceLens report (its path, whether it held anything, monotonic snapshot id, point-in-time gain capture)."""
+"""``record_trace_analyze`` records the trace digest (its path, whether it held anything, monotonic snapshot id, point-in-time gain capture)."""
 
 from __future__ import annotations
 
@@ -42,30 +42,6 @@ def test_records_the_report_path_and_that_the_report_held_text(tmp_path: Path) -
     assert "Executive Summary" not in json.dumps(cached)
 
 
-def test_records_the_fusion_findings_of_the_json_beside_the_md(tmp_path: Path) -> None:
-    analysis_md = tmp_path / "analysis.md"
-    analysis_md.write_text("# Executive Summary\n", encoding="utf-8")
-    fusion = {
-        "operation": "Unfused Add + RMSNorm in `DecoderLayer`",
-        "kind": "add_norm",
-        "members": [{"kernel_name": ["add_kernel"], "kernel_launcher_path": "modeling.py(88): forward"}],
-        "impact": {"mid": 2.4},
-    }
-    (tmp_path / "analysis.json").write_text(json.dumps({"fusion_optimizations": [fusion]}), encoding="utf-8")
-
-    state = SharedState()
-    state.record_trace_analyze(_payload(tmp_path / "trace.json"), _result_with_report(analysis_md))
-
-    assert state.last_trace_analyze["fusion_findings"] == [
-        {
-            "kind": "add_norm",
-            "operation": "Unfused Add + RMSNorm in `DecoderLayer`",
-            "projected_e2e_pct": 2.4,
-            "members": [{"kernel_names": ["add_kernel"], "kernel_launcher_path": "modeling.py(88): forward"}],
-        }
-    ]
-
-
 def test_missing_trace_report_path_records_no_report() -> None:
     state = SharedState()
     state.record_trace_analyze(
@@ -75,7 +51,6 @@ def test_missing_trace_report_path_records_no_report() -> None:
     cached = state.last_trace_analyze
     assert cached["analysis_md_path"] == ""
     assert cached["has_analysis_md"] is False
-    assert cached["fusion_findings"] == []
 
 
 @pytest.mark.parametrize("written", [None, ""], ids=["missing", "empty"])
@@ -203,11 +178,11 @@ def test_existing_fields_still_populated(tmp_path: Path) -> None:
 def test_record_trace_analyze_preserves_kernel_roofline_fields(
     tmp_path: Path,
 ) -> None:
-    """Kernel-roofline fields from TraceLens candidates survive caching."""
-    analysis_md = tmp_path / "analysis.md"
+    """The roofline and launcher fields of a kernel candidate survive caching."""
+    analysis_md = tmp_path / "digest.md"
     analysis_md.write_text("# hi", encoding="utf-8")
     sidecar = tmp_path / "kernel_roofline.json"
-    sidecar.write_text(json.dumps({"kernels": [{"kernel_id": "k1"}]}), encoding="utf-8")
+    sidecar.write_text(json.dumps({"kernels": [{"kernel_id": "k001"}]}), encoding="utf-8")
 
     state = SharedState()
     state.record_trace_analyze(
@@ -215,22 +190,20 @@ def test_record_trace_analyze_preserves_kernel_roofline_fields(
         {
             "hot_kernels": [
                 {
-                    "kernel_id": "k1",
-                    "name": "rmsnorm_kernel",
-                    "kernel_category": "LayerNorm",
+                    "kernel_id": "k001",
+                    "name": "Cijk_Alik_Bljk_BBS_BH",
+                    "kernel_name": "Cijk_Alik_Bljk_BBS_BH_MT64x16x256",
+                    "module": "DecoderMLP.RowParallelLinear",
+                    "op": "aten::mm",
+                    "phase": "decode",
+                    "kernel_category": "GEMM",
                     "gpu_pct": 8.2,
-                    "bottleneck": "memory",
                     "bound_type": "memory",
                     "flops_per_byte": 0.45,
                     "efficiency_percent": 31.2,
-                    "compute_utilization_pct": 9.1,
-                    "bandwidth_utilization_pct": 72.4,
-                    "suggestion": "reduce memory traffic",
-                    "roofline_name": "rmsnorm_kernel",
-                    "source_file": "/tmp/rmsnorm.py",
-                    "shapes": ["(16,64) bf16"],
-                    "recommended_actions": ["fuse adjacent ops"],
-                    "reusable_native_kernel": True,
+                    "input_shapes": [{"inputs": ["(16,64) c10::BFloat16"], "call_num": 4}],
+                    "source_file": "",
+                    "reusable_native_kernel": False,
                 },
             ],
             "candidates_path": "/some/kc.json",
@@ -243,17 +216,15 @@ def test_record_trace_analyze_preserves_kernel_roofline_fields(
     cached = state.last_trace_analyze
     assert cached["kernel_roofline_path"] == str(sidecar)
     row = cached["hot_kernels_top15"][0]
-    assert row["bound_type"] == "memory"
-    assert row["arithmetic_intensity"] == 0.45
-    assert row["flops_per_byte"] == 0.45
-    assert row["efficiency_percent"] == 31.2
-    assert row["compute_utilization_pct"] == 9.1
-    assert row["bandwidth_utilization_pct"] == 72.4
-    assert row["suggestion"] == "reduce memory traffic"
-    assert row["shapes"] == ["(16,64) bf16"]
-    # kernel_category propagates from TraceLens hot_kernels through to the cached row.
-    assert row["kernel_category"] == "LayerNorm"
-    assert cached["kernel_roofline_top15"][0] == row
+    assert (row["module"], row["op"], row["phase"], row["kernel_category"]) == (
+        "DecoderMLP.RowParallelLinear",
+        "aten::mm",
+        "decode",
+        "GEMM",
+    )
+    assert (row["bound_type"], row["arithmetic_intensity"], row["efficiency_percent"]) == ("memory", 0.45, 31.2)
+    assert row["shapes"] == ["(16,64) c10::BFloat16"]
+    assert cached["reusable_native_kernel_ids"] == []
 
 
 def test_blob_format_stable_when_candidates_present() -> None:

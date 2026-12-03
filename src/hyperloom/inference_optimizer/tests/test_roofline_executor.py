@@ -11,13 +11,11 @@ from unittest.mock import patch
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import roofline as roofline_mod
 from hyperloom.orchestrator.actions.executors.profile import PROFILE_TRACE_NOT_SHARED, profile_trace_path
 from hyperloom.orchestrator.actions.executors.roofline import (
     RooflineExecutor,
     _gpu_trace_unsupported_reason,
 )
-from hyperloom.inference_optimizer.trace.task_progress import progress_scope
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.task_registry import Task
@@ -59,9 +57,7 @@ def _trace_analyze_success(*, snapshot_id_in_state: int = 1) -> dict:
         "status": "ok",
         "candidates_path": "/tmp/kc.json",
         "trace_report_path": "/tmp/analysis.md",
-        "artifact_paths": {
-            "tracelens_steady_state_trace": "/tmp/mixed_steady_state.trace.json.gz",
-        },
+        "steady_state_trace": "/tmp/mixed_steady_state.trace.json.gz",
         "hot_kernels": [],
         "trace_health_warnings": [],
     }
@@ -130,34 +126,6 @@ async def test_happy_path_promotes_profile_and_caches_trace_analyze(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_roofline_passes_resolved_framework_to_trace_analysis(tmp_path, monkeypatch):
-    """The trace-analysis payload carries the same framework as the profile."""
-    state = _state()
-    state.framework = "xdit"
-    captured: list[dict] = []
-
-    async def fake_profile(_ctx):
-        return _profile_success("/tmp/xdit.trace.json.gz")
-
-    async def fake_trace_analyze(payload, *, session_dir):
-        captured.append(dict(payload))
-        return _trace_analyze_success()
-
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.profile.profile_executor",
-        fake_profile,
-    )
-    monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler",
-        fake_trace_analyze,
-    )
-
-    result = await RooflineExecutor(shared_state=state)(_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert captured[0]["framework"] == "xdit"
-
-
 @pytest.mark.asyncio
 async def test_cuda_graph_capture_failure_is_reported_not_retried_eager(tmp_path, monkeypatch):
     """A capture failure ends the action with its classification; roofline never re-boots the arm eager.
@@ -629,10 +597,10 @@ async def test_profile_returns_non_dict(tmp_path):
     assert "non-dict" in result["error"]
 
 
-_NO_STEADY_STATE = {
+_NO_GPU_KERNELS = {
     "status": "failed",
-    "error_class": "trace_split_no_steady_state",
-    "error": "no steady-state window in the trace",
+    "error_class": "trace_without_gpu_kernels",
+    "error": "none of the first 8 traces holds a GPU kernel",
 }
 
 
@@ -661,8 +629,8 @@ def _profile_record(state: SharedState) -> dict:
 @pytest.mark.parametrize(
     "ta_result",
     [
-        pytest.param(_NO_STEADY_STATE, id="reported-failure"),
-        pytest.param(ValueError("tracelens crashed"), id="raised"),
+        pytest.param(_NO_GPU_KERNELS, id="reported-failure"),
+        pytest.param(ValueError("digest crashed"), id="raised"),
         pytest.param(42, id="non-dict"),
     ],
 )
@@ -703,7 +671,7 @@ async def test_a_failed_analysis_still_records_what_the_profile_itself_showed(tm
     profile["framework_rewrite_evidence"] = str(tmp_path / "framework_rewrite_evidence.json")
     profile["framework_rewrite_evidence_status"] = "ok"
 
-    p1, p2 = _patch_subs(profile, _NO_STEADY_STATE)
+    p1, p2 = _patch_subs(profile, _NO_GPU_KERNELS)
     with p1, p2:
         result = await RooflineExecutor(shared_state=state)(_ctx(tmp_path))
 
@@ -915,24 +883,18 @@ def test_the_session_state_block_names_the_report_file_instead_of_inlining_it():
     }
     [pointer] = [line for line in s.to_prompt_summary().splitlines() if line.startswith("analysis_md=")]
     assert "verbatim body text" not in pointer
-    assert "Report file: /p/analysis.md" in pointer
+    assert "Digest file: /p/analysis.md" in pointer
     assert "snapshot #7" in pointer
     assert "mcp__" not in pointer
 
 
-# N26: RooflineExecutor auto-retries trace_analyze on steady_state_chunk_{empty,missing} with an alternate mode.
-from hyperloom.orchestrator.actions.executors.roofline import (
-    _extract_steady_state_retry_mode,
-)
-
-
-def _n26_ctx(tmp_path: Path) -> RunnerContext:
+def _seq_ctx(tmp_path: Path) -> RunnerContext:
     task = Task(
-        task_id="t-n26-1",
+        task_id="t-seq-1",
         kind="roofline",
         state="running",
         params={"base_extra_args": ""},
-        idempotency_key="roofline:n26-1",
+        idempotency_key="roofline:seq-1",
         requires_lanes=["profile_lane"],
     )
     return RunnerContext(task=task, lease=None, extra={"session_dir": str(tmp_path)})
@@ -944,61 +906,6 @@ def _profile_ok(trace: str = "/tmp/t.gz") -> dict:
         "main_trace_path": trace,
         "workspace": "/tmp/wsp",
         "output_throughput": 50.0,
-    }
-
-
-def _ta_empty_chunk_failure(
-    *,
-    requested: str = "mixed",
-    non_empty: list[str] | None = None,
-) -> dict:
-    return {
-        "status": "failed",
-        "error": (
-            f"RuntimeError: steady_state_chunk_low_quality: requested "
-            f"--steady-state-mode={requested} but the selected chunk has "
-            "zero GPU events"
-        ),
-        "trace_health_warnings": [
-            {
-                "code": "steady_state_chunk_low_quality",
-                "severity": "blocking",
-                "requested_mode": requested,
-                "selected_chunk": f"/tmp/{requested}.json.gz",
-                "num_gpu_events": 0,
-                "gpu_busy_duration": 0.0,
-                "non_empty_modes": list(non_empty if non_empty is not None else []),
-                "remediation": "Re-issue with one of non_empty_modes.",
-                "message": "stub",
-            },
-        ],
-    }
-
-
-def _ta_missing_chunk_failure(
-    *,
-    requested: str = "decode_only",
-    available: list[str] | None = None,
-) -> dict:
-    return {
-        "status": "failed",
-        "error": (
-            f"RuntimeError: steady_state_chunk_missing: requested "
-            f"--steady-state-mode={requested} but splitter produced no "
-            "matching chunk"
-        ),
-        "trace_health_warnings": [
-            {
-                "code": "steady_state_chunk_missing",
-                "severity": "blocking",
-                "requested_mode": requested,
-                "requested_chunk_label": f"{requested}_steady_state",
-                "available_modes": list(available if available is not None else []),
-                "remediation": "Re-issue with one of available_modes.",
-                "trace_input": "/tmp/raw.trace.json.gz",
-                "split_dir": "/tmp/split",
-            },
-        ],
     }
 
 
@@ -1081,18 +988,7 @@ def test_watermark_roofline_tags_current_best_arm(tmp_path):
     assert payload.get("roofline_arm") == "current_best"
 
 
-def test_extract_returns_none_for_empty_result():
-    assert _extract_steady_state_retry_mode({}) is None
-    assert _extract_steady_state_retry_mode({"status": "ok"}) is None
-    assert (
-        _extract_steady_state_retry_mode(  # type: ignore[arg-type]
-            None
-        )
-        is None
-    )
-
-
-def _n26_patch_subs(profile_result, ta_results, *, on_ta_call=None):
+def _patch_seq(profile_result, ta_results, *, on_ta_call=None):
     ta_calls = {"n": 0, "payloads": []}
 
     async def fake_profile(ctx):
@@ -1122,235 +1018,17 @@ def _n26_patch_subs(profile_result, ta_results, *, on_ta_call=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "non_empty",
-    [
-        pytest.param(["prefilldecode"], id="one-alternate"),
-        pytest.param(["", "   ", "prefilldecode"], id="blank-entries-skipped"),
-    ],
-)
-async def test_auto_retry_succeeds_on_alternate_mode(tmp_path, non_empty):
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\nCompute 60%, Idle 40%\n", encoding="utf-8")
-    fail = _ta_empty_chunk_failure(
-        requested="mixed",
-        non_empty=non_empty,
-    )
-    succ = _ta_ok(report_md=md)
-    p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail, succ])
+async def test_a_failed_analysis_fails_the_roofline_without_a_retry(tmp_path):
+    fail = {"status": "failed", "error_class": "trace_unreadable", "error": "t.gz is not a readable trace"}
+    p1, p2, calls = _patch_seq(_profile_ok(), [fail])
 
     state = _state()
     executor = RooflineExecutor(shared_state=state)
     with p1, p2:
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert result["snapshot_id"] == 1
-    assert calls["n"] == 2
-    assert calls["payloads"][0].get("steady_state_mode") is None
-    assert calls["payloads"][1]["steady_state_mode"] == "prefilldecode"
-    assert state.last_profile_trace == "/tmp/t.gz"
-    cached = state.last_trace_analyze
-    assert cached["analysis_md_path"] == str(md)
-    assert cached["roofline_snapshot_id"] == 1
-
-
-@pytest.mark.asyncio
-async def test_auto_retry_succeeds_on_missing_chunk(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\nCompute 80%, Idle 20%\n", encoding="utf-8")
-    fail = _ta_missing_chunk_failure(
-        requested="decode_only",
-        available=["mixed", "prefilldecode"],
-    )
-    succ = _ta_ok(report_md=md)
-    p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail, succ])
-
-    state = _state()
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert calls["payloads"][1]["steady_state_mode"] == "mixed"
-
-
-@pytest.mark.asyncio
-async def test_no_retry_when_no_alternate_modes(tmp_path):
-    fail = _ta_empty_chunk_failure(requested="mixed", non_empty=[])
-    p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail])
-
-    state = _state()
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "failed"
-    assert result.get("phase") == "trace_analyze"
-    assert "steady_state_chunk_low_quality" in str(result.get("error") or "")
-    assert calls["n"] == 1
-    assert state.last_trace_analyze == {}
-
-
-@pytest.mark.asyncio
-async def test_no_retry_on_unrelated_failure(tmp_path):
-    fail = {
-        "status": "failed",
-        "error": "RuntimeError: TraceLens skill crashed",
-        "trace_health_warnings": [
-            {"code": "tracelens_analysis_failed", "severity": "warning"},
-        ],
-    }
-    p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail])
-
-    state = _state()
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        result = await executor(_n26_ctx(tmp_path))
+        result = await executor(_seq_ctx(tmp_path))
 
     assert result["status"] == "failed"
     assert calls["n"] == 1
-
-
-@pytest.mark.asyncio
-async def test_retry_failure_propagates_without_third_attempt(tmp_path):
-    fail1 = _ta_empty_chunk_failure(
-        requested="mixed",
-        non_empty=["prefilldecode"],
-    )
-    fail2 = {
-        "status": "failed",
-        "error": (
-            "RuntimeError: steady_state_chunk_low_quality: requested "
-            "--steady-state-mode=prefilldecode but the selected chunk has "
-            "zero GPU events"
-        ),
-        "trace_health_warnings": [
-            {
-                "code": "steady_state_chunk_low_quality",
-                "requested_mode": "prefilldecode",
-                "non_empty_modes": ["decode_only"],
-            },
-        ],
-    }
-    p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail1, fail2])
-
-    state = _state()
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "failed"
-    assert calls["n"] == 2
-    err = str(result.get("error") or "")
-    assert "prefilldecode" in err
-
-
-@pytest.mark.asyncio
-async def test_retry_exception_propagates(tmp_path):
-    fail = _ta_empty_chunk_failure(
-        requested="mixed",
-        non_empty=["prefilldecode"],
-    )
-
-    async def fake_profile(ctx):
-        return _profile_ok()
-
-    call_count = {"n": 0}
-
-    async def fake_ta(payload, *, session_dir):
-        call_count["n"] += 1
-        if call_count["n"] == 1:
-            return fail
-        raise RuntimeError("network unreachable")
-
-    state = _state()
-    executor = RooflineExecutor(shared_state=state)
-    with (
-        patch(
-            "hyperloom.orchestrator.actions.executors.profile.profile_executor",
-            new=fake_profile,
-        ),
-        patch(
-            "hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler",
-            new=fake_ta,
-        ),
-    ):
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "failed"
-    err = str(result.get("error") or "")
-    assert "N26 auto-retry" in err
-    assert "prefilldecode" in err
-
-
-@pytest.mark.asyncio
-async def test_retry_success_stamps_n26_metadata(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\nCompute 60%, Idle 40%\n", encoding="utf-8")
-    fail = _ta_empty_chunk_failure(
-        requested="mixed",
-        non_empty=["prefilldecode"],
-    )
-    succ = _ta_ok(report_md=md)
-
-    captured = {"ta_result": None}
-
-    async def fake_profile(ctx):
-        return _profile_ok()
-
-    async def fake_ta(payload, *, session_dir):
-        return fail if payload.get("steady_state_mode") != "prefilldecode" else succ
-
-    state = _state()
-
-    orig_record = state.record_trace_analyze
-
-    def record_spy(payload, result):
-        captured["ta_result"] = dict(result)
-        return orig_record(payload, result)
-
-    state.record_trace_analyze = record_spy  # type: ignore[assignment]
-
-    executor = RooflineExecutor(shared_state=state)
-    with (
-        patch(
-            "hyperloom.orchestrator.actions.executors.profile.profile_executor",
-            new=fake_profile,
-        ),
-        patch(
-            "hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler",
-            new=fake_ta,
-        ),
-    ):
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    stamp = (captured["ta_result"] or {}).get("n26_auto_retry") or {}
-    assert stamp.get("applied") is True
-    assert stamp.get("from_mode") == "mixed"
-    assert stamp.get("to_mode") == "prefilldecode"
-    assert stamp.get("source_warning_code") == "steady_state_chunk_low_quality"
-
-
-@pytest.mark.asyncio
-async def test_retry_works_when_operator_started_with_non_mixed(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\nCompute 60%, Idle 40%\n", encoding="utf-8")
-    fail = _ta_empty_chunk_failure(
-        requested="prefilldecode",
-        non_empty=["decode_only"],
-    )
-    succ = _ta_ok(report_md=md)
-    p1, p2, calls = _n26_patch_subs(_profile_ok(), [fail, succ])
-
-    state = _state()
-    executor = RooflineExecutor(shared_state=state)
-    with p1, p2:
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert calls["payloads"][1]["steady_state_mode"] == "decode_only"
 
 
 # cuda-graph folding -> trace_analyze ok but 0 hot kernels
@@ -1415,138 +1093,6 @@ async def test_431_zero_hot_without_degraded_health_no_warning(tmp_path):
     assert "cuda_graph_attribution_degraded" not in codes
 
 
-def _progress_sink(notes: list[dict]):
-    """Build an ambient progress sink appending every note to ``notes``."""
-
-    async def _sink(**note):
-        notes.append(note)
-
-    return _sink
-
-
-@pytest.mark.asyncio
-async def test_the_n26_retry_reports_before_it_runs(tmp_path):
-    """The retry re-runs TraceLens; unannounced, it is indistinguishable from a hang."""
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    notes: list[dict] = []
-    at_call: list[list[str]] = []
-    fail = _ta_empty_chunk_failure(requested="mixed", non_empty=["prefilldecode"])
-    p1, p2, _calls = _n26_patch_subs(
-        _profile_ok(),
-        [fail, _ta_ok(report_md=md)],
-        on_ta_call=lambda: at_call.append([n["label"] for n in notes]),
-    )
-
-    executor = RooflineExecutor(shared_state=_state())
-    with p1, p2, progress_scope(_progress_sink(notes)):
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert at_call == [
-        ["profile", "trace_analyze"],
-        ["profile", "trace_analyze", "trace_analyze_n26_retry"],
-    ]
-    assert all(n["unit"] == "roofline_step" and n["status"] == "started" for n in notes)
-
-
-@pytest.mark.asyncio
-async def test_the_compute_bound_reprofile_reports_both_of_its_steps(tmp_path, monkeypatch):
-    """A second profile and a second analysis, silent end to end until now."""
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    host_bound = _ta_ok(report_md=md)
-    host_bound["trace_health_warnings"] = [
-        {"code": "high_gpu_idle_pct", "severity": "warning"},
-    ]
-    compute_bound = _ta_ok(report_md=md)
-    compute_bound["hot_kernels"] = [{"kernel_id": "k001", "name": "fused_moe", "gpu_pct": 30.0}]
-    notes: list[dict] = []
-    p1, p2, _calls = _n26_patch_subs(_profile_ok(), [host_bound, compute_bound])
-    monkeypatch.setattr(roofline_mod, "is_multi_node", lambda: True)
-
-    executor = RooflineExecutor(shared_state=_state())
-    with p1, p2, progress_scope(_progress_sink(notes)):
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert [n["label"] for n in notes] == [
-        "profile",
-        "trace_analyze",
-        "profile_compute_bound",
-        "trace_analyze_compute_bound",
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_pd_session_skips_the_compute_bound_reprofile_it_cannot_apply(tmp_path, monkeypatch):
-    """A node-list PD session keeps its frozen DP attention, so a host-bound trace is not re-profiled there."""
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    host_bound = _ta_ok(report_md=md)
-    host_bound["trace_health_warnings"] = [{"code": "high_gpu_idle_pct", "severity": "warning"}]
-    profile = _profile_ok("/tmp/decode.gz")
-    profile["role_traces"] = {"decode": "/tmp/decode.gz"}
-    p1, p2, calls = _n26_patch_subs(profile, [host_bound])
-    monkeypatch.setattr(roofline_mod, "is_multi_node", lambda: True)
-
-    executor = RooflineExecutor(shared_state=_state())
-    with p1, p2, progress_scope(_progress_sink([])):
-        result = await executor(_n26_ctx(tmp_path))
-
-    assert result["status"] == "succeeded"
-    assert len(calls["payloads"]) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_raising_compute_bound_reprofile_crashes_with_the_attempt_rowed(tmp_path, monkeypatch):
-    """An attempt that raises crashes the action, and must still appear in the event's ``runs``."""
-    from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
-    from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import PROFILE_ATTEMPT_COMPUTE_BOUND
-
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    host_bound = _ta_ok(report_md=md)
-    host_bound["trace_health_warnings"] = [{"code": "high_gpu_idle_pct", "severity": "warning"}]
-    profile_calls = {"n": 0}
-
-    async def fake_profile(ctx):
-        profile_calls["n"] += 1
-        if profile_calls["n"] == 1:
-            return _profile_ok()
-        raise RuntimeError("server boot failed on the compute-bound retry")
-
-    async def fake_ta(payload, *, session_dir):
-        return host_bound
-
-    monkeypatch.setattr(roofline_mod, "is_multi_node", lambda: True)
-
-    executor = RooflineExecutor(shared_state=_state())
-    with (
-        patch(
-            "hyperloom.orchestrator.actions.executors.profile.profile_executor",
-            new=fake_profile,
-        ),
-        patch(
-            "hyperloom.orchestrator.actions.executors.trace_analyze.trace_analyze_handler",
-            new=fake_ta,
-        ),
-        pytest.raises(RuntimeError, match="^server boot failed on the compute-bound retry$"),
-    ):
-        await executor(_n26_ctx(tmp_path))
-
-    event = next(e for e in read_timeline_events(tmp_path) if e.get("type") == "roofline")
-    action = event["ext"]["actions"][0]
-    profile = action["profile"]
-    assert profile["attempt_count"] == 2
-    raised = profile["runs"][-1]
-    assert raised["attempt_reason"] == PROFILE_ATTEMPT_COMPUTE_BOUND
-    assert raised["status"] == "failed"
-    assert raised["failure"]["message"] == (
-        "compute-bound re-profile raised: RuntimeError('server boot failed on the compute-bound retry')"
-    )
-
-
 @pytest.mark.asyncio
 async def test_431_nonzero_hot_never_flags_degraded(tmp_path):
     """Even if trace_health says degraded, a non-empty hot_kernels list proves attribution worked — do NOT append the warning."""
@@ -1583,11 +1129,8 @@ async def test_431_nonzero_hot_never_flags_degraded(tmp_path):
 @pytest.mark.parametrize(
     ("warning_codes", "degraded"),
     [
-        (["trace_quality_poor"], True),
-        (["kernel_source_unresolved"], True),
-        (["trace_split_phase_unconfirmed"], True),
-        (["trace_split_manifest_missing"], True),
-        (["gpu_arch_json_vendor_peak"], True),
+        (["no_step_annotations"], True),
+        (["low_with_shapes"], False),
         (["trace_analysis_input_promoted"], False),
         ([], False),
     ],
@@ -1610,23 +1153,3 @@ async def test_a_degrading_analysis_warning_marks_the_roofline_degraded(tmp_path
         False,
         degraded,
     )
-
-
-@pytest.mark.asyncio
-async def test_the_adopted_compute_bound_analysis_decides_degraded(tmp_path, monkeypatch):
-    md = tmp_path / "analysis.md"
-    md.write_text("# Executive Summary\n", encoding="utf-8")
-    host_bound = _ta_ok(report_md=md)
-    host_bound["trace_health_warnings"] = [
-        {"code": "high_gpu_idle_pct", "severity": "warning"},
-        {"code": "trace_quality_poor", "severity": "warning"},
-    ]
-    compute_bound = _ta_ok(report_md=md)
-    compute_bound["hot_kernels"] = [{"kernel_id": "k001", "name": "fused_moe", "gpu_pct": 30.0}]
-    p1, p2, _calls = _n26_patch_subs(_profile_ok(), [host_bound, compute_bound])
-    monkeypatch.setattr(roofline_mod, "is_multi_node", lambda: True)
-
-    with p1, p2:
-        result = await RooflineExecutor(shared_state=_state())(_n26_ctx(tmp_path))
-
-    assert (result["status"], result["degraded"]) == ("succeeded", False)

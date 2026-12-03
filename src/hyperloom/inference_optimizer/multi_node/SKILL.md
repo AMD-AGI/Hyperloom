@@ -289,14 +289,12 @@ in-flight launch (`MULTI_NODE_RESTART_RESUME_RUNNING=1`, default).
 
 * Small validated gain with `kernel_opt_outcome="skip"` /
   `totals.attempted=0` (`reports/kernel_optimization_summary.json`) → the step
-  was host-bound; TraceLens suppresses kernel candidates on GPU-idle steps, so
-  only structural levers (graph capture + batching) apply.
+  was host-bound; when the trace digest shows the GPU idle for most of its
+  span, only structural levers (graph capture + batching) apply.
 * Under PD + DP-attention the per-rank steady-state batch can be bs1 even at
-  high client concurrency; if every `tracelens/trace_split/` file is
-  `bs1_conc1`, the trace is host-bound and kernel_opt skips by design. Kernel
-  candidates need a compute-bound profile (steady-state bsN, N>1); multi-node
-  auto-re-profiles with DP-attention stripped (disable with
-  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND=0`).
+  high client concurrency; if every decode step the digest read ran at `bs=1`,
+  the trace is host-bound and kernel work has little to gain. Kernel
+  candidates need a compute-bound profile (steady-state bsN, N>1).
 
 ## Disaggregated + DP-attention prerequisites
 

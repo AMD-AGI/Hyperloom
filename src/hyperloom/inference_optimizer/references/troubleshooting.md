@@ -96,4 +96,4 @@ only when you intentionally want the strict AMD Claude allowlist
   (holds only the *current* one); a multi-rebuild session reads as single-pod
   from those two alone. Correlate the takeover timestamps with the task that
   failed — a roofline reclaimed here typically leaves a partial `torch_trace/`
-  and no `analysis.md`.
+  and no `digest.md`.

@@ -481,7 +481,7 @@ def _forge_loop_operators_in_optimization_stack(state) -> set[str]:
 
 
 def _kernel_trace_impact_pct(state, kernel_id: str) -> float:
-    """Return TraceLens gpu_pct for a kernel_id; unknown kernels sort last."""
+    """Return the trace's gpu_pct for a kernel_id; unknown kernels sort last."""
     kid = str(kernel_id or "").strip()
     if not kid:
         return 0.0
@@ -529,71 +529,43 @@ def _attempted_operators(state, records: list[dict[str, Any]]) -> set[str]:
 class _HotRow(NamedTuple):
     """One reusable hot trace row the gate ranks, with the identities an attempt can match it by."""
 
-    order: tuple[bool, int, float]
+    gpu_pct: float
     kernel_id: str
     source_file: str
-    identity: tuple[str, str, float]
+    name: str
 
 
 def _resolve_hot_kernel_top_n() -> int:
-    """The gate's per-ranking cap, ``HYPERLOOM_KERNEL_OPT_GATE_TOP_N``, never below one."""
+    """The gate's cap, ``HYPERLOOM_KERNEL_OPT_GATE_TOP_N``, never below one."""
     return max(1, to_int(os.environ.get("HYPERLOOM_KERNEL_OPT_GATE_TOP_N"), _DEFAULT_HOT_KERNEL_GATE_TOP_N))
 
 
 def _hot_rows(hot: list[Any], min_gpu_pct: float) -> list[_HotRow]:
-    """The reusable, dispatchable trace rows at or above the GPU-share floor, in TraceLens' order."""
-    rows: list[_HotRow] = []
+    """One row per reusable kernel at or above the GPU-share floor, the largest share first.
+
+    A kernel the trace ran in several phases or under several modules has a row for each: its share is their sum, and its
+    largest row names it.
+    """
+    by_kernel: dict[str, list[_HotRow]] = {}
     for k in hot:
         if not isinstance(k, dict) or k.get("reusable_native_kernel") is not True:
-            continue
-        gpu_pct = to_float(k.get("gpu_pct"), 0.0)
-        if gpu_pct < min_gpu_pct:
             continue
         kid = str(k.get("kernel_id") or "")
         if not kid:
             continue
-        src = str(k.get("source_file") or "")
-        rank = int(k.get("tracelens_pitem_rank") or 0)
-        rows.append(
-            _HotRow(
-                order=(rank <= 0, rank, -float(k.get("impact_score") or 0.0)),
-                kernel_id=kid,
-                source_file=src,
-                # Identity of the underlying kernel, independent of the synthetic per-row kernel_id.
-                identity=(src, str(k.get("name") or k.get("operation") or ""), gpu_pct),
-            )
-        )
-    rows.sort(key=lambda row: row.order)
-    return rows
-
-
-def _rank_hot_rows(rows: list[_HotRow], top_n: int) -> list[_HotRow]:
-    """One row per kernel, capped to ``top_n`` per ranking.
-
-    Rows TraceLens never ranked (injected collectives) follow in emitted order under their own
-    ``top_n``, so they cannot fall behind TraceLens' cap.
-    """
-    ranked: list[_HotRow] = []
-    seen_ids: set[str] = set()
-    seen_identities: set[tuple[str, str, float]] = set()
-    for row in rows:
-        if row.kernel_id in seen_ids:
-            continue
-        # The same kernel under several synthetic ids (identical source_file+name+gpu_pct) is collapsed on its
-        # identity.
-        if row.identity[0] and row.identity[1]:
-            if row.identity in seen_identities:
-                continue
-            seen_identities.add(row.identity)
-        seen_ids.add(row.kernel_id)
-        ranked.append(row)
-    return [r for r in ranked if not r.order[0]][:top_n] + [r for r in ranked if r.order[0]][:top_n]
+        row = _HotRow(to_float(k.get("gpu_pct"), 0.0), kid, str(k.get("source_file") or ""), str(k.get("name") or ""))
+        by_kernel.setdefault(row.name or kid, []).append(row)
+    rows = [
+        max(group, key=lambda row: row.gpu_pct)._replace(gpu_pct=sum(row.gpu_pct for row in group))
+        for group in by_kernel.values()
+    ]
+    return sorted((row for row in rows if row.gpu_pct >= min_gpu_pct), key=lambda row: -row.gpu_pct)
 
 
 def untried_hot_reusable_kernels(state) -> list[str]:
     """Reusable hot kernels (gpu_pct >= the configured minimum) no backend has produced a patch for yet.
 
-    Capped by TraceLens rank. A kernel counts as tried once a patch for it was queued for integration, gated end to
+    Capped by GPU share. A kernel counts as tried once a patch for it was queued for integration, gated end to
     end, landed on the optimization stack, or published by the rewrite controller.
     """
     info = state.last_trace_analyze or {}
@@ -606,10 +578,10 @@ def untried_hot_reusable_kernels(state) -> list[str]:
     tried_operators = _attempted_operators(state, records) | _forge_loop_operators_in_optimization_stack(state)
 
     untried: list[str] = []
-    for row in _rank_hot_rows(_hot_rows(hot, resolve_hot_kernel_min_gpu_pct()), _resolve_hot_kernel_top_n()):
+    for row in _hot_rows(hot, resolve_hot_kernel_min_gpu_pct())[: _resolve_hot_kernel_top_n()]:
         if integrated.covers(kernel_id=row.kernel_id, source_file=row.source_file):
             continue
-        if row.identity[1] and normalize_operator_name(row.identity[1]) in tried_operators:
+        if row.name and normalize_operator_name(row.name) in tried_operators:
             continue
         if any(record_matches_task(record, kernel_id=row.kernel_id, source_file=row.source_file) for record in records):
             continue

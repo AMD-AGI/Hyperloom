@@ -3,7 +3,7 @@
 
 """Tool-build provenance, and the phase timeline it lands beside.
 
-Which build of tracelens, GEAK or forge produced a session's numbers is in scope
+Which build of GEAK or forge produced a session's numbers is in scope
 only while the run that used it is running, and nothing downstream can recover
 it, so these pin the recording at each point it is decided.
 """
@@ -49,12 +49,12 @@ def _distribution_version() -> str:
 
 def test_versions_map_composed_at_top_level(tmp_path: Path) -> None:
     # Every producer that resolves a build writes to one map, keyed by tool.
-    tool_versions.record_tool_version(tmp_path, tool="tracelens", root=str(tmp_path))
+    tool_versions.record_tool_version(tmp_path, tool="forge", root=str(tmp_path))
     tool_versions.record_tool_version(tmp_path, tool="geak")
     out = assemble_parts(tmp_path)
     versions = out["metadata"]["versions"]["tools"]
     assert isinstance(versions, dict)
-    assert set(versions) >= {"tracelens", "geak"}
+    assert set(versions) >= {"forge", "geak"}
     assert versions["geak"]["tool"] == "geak"
 
 
@@ -92,9 +92,6 @@ def test_tool_version_probe_git_strategies(tmp_path: Path) -> None:
     meta = tool_versions._tool_metadata("geak", root=str(tmp_path))
     assert meta["commit"] == sha
     assert meta["version"] == sha
-    # tracelens -> git describe (--always falls back to the short sha here).
-    meta_tl = tool_versions._tool_metadata("tracelens", root=str(tmp_path))
-    assert meta_tl["version"]  # non-empty describe output
     # forge -> the distribution version: vendored, not a checkout, so geak's git strategy
     # does not apply; the commit still comes from the root the caller passed.
     meta_forge = tool_versions._tool_metadata("forge", root=str(tmp_path))

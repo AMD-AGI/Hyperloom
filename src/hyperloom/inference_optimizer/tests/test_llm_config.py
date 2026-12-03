@@ -209,7 +209,7 @@ _SUBSCRIPTION_HEADER = "Ocp-Apim-Subscription-Key"
 
 # ---- credential-shape predicates ----
 def test_shape_predicates_classify_all_three_deployments():
-    """One shape test for backend selection, the TraceLens runner and the kernel_backend."""
+    """One shape test for backend selection and the kernel_backend."""
     assert is_anthropic_only(_ANTHROPIC_ONLY_ENV)
     assert not is_openai_only(_ANTHROPIC_ONLY_ENV)
 

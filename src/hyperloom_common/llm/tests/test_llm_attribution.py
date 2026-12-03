@@ -504,9 +504,9 @@ class TestConfigurationIsReadFromTheParent:
     def test_a_process_the_specialist_spawns_keeps_the_task(self) -> None:
         child: dict[str, str] = {}
         llm_attribution.inject_env(child, component="specialist", task="t-42", source=_env())
-        llm_attribution.inject_env(child, component="tracelens", source={_ATTR: "litellm"})
+        llm_attribution.inject_env(child, component="geak", source={_ATTR: "litellm"})
         tags = parse_custom_headers(child[_ANTHROPIC], env={})["x-litellm-tags"]
-        assert "component=tracelens" in tags
+        assert "component=geak" in tags
         assert "task=t-42" in tags
 
 

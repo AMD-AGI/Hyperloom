@@ -9,7 +9,6 @@ import argparse
 import json
 import logging
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -293,7 +292,7 @@ def _pin_resumed_session_args(args: argparse.Namespace) -> None:
     resume that does not re-pass ``--framework`` would have preflight install and probe the default framework instead
     of the session's. An explicit ``--framework`` that differs from the persisted one is refused: the resume would
     otherwise check one framework and run another. A kernel phase disabled at creation stays disabled, as the resume
-    block also enforces, so the TraceLens requirement is judged on the same setting the run uses.
+    block also enforces, so the kernel-tool checks are judged on the same setting the run uses.
     """
     state = _resumed_session_state(args)
     if not state:
@@ -452,55 +451,6 @@ def _check_platform_tuning() -> dict[str, Any]:
     }
 
 
-_TRACELENS_REQUIRED_CLIS: tuple[str, ...] = ("TraceLens_generate_perf_report_from_config",)
-
-
-def _tracelens_required_at_preflight(no_kernel: bool, enable_roofline: bool) -> bool:
-    """Return whether the TraceLens CLI must be present at preflight (hard-fail)."""
-    return not (no_kernel and not enable_roofline)
-
-
-def _check_tracelens_cli() -> dict[str, Any]:
-    """Hard-gate TraceLens CLI presence — abort before Coordinator starts (SKILL IR-2)."""
-    missing = [name for name in _TRACELENS_REQUIRED_CLIS if shutil.which(name) is None]
-    if not missing:
-        return {
-            "status": "applied",
-            "skip_reason": None,
-            "target": "TraceLens",
-            "message": None,
-        }
-    print(
-        f"ERROR: TraceLens CLI(s) not on PATH: {missing}. The pod-local "
-        f"/opt/venv/bin/TraceLens_* console_scripts are installed by "
-        f"src/hyperloom/inference_optimizer/assets/install.sh and do NOT persist "
-        f"across pod restarts. SKILL IR-2 requires running install.sh "
-        f"before every launch (carve-out applies only to --resume-from in "
-        f"the same shell that earlier ran install.sh). Re-run:\n"
-        f"  bash $REPO_ROOT/src/hyperloom/inference_optimizer/assets/install.sh\n"
-        f"then retry `python -m hyperloom optimize` in the same container. Refusing to start.",
-        file=sys.stderr,
-    )
-    raise SystemExit(2)
-
-
-def _check_tracelens_root_exists() -> dict[str, Any]:
-    """Hard-gate a set ``TRACELENS_ROOT`` that is missing, or a ``TraceLens@<sha>`` other than the installer's pin."""
-    override = os.environ.get("TRACELENS_ROOT")
-    pin = re.search(r'^TRACELENS_REF="([0-9a-f]{40})"$', (_ASSETS / "install_kernel_tools.sh").read_text(), re.M)
-    name = Path(override or "").name
-    stale = pin is not None and name.startswith("TraceLens@") and name != f"TraceLens@{pin.group(1)}"
-    if not override or (Path(override).is_dir() and not stale):
-        return {"status": "applied", "skip_reason": None, "target": "TRACELENS_ROOT"}
-    problem = f"is an earlier install's checkout, not TraceLens@{pin.group(1)}" if stale else "does not exist"
-    print(
-        f"ERROR: TRACELENS_ROOT={override} {problem} (a stale shell, .env or install). Re-run src/hyperloom/"
-        f"inference_optimizer/assets/install.sh and source $KERNEL_AGENT_ENV, or unset it. Refusing to start.",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
 _KERNEL_TUNING_CLIS: dict[str, str] = {
     "hipblaslt-bench": "offline hipBLASLt GEMM solution tuning",
     "ckProfiler": "the Composable Kernel GEMM/attention instance sweep",
@@ -606,12 +556,8 @@ class PreflightRuntime:
 
 
 def _finish_install_event(event: dict[str, Any], *, args: argparse.Namespace, runtime: PreflightRuntime) -> None:
-    no_kernel = bool(getattr(args, "no_kernel", False))
-    enable_roofline = bool(getattr(args, "enable_roofline", True))
-    tracelens_required = _tracelens_required_at_preflight(no_kernel, enable_roofline)
     event["ext"]["runtime_snapshot"] = {
         "benchmark_interpreter": runtime.benchmark_python,
-        "tracelens_required": tracelens_required,
         "provider_mode": _resolved_provider_mode(runtime.resolved_urls),
     }
     statuses = {str(step.get("status") or "") for step in event["ext"]["steps"]}
@@ -684,62 +630,27 @@ def _export_gateway_alias(gateway_url: str) -> None:
             print(f"Preflight: {alias} {prev or '<unset>'} -> {gateway_url} (direct to gateway)")
 
 
-def _check_kernel_and_tracelens_clis(install_event: Any, args: argparse.Namespace) -> None:
-    """Check the kernel-tuning and TraceLens CLIs before the Coordinator starts.
+def _check_kernel_clis(install_event: Any, args: argparse.Namespace) -> None:
+    """Check the kernel-tuning CLIs before the Coordinator starts.
 
     A hard failure here catches launchers that skip install.sh, rather than
-    letting a missing CLI surface mid-run -- or, for a stale TRACELENS_ROOT,
-    ten hours later in trace_analyze. Both are skipped when the run asks for
-    neither kernel work nor roofline.
+    letting a missing CLI surface mid-run. Skipped when the run asks for no
+    kernel work.
     """
-    no_kernel = getattr(args, "no_kernel", False)
-    enable_roofline = getattr(args, "enable_roofline", True)
-    if no_kernel:
+    if getattr(args, "no_kernel", False):
         _record_install_step(
             install_event,
             InstallStep("check_kernel_tuning_clis", "check", "skipped", skip_reason="no_kernel"),
         )
-    else:
-        _run_install_step(
-            install_event,
-            step_id="check_kernel_tuning_clis",
-            category="check",
-            action=_check_kernel_tuning_clis,
-        )
-        if not forge_explicitly_enabled():
-            _run_install_step(
-                install_event, step_id="check_geak_binaries", category="check", action=check_geak_binaries
-            )
-    if _tracelens_required_at_preflight(no_kernel, enable_roofline):
-        _run_install_step(install_event, step_id="check_tracelens_cli", category="check", action=_check_tracelens_cli)
-        _run_install_step(
-            install_event,
-            step_id="check_tracelens_root",
-            category="check",
-            action=_check_tracelens_root_exists,
-        )
         return
-    missing = [name for name in _TRACELENS_REQUIRED_CLIS if shutil.which(name) is None]
-    if missing:
-        print(
-            f"Preflight: WARNING — TraceLens CLI(s) not on PATH: {missing} (skipped; --no-kernel + roofline disabled)"
-        )
-    _record_install_step(
+    _run_install_step(
         install_event,
-        InstallStep(
-            "check_tracelens_cli",
-            "check",
-            "skipped",
-            skip_reason="no_kernel_and_roofline_disabled",
-            message=f"missing CLIs: {missing}" if missing else None,
-        ),
-        target="TraceLens",
+        step_id="check_kernel_tuning_clis",
+        category="check",
+        action=_check_kernel_tuning_clis,
     )
-    _record_install_step(
-        install_event,
-        InstallStep("check_tracelens_root", "check", "skipped", skip_reason="tracelens_not_required"),
-        target="TRACELENS_ROOT",
-    )
+    if not forge_explicitly_enabled():
+        _run_install_step(install_event, step_id="check_geak_binaries", category="check", action=check_geak_binaries)
 
 
 def _validate_explicit_server_limits(args: argparse.Namespace) -> None:
@@ -903,7 +814,7 @@ def _preflight(args: argparse.Namespace) -> tuple[str, str]:
 
     _check_agent_cli()
 
-    _check_kernel_and_tracelens_clis(install_event, args)
+    _check_kernel_clis(install_event, args)
 
     _run_closing_preflight_steps(install_event, args, benchmark_python=benchmark_python, resolved_urls=resolved_urls)
 

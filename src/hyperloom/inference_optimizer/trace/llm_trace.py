@@ -28,7 +28,6 @@ VALID_COMPONENTS: frozenset[str] = frozenset(
         "specialist",
         "geak",
         "forge",
-        "tracelens",
         "breakdown",
         # Framework-side reasoning (agent ranker, audit refinement, KB synthesis) and the quantization agent.
         "framework",
