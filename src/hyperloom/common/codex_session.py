@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import importlib.metadata
 import json
 import os
 import re
@@ -129,6 +130,14 @@ def load_codex_sdk() -> Any:
             "(pip install 'hyperloom-inference_optimizer[llm]') before running a Codex session"
         ) from exc
     return openai_codex
+
+
+def codex_sdk_version() -> str:
+    """The installed Codex SDK's version, whose app-server binary ships with it; empty when it is not installed."""
+    try:
+        return importlib.metadata.version("openai-codex")
+    except importlib.metadata.PackageNotFoundError:
+        return ""
 
 
 def _toml_string(value: str) -> str:
@@ -754,6 +763,7 @@ __all__ = [
     "DEFAULT_CODEX_SANDBOX_MODE",
     "HYPERLOOM_RUNTIME_DIR_ENV",
     "codex_sandbox",
+    "codex_sdk_version",
     "load_codex_sdk",
     "normalize_codex_result",
     "normalize_codex_usage",
