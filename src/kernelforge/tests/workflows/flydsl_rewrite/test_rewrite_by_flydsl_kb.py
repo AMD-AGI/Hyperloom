@@ -636,7 +636,7 @@ def test_the_field_is_ordered_by_the_metric_the_run_is_graded_on(tmp_path, monke
     """A shape sweep makes the two aggregations disagree, and only one of them is the score.
 
     Rank 1 wins every small shape and loses the large one; rank 2 is the reverse. Summed wall time is dominated by the
-    large shape, so ordering on it adopts rank 2 -- while the equal-weight mean the arena grades on prefers rank 1.
+    large shape, so ordering on it adopts rank 2 -- while the equal-weight mean the run is graded on prefers rank 1.
     """
     _use_in_memory_kb_store(monkeypatch)
     spec, driver = _spec(tmp_path)
