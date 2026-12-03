@@ -17,6 +17,7 @@ import os
 import re
 import threading
 import time
+import traceback
 import uuid
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -371,8 +372,10 @@ class Narrator:
         started = time.time()
         try:
             text = self.client.complete(system=system, user=prompt, operation=operation)
-        except Exception as exc:  # noqa: BLE001 - any client failure becomes a message in the panel
-            log.warning("inspector narrator: %s failed: %s", operation, redact_text(str(exc)))
+        except Exception as exc:  # noqa: BLE001 - isolation boundary: the LLM client's transports share no error base class
+            log.warning(
+                "inspector narrator: %s failed:\n%s", operation, redact_text("".join(traceback.format_exception(exc)))
+            )
             return HTTPStatus.BAD_GATEWAY, {"error": redact_text(f"{type(exc).__name__}: {exc}")[:500]}
         finally:
             with self._gate.lock:

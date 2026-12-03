@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import logging
 import threading
 
 import pytest
@@ -22,7 +23,7 @@ from hyperloom.inspector.narrator import (
     load_llm_env,
 )
 from hyperloom.inspector.server import InspectorServer
-from hyperloom.inspector.tests.conftest import FAKE_KEY, T0
+from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, T0
 from hyperloom.inspector.watcher import Watcher, WatchOptions
 
 
@@ -163,6 +164,17 @@ def test_client_errors_and_replies_are_redacted(session_dir):
     assert not n.status()["busy"]
     n = _narrator(_watcher(session_dir), FakeClient(reply=f"the key is {FAKE_KEY}"))
     assert FAKE_KEY not in n.narrate()[1]["entry"]["text"]
+
+
+def test_a_client_failure_is_logged_with_its_traceback_masked(session_dir, caplog):
+    error = RuntimeError(f"POST https://admin:{FAKE_SECRET}@gw.example/v1 refused")
+    n = _narrator(_watcher(session_dir), FakeClient(error=error))
+    with caplog.at_level(logging.WARNING, logger="hyperloom.inspector.narrator"):
+        status, data = n.narrate()
+    assert status == 502 and "RuntimeError" in data["error"] and FAKE_SECRET[:4] not in data["error"]
+    (logged,) = [r.getMessage() for r in caplog.records if r.name == "hyperloom.inspector.narrator"]
+    assert "Traceback (most recent call last)" in logged and "RuntimeError" in logged
+    assert FAKE_SECRET[:4] not in logged, logged
 
 
 def test_without_a_client_the_narrator_says_why(session_dir):
