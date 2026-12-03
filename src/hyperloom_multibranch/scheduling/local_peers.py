@@ -231,7 +231,6 @@ class LocalCards:
         self, setup: PeerSetup, blackboard: LocalBlackboard, acceptance: AcceptanceSetup, spec: SpecContext
     ) -> RealToolbox:
         from hyperloom.measure.framework.base import image_configs
-        from hyperloom.measure.local_templates import ContainerEnvUnavailable
         from hyperloom.measure.runner import suite_publish
         from hyperloom_multibranch.toolbox.local_hosted import (
             LocalOptions,
@@ -254,10 +253,7 @@ class LocalCards:
             framework_configs=str(image_configs()),
             tests_end_by=self.tests_end_by,
         )
-        try:
-            return build_local_toolbox(session, blackboard, acceptance, spec, options=options)
-        except ContainerEnvUnavailable as exc:
-            raise PeersUnavailable(f"the local tests cannot start from this container's environment: {exc}") from exc
+        return build_local_toolbox(session, blackboard, acceptance, spec, options=options)
 
     def card(self) -> GpuCard:
         """The card ``amd-smi`` describes for :attr:`cards`; raises :class:`PeersUnavailable` when it describes none or

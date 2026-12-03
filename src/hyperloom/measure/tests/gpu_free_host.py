@@ -20,12 +20,6 @@ its own, but a runner is another process and reads the host's list. A test there
 :data:`IDLE_CARDS_PYTHON` (or :func:`idle_cards_python`, for a template that names an interpreter): this module, run as
 ``python -m hyperloom.measure.tests.gpu_free_host -m <module> <args>``, points the kernel's list and ``/proc`` at an
 idle machine in a temporary directory and then runs ``<module>`` as ``python -m`` would.
-
-A local runner's template starts from the environment the container started with
-(:func:`~hyperloom.measure.local_templates.container_env`), which a machine that is no container, or a user who may not
-read its first process, refuses. A conftest imports :func:`machine_in_an_empty_container` so that every template reads
-an empty container of the test's own instead; a test that needs one with variables starts it with
-:func:`start_container`.
 """
 
 from __future__ import annotations
@@ -36,12 +30,10 @@ import shlex
 import stat
 import sys
 import tempfile
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
-from hyperloom.measure import local_templates
 from hyperloom.sandbox import card_occupancy
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
@@ -118,42 +110,6 @@ def machine_without_readable_gpus(
     for name in _DEVICE_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(gpu_card, "_probe_output", _unreadable_probe)
-
-
-def start_container(
-    directory: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    env: Mapping[str, str],
-    *,
-    same_mount_ns: bool = True,
-    init: str = "bash",
-) -> None:
-    """Point :func:`~hyperloom.measure.local_templates.container_env` at a container in ``directory`` whose first process
-    is ``init``, started with ``env``, and is in another mount namespace unless ``same_mount_ns``."""
-    directory.mkdir(parents=True, exist_ok=True)
-    environ = directory / "environ"
-    environ.write_bytes(b"".join(f"{name}={value}".encode() + b"\0" for name, value in env.items()))
-    comm = directory / "comm"
-    comm.write_text(f"{init}\n")
-    init_ns, own_ns = directory / "init-mnt", directory / "own-mnt"
-    for link, target in ((init_ns, "mnt:[1]"), (own_ns, "mnt:[1]" if same_mount_ns else "mnt:[2]")):
-        link.unlink(missing_ok=True)
-        os.symlink(target, link)
-    monkeypatch.setattr(local_templates, "_INIT_ENVIRON", environ)
-    monkeypatch.setattr(local_templates, "_INIT_COMM", comm)
-    monkeypatch.setattr(local_templates, "_INIT_MOUNT_NS", init_ns)
-    monkeypatch.setattr(local_templates, "_OWN_MOUNT_NS", own_ns)
-
-
-@pytest.fixture(autouse=True)
-def machine_in_an_empty_container(
-    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every local runner's template starts from an empty container of the test's own; a module with
-    ``USES_REAL_GPUS = True`` reads the host's."""
-    if getattr(request.module, USES_REAL_GPUS_FLAG, False):
-        return
-    start_container(tmp_path / "container", monkeypatch, {})
 
 
 @pytest.fixture(autouse=True)

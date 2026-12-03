@@ -5,35 +5,37 @@
 
 from __future__ import annotations
 
-import functools
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
 
 from hyperloom.measure import local_templates
 from hyperloom.measure.local_templates import (
-    ContainerEnvUnavailable,
-    container_env,
     host_hf_env,
     host_prefetch_env,
     image_env,
+    launch_env,
     local_runner_command,
     local_runner_template,
 )
-from hyperloom.measure.tests.gpu_free_host import start_container
 from hyperloom_common.weight_prefetch import WEIGHT_PREFETCH_ENV
 
-StartContainer = Callable[..., None]
+Launch = Callable[[Mapping[str, str]], None]
 
 
 @pytest.fixture
-def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StartContainer:
-    """``container(env, same_mount_ns=True)``: this process runs in a container whose first process started with
-    ``env`` (the conftest's is empty)."""
-    return functools.partial(start_container, tmp_path / "container", monkeypatch)
+def launched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Launch:
+    """``launched(env)``: this process reads ``env`` as the environment it was launched with."""
+
+    def launch(env: Mapping[str, str]) -> None:
+        environ = tmp_path / "environ"
+        environ.write_bytes(b"".join(f"{name}={value}".encode() + b"\0" for name, value in env.items()))
+        monkeypatch.setattr(local_templates, "_LAUNCH_ENVIRON", environ)
+
+    return launch
 
 
 def _expanded(command: tuple[str, ...], root: str) -> str:
@@ -130,11 +132,11 @@ def test_the_gpu_masks_are_left_out_even_when_a_prefix_matches() -> None:
     assert image_env({**IMAGE, **masks}) == IMAGE
 
 
-def test_a_template_without_envs_starts_from_the_environment_the_container_started_with(
-    container: StartContainer, monkeypatch: pytest.MonkeyPatch
+def test_a_template_without_envs_starts_from_the_environment_this_process_was_launched_with(
+    launched: Launch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every variable the image or the Pod set reaches a test's runner, as it does a hosted one, whatever its name; what
-    the application set later does not."""
+    """Every variable the container, the Pod or the operator's shell set reaches a test's runner, as it does a hosted
+    one, whatever its name; what the application set later does not."""
     started = {
         **IMAGE,
         "ROCPROFILER_QUEUE_INTERPOSITION": "0",
@@ -143,7 +145,7 @@ def test_a_template_without_envs_starts_from_the_environment_the_container_start
         "SAFETENSORS_FAST_GPU": "1",
         "MASTER_ADDR": "10.0.0.2",
     }
-    container(started)
+    launched(started)
     monkeypatch.setenv("SGLANG_USE_AITER", "0")
     monkeypatch.setenv("SET_BY_THE_APPLICATION", "1")
 
@@ -153,39 +155,54 @@ def test_a_template_without_envs_starts_from_the_environment_the_container_start
     assert "SET_BY_THE_APPLICATION" not in envs
 
 
-def test_what_the_sandbox_or_the_platform_sets_and_credentials_stay_out_of_the_container_environment(
-    container: StartContainer,
-) -> None:
+def test_what_the_sandbox_or_the_platform_sets_hooks_host_inputs_and_credentials_stay_out(launched: Launch) -> None:
     """The sandbox's own search paths and home, the platform's names (a template naming one is refused) and the card
-    masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a credential is no one's."""
+    masks (an inherited one names more cards than the sandbox leased) are the sandbox's; a start-up hook, a host-only
+    input a hosted run removes once read, and a credential are no test's."""
     owned = {"PATH": "/usr/bin", "PYTHONPATH": "/app", "HOME": "/root", "SGLANG_JIT_CACHE_DIR": "/cache"}
     platform = {"NODE_NAME": "node-1", "HIP_VISIBLE_DEVICES": "0,1,2,3", "ROCR_VISIBLE_DEVICES": "0,1,2,3"}
+    hooks = {"LD_PRELOAD": "/lib/hook.so", "PYTHONSTARTUP": "/etc/startup.py"}
+    host_inputs = {"HYPERLOOM_STATE_DIR": "/state", "HYPERLOOM_RUN_ID": "run-1", "E2B_API_URL": "https://e2b.example"}
     credentials = {"ANTHROPIC_API_KEY": "k", "HF_TOKEN": "t", "AWS_ACCESS_KEY_ID": "a"}
-    container({**IMAGE, **owned, **platform, **credentials})
+    launched({**IMAGE, **owned, **platform, **hooks, **host_inputs, **credentials})
 
-    assert container_env() == IMAGE
+    assert launch_env() == IMAGE
     assert local_runner_template("r", gpus=4).envs.keys() >= IMAGE.keys()
 
 
-@pytest.mark.parametrize("unavailable", ["another mount namespace", "the host's init", "unreadable"])
-def test_a_host_whose_container_environment_cannot_be_read_is_refused(
-    container: StartContainer, unavailable: str
-) -> None:
-    """The first process of another mount namespace is no process of this container: a Pod that shares its
-    processes. The host's init is none either, though a root shell on a host shares its mount namespace. Neither
-    environment is the one a test should start from."""
-    container(
-        IMAGE,
-        same_mount_ns=unavailable != "another mount namespace",
-        init="systemd" if unavailable == "the host's init" else "bash",
+def test_the_launch_environment_is_the_block_exec_gave_the_process_whatever_it_changed_since() -> None:
+    """What a process adds to, changes in or removes from ``os.environ`` after it started is not its launch
+    environment."""
+    script = (
+        "import os\n"
+        "from hyperloom.measure.local_templates import launch_env\n"
+        "os.environ['ADDED_LATER'] = '1'\n"
+        "os.environ['SGLANG_USE_AITER'] = 'changed'\n"
+        "os.environ.pop('ROCPROFILER_QUEUE_INTERPOSITION')\n"
+        "env = launch_env()\n"
+        "print('ADDED_LATER' in env, env['SGLANG_USE_AITER'], env['ROCPROFILER_QUEUE_INTERPOSITION'])\n"
     )
-    if unavailable == "unreadable":
-        local_templates._INIT_ENVIRON.unlink()
+    environ = {"PATH": "/usr/bin:/bin", "PYTHONPATH": ":".join(sys.path), "SGLANG_USE_AITER": "1"}
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**environ, "ROCPROFILER_QUEUE_INTERPOSITION": "0"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.split() == ["False", "1", "0"]
 
-    with pytest.raises(ContainerEnvUnavailable):
-        container_env()
-    with pytest.raises(ContainerEnvUnavailable):
-        local_runner_template()
+
+def test_the_multi_branch_process_imports_nothing_that_rewrites_its_launch_environment() -> None:
+    """``setproctitle`` writes the process title over the memory ``/proc/self/environ`` reads, so a launch
+    environment read after it would be garbage; the multi-branch entry point and its local toolbox must not load it."""
+    script = (
+        "import sys\n"
+        "import hyperloom_multibranch.cli, hyperloom_multibranch.toolbox.local_hosted\n"
+        "print('setproctitle' in sys.modules)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert done.stdout.split()[-1] == "False"
 
 
 def test_explicit_envs_replace_the_image_variables(monkeypatch) -> None:

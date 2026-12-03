@@ -19,7 +19,6 @@ from hyperloom.measure.tests.bundle_factory import STAGING, STAGING_MANIFEST
 from hyperloom.measure.tests.gpu_free_host import (  # noqa: F401
     USES_REAL_GPUS_FLAG,
     idle_card_list,
-    machine_in_an_empty_container,
     machine_without_readable_gpus,
 )
 from hyperloom.measure.long_context.build import build_entry
