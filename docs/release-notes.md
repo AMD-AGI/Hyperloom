@@ -14,9 +14,9 @@ all previous Hyperloom pre-release versions, see
 summarizes the headline capabilities and carries the changes on `main` that no
 release has shipped yet.
 
-## Hyperloom 1.2.0 release
+## Hyperloom 1.2.0
 
-### Release notes
+### Release highlights
 
 The [1.2.0 release](https://github.com/AMD-AGI/Hyperloom/releases/tag/v1.2.0)
 follows 1.1.5. Every round now runs through InferenceSuite: Magpie and the
