@@ -130,7 +130,7 @@ def _git_workspace(path: Path) -> Path:
 
 
 def _canonical_workspace(tmp_path, command: str) -> Path:
-    # A task config shaped the way the arena's evaluator reads one. Only the
+    # A task config shaped the way the acceptance suite reads one. Only the
     # assembly backend asks the engine to run it; for every other backend its
     # presence must not move a verdict the driver has already reached.
     tmp_path.joinpath("config.yaml").write_text(

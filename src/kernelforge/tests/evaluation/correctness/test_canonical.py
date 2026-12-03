@@ -1,6 +1,6 @@
 # Copyright Advanced Micro Devices, Inc. All rights reserved.
 
-"""The task's declared suite, judged the way the arena judges it."""
+"""The task's declared suite: compilation, then correctness, stopping at the first failure."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import pytest
 import yaml
 
 from kernelforge.evaluation.correctness.canonical import (
-    ARENA_DEFAULT_COMPILE_TIMEOUT_SEC,
-    ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC,
+    DEFAULT_COMPILE_TIMEOUT_SEC,
+    DEFAULT_CORRECTNESS_TIMEOUT_SEC,
     accept_candidate,
 )
 
@@ -172,14 +172,12 @@ def test_declared_timeout_binds_when_it_is_below_the_stage_ceiling(tmp_path):
     assert "timed out after 1s" in result.detail
 
 
-def test_arena_default_timeout_is_the_one_the_arena_applies():
-    # AgentKernelArena src/evaluator.py::_DEFAULT_CORRECTNESS_TIMEOUT_S.
-    assert ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC == 3600
+def test_the_default_correctness_timeout_is_an_hour():
+    assert DEFAULT_CORRECTNESS_TIMEOUT_SEC == 3600
 
 
-def test_arena_default_compile_timeout_is_the_one_the_arena_applies():
-    # AgentKernelArena src/evaluator.py::_DEFAULT_COMPILE_TIMEOUT_S.
-    assert ARENA_DEFAULT_COMPILE_TIMEOUT_SEC == 3600
+def test_the_default_compile_timeout_is_an_hour():
+    assert DEFAULT_COMPILE_TIMEOUT_SEC == 3600
 
 
 @pytest.mark.parametrize("declared", ["correctness_command: []", "correctness_command:"])
@@ -192,7 +190,7 @@ def test_an_empty_correctness_command_fails_the_gate(tmp_path, declared):
     assert "declares no 'correctness_command'" in result.detail
 
 
-# --- The arena's Step 1, which forge reaches before Step 2 -------------------
+# --- Step 1, compilation, which the suite runs before Step 2 ----------------
 
 
 def _two_step_config(workspace, *, compile_: list[str], correctness: list[str], **settings) -> None:
@@ -217,7 +215,7 @@ def test_a_failing_compile_fails_the_gate_before_correctness_is_run(tmp_path):
     assert result.passed is False
     assert "compilation" in result.detail
     assert "exited 2" in result.detail
-    # The arena stops the whole evaluation at Step 1; a kernel that does not build has nothing for Step 2 to measure.
+    # The suite stops at Step 1; a kernel that does not build has nothing for Step 2 to measure.
     assert not marker.exists()
 
 
