@@ -3,10 +3,9 @@
 
 """Where the time of a test goes: the phases a runner and the hosted backend stamp, and how they add up.
 
-A test is mostly setup, boot and teardown, and the measured bench is a small part of it. The runner stamps what it does
-(waiting for its sheet, checking it, rebuilding the environment, booting the server, each round, signing the result), the
-hosted backend stamps what it does around the runner (starting the sandbox, landing the result, closing the sandbox),
-and the executor reads the whole as ``TestResult.phases`` with the seconds nothing covers kept apart.
+The runner stamps what it does, the hosted backend stamps what it does around the runner (starting the sandbox,
+landing the result, closing the sandbox), and the executor reads the whole as ``TestResult.phases`` with the seconds
+nothing covers kept apart.
 
 Two rules keep the seconds honest. A phase ends where the next begins, so the phases of one clock tile its span and a
 mark that cannot be placed makes a phase coarser, never loses time. And clocks are never subtracted across machines: the
