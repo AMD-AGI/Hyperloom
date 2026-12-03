@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.inspector.redact import redact, redact_text
 
 log = logging.getLogger(__name__)
 
@@ -288,11 +289,13 @@ def resolve_inside(session_dir: Path, rel: str) -> Path | None:
 
 
 _EXCEPTION = re.compile(r"\b[A-Z][\w.]*(?:Error|Exception): \S.*")
+_EXCEPTION_CHARS = 400
 
 
 def first_exception(path: Path, max_bytes: int = 8 * _MIB) -> str | None:
-    """The first ``SomeError: message`` in a log, without its logger prefix; in a crashed vLLM/SGLang server log
-    that is the root cause, and the later ones re-raise it wrapped."""
+    """The first ``SomeError: message`` in a log, without its logger prefix, masked and then cut to
+    :data:`_EXCEPTION_CHARS`; in a crashed vLLM/SGLang server log that is the root cause, and the later ones re-raise
+    it wrapped."""
     read = 0
     try:
         with path.open("r", encoding=_ENCODING, errors=_DECODE_ERRORS) as f:
@@ -302,7 +305,7 @@ def first_exception(path: Path, max_bytes: int = 8 * _MIB) -> str | None:
                     return None
                 m = _EXCEPTION.search(line)
                 if m:
-                    return m.group(0).strip()[:400]
+                    return redact_text(m.group(0).strip())[:_EXCEPTION_CHARS]
     except OSError:
         return None
     return None
@@ -337,7 +340,7 @@ def specialist_turn(process_log: Path, turn: int, max_bytes: int = 32 * _MIB) ->
     """Turn *turn* (1-based) of a specialist's stream-JSON ``process.log``; ``None`` when it has no such turn.
 
     A turn is one assistant message (its content arrives over several lines sharing a message id) plus the tool
-    results that follow it. Long text and tool results are cut.
+    results that follow it. Its blocks are masked, then long text and tool results are cut.
     """
     seen: list[str] = []
     out: _Turn | None = None
@@ -370,8 +373,10 @@ def specialist_turn(process_log: Path, turn: int, max_bytes: int = 32 * _MIB) ->
 
 
 def _cut_block(block: dict, cap: int) -> dict:
+    """*block* masked, then without its signature, its ``content`` as JSON text, and each text cut at *cap*
+    characters: masked before it is cut, since a secret cut short no longer matches a pattern."""
     out = {}
-    for key, value in block.items():
+    for key, value in redact(block).items():
         if key == "signature":
             continue
         if not isinstance(value, str):
