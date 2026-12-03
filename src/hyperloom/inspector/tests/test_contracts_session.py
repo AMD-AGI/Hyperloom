@@ -40,19 +40,6 @@ _REDACT = "redact.py"
 _GRAPH = "graph.py"
 
 
-def test_inspector_reads_the_paths_session_paths_names(tmp_path: Path) -> None:
-    from hyperloom.inference_optimizer.session import paths, session_paths
-
-    session = producers.new_session(tmp_path)
-    watcher = producers.watch(session)
-    pairs = {
-        "paths.shared_db_path_for": (watcher.db.path, paths.shared_db_path_for(session)),
-        "session_paths.llm_calls_path": (watcher._llm_tail.path, session_paths.llm_calls_path(session)),
-    }
-    for producer, (inspector, written) in pairs.items():
-        assert inspector == written, contract_message(producer, _WATCHER, f"Inspector reads {inspector}, not {written}")
-
-
 async def test_coordinator_db_written_by_bus_and_registry_is_read(tmp_path: Path) -> None:
     from dataclasses import fields
 

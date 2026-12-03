@@ -31,7 +31,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hyperloom.inference_optimizer.session.session_paths import session_failures_dir, state_path
+from hyperloom.inference_optimizer.session.optimization_journal import journal_path
+from hyperloom.inference_optimizer.session.session_paths import (
+    conversations_path,
+    llm_calls_path,
+    manifest_path,
+    optimizer_lock_path,
+    pod_history_path,
+    runs_root,
+    session_failures_dir,
+    state_path,
+)
 from hyperloom.inspector import artifacts as artifacts_mod
 from hyperloom.inspector import derive, graph
 from hyperloom.inspector.collectors import (
@@ -50,9 +60,7 @@ from hyperloom.inspector.redact import redact
 log = logging.getLogger(__name__)
 
 STREAMS = ("event", "llm_call", "journal")
-# Folders of a session directory and the task kind and state the watcher looks for.
-_REPORTS_DIR = "reports"
-_RUNS_DIR = "runs"
+# The task kind and state the watcher looks for.
 _BASELINE_KIND = "baseline"
 _RUNNING_STATE = "running"
 _TS_KEYS = ("ts_unix", "ts", "recorded_unix", "completed_at", "started_at", "start_time", "created_at")
@@ -188,8 +196,7 @@ class Watcher:
         self.streams = {name: Stream() for name in STREAMS}
         db_path, self.db_problem = coordinator_db(self.session_dir)
         self.db = CoordinatorDb(db_path)
-        reports = self.session_dir / _REPORTS_DIR
-        self._llm_tail = JsonlTail(reports / "trace" / "llm_calls.jsonl")
+        self._llm_tail = JsonlTail(llm_calls_path(self.session_dir))
         self.state: dict = {}
         self.manifest: dict = {}
         self.pod_history: list[dict] = []
@@ -237,8 +244,8 @@ class Watcher:
         if isinstance(state, dict) and state != self.state:
             self.state, changed = state, True
         if not self.manifest:
-            self.manifest = read_json(self.session_dir / "manifest.json") or {}
-        history = _read_jsonl(self.session_dir / "runtime" / "pod_history.jsonl")
+            self.manifest = read_json(manifest_path(self.session_dir)) or {}
+        history = _read_jsonl(pod_history_path(self.session_dir))
         if len(history) != len(self.pod_history):
             self.pod_history, changed = history, True
         for rec in self._llm_tail.read_new():
@@ -248,7 +255,7 @@ class Watcher:
         return changed
 
     def _poll_journal(self) -> bool:
-        journal = read_json(self.session_dir / _REPORTS_DIR / "optimization_journal.json")
+        journal = read_json(journal_path(self.session_dir))
         entries = derive.throughput_series(journal if isinstance(journal, dict) else None)
         if len(entries) <= self.journal_seen:
             return False
@@ -328,7 +335,7 @@ class Watcher:
         key = (task["task_id"], label)
         if key in self.unit_errors or not label:
             return self.unit_errors.get(key)
-        base = self.session_dir / _RUNS_DIR / str(task.get("kind")) / task["task_id"]
+        base = runs_root(self.session_dir) / str(task.get("kind")) / task["task_id"]
         slot, name = glob.escape(variant_dir_name(label)), glob.escape(label)
         logs = sorted({*base.glob(f"v*_{slot}/**/server.log"), *base.glob(f"{name}_round/**/server.log")})
         error = next((e for e in map(first_exception, logs) if e), None)
@@ -337,7 +344,7 @@ class Watcher:
         return error
 
     def _log_age(self, task: dict) -> float | None:
-        base = self.session_dir / _RUNS_DIR
+        base = runs_root(self.session_dir)
         candidates = [base / str(task.get("kind")) / task["task_id"], base / "specialist" / task["task_id"]]
         mtimes = [m for m in (newest_mtime(p) for p in candidates if p.exists()) if m is not None]
         return time.time() - max(mtimes) if mtimes else None
@@ -372,7 +379,7 @@ class Watcher:
         """Is an optimizer process alive for this session? Only answerable in live mode on the same host."""
         if self.clock.replay:
             return {"alive": None, "reason": "replay"}
-        owner = read_json(self.session_dir / "runtime" / "optimizer.lock")
+        owner = read_json(optimizer_lock_path(self.session_dir))
         last = self.pod_history[-1] if self.pod_history else {}
         owner = owner if isinstance(owner, dict) else last
         host, pid = owner.get("hostname"), owner.get("pid")
