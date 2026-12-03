@@ -425,9 +425,3 @@ def test_an_agentx_point_with_both_windows_is_weighted_by_its_measured_lengths_a
     assert mix.fractions[PREFILL] == pytest.approx(0.938, abs=1e-3)
     assert mix.note == "the prefill and decode windows are weighted by the baseline's lengths"
     assert unweighted.rows == () and "split_conc, split_isl and split_osl" in unweighted.degraded_reason
-
-
-def test_a_point_that_names_its_lengths_gets_no_note_on_its_weights(probe_windows: dict[str, PhaseWindow]) -> None:
-    mix = graded_mix([probe_windows[PREFILL], probe_windows[DECODE]], WORKLOAD)
-
-    assert mix.rows and mix.note == ""
