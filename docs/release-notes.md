@@ -83,9 +83,9 @@ The following capabilities are new in 1.2.0.
   cannot be resumed; start a new one. A `current_setting.sh` that records
   launch controls no longer re-feeds as `--reference-script`. See
   [Choose the base launch](how-to/optimize.md#choose-the-base-launch).
-  A local checkpoint that records no Hugging Face id is looked up by the
+  A local checkpoint that records no Hugging Face ID is looked up by the
   InferenceX model whose `org/repo` ends in its directory name (compared
-  without case), and every later recipe source is read by that id.
+  without case), and every later recipe source is read by that ID.
 
 - **`optimize --session-dir DIR` creates the new session in the directory you
   name.** The directory must be absolute and below `$USER_DATA_PATH`, and the
@@ -103,9 +103,9 @@ The following capabilities are new in 1.2.0.
   before `optimize` on every leg; a failing installer ends the run finally. `src/hyperloom/hosted/app_bootstrap.sh`
   builds the wheel of a commit once and installs it, alone, into the image's framework Python environment; `install.sh` resolves the dependencies.
 
-- **A single-lineage AgentX decision round that trails its reference at 1800 s is stopped.** Every AgentX measurement now records `e2e_norm_intvty_p50_1800s`, the median interactivity over the requests finished in the first 1800 s of profiling, and writes the ruling to `agentx_checkpoint.json` in the round's slot. Under `HYPERLOOM_AGENTX_EARLY_STOP=enforce`, the single-lineage default, an explore decision round that trails its reference by more than 2% there is stopped and recorded as REVERT; `shadow` only writes the ruling and `off` skips it. Replayed over 808 graded rounds, the rule stopped 196, all of them REVERT or NO_PROMOTE, and saved 99 of 812 measured hours. Before, every decision round measured for its full hour.
+- **A single-lineage AgentX decision round that trails its reference at 1800 s is stopped.** Every AgentX measurement now records `e2e_norm_intvty_p50_1800s`, the median interactivity over the requests finished in the first 1800 s of profiling, and writes the ruling to `agentx_checkpoint.json` in the round's slot. Under `HYPERLOOM_AGENTX_EARLY_STOP=enforce`, the single-lineage default, an explore decision round that trails its reference by more than 2% there is stopped and recorded as `REVERT`; `shadow` only writes the ruling and `off` skips it. Replayed over 808 graded rounds, the rule stopped 196, all of them `REVERT` or `NO_PROMOTE`, and saved 99 of 812 measured hours. Before, every decision round measured for its full hour.
 
-- **Hyperloom recognizes the MI350X, the AMD Radeon AI PRO R9600D graphics, and the AMD Radeon PRO W7900 and W7900D.** `--gpu-type mi350x`, `r9600d`, `w7900`, and `w7900d` are accepted, and each board is identified from its device id or product name at its own roofline figures; a multi-branch session also takes `mi350x`. R9600D, W7900 and W7900D run with `--framework vllm` only, as R9700 does, and a vLLM session on gfx1100 resolves its base launch from the default table. KernelForge runs forge-loop campaigns on gfx1100 with RDNA™ 3 architecture hardware notes, refuses `aiter`, `flydsl`, `assembly`, `gluon`, `fusion`, and `ave` campaigns there, and files gfx1100 experience-KB records under `w7900`. On gfx1201 the automatic AITER FP4/MXFP4 tuners are skipped.
+- **Hyperloom recognizes the MI350X, the AMD Radeon AI PRO R9600D graphics, and the AMD Radeon PRO W7900 and W7900D.** `--gpu-type mi350x`, `r9600d`, `w7900`, and `w7900d` are accepted, and each board is identified from its device ID or product name at its own roofline figures; a multi-branch session also takes `mi350x`. R9600D, W7900 and W7900D run with `--framework vllm` only, as R9700 does, and a vLLM session on `gfx1100` resolves its base launch from the default table. KernelForge runs forge-loop campaigns on `gfx1100` with RDNA™ 3 architecture hardware notes, refuses `aiter`, `flydsl`, `assembly`, `gluon`, `fusion`, and `ave` campaigns there, and files `gfx1100` experience-KB records under `w7900`. On gfx1201 the automatic AITER FP4/MXFP4 tuners are skipped.
 
 - **KernelForge has an AveLang backend.** `--kernel-backend ave` selects it and backend inference recognizes AveLang imports after the existing checks, so Hyperloom dispatches Ave tasks through its Forge path.
 
@@ -157,7 +157,7 @@ The following capabilities are new in 1.2.0.
   above 0), a run refuses to boot when no `dsh` is found.
 
 - **Node power management is recorded and asserted, and a shared NPM node is refused.**
-  On the ROCm™ platform, version 7.2+, where `amd-smi` has the `node` command, the GPU power record in
+  On the ROCm™ platform, version 7.2 or later, where `amd-smi` has the `node` command, the GPU power record in
   state and in the platform fingerprint gains a `node` block (`npm`,
   `node_power_limit_w`). `--node-power-management enabled|disabled` and
   `--node-power-limit-w W` refuse a launch or resume with exit `2` when the
@@ -198,7 +198,7 @@ The following capabilities are new in 1.2.0.
   used fails closed, naming the problem, with no fallback to the variables.
 
 - **Specialists can run as a separate non-root account.**
-  `HYPERLOOM_SPECIALIST_USER=<account>` runs the `claude`, `codex` and `dsh`
+  `HYPERLOOM_SPECIALIST_USER=<account>` runs the `claude`, `codex`, and `dsh`
   specialist CLIs as that account, so they cannot read the app's files or
   credentials. Hyperloom then needs root, or `CAP_SETUID`, `CAP_SETGID` and
   `CAP_KILL`. When the account cannot be used, a specialist runs under
@@ -212,7 +212,7 @@ The following capabilities are new in 1.2.0.
   with the patch baked in, and a stock image only logged a warning.
 
 - **The Radeon 8060S has a board identity.** `--gpu-type` and `GPU_TYPE`
-  accept `radeon8060s` (gfx1151), detection names it instead of
+  accept `radeon8060s` (`gfx1151`), detection names it instead of
   `unknown_gpu`, and its roofline uses the figures AMD publishes.
 
 - **KernelForge runs can be collected into the Experience KB.**
@@ -230,7 +230,7 @@ The following capabilities are new in 1.2.0.
   Implementer gets the `pr_check_inclusion` tool, answered from local git as
   `included` or `unknown` (never "absent"). The same probe runs as
   `python -m kernelforge.knowledge.pr_knowledge.inclusion --tree PATH --commit SHA --pr N [--merge-commit-sha SHA]`,
-  exiting `0` for `included`, `3` for `unknown` and `2` on a usage error.
+  exiting `0` for `included`, `3` for `unknown`, and `2` on a usage error.
 
 - **forge-fuse records its LLM spend.** A `forge-fuse` run writes
   `<output dir>/llm_usage.json` with the token counts, call count and cost of
@@ -260,7 +260,7 @@ its package. The entries after the first two record how it changed on `main`
 before this release, so a "Before" in them describes an earlier `main` build,
 not 1.1.5.
 
-- **`hyperloom-multibranch` runs one optimization session as several branches at once.** The new command (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` takes a fixed workload (`--workload inferencex` or `agentx`, `--model`, `--framework`, `--gpu-type` of `mi300x`, `mi325x`, `mi350x` or `mi355x`, `--tp`, `--ep`, `--conc`) and runs PRELUDE (baseline and profile), EXPLORE, FINAL and CLOSE. In EXPLORE up to `--max-branches` (default 4) specialist branches each work in a worktree of their own, a judge opens, holds and stops them, and an integration branch merges what they keep; every test is measured through InferenceSuite on cards the session leases (`--measurement local`, or `hosted` in a grant's sandboxes) and kept or refused by a fixed rule. Before a test gets a card, the Python its patches change is compiled and imported on CPU (`merge_smoke`; `HYPERLOOM_MERGE_SMOKE=off` skips it). `--autonomous-agent SOURCE` adds a third-party agent; an adapter package declared under the `hyperloom_multibranch.component_agents` entry-point group makes it a component agent, and Hyperloom ships none. `run --resume SESSION_DIR` continues a session that stopped before FINAL without a second PRELUDE, and `final-only SESSION_DIR` finishes one that cannot be resumed. A session needs `HYPERLOOM_RSI_ARCHIVE`, the shared archive it reads earlier sessions from and archives its search tree into; `python -m hyperloom_multibranch.blackboard.rsi.lessons` lists and edits that archive's lessons. The image check runs before PRELUDE as `HYPERLOOM_IMAGE_CHECK` says (`warn`, the default, `strict` or `off`). The session writes `MB-manifest.json`, `MB-decisions.jsonl` and `MB-report.md`, stops at `--max-hours` (default 2), `--max-gpu-hours` or `--max-llm-usd`, and exits 0, 1 or 2. See [Running a multi-branch session](how-to/run-multibranch.md).
+- **`hyperloom-multibranch` runs one optimization session as several branches at once.** The new command (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` takes a fixed workload (`--workload inferencex` or `agentx`, `--model`, `--framework`, `--gpu-type` of `mi300x`, `mi325x`, `mi350x` or `mi355x`, `--tp`, `--ep`, `--conc`) and runs PRELUDE (baseline and profile), EXPLORE, FINAL and CLOSE. In EXPLORE up to `--max-branches` (default 4) specialist branches each work in a worktree of their own, a judge opens, holds and stops them, and an integration branch merges what they keep; every test is measured through InferenceSuite on cards the session leases (`--measurement local`, or `hosted` in a grant's sandboxes) and kept or refused by a fixed rule. Before a test gets a card, the Python its patches change is compiled and imported on CPU (`merge_smoke`; `HYPERLOOM_MERGE_SMOKE=off` skips it). `--autonomous-agent SOURCE` adds a third-party agent; an adapter package declared under the `hyperloom_multibranch.component_agents` entry-point group makes it a component agent, and Hyperloom ships none. `run --resume SESSION_DIR` continues a session that stopped before FINAL without a second PRELUDE, and `final-only SESSION_DIR` finishes one that cannot be resumed. A session needs `HYPERLOOM_RSI_ARCHIVE`, the shared archive it reads earlier sessions from and archives its search tree into; `python -m hyperloom_multibranch.blackboard.rsi.lessons` lists and edits that archive's lessons. The image check runs before PRELUDE as `HYPERLOOM_IMAGE_CHECK` says (`warn`, the default, `strict` or `off`). The session writes `MB-manifest.json`, `MB-decisions.jsonl` and `MB-report.md`, stops at `--max-hours` (default 2), `--max-gpu-hours` or `--max-llm-usd`, and exits 0, 1, or 2. See [Running a multi-branch session](how-to/run-multibranch.md).
 
 - **A hosting platform can run a multi-branch session.** `hyperloom hosted run` on a multi-branch campaign spec runs the packaged `install.sh` first (`install.log` in `$HYPERLOOM_STATE_DIR`; a failing installer ends the run for good with exit 2) and then hands the run to `hyperloom-multibranch hosted run`, which reads the campaign spec and host inputs and measures in the grant's sandboxes or, with `placement.measurement: local`, on the app container's own cards. `multibranch.reference_script` becomes the session's `--reference-script` and `hardware.ep` its `--ep`. A restart resumes a session past its baseline, up to the deadline its first start set, or finishes it; a restart that finishes a preempted session whose FINAL chose ends with exit 0 and `stop_reason: finished_after_restart`. EXPLORE ends early enough for FINAL's validation to finish inside the grant. The run refuses a spec that sets `launch.server_args` or `launch.extra_env` (exit 2), a host where its specialists cannot be isolated (exit 1, `agents cannot be isolated on this host`), and a leg whose account cannot write the runner cache or the RSI archive. The hosting layer image now ships a static, non-setuid bubblewrap as `/layer/bin/bwrap`. See [Run hosted multi-branch on a new cluster](how-to/hosted-multibranch-new-cluster.md).
 
@@ -368,11 +368,11 @@ not 1.1.5.
 
 - **A local `hyperloom-multibranch run`, `run --resume` or `final-only`
   needs its
-  model on the machine.** `--model` must be a checkpoint directory, or a hub id
+  model on the machine.** `--model` must be a checkpoint directory, or a hub ID
   found under `HL_MODEL_BASE` or in the Hugging Face cache; otherwise `run`
   refuses before the session directory exists, and `run --resume` and `final-only`
   refuse a session recorded with such a model. Before, the local test's server, whose
-  home is its sandbox directory, fetched the hub id from the hub.
+  home is its sandbox directory, fetched the hub ID from the hub.
 
 - **A hosted `hyperloom-multibranch` run publishes its own inference_suite
   staging.** When it pins its runner cache entry, the run now also publishes
@@ -423,7 +423,7 @@ The following behaviors, formats, and defaults changed in 1.2.0.
 
 - **A custom workload's quality gate can carry raw scores alone.** A
   `quality_gate` without `passed` is judged against the limits it names, else
-  `lpips` 0.15, `ssim` 0.85 and `mse` 0.006; before, such a gate failed. A
+  `lpips` 0.15, `ssim` 0.85, and `mse` 0.006; before, such a gate failed. A
   baseline whose report carries no `quality_gate` now stops the run with
   `baseline_accuracy_failed` instead of rejecting every candidate.
 
@@ -432,7 +432,7 @@ The following behaviors, formats, and defaults changed in 1.2.0.
   of `gpu_power.json` and `gpu_samples.csv`: every card's sysfs power,
   temperatures, clocks, voltage, busy and memory each second from the start of
   the round to its end; each card's energy accumulator at every phase mark;
-  every `amd-smi metric` field every 10 s and at every mark; caps, performance
+  every `amd-smi metric` field every 10s and at every mark; caps, performance
   level and DPM tables at both ends; and the node's NPM power and the CPU's
   RAPL or `amd_energy` counters where the node has them (`null` with a reason
   where it does not). The measured window's energy is computed as InferenceX
@@ -449,7 +449,7 @@ The following behaviors, formats, and defaults changed in 1.2.0.
   reads as `N/A` is measured from sysfs. With configured cards, only those are
   asked whether they hold a model; another server on the node's other cards
   does not invalidate the round. `HYPERLOOM_GPU_POWER_INTERVAL_S` defaults to
-  1 s; above 1.5 s it is refused and the round samples nothing. AgentX counts
+  1s; above 1.5s it is refused and the round samples nothing. AgentX counts
   gain `input_tokens` and `output_tokens`; a report written before reads them,
   and its `power` section, as `null`.
 
@@ -536,12 +536,12 @@ The following behaviors, formats, and defaults changed in 1.2.0.
   `llm_request_hooks`, `llm_stability_env`, `token_usage`,
   `reasoning_effort`, and `claude_oneshot` to `hyperloom_common.llm`. `kernelforge.tools.durable_io` is removed:
   `hyperloom_common.io` writes with `options=DURABLE` and provides
-  `fsync_directory`, `fsync_tree` and `fsync_tree_directories`. Code that
+  `fsync_directory`, `fsync_tree`, and `fsync_tree_directories`. Code that
   imports one of these modules must import it from its new place; no aliases
   are kept. An atomic write that asks for `fsync` or `fsync_dir` now fails
   when the flush fails instead of continuing without it. KernelForge
-  recognizes AMD Radeon 8060S graphics (gfx1151) and keys its experience-KB records under
-  `radeon8060s`; gfx1201 records stay under the ISA name, which more than one
+  recognizes AMD Radeon 8060S graphics (`gfx1151`) and keys its experience-KB records under
+  `radeon8060s`; `gfx1201` records stay under the ISA name, which more than one
   board shares.
 
 - **Specialists run in a bubblewrap sandbox where the host allows it.** On such a host a specialist can no longer read the app's home, credentials or state, nor reach anything but the LLM endpoints and MCP servers its launch names; in a multi-branch session agent and dev sandboxes are confined too. A native build that cannot run as user 65534 compiles under bubblewrap (`bwrap+netns`). The start-up log says once how agents are isolated and the session report carries an `agent isolation:` line. Where neither the specialist account nor bubblewrap works, a run logs one WARNING and agents run unconfined, unless isolation is required (a hosted run, or `HYPERLOOM_SPECIALIST_USER` set), which refuses; a hosted container that maps only its root now starts, with its specialists under the layer's bubblewrap. A specialist that swaps its worktree for a link gets no patch collected (`worktree_refused`), and a host whose user namespace does not map the specialist account refuses the switch (`RunAsError`) instead of running it as root. `python -I -m hyperloom_common.bwrap probe` says whether a host can sandbox agents and why not. Upgrade note: a sandboxed `claude` CLI cannot read a login kept only in the app's home: such a launch runs unconfined with a WARNING, or is refused where isolation is required, until its environment carries `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` or Bedrock credentials.
@@ -552,11 +552,11 @@ The following behaviors, formats, and defaults changed in 1.2.0.
 
 - **The orchestration role no longer stalls inside its own turn.** On the Claude backend an orchestration call can run 32 Claude Code turns instead of 12, so a model that talks between tool calls reaches its intent. On Codex the orchestration session runs without Codex's shell, so it cannot `sleep` in its turn while nothing is dispatched, and a timed-out turn is not retried. On DeepSeek every round opens a fresh conversation, and every DeepSeek Harness runtime compacts at a quarter of the model's window instead of 80%; a 12-hour run had spent about 403M input tokens against 167M on Claude. Codex runs no longer offer the hosted `web_search` tool, whose result a gateway fronting Claude rejected with a 400.
 
-- **An agent backend's launch probe waits up to five minutes.** It waited 60 s, so on a gateway that took most of a minute to answer, a campaign configured for Claude or Codex switched at launch to the fallback provider's default model. A genuinely hung gateway now takes up to 300 s (or the session timeout, if shorter) to fail over; a probe the gateway rejects fails as fast as before.
+- **An agent backend's launch probe waits up to five minutes.** It waited 60s, so on a gateway that took most of a minute to answer, a campaign configured for Claude or Codex switched at launch to the fallback provider's default model. A genuinely hung gateway now takes up to 300s (or the session timeout, if shorter) to fail over; a probe the gateway rejects fails as fast as before.
 
 - **TraceLens is pinned at `bda57c6` (1.1.5 pinned `614c597`).** Analyses gain the speculative-decoding graph merge and perf models for GLM-5.x, DeepSeek-V4-Pro and DeepSeek-V4.1-Flash kernels, and a report whose compute findings lack their Data tables is sent back for repair instead of reaching Hyperloom with no hot kernels. TraceLens's SGLang graph-capture patch now applies to SGLang 0.5.18 through 0.5.21 only: on 0.5.22 and later a profile keeps detailed annotations (before, the patch was reported `unavailable` and annotations were turned off), and the analysis reads SGLang's own `graph_capture_profile/` when `capture_traces/` holds no capture trace.
 
-- **forge-fuse and forge-rewrite name the host's GPU.** On a host other than MI355X, the rewrite controller's operator id and task directory, forge-loop's `--gpu-type` and `--gpu-target`, and the KB identities forge-loop and forge-rewrite file under carry that host's SKU and arch (for example `mi300x`, gfx942) instead of `mi355x`, gfx950, and forge-fuse counts Gemma-style norm kernels toward `launch_bound_share`. Upgrade note: KB records such hosts filed under `mi355x` are no longer read back, and `forge-rewrite-by-flydsl` without `--gpu-target` refuses to start where neither `GPU_TARGET` nor rocminfo names exactly one GPU (it assumed gfx942).
+- **forge-fuse and forge-rewrite name the host's GPU.** On a host other than MI355X, the rewrite controller's operator ID and task directory, forge-loop's `--gpu-type` and `--gpu-target`, and the KB identities forge-loop and forge-rewrite file under carry that host's SKU and arch (for example `mi300x`, `gfx942`) instead of `mi355x`, gfx950, and forge-fuse counts Gemma-style norm kernels toward `launch_bound_share`. Upgrade note: KB records such hosts filed under `mi355x` are no longer read back, and `forge-rewrite-by-flydsl` without `--gpu-target` refuses to start where neither `GPU_TARGET` nor rocminfo names exactly one GPU (it assumed `gfx942`).
 
 - **A degraded trace analysis says so.** A fallback or poor-quality analysis, one with no located kernel source, a phase split the splitter could not confirm, and a roofline computed on vendor peaks after the arch microbenchmark failed (`gpu_arch_json_vendor_peak`) now appear in `trace_health_warnings`, and the roofline result reads `degraded: true`. Vendor peaks go to the session's own `gpu_arch/` directory instead of the TraceLens checkout, where one failed microbenchmark used to leave them for every later session. The trace certificate now certifies the file the analysis reads: `<trace_dir>.selfcert.json` loses its `production_*` keys, and `session_breakdown.json` v6.1 drops `trace_quality.production_selected_role` and `production_would_analyze_split_chunk`.
 
@@ -819,7 +819,7 @@ The following issues are resolved in 1.2.0.
 
 - **Ray no longer freezes the optimizer or tears down a working head.** Before connecting in-process, the optimizer probes the Ray head from a subprocess; a head that does not answer within `HYPERLOOM_RAY_CONNECT_PROBE_TIMEOUT_SEC` (60 s) is logged and serving and GPU work run locally, where the process used to freeze until its hard stop. A `ray status` that times out no longer stops a healthy head: the optimizer waits up to `HYPERLOOM_RAY_READY_TIMEOUT_SEC` (30 s) and restarts only a head that is down. `kill -TERM` on an optimizer that has used Ray now runs the whole CLOSE sequence and reaps the run's processes, instead of leaving servers on the GPUs and no close artifacts.
 
-- **Boots no longer wait on the aiter JIT check.** The coverage check before the baseline server and a GEMM-tuning integrate takes seconds instead of up to 15 minutes, checks only the last tuned row of each dispatch key (on the current MI355X image warmup is back to 60-90 s from about 1100 s), and ignores tuned rows for another GPU target. The launch preflight runs under a lock in `/tmp/hyperloom-aiter-serving`, so the GEMM tuning lane and another session's preflight no longer move the same serving modules at once, and a server whose last log line is aiter's `start build` is not stopped by the silence window while it builds.
+- **Boots no longer wait on the aiter JIT check.** The coverage check before the baseline server and a GEMM-tuning integrate takes seconds instead of up to 15 minutes, checks only the last tuned row of each dispatch key (on the current MI355X image warmup is back to 60-90s from about 1100s), and ignores tuned rows for another GPU target. The launch preflight runs under a lock in `/tmp/hyperloom-aiter-serving`, so the GEMM tuning lane and another session's preflight no longer move the same serving modules at once, and a server whose last log line is aiter's `start build` is not stopped by the silence window while it builds.
 
 - **gemm-tune keeps its work when it runs long.** Shapes are tuned in chunks sized from the measured time per shape, finished chunks are kept, and a cut or failed chunk makes the run `partial_output`; before, a batch killed at its cap lost every finished shape. A run whose timings are all zero or infinite fails as `unmeasured_timings` instead of reporting a speedup, and a tuner uses every card it can see. Fused MoE is tuned at the tokens its lookups missed, dense demand is padded as aiter's lookup does, and a tier-3 result is written in the target table's schema.
 
@@ -829,17 +829,17 @@ The following issues are resolved in 1.2.0.
 
 - **Integrate and resume finish what they started.** A patch whose context an earlier KEEP only moved now merges instead of costing a re-author round. A resumed session finishes the KERNEL, integrate and PRELUDE work it was in, and dead specialists are retried. A bench that never reached its server ends `failed/bench_unmeasured` instead of a REVERT, and removal-only config levers are benched. A task seeded from `current_best` launches with the flags and environment the winner was measured with, and a warm-started recipe's `AITER_CONFIG_*` paths point at this run's copies of the tables instead of another session's.
 
-- **FRAMEWORK_AGENT phases no longer stall.** After a harvested discovery round the next one is queued, and three empty or failed rounds retire discovery. A specialist whose straggler sweep runs past 60 s is harvested anyway, a slow LLM turn no longer delays booking finished tasks, and an engine that died while serving is classified `engine_execute_timeout` or `engine_runtime_death` instead of `engine_core_init`. The Critic is admitted only while a proposal awaits its verdict; before, its idle turns grew `session_breakdown.json` to 60-100 MB on a 12-hour leg. AgentX baselines now write `runtime_findings.json`, checklist hints follow the session's framework, and a resume that restores its budget no longer prints the 2.0 h default note.
+- **`FRAMEWORK_AGENT` phases no longer stall.** After a harvested discovery round the next one is queued, and three empty or failed rounds retire discovery. A specialist whose straggler sweep runs past 60 s is harvested anyway, a slow LLM turn no longer delays booking finished tasks, and an engine that died while serving is classified `engine_execute_timeout` or `engine_runtime_death` instead of `engine_core_init`. The Critic is admitted only while a proposal awaits its verdict; before, its idle turns grew `session_breakdown.json` to 60-100 MB on a 12-hour leg. AgentX baselines now write `runtime_findings.json`, checklist hints follow the session's framework, and a resume that restores its budget no longer prints the 2.0 h default note.
 
 - **Serving launches what was asked, on the cards it was given.** A benchmark point that sets `ROCR_VISIBLE_DEVICES` launches on those cards (`HYPERLOOM_ROCR_AUTOFILL` marks a filled mask), and a round's server is masked for ROCr as well as HIP, so parallel tests on disjoint cards no longer charge each other's cards. Deduping server arguments keeps a single-dash flag such as ATOM's `-tp 1`, which had broken every ATOM sweep baseline. A vLLM nightly that keeps its serve parser in `entrypoints.common` passes the parser check instead of stopping with `framework_version_unknown`. Applying or reverting a Python kernel patch invalidates vLLM's AOT compile cache, and integration and replay start vLLM with the TunableOp hook that produced the candidate. Servers no longer exit with `EADDRINUSE`, a second SIGTERM during shutdown no longer orphans servers, and install no longer refuses a ROCm pod as CUDA-built.
 
-- **TraceLens analyses reach the gateway and read their report.** On a LiteLLM gateway the model id is resolved against the ids the gateway lists, so `claude-opus-5.5` and non-Claude ids such as `gpt-5.6-sol` are no longer rewritten to a form the gateway rejects. A session whose trace report is an `analysis.json` records its roofline snapshot again instead of raising `KeyError`.
+- **TraceLens analyses reach the gateway and read their report.** On a LiteLLM gateway the model ID is resolved against the ids the gateway lists, so `claude-opus-5.5` and non-Claude ids such as `gpt-5.6-sol` are no longer rewritten to a form the gateway rejects. A session whose trace report is an `analysis.json` records its roofline snapshot again instead of raising `KeyError`.
 
 - **forge-fuse and forge-loop keep work that was correct.** A forge_loop candidate whose import made the interpreter write bytecode under a protected directory is no longer rejected as `harness_tampered`, and Forge sessions that import benchmark helpers no longer abort as workspace violations. A timed-out fusion run no longer leaves a fused hook in the serving framework, a short fusion share ends with an exported keeper, and a salvaged fusion KEEP keeps its patch for integrate. FlyDSL assembly campaigns start on FlyDSL 0.3.4.1 and later.
 
 - **A slow boot is not taken for a hung one.** Before ready, a server whose log is silent but whose process tree still uses CPU, grows its resident memory or reads its checkpoint counts as active, so a large-checkpoint boot is not stopped as `server_silent_before_ready` at the 1800 s silence bound. The launch holds the framework's own ready timeout (`VLLM_ENGINE_READY_TIMEOUT_S`, `SGLANG_WARMUP_TIMEOUT`) at the suite's. An AgentX round in which aiperf skipped requests as a context overflow is invalid, and a warmup refused for its length fails the candidate as `agentx_context_overflow`.
 
-- **Smaller fixes.** A Codex session on a host where its sandbox cannot write the working roots fails at start naming them. A dsh session log of any schema version is read, so specialist token spend is not lost. Installer archives unpack as the installing account, so a one-id user namespace can install. An HSA queue abort is classified as a GPU fault (`hip_runtime_error`) instead of a missing kernel, and an `ImportError` quoted inside another message no longer files a crash as the candidate's `import_error`.
+- **Smaller fixes.** A Codex session on a host where its sandbox cannot write the working roots fails at start naming them. A dsh session log of any schema version is read, so specialist token spend is not lost. Installer archives unpack as the installing account, so a one-ID user namespace can install. An HSA queue abort is classified as a GPU fault (`hip_runtime_error`) instead of a missing kernel, and an `ImportError` quoted inside another message no longer files a crash as the candidate's `import_error`.
 
 - **A resumed session reinstalls the kept source patches on a tree that lost them.**
   Before anything is benched, resume installs each kept `source_patch` layer
@@ -895,9 +895,9 @@ The following issues are resolved in 1.2.0.
   start's `do_not_repeat` list grows. Remote mode is unchanged.
 
 - **An AgentX benchmark's time limit grows with its concurrency.** The hard
-  limit is a 1800 s boot allowance, plus (11 × `CONC` + 1) × 20 s of warmup,
-  plus 3640 s of replay and profiling, plus 300 s, and never below 7800 s.
-  Before, a sweep rung at `CONC` 28 was killed at 7800 s and recorded as a
+  limit is a 1800s boot allowance, plus (11 × `CONC` + 1) × 20s of warmup,
+  plus 3640s of replay and profiling, plus 300s, and never below 7800s.
+  Before, a sweep rung at `CONC` 28 was killed at 7800s and recorded as a
   timeout.
 
 - **Warmup and CLOSE roofline limits follow what the session measured.**
@@ -921,7 +921,7 @@ The following issues are resolved in 1.2.0.
 - **AITER JIT preflight keeps prewarmed modules.** On an image whose
   prewarm wrote `hyperloom-prewarm.json`, baseline and integrate preflight no
   longer move its modules aside (the skip result gains `kept_image_own`), so
-  the next SGLang start does not recompile them into the 300 s watchdog, and
+  the next SGLang start does not recompile them into the 300s watchdog, and
   bpreshuffle cktile rows are checked against their own module.
 
 - **Trace analysis runs on no-GPU and packaged hosts and on MI355X.** A
@@ -966,7 +966,7 @@ The following issues are resolved in 1.2.0.
   (`reauthor:1`). Before, the retry was dropped.
 
 - **Long Anthropic calls finish.** Every Anthropic Messages call is
-  streamed, so a reply that takes longer than a gateway's 180 s cut completes
+  streamed, so a reply that takes longer than a gateway's 180s cut completes
   instead of returning 504 (the critic's long reviews were cut), and a
   connection that never came up is dialled again up to twice. Critic and
   proposal-scorer rows in `llm_calls.jsonl` now report `input_tokens` as the
