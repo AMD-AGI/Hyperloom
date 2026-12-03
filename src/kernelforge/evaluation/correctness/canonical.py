@@ -19,7 +19,8 @@ from kernelforge.utils.process_group import communicate_process_group
 
 CANONICAL_CONFIG_FILENAME = "config.yaml"
 
-# Per-step timeout when the task's config.yaml declares none; the caller's cap still applies.
+# The timeout of each command of a step whose timeout the task's config.yaml does not declare; the caller's cap still
+# applies.
 DEFAULT_COMPILE_TIMEOUT_SEC = 3600
 DEFAULT_CORRECTNESS_TIMEOUT_SEC = 3600
 
@@ -44,7 +45,7 @@ class CanonicalCorrectnessResult:
 
 @dataclass(frozen=True)
 class _CompileStep:
-    """Step 1: the task's ``compile_command`` list."""
+    """The compilation step: the task's ``compile_command`` list, run first."""
 
     commands: tuple[str, ...]
     timeout_sec: int
@@ -57,7 +58,7 @@ class _CompileStep:
 
 @dataclass(frozen=True)
 class _CorrectnessStep:
-    """Step 2: the task's ``correctness_command`` list."""
+    """The correctness step: the task's ``correctness_command`` list, run once compilation passed."""
 
     commands: tuple[str, ...]
     timeout_sec: int
