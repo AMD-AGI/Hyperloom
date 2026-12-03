@@ -64,13 +64,15 @@ this container report on that card plus the tolerance, beyond which its memory i
 Beyond that pairing, what the test's processes report on a card's render node does not count as holders of that card: a
 rank of a server with several reports its whole memory on every render node of the server, while the kernel lists it on
 its own card only. A holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only
-initialised the GPU, is not counted. Memory on a card that no process the container sees accounts for is foreign as well
+initialised the GPU, is not counted; nor is one with almost no memory and a queue whose process, by the kernel's id, holds
+more on another of the cards read, such as a rank of a server copying to a peer card: it is that card's holder, counted
+there. Memory on a card that no process the container sees accounts for is foreign as well
 (:mod:`hyperloom.sandbox.drm_fdinfo`) when it is more than the tolerance for each holder of more than almost no memory
 on the card (once on a card with none): the kernel lists each holder's memory a few hundred MiB off what its files say,
 so a card whose holders are all the test's own is not reported for their summed drift, a server and a probe served
 beside it each 300 MiB above their files among them. The allowance passes no holder the crowded rule refuses: every
-holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above or takes a
-launcher's place. Processes that only opened the interface hold nothing and are not counted.
+holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above, takes a
+launcher's place, or is such a small context of a process that holds another card read. Processes that only opened the interface hold nothing and are not counted.
 """
 
 from __future__ import annotations
