@@ -12,12 +12,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import PurePath
 
+from hyperloom_multibranch.frameworks.atom import ATOM
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
 from hyperloom_multibranch.frameworks.sglang import SGLang
 from hyperloom_multibranch.frameworks.vllm import VLLM
 from inference_suite.frameworks import Framework
 
-FRAMEWORK_TRAITS: Mapping[Framework, FrameworkTraits] = {framework.name: framework for framework in (SGLang(), VLLM())}
+#: What a framework with no module here gets; it carries no name.
+_UNREGISTERED = FrameworkTraits()
+FRAMEWORK_TRAITS: Mapping[Framework, FrameworkTraits] = {
+    framework.name: framework for framework in (SGLang(), VLLM(), ATOM())
+}
 
 
 def read_only_components() -> tuple[str, ...]:
@@ -45,12 +50,25 @@ def sandbox_env(local_dir: PurePath) -> dict[str, str]:
     }
 
 
+def framework_traits(framework: str) -> FrameworkTraits:
+    """The traits of ``framework`` as a workload or a reference names it: the defaults for a framework with no module
+    here, or a name no framework has."""
+    # A Framework is a str, so the name finds its member.
+    return FRAMEWORK_TRAITS.get(framework, _UNREGISTERED)
+
+
 def framework_component(framework: str) -> str:
     """The component, as ``COMPONENT_LAYOUTS`` names it, holding the source of ``framework``, a workload's framework:
     the one of its own name unless its module names another."""
-    # A Framework is a str, so the workload's string finds its member; one no member has finds nothing.
-    traits = FRAMEWORK_TRAITS.get(framework)
-    return (traits and traits.component) or framework
+    return framework_traits(framework).component or framework
+
+
+def prefix_cache_counters() -> tuple[tuple[str, str], ...]:
+    """Each framework's :attr:`~FrameworkTraits.prefix_cache_counters`, vLLM's first: a round recording two pairs is
+    read by vLLM's."""
+    first = FRAMEWORK_TRAITS[Framework.VLLM]
+    ordered = (first, *(framework for framework in FRAMEWORK_TRAITS.values() if framework is not first))
+    return tuple(framework.prefix_cache_counters for framework in ordered if framework.prefix_cache_counters)
 
 
 __all__ = [
@@ -58,6 +76,8 @@ __all__ = [
     "FrameworkTraits",
     "flag_conflicts",
     "framework_component",
+    "framework_traits",
+    "prefix_cache_counters",
     "read_only_components",
     "sandbox_env",
 ]

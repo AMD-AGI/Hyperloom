@@ -25,6 +25,9 @@ class SGLang(FrameworkTraits):
         "SGLANG_ENABLE_QWEN4_MONOKERNEL": ("--enable-linear-replayssm-spec",),
     }
 
+    # SGLang looks every prompt token up.
+    prefix_cache_counters = ("prompt_tokens_total", "cached_tokens_total")
+
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         # SGLang publishes a JIT build by renaming a directory, which a network file system refuses while it holds an
         # open file.

@@ -12,6 +12,7 @@ from inference_suite.frameworks import Framework
 class VLLM(FrameworkTraits):
     name = Framework.VLLM
     read_only_components = ("vllm",)
+    prefix_cache_counters = ("prefix_cache_queries", "prefix_cache_hits")
 
 
 __all__ = ["VLLM"]

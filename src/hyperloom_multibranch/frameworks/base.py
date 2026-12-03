@@ -27,6 +27,12 @@ class FrameworkTraits:
     #: The component, as ``COMPONENT_LAYOUTS`` names it, holding the framework's own source; ``None`` for the one of
     #: the framework's own name.
     component: ClassVar[str | None] = None
+    #: The counters of a round's ``kv_metrics.json`` that split the prompt tokens the server looked up in its prefix
+    #: cache from those it found there, in that order; ``None`` when it records no such pair.
+    prefix_cache_counters: ClassVar[tuple[str, str] | None] = None
+    #: What InferenceX's single-node runners put after a launch script's base name when no script carries the
+    #: framework's name.
+    inferencex_script_infix: ClassVar[str] = ""
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework; its caches go below ``local_dir``, a

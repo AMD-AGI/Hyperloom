@@ -36,6 +36,7 @@ from hyperloom.common.perf_metric import GRADED_DURATION, GRADED_OUTPUT
 from hyperloom.measure.round_marks import ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP
 from hyperloom.measure.runner.rounds import ROUNDS_FILE
 from hyperloom.orchestrator.actions.executors import is_round_folder, variant_slot
+from hyperloom_multibranch.frameworks import prefix_cache_counters
 from hyperloom_multibranch.toolbox.tools.phase_mix import MEASURED_ISL_KEY, MEASURED_OSL_KEY, MEASURED_SOURCE_KEY
 from inference_suite.contracts import RunLayout
 
@@ -45,13 +46,9 @@ _SLOT_GLOB = "variant_*"
 _UNMEASURED_SLOTS = frozenset(variant_slot(Path(), 0, role).name for role in (ROLE_WARMUP, ROLE_EVAL))
 #: The baseline's mean prompt tokens per second and completed requests, as its measured rounds report them.
 INPUT_THROUGHPUT, COMPLETED_REQUESTS = "input_throughput", "completed_requests"
-#: Where ``kv_metrics.json`` keeps the prefix-cache counters' increments over the round's measured phase, and each
-#: engine's pair of them that splits the prompt into the tokens looked up and those found: vLLM's, then SGLang's.
-_PREFIX_CACHE = "prefix_cache"
-_SPLITS = (
-    ("prefix_cache_queries_delta", "prefix_cache_hits_delta"),
-    ("prompt_tokens_total_delta", "cached_tokens_total_delta"),
-)
+#: Where ``kv_metrics.json`` keeps the prefix-cache counters' increments over the round's measured phase, each under
+#: the counter's name with :data:`_DELTA` after it.
+_PREFIX_CACHE, _DELTA = "prefix_cache", "_delta"
 _KV_MAX_BYTES = 64 << 20
 _ENCODING = "utf-8"
 
@@ -78,8 +75,8 @@ def _round_counts(path: Path) -> PrefixCacheReading | None:
         return None
     if not isinstance(window, dict):
         return None
-    for keys in _SPLITS:
-        counts = [window.get(key) for key in keys]
+    for names in prefix_cache_counters():
+        counts = [window.get(name + _DELTA) for name in names]
         if all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) for c in counts):
             return PrefixCacheReading(float(counts[0]), float(counts[1]))
     return None
