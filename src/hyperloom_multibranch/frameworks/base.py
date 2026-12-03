@@ -8,6 +8,7 @@ that."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import PurePath
 from typing import ClassVar
 
 
@@ -19,7 +20,7 @@ class FrameworkTraits:
     #: The components, as ``COMPONENT_LAYOUTS`` names them, whose installed package a sandbox's commands may not write.
     read_only_components: ClassVar[tuple[str, ...]] = ()
 
-    def sandbox_env(self, cache_dir: str) -> Mapping[str, str]:
+    def sandbox_env(self, cache_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework, its caches below ``cache_dir``."""
         return {}
 

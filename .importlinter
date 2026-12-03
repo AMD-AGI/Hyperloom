@@ -283,6 +283,7 @@ type = layers
 # A parenthesised layer is optional: it is not on main yet.
 layers =
     hyperloom_multibranch.cli : hyperloom_multibranch.scheduling : (hyperloom_multibranch.specialist) : (hyperloom_multibranch.blackboard) : (hyperloom_multibranch.rulegate) : (hyperloom_multibranch.repo) : (hyperloom_multibranch.toolbox)
+    hyperloom_multibranch.frameworks
     hyperloom_multibranch.contracts
 
 

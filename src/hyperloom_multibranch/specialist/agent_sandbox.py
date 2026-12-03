@@ -112,8 +112,8 @@ from hyperloom_multibranch.specialist.framework_guard import (
 
 logger = logging.getLogger(__name__)
 
-#: The frameworks a confined sandbox's commands may write in place: aiter builds its JIT modules and keeps its tuning
-#: files beside itself.
+#: The frameworks a confined sandbox's commands may write in place, unlike the frameworks' read-only components: aiter
+#: builds its JIT modules and keeps its tuning files beside itself unless told otherwise.
 WRITABLE_FRAMEWORKS = ("aiter",)
 #: The prefix that runs a command in a mount namespace of its own, whose mounts no other process sees; the probe of
 #: :func:`mount_namespaces` runs the same one.
@@ -628,7 +628,7 @@ class LocalAgentSandbox:
         if confined is None:
             self.tmp.mkdir(exist_ok=True)
         merged["TMPDIR"] = str(self.tmp)
-        merged.update(sandbox_env(str(self.cache_root)))
+        merged.update(sandbox_env(self.cache_root))
         merged.update(env)
         merged = {name: value for name, value in merged.items() if name not in GPU_MASK_ENV_NAMES}
         merged[ROCR_VISIBLE_DEVICES_ENV] = ",".join(map(str, self.cards))
