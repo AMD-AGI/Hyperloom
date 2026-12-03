@@ -5,7 +5,8 @@
 framework through :data:`FRAMEWORK_TRAITS`, by its :class:`~inference_suite.frameworks.Framework`; a framework with no
 module here gets :class:`FrameworkTraits`' defaults.
 
-A sandbox does not know its session's framework, so what it applies is every registered framework's."""
+A sandbox does not know its session's framework, so what it applies is every registered framework's. A launch check
+reads every launch as vLLM reads its words first, from :mod:`.vllm`."""
 
 from __future__ import annotations
 
@@ -80,14 +81,38 @@ def image_components() -> dict[str, FrameworkTraits]:
     }
 
 
+def weight_precision_flags() -> dict[str, tuple[str, ...]]:
+    """The server flags that set the served weights' precision, by the name a change of one is reported under, each
+    with every framework's spellings of it."""
+    flags: dict[str, tuple[str, ...]] = {}
+    for framework in FRAMEWORK_TRAITS.values():
+        for name, spellings in framework.weight_precision_flags.items():
+            flags[name] = (*flags.get(name, ()), *spellings)
+    return flags
+
+
+def config_override_flags() -> frozenset[str]:
+    """The server flags, of every framework, whose JSON value overrides the model's config."""
+    return frozenset(flag for framework in FRAMEWORK_TRAITS.values() for flag in framework.config_override_flags)
+
+
+def own_options() -> frozenset[str]:
+    """The server options, of every framework, that argparse reads as themselves though they begin a weight-precision
+    spelling."""
+    return frozenset(option for framework in FRAMEWORK_TRAITS.values() for option in framework.own_options)
+
+
 __all__ = [
     "FRAMEWORK_TRAITS",
     "FrameworkTraits",
+    "config_override_flags",
     "flag_conflicts",
     "framework_component",
     "framework_traits",
     "image_components",
+    "own_options",
     "prefix_cache_counters",
     "read_only_components",
     "sandbox_env",
+    "weight_precision_flags",
 ]

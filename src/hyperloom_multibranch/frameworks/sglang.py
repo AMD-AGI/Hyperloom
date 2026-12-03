@@ -31,6 +31,29 @@ class SGLang(FrameworkTraits):
 
     # SGLang looks every prompt token up.
     prefix_cache_counters = ("prompt_tokens_total", "cached_tokens_total")
+    # Any of ModelOpt's checkpoint paths sends ``modelopt_fp4`` to ModelOpt's calibrating loader, and a restore takes
+    # the quantizer state from its file; ``--quantize-and-serve`` quantizes the weights it loads.
+    weight_precision_flags = {
+        "--quantization": ("--quantization",),
+        "--quantization-param-path": ("--quantization-param-path",),
+        "--dtype": ("--dtype",),
+        "the checkpoint": ("--model-path", "--model"),
+        "the checkpoint's revision": ("--revision",),
+        "--config": ("--config",),
+        "--decrypted-config-file": ("--decrypted-config-file",),
+        "--modelopt-quant": ("--modelopt-quant",),
+        "--torchao-config": ("--torchao-config",),
+        "--quantize-and-serve": ("--quantize-and-serve",),
+        "--modelopt-checkpoint-restore-path": ("--modelopt-checkpoint-restore-path",),
+        "--modelopt-checkpoint-save-path": ("--modelopt-checkpoint-save-path",),
+        "--modelopt-export-path": ("--modelopt-export-path",),
+        "--load-format": ("--load-format",),
+        "--model-loader-extra-config": ("--model-loader-extra-config",),
+    }
+    config_override_flags = ("--json-model-override-args",)
+    # The diffusion server (``sglang serve`` of a diffusion model) takes ``--mode``, which begins ``--model``, for its
+    # ``--performance-mode``.
+    own_options = ("--mode",)
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         # SGLang publishes a JIT build by renaming a directory, which a network file system refuses while it holds an

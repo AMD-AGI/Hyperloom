@@ -40,6 +40,14 @@ class FrameworkTraits:
     image_checkout: ClassVar[Path | None] = None
     #: The variable naming :attr:`image_component`'s upstream commit for an image that names none.
     commit_env: ClassVar[str | None] = None
+    #: The server flags that set the served weights' precision, by the name a change of one is reported under, each
+    #: with the framework's spellings of it.
+    weight_precision_flags: ClassVar[Mapping[str, tuple[str, ...]]] = {}
+    #: The server flags, with other uses, whose JSON value overrides the model's config.
+    config_override_flags: ClassVar[tuple[str, ...]] = ()
+    #: The server options that are a strict prefix of a weight-precision spelling: argparse reads each as itself,
+    #: never as a spelling it begins.
+    own_options: ClassVar[tuple[str, ...]] = ()
 
     def sandbox_env(self, local_dir: PurePath) -> Mapping[str, str]:
         """The variables a sandbox's commands run with for this framework; its caches go below ``local_dir``, a
