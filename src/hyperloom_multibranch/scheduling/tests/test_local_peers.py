@@ -516,7 +516,7 @@ CODEX_ENV = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": 
 @pytest.fixture
 def codex_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     """The Codex SDK counts as installed, whatever this environment holds."""
-    monkeypatch.setattr(codex_session, "load_codex_sdk", lambda: SimpleNamespace())
+    monkeypatch.setattr(codex_session, "load_codex_sdk", SimpleNamespace)
 
 
 @pytest.mark.usefixtures("codex_sdk")

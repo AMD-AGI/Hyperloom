@@ -1208,7 +1208,7 @@ def _codex_specialists(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "dummy")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gateway.invalid/v1")
     monkeypatch.setenv("CODEX_MODEL", model)
-    monkeypatch.setattr(codex_session, "load_codex_sdk", lambda: SimpleNamespace())
+    monkeypatch.setattr(codex_session, "load_codex_sdk", SimpleNamespace)
 
 
 @pytest.mark.usefixtures("ready_environment")
