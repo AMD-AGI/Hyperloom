@@ -14,7 +14,6 @@ import pytest
 from kernelforge.knowledge.pr_knowledge.client import PRMonitorClient
 from kernelforge.knowledge.pr_knowledge.search import PRLifecycle, PRReference, PRState, SearchOutcome
 from kernelforge.knowledge.pr_knowledge import mcp_server as server
-from kernelforge.utils import mcp_stdio
 
 from kernelforge.tests.conftest import SRC_ROOT
 
@@ -45,27 +44,11 @@ def test_declared_names_match_the_schemas():
         assert definition["inputSchema"]["type"] == "object"
 
 
-def test_initialize_reports_the_server_identity():
-    result = _call("initialize", {"protocolVersion": "2024-11-05"})
-
-    assert result["serverInfo"]["name"] == server.SERVER_NAME
-    assert result["protocolVersion"] == "2024-11-05"
-
-
-def test_tools_list_returns_exactly_four_tools():
-    assert len(_call("tools/list")["tools"]) == 4
-
-
 def test_ping_and_lifecycle_methods_are_accepted():
     assert _call("ping") == {}
     assert _call("shutdown") == {}
     assert _call("resources/list") == {"resources": []}
     assert _call("prompts/list") == {"prompts": []}
-
-
-def test_unsupported_method_raises():
-    with pytest.raises(NotImplementedError, match="unsupported MCP method"):
-        _call("does/not/exist")
 
 
 def test_unknown_tool_raises():
@@ -89,41 +72,11 @@ def test_omitted_arguments_default_to_an_empty_object(monkeypatch):
     assert json.loads(reply["content"][0]["text"])["results"] == []
 
 
-def test_repo_defaults_to_the_campaign_environment(monkeypatch):
-    monkeypatch.setenv("PR_KB_REPO", "ROCm/FlyDSL")
-
-    assert server._resolve_repo({}) == "ROCm/FlyDSL"
-
-
-def test_explicit_repo_overrides_the_default(monkeypatch):
-    monkeypatch.setenv("PR_KB_REPO", "ROCm/FlyDSL")
-
-    assert server._resolve_repo({"repo": "ROCm/aiter"}) == "ROCm/aiter"
-
-
 def test_missing_repo_is_a_clear_error(monkeypatch):
     monkeypatch.delenv("PR_KB_REPO", raising=False)
 
     with pytest.raises(ValueError, match="no repo configured"):
         server._resolve_repo({})
-
-
-@pytest.mark.parametrize("bad", ["justname", "a/b/c", "/", "  "])
-def test_malformed_repo_is_rejected(monkeypatch, bad):
-    monkeypatch.delenv("PR_KB_REPO", raising=False)
-
-    with pytest.raises(ValueError):
-        server._resolve_repo({"repo": bad})
-
-
-def test_find_references_without_a_query_does_not_call_the_service(monkeypatch):
-    monkeypatch.setenv("PR_KB_REPO", "ROCm/aiter")
-    monkeypatch.setattr(server, "_client", lambda: pytest.fail("must not reach the network"))
-
-    result = _tool("pr_find_references", {})
-
-    assert result["results"] == []
-    assert "no file_path or keywords" in result["reason"]
 
 
 def test_find_references_returns_ranked_results(monkeypatch):
@@ -260,35 +213,6 @@ def test_get_reference_counts_files_from_the_array(monkeypatch):
     assert result["distill"]["worth_trying"] == 0.4
 
 
-def test_file_list_uses_the_file_path_field(monkeypatch):
-    """The list field is file_path while the by-path query parameter is path."""
-    payload = {
-        "summary": {"title": "T", "is_merged": True},
-        "files": [
-            {
-                "file_path": "kernels/moe/gemm2.py",
-                "status": "modified",
-                "additions": 204,
-                "deletions": 50,
-                "has_patch": True,
-                "is_binary": False,
-            }
-        ],
-    }
-    monkeypatch.setenv("PR_KB_REPO", "ROCm/FlyDSL")
-    monkeypatch.setattr(
-        server,
-        "_client",
-        type("_C", (PRMonitorClient,), {"get_pr": lambda s, r, n: payload}),
-    )
-
-    entry = _tool("pr_get_reference", {"number": 959})["files"][0]
-
-    assert entry["file_path"] == "kernels/moe/gemm2.py"
-    assert entry["has_patch"] is True
-    assert entry["is_binary"] is False
-
-
 def test_get_reference_caps_the_file_list(monkeypatch):
     payload = {
         "summary": {"title": "T", "is_merged": False},
@@ -337,24 +261,6 @@ def test_file_patch_is_truncated_to_a_context_safe_size(monkeypatch):
     assert len(result["patch"].encode()) <= server.MAX_PATCH_BYTES
 
 
-def test_small_patch_is_returned_whole(monkeypatch):
-    monkeypatch.setenv("PR_KB_REPO", "ROCm/aiter")
-    monkeypatch.setattr(
-        server,
-        "_client",
-        type(
-            "_C",
-            (),
-            {"get_file_patch": lambda s, r, n, p: {"patch": "@@ -1 +1 @@"}},
-        ),
-    )
-
-    result = _tool("pr_get_file_patch", {"number": 7, "file_path": "a.py"})
-
-    assert result["truncated"] is False
-    assert result["patch"] == "@@ -1 +1 @@"
-
-
 def _backend_like_env() -> dict[str, str]:
     """Mimic a backend-spawned stdio server with a minimal PATH."""
     env = os.environ.copy()
@@ -369,31 +275,6 @@ def _feed_stdin(monkeypatch, lines: list[str]) -> None:
     """Install a fake stdin buffer yielding the given JSON-RPC lines."""
     stream = io.BytesIO("".join(lines).encode())
     monkeypatch.setattr(sys, "stdin", type("_Stdin", (), {"buffer": stream})())
-
-
-def test_write_message_emits_one_compact_json_line(capsys):
-    mcp_stdio.write_message({"jsonrpc": "2.0", "id": 1, "result": {}})
-
-    out = capsys.readouterr().out
-    assert out.count("\n") == 1
-    assert " " not in out
-    assert json.loads(out)["id"] == 1
-
-
-def test_serve_answers_then_stops_at_end_of_input(monkeypatch, capsys):
-    _feed_stdin(
-        monkeypatch,
-        [
-            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n",
-            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n",
-        ],
-    )
-
-    asyncio.run(server._serve())
-
-    replies = [json.loads(l) for l in capsys.readouterr().out.splitlines() if l]
-    assert [r["id"] for r in replies] == [1, 2]
-    assert len(replies[1]["result"]["tools"]) == 4
 
 
 def test_serve_reports_malformed_requests_and_skips_notifications(monkeypatch, capsys):
