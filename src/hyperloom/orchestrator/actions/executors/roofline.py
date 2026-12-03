@@ -21,7 +21,11 @@ from ...phases.machine_state import LifecycleMark, record_lifecycle_event
 from ...loop.sub_agent_runner import RunnerContext
 from ...state.analysis_failures import remember_roofline_failure
 from hyperloom.inference_optimizer.trace.task_progress import report_progress
-from hyperloom.inference_optimizer.multi_node.pd_session import PdSessionError, stage_geak_profile
+from hyperloom.inference_optimizer.multi_node.pd_session import (
+    PdSessionError,
+    drop_geak_profile,
+    stage_geak_profile,
+)
 from hyperloom.orchestrator.trace_analysis import pd_node_traces
 from ._multi_node_env import is_multi_node
 from ._pd_role_trace import ROLE_STEADY_STATE_MODE, hot_kernels, node_trace_summaries
@@ -647,15 +651,19 @@ def _analysed_role_node_traces(analysis: _AnalysisOutcome) -> dict[str, list[str
 
 
 def _hand_pd_profile_to_geak(root: Path, analysis: _AnalysisOutcome, steady_state_trace: str) -> None:
-    """Name a multi-trace PD analysis's node traces in the multi-node state under ``root``; without them GEAK finds a
-    profile on its own."""
+    """Name a multi-trace PD analysis's node traces in the multi-node state under ``root``; any other analysis drops
+    the profile an earlier roofline named, so GEAK finds a profile on its own."""
     role_node_traces = _analysed_role_node_traces(analysis)
-    if not role_node_traces:
-        return
     try:
-        stage_geak_profile(role_node_traces, steady_state_trace, root)
+        if role_node_traces:
+            stage_geak_profile(role_node_traces, steady_state_trace, root)
+            return
     except PdSessionError as exc:
         log.warning("roofline: the PD profile is not handed to GEAK: %s", exc)
+    try:
+        drop_geak_profile()
+    except PdSessionError as exc:
+        log.warning("roofline: an earlier PD profile stays handed to GEAK: %s", exc)
 
 
 def _pd_node_summaries(profile_result: dict[str, Any], main_role: str, analysis: _AnalysisOutcome) -> dict[str, Any]:

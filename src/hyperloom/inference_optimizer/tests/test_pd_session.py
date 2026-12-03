@@ -29,6 +29,7 @@ from hyperloom.inference_optimizer.multi_node import cluster_access
 from hyperloom.inference_optimizer.multi_node import pd_session
 from hyperloom.inference_optimizer.multi_node._internal import external_state as ext
 from hyperloom.orchestrator.actions.executors import _pd_profile_round, profile
+from hyperloom.orchestrator.actions.executors import roofline as rf
 from hyperloom.orchestrator.actions.executors.benchmark_run.launch import _BenchmarkLaunchMixin
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
 from hyperloom.orchestrator.actions.executors.serving import _pd_round_server as pd_round
@@ -472,6 +473,34 @@ def test_a_pd_profile_is_handed_to_geak_by_pod_and_a_reload_keeps_it(session: Pa
         "d0_decode/1-TP-0.trace.json.gz": decode.name.encode(),
         "p0_prefill/1-TP-0-EXTEND.trace.json.gz": prefill.name.encode(),
     }
+
+
+@pytest.mark.parametrize(
+    ("pd_jobs", "role_node_traces"),
+    [([], {"decode": ["/t/1-TP-0.trace.json.gz"]}), ([{"phase": "decode", "node": 0}], {"mixed": ["/t/x"]})],
+    ids=["single-trace", "not-staged"],
+)
+def test_a_roofline_that_stages_no_pd_profile_drops_the_last_one(
+    session: Path, tmp_path: Path, pd_jobs: list, role_node_traces: dict
+) -> None:
+    _adopt(session)
+    trace = tmp_path / "traces" / "decode" / "0" / "1-TP-0.trace.json.gz"
+    trace.parent.mkdir(parents=True)
+    trace.write_bytes(b"t")
+    pd_session.stage_geak_profile(
+        {"decode": [str(trace)]}, "/s/old.trace.json.gz", session / "geak_profile_trace" / "t1"
+    )
+    analysis = rf._AnalysisOutcome(
+        payload={"pd_node_traces": {"role_node_traces": role_node_traces}},
+        result={"analysis_meta": {"selection": {"pd_jobs": pd_jobs}}},
+        run_index=1,
+    )
+
+    rf._hand_pd_profile_to_geak(session / "geak_profile_trace" / "t2", analysis, "/s/new.trace.json.gz")
+
+    state = ext.load_multi_node_state()
+    assert pd_session.PROFILE_TRACE_KEY not in state
+    assert pd_session.STEADY_STATE_TRACE_KEY not in state
 
 
 def test_a_pd_profile_without_a_state_file_is_a_session_error(

@@ -265,8 +265,6 @@ def stage_geak_profile(role_node_traces: Mapping[str, list[str]], steady_state_t
         PdSessionError: the frozen launch cannot be placed, no trace falls on an engine pod, a trace cannot be copied,
             or the state cannot be written.
     """
-    from .cluster_access import _save_state
-
     state = load_multi_node_state()
     hosts = {
         role: [host for worker in workers for host in worker] for role, workers in session_worker_hosts(state).items()
@@ -285,6 +283,31 @@ def stage_geak_profile(role_node_traces: Mapping[str, list[str]], steady_state_t
             shutil.copy2(trace, pod_dir / _POD_RANK_RE.sub("-TP-0", Path(trace).name, count=1))
     state[PROFILE_TRACE_KEY] = str(root)
     state[STEADY_STATE_TRACE_KEY] = steady_state_trace
+    _save_profile_state(state)
+
+
+def drop_geak_profile() -> None:
+    """Remove the staged PD profile from the multi-node state file, so GEAK profiles on its own.
+
+    Raises:
+        PdSessionError: the state cannot be written.
+    """
+    state = load_multi_node_state()
+    if PROFILE_TRACE_KEY not in state and STEADY_STATE_TRACE_KEY not in state:
+        return
+    state.pop(PROFILE_TRACE_KEY, None)
+    state.pop(STEADY_STATE_TRACE_KEY, None)
+    _save_profile_state(state)
+
+
+def _save_profile_state(state: dict[str, Any]) -> None:
+    """Write ``state`` to the multi-node state file.
+
+    Raises:
+        PdSessionError: the state file cannot be resolved or written.
+    """
+    from .cluster_access import _save_state
+
     try:
         _save_state(state)
     except (OSError, RuntimeError) as exc:
@@ -368,6 +391,7 @@ __all__ = [
     "TRACE_SHARE_ERROR_KEY",
     "PdSessionError",
     "bind_launch",
+    "drop_geak_profile",
     "engines_lost",
     "freeze_launch",
     "handed_node_list",
