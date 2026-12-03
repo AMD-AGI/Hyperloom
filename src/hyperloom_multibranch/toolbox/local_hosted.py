@@ -617,8 +617,8 @@ def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
 
 def _runner_template(session: LocalSession, options: LocalOptions, variables: Mapping[str, str]) -> LocalTemplate:
     """The runner template: ``variables`` (a test's runner takes the environment this process was launched with,
-    :func:`~hyperloom.measure.local_templates.launch_env`; an agent's card lease only the image's variables of it,
-    :func:`~hyperloom.measure.local_templates.image_env`), the host's Hugging Face settings
+    :func:`~hyperloom.measure.local_templates.launch_env`; an agent's card lease only the image's variables of this
+    process, :func:`~hyperloom.measure.local_templates.image_env`), the host's Hugging Face settings
     (:func:`~hyperloom.measure.local_templates.host_hf_env`), its checkpoint prefetch switch
     (:func:`~hyperloom.measure.local_templates.host_prefetch_env`) and tool repositories (:func:`host_tool_repos`),
     ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to
