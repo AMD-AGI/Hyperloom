@@ -193,8 +193,6 @@ class FakeExecutor:
 
     async def run(self, job: TestJob) -> TestResult:
         await self.gate.wait()
-        if self.config.run_delay_s:
-            await asyncio.sleep(self.config.run_delay_s)
         request, request_id, index = job.request, job.request.request_id or "", job.attempt - 1
         constraints = AttemptConstraints(avoid=frozenset(job.avoid_nodes), forced=self._forced(request, index))
         outcome = self._measurer.run(request, request_id, index, constraints)
