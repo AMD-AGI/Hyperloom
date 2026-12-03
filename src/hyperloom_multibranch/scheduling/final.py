@@ -24,7 +24,7 @@ started, past its reserve and the session's deadline if need be.
 Under an AgentX objective that guards decode speed, every candidate but the root is also held to the root itself: the
 rule gate holds each commit's decode speed within the guard band of its parent only, so a chain of commits each inside
 it can end further below the root. A candidate whose reproduction measured each user's P50 decode speed more than
-:data:`MB_DECODE_SPEED_FLOOR_PCT` below the root's PRELUDE baseline, or did not report it, is not eligible.
+:data:`DECODE_SPEED_FLOOR_PCT` below the root's PRELUDE baseline, or did not report it, is not eligible.
 A candidate whose sweep points fall more than :data:`MB_SWEEP_DEGRADATION_PCT` below the other candidate's at the same
 conc is passed over while the other one does not degrade in turn. A sweep that fails does not void the candidate: it
 is compared at the operating point that decides alone, and the choice's reason says so. An AgentX workload defines no
@@ -54,6 +54,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
 from hyperloom.common.perf_metric import DECODE_SPEED_P50, decode_speed_of
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
@@ -100,15 +101,6 @@ MB_REPRODUCTION_TOLERANCE_PCT = 5.0
 #: The refusal of a cold start that measured more than :data:`MB_REPRODUCTION_TOLERANCE_PCT` below its record.
 BELOW_REPRODUCTION_TOLERANCE = "below_reproduction_tolerance"
 
-#: How far below the root's PRELUDE baseline a candidate's reproduction may measure each user's P50 decode speed
-#: (:data:`~hyperloom.common.perf_metric.DECODE_SPEED_P50`) and still be eligible, under an AgentX objective that guards
-#: decode speed. A bound on the whole chain of commits from the root, fixed here: the guard band
-#: (``HYPERLOOM_PERF_NOISE_PCT``) holds each commit against its parent and does not move it. The same distance a cold
-#: start may fall below its own record, as the root's baseline is a cold start too.
-MB_DECODE_SPEED_FLOOR_PCT = MB_REPRODUCTION_TOLERANCE_PCT
-#: The refusal of a reproduction whose decode speed measured more than :data:`MB_DECODE_SPEED_FLOOR_PCT` below the
-#: root's baseline, or reported none.
-DECODE_SPEED_BELOW_ROOT = "decode_speed_below_root"
 
 MEASURE_PHASE = "measure"
 PRIMARY_POINT_ONLY = "measured at the primary operating point alone: the workload defines no conc sweep"
@@ -389,7 +381,7 @@ def _decode_speed_against_root(
     recorded: Mapping[str, float], baseline: Mapping[str, float]
 ) -> tuple[float | None, tuple[str, ...]]:
     """How far ``recorded``'s P50 decode speed measured from the root's ``baseline``, and :data:`DECODE_SPEED_BELOW_ROOT`
-    when it fell more than :data:`MB_DECODE_SPEED_FLOOR_PCT` below it or ``recorded`` reports none.
+    when it fell more than :data:`DECODE_SPEED_FLOOR_PCT` below it or ``recorded`` reports none.
 
     A baseline written before the axis existed has it derived from its ``tpot_p50_ms``; one without either checks
     nothing. A P50 interactivity baseline the rule gate writes now always has it, as it writes none without it.
@@ -399,7 +391,7 @@ def _decode_speed_against_root(
     if root is None or root <= 0:
         return None, ()
     pct = gain_pct(recorded.get(DECODE_SPEED_P50), root)
-    below = pct is None or pct < -MB_DECODE_SPEED_FLOOR_PCT
+    below = pct is None or pct < -DECODE_SPEED_FLOOR_PCT
     return pct, (DECODE_SPEED_BELOW_ROOT,) if below else ()
 
 
@@ -849,8 +841,6 @@ __all__ = [
     "FrozenBaseUnusable",
     "BASELINE",
     "BELOW_REPRODUCTION_TOLERANCE",
-    "DECODE_SPEED_BELOW_ROOT",
-    "MB_DECODE_SPEED_FLOOR_PCT",
     "MB_REPRODUCTION_TOLERANCE_PCT",
     "MB_SWEEP_DEGRADATION_PCT",
     "NONE_PASSED",

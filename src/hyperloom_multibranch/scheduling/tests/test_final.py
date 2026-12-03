@@ -37,9 +37,9 @@ from hyperloom_multibranch.rulegate.inferencex import BASELINE_TESTS, DROPPED_RE
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
 from hyperloom_multibranch.rulegate.rules import AgentXRule, InferenceXRule
 from hyperloom_multibranch.rulegate.service import GateService
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT
 from hyperloom_multibranch.scheduling.final import (
     BELOW_REPRODUCTION_TOLERANCE,
-    DECODE_SPEED_BELOW_ROOT,
     CandidateCheck,
     FinalCandidate,
     FinalCandidates,

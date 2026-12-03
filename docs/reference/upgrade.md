@@ -762,7 +762,7 @@ alike. Match both new refusals wherever you match `p90_regressed` or
 
 Under `p50_interactivity`, a multi-branch FINAL candidate other than the root
 is not eligible when its reproduction measures the P50 decode speed more than
-5% (`MB_DECODE_SPEED_FLOOR_PCT`, fixed, not `HYPERLOOM_PERF_NOISE_PCT`) below
+5% (`DECODE_SPEED_FLOOR_PCT`, fixed, not `HYPERLOOM_PERF_NOISE_PCT`) below
 the root's PRELUDE baseline, or reports none. A candidate check in
 `close.selection` gains `decode_speed_pct` (how far it measured from the
 root's, `null` when unchecked) and `below_root` (`["decode_speed_below_root"]`
