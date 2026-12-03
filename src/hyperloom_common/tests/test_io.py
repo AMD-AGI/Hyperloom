@@ -23,6 +23,7 @@ from hyperloom_common.io import (
     fsync_tree,
     fsync_tree_directories,
 )
+from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
 
 def _tree(root: Path) -> Path:
@@ -224,17 +225,10 @@ def test_atomic_write_group_read_yields_to_mode_and_preserve(tmp_path):
 def test_a_shared_group_read_write_makes_the_missing_parent_before_asking_it_for_its_group(tmp_path):
     """Outside shared storage a ``shared`` write keeps its private mode, and ``group_read`` asks the parent for it:
     the parent ``make_parents`` makes, which is not there before the call."""
-    top = tmp_path / "top"
-    top.mkdir()
-    top.chmod(0o2750)
-    if not top.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
+    top = setgid_dir(tmp_path / "top", 0o2750)
     p = top / "missing" / "g.json"
-    previous = os.umask(0o027)
-    try:
+    with umasked(0o027):
         atomic_write_text(p, "x", options=WriteOptions(shared=True, group_read=True, make_parents=True))
-    finally:
-        os.umask(previous)
     assert stat.S_IMODE(p.parent.stat().st_mode) == 0o2750, "made under the umask, keeping the setgid of its parent"
     assert (p.read_text(), stat.S_IMODE(p.stat().st_mode)) == ("x", 0o640)
 

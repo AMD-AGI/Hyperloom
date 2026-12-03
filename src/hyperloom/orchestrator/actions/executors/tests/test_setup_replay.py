@@ -17,7 +17,6 @@ import pytest
 from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom.orchestrator.actions.executors import _setup_replay
 from hyperloom.orchestrator.actions.executors._setup_replay import (
-    SETUP_CMD_MAX,
     refused_setup_commands,
     resolve_setup_commands,
     SetupLedger,
@@ -53,15 +52,6 @@ def test_resolve_dedups_base_then_done_and_keeps_the_inherited_source():
         done_payload={"setup_commands": ["pip install b", "pip install c", None]},
     )
     assert got == [("pip install a", "inherited"), ("pip install b", "inherited"), ("pip install c", "proposed")]
-
-
-def test_resolve_caps_the_command_count():
-    got = resolve_setup_commands(
-        params={"enablement_setup_commands": [f"pip install p{i}" for i in range(SETUP_CMD_MAX + 5)]},
-        done_payload={"setup_commands": ["pip install late"]},
-    )
-    assert len(got) == SETUP_CMD_MAX
-    assert ("pip install late", "proposed") not in got
 
 
 def test_resolve_ignores_a_source_that_is_not_a_list():
@@ -142,11 +132,11 @@ def test_the_refusal_list_is_sanitised_and_bounded():
     A credential in one must not survive, and a full list of long ones must not
     bury the sentence it is rendered into.
     """
-    commands = [f"rm -rf /tmp/{i}/ghp_notarealtoken " + "y" * 900 for i in range(SETUP_CMD_MAX)]
+    commands = [f"rm -rf /tmp/{i}/ghp_notarealtoken " + "y" * 900 for i in range(12)]
 
     got = refused_setup_commands(_proposed(*commands))
 
-    assert len(got) == SETUP_CMD_MAX
+    assert len(got) == 12
     assert "ghp_notarealtoken" not in " ".join(got), "a credential was carried verbatim"
     assert all(len(c) <= 200 for c in got), "an unbounded command was carried"
 

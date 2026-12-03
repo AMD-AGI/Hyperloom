@@ -17,7 +17,7 @@ from ..phases import machine_state as _phase_state
 from ..phases import phase_transitions
 from ..phases.proposal_bench import carried_fingerprints, explore_grid_fingerprints, waiting_proposal_rows
 from ..policy.projection import resource_pools_summary
-from ..specialists.in_flight import in_flight_domains
+from ..specialists.in_flight import held_domain
 from ..specialists.reap_watch import newest_activity, specialist_activity_paths
 from ..roles.base import BackendTurnResult
 from ..bus.message_bus import Message
@@ -167,7 +167,7 @@ def _format_delegated_result(
         parts.append(f"gain={gain}")
     summary = str(done.get("summary") or "").strip()
     if summary:
-        parts.append(f"summary={summary[:400]!r}")
+        parts.append(f"summary={summary!r}")
     if done.get("confidence") is not None:
         parts.append(f"confidence={done['confidence']}")
     for label, key in (("findings", "new_findings"), ("questions", "residual_questions")):
@@ -467,13 +467,13 @@ class ConversationCollaborator(CoordinatorCollaborator):
         return "queued backlog: " + ", ".join(parts) + order
 
     def _queued_specialists_line(self) -> str:
-        """Domains a queued specialist holds: a specialist delegate for one of them is refused until it finishes."""
-        held = in_flight_domains(self.tasks.queued_context_sync())
-        if not held:
-            return ""
-        return "queued specialists (each holds its domain): " + ", ".join(
-            f"{domain} task_id={task.task_id}" for domain, task in held.items()
-        )
+        """The catalogue domain of each queued single-domain specialist."""
+        held = [
+            f"{domain} task_id={task.task_id}"
+            for task in self.tasks.queued_context_sync()
+            if task.kind == "specialist" and (domain := held_domain(task.params or {}))
+        ]
+        return "queued specialists: " + ", ".join(held) if held else ""
 
     def _task_heartbeat_age_sec(self, task: "Task", *, now_unix: float) -> float | None:
         """Age of a specialist's freshest liveness signal, read from the same paths the reaper polls."""
@@ -753,7 +753,7 @@ class ConversationCollaborator(CoordinatorCollaborator):
                 for domain, row in sorted(saturated.items())
             )
         if state.last_cycle_bottleneck:
-            lines.append(f"  plateaued_bottleneck={state.last_cycle_bottleneck} (avoid re-targeting)")
+            lines.append(f"  plateaued_bottleneck={state.last_cycle_bottleneck}")
         cur_top = state.current_top_bottleneck()
         if cur_top:
             lines.append(f"  current_top_bottleneck={cur_top}")

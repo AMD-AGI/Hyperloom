@@ -14,14 +14,28 @@ import httpx
 import pytest
 from claude_agent_sdk import ClaudeSDKError
 
-from hyperloom_common.llm.llm_config import AnthropicCompletionRequest, AnthropicMessageResult
+from hyperloom_common.llm.llm_config import (
+    DEFAULT_DEEPSEEK_HARNESS_MODEL,
+    AnthropicCompletionRequest,
+    AnthropicMessageResult,
+)
 from hyperloom_multibranch.contracts.llm import CompletionFailed, CompletionReply
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts, price_of
 from hyperloom_multibranch.contracts.blackboard.records import LlmUsage, LlmUsageRecord
 from hyperloom_multibranch.contracts.blackboard.vocab import UsageSource
 from hyperloom_multibranch.scheduling import llm
+from hyperloom_multibranch.specialist.backends import BACKENDS, BackendUnavailable, SingleCall
 
 MODEL = "claude-sonnet-5-5"
+CALL = SingleCall(MODEL)
+#: The harness's gateway beside a whole Anthropic configuration, which a session on the harness must not read.
+HARNESS_GATEWAY = {"OPENAI_BASE_URL": "https://gateway.invalid/v1", "OPENAI_API_KEY": "gateway-key"}
+CLAUDE_SIDE = {
+    "ANTHROPIC_BASE_URL": "https://claude.invalid",
+    "ANTHROPIC_API_KEY": "claude-key",
+    "CLAUDE_MODEL": "claude-opus-5-5",
+}
+GATEWAY_MESSAGES = {"ANTHROPIC_BASE_URL": "https://gateway.invalid", "ANTHROPIC_API_KEY": "gateway-key"}
 
 
 def _answering(monkeypatch: pytest.MonkeyPatch, usage: object) -> list[AnthropicCompletionRequest]:
@@ -43,7 +57,7 @@ async def test_the_completion_returns_the_reply_text_its_tokens_and_their_cost(m
         {"input_tokens": 40, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 60, "output_tokens": 25},
     )
 
-    reply = await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+    reply = await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
 
     tokens = TokenCounts(input=40, output=25, cache_read=900, cache_write=60)
     assert reply == CompletionReply("reply", tokens, price_of(MODEL).cost_usd(tokens), "end_turn")
@@ -61,9 +75,9 @@ async def test_a_reply_may_take_as_long_as_the_caller_allows_it(monkeypatch: pyt
 
     asked = _answering(monkeypatch, {})
 
-    await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+    await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
     await llm.anthropic_completion(
-        MODEL, component="c", operation="patch_resolve", read_seconds=llm.MB_RESOLVER_READ_TIMEOUT_SECONDS
+        CALL, component="c", operation="patch_resolve", read_seconds=llm.MB_RESOLVER_READ_TIMEOUT_SECONDS
     )("sys", "user")
 
     judge, resolver = asked
@@ -78,9 +92,9 @@ async def test_a_reply_may_be_as_long_as_the_caller_allows_it(monkeypatch: pytes
 
     asked = _answering(monkeypatch, {})
 
-    await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+    await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
     await llm.anthropic_completion(
-        MODEL, component="c", operation="patch_resolve", max_tokens=llm.MB_RESOLVER_MAX_TOKENS
+        CALL, component="c", operation="patch_resolve", max_tokens=llm.MB_RESOLVER_MAX_TOKENS
     )("sys", "user")
 
     judge, resolver = asked
@@ -98,7 +112,7 @@ async def test_cache_writes_split_by_lifetime_are_priced_at_their_own_rates(monk
         },
     )
 
-    reply = await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+    reply = await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
 
     assert reply.tokens == TokenCounts(input=10, output=5, cache_write=100, cache_write_1h=200)
     assert reply.cost_usd == pytest.approx((10 * 2 + 5 * 10 + 100 * 2.5 + 200 * 4) / 1e6)
@@ -108,7 +122,7 @@ async def test_cache_writes_split_by_lifetime_are_priced_at_their_own_rates(monk
 async def test_a_reply_without_usable_counts_used_no_tokens(monkeypatch: pytest.MonkeyPatch, usage: object) -> None:
     _answering(monkeypatch, usage)
 
-    reply = await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+    reply = await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
 
     assert reply == CompletionReply("reply", TokenCounts(), 0.0, "end_turn")
 
@@ -118,7 +132,7 @@ async def test_a_model_the_price_sheet_does_not_list_replies_with_its_tokens_and
 ) -> None:
     _answering(monkeypatch, {"input_tokens": 40, "cache_read_input_tokens": 900, "output_tokens": 25})
 
-    reply = await llm.anthropic_completion("glm-5-3", component="c", operation="judge")("sys", "user")
+    reply = await llm.anthropic_completion(SingleCall("glm-5-3"), component="c", operation="judge")("sys", "user")
 
     assert reply == CompletionReply("reply", TokenCounts(input=40, output=25, cache_read=900), None, "end_turn")
     assert "judge runs on glm-5-3, which the price sheet does not list" in caplog.text
@@ -170,7 +184,7 @@ async def test_every_transport_failure_is_a_completion_failure(
     monkeypatch.setattr(llm, "aanthropic_completion", transport)
 
     with pytest.raises(CompletionFailed, match=type(error).__name__):
-        await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+        await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
 
 
 async def test_a_bug_is_not_a_completion_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,4 +194,40 @@ async def test_a_bug_is_not_a_completion_failure(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(llm, "aanthropic_completion", transport)
 
     with pytest.raises(KeyError):
-        await llm.anthropic_completion(MODEL, component="c", operation="judge")("sys", "user")
+        await llm.anthropic_completion(CALL, component="c", operation="judge")("sys", "user")
+
+
+def test_the_deepseek_harness_asks_its_single_questions_of_its_own_gateway_and_model() -> None:
+    harness = BACKENDS["deepseek"]
+
+    assert harness.single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall(
+        DEFAULT_DEEPSEEK_HARNESS_MODEL, GATEWAY_MESSAGES
+    )
+    assert harness.single_call({**HARNESS_GATEWAY, "DSH_MODEL": "deepseek-v4-pro"}).model == "deepseek-v4-pro"
+
+
+def test_a_deepseek_harness_without_a_gateway_serves_no_single_question() -> None:
+    with pytest.raises(BackendUnavailable, match="cannot reach a model.*OPENAI_"):
+        BACKENDS["deepseek"].single_call({"CLAUDE_MODEL": "claude-opus-5-5"})
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+def test_claude_and_codex_ask_their_single_questions_on_the_anthropic_line(backend: str) -> None:
+    assert BACKENDS[backend].single_call({**HARNESS_GATEWAY, **CLAUDE_SIDE}) == SingleCall("claude-opus-5-5")
+
+
+async def test_a_question_is_asked_where_its_call_says(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[str, object]] = []
+
+    async def transport(
+        *, request: AnthropicCompletionRequest, env: object = None, component: str = "", operation: str = ""
+    ) -> AnthropicMessageResult:
+        sent.append((request.model, env))
+        return AnthropicMessageResult(text="reply", stop_reason="end_turn", usage={})
+
+    monkeypatch.setattr(llm, "aanthropic_completion", transport)
+
+    for call in (BACKENDS["deepseek"].single_call(HARNESS_GATEWAY), CALL):
+        await llm.anthropic_completion(call, component="c", operation="judge")("sys", "user")
+
+    assert sent == [(DEFAULT_DEEPSEEK_HARNESS_MODEL, GATEWAY_MESSAGES), (MODEL, None)]

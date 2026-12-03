@@ -38,6 +38,11 @@ refused as too long, and a resumed CLI that crashes again before finishing a tur
 resume the CLI refuses at once is followed by a fresh session in the same run, with a notice and no crash. A
 conversation record that cannot be read means a fresh session and a warning.
 
+The DeepSeek Harness runs behind :mod:`~hyperloom_multibranch.specialist.backends.dsh_cli`, which reads and writes what a
+Claude CLI does, so all that is said here of a Claude CLI holds for it: it lives across turns, logs each model call as
+it ends and a model call in flight every minute, and resumes a conversation from the log its runtime keeps in the
+workspace.
+
 A launch, and the message that wakes a CLI once the integration head moved, say what the integration head holds and
 what of it the branch head lacks (:mod:`~hyperloom_multibranch.specialist.following`). A branch whose specialist asked
 to follow the integration head is moved onto the one the blackboard recorded between turns, once no candidate test of
@@ -60,7 +65,6 @@ from typing import Protocol
 
 from hyperloom_common.fs_utils import read_text_nofollow, write_text_nofollow
 from hyperloom_common.shared_storage import make_shared_dirs
-from hyperloom_common.llm.llm_config import AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX
 from hyperloom.contracts.measurement import Purpose, TestKind, Validity
 from hyperloom.orchestrator.specialists.agent_runner import (
     STATE_LOST,
@@ -78,6 +82,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogEntry, BranchLog
 from hyperloom_multibranch.contracts.llm_prices import TokenCounts
 from hyperloom_multibranch.contracts.blackboard.interfaces import (
     AgentRecords,
+    BlackboardError,
     BranchLogStore,
     Inbox,
     LearningStore,
@@ -95,6 +100,7 @@ from hyperloom_multibranch.contracts.blackboard.exhausted import exhausted_refus
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind, UsageSource
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import SCOPE_SPECIALIST, SpecialistGrant, SpecialistTokens
+from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend
 from hyperloom_multibranch.specialist.following import (
     REROOT,
     Followed,
@@ -108,6 +114,7 @@ from hyperloom_multibranch.specialist.llm_usage import launch_cost, launch_usage
 from hyperloom_multibranch.specialist.prompts import (
     IntegrationHeads,
     Resume,
+    brief_not_rebuilt,
     idle_resume_message,
     integration_section,
     launch_prompt,
@@ -197,7 +204,9 @@ class DevLeaseHolder(Protocol):
 
 @dataclass(frozen=True)
 class AgentCommand:
-    """The agent CLI a specialist runs."""
+    """The agent CLI a specialist runs: the ``executable`` and ``model`` of one of
+    :data:`~hyperloom_multibranch.specialist.backends.BACKENDS`, which says how that CLI is found and started
+    (:attr:`cli`)."""
 
     backend: str
     executable: str
@@ -205,56 +214,31 @@ class AgentCommand:
     extra_args: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.backend not in (AGENT_BACKEND_CLAUDE, AGENT_BACKEND_CODEX):
-            raise ValueError(f"a specialist runs claude or codex, not {self.backend!r}")
+        if self.backend not in BACKENDS:
+            *names, last = BACKENDS
+            raise ValueError(f"a specialist runs {', '.join(names)} or {last}, not {self.backend!r}")
+
+    @property
+    def cli(self) -> AgentBackend:
+        return BACKENDS[self.backend]
 
     @property
     def interactive(self) -> bool:
-        """Whether one CLI takes message after message on its stdin; codex exec reads one prompt and ends."""
-        return self.backend == AGENT_BACKEND_CLAUDE
+        """Whether one CLI takes message after message on its stdin."""
+        return self.cli.interactive
 
     def argv(self, role_file: Path, worktree: Path, *, session_id: str = "", resume_id: str = "") -> tuple[str, ...]:
-        """The command line; the socket adds the MCP configuration. A Claude CLI starts the conversation
-        ``session_id``, or goes on with ``resume_id``; codex takes neither."""
-        if self.backend == AGENT_BACKEND_CODEX:
-            model = ("-m", self.model) if self.model else ()
-            bypass = "--dangerously-bypass-approvals-and-sandbox"
-            return (
-                self.executable,
-                "exec",
-                "--json",
-                "--skip-git-repo-check",
-                bypass,
-                "-C",
-                str(worktree),
-                *model,
-                *self.extra_args,
-                "-",
-            )
-        model = ("--model", self.model) if self.model else ()
-        role = ("--system-prompt-file", str(role_file))
-        conversation = ("--resume", resume_id) if resume_id else ("--session-id", session_id) if session_id else ()
-        return (
-            self.executable,
-            "--print",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            "--permission-mode",
-            "bypassPermissions",
-            *role,
-            *model,
-            "--add-dir",
-            str(worktree),
-            *conversation,
-            *self.extra_args,
-        )
+        """The command line of a session; the socket adds the MCP configuration. A CLI that keeps conversations starts
+        the conversation ``session_id``, or goes on with ``resume_id``."""
+        return self.cli.session_argv(self, role_file, worktree, session_id=session_id, resume_id=resume_id)
+
+    def onboard_argv(self) -> tuple[str, ...]:
+        """The command line of one headless, read-only run; the prompt goes on stdin."""
+        return self.cli.onboard_argv(self)
 
     def stdin(self, role: str, prompt: str) -> str:
-        """What the CLI reads first: codex takes no system prompt file, so its role opens the prompt."""
+        """What the CLI reads first: one that reads a single prompt takes no system prompt file, so its role opens the
+        prompt."""
         return self.message(prompt) if self.interactive else f"{role}\n\n{prompt}"
 
     @staticmethod
@@ -779,20 +763,21 @@ class AgentSession:
                 await asyncio.wait_for(self._stopped.wait(), self._setup.poll_seconds)
 
     async def _briefed(self, head: str) -> SessionStart:
-        """The start a launch at ``head`` shows: its brief rebuilt there, or the first one when that fails."""
+        """The start a launch at ``head`` shows: its brief rebuilt there, or, when that fails, the first one marked as not
+        rebuilt so the agent knows it does not show what changed since."""
         if self._setup.briefs is None:
             return self._start
         branch = self._start.branch
         try:
             brief = await self._setup.briefs(branch, head)
-        except Exception:
+        except (BlackboardError, OSError) as exc:  # the blackboard could not be read, or the learning log written
             logger.warning(
                 "the brief of %s could not be rebuilt at %s; the launch shows the first one",
                 branch,
                 head,
                 exc_info=True,
             )
-            return self._start
+            brief = brief_not_rebuilt(self._start.task.brief, head, exc)
         return replace(self._start, task=replace(self._start.task, brief=brief))
 
     def _spec(self, grant: SpecialistGrant, launch: _Launch) -> AgentLaunchSpec:
@@ -812,14 +797,14 @@ class AgentSession:
             task_id=self._start.branch,
             workspace=workspace,
             argv=setup.command.argv(role_file, worktree, **conversation),
-            env={**setup.env, grant.token_env: grant.token},
+            env={**setup.command.cli.launch_env(setup.env), grant.token_env: grant.token},
             cwd=worktree,
             gpus=0,
             deadline_unix=setup.clock() + setup.session_seconds,
             done_paths=(done,),
             heartbeat_path=workspace / HEARTBEAT_FILE,
             mcp_servers=(McpEndpoint(MCP_SERVER, grant.url, grant.token_env),),
-            backend=setup.command.backend,
+            backend=setup.command.cli,
             heartbeat_sink=self._sink(grant.heartbeat_sink),
             stdin_open=setup.command.interactive,
             readable=(*setup.readable, *self._place.worktree.linked, *self._lease_area()),
@@ -897,7 +882,7 @@ class _Seen:
 
 @dataclass(frozen=True)
 class _CliState:
-    """A Claude CLI's conversation as ``cli_session.json`` keeps it: its id; the turns it finished without an error,
+    """A CLI's conversation as ``cli_session.json`` keeps it: its id; the turns it finished without an error,
     and the tokens its last call read; the resumes since it last finished one; the branch and integration heads and
     the inbox cursor and branch-log entries it had seen at its last finished turn; and whether the next run resumes
     it, with why it stopped and whether that was an idle end. ``resumable`` is set only when a launch crashed or ended

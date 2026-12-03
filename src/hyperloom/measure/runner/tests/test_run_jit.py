@@ -299,7 +299,7 @@ def test_the_second_test_hits_the_cache_the_first_filled_and_builds_nothing(rig)
 
     assert _states(first) == dict.fromkeys(STATES, "miss") and _states(second) == dict.fromkeys(STATES, "hit")
     assert (first.jit_cache.builds_seen, second.jit_cache.builds_seen) == (1, 0), "the hit counter"
-    assert (first.timing.jit_compile_sec, second.timing.jit_compile_sec) == (12.5, 0.0), "the cold-start breakdown"
+    assert (first.jit_cache.jit_compile_sec, second.jit_cache.jit_compile_sec) == (12.5, 0.0), "the compile seconds"
     assert first.jit_cache.kinds[0].contribution is not None and second.jit_cache.kinds[0].contribution is None
     assert second.jit_cache.kinds[0].seed_files == 5, "Triton's kernel: four products and the group that lists them"
     assert status["message"] == ""
@@ -390,13 +390,6 @@ def test_a_succeeded_tests_status_message_is_made_of_its_notes_whole_from_the_fi
     _, status, _ = rig.run("only", _arm(rig))
 
     assert status["message"] == "from join_notes" and len(joined) == 1
-
-
-def test_the_result_states_the_cold_start_parts_with_or_without_a_cache(rig) -> None:
-    manifest, _, _ = rig.run("plain", _arm(rig), cache=False)
-
-    assert manifest.jit_cache is None, "no cache configured: the result has no cache block"
-    assert (manifest.timing.jit_compile_sec, manifest.timing.model_load_sec) == (12.5, 41.25)
 
 
 def test_a_candidate_that_differs_only_in_server_arguments_or_a_framework_patch_finds_the_same_cache(rig) -> None:

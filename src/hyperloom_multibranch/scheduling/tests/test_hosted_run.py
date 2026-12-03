@@ -49,6 +49,7 @@ from hyperloom_multibranch.scheduling.hosted_run import (
 )
 from hyperloom_multibranch.scheduling.launch_isolation import HOSTED, LaunchIsolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
+from hyperloom_common.tests.fs_modes import umasked
 
 CREATED = datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc)
 DIGEST = "sha256:" + "2" * 64
@@ -594,11 +595,8 @@ def test_an_agentx_field_or_boot_budget_of_the_wrong_kind_is_refused_naming_it(
 @pytest.fixture
 def umask_022() -> Iterator[None]:
     """This process under umask 022, the usual default, which is restored after the test."""
-    saved = os.umask(0o022)
-    try:
+    with umasked(0o022):
         yield
-    finally:
-        os.umask(saved)
 
 
 def _made_by_a_child(directory: Path) -> tuple[int, int]:

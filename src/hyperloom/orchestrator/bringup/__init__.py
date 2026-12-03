@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from hyperloom.orchestrator.bringup.argv_refusal import ARGV_INVALID, argv_invalid_observation, is_argv_invalid
+from hyperloom.orchestrator.bringup.argv_refusal import ARGV_INVALID, argv_invalid_observation
 from hyperloom.orchestrator.bringup.env_preflight import (
     ENV_FAULT,
     EnvVerdict,
@@ -36,7 +36,6 @@ __all__ = [
     "EnvVerdict",
     "argv_invalid_observation",
     "check_environment",
-    "is_argv_invalid",
     "load_boot_observation",
     "observation_summary",
     "observe_bringup",

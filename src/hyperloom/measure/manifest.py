@@ -44,19 +44,16 @@ RESERVED_NAMES = ("manifest.json", "manifest.sig")
 _FINGERPRINT_RE = re.compile(r"[0-9a-f]{16}")
 #: How many of the runner's notes a manifest carries, and how long each may be.
 MAX_NOTES, MAX_NOTE_CHARS = 64, 2000
-
-
-@dataclass(frozen=True)
-class EccDelta:
-    correctable: int
-    uncorrectable: int
-
-    @classmethod
-    def parse(cls, value: Any, path: str) -> "EccDelta":
-        r = Reader(value, path)
-        delta = cls(r.integer("correctable", minimum=0) or 0, r.integer("uncorrectable", minimum=0) or 0)
-        r.done()
-        return delta
+#: Keys an older runner wrote that nothing reads: a manifest that carries them still loads, and they are passed over.
+_RETIRED_RUNNER_KEYS = ("ecc_delta",)
+_RETIRED_TIMING_KEYS = (
+    "runner_started_unix",
+    "spec_received_unix",
+    "server_ready_unix",
+    "finished_unix",
+    "jit_compile_sec",
+    "model_load_sec",
+)
 
 
 @dataclass(frozen=True)
@@ -114,14 +111,13 @@ class RunnerFacts:
     inference_suite_staging: str
     inferencex_commit: str
     gpu_ids: tuple[int, ...]
-    ecc_delta: EccDelta | None
     rule_pack: RulePackFacts
     card_occupancy: CardOccupancyFacts | None = None
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "RunnerFacts":
         r = Reader(value, path)
-        ecc = r.optional("ecc_delta")
+        _pass_over(r, _RETIRED_RUNNER_KEYS)
         occupancy = r.optional("card_occupancy")
         facts = cls(
             sandbox_id=r.text("sandbox_id") or "",
@@ -135,7 +131,6 @@ class RunnerFacts:
             inference_suite_staging=r.text("inference_suite_staging", pattern=SHA256_RE) or "",
             inferencex_commit=r.text("inferencex_commit") or "",
             gpu_ids=r.sequence("gpu_ids", _gpu_id),
-            ecc_delta=None if ecc is None else EccDelta.parse(ecc, r.at("ecc_delta")),
             rule_pack=r.section("rule_pack", RulePackFacts.parse),
             card_occupancy=None if occupancy is None else CardOccupancyFacts.parse(occupancy, r.at("card_occupancy")),
         )
@@ -211,28 +206,23 @@ def _phases(value: Any, path: str) -> tuple[PhaseTiming, ...]:
 
 @dataclass(frozen=True)
 class Timing:
-    runner_started_unix: float
-    spec_received_unix: float
-    server_ready_unix: float | None
-    finished_unix: float
+    """The phases of the test, each on the runner's own clock."""
+
     phases: tuple[PhaseTiming, ...]
-    jit_compile_sec: float | None = None
-    model_load_sec: float | None = None
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "Timing":
         r = Reader(value, path)
-        timing = cls(
-            runner_started_unix=r.number("runner_started_unix", minimum=0) or 0.0,
-            spec_received_unix=r.number("spec_received_unix", minimum=0) or 0.0,
-            server_ready_unix=r.number("server_ready_unix", minimum=0, optional=True),
-            finished_unix=r.number("finished_unix", minimum=0) or 0.0,
-            jit_compile_sec=r.number("jit_compile_sec", minimum=0, optional=True),
-            model_load_sec=r.number("model_load_sec", minimum=0, optional=True),
-            phases=_phases(r.raw("phases"), r.at("phases")),
-        )
+        _pass_over(r, _RETIRED_TIMING_KEYS)
+        timing = cls(phases=_phases(r.raw("phases"), r.at("phases")))
         r.done()
         return timing
+
+
+def _pass_over(reader: Reader, keys: Sequence[str]) -> None:
+    """Accept ``keys`` an older runner wrote without reading their values."""
+    for key in keys:
+        reader.optional(key)
 
 
 @dataclass(frozen=True)
@@ -254,6 +244,9 @@ class JitContribution:
         r.done()
         return gave
 
+    def to_document(self) -> dict[str, Any]:
+        return {"sha256": self.sha256, "files": self.files, "bytes": self.bytes}
+
 
 @dataclass(frozen=True)
 class JitKindFacts:
@@ -262,10 +255,10 @@ class JitKindFacts:
     kind: str
     key: str | None
     state: str
-    seed_files: int
-    seed_bytes: int
-    seed_snapshot: str | None
-    contribution: JitContribution | None
+    seed_files: int = 0
+    seed_bytes: int = 0
+    seed_snapshot: str | None = None
+    contribution: JitContribution | None = None
 
     @classmethod
     def parse(cls, value: Any, path: str) -> "JitKindFacts":
@@ -282,6 +275,18 @@ class JitKindFacts:
         )
         r.done()
         return facts
+
+    def to_document(self) -> dict[str, Any]:
+        gave = self.contribution
+        return {
+            "kind": self.kind,
+            "key": self.key,
+            "state": self.state,
+            "seed_files": self.seed_files,
+            "seed_bytes": self.seed_bytes,
+            "seed_snapshot": self.seed_snapshot,
+            "contribution": None if gave is None else gave.to_document(),
+        }
 
 
 @dataclass(frozen=True)

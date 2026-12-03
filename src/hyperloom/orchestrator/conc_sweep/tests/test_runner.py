@@ -176,8 +176,16 @@ def test_each_arm_runs_the_session_conc_first_then_low_to_high_on_one_held_serve
     assert len(rows) == 1 + 8
 
 
-def test_an_agentx_replay_boots_a_cold_server_for_every_point(session_dir: Path, grid: SimpleNamespace):
-    _state(session_dir, benchmark_mode="agentx")
+@pytest.mark.parametrize("workload", ["agentx", "dataset"])
+def test_a_workload_whose_points_send_the_same_requests_boots_a_cold_server_for_every_point(
+    session_dir: Path, grid: SimpleNamespace, workload: str
+):
+    if workload == "agentx":
+        _state(session_dir, benchmark_mode="agentx")
+    else:
+        dataset = session_dir / "prompts.jsonl"
+        dataset.write_text('{"prompt": "question"}\n')
+        _state(session_dir, prompt_dataset=str(dataset))
 
     asyncio.run(runner.run_conc_sweep(session_dir))
 

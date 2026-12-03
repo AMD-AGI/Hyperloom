@@ -171,16 +171,33 @@ def test_a_probe_that_cannot_say_once_leaves_the_result_unknown_with_its_reason_
     assert watch.statement() == CardStatement(CARD_UNKNOWN, "no AMD GPU driver", 2, METHOD_PID_MATCH)
 
 
-def test_a_probe_that_fails_outright_is_unknown_not_clean(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_probe_that_fails_outright_reaches_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(cards: Sequence[int]) -> CardReading:
         raise RuntimeError("the list went away")
 
     monkeypatch.setattr(card_occupancy, "read_holders", broken)
     watch = CardWatch((0,), OwnProcesses(frozenset({1})), CardGuard.ENFORCE)
 
-    watch.check(BEFORE_TEST)
+    with pytest.raises(RuntimeError, match="the list went away"):
+        watch.check(BEFORE_TEST)
 
-    assert watch.statement() == CardStatement(CARD_UNKNOWN, "a look at the cards failed (RuntimeError)", 0)
+
+def test_a_look_that_fails_while_the_test_runs_is_raised_when_the_block_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    looks: list[str] = []
+
+    def once_broken(cards: Sequence[int]) -> CardReading:
+        looks.append("look")
+        if len(looks) == 1:
+            raise KeyError("a field the list lacked")
+        return CardReading()
+
+    monkeypatch.setattr(card_occupancy, "read_holders", once_broken)
+    watch = CardWatch((0,), OwnProcesses(frozenset({1})), CardGuard.ENFORCE, poll_sec=0.01)
+
+    with pytest.raises(KeyError, match="a field the list lacked"):
+        with watch.watching():
+            while not looks:
+                time.sleep(0.01)
 
 
 def test_a_watch_that_never_looked_does_not_call_the_cards_clean(tree: KernelTree) -> None:

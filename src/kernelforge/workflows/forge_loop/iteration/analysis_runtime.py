@@ -15,6 +15,7 @@ from kernelforge.workflows.forge_loop.policy.analysis_refresh_policy import (
 )
 from kernelforge.workflows.forge_loop.campaign.run_state import make_event
 from kernelforge.workflows.forge_loop.roles.analysis import AnalysisConfigurationError, AnalysisSources
+from kernelforge.workflows.forge_loop.roles.analysis_bundle import AnalysisBundleError
 from kernelforge.workflows.forge_loop.roles.analysis_session import AnalysisAttemptLimitError
 
 
@@ -148,7 +149,7 @@ class AnalysisRuntimeMixin(AnalysisEvidenceMixin):
         except AnalysisConfigurationError:
             analysis_state.last_attempt_status = "fatal"
             raise
-        except Exception as error:  # isolation boundary: one iteration's analysis refresh
+        except (AnalysisBundleError, OSError) as error:  # analysis session or bundle staging failed
             log.warning("analysis refresh failed: %s", error, exc_info=True)
             analysis_state.last_attempt_status = "failed"
             print(

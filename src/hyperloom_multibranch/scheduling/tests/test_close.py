@@ -335,8 +335,8 @@ async def test_close_publishes_the_final_recipe_exports_and_stops_everything(
     )
     assert "Chosen: integration `i1`" in markdown
     header = (
-        "| candidate | commit | eligible | gain over baseline % | reproduced | vs its record % | refused by "
-        "| waived for the root | regression cases | degraded concs | error |"
+        f"| candidate | commit | eligible | {METRIC} at conc 64 | gain over baseline % | reproduced | vs its record % "
+        "| refused by | waived for the root | regression cases | degraded concs | error |"
     )
     assert header in markdown
     assert f"Experiences: {DISABLED} {NO_KB}" in markdown
@@ -698,7 +698,7 @@ def test_a_report_that_records_a_final_choice_refuses_a_second_final(layout: Ses
         ended_before_final(_written(layout, SessionStopReason.TIME_EXHAUSTED, CHOICE))
 
 
-def test_the_report_says_each_candidate_s_gain_over_the_baseline_how_it_reproduced_and_its_regression_cases() -> None:
+def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_and_its_regression_cases() -> None:
     chosen = FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 1041.0, root=True)
     checks = (
         CandidateCheck(
@@ -729,12 +729,12 @@ def test_the_report_says_each_candidate_s_gain_over_the_baseline_how_it_reproduc
 
     lines = report_markdown(report, "s", ISOLATION).splitlines()
 
-    assert "| integration | `i1` | True | +4.9 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
+    assert "| integration | `i1` | True | 1041.00 | +4.9 | True | -0.5 |  | p90_regressed | 2 |  |  |" in lines
     assert (
-        "| best branch | `c7` | False | -1.2 | False | -6.4 | below_reproduction_tolerance, extra_failed_requests |  | 0 "
-        "|  |  |" in lines
+        "| best branch | `c7` | False | 1030.00 | -1.2 | False | -6.4 | below_reproduction_tolerance, "
+        "extra_failed_requests |  | 0 |  |  |" in lines
     )
-    assert "| other | `c8` | False |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+    assert "| other | `c8` | False |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:

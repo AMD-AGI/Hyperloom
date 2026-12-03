@@ -10,7 +10,6 @@ does not run would prove nothing.
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import http.server
@@ -32,6 +31,7 @@ import pytest
 from hyperloom_common import git_safety
 from hyperloom_common.git_safety import NO_PROGRAMS, app_git, app_git_diff
 from hyperloom_common.shared_storage import current_umask
+from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
 
 def _plain_env() -> dict[str, str]:
@@ -631,28 +631,16 @@ def _mode(path: Path) -> int:
     return stat.S_IMODE(path.lstat().st_mode)
 
 
-@contextlib.contextmanager
-def _umask(mask: int) -> Iterator[None]:
-    previous = os.umask(mask)
-    try:
-        yield
-    finally:
-        os.umask(previous)
-
-
 def _shared_tree(root: Path, mask: int = 0o022) -> tuple[_Tree, Path]:
     """A tree made as the app makes a repository below shared storage, under the umask ``mask``: the base directory
     ``2755``, git's directory made by ``git init --shared=group`` under :func:`git_safety.git_dir_umask`, then laid
     out by :func:`git_safety.share_objects_and_refs`; the worktree added after."""
-    root.mkdir()
-    root.chmod(0o2775)
-    if not root.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
+    setgid_dir(root)
     tree = _Tree(root, root / "base", root / "worktree", root / "program", root / "filter")
     for program, then in ((tree.program, "exit 0"), (tree.filter, "exec cat")):
         program.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(tree.canary))}\n{then}\n", encoding="utf-8")
         program.chmod(0o755)
-    with _umask(mask):
+    with umasked(mask):
         tree.base.mkdir(0o755)
         tree.base.chmod(0o2755)
         (tree.base / "mod.py").write_text("old = 1\n", encoding="utf-8")
@@ -700,7 +688,7 @@ def test_a_shared_repository_is_laid_out_so_only_objects_and_refs_are_the_group_
     assert {_mode(path) for path in (common / "logs").rglob("*") if path.is_file()} == {0o664}
     assert git_safety.shared_group(common) == common.stat().st_gid
     (tree.worktree / "new.py").write_text("made = 1\n", encoding="utf-8")
-    with _umask(mask):
+    with umasked(mask):
         assert app_git(tree.worktree, "add", "-A").returncode == 0
         done = app_git(tree.worktree, "-c", "user.name=t", "-c", "user.email=t@t.local", "commit", "-q", "-m", "x")
     assert done.returncode == 0, done.stderr
@@ -803,7 +791,7 @@ def _repository_of_another_account(tmp_path: Path, *, shared: bool) -> tuple[_Tr
     if shared:
         tree, common = _shared_tree(tmp_path / "t")
     else:
-        with _umask(0o022):
+        with umasked(0o022):
             tree = _tree(tmp_path / "t")
         common = tree.base / ".git"
     tree.root.chmod(0o755)

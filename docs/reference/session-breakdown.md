@@ -7,7 +7,7 @@ myst:
 # `session_breakdown.json` integration in Hyperloom
 
 ```{note}
-This page is for **integrators and downstream consumers** — teams building
+This page is for integrators and downstream consumers — teams building
 dashboards, reporting pipelines, or services
 that read Hyperloom session output programmatically. If you just ran an
 optimization and want to check your results, read the three headline fields
@@ -138,6 +138,42 @@ one are removed with the disposition `removed in 6.1, producer removed`:
 `timeline[type=phase].ext.denials.rows[].proposal_msg_id` is still written,
 because the packaged schema requires it; no intent type names a proposal any
 more, so it is `null`.
+
+The enablement lane no longer derives a replay recipe or writes replay scripts
+when it closes, so the keys that recorded them are removed from the
+`timeline[type=enablement]` event with the disposition
+`removed in 6.1, producer removed`:
+
+- `ext.recipe`, with every key under it: `recipe_steps`, `replay_sufficiency`,
+  `dependency_closure_status`, `setup_script`, `accepted_config_source`,
+  `launch_evidence`, `roots`, `source_snapshots`, `accepted_stack_targets`,
+  `base_sha`, `runtime_provenance`, `environment_closure`,
+  `installed_versions_at_keep`, `build_extensions_not_carried`,
+  `levers_without_readers` and `kept_rounds`. Read the accepted stack from
+  `enablement` in `state.json`.
+- `ext.result.setting_script`. Nothing replaces it.
+- `ext.human_review`, with its `count` and `rows[]`. Nothing replaces it.
+
+The same event no longer repeats what `state.json` and its own rows already
+hold. These keys are removed with the same disposition:
+
+- `ext.result.kept_patches`, `kept_artifacts`, `setup_commands`,
+  `accepted_config`, `accepted_config_path`, `framework_root`,
+  `active_runtime` and `attempt_runtimes`: read the fields of the same names
+  under `enablement` in `state.json`. `ext.result` keeps `outcome`, `reason`
+  and `stall_streak`.
+- `ext.engaged`: the event exists only for a lane that was engaged.
+- `ext.attempts.count`, `settled`, `landed`, `validation_pending` and
+  `advanced`, and `ext.revalidations.count` and `promoted`: count
+  `ext.attempts.rows[]` by `status` and `advanced`, and
+  `ext.revalidations.rows[]` by `verdict`.
+- `landed` and `validation_pending` on each `ext.attempts.rows[]` row, and
+  `keep_ref` on each `ext.revalidations.rows[]` row: a kept round landed when
+  a later window's `verdict` is `promoted`.
+- `files` on each `ext.attempts.rows[]` row: list
+  `reports/enablement/<task_id>/`.
+- `ext.builds`, with its `count`, `failed` and `rows[]`: read
+  `enablement.build_manifest` in `state.json`.
 
 Two figures are null instead of a fabricated default when they were not
 measured or not provided. `outcome.validation.attributed_gain_pct` and
@@ -401,7 +437,7 @@ entrypoint, model, topology, args, env, golden acceptance and client), not
 The starting point Hyperloom measured before any modifications.
 Includes throughput, accuracy, optional time to first token (TTFT) and end-to-end latency (E2EL), the materialised
 benchmark config path, attempt history (in case the baseline required
-retries), and the `BenchmarkInvocation` record needed to **replay**
+retries), and the `BenchmarkInvocation` record needed to replay
 the exact baseline benchmark.
 
 Disposition: `baseline.throughput_tok_s_per_gpu` (6.0) → `baseline.output_throughput` (6.1).
@@ -471,7 +507,7 @@ downstream consumers:
 | `invocation`                       | Same shape as `baseline.invocation`; lets a consumer replay the final benchmark.          |
 | `closing_phase_entered`            | True iff Coordinator entered the closing phase cleanly (vs SIGTERM exit).                  |
 
-> **Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.**
+> Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.
 > Do not divide it by a GPU count.
 > `cumulative_gain_pct_validated` is a ratio of two such numbers and is unaffected.
 > Disposition: `throughput_tok_s_per_gpu` (6.0) → `output_throughput` (6.1).

@@ -29,9 +29,14 @@ from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointErro
 from hyperloom.common.launch_credentials import credentials_in_the_clear
 from hyperloom.contracts.measurement import Purpose
 from hyperloom.measure.checkpoint import CheckpointPlan
-from hyperloom.measure.jit.native.needs import BUILT_ROOT_KINDS, EXECUTABLE_ROOT, PACKAGE_ROOT, RUNTIME_ROOT
+from hyperloom.measure.jit.native.needs import (
+    BUILT_ROOT_KINDS,
+    EXECUTABLE_ROOT,
+    PACKAGE_ROOT,
+    RUNTIME_ROOT,
+    BuildRef,
+)
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS
 from inference_suite.contracts import BASE_LAUNCH_SCHEMA, BaseLaunch, NormalisedError, NormalisedManifest
 from hyperloom.measure.docs import (
@@ -60,7 +65,8 @@ _RUNTIME = "runtime"
 _BUILDS = "builds"
 _MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-_SHORT_PROMPTS = "short_prompts"
+#: The short-prompt check a sheet written before it was removed may carry; read and left out.
+_FORMER_SHORT_PROMPTS = "short_prompts"
 _LONG_CONTEXT = "long_context"
 _CHECKPOINT = "checkpoint"
 _BOOT_BUDGET = "boot_budget_sec"
@@ -374,28 +380,16 @@ class EnvRoot:
         }
 
 
-@dataclass(frozen=True)
-class BuildRef:
-    """The ready native build a ``runtime`` root's outputs come from: its key in the build store and the SHA-256 of the
-    signed manifest it was built to."""
-
-    root_id: str
-    key: str
-    manifest_sha256: str
-
-    @classmethod
-    def parse(cls, value: Any, path: str) -> "BuildRef":
-        r = Reader(value, path)
-        ref = cls(
-            root_id=r.text("root_id", pattern=_ID_RE) or "",
-            key=r.text("key", pattern=SHA256_RE) or "",
-            manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
-        )
-        r.done()
-        return ref
-
-    def to_document(self) -> dict[str, Any]:
-        return {"root_id": self.root_id, "key": self.key, _MANIFEST_SHA256: self.manifest_sha256}
+def _build_ref(value: Any, path: str) -> BuildRef:
+    """One entry of ``environment.builds``: the ready native build a root's outputs come from."""
+    r = Reader(value, path)
+    ref = BuildRef(
+        root_id=r.text("root_id", pattern=_ID_RE) or "",
+        key=r.text("key", pattern=SHA256_RE) or "",
+        manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
+    )
+    r.done()
+    return ref
 
 
 @dataclass(frozen=True)
@@ -417,7 +411,7 @@ class Environment:
         environment = cls(
             roots=r.sequence("roots", EnvRoot.parse),
             blob_root=r.text("blob_root") or "",
-            builds=() if builds_raw is None else r.sequence(_BUILDS, BuildRef.parse),
+            builds=() if builds_raw is None else r.sequence(_BUILDS, _build_ref),
         )
         r.done()
         if builds_raw is not None and not environment.builds:
@@ -444,11 +438,6 @@ class Environment:
         if self.builds:
             document[_BUILDS] = [ref.to_document() for ref in self.builds]
         return document
-
-
-def _short_prompts(value: Any, path: str) -> ShortPromptPlan | None:
-    """The sheet's short-prompt check, absent from a sheet that asks for none."""
-    return None if value is None else ShortPromptPlan.parse(value, path)
 
 
 def _long_context(value: Any, path: str) -> LongContextPlan | None:
@@ -492,7 +481,6 @@ class Procedure:
     silence_timeout_sec: float
     deadline_unix: float
     base_launch: BaseLaunch | None = None
-    short_prompts: ShortPromptPlan | None = None
     long_context: LongContextPlan | None = None
     checkpoint: CheckpointPlan | None = None
     #: How long, at least, each round's server may take to be ready (``TestCall.boot_budget_sec``); ``None``: the default
@@ -514,11 +502,11 @@ class Procedure:
             silence_timeout_sec=r.number("silence_timeout_sec", minimum=1) or 1.0,
             deadline_unix=r.number("deadline_unix", minimum=0) or 0.0,
             base_launch=_base_launch(r.optional(_BASE_LAUNCH), r.at(_BASE_LAUNCH)),
-            short_prompts=_short_prompts(r.optional(_SHORT_PROMPTS), r.at(_SHORT_PROMPTS)),
             long_context=_long_context(r.optional(_LONG_CONTEXT), r.at(_LONG_CONTEXT)),
             checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
             boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
         )
+        r.optional(_FORMER_SHORT_PROMPTS)
         r.done()
         return procedure
 
@@ -533,8 +521,6 @@ class Procedure:
         }
         if self.base_launch is not None:
             document[_BASE_LAUNCH] = self.base_launch.to_document()
-        if self.short_prompts is not None:
-            document[_SHORT_PROMPTS] = self.short_prompts.to_document()
         if self.long_context is not None:
             document[_LONG_CONTEXT] = self.long_context.to_document()
         if self.checkpoint is not None:

@@ -513,17 +513,6 @@ class IntentRouter(CoordinatorCollaborator):
         )
         await self.bus.append_and_seq(request_msg)
 
-        if target_agent != "kernel_agent":
-            await self._reply(
-                request_msg,
-                {
-                    "status": "failed",
-                    "error_class": "unknown_target_agent",
-                    "error": f"no handler registered for target_agent={target_agent!r}",
-                },
-                source=_AUTO_REJECT,
-            )
-            return
         if not bool(self.shared_state.kernel_enabled):
             await self._reply(
                 request_msg,

@@ -38,7 +38,7 @@ from ....state.failure_evidence import with_failure_hint
 from .._round_folder import RoundFolder
 from .._suite.rounds import SuiteRound, SuiteRoundRefused, SuiteRoute, deadline_unix, round_lifecycle, run_suite_round
 from ..agentx_point import ServerArgvInvalidError
-from .bringup import open_bringup_attempt, read_bringup_log, server_child_elapsed_sec
+from .bringup import open_bringup_attempt, read_bringup_log
 from .records import (
     _BENCHMARK_MODE_ATTR,
     BenchmarkAttempt,
@@ -390,7 +390,7 @@ class _BenchmarkLaunchMixin:
         return await asyncio.to_thread(engines_lost, _read_state()) if is_pd_session() else ""
 
     def _record_argv_refusal(self, round_: _BenchmarkRound, attempt_index: int, detail: str) -> None:
-        """Record the parser's refusal at the parse rung, where enablement reads it as a terminal no patch repairs."""
+        """Record the parser's refusal at the parse rung."""
         from ....bringup import argv_invalid_observation, write_boot_observation
 
         round_.capture_meta["boot_observation_path"] = write_boot_observation(
@@ -415,7 +415,6 @@ class _BenchmarkLaunchMixin:
         read = read_bringup_log(log_path)
         verdict = observe_bringup(
             server_log=read.text,
-            server_elapsed_sec=server_child_elapsed_sec(read.text),
             wrapper_stderr=wrapper_stderr,
             wrapper_stdout=wrapper_stdout,
             session_dir=self.session_dir,

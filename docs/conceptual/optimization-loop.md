@@ -92,7 +92,7 @@ is not allowed to propose them.
 Every phase transition is a GPU barrier: the Coordinator stops admitting new
 work, drops queued work the next phase does not support, and commits the
 transition only once the actions already running have finished and been
-booked. A phase budget never cancels running work -- the last action in
+booked. A phase budget never cancels running work: the last action in
 flight, such as a GEAK rebench, completes and settles its result. Running
 work is cancelled only when the run is already over: a terminal transition to
 CLOSE (a recorded stop reason such as an unhealthy backend, a failed baseline,
@@ -167,11 +167,11 @@ rather than opening an authoring loop.
 
 When the admitted lane fires — a `(model, backend)` combination cannot launch, or
 it launches but fails its accuracy eval (`accuracy_below_floor` /
-`eval_runtime_failure`) — enablement repairs it along two axes. **Diagnosis (once):** work out which capability layer is
+`eval_runtime_failure`) — enablement repairs it along two axes. Diagnosis (once): work out which capability layer is
 missing — read the failure signature, the model's `config.json` architecture,
 the framework's supported-architecture registry and installed version, and
 upstream (whether the capability already exists and in which version/PR). That
-picks the entry rung. **Climb (as needed):** start at the lowest plausible rung
+picks the entry rung. Climb (as needed): start at the lowest plausible rung
 and go up only when the current rung cannot make it boot; after each cleared
 boot failure, re-diagnose the new (deeper) failure and pick a rung again
 (serial enablement — each round's fix is cumulative). A model whose architecture is
@@ -220,12 +220,12 @@ authoring specialist's prompt. The rungs, in increasing complexity:
    the same ROCm pins as Rung 3, minus the component it builds. Auto-escalation into
    Rung 5 can be disabled with the `HYPERLOOM_ENABLEMENT_DISABLE_TARGETED_BUILD`
    environment variable (see
-   [Targeted builds (Rung 5)](../reference/environment-variables.md#targeted-builds-rung-5)).
+   [Targeted builds (Rung 5)](../reference/environment-variables/env-vars-targeted-builds.md)).
 
 ### Latency budget (constraint on KEEP)
 
-`--max-latency-ms` sets a ceiling on mean end-to-end latency, for **scriptable
-workloads only** (`xdit`, `custom`); the CLI refuses it for a serving framework.
+`--max-latency-ms` sets a ceiling on mean end-to-end latency, for scriptable
+workloads only (`xdit`, `custom`); the CLI refuses it for a serving framework.
 A scriptable workload grades on output throughput alone, and it is the only
 kind compute partitioning places work for, so it is where a throughput-only
 gate can buy throughput with per-request latency. An AgentX serving session
@@ -497,9 +497,8 @@ advances to the next round to repair that gap.
 A specialist's build request names its ref: a PR reference becomes a checkout
 of that PR's head, not just a released-tag autoselect. This makes support that
 exists only in an unreleased PR or branch reachable. When a PR ref drives the
-build, the source PR URL is recorded as build provenance in the session
-breakdown's `installed_versions` map (`source_pr_url`); see the
-[`enablement` section](../reference/session-breakdown.md#enablement--admission-round-lifecycle-builds--attempt-runtimes).
+build, the source PR URL is recorded as build provenance in `state.json`,
+under `enablement.build_manifest` (`source_pr_url`).
 An auto-escalated build names no PR: it builds the ref of the runtime the
 session already kept, and otherwise names no ref. With no ref, the AITER build
 takes the newest tag that builds and imports; sgl-kernel and vLLM build the
@@ -516,7 +515,7 @@ default branch.
   so a crash or resume reclaims the running build or cleans up the orphaned
   one rather than leaking it.
 
-## FRAMEWORK_AGENT — the optimisation phase
+## FRAMEWORK_AGENT: the optimization phase
 
 One phase, two levers worked in parallel:
 
@@ -572,7 +571,7 @@ passed as `--add-dir` entries. It loads no user, project or local settings
 these flags is filesystem containment. What the process can read and write is
 decided by the isolation its launch runs under: another account, a bubblewrap
 sandbox, or unconfined where neither works (see
-[Agent isolation](../reference/environment-variables.md#agent-isolation)).
+[Agent isolation](../reference/environment-variables/env-vars-security.md#agent-isolation)).
 Whichever applies, the prompt rules send every patch through `integrate_patch`,
 never straight into a source tree. When a specialist finishes with a patch, the
 Coordinator queues the `integrate_patch` for that deliverable itself; the
@@ -604,7 +603,7 @@ wait, a new specialist delegate is refused (`specialist_untested_backlog_full`),
 so dispatch cannot outrun the benchmark lane; a specialist already queued or
 running still records every proposal it returns.
 
-The phase advances to KERNEL_AGENT only when **both** levers are dry
+The phase advances to KERNEL_AGENT only when both levers are dry
 (`optimize_no_more_leverage`). Either arm going quiet raises
 `switch_bottleneck` so the next macro-cycle steers off this bottleneck,
 without abandoning the lever that is still paying. It also exits when its
@@ -629,7 +628,8 @@ look very different from Orchestration's side:
   whole-pipeline GEAK e2e run, which then sets the
   `kernel_no_more_leverage` exit. When the run produces no win, the phase machine
   exits immediately and the phase closes without Orchestration ever
-  taking a turn in it.
+  taking a turn in it. A run that ends in `error` or `timeout` exits as
+  `kernel_geak_failed`, with its status in the evidence.
 - **On a GEAK win**, the same `kernel_agent` task re-measures the candidate on
   the orchestrator's own harness under the lanes it already holds, and writes
   the headline from that measurement before it returns. A candidate whose

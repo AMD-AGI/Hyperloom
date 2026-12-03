@@ -2193,7 +2193,7 @@ def test_the_agent_route_records_poor_trace_quality(tmp_path, monkeypatch, repor
     skill_result = tlr.TraceLensSkillRunResult(output_dir=tmp_path, report_path=report, runner="agent")
     warnings: list[dict] = []
 
-    tla._agent_route_outcome(skill_result, None, tmp_path / "raw.json", warnings, tmp_path / "log")
+    tla._agent_route_outcome(skill_result, tmp_path / "raw.json", warnings, tmp_path / "log")
 
     assert [w for w in warnings if w["code"] == "trace_quality_poor"] == [
         {"code": "trace_quality_poor", "severity": "warning", "message": text, "source": str(analysis_json)}

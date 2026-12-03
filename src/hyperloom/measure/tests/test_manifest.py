@@ -184,6 +184,23 @@ def test_a_manifest_whose_phases_break_the_contract_is_refused_by_the_reader_and
     assert list(VALIDATOR.iter_errors(document)) != [], "the schema accepts what the reader refuses"
 
 
+def test_a_manifest_an_older_runner_signed_with_the_fields_nothing_reads_still_loads() -> None:
+    def older(document: dict[str, Any]) -> None:
+        document["runner"]["ecc_delta"] = {"correctable": 0, "uncorrectable": 0}
+        document["timing"].update(
+            runner_started_unix=1.0,
+            spec_received_unix=2.0,
+            server_ready_unix=None,
+            finished_unix=4.0,
+            jit_compile_sec=12.5,
+            model_load_sec=41.25,
+        )
+
+    document = _edit(older)
+    assert list(VALIDATOR.iter_errors(document)) == []
+    assert ResultManifest.from_document(document).timing == ResultManifest.from_document(_document()).timing
+
+
 def test_the_manifest_hash_is_the_hash_of_its_raw_bytes() -> None:
     raw = encode_manifest(_document())
     assert manifest_sha256(raw) == manifest_sha256(raw) != manifest_sha256(raw + b" ")
@@ -204,7 +221,6 @@ NEGATIVES: dict[str, Callable[[dict[str, Any]], None]] = {
     "failure class on a passing test": lambda d: d["outcome"].update(failure_class="infra", failure_reason="x"),
     "failed test with no class": lambda d: d["outcome"].update(returncode=1),
     "class without reason": lambda d: d["outcome"].update(returncode=1, failure_class="infra"),
-    "negative timing": lambda d: d["timing"].update(finished_unix=-1),
     "negative size": lambda d: d["files"][0].update(size=-1),
     "duplicate file": lambda d: d["files"].append(copy.deepcopy(d["files"][0])),
     "file under a file": lambda d: d["files"].append({"path": "server.log/inner", "size": 0, "sha256": "0" * 64}),
