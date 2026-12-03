@@ -14,14 +14,6 @@ all previous Hyperloom pre-release versions, see
 summarizes the headline capabilities and carries the changes on `main` that no
 release has shipped yet.
 
-## Unreleased
-
-### Release notes
-
-Merged to `main` and not yet carried by a tagged release. Each entry moves
-into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
-it.
-
 ## Hyperloom 1.2.0 release
 
 ### Release notes
