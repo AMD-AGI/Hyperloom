@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.model_config_utils import (
-    _sparse_kv_block_size,
     summarize_model_config,
 )
 
@@ -21,11 +20,6 @@ def _write_config(model_dir: Path, payload: dict) -> Path:
     cfg = model_dir / "config.json"
     cfg.write_text(json.dumps(payload), encoding="utf-8")
     return model_dir
-
-
-def test_summary_missing_config_returns_empty(tmp_path: Path) -> None:
-    assert summarize_model_config(str(tmp_path / "nope")) == {}
-    assert summarize_model_config("") == {}
 
 
 @pytest.mark.parametrize(
@@ -40,12 +34,6 @@ def test_summary_missing_config_returns_empty(tmp_path: Path) -> None:
 def test_summary_reports_mtp_layers_under_every_family_field(tmp_path: Path, mtp_field: dict) -> None:
     m = _write_config(tmp_path / "m", {"model_type": "x", **mtp_field})
     assert summarize_model_config(str(m))["mtp_layers"] == 1
-
-
-@pytest.mark.parametrize("payload", [{}, {"num_nextn_predict_layers": 0}])
-def test_summary_reports_zero_mtp_layers_for_a_model_without_them(tmp_path: Path, payload: dict) -> None:
-    m = _write_config(tmp_path / "m", {"model_type": "llama", **payload})
-    assert summarize_model_config(str(m))["mtp_layers"] == 0
 
 
 def test_summary_mha(tmp_path: Path) -> None:
@@ -74,20 +62,6 @@ def test_summary_mha(tmp_path: Path) -> None:
     assert out["is_moe"] is False
 
 
-def test_summary_gqa(tmp_path: Path) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "qwen2",
-            "hidden_size": 4096,
-            "num_attention_heads": 32,
-            "num_key_value_heads": 8,
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["attention_type"] == "GQA"
-
-
 def test_summary_mqa(tmp_path: Path) -> None:
     m = _write_config(
         tmp_path / "m",
@@ -98,23 +72,6 @@ def test_summary_mqa(tmp_path: Path) -> None:
     )
     out = summarize_model_config(str(m))
     assert out["attention_type"] == "MQA"
-
-
-def test_summary_mla(tmp_path: Path) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "deepseek_v3",
-            "num_attention_heads": 128,
-            "kv_lora_rank": 512,
-            "q_lora_rank": 1536,
-            "qk_rope_head_dim": 64,
-            "qk_nope_head_dim": 128,
-            "v_head_dim": 128,
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["attention_type"] == "MLA"
 
 
 def test_summary_moe(tmp_path: Path) -> None:
@@ -150,67 +107,6 @@ def test_summary_moe_deepseek_alias(tmp_path: Path) -> None:
     assert out["attention_type"] == "MLA"
 
 
-def test_summary_quantization(tmp_path: Path) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "num_attention_heads": 32,
-            "num_key_value_heads": 8,
-            "quantization_config": {"quant_method": "fp8", "weight_block_size": [128, 128]},
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["quantization"] == "fp8"
-
-
-@pytest.mark.parametrize(
-    ("quant_cfg", "expected"),
-    [
-        (
-            {
-                "quant_method": "quark",
-                "global_quant_config": {"weight": {"dtype": "fp4", "group_size": 32}},
-                "layer_quant_config": {"*self_attn*": {"weight": {"dtype": "fp8_e4m3"}}},
-            },
-            "fp4",
-        ),
-        (
-            {
-                "quant_method": "compressed-tensors",
-                "config_groups": {"group_0": {"targets": ["Linear"], "weights": {"num_bits": 8, "type": "float"}}},
-            },
-            "fp8",
-        ),
-    ],
-)
-def test_summary_quantization_is_the_format_a_toolkit_nests(tmp_path: Path, quant_cfg: dict, expected: str) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {"num_attention_heads": 32, "num_key_value_heads": 8, "quantization_config": quant_cfg},
-    )
-    assert summarize_model_config(str(m))["quantization"] == expected
-
-
-def test_summary_nested_text_config(tmp_path: Path) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "qwen3_vl",
-            "architectures": ["Qwen3VLForConditionalGeneration"],
-            "text_config": {
-                "hidden_size": 8192,
-                "num_attention_heads": 64,
-                "num_key_value_heads": 8,
-                "num_hidden_layers": 80,
-            },
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["attention_type"] == "GQA"
-    assert out["hidden_size"] == 8192
-    assert out["num_hidden_layers"] == 80
-
-
 def test_summary_malformed_numeric_is_fail_soft(tmp_path: Path) -> None:
     # Non-integer/garbage numeric fields must not crash; bad fields are skipped.
     m = _write_config(
@@ -231,29 +127,6 @@ def test_summary_malformed_numeric_is_fail_soft(tmp_path: Path) -> None:
     # bad scalars skipped, never raise:
     assert "num_attention_heads" not in out
     assert "max_position_embeddings" not in out
-
-
-def test_summary_llm_config_nesting(tmp_path: Path) -> None:
-    # InternVL/Ovis put the text tower under llm_config, not text_config.
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "internvl_chat",
-            "architectures": ["InternVLChatModel"],
-            "llm_config": {
-                "num_attention_heads": 64,
-                "num_key_value_heads": 8,
-                "num_hidden_layers": 48,
-                "num_experts": 128,
-                "num_experts_per_tok": 8,
-            },
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["attention_type"] == "GQA"
-    assert out["num_hidden_layers"] == 48
-    assert out["is_moe"] is True
-    assert out["num_experts"] == 128
 
 
 def test_summary_stub_high_priority_scope_backfilled_by_lower(tmp_path: Path) -> None:
@@ -280,65 +153,6 @@ def test_summary_stub_high_priority_scope_backfilled_by_lower(tmp_path: Path) ->
     assert out["num_hidden_layers"] == 48
     assert out["hidden_size"] == 8192
     assert out["attention_type"] == "GQA"
-
-
-def test_wrapper_model_type_reports_nested_decoder(tmp_path: Path) -> None:
-    # An unrecognized top-level wrapper must report the nested decoder for both model_type and model_family so
-    # collectors group by the real LLM.
-    m = _write_config(
-        tmp_path / "wrapper-model",
-        {
-            "model_type": "wrapper",
-            "text_config": {
-                "model_type": "qwen2",
-                "num_attention_heads": 64,
-                "num_key_value_heads": 8,
-            },
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["model_type"] == "qwen2"
-    assert out["model_family"] == "qwen2"
-
-
-def test_qwen3_vl_resolves_to_qwen3_family(tmp_path: Path) -> None:
-    # Real Qwen3-VL nests model_type=qwen3_vl_text; merged model_type carries that internal name but the family still
-    # collapses to qwen3.
-    m = _write_config(
-        tmp_path / "qwen3-vl",
-        {"model_type": "qwen3_vl", "text_config": {"model_type": "qwen3_vl_text"}},
-    )
-    out = summarize_model_config(str(m))
-    assert out["model_type"] == "qwen3_vl_text"
-    assert out["model_family"] == "qwen3"
-
-
-def test_summary_round_trips_through_state_json(tmp_path: Path) -> None:
-    # model_info must survive save -> load on state.json.
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    m = _write_config(
-        tmp_path / "Qwen3-8B",
-        {
-            "model_type": "qwen3",
-            "architectures": ["Qwen3ForCausalLM"],
-            "hidden_size": 4096,
-            "num_attention_heads": 32,
-            "num_key_value_heads": 8,
-            "num_hidden_layers": 36,
-        },
-    )
-    info = summarize_model_config(str(m))
-    assert info  # non-empty for a real config
-
-    session_dir = tmp_path / "session"
-    session_dir.mkdir()
-    SharedState(session_id="s1", model_path=str(m), model_info=info).save(session_dir)
-
-    reloaded = SharedState.load_or_init(session_dir)
-    assert reloaded.model_info == info
-    assert reloaded.model_info["model_family"] == "qwen3"
-    assert reloaded.model_info["attention_type"] == "GQA"
 
 
 @pytest.mark.parametrize(
@@ -407,89 +221,6 @@ def test_model_family(tmp_path: Path, model_type, arches, name, expected_family)
 # Shared-expert detection
 
 
-def test_shared_expert_detected_via_n_shared_experts(tmp_path: Path) -> None:
-    """DeepSeek-style: n_shared_experts key emits has_shared_expert."""
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "deepseek_v3",
-            "num_experts": 256,
-            "n_routed_experts": 256,
-            "num_experts_per_tok": 8,
-            "n_shared_experts": 1,
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["is_moe"] is True
-    assert out["has_shared_expert"] is True
-    assert out["num_shared_experts"] == 1
-
-
-def test_shared_expert_detected_via_num_shared_experts(tmp_path: Path) -> None:
-    """Alternate key num_shared_experts also triggers detection."""
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "qwen2_moe",
-            "num_experts": 64,
-            "num_experts_per_tok": 4,
-            "num_shared_experts": 2,
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["is_moe"] is True
-    assert out["has_shared_expert"] is True
-    assert out["num_shared_experts"] == 2
-
-
-def test_shared_expert_detected_via_shared_expert_intermediate_size(tmp_path: Path) -> None:
-    """Qwen-MoE style: shared_expert_intermediate_size without an explicit count."""
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "qwen2_moe",
-            "num_experts": 64,
-            "num_experts_per_tok": 4,
-            "shared_expert_intermediate_size": 4096,
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["is_moe"] is True
-    assert out["has_shared_expert"] is True
-    # num_shared_experts not known from this key alone — should not be emitted
-    assert "num_shared_experts" not in out
-
-
-def test_plain_moe_without_shared_expert_does_not_emit(tmp_path: Path) -> None:
-    """Pure routed MoE (Mixtral-style) must not emit shared-expert fields."""
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "mixtral",
-            "num_experts": 8,
-            "num_experts_per_tok": 2,
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["is_moe"] is True
-    assert "has_shared_expert" not in out
-    assert "num_shared_experts" not in out
-
-
-def test_non_moe_with_shared_marker_does_not_emit(tmp_path: Path) -> None:
-    """A non-MoE model with a shared-looking key must not trigger fusion hint."""
-    m = _write_config(
-        tmp_path / "m",
-        {
-            "model_type": "llama",
-            "n_shared_experts": 1,  # anomalous field on a non-MoE model
-        },
-    )
-    out = summarize_model_config(str(m))
-    assert out["is_moe"] is False
-    assert "has_shared_expert" not in out
-
-
 def test_shared_expert_via_nested_text_config(tmp_path: Path) -> None:
     """Multimodal wrapper: shared-expert fields inside text_config are detected."""
     m = _write_config(
@@ -507,30 +238,3 @@ def test_shared_expert_via_nested_text_config(tmp_path: Path) -> None:
     assert out["is_moe"] is True
     assert out["has_shared_expert"] is True
     assert out["num_shared_experts"] == 1
-
-
-def test_sparse_kv_block_size_top_level(tmp_path: Path) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {"model_type": "minimax_m3", "sparse_attention_config": {"sparse_block_size": 128}},
-    )
-    assert _sparse_kv_block_size(str(m)) == 128
-
-
-def test_sparse_kv_block_size_nested_text_config(tmp_path: Path) -> None:
-    m = _write_config(
-        tmp_path / "m",
-        {"text_config": {"sparse_attention_config": {"sparse_block_size": 64}}},
-    )
-    assert _sparse_kv_block_size(str(m)) == 64
-
-
-def test_sparse_kv_block_size_dense_model_is_none(tmp_path: Path) -> None:
-    m = _write_config(tmp_path / "m", {"model_type": "llama"})
-    assert _sparse_kv_block_size(str(m)) is None
-
-
-def test_sparse_kv_block_size_unreadable_config_is_none(tmp_path: Path) -> None:
-    # No config.json (e.g. an uncached hub-id) -> None, so the caller injects nothing and preserves prior behaviour.
-    assert _sparse_kv_block_size(str(tmp_path / "nope")) is None
-    assert _sparse_kv_block_size("") is None

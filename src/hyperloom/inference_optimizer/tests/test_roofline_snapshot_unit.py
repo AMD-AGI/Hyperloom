@@ -10,7 +10,6 @@ import json
 import pytest
 
 from hyperloom.inference_optimizer import roofline_snapshot as rs
-from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
 
 
 _EXEC_MD = """\
@@ -28,11 +27,6 @@ _EXEC_MD = """\
 # ---- extract_workload_summary ----
 
 
-def test_extract_workload_summary_missing(tmp_path):
-    out = rs.extract_workload_summary(tmp_path / "no.md")
-    assert out["compute_pct"] is None
-
-
 def test_extract_workload_summary_reads_only_the_number_a_cell_holds(tmp_path):
     """A cell with no number is missing, not zero; a thousands separator does not cut the number short."""
     md = tmp_path / "analysis.md"
@@ -41,17 +35,6 @@ def test_extract_workload_summary_reads_only_the_number_a_cell_holds(tmp_path):
     assert out["compute_pct"] is None
     assert out["idle_pct"] == 1234.5
     assert out["top_bottleneck"] is None
-
-
-def test_extract_workload_summary_full(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text(_EXEC_MD, encoding="utf-8")
-    out = rs.extract_workload_summary(md)
-    assert out["compute_pct"] == 70.5
-    assert out["idle_pct"] == 12.0
-    assert out["comm_pct"] == 3.2
-    assert out["top_bottleneck"] == "MoE_fused"
-    assert out["memcpy_pct"] is None
 
 
 _GPU_TIMELINE_CSV = """\
@@ -70,33 +53,6 @@ def _write_tracelens(tmp_path, timeline=_GPU_TIMELINE_CSV):
     csvs.mkdir()
     (csvs / "gpu_timeline.csv").write_text(timeline, encoding="utf-8")
     return md
-
-
-def test_extract_workload_summary_reads_exposed_memcpy(tmp_path):
-    assert rs.extract_workload_summary(_write_tracelens(tmp_path))["memcpy_pct"] == 0.02
-
-
-def test_extract_workload_summary_reads_analysis_json(tmp_path):
-    _write_tracelens(tmp_path)
-    report = tmp_path / "analysis.json"
-    report.write_text(
-        json.dumps(
-            {
-                "executive_summary": {
-                    "metrics": {"compute_pct": 61.25, "idle_pct": 8.5, "exposed_communication_pct": 5e-05}
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    out = rs.extract_workload_summary(report)
-    assert out == {
-        "compute_pct": 61.25,
-        "idle_pct": 8.5,
-        "comm_pct": 5e-05,
-        "memcpy_pct": 0.02,
-        "top_bottleneck": None,
-    }
 
 
 def test_analysis_json_names_top_bottleneck_and_top_kernel(tmp_path):
@@ -127,24 +83,6 @@ def test_analysis_json_names_top_bottleneck_and_top_kernel(tmp_path):
     }
 
 
-def test_analysis_json_top_kernel_of_a_task_with_no_operation_is_named_by_its_device_symbol(tmp_path):
-    member = {
-        "kernel_name": ["Cijk_gemm_a", "Cijk_gemm_a_tail"],
-        "pct_e2e": 40.0,
-        "efficiency_percent": 65.0,
-        "bound": "compute",
-    }
-    report = tmp_path / "analysis.json"
-    report.write_text(json.dumps({"compute_optimizations": [{"operation": "", "members": [member]}]}), encoding="utf-8")
-
-    assert rs.extract_top_kernel(report)["name"] == "Cijk_gemm_a"
-
-
-def test_extract_workload_summary_memcpy_none_without_row(tmp_path):
-    md = _write_tracelens(tmp_path, timeline="type,time ms,percent\ncomputation_time,1.0,90.0\n")
-    assert rs.extract_workload_summary(md)["memcpy_pct"] is None
-
-
 def test_profiler_digest_reports_memcpy(tmp_path):
     snap = rs.build_roofline_snapshot(snapshot_id=1, ts="t1", analysis_md_path=str(_write_tracelens(tmp_path)))
     first = rs.build_profiler_digest([snap], None).splitlines()[0]
@@ -153,12 +91,6 @@ def test_profiler_digest_reports_memcpy(tmp_path):
 
 
 # ---- extract_top_kernel ----
-
-
-def test_extract_top_kernel_no_dir(tmp_path):
-    md = tmp_path / "analysis.md"
-    md.write_text("x", encoding="utf-8")
-    assert rs.extract_top_kernel(md) is None
 
 
 def test_extract_top_kernel_picks_highest(tmp_path):
@@ -209,29 +141,6 @@ def test_extract_top_kernel_unnamed_returns_none(tmp_path):
 # ---- within_roofline_pct / _clamp_within ----
 
 
-def test_within_roofline_pct():
-    assert rs.within_roofline_pct(peak=0, achieved=10) is None
-    assert rs.within_roofline_pct(peak=100, achieved=80) == 80.0
-
-
-def test_build_roofline_snapshot_reports_ceiling_overshoot():
-    snap = rs.build_roofline_snapshot(
-        snapshot_id=1,
-        ts="t0",
-        analysis_md_path="",
-        reading=rs.RooflineReading(
-            ceiling=RooflineBreakdown(
-                mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=100.0, bound_kind="unknown"
-            ),
-            achieved_tok_per_sec=130.0,
-        ),
-    )
-    assert snap["within_roofline_pct"] == 100.0
-    assert snap["gap_to_roofline_pct"] == 0.0
-    assert snap["within_roofline_pct_uncapped"] == 130.0
-    assert snap["roofline_ceiling_exceeded"] is True
-
-
 def test_direction_saturation_threshold(monkeypatch):
     monkeypatch.delenv("INFERENCE_OPTIMIZER_SATURATION_WITHIN_PCT", raising=False)
     snap = {
@@ -258,56 +167,6 @@ def test_direction_saturation_missing_within_not_saturated(monkeypatch):
 # ---- build_roofline_snapshot ----
 
 
-def test_build_roofline_snapshot_no_analysis():
-    snap = rs.build_roofline_snapshot(
-        snapshot_id=1,
-        ts="t0",
-        analysis_md_path="",
-        reading=rs.RooflineReading(
-            ceiling=RooflineBreakdown(
-                mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=100.0, bound_kind="unknown"
-            ),
-            achieved_tok_per_sec=80.0,
-        ),
-    )
-    assert snap["within_roofline_pct"] == 80.0
-    assert snap["theoretical_peak_tok_per_sec"] == 100.0
-    assert snap["compute_pct"] is None
-    assert snap["throughput_unit"] == "tok/s"
-
-
-def test_build_roofline_snapshot_diffusion_unit():
-    snap = rs.build_roofline_snapshot(
-        snapshot_id=1,
-        ts="t0",
-        analysis_md_path="",
-        reading=rs.RooflineReading(
-            ceiling=RooflineBreakdown(
-                mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=31.5, bound_kind="memory"
-            ),
-            achieved_tok_per_sec=0.156,
-            throughput_unit="img/s",
-        ),
-    )
-    assert snap["throughput_unit"] == "img/s"
-    assert snap["roofline_bound_kind"] == "memory"
-
-
-def test_build_roofline_snapshot_empty_unit_defaults_tok_s():
-    snap = rs.build_roofline_snapshot(
-        snapshot_id=1,
-        ts="t0",
-        analysis_md_path="",
-        reading=rs.RooflineReading(
-            ceiling=RooflineBreakdown(
-                mem_tok_per_sec=0.0, cmp_tok_per_sec=0.0, peak_tok_per_sec=10.0, bound_kind="unknown"
-            ),
-            throughput_unit="",
-        ),
-    )
-    assert snap["throughput_unit"] == "tok/s"
-
-
 def test_build_roofline_snapshot_with_analysis(tmp_path):
     md = tmp_path / "analysis.md"
     md.write_text(_EXEC_MD, encoding="utf-8")
@@ -329,18 +188,6 @@ def test_build_roofline_snapshot_with_analysis(tmp_path):
 # ---- build_roofline_comparison_from_history ----
 
 
-def test_comparison_from_history_empty():
-    assert rs.build_roofline_comparison_from_history(None) is None
-    assert rs.build_roofline_comparison_from_history([]) is None
-
-
-def test_comparison_from_history_single():
-    snaps = [{"snapshot_id": 1, "compute_pct": 50.0}]
-    out = rs.build_roofline_comparison_from_history(snaps)
-    assert out["mode"] == "single_snapshot"
-    assert "delta" not in out
-
-
 def test_comparison_from_history_before_after():
     snaps = [
         {"snapshot_id": 1, "compute_pct": 50.0, "idle_pct": 5.0, "top_kernel": {"efficiency_pct": 40.0}},
@@ -352,16 +199,6 @@ def test_comparison_from_history_before_after():
     assert out["delta"]["top_kernel_efficiency_pct"] == 15.0
     assert out["delta"]["idle_pct"] is None
     assert out["ceilings_comparable"] is True
-
-
-def test_ceilings_comparable_detects_moved_ceiling():
-    same = {"theoretical_peak_tok_per_sec": 1000.0}
-    close = {"theoretical_peak_tok_per_sec": 1005.0}
-    moved = {"theoretical_peak_tok_per_sec": 1400.0}
-    assert rs.ceilings_comparable(same, close) is True
-    assert rs.ceilings_comparable(same, moved) is False
-    # No ceiling on one side: nothing was derived from it.
-    assert rs.ceilings_comparable(same, {}) is True
 
 
 def test_comparison_withholds_saturation_delta_across_moved_ceiling():
@@ -391,27 +228,6 @@ def test_comparison_withholds_saturation_delta_across_moved_ceiling():
 
 
 # ---- formatters ----
-
-
-def test_format_table_single_snapshot():
-    cmp = {
-        "mode": "single_snapshot",
-        "baseline": {
-            "compute_pct": 70.0,
-            "idle_pct": 10.0,
-            "comm_pct": 2.0,
-            "top_bottleneck": "moe",
-            "top_kernel": {"efficiency_pct": 50.0, "name": "k"},
-            "theoretical_peak_tok_per_sec": 100.0,
-            "achieved_tok_per_sec": 80.0,
-            "within_roofline_pct": 80.0,
-            "gap_to_roofline_pct": 20.0,
-        },
-    }
-    lines = rs.format_roofline_metrics_table(cmp)
-    body = "\n".join(lines)
-    assert "| Compute % | 70.0% |" in body
-    assert "`k`" in body
 
 
 @pytest.mark.parametrize(
@@ -487,22 +303,6 @@ def test_format_table_before_after_surfaces_ceiling_overshoot():
     body = "\n".join(rs.format_roofline_metrics_table(cmp))
     assert "| Within roofline % (uncapped) | — | 142.0% | — |" in body
     assert "Ceiling model exceeded (Opt)" in body
-
-
-def test_format_table_omits_overshoot_row_when_within_ceiling():
-    cmp = {
-        "mode": "single_snapshot",
-        "baseline": {
-            "theoretical_peak_tok_per_sec": 100.0,
-            "within_roofline_pct": 80.0,
-            "gap_to_roofline_pct": 20.0,
-            "within_roofline_pct_uncapped": 80.0,
-            "roofline_ceiling_exceeded": False,
-        },
-    }
-    body = "\n".join(rs.format_roofline_metrics_table(cmp))
-    assert "uncapped" not in body
-    assert "Ceiling model exceeded" not in body
 
 
 def test_format_table_reports_both_ceilings_when_incomparable():

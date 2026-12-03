@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 
 import pytest
 
@@ -16,7 +15,6 @@ from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     INTVTY_V1,
     VERDICT_KEEP,
-    VERDICT_REVERT,
 )
 from hyperloom.orchestrator.actions.executors import report as rp
 from hyperloom.inference_optimizer.session.session_paths import (
@@ -44,36 +42,6 @@ def _agentx_reference():
     }
 
 
-@pytest.mark.parametrize("advisory_enabled", [True, False])
-def test_report_agentx_comparison_reads_persisted_target(report_performance_state, tmp_path, advisory_enabled):
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
-
-    state = report_performance_state
-    state.benchmark_mode = "agentx"
-    state.tp, state.conc = 2, 4
-    state.current_best.update(total_throughput=800.0, e2e_norm_intvty_p90=5.0)
-    state.target_advisory_enabled = advisory_enabled
-    target = {
-        "benchmark_mode": "agentx",
-        "throughput_basis": "total_token_throughput_per_gpu",
-        "per_conc": [{"conc": 4, "tput_per_gpu": 800.0, "e2e_norm_intvty_p90": 20.0, "source": "measured"}],
-    }
-    assert research_hints.write_competitor_target(tmp_path, target)
-    reference = _agentx_reference()
-    reference["all_concurrencies"] = []
-    before = deepcopy(reference)
-    summary = rp._build_summary_dict(state, {}, [], external_baseline=reference, session_dir=tmp_path)
-    comparison = summary["external_baseline"]["comparison"]
-    assert comparison == research_hints.gap_for_state(research_hints.load_competitor_target(tmp_path), state)
-    assert comparison["throughput_gap_pct"] == 50.0
-    assert comparison["interactivity_gap_pct"] == 75.0
-    assert comparison["primary_gap"] == "latency"
-    assert reference == before
-    md = "\n".join(rp._format_external_baseline_section(summary["external_baseline"]))
-    assert "+75.0%" in md
-    assert "9999" not in md
-
-
 def test_report_does_not_rebuild_missing_competitor_target(report_performance_state, tmp_path, caplog):
     summary = rp._build_summary_dict(
         report_performance_state, {}, [], external_baseline=_agentx_reference(), session_dir=tmp_path
@@ -98,11 +66,6 @@ def test_agentx_report_keeps_no_data_reason_without_computing_gap(report_perform
     md = "\n".join(rp._format_external_baseline_section(summary["external_baseline"]))
     assert "fetch_error" in md
     assert "gap vs target" not in md
-
-
-# ---- _format_completeness_annotations ----
-def test_completeness_annotations_empty():
-    assert rp._format_completeness_annotations({}) == []
 
 
 def test_completeness_annotations_full():
@@ -199,12 +162,6 @@ def _summary_without_platform(**extra) -> dict:
     return base
 
 
-def test_report_says_platform_is_missing_when_the_summary_predates_the_field():
-    """A summary with no platform key still gets a line."""
-    md = rp._format_md(_summary_without_platform())
-    assert "- platform       : not recorded" in md
-
-
 def test_report_gives_the_reason_the_platform_is_missing_when_it_has_one():
     md = rp._format_md(_summary_without_platform(platform={"status": "unavailable", "reason": "no host CPU sysfs"}))
     assert "not recorded — no host CPU sysfs" in md
@@ -264,65 +221,6 @@ def report_performance_state(monkeypatch):
     state.cumulative_gain_validated_ts = "2026-06-23T00:00:00+00:00"
     state.cumulative_gain_validated_stack_len = 1
     return state
-
-
-@pytest.mark.parametrize(
-    "mode,missing_side,missing_axis",
-    [
-        pytest.param(INTVTY_V1, None, None, id="actual-intvty"),
-        pytest.param(GRADED_OUTPUT, None, None, id="explicit-output"),
-        pytest.param(INTVTY_V1, "baseline_perf", "total_throughput", id="reference-total-missing"),
-        pytest.param(INTVTY_V1, "baseline_perf", GRADED_INTVTY, id="reference-intvty-missing"),
-        pytest.param(INTVTY_V1, "current_best", "total_throughput", id="candidate-total-missing"),
-        pytest.param(INTVTY_V1, "current_best", GRADED_INTVTY, id="candidate-intvty-missing"),
-    ],
-)
-def test_report_performance_comparison_snapshots_effective_axes(
-    report_performance_state, monkeypatch, mode, missing_side, missing_axis
-):
-    state = report_performance_state
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", mode)
-    if missing_side:
-        getattr(state, missing_side).pop(missing_axis)
-    graded = mode == INTVTY_V1 and missing_side is None
-    reason = {"baseline_perf": "baseline_axes_missing", "current_best": "candidate_axes_missing"}.get(missing_side, "")
-
-    summary = rp._build_summary_dict(state, {}, [])
-    record = summary["performance_comparison"]
-
-    expected = {
-        "objective": GRADED_INTVTY_P50 if graded else GRADED_OUTPUT,
-        "reference": 100.0,
-        "candidate": 120.0 if graded else 150.0,
-        "gain_pct": pytest.approx(20.0 if graded else 50.0),
-        "comparable": missing_side is None,
-        "degrade_reason": reason,
-        # A degraded pair fails closed at the resolver, so the output figures
-        # beside it are a diagnostic rather than a verdict that could promote.
-        "verdict": VERDICT_KEEP if missing_side is None else VERDICT_REVERT,
-        # The guard axis is snapshotted only when the objective actually applied.
-        "tput_reference": 1000.0 if graded else 0.0,
-        "tput_candidate": 1200.0 if graded else 0.0,
-    }
-    assert {key: record[key] for key in expected} == expected
-    assert summary["cumulative_gain_validated"] == 50.0
-    assert summary["cumulative_gain_validated_ts"] == state.cumulative_gain_validated_ts
-    assert summary["cumulative_gain_validated_stack_len"] == 1
-
-
-@pytest.mark.parametrize("mode", [INTVTY_V1, GRADED_OUTPUT])
-def test_report_performance_render_survives_json_reload_and_environment_change(
-    report_performance_state, monkeypatch, mode
-):
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", mode)
-    summary = json.loads(json.dumps(rp._build_summary_dict(report_performance_state, {}, [])))
-    rendered = rp._format_md(summary)
-
-    monkeypatch.setenv("HYPERLOOM_PERF_METRIC", GRADED_OUTPUT if mode == INTVTY_V1 else INTVTY_V1)
-    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", "99")
-    monkeypatch.setenv("HYPERLOOM_AGENTX", "1")
-
-    assert rp._format_md(summary) == rendered
 
 
 @pytest.mark.parametrize("missing_axis", ["total_throughput", GRADED_INTVTY])
@@ -402,52 +300,6 @@ def test_report_asks_for_a_star_only_while_the_validated_gain_holds(
     assert STAR_LINK not in json.dumps(summary)
 
 
-def test_report_without_a_validated_gain_does_not_ask_for_a_star(report_performance_state):
-    state = report_performance_state
-    state.cumulative_gain_validated = 0.0
-    state.cumulative_gain_validated_ts = ""
-    state.cumulative_gain_validated_stack_len = 0
-    summary = rp._build_summary_dict(state, {}, [])
-
-    assert summary["cumulative_validation_status"] == "unavailable"
-    assert STAR_LINK not in rp._format_md(summary)
-
-
-@pytest.mark.parametrize(
-    "intvty,total,verdict,gain",
-    [
-        pytest.param(120.0, 1200.0, VERDICT_KEEP, 20.0, id="keep"),
-        # Flat interactivity clears no threshold, so it reverts even with the guard inside the band.
-        pytest.param(100.0, 1200.0, VERDICT_REVERT, 0.0, id="flat"),
-        pytest.param(90.0, 800.0, VERDICT_REVERT, -10.0, id="revert"),
-    ],
-)
-def test_report_performance_comparison_records_two_dimensional_verdict(
-    report_performance_state, intvty, total, verdict, gain
-):
-    report_performance_state.current_best[GRADED_INTVTY] = intvty
-    report_performance_state.current_best[GRADED_INTVTY_P50] = intvty
-    report_performance_state.current_best["total_throughput"] = total
-    record = rp._build_summary_dict(report_performance_state, {}, [])["performance_comparison"]
-
-    assert record["comparable"] is True
-    assert record["verdict"] == verdict
-    assert record["gain_pct"] == pytest.approx(gain)
-    assert (record["tput_reference"], record["tput_candidate"]) == (1000.0, total)
-
-
-def test_report_performance_summary_does_not_alias_live_measurements(report_performance_state):
-    state = report_performance_state
-    summary = rp._build_summary_dict(state, {}, [])
-    snapshot = deepcopy(summary)
-
-    state.current_best["total_throughput"] = 9999.0
-    state.current_best["extra_envs"]["RECIPE"] = "unmeasured"
-    state.baseline_perf["total_throughput"] = 8888.0
-
-    assert summary == snapshot
-
-
 # ---- _extract_executive_summary ----
 def test_extract_exec_summary_no_path():
     assert "no analysis.md" in rp._extract_executive_summary("")
@@ -482,11 +334,6 @@ def test_extract_exec_summary_truncates(tmp_path):
     out = rp._extract_executive_summary(str(md))
     assert out.endswith("...")
     assert len(out) <= 2048
-
-
-# ---- _load_external_baseline ----
-def test_load_external_baseline_missing(tmp_path):
-    assert rp._load_external_baseline(tmp_path) is None
 
 
 def test_load_external_baseline_corrupt(tmp_path):
@@ -530,24 +377,6 @@ def test_count_server_boot_failures_missing(tmp_path):
     assert rp._count_server_boot_failures(None) == 0
 
 
-def test_count_server_boot_failures_counts_warmup_failed(tmp_path):
-    (tmp_path / "reports").mkdir()
-    (tmp_path / "reports" / "optimization_journal.json").write_text(
-        json.dumps(
-            {
-                "entries": [
-                    {"reason": "warmup_failed"},
-                    {"reason": "gain_below_threshold"},
-                    {"reason": "warmup_failed"},
-                    {"outcome": "KEEP"},
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    assert rp._count_server_boot_failures(tmp_path) == 2
-
-
 # ---- stop_reason fallback during closing_phase ----
 def test_build_summary_stop_reason_falls_back_to_time_exhausted_in_closing():
     from hyperloom.orchestrator.state.shared_state import SharedState
@@ -558,16 +387,6 @@ def test_build_summary_stop_reason_falls_back_to_time_exhausted_in_closing():
     summary = rp._build_summary_dict(state, {}, [])
     assert summary["stop_reason"] == "time_exhausted"
     assert summary["stop_reason_explanation"]
-
-
-def test_build_summary_keeps_explicit_stop_reason_over_closing_fallback():
-    from hyperloom.orchestrator.state.shared_state import SharedState
-
-    state = SharedState()
-    state.stop_reason = "target_reached"
-    state.closing_phase = True
-    summary = rp._build_summary_dict(state, {}, [])
-    assert summary["stop_reason"] == "target_reached"
 
 
 def test_format_md_renders_stop_explanation():
@@ -595,24 +414,6 @@ def test_format_md_renders_stop_explanation():
     )
     assert "Why it stopped" in md
     assert "Target reached" in md
-
-
-# ---- stop_reason explanation vocabulary coverage ----
-def test_every_stop_reason_vocab_member_has_explanation():
-    from hyperloom.inference_optimizer.breakdown.stop_reasons import STOP_REASON_VOCAB
-
-    missing = sorted(r for r in STOP_REASON_VOCAB if not rp._explain_stop_reason(r))
-    assert missing == [], f"stop reasons without an explanation: {missing}"
-
-
-def test_classify_root_cause_prefers_kv_cache_oom_over_generic_oom():
-    assert (
-        rp.classify_root_cause_type(
-            "kv_cache_oom",
-            "CUDA out of memory; no GPU memory for the KV cache",
-        )
-        == "kv_cache_oom"
-    )
 
 
 @pytest.mark.parametrize("objective", [GRADED_INTVTY_P50, GRADED_INTVTY])

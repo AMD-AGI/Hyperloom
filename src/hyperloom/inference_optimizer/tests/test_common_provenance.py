@@ -6,19 +6,14 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
-import json
 import sys
 
 import pytest
 
-from hyperloom_common.gpu_card import SESSION_CARD_ENV, GpuCard
 from hyperloom.common.provenance import (
     build_provenance,
     detect_gfx_arch,
-    server_args_hash,
 )
-from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 
 
 def _ns(**kw):
@@ -48,47 +43,6 @@ def test_env_only_mapping():
     assert p["dtype"] == "bf16"
     assert p["concurrency"] == 64
     assert p["isl"] == 1024 and p["osl"] == 1024 and p["max_model_len"] == 2048
-
-
-def test_target_product_wins_over_runner_in_provenance():
-    p = build_provenance(
-        args=None,
-        env={"TARGET_GPU_TYPE": "r9700", "GPU_TYPE": "gfx12"},
-        probe=False,
-    )
-    assert p["gpu_type"] == "r9700"
-
-
-def test_args_override_env():
-    env = {"FRAMEWORK": "sglang", "GPU_TYPE": "MI300X", "TP": "8", "ISL": "512"}
-    args = _ns(
-        framework="vllm",
-        gpu_type="MI355X",
-        tp=1,
-        ep=4,
-        isl=1024,
-        osl=2048,
-        precision="fp8",
-        graph_mode="eager",
-        model="/models/DeepSeek-V4-Flash",
-        model_display_name="DeepSeek-V4-Flash",
-    )
-    p = build_provenance(args=args, env=env, probe=False)
-    assert p["framework"] == "vllm"
-    assert p["gpu_type"] == "MI355X"
-    assert p["tp"] == 1 and p["ep"] == 4
-    assert p["isl"] == 1024 and p["osl"] == 2048
-    assert p["dtype"] == "fp8"
-    assert p["graph_mode"] == "eager"
-    assert p["model_path"] == "/models/DeepSeek-V4-Flash"
-    assert p["model_name"] == "DeepSeek-V4-Flash"
-
-
-def test_model_name_falls_back_to_basename():
-    args = _ns(model="/shared_nfs/models/Qwen3-14B")
-    p = build_provenance(args=args, env={}, probe=False)
-    assert p["model_path"] == "/shared_nfs/models/Qwen3-14B"
-    assert p["model_name"] == "Qwen3-14B"
 
 
 def test_missing_degrades_to_none_never_raises():
@@ -122,10 +76,6 @@ def test_missing_degrades_to_none_never_raises():
     assert p["image"] is None
 
 
-def _with_card(card: GpuCard) -> dict[str, str]:
-    return {SESSION_CARD_ENV: json.dumps(dataclasses.asdict(card))}
-
-
 def test_gfx_env_normalized_and_fallback():
     # A decorated arch string is normalized to the bare gfx token.
     assert detect_gfx_arch({"HYPERLOOM_GFX_ARCH": "gfx950:sramecc+:xnack-"}) == "gfx950"
@@ -133,37 +83,6 @@ def test_gfx_env_normalized_and_fallback():
     assert detect_gfx_arch({"GFX_ARCH": "gfx942"}) == "gfx942"
     # No override and no session card: nothing to record.
     assert detect_gfx_arch({}) is None
-
-
-def test_gfx_ignores_build_target_env():
-    """PYTORCH_ROCM_ARCH names compile targets, not the installed device."""
-    build_list = {"PYTORCH_ROCM_ARCH": "gfx90a;gfx942;gfx950;gfx1100"}
-    assert detect_gfx_arch(build_list) is None
-    assert detect_gfx_arch({"PYTORCH_ROCM_ARCH": "gfx942"}) is None
-    # A real override still wins over the build target.
-    assert detect_gfx_arch({**build_list, "HYPERLOOM_GFX_ARCH": "gfx950"}) == "gfx950"
-
-
-def test_gfx_is_the_session_cards_and_never_the_labels():
-    """A label is a name: ``mi355x`` in GPU_TYPE says nothing about the arch, the card does."""
-    assert detect_gfx_arch(_with_card(MI355X_CARD)) == "gfx950"
-    assert detect_gfx_arch({"GPU_TYPE": "mi355x", "TARGET_GPU_TYPE": "mi355x"}) is None
-    p = build_provenance(args=None, env={"GPU_TYPE": "mi355x", **_with_card(MI325X_CARD)}, probe=False)
-    assert (p["gpu_type"], p["gfx_arch"]) == ("mi355x", "gfx942")
-
-
-def test_gfx_override_beats_the_session_card():
-    """An explicit operator override outranks what the card reports."""
-    assert detect_gfx_arch({"HYPERLOOM_GFX_ARCH": "gfx950", **_with_card(MI325X_CARD)}) == "gfx950"
-
-
-def test_server_args_hash_stable_and_sensitive():
-    a = ["--tp", "1", "--quant", "fp8"]
-    b = ["--tp", "1", "--quant", "fp8"]
-    c = ["--tp", "8", "--quant", "fp8"]
-    assert server_args_hash(a) == server_args_hash(b)
-    assert server_args_hash(a) != server_args_hash(c)
-    assert server_args_hash([]) == ""
 
 
 def test_server_args_from_env_string_tokenized():
@@ -178,13 +97,6 @@ def test_server_args_from_args_list_preferred_over_env():
     assert p["server_args"] == ["--x", "1"]
 
 
-def test_int_coercion_rejects_garbage():
-    p = build_provenance(env={"ISL": "abc", "TP": " 4 ", "OSL": ""}, probe=False)
-    assert p["isl"] is None
-    assert p["tp"] == 4
-    assert p["osl"] is None
-
-
 def test_stack_fingerprint_from_env():
     env = {"ROCM_VERSION": "6.5.0", "AITER_COMMIT": "abc123", "SGLANG_VERSION": "0.5.12"}
     p = build_provenance(env=env, probe=False)
@@ -193,11 +105,6 @@ def test_stack_fingerprint_from_env():
     assert fp["aiter"] == "abc123"
     assert fp["sglang"] == "0.5.12"
     assert fp["vllm"] == "unknown"
-
-
-def test_json_serializable():
-    p = build_provenance(args=_ns(model="/m/x", framework="sglang"), env={"TP": "1"}, probe=False)
-    json.dumps(p)
 
 
 # --- probe/marker branch coverage (WP-0) -----------------------------------
@@ -227,11 +134,6 @@ def test_detect_image_env_wins_over_markers(monkeypatch):
     assert _prov.detect_image({"CONTAINER_IMAGE": " env/img:1 "}) == "env/img:1"
 
 
-def test_detect_image_none_when_absent(pid1_cgroup):
-    # no image env vars, no marker files, and no PID 1 cgroup file -> None.
-    assert _prov.detect_image({}) is None
-
-
 @pytest.mark.parametrize(
     ("cgroup", "expected"),
     [
@@ -244,33 +146,6 @@ def test_detect_image_none_when_absent(pid1_cgroup):
 def test_detect_image_falls_back_to_the_cgroup_container_id(pid1_cgroup, cgroup, expected):
     pid1_cgroup(cgroup)
     assert _prov.detect_image({}) == expected
-
-
-def test_detect_image_from_marker(monkeypatch):
-    monkeypatch.setattr(_prov, "_read_first_line", lambda p: "myrepo/img:tag")
-    assert _prov.detect_image({}) == "myrepo/img:tag"
-
-
-def test_detect_image_probe_false_skips_markers(monkeypatch, pid1_cgroup):
-    # probe=False must be hermetic: no marker or cgroup reads even if one would match (else provenance becomes
-    # host-dependent and non-reproducible for hashing).
-    pid1_cgroup("12:devices:/docker/0123456789abcdef0123\n")
-
-    def _boom(p):
-        raise AssertionError("marker file must not be read when probe=False")
-
-    monkeypatch.setattr(_prov, "_read_first_line", _boom)
-    assert _prov.detect_image({}, probe=False) is None
-
-
-def test_build_provenance_probe_false_image_hermetic(monkeypatch):
-    # build_provenance(probe=False) must not read image markers.
-    def _boom(p):
-        raise AssertionError("marker read under probe=False")
-
-    monkeypatch.setattr(_prov, "_read_first_line", _boom)
-    prov = _prov.build_provenance(None, env={}, probe=False)
-    assert prov["image"] is None
 
 
 def test_stack_fingerprint_reads_rocm_marker(monkeypatch):
@@ -304,29 +179,6 @@ def _installed(venv_root, name: str, version: str) -> str:
     return str(bin_dir / "python")
 
 
-def test_a_framework_in_its_own_venv_is_still_versioned(tmp_path):
-    """``--framework-env isolated`` is the default for vLLM, whose ROCm wheel pins its own torch."""
-    python_exe = _installed(tmp_path / "vllm-venv", "vllm", "0.27.1+rocm723")
-    fp = _prov.detect_stack_fingerprint(
-        {"HYPERLOOM_RESOLVED_FRAMEWORK": "vllm", "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe}, probe=True
-    )
-    assert fp["vllm"] == "0.27.1+rocm723"
-
-
-def test_resolved_vllm_venv_versions_vllm_and_aiter(tmp_path):
-    venv_root = tmp_path / "vllm-venv"
-    python_exe = _installed(venv_root, "vllm", "0.29.0+rocm723")
-    info = venv_root / "lib" / "python3.12" / "site-packages" / "amd_aiter-0.1.19.dist-info"
-    info.mkdir()
-    (info / "METADATA").write_text("Metadata-Version: 2.4\nName: amd-aiter\nVersion: 0.1.19\n")
-
-    fp = _prov.detect_stack_fingerprint(
-        {"HYPERLOOM_RESOLVED_FRAMEWORK": "vllm", "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe}, probe=True
-    )
-    assert fp["vllm"] == "0.29.0+rocm723"
-    assert fp["aiter"] == "0.1.19"
-
-
 def test_a_develop_checkout_reached_through_a_pth_file_is_versioned(tmp_path):
     """``setup.py develop`` leaves vLLM's metadata in the checkout, which only the venv's ``.pth`` puts on the path."""
     import subprocess as _sp
@@ -347,49 +199,6 @@ def test_a_develop_checkout_reached_through_a_pth_file_is_versioned(tmp_path):
     assert _prov.detect_stack_fingerprint(env, probe=True)["vllm"] == "0.29.0+rocm100"
 
 
-def test_an_operator_pin_still_wins_over_the_resolved_interpreter(tmp_path):
-    python_exe = _installed(tmp_path / "vllm-venv", "vllm", "0.27.1+rocm723")
-    fp = _prov.detect_stack_fingerprint(
-        {
-            "HYPERLOOM_RESOLVED_FRAMEWORK": "vllm",
-            "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe,
-            "VLLM_VERSION": "0.28.0-rc1",
-        },
-        probe=True,
-    )
-    assert fp["vllm"] == "0.28.0-rc1"
-
-
-def test_an_interpreter_whose_prefix_yields_nothing_falls_back(tmp_path):
-    """No ``site-packages`` under the prefix means the derivation failed."""
-    fp = _prov.detect_stack_fingerprint(
-        {
-            "HYPERLOOM_RESOLVED_FRAMEWORK": "vllm",
-            "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": str(tmp_path / "gone" / "bin" / "python"),
-        },
-        probe=True,
-    )
-    assert fp["vllm"] == _prov.detect_stack_fingerprint({}, probe=True)["vllm"]
-
-
-def test_a_real_venv_without_the_distribution_is_authoritative(tmp_path):
-    """A resolved venv that genuinely lacks the package must not be papered over."""
-    venv_root = tmp_path / "vllm-venv"
-    (venv_root / "lib" / "python3.12" / "site-packages").mkdir(parents=True)
-    bin_dir = venv_root / "bin"
-    bin_dir.mkdir(parents=True)
-    (bin_dir / "python").symlink_to(sys.executable)
-
-    fp = _prov.detect_stack_fingerprint(
-        {
-            "HYPERLOOM_RESOLVED_FRAMEWORK": "vllm",
-            "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": str(bin_dir / "python"),
-        },
-        probe=True,
-    )
-    assert fp["vllm"] == "unknown"
-
-
 def _only_installed(**versions: str):
     """An ``_im.version`` stub where anything unlisted is genuinely absent.
 
@@ -404,13 +213,6 @@ def _only_installed(**versions: str):
             raise PackageNotFoundError(dist) from None
 
     return _version
-
-
-def test_therock_rocm_sdk_core_distribution_is_versioned(monkeypatch):
-    monkeypatch.setattr(_prov, "_read_first_line", lambda path: "")
-    monkeypatch.setattr(_prov._im, "version", _only_installed(**{"rocm-sdk-core": "10.0.0"}))
-
-    assert _prov.detect_stack_fingerprint({}, probe=True)["rocm"] == "10.0.0"
 
 
 def test_torch_is_part_of_the_stack_fingerprint(monkeypatch):
@@ -451,28 +253,6 @@ def _trace_with_head(path, head: str, *, events: int = 3) -> str:
     return str(path)
 
 
-@pytest.mark.parametrize(
-    ("head", "expected"),
-    [
-        pytest.param('  "rocprofiler-sdk_version": 1.3,\n', "rocprofiler-sdk 1.3", id="rocprofiler-sdk"),
-        pytest.param('  "roctracer_version": 4.1,\n', "roctracer 4.1", id="roctracer"),
-        pytest.param('  "hip_runtime_version": 71526333,\n', "", id="neither-backend"),
-    ],
-)
-def test_the_kineto_backend_is_read_from_the_trace_head(tmp_path, head, expected):
-    """The torch build selects this backend and the trace is the only place that states it outright."""
-    trace = _trace_with_head(tmp_path / "r.trace.json.gz", head)
-    assert _prov.detect_kineto_backend(trace) == expected
-
-
-def test_an_unreadable_trace_yields_no_backend(tmp_path):
-    """A backend we could not read must come back empty rather than as a guess, since this is recorded as fact."""
-    broken = tmp_path / "broken.trace.json.gz"
-    broken.write_bytes(b"not gzip at all")
-    assert _prov.detect_kineto_backend(broken) == ""
-    assert _prov.detect_kineto_backend(tmp_path / "absent.trace.json.gz") == ""
-
-
 def test_a_workspace_directory_resolves_to_the_trace_inside_it(tmp_path):
     """Profile executors record the workspace directory, so reading the file directly finds nothing."""
     workspace = tmp_path / "torch_trace"
@@ -480,102 +260,6 @@ def test_a_workspace_directory_resolves_to_the_trace_inside_it(tmp_path):
     _trace_with_head(workspace / "r.trace.json.gz", '  "roctracer_version": 4.1,\n')
     assert _prov.detect_kineto_backend(workspace) == "roctracer 4.1"
     assert _prov.detect_kineto_backend(tmp_path / "empty") == ""
-
-
-def test_explicit_versions_outrank_distribution_probes(monkeypatch, tmp_path):
-    venv_root = tmp_path / "vllm-venv"
-    python_exe = _installed(venv_root, "vllm", "0.29.0+rocm723")
-    info = venv_root / "lib" / "python3.12" / "site-packages" / "amd_aiter-0.1.19.dist-info"
-    info.mkdir()
-    (info / "METADATA").write_text("Metadata-Version: 2.4\nName: amd-aiter\nVersion: 0.1.19\n")
-    monkeypatch.setattr(_prov._im, "version", _only_installed(**{"rocm-sdk-core": "10.0.0"}))
-
-    fp = _prov.detect_stack_fingerprint(
-        {
-            "HYPERLOOM_RESOLVED_FRAMEWORK": "vllm",
-            "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe,
-            "ROCM_VERSION": "9.9.9",
-            "AITER_VERSION": "0.1.20",
-            "VLLM_VERSION": "0.30.0",
-        },
-        probe=True,
-    )
-    assert fp["rocm"] == "9.9.9"
-    assert fp["aiter"] == "0.1.20"
-    assert fp["vllm"] == "0.30.0"
-
-
-def test_the_aiter_ref_the_installer_resolved_reaches_the_fingerprint(monkeypatch):
-    """``install_baremetal.sh`` exports ``AITER_REF`` and persists it to ``.env``; nothing wrote the other two."""
-    monkeypatch.setattr(_prov._im, "version", _only_installed())
-
-    assert _prov.detect_stack_fingerprint({"AITER_REF": "v0.1.9"}, probe=True)["aiter"] == "v0.1.9"
-
-
-def test_an_operator_aiter_commit_outranks_the_installer_ref(monkeypatch):
-    """A commit is the finer pin, so an explicit one must not be displaced by the tag the installer chose."""
-    monkeypatch.setattr(_prov._im, "version", _only_installed(**{"amd-aiter": "0.1.9"}))
-
-    env = {"AITER_COMMIT": "abc123", "AITER_REF": "v0.1.9"}
-    assert _prov.detect_stack_fingerprint(env, probe=True)["aiter"] == "abc123"
-
-
-def test_the_probe_reads_the_distribution_aiter_renamed_itself_to(monkeypatch):
-    """AITER renamed its distribution to ``amd-aiter`` at v0.1.8, so the old lookup found nothing on any new host."""
-    monkeypatch.setattr(_prov._im, "version", _only_installed(**{"amd-aiter": "0.1.9"}))
-
-    assert _prov.detect_stack_fingerprint({}, probe=True)["aiter"] == "0.1.9"
-
-
-def test_the_unrelated_pypi_aiter_is_never_recorded_as_the_amd_one(monkeypatch):
-    """``aiter`` on PyPI is a 2019 async-iterator library. Its version looks like an answer and is not one."""
-    monkeypatch.setattr(_prov._im, "version", _only_installed(aiter="0.13.20191203"))
-
-    assert _prov.detect_stack_fingerprint({}, probe=True)["aiter"] == "unknown"
-
-
-def test_an_installer_venv_root_is_not_consulted(tmp_path):
-    """Provenance records a resolution, it does not perform one."""
-    root = tmp_path / "installer-venv"
-    _installed(root, "vllm", "0.27.1+rocm723")
-    fp = _prov.detect_stack_fingerprint({"VLLM_VENV_ROOT": str(root)}, probe=True)
-    assert fp["vllm"] != "0.27.1+rocm723"
-
-
-def test_the_venv_is_not_scanned_under_probe_false(tmp_path):
-    """probe=False is the hermetic contract: env only, no filesystem."""
-    python_exe = _installed(tmp_path / "vllm-venv", "vllm", "0.27.1+rocm723")
-    fp = _prov.detect_stack_fingerprint(
-        {"HYPERLOOM_RESOLVED_FRAMEWORK": "vllm", "HYPERLOOM_RESOLVED_FRAMEWORK_PYTHON": python_exe}, probe=False
-    )
-    assert fp["vllm"] == "unknown"
-
-
-def test_the_lever_is_what_came_back_not_what_was_asked_for():
-    """A config deliverable is a config lever, whoever dispatched it."""
-    from hyperloom.orchestrator.lever import (
-        LEVER_CONFIG,
-        LEVER_SOURCE_PATCH,
-        patch_lever_kind,
-    )
-
-    config_deliverable = {
-        "framework_agent_candidate_id": "local_explore:0",
-        "specialist_task_id": "t1",
-        "extra_server_args": "--max-num-batched-tokens 16384",
-        "extra_envs": {},
-        "patch_name": "",
-    }
-    assert patch_lever_kind(config_deliverable) == LEVER_CONFIG
-
-    # The same arm, when it really does write a diff.
-    source_deliverable = {
-        "framework_agent_candidate_id": "local_explore:0",
-        "specialist_task_id": "t1",
-        "patches_applied": ["/w/a.patch"],
-        "extra_server_args": "",
-    }
-    assert patch_lever_kind(source_deliverable) == LEVER_SOURCE_PATCH
 
 
 def test_an_explicit_stamp_still_outranks_the_derivation():

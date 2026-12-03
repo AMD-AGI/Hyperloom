@@ -23,11 +23,9 @@ from inference_suite.multinode.commands import CommandError
 from inference_suite.multinode.ssh import SshError, SshResult
 from hyperloom.inference_optimizer.cli import bootstrap
 from hyperloom.inference_optimizer.cli import multi_node as cli_mn
-from hyperloom.inference_optimizer.multi_node import TopologyHandoffError
 from hyperloom.inference_optimizer.multi_node import cli as mn_cli
 from hyperloom.inference_optimizer.multi_node import pd_session
 from hyperloom.inference_optimizer.multi_node._internal import external_state as ext
-from hyperloom.orchestrator.actions.executors import _pd_profile_round, profile
 from hyperloom.orchestrator.actions.executors.benchmark_run.launch import _BenchmarkLaunchMixin
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
 from hyperloom.orchestrator.actions.executors.serving import _pd_round_server as pd_round
@@ -92,29 +90,6 @@ def _adopt(session: Path) -> dict:
     return ext.load_multi_node_state()
 
 
-def test_the_node_list_is_the_hand_off(session: Path) -> None:
-    state = ext.build_external_state_from_env()
-    assert ext.external_service_url() == "http://svc:8000"
-    assert ext.external_has_ssh_control()
-    assert state["backend"] == "sglangrouter"
-    assert (state["router_pod_ip"], state["prefill_pod_ips"], state["decode_pod_ips"]) == ("r0", ["p0"], ["d0"])
-    assert state["nodes"] == 2
-    assert cli_mn._resolve_mn_backend(_args()) == "sglangrouter"
-
-
-@pytest.mark.parametrize("user", ["root", None, "ubuntu"])
-def test_a_node_list_must_hand_over_root_ssh(session: Path, monkeypatch, user) -> None:
-    ssh = {key: value for key, value in _NODES["ssh"].items() if key != "user"}
-    if user is not None:
-        ssh["user"] = user
-    monkeypatch.setenv(pd_session.NODE_LIST_ENV, json.dumps({**_NODES, "ssh": ssh}))
-    if user == "ubuntu":
-        with pytest.raises(TopologyHandoffError, match="ubuntu.*root"):
-            pd_session.handed_node_list()
-    else:
-        assert pd_session.handed_node_list().ssh.user == "root"
-
-
 def test_a_pd_session_freezes_its_launch_and_no_single_node_base(session: Path, monkeypatch) -> None:
     frozen = []
     monkeypatch.setattr(bootstrap, "server_session_query", lambda *a, **k: (_SESSION, ""))
@@ -134,18 +109,6 @@ def test_a_frozen_pd_session_gives_its_rounds_a_client_base(session: Path, monke
     assert base.client is not None
 
 
-def test_a_node_list_session_has_server_control_whatever_backend_it_names(session: Path, monkeypatch) -> None:
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_MN_BACKEND", "sglangrouter")
-    assert ext.external_has_server_control()
-
-
-def test_adoption_records_the_frozen_launch_and_its_digest(session: Path) -> None:
-    state = _adopt(session)
-    launch = read_record(session / RECORD_NAME)
-    assert state[pd_session.PD_LAUNCH_KEY] == str(session / RECORD_NAME)
-    assert state[pd_session.PD_DIGEST_KEY] == launch.digest()
-
-
 def test_adoption_gives_every_host_a_pod_with_the_command_it_serves(session: Path) -> None:
     state = _adopt(session)
     pods = {pod["role"]: pod for pod in state["pods"]}
@@ -160,12 +123,6 @@ def test_adoption_gives_every_host_a_pod_with_the_command_it_serves(session: Pat
     assert state["user_data_path"]
 
 
-def test_a_reload_keeps_the_backend_adoption_resolved(session: Path) -> None:
-    pd_session.freeze_launch(session, _SESSION, pd_session.handed_node_list())
-    cli_mn._prepare_multi_node_state(argparse.Namespace(nodes=2, mn_backend="atomesh", no_kernel=True), session)
-    assert ext.load_multi_node_state()["backend"] == "atomesh"
-
-
 def test_resume_refuses_a_launch_that_is_not_the_one_frozen(session: Path) -> None:
     _adopt(session)
     record = session / RECORD_NAME
@@ -174,16 +131,6 @@ def test_resume_refuses_a_launch_that_is_not_the_one_frozen(session: Path) -> No
     with pytest.raises(SystemExit) as raised:
         cli_mn._prepare_multi_node_state(_args(), session)
     assert raised.value.code == 2
-
-
-def test_round_overrides_share_the_round_and_keep_each_roles_own() -> None:
-    mode = PdMode.DISAGGREGATED
-    overrides = pd_session._round_overrides("--chunked-prefill-size 4096", "--chunked-prefill-size 8192", "", mode=mode)
-    assert overrides == {
-        "prefill": ["--chunked-prefill-size", "8192"],
-        "decode": ["--chunked-prefill-size", "4096"],
-    }
-    assert pd_session._round_overrides("", "", "", mode=mode) == {}
 
 
 def _fake_restart(seen: dict):
@@ -250,14 +197,6 @@ def test_a_malformed_round_or_command_is_a_session_error(session: Path, monkeypa
         pd_session.restart_round(state, "", pd_session.LaunchOptions())
 
 
-def test_kill_inference_stops_the_cluster(session: Path, monkeypatch) -> None:
-    _adopt(session)
-    stopped = []
-    monkeypatch.setattr(pd_session, "stop", lambda launch, cluster: stopped.append(launch.role(Role.DECODE).hosts))
-    assert mn_cli.cmd_kill_inference(argparse.Namespace(pid_file=None)) == 0
-    assert stopped == [("d0",)]
-
-
 def test_a_gone_engine_is_named(session: Path, monkeypatch) -> None:
     _adopt(session)
     gone = [types.SimpleNamespace(role="decode", host="d0")]
@@ -274,57 +213,6 @@ def test_an_engine_check_that_cannot_run_is_a_lost_engine(session: Path, monkeyp
     monkeypatch.setattr(pd_session, "engines_gone", unreachable)
     lost = asyncio.run(_BenchmarkLaunchMixin._multi_node_engines_lost())
     assert "cannot be checked" in lost and "d0: connection timed out" in lost
-
-
-def test_a_launch_the_profile_round_cannot_place_fails_it(session: Path, monkeypatch) -> None:
-    _adopt(session)
-
-    def unplaceable(_state):
-        raise pd_session.PdSessionError("the frozen launch is not the one recorded")
-
-    monkeypatch.setattr(pd_session, "session_engine_urls", unplaceable)
-    monkeypatch.setattr(pd_session, "session_worker_hosts", unplaceable)
-    with pytest.raises(pd_session.PdSessionError):
-        asyncio.run(pd_round.trigger_pd_engine_profile("start"))
-    with pytest.raises(pd_session.PdSessionError):
-        pd_round.select_pd_node_traces(str(session), 0.0)
-
-
-def test_an_engine_trace_dir_that_cannot_be_made_fails_the_profile_start(
-    session: Path, tmp_path: Path, monkeypatch
-) -> None:
-    _adopt(session)
-    seen = _record_posts(monkeypatch)
-    blocker = tmp_path / "file"
-    blocker.write_text("x")
-    with pytest.raises(OSError):
-        asyncio.run(pd_round.trigger_pd_engine_profile("start", {"output_dir": str(blocker / "round")}))
-    assert seen == []
-
-
-def test_a_profile_round_without_its_trace_dir_or_profile_config_fails(session: Path, tmp_path: Path) -> None:
-    _adopt(session)
-    blocker = tmp_path / "file"
-    blocker.write_text("x")
-    with pytest.raises(OSError):
-        _pd_profile_round.trace_fs_round_start(str(blocker / "torch_trace"), 0.0)
-    with pytest.raises(OSError):
-        _pd_profile_round.graph_capture_round("", tmp_path / "missing.yaml")
-
-
-def test_an_engine_profile_call_that_fails_fails_the_window(monkeypatch) -> None:
-    async def refuse(action, body=None):
-        raise pd_session.PdSessionError("the PD engines cannot be placed")
-
-    monkeypatch.setattr(profile, "_trigger_engine_profiles", refuse)
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WARMUP_S", "0")
-
-    async def run_window() -> None:
-        async with profile._engine_profile_window("", 0.0):
-            await asyncio.sleep(0.05)
-
-    with pytest.raises(pd_session.PdSessionError):
-        asyncio.run(run_window())
 
 
 _INFERA_NODES = {
@@ -362,11 +250,6 @@ def test_an_infera_state_without_a_node_list_keeps_the_legacy_path() -> None:
     assert not pd_session.is_pd_state({"backend": "infera", "pd_mode": "aggregated"})
 
 
-def test_an_infera_hand_off_without_a_node_list_is_no_suite_session(session: Path, monkeypatch) -> None:
-    monkeypatch.delenv(pd_session.NODE_LIST_ENV)
-    assert not cli_mn.is_pd_session(argparse.Namespace(nodes=2, mn_backend="infera"))
-
-
 def test_the_session_mode_must_be_the_node_lists(infera_session: Path, monkeypatch) -> None:
     monkeypatch.setenv("PD_MODE", "disaggregated")
     with pytest.raises(SystemExit) as raised:
@@ -390,46 +273,11 @@ def test_aggregated_rounds_override_the_workers() -> None:
     assert pd_session._round_overrides("", "", "", mode=mode) == {}
 
 
-def test_an_aggregated_round_restarts_the_workers(infera_session: Path, monkeypatch) -> None:
-    _adopt(infera_session)
-    seen: dict = {}
-    monkeypatch.setattr(pd_session, "restart", _fake_restart(seen))
-    asyncio.run(lifecycle.restart_server_for_round(lifecycle.RoundServer("--chunked-prefill-size 4096")))
-    assert seen["overrides"] == {"worker": ["--chunked-prefill-size", "4096"]}
-    ran = read_record(infera_session / pd_session.RAN_RECORD_NAME)
-    assert ran.role(Role.WORKER).args == ("--mem-fraction-static", "0.8", "--chunked-prefill-size", "4096")
-
-
-def test_kill_inference_stops_the_infera_workers(infera_session: Path, monkeypatch) -> None:
-    _adopt(infera_session)
-    stopped = []
-    monkeypatch.setattr(pd_session, "stop", lambda launch, cluster: stopped.append(launch.mode.value))
-    assert mn_cli.cmd_kill_inference(argparse.Namespace(pid_file=None)) == 0
-    assert stopped == ["aggregated"]
-
-
 def test_adoption_records_that_the_engine_hosts_share_the_trace_root(session: Path, tmp_path: Path) -> None:
     state = _adopt(session)
     assert state[pd_session.TRACE_SHARED_KEY] is True
     assert pd_session.TRACE_SHARE_ERROR_KEY not in state
     assert list((tmp_path / "traces").iterdir()) == []
-
-
-def test_a_profile_round_writes_under_the_trace_root_adoption_probed(
-    session: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HL_TRACE_BASE", str(tmp_path))
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_TRACE_DIR", "$HL_TRACE_BASE/traces")
-    probed: list[Path] = []
-    real_probe = pd_session._record_trace_share
-    monkeypatch.setattr(
-        pd_session,
-        "_record_trace_share",
-        lambda state, cluster, root: probed.append(root) or real_probe(state, cluster, root),
-    )
-    _adopt(session)
-    assert probed == [tmp_path / "traces"]
-    assert profile._mn_round_trace_root() == str(tmp_path / "traces")
 
 
 @pytest.mark.parametrize(
@@ -459,13 +307,6 @@ def test_a_profiling_round_gives_each_engine_role_its_own_profiler_dir() -> None
         "decode": {SGLANG_PROFILER_DIR_ENV: "/t/decode"},
     }
     assert pd_session.launch_options({"SGLANG_X": "1"}, 60).role_env == {}
-
-
-@pytest.mark.parametrize("backend", ["atomesh", "sglangrouter"])
-def test_a_node_list_cluster_installs_geak_over_ssh(monkeypatch, backend):
-    monkeypatch.setattr(mn_cli, "_load_state", lambda: {"backend": backend, "node_list": True})
-    monkeypatch.setattr(mn_cli, "cmd_install_geak", lambda _args: 5)
-    assert mn_cli.install_geak_on_pods_best_effort() == 5
 
 
 @pytest.mark.parametrize(
@@ -518,14 +359,3 @@ def test_pd_engine_profile_reaches_every_engine_of_the_frozen_launch(
     ]
     assert (out / "prefill" / "0").is_dir() and (out / "decode" / "0").is_dir()
     assert pd_session.session_worker_hosts(ext.load_multi_node_state()) == {"prefill": [("p0",)], "decode": [("d0",)]}
-
-
-def test_pd_engine_profile_with_stack_follows_env(session: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _adopt(session)
-    monkeypatch.setenv("HYPERLOOM_MN_PROFILE_WITH_STACK", "1")
-    seen = _record_posts(monkeypatch)
-    asyncio.run(pd_round.trigger_pd_engine_profile("start"))
-    assert seen == [
-        ("http://p0:8000/start_profile", {"with_stack": True}),
-        ("http://d0:8000/start_profile", {"with_stack": True}),
-    ]

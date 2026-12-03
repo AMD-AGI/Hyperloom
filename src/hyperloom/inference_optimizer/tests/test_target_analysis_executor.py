@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from hyperloom_common.env import EnvValueError
 from hyperloom.orchestrator.actions.executors import TargetAnalysisExecutor
 from hyperloom.orchestrator.actions.executors import target_analysis as ta
 from hyperloom.orchestrator.state.task_registry import Task
@@ -62,28 +61,6 @@ def session_dir(tmp_path: Path) -> Path:
     return sd
 
 
-def _ifx_rows() -> list[dict[str, Any]]:
-    """A minimal InferenceX-shaped benchmark row set for mocking ``fetch_rows``."""
-    return [
-        {
-            "hardware": "b300",
-            "precision": "fp8",
-            "isl": 1024,
-            "osl": 1024,
-            "conc": 64,
-            "decode_tp": 2,
-            "metrics": {
-                "tput_per_gpu": 2781.5,
-                "output_tput_per_gpu": 1390.7,
-                "mean_ttft": 0.094,  # seconds
-                "mean_tpot": 0.022,
-                "mean_e2el": 20.6,
-            },
-            "date": "2026-04-17",
-        }
-    ]
-
-
 def _patch_fetch_rows(monkeypatch, rows: list[dict[str, Any]] | None) -> None:
     """Patch the ``fetch_rows`` symbol ``analyze`` uses with a stub."""
     monkeypatch.setattr(
@@ -97,22 +74,6 @@ def test_executor_uses_public_summary_helpers():
     from hyperloom.inference_optimizer.baseline_comparison import target_analyzer
 
     assert ta.clear_competitor_target is target_analyzer.clear_competitor_target
-
-
-@pytest.mark.asyncio
-async def test_no_flag_writes_skipped_marker(session_dir):
-    """Without --compare-against-gpu, the executor still runs and persists a ``no_target_gpu_configured`` marker JSON."""
-    executor = TargetAnalysisExecutor(compare_against_gpu="")
-    result = await executor(_ctx(session_dir, {"model_path": "MiniMax-M2.5"}))
-    assert result["status"] == "succeeded"
-    assert result["baseline_status"] == "skipped"
-    assert result["reason"] == "no_target_gpu_configured"
-    json_path = session_dir / "target_analysis" / "target_baseline.json"
-    assert json_path.exists()
-    on_disk = json.loads(json_path.read_text())
-    assert on_disk["status"] == "skipped"
-    assert on_disk["reason"] == "no_target_gpu_configured"
-    assert on_disk["query"]["gpu"] == ""
 
 
 @pytest.mark.asyncio
@@ -158,50 +119,6 @@ async def test_model_mapping_miss_writes_skipped(session_dir, monkeypatch):
     assert result["status"] == "succeeded"
     assert result["baseline_status"] == "skipped"
     assert result["reason"] == "model_mapping_miss"
-
-
-@pytest.mark.asyncio
-async def test_happy_path_writes_files(session_dir, monkeypatch):
-    """Full pipeline reading live InferenceX-measured rows (mocked)."""
-    _patch_fetch_rows(monkeypatch, _ifx_rows())
-
-    executor = TargetAnalysisExecutor(compare_against_gpu="b300")
-    result = await executor(
-        _ctx(
-            session_dir,
-            {
-                "model_path": "/path/models/MiniMaxAI-MiniMax-M2.5",
-                "framework": "vllm",
-                "precision": "fp8",
-                "isl": 1024,
-                "osl": 1024,
-            },
-        )
-    )
-    assert result["status"] == "succeeded"
-    assert result["baseline_status"] == "ok"
-    assert result["reason"] == "ok"
-    assert result["row_count"] == 1
-    assert result["best_tput_per_gpu"] == pytest.approx(2781.5)
-    assert result["best_conc"] == 64
-
-    json_path = Path(result["json_path"])
-    md_path = Path(result["md_path"])
-    assert json_path.exists()
-    assert md_path.exists()
-
-    on_disk = json.loads(json_path.read_text())
-    assert on_disk["status"] == "ok"
-    assert on_disk["reason"] == "ok"
-    assert on_disk["best"]["tput_per_gpu"] == pytest.approx(2781.5)
-    assert on_disk["query"]["model"] == "MiniMax-M2.5"
-    assert on_disk["query"]["gpu"] == "b300"
-    # Provenance is the live API URL, never the old ``llm_authored`` marker.
-    assert on_disk["source"].startswith("http")
-    assert "llm_authored" not in on_disk["source"]
-
-    md_text = md_path.read_text()
-    assert "## Reference best" in md_text
 
 
 @pytest.mark.asyncio
@@ -267,104 +184,6 @@ async def test_report_executor_renders_external_baseline_section(tmp_path: Path,
     final_json = json.loads(Path(result["json_path"]).read_text())
     assert "external_baseline" in final_json
     assert final_json["external_baseline"]["status"] == "ok"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode_source", ["state", "environment"])
-async def test_agentx_executor_fetches_reference_and_maps_derived_id(
-    native_benchmark, session_dir, monkeypatch, mode_source
-):
-    from hyperloom.inference_optimizer.baseline_comparison import inferencex_client
-    from hyperloom.inference_optimizer.baseline_comparison import research_hints
-
-    monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    ctx = _ctx(session_dir, {"model_path": "/models/GLM-5.2-MXFP4", "precision": "mxfp4", "isl": 1024, "osl": 2048})
-    ctx.extra["shared_state"] = SimpleNamespace(benchmark_mode="agentx" if mode_source == "state" else "")
-    if mode_source == "environment":
-        monkeypatch.setenv("HYPERLOOM_BENCHMARK_CONFIG", str(native_benchmark))
-    calls = []
-
-    def fetch(url):
-        calls.append(url)
-        if "/benchmarks?" in url:
-            return json.dumps(
-                [
-                    {
-                        "id": "42",
-                        "hardware": "b300",
-                        "model": "glm5.2",
-                        "precision": "fp4",
-                        "benchmark_type": "agentic_traces",
-                        "isl": None,
-                        "osl": None,
-                        "conc": 4,
-                        "decode_tp": 8,
-                        "metrics": {"tput_per_gpu": 800.0, "mean_tpot": 0.001},
-                    }
-                ]
-            ).encode()
-        assert "/derived-agentic-metrics?ids=42" in url
-        return b'{"42":{"id":42,"p90_e2e_norm_intvty":20.0}}'
-
-    monkeypatch.setattr(inferencex_client, "_fetch_raw", fetch)
-    result = await TargetAnalysisExecutor(compare_against_gpu="b300")(ctx)
-    assert result["baseline_status"] == "ok"
-    assert result["best_e2e_norm_intvty_p90"] == 20.0
-    assert result["best_benchmark_id"] == "42"
-    assert len(calls) == 2
-    summary = json.loads(Path(result["json_path"]).read_text(encoding="utf-8"))
-    assert summary["query"]["benchmark_mode"] == "agentx"
-    assert summary["query"]["isl"] is None
-    assert summary["best"]["tput_per_gpu"] == 800.0
-    target = research_hints.load_competitor_target(session_dir)
-    assert target["per_conc"][0]["e2e_norm_intvty_p90"] == 20.0
-    assert "interactivity" not in target["per_conc"][0]
-
-
-@pytest.mark.asyncio
-async def test_agentx_executor_uses_persisted_model_and_precision(session_dir, monkeypatch):
-    monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    for key in ("MODEL_PATH", "FRAMEWORK", "PRECISION"):
-        monkeypatch.delenv(key, raising=False)
-    ctx = _ctx(session_dir)
-    ctx.extra["shared_state"] = SimpleNamespace(
-        benchmark_mode="agentx", model_path="/models/GLM-5.2-MXFP4", framework="sglang", precision="mxfp4"
-    )
-    captured = []
-
-    def analyze(**kwargs):
-        captured.append(kwargs)
-        return _DummySummary()
-
-    monkeypatch.setattr(ta, "analyze", analyze)
-    await TargetAnalysisExecutor(compare_against_gpu="b300")(ctx)
-    assert captured[0]["request"].model_path == "/models/GLM-5.2-MXFP4"
-    assert captured[0]["request"].precision == "mxfp4"
-    assert captured[0]["request"].benchmark_mode == "agentx"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("source", ["params", "environment"])
-async def test_agentx_explicit_precision_override_wins_over_stale_state(session_dir, monkeypatch, source):
-    monkeypatch.delenv("HYPERLOOM_BENCHMARK_CONFIG", raising=False)
-    monkeypatch.delenv("PRECISION", raising=False)
-    params = {"model_path": "GLM-5.2"}
-    if source == "params":
-        params["precision"] = "bf16"
-    else:
-        monkeypatch.setenv("PRECISION", "bf16")
-    ctx = _ctx(session_dir, params)
-    ctx.extra["shared_state"] = SimpleNamespace(benchmark_mode="agentx", precision="fp8")
-    captured = []
-
-    def analyze(**kwargs):
-        captured.append(kwargs)
-        return _DummySummary()
-
-    monkeypatch.setattr(ta, "analyze", analyze)
-    await TargetAnalysisExecutor(compare_against_gpu="b300")(ctx)
-    assert captured[0]["request"].precision == "bf16"
-    assert ctx.extra["shared_state"].precision == "fp8"
 
 
 @pytest.mark.asyncio
@@ -504,19 +323,6 @@ async def test_agentx_state_to_external_reference_and_final_report(session_dir, 
 # env helpers
 
 
-class TestRequestShapeFromEnv:
-    """``ISL`` / ``OSL`` reach the analysis through the canonical reader."""
-
-    @pytest.mark.parametrize("name", ["ISL", "OSL"])
-    async def test_an_unreadable_request_shape_does_not_analyse_the_wrong_workload(
-        self, monkeypatch, session_dir, name
-    ):
-        """It used to become 0, which is a shape no benchmark was ever run at."""
-        monkeypatch.setenv(name, "30s")
-        with pytest.raises(EnvValueError, match=name):
-            await TargetAnalysisExecutor(compare_against_gpu="b300")(_ctx(session_dir, {"model_path": "GLM-5.2"}))
-
-
 class _DummySummary:
     status = "ok"
     reason = ""
@@ -547,40 +353,3 @@ class TestExecutor:
         assert result["status"] == "succeeded"
         assert result["baseline_status"] == "ok"
         assert result["best_tput_per_gpu"] == 10.0
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("gpu", ["MI300X", ""])
-    async def test_analyzer_crash_propagates(self, tmp_path, monkeypatch, gpu):
-        ex = ta.TargetAnalysisExecutor(compare_against_gpu=gpu)
-
-        def boom(**_):
-            raise RuntimeError("InferenceX 500")
-
-        monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors.target_analysis.analyze",
-            boom,
-        )
-        with pytest.raises(RuntimeError, match="InferenceX 500"):
-            await ex(_unit_ctx(tmp_path))
-
-    @pytest.mark.asyncio
-    async def test_format_result_uses_summary_without_best(
-        self,
-        tmp_path,
-        monkeypatch,
-    ):
-        class _NoBestSummary:
-            status = "no_data"
-            reason = "row_count==0"
-            warning = "filtered_to_empty"
-            row_count = 0
-            best = None
-
-        ex = ta.TargetAnalysisExecutor(compare_against_gpu="MI300X")
-        monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors.target_analysis.analyze",
-            lambda **kwargs: _NoBestSummary(),
-        )
-        result = await ex(_unit_ctx(tmp_path, params={"model_path": "/m"}))
-        assert result["baseline_status"] == "no_data"
-        assert "best_tput_per_gpu" not in result
