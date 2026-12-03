@@ -9,14 +9,13 @@ accepts almost every one of them. One 12-hour vLLM session measured an ``ngram``
 benchmark against 2.3-2.7 on the GSM8K eval the same server ran, and kept it at +95.7% when the gain that holds on real
 text was about +40%.
 
-A round that sends a prompt dataset (``DATASET_PATH``) rewards copying too: its warmup round sends every prompt of the
-file to the same server before the measured round sends them again, so a draft that keeps what it saw across requests
-(llama-server's ``ngram-mod``) replays the warmup's answers. One 12-hour llama.cpp session measured ``--spec-default`` at
-115 tok/s in the warmup round and 147 in the measured one, and at no gain when each prompt went once to a fresh server.
+A round that sends a prompt dataset (``DATASET_PATH``) sends a small fixed file: what a copying draft accepts there is
+decided by how much that file's prompts and answers repeat each other, a property of the file and not of real traffic.
+One 12-hour llama.cpp session measured ``--spec-default`` at no gain with each prompt sent once to a fresh server.
 
 Acceptance length differs from one dataset to another by design, so there is no principled threshold to hold a
-benchmark's acceptance to. What is specific to these workloads is that they reward copying, so a candidate that
-introduces or changes a context-copying draft is refused before it runs:
+benchmark's acceptance to. What is specific to these workloads is that a copying draft's acceptance on them does not
+carry over to real traffic, so a candidate that introduces or changes a context-copying draft is refused before it runs:
 
 * vLLM ``--speculative-config`` ``method`` ``ngram``, ``ngram_gpu`` (prompt lookup) or ``suffix`` (suffix decoding), or a
   ``model`` of ``ngram`` / ``[ngram]`` with no method, which vLLM resolves to ``ngram``; the JSON object and its dotted
@@ -190,9 +189,9 @@ def context_copy_refusal(base_argv: str, base_envs: Mapping[str, Any], argv: str
     if not method or _speculative_settings(base_argv, base_envs) == _speculative_settings(argv, envs):
         return ""
     return (
-        f"speculative decoding method {method!r} drafts by copying from the context, which this benchmark rewards: "
-        "on random prompts held to their full output length the model falls into repetition loops that such a draft "
-        "accepts almost entirely, and on a prompt dataset the warmup round sends the same prompts to the same server "
-        "first, so a draft that keeps what it saw across requests replays the warmup's answers. Its throughput does "
-        "not carry over to real traffic. Use a model-based draft (MTP, EAGLE, a draft model)."
+        f"speculative decoding method {method!r} drafts by copying from the context, and what it accepts on this "
+        "benchmark does not carry over to real traffic: on random prompts held to their full output length the model "
+        "falls into repetition loops that such a draft accepts almost entirely, and a prompt dataset is a small fixed "
+        "set whose own repetition decides what such a draft accepts. Use a model-based draft (MTP, EAGLE, a draft "
+        "model)."
     )
