@@ -667,7 +667,7 @@ def test_a_machine_without_render_nodes_holds_none(tmp_path: Path, monkeypatch: 
     assert render_nodes() == 0
 
 
-@pytest.mark.parametrize("framework", ["tensorrt-llm", "custom", "sglang"])
+@pytest.mark.parametrize("framework", ["tensorrt-llm", "sglang"])
 def test_a_framework_whose_source_cannot_be_laid_out_refuses_the_peers(
     framework: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

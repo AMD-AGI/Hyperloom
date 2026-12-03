@@ -58,7 +58,6 @@ from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom_multibranch.contracts.llm_prices import price_of
-from hyperloom_multibranch.frameworks import framework_component
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import BranchLogStore, CommitQuery
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
@@ -484,7 +483,7 @@ def _specialist_runtime(
         judging,
         sessions,
         pacing=RuntimePacing(claim_ttl_seconds=CLAIM_TTL_SECONDS),
-        directions=session_directions(_checkout_built((framework_component(workload.framework),))),
+        directions=session_directions(_checkout_built((workload.framework,))),
     )
 
 
@@ -761,7 +760,7 @@ def require_framework_package(framework: str) -> None:
     from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_source
     from hyperloom.measure.jit.native.config import BUILD_STORE_ENV
 
-    layout = COMPONENT_LAYOUTS.get(framework_component(framework))
+    layout = COMPONENT_LAYOUTS.get(framework)
     if layout is None:
         raise PeersUnavailable(f"the framework {framework} has no package layout the specialists' worktrees can use")
     try:
@@ -839,7 +838,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
         from hyperloom_multibranch.specialist.worktree import SourceBase
 
         layout, workload = wiring.setup.layout, wiring.setup.workload
-        profiled, component = torch_profiled(workload.framework), framework_component(workload.framework)
+        profiled = torch_profiled(workload.framework)
         agent = AgentSetup(
             command=command,
             role=role_prompt(
@@ -847,7 +846,7 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
                     _specialist_role(workload), workload.agentx_objective if workload.inferencex is None else None
                 ),
                 references=wiring.setup.references,
-                server=RoleServer(wiring.base, _checkout_built((component,)), layout.toolbox, profiled),
+                server=RoleServer(wiring.base, _checkout_built((workload.framework,)), layout.toolbox, profiled),
                 dev_leases=wiring.dev_leases.limits.cap if wiring.dev_leases else 0,
                 native=wiring.native,
             ),
@@ -871,8 +870,8 @@ def model_backed_sessions(command: AgentCommand) -> SpecialistSessions:
             branch_dir=layout.branch_dir,
             blackboard_for=wiring.blackboards,
         )
-        native = tuple(name for name in wiring.native if name != component)
-        sessions = _sessions_over_source(open_sessions, layout.source, component, native)
+        native = tuple(component for component in wiring.native if component != workload.framework)
+        sessions = _sessions_over_source(open_sessions, layout.source, workload.framework, native)
         setup = wiring.setup
         agents = AgentSessions(
             _agent_spec(workload, setup.agent_pack, setup.agent_launch, setup.agent_port, setup.agent_review),
@@ -947,23 +946,22 @@ def _lease_area(wiring: SessionWiring) -> Callable[[str], Path] | None:
 
 
 def _sessions_over_source(
-    open_sessions: Callable[..., ModelSessions], source: Path, component: str, native: tuple[str, ...]
+    open_sessions: Callable[..., ModelSessions], source: Path, framework: str, native: tuple[str, ...]
 ) -> ModelSessions:
-    """The sessions ``open_sessions`` opens over a source base laid out at ``source`` from ``component``, the
-    framework's, aiter and the ``native`` components, or without aiter when the base refuses it: not installed in the
-    image, or installed with an upstream commit
-    :func:`~hyperloom_multibranch.specialist.worktree.installed_upstream` cannot resolve. :func:`peers_on` checked the
-    framework, and the toolbox's build preflight the native checkouts, so a refusal is aiter's. The native components
-    come last: one may lie inside the framework's tree."""
+    """The sessions ``open_sessions`` opens over a source base laid out at ``source`` from ``framework``, aiter and the
+    ``native`` components, or without aiter when the base refuses it: not installed in the image, or installed with an
+    upstream commit :func:`~hyperloom_multibranch.specialist.worktree.installed_upstream` cannot resolve.
+    :func:`peers_on` checked the framework, and the toolbox's build preflight the native checkouts, so a refusal is
+    aiter's. The native components come last: one may lie inside the framework's tree."""
 
     from hyperloom.measure.compile import UnsupportedComponentError
 
     try:
-        return open_sessions(components=(component, AITER, *native))
+        return open_sessions(components=(framework, AITER, *native))
     except UnsupportedComponentError as refused:
         logger.warning("the specialists' source base leaves aiter out, so they cannot change it: %s", refused)
         shutil.rmtree(source)
-        return open_sessions(components=(component, *native))
+        return open_sessions(components=(framework, *native))
 
 
 def _checkout_built(components: tuple[str, ...]) -> tuple[str, ...]:

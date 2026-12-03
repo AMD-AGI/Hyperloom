@@ -58,12 +58,6 @@ def framework_traits(framework: str) -> FrameworkTraits:
     return FRAMEWORK_TRAITS.get(framework, _UNREGISTERED)
 
 
-def framework_component(framework: str) -> str:
-    """The component, as ``COMPONENT_LAYOUTS`` names it, holding the source of ``framework``, a workload's framework:
-    the one of its own name unless its module names another."""
-    return framework_traits(framework).component or framework
-
-
 def prefix_cache_counters() -> tuple[tuple[str, str], ...]:
     """Each framework's :attr:`~FrameworkTraits.prefix_cache_counters`, vLLM's first: a round recording two pairs is
     read by vLLM's."""
@@ -107,7 +101,6 @@ __all__ = [
     "FrameworkTraits",
     "config_override_flags",
     "flag_conflicts",
-    "framework_component",
     "framework_traits",
     "image_components",
     "own_options",

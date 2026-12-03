@@ -32,7 +32,6 @@ from hyperloom_multibranch.contracts.blackboard.records import OpShares
 from hyperloom_multibranch.contracts.blackboard.vocab import LeaseKind
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge, RequestRejected
-from hyperloom_multibranch.frameworks import framework_component
 from hyperloom_multibranch.specialist.agent_onboarding import (
     ROOT_PROFILE_SOURCE,
     START_SECONDS,
@@ -127,7 +126,7 @@ async def run_dossier_pass(start: DossierStart, setup: DossierSetup) -> DossierO
     try:
         await sync_to_commit(setup.repo, start.start_commit, worktree)
         recipe = await setup.repo.read_recipe(start.start_commit)
-        unkept = await asyncio.to_thread(source_unkept, framework_component(setup.spec.framework), recipe)
+        unkept = await asyncio.to_thread(source_unkept, setup.spec.framework, recipe)
     except (WorktreeError, OSError) as error:
         return DossierOutcome(None, None, f"its worktree could not be laid out: {error}")
     seconds = start.deadline - setup.clock()

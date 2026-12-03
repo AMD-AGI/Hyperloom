@@ -24,9 +24,6 @@ class FrameworkTraits:
     #: The server flags a variable of the framework's needs off, by the variable: a server run with the variable set
     #: (to anything but off) runs without them.
     flag_conflicts: ClassVar[Mapping[str, tuple[str, ...]]] = {}
-    #: The component, as ``COMPONENT_LAYOUTS`` names it, holding the framework's own source; ``None`` for the one of
-    #: the framework's own name.
-    component: ClassVar[str | None] = None
     #: The counters of a round's ``kv_metrics.json`` that split the prompt tokens the server looked up in its prefix
     #: cache from those it found there, in that order; ``None`` when it records no such pair.
     prefix_cache_counters: ClassVar[tuple[str, str] | None] = None
