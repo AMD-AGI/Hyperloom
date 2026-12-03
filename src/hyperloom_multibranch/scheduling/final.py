@@ -103,8 +103,9 @@ BELOW_REPRODUCTION_TOLERANCE = "below_reproduction_tolerance"
 #: How far below the root's PRELUDE baseline a candidate's reproduction may measure each user's P50 decode speed
 #: (:data:`~hyperloom.common.perf_metric.DECODE_SPEED_P50`) and still be eligible, under an AgentX objective that guards
 #: decode speed. A bound on the whole chain of commits from the root, fixed here: the guard band
-#: (``HYPERLOOM_PERF_NOISE_PCT``) holds each commit against its parent and does not move it.
-MB_DECODE_SPEED_FLOOR_PCT = 5.0
+#: (``HYPERLOOM_PERF_NOISE_PCT``) holds each commit against its parent and does not move it. The same distance a cold
+#: start may fall below its own record, as the root's baseline is a cold start too.
+MB_DECODE_SPEED_FLOOR_PCT = MB_REPRODUCTION_TOLERANCE_PCT
 #: The refusal of a reproduction whose decode speed measured more than :data:`MB_DECODE_SPEED_FLOOR_PCT` below the
 #: root's baseline, or reported none.
 DECODE_SPEED_BELOW_ROOT = "decode_speed_below_root"
