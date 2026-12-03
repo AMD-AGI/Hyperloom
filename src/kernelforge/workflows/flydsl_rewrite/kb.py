@@ -182,7 +182,7 @@ def scored_speedup(
     case_ms: dict[str, float] | None,
     baseline_case_ms: dict[str, float] | None,
 ) -> float | None:
-    """Speedup on the arena's metric, or ``None`` when the cases cannot be paired.
+    """The equal-weight (arithmetic) mean of per-case speedups, or ``None`` when the cases cannot be paired.
 
     The equal-weight mean over per-case ratios is what grades the run, so it is also what orders a warm-start field
     and what a published record claims. A ratio of the two aggregate times answers a different question and disagrees
@@ -319,7 +319,8 @@ async def try_flydsl_kb_warmstart(
 
     Correctness admits a candidate; a measurement on this task's own driver chooses between the admitted ones, since a
     claim was computed over whatever cases its producing task scored and so cannot order candidates for *this* task.
-    The measurement is scored the way the arena scores, so the candidate adopted here is the one the run is graded on.
+    The measurement is scored as the equal-weight mean of per-case speedups, the score that grades the run, so the
+    candidate adopted here is the one the run is graded on.
     ``warmstart_policy`` bounds the search on both the claim floor and wall time.
 
     Admission is one question a measurement cannot answer for itself: does the artifact expose the builder symbol
