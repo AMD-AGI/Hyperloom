@@ -8,9 +8,9 @@ sends. vLLM takes the dir and the window as ``--profiler-config.*`` flags, and A
 no steps, so its window is the time between ``/start_profile`` and ``/stop_profile``. The layer composes last, so the
 dir it names beats any placeholder an earlier layer carries.
 
-TraceLens-patched servers write their CUDA-graph capture sidecars into ``capture_traces`` and
-``graph_capture_profile`` below the trace dir; :func:`settle_traces` lifts them beside ``torch_trace``, so a reader
-tells a step trace from a sidecar by its directory.
+SGLang (``--enable-profile-cuda-graph``) writes its CUDA-graph capture traces into ``graph_capture_profile`` below the
+trace dir and ATOM (``--mark-trace``) into ``rank_<N>/capture_traces``; :func:`settle_traces` lifts a capture directory
+found directly below ``torch_trace`` beside it, so a reader tells a step trace from a capture by its directory.
 
 Every framework captures only between ``/start_profile`` and ``/stop_profile``; each load's window sends them through
 :func:`server_request` and records what it did as ``profile/capture.json`` (:class:`WindowCapture`). A newer SGLang

@@ -141,7 +141,8 @@ async def trigger_pd_engine_profile(
 
     Each engine worker is reached at its first host on its role's engine port, as the frozen launch is placed on the
     node list; the router writes no GPU traces. ``roles`` limits the call to those roles. A start sends ``output_dir``
-    narrowed to ``<output_dir>/<role>/<worker>`` and ``with_stack`` (``HYPERLOOM_MN_PROFILE_WITH_STACK``, default off);
+    narrowed to ``<output_dir>/<role>/<worker>``, ``with_stack`` (``HYPERLOOM_MN_PROFILE_WITH_STACK``, default off) and
+    the per-step annotations the trace digest splits the trace by;
     in ``steps`` mode (:func:`pd_profile_mode`) it also sends the role's step window, after which each engine closes
     its own window.
 
@@ -170,6 +171,7 @@ async def trigger_pd_engine_profile(
             payload["output_dir"] = worker_dir
         if starting:
             payload["with_stack"] = with_stack
+            payload["detailed_annotations"] = True
         try:
             resp = await client.post(url, json=payload)
             log.info("pd profile %s %s -> %s HTTP %d", role, route, url, resp.status_code)
