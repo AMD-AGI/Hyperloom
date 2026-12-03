@@ -22,6 +22,7 @@ loopback is announced and warned about at start-up.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import logging
@@ -263,9 +264,8 @@ def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
     httpd = InspectorServer((options.host, options.port), watcher)
     _announce(options.host, httpd.server_address[1], session_dir, "replay" if options.watch.replay else "live")
     try:
-        httpd.serve_forever(poll_interval=0.5)
-    except KeyboardInterrupt:
-        pass
+        with contextlib.suppress(KeyboardInterrupt):  # Ctrl-C is how the Inspector is stopped
+            httpd.serve_forever(poll_interval=0.5)
     finally:
         httpd.closing = True
         watcher.stop()

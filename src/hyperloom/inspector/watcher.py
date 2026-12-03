@@ -20,6 +20,7 @@ redacted before it leaves the process.
 from __future__ import annotations
 
 import bisect
+import contextlib
 import glob
 import json
 import logging
@@ -513,9 +514,9 @@ class Watcher:
         """
         if not call_id and not task_id:
             return None
-        path = self.session_dir / _REPORTS_DIR / "trace" / "conversations.jsonl"
+        path = conversations_path(self.session_dir)
         needle = json.dumps(call_id or task_id)
-        try:
+        with contextlib.suppress(FileNotFoundError):  # no conversations recorded yet
             with path.open("r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     if needle not in line:
@@ -526,8 +527,6 @@ class Watcher:
                         continue
                     if isinstance(rec, dict) and _conversation_matches(rec, call_id, task_id, turn):
                         return redact(rec)
-        except FileNotFoundError:
-            pass
         return self._specialist_turn(task_id, turn) if task_id and turn.isdigit() else None
 
     def _specialist_turn(self, task_id: str, turn: str) -> dict | None:

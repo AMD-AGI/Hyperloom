@@ -228,11 +228,10 @@ def test_a_started_session_is_found_from_the_workspace(tmp_path: Path, monkeypat
         producers.write_manifest(session, "/models/Qwen3-8B")
     else:
         producers.new_state().save(session)
-    found = None
     try:
         found = resolve_session_dir(tmp_path)
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError as exc:
+        pytest.fail(contract_message("paths.make_session_dir / SESSION_FILES", "cli.py", str(exc)), pytrace=False)
     assert found == session, contract_message("paths.make_session_dir / SESSION_FILES", "cli.py", f"found {found}")
 
 
