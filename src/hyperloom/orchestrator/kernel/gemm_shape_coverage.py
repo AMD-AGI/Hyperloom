@@ -191,30 +191,29 @@ def write_shapes_json(shapes: Iterable[Shape], destination: Path) -> str:
     return str(destination)
 
 
-# TraceLens has spelled the tensor separator <br>, <br/> and <BR/> over time.
-_BR_SPLIT_RE = re.compile(r"<\s*br\s*/?\s*>", re.IGNORECASE)
 # Tolerate whitespace after the comma ("(1024, 5120)") and any leading token before the tuple.
+_FP4 = "fp4"
 _TRACED_DIMS_RE = re.compile(r"\((\d+)\s*,\s*(\d+)\)")
-# TraceLens renders the dtype right after the dims: "(64,3072) fp8"; dots keep "torch.float8_e4m3fn" whole.
-_TRACED_DTYPE_RE = re.compile(r"\)\s*([A-Za-z][A-Za-z0-9_.]*)")
+# The dtype follows the dims: "(64,3072) c10::Float8_e4m3fn"; dots and colons keep "torch.float8_e4m3fn" whole.
+_TRACED_DTYPE_RE = re.compile(r"\)\s*([A-Za-z][A-Za-z0-9_.:]*(?: [A-Za-z]\w*)?)")
 
 
 def canonical_dtype(raw: str) -> str:
     """Fold a precision name or traced dtype token onto one canonical family.
 
     Both sides of the comparison spell the same dtype many ways: a tuning
-    precision arrives as ``fp8`` / ``mxfp4``, while TraceLens renders whatever
-    the framework reported -- ``fp8_e4m3``, ``e4m3fnuz``, ``fp4x2``,
+    precision arrives as ``fp8`` / ``mxfp4``, while the trace records whatever
+    the framework reported -- ``c10::Float8_e4m3fnuz``, ``fp4x2``,
     ``torch.float16``. Matching the raw strings drops shapes that do belong to
     the tuned precision, so both are folded onto a family first.
 
     Returns "" for anything unrecognised, which callers treat as "do not scope".
     """
-    token = str(raw or "").strip().lower().removeprefix("torch.")
+    token = str(raw or "").strip().lower().removeprefix("torch.").removeprefix("c10::")
     if not token:
         return ""
-    if token.startswith(("fp4", "mxfp4", "float4")) or "e2m1" in token:
-        return "fp4"
+    if token.startswith(("fp4", "mxfp4", "float4")) or "e2m1" in token or token == "unsigned char":
+        return _FP4
     if token.startswith(("fp8", "float8")) or token == "f8" or "e4m3" in token or "e5m2" in token:
         return "fp8"
     if token.startswith(("bf16", "bfloat16")) or token == "b16":
@@ -239,6 +238,9 @@ def _traced_mnk(a_text: str, b_text: str, wanted_dtype: str) -> Shape | None:
     # B is stored either (N,K) or (K,N); pick the orientation whose
     # contracted dim matches K, else keep the legacy first-dim reading.
     N = b0 if b1 == K else (b1 if b0 == K else b0)
+    dtype = _TRACED_DTYPE_RE.search(a_text)
+    if dtype and canonical_dtype(dtype.group(1)) == _FP4:
+        K *= 2  # a packed FP4 element holds two values
     # ``N == 1`` is a matrix-vector head (e.g. a scalar projection), not a
     # tunable GEMM tile; it would otherwise sort first on call count and
     # burn a tuning slot.
@@ -246,35 +248,22 @@ def _traced_mnk(a_text: str, b_text: str, wanted_dtype: str) -> Shape | None:
 
 
 def traced_gemm_shapes(kernel: Mapping[str, Any], *, precision: str = "") -> list[tuple[Shape, int]]:
-    """Return ``(M, N, K)`` with its call count for one ``kernel_candidates.json`` GEMM row.
+    """Return each ``(M, N, K)`` with its call count for one ``kernel_candidates.json`` GEMM row.
 
-    ``precision`` scopes the result to one traced dtype family; empty keeps every dtype.
+    A row's ``input_shapes`` hold one entry per distinct call shape, its tensors in argument order (A and B first) with
+    the calls of that shape. ``precision`` scopes the result to one traced dtype family; empty keeps every dtype.
     """
-    if "gemm" not in str(kernel.get("name", "")).lower():
+    if kernel.get("kernel_category") != "GEMM":
         return []
-    input_shapes = kernel.get("input_shapes", [])
-    if not isinstance(input_shapes, list):
-        return []
-    wanted_dtype = canonical_dtype(precision)
-    entries = [e for e in input_shapes if isinstance(e, dict) and e.get("shape")]
-
-    # Legacy format: one entry carries every tensor, "<br>"-joined.
-    joined: list[tuple[Shape, int]] = []
-    matched_joined = False
-    for entry in entries:
-        parts = [p.strip() for p in _BR_SPLIT_RE.split(str(entry["shape"])) if p.strip()]
-        if len(parts) < 2:
+    found: list[tuple[Shape, int]] = []
+    for entry in kernel.get("input_shapes") or []:
+        inputs = entry.get("inputs") if isinstance(entry, dict) else None
+        if not isinstance(inputs, list) or len(inputs) < 2:
             continue
-        matched_joined = True
-        key = _traced_mnk(parts[0], parts[1], wanted_dtype)
+        key = _traced_mnk(str(inputs[0]), str(inputs[1]), canonical_dtype(precision))
         if key is not None:
-            joined.append((key, int(entry.get("call_num") or 0)))
-    if matched_joined or len(entries) < 2:
-        return joined
-
-    # Current format: one entry per tensor, so A and B are the first two.
-    key = _traced_mnk(str(entries[0]["shape"]), str(entries[1]["shape"]), wanted_dtype)
-    return [] if key is None else [(key, max(int(e.get("call_num") or 0) for e in entries[:2]))]
+            found.append((key, int(entry.get("call_num") or 0)))
+    return found
 
 
 def parse_aiter_shape_lookups(log_text: str) -> tuple[set[Shape], set[Shape]]:

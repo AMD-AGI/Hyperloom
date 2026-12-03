@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import struct
 from pathlib import Path
 from typing import Any
@@ -206,43 +205,6 @@ def _config_architectures(config: dict) -> list[str]:
     if isinstance(arches_raw, str) and arches_raw.strip():
         return [arches_raw.strip()]
     return []
-
-
-# Gemma2 breaks the TraceLens shape-discovery patch under CUDA-graph capture, so callers skip shape-discovery for
-# Gemma2.
-GEMMA2_MODEL_TYPE = "gemma2"
-GEMMA2_ARCHITECTURES = frozenset({"gemma2forcausallm"})
-
-
-# Matches gemma2 / gemma-2 / gemma_2 but not gemma3, gemma25, or notgemma2.
-_GEMMA2_PATH_RE = re.compile(r"(?:^|[-_.])gemma[-_.]?2(?:[-_.]|$)")
-
-
-def _path_looks_like_gemma2(model_path: str) -> bool:
-    """Heuristic Gemma2 detection from the path when config.json is absent."""
-    if not model_path:
-        return False
-    return _GEMMA2_PATH_RE.search(Path(model_path).name.lower()) is not None
-
-
-def _config_is_gemma2(data: dict) -> bool:
-    """True when a parsed config dict declares Gemma2 (top level or text_config)."""
-    for cfg in config_scopes(data):
-        if str(cfg.get("model_type") or "").strip().lower() == GEMMA2_MODEL_TYPE:
-            return True
-        if any(a.lower() in GEMMA2_ARCHITECTURES for a in _config_architectures(cfg)):
-            return True
-    return False
-
-
-def _config_has_model_identity(data: dict) -> bool:
-    """True when the config carries any recognizable model_type/architectures."""
-    for cfg in config_scopes(data):
-        if str(cfg.get("model_type") or "").strip():
-            return True
-        if _config_architectures(cfg):
-            return True
-    return False
 
 
 # Standard HF FP8 quant_method handled by sglang's Fp8LinearMethod.
@@ -566,23 +528,6 @@ def summarize_model_config(model_path: str) -> dict:
         if value:
             out[key] = value
     return out
-
-
-def model_is_gemma2(model_path: str) -> bool:
-    """Best-effort detect a Gemma2 model from config.json (top level or text_config)."""
-    data = load_model_config_dict(model_path)
-    if data is not None:
-        if _config_is_gemma2(data):
-            return True
-        if _config_has_model_identity(data):
-            return False
-    matched = _path_looks_like_gemma2(model_path)
-    if matched and data is None:
-        log.warning(
-            "Gemma2 detected via path heuristic (no readable config.json at %r); shape-discovery skip may be imprecise.",
-            model_path,
-        )
-    return matched
 
 
 def _sparse_kv_block_size(model_path: str) -> int | None:

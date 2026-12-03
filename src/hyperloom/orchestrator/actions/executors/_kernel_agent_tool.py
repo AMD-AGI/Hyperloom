@@ -464,7 +464,7 @@ def _parse_tool_stdout(stdout: str) -> dict[str, Any]:
     # Last: a pretty-printed object opening at the start of a line. A tool that
     # indents its result spans many lines, so neither whole-text nor per-line
     # parsing sees it, and it is exactly the tools with a lot to say that
-    # indent. tracelens_analysis returned a megabyte of hot-kernel analysis this
+    # indent. A trace analysis once returned a megabyte of hot-kernel analysis this
     # way, interleaved with progress chatter and followed by an import banner;
     # every field of it was dropped and the run still reported ``ok``.
     # ``raw_decode`` stops at the end of the object, so trailing noise is fine.

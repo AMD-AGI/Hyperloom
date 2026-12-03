@@ -46,7 +46,6 @@ from .pod_entrypoints import (
     KernelPatchApply,
     _build_kill_single_entrypoint,
     _build_multinode_apply_patch_entrypoint,
-    _build_multinode_apply_tracelens_patch_entrypoint,
     _build_multinode_finalize_patch_entrypoint,
     _build_multinode_kill_entrypoint,
     _build_multinode_launch_entrypoint,
@@ -247,7 +246,6 @@ def _submit_and_collect_pod_json(
 from .commands.infera import (
     _infera_restart_server as _infera_restart_server,
     _infera_kill_inference as _infera_kill_inference,
-    _infera_apply_tracelens_patch as _infera_apply_tracelens_patch,
     _infera_apply_patch as _infera_apply_patch,
     _infera_finalize_patch as _infera_finalize_patch,
     _infera_revert_patch as _infera_revert_patch,
@@ -381,57 +379,6 @@ def cmd_finalize_patch(args: argparse.Namespace) -> int:
         return EXIT_TRANSIENT
     print(json.dumps(parsed, indent=2, sort_keys=True))
     return rc
-
-
-def cmd_apply_tracelens_patch(args: argparse.Namespace) -> int:
-    """Fan out the TraceLens SGLang patch set to every pod via apply_tracelens_patch_multinode.py; multi-node only."""
-    if is_ssh_backed(_load_state()):
-        return _infera_apply_tracelens_patch(args)
-    state = _load_state()
-    head_ip = (state.get("head_pod_ip") or "").strip()
-    if not head_ip:
-        err(
-            "apply-tracelens-patch requires head_pod_ip in state file; the platform hands it over via HYPERLOOM_MN_EXT_HEAD_IP"
-        )
-        return EXIT_CONFIG_ERROR
-
-    tracelens_root = args.tracelens_root or os.environ.get("TRACELENS_ROOT", "").strip()
-    if not tracelens_root:
-        err(
-            "apply-tracelens-patch requires --tracelens-root or "
-            "$TRACELENS_ROOT to point at the TraceLens checkout "
-            "(must be visible from every pod, typically a wekafs path)"
-        )
-        return EXIT_CONFIG_ERROR
-
-    patch_set = getattr(args, "patch_set", None) or ""
-    info(
-        f"apply-tracelens-patch: tracelens_root={tracelens_root!r} version_pin={args.sglang_version_pin!r} "
-        f"patch_set={patch_set or 'pod-gated'!r}"
-    )
-
-    entrypoint = _build_multinode_apply_tracelens_patch_entrypoint(
-        tracelens_root,
-        args.sglang_version_pin or "",
-        patch_set,
-    )
-    rc, parsed, logs = _submit_and_collect_pod_json(
-        state,
-        entrypoint,
-        label="apply-tracelens-patch",
-        poll_interval=args.poll_interval,
-        poll_timeout=_poll_timeout_from_args(args),
-    )
-    if parsed is None:
-        err("apply-tracelens-patch: could not parse per-pod JSON from dashboard logs")
-        if args.print_logs:
-            print(logs)
-        return EXIT_TRANSIENT
-    print(json.dumps(parsed, indent=2, sort_keys=True))
-    # This patcher uses ``applied``/``skipped`` status, so derive the exit code.
-    if parsed.get("status") in ("applied", "skipped"):
-        return EXIT_OK
-    return EXIT_TRANSIENT
 
 
 def _resume_probe_timeout_s() -> int:
@@ -957,44 +904,6 @@ def _add_kernel_patch_parsers(sub: argparse._SubParsersAction) -> None:
     sp.set_defaults(func=cmd_finalize_patch)
 
 
-def _add_apply_tracelens_patch_parser(sub: argparse._SubParsersAction) -> None:
-    """Register the ``apply-tracelens-patch`` subcommand."""
-    # apply-tracelens-patch (multi-node only)
-    sp = sub.add_parser(
-        "apply-tracelens-patch",
-        help=(
-            "fan-out the TraceLens SGLang patch set to every pod; "
-            "multi-node only. Idempotent: skips pods already patched."
-        ),
-    )
-    sp.add_argument(
-        "--tracelens-root",
-        default=None,
-        help=(
-            "absolute path to public TraceLens checkout (must be visible "
-            "from every pod, typically /shared/...). Defaults to "
-            "$TRACELENS_ROOT."
-        ),
-    )
-    sp.add_argument(
-        "--sglang-version-pin",
-        default=None,
-        help=("advisory pin (e.g. '0.5.11'); logged on mismatch with the sglang installed in the pod. Optional."),
-    )
-    sp.add_argument(
-        "--patch-set",
-        choices=("roofline", "graph-capture"),
-        default=None,
-        help=(
-            "patch set every pod applies (the controller's resolved SGLang shape mode). "
-            "Optional; when omitted each pod gates on its own SGLang version."
-        ),
-    )
-    sp.add_argument("--print-logs", action="store_true", help="dump full dashboard job_logs on parse failure")
-    _add_common_poll_flags(sp)
-    sp.set_defaults(func=cmd_apply_tracelens_patch)
-
-
 def _add_install_geak_parser(sub: argparse._SubParsersAction) -> None:
     """Register the ``install-geak`` subcommand."""
     # install-geak (infera only)
@@ -1067,8 +976,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_kill_inference)
 
     _add_kernel_patch_parsers(sub)
-
-    _add_apply_tracelens_patch_parser(sub)
 
     _add_install_geak_parser(sub)
 

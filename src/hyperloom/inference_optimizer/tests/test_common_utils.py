@@ -732,7 +732,7 @@ def test_infera_node_ops_apply_and_revert(tmp_path: Path, monkeypatch: pytest.Mo
     )
 
 
-def test_infera_tracelens_and_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_infera_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import hyperloom.inference_optimizer.multi_node.commands.infera as inf
 
     state = {
@@ -744,26 +744,7 @@ def test_infera_tracelens_and_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_
     }
     saved = _patch_infera_state(monkeypatch, state)
     monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state))
-    monkeypatch.setattr(inf, "read_pod_script", lambda name: f"script:{name}")
     monkeypatch.setattr(inf._mn_cli, "_poll_timeout_from_args", lambda args: 5)
-
-    calls: list[tuple[str, str, str]] = []
-    monkeypatch.setattr(
-        inf._mn_cli,
-        "_infera_ssh_run_script",
-        lambda st, ip, script, **kw: (
-            calls.append((ip, script.interpreter, script.args))
-            or _Completed(returncode=0, stdout='{"status":"applied","per_pod":[{"status":"applied"}]}', stderr="")
-        ),
-    )
-    assert (
-        inf._infera_apply_tracelens_patch(
-            argparse.Namespace(tracelens_root="/tracelens", sglang_version_pin="v1", poll_timeout=5)
-        )
-        == 0
-    )
-    assert calls[0][1] == "/opt/venv/bin/python"
-    assert "--sglang-version-pin v1" in calls[0][2]
 
     monkeypatch.delenv("HYPERLOOM_GEAK_SRC", raising=False)
     monkeypatch.delenv("HYPERLOOM_ROOT", raising=False)
@@ -780,36 +761,6 @@ def test_infera_tracelens_and_geak_install(monkeypatch: pytest.MonkeyPatch, tmp_
     )
     assert inf.cmd_install_geak(argparse.Namespace(geak_src="", poll_timeout=5, print_logs=True)) == 0
     assert saved == []
-
-
-def test_infera_process_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
-    import hyperloom.inference_optimizer.multi_node.commands.infera as inf
-
-    state = {
-        "backend": "infera",
-        "pd_mode": "aggregated",
-        "worker_pod_ips": ["10.0.1.0"],
-        "ssh_key_path": "/tmp/k",
-    }
-    monkeypatch.setattr(inf, "_infera_require_state", lambda: dict(state))
-    assert (
-        inf._infera_apply_tracelens_patch(argparse.Namespace(tracelens_root="", sglang_version_pin="", poll_timeout=1))
-        == inf._mn_cli.EXIT_CONFIG_ERROR
-    )
-
-    monkeypatch.setattr(inf, "read_pod_script", lambda name: f"script:{name}")
-    monkeypatch.setattr(inf._mn_cli, "_poll_timeout_from_args", lambda args: 1)
-    monkeypatch.setattr(
-        inf._mn_cli,
-        "_infera_ssh_run_script",
-        lambda *a, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd=["ssh"], timeout=1)),
-    )
-    assert (
-        inf._infera_apply_tracelens_patch(
-            argparse.Namespace(tracelens_root="/tl", sglang_version_pin="", poll_timeout=1)
-        )
-        == 1
-    )
 
 
 def test_infera_restart_config_and_alive(monkeypatch: pytest.MonkeyPatch) -> None:

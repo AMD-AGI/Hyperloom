@@ -365,7 +365,10 @@ def test_agent_prompt_spells_out_nested_identity_and_evidence_list() -> None:
     assert '"identity": {' in prompt
     assert '"producer": "forge-loop"' in prompt
     assert '"evidence": [{' in prompt
-    assert "inspect it first" in prompt
+    flat = " ".join(prompt.split())
+    assert "inspect it first" in flat
+    assert "locate the editable source behind each kernel yourself" in flat
+    assert "the raw trace it names holds what the digest lacks" in flat
     assert "inspect every" in prompt
     assert "never return no_opportunity solely" in prompt
     assert "<measured|corroborated|inferred>" in prompt
@@ -423,11 +426,11 @@ def test_the_prompt_does_not_talk_a_collective_out_of_being_published() -> None:
     assert "Skip a collective only after" in prompt
 
     # Ranking one prorated row against a fused GEMM is not like-for-like.
-    assert "nccl_summary_total_ms" in prompt
+    assert "Rank a collective on its phase total" in prompt
 
     # Missing shapes are how the evidence arrives, not a defect in it.
     assert "arrive with no shapes" in prompt
-    assert "is not\n    a reason to skip the candidate" in prompt
+    assert "is not a reason to skip the candidate" in " ".join(prompt.split())
 
 
 def test_agent_failure_still_publishes_a_complete_task(tmp_path: Path) -> None:

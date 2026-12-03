@@ -14,12 +14,10 @@ from typing import Any, Mapping, NamedTuple
 import yaml
 
 from hyperloom_common.gpu_card import GpuCard, session_card
-from hyperloom_common.jsonio import read_json
 from hyperloom.common.benchmark_config import BenchmarkPoint, read_benchmark_point
 from hyperloom.common.model_paths import resolve_local_model_dir
 from hyperloom.inference_optimizer import framework_registry
 from hyperloom.inference_optimizer.grid_server_args import server_arg_value
-from hyperloom.inference_optimizer.session import paths
 from hyperloom.inference_optimizer.roofline_model_meta import (
     HIDDEN_SIZE_KEY,
     NUM_HIDDEN_LAYERS_KEY,
@@ -297,21 +295,11 @@ def apply_runtime_dtype(meta: "ModelMeta", rt: RuntimeDtype) -> "ModelMeta":
     )
 
 
-def _measured_peak_tflops(platform: str, precision: str) -> float | None:
-    """The peak TraceLens measured for ``platform`` at ``precision``; ``None`` when its checkout holds none."""
-    spec = read_json(paths.tracelens_arch_json(paths.tracelens_root(), platform), default={}, require_dict=True)
-    peak = (spec.get("max_achievable_tflops") or {}).get(f"matrix_{precision}")
-    return float(peak) if peak else None
-
-
 def _compute_peak(target: ComputeTarget) -> tuple[float, str]:
-    """Per-GPU ``(TFLOPS, convention)``: TraceLens' measured peak, else the card's vendor peak, else ``(0.0, "unknown")``."""
+    """Per-GPU ``(TFLOPS, convention)``: the card's vendor peak, else ``(0.0, "unknown")``."""
     precision = _PRECISION_TAGS.get(target.precision_tag.strip().lower())
     if precision is None:
         return 0.0, "unknown"
-    achievable = _measured_peak_tflops(target.platform, precision)
-    if achievable is not None:
-        return achievable, "achievable"
     vendor = target.card.peak_tflops(precision) if target.card is not None else None
     return (vendor, "vendor") if vendor else (0.0, "unknown")
 
@@ -344,11 +332,9 @@ class DecodeShape:
 
 @dataclass(frozen=True)
 class ComputeTarget:
-    """The GPUs a ceiling is resolved for: the card, the label that names its TraceLens arch JSON, how many serve the
-    model, and the TFLOPS precision."""
+    """The GPUs a ceiling is resolved for: the card, how many serve the model, and the TFLOPS precision."""
 
     card: GpuCard | None
-    platform: str
     num_gpus: int
     precision_tag: str
 
@@ -599,7 +585,6 @@ def _compute_diffusion_breakdown_from_state(state: Any, runtime: RuntimeWorkload
             cmp_img_s = compute_diffusion_compute_img_per_sec(
                 ComputeTarget(
                     card=runtime.card,
-                    platform=runtime.gpu_type,
                     num_gpus=runtime.tp,
                     precision_tag=runtime.precision or "bf16",
                 ),
@@ -644,7 +629,6 @@ def compute_roofline_breakdown_from_state(
     meta = apply_runtime_dtype(meta, rt)
     target = ComputeTarget(
         card=runtime.card,
-        platform=runtime.gpu_type,
         num_gpus=runtime.tp,
         precision_tag=rt.compute_precision_tag or runtime.precision or "bf16",
     )
@@ -680,11 +664,11 @@ def compute_roofline_breakdown_from_state(
     return legacy
 
 
-# TraceLens PerfModel per-op (bottom-up) roofline breakdown.
+# PerfModel per-op (bottom-up) roofline breakdown.
 
+#: Sessions recorded before vendor peaks were used everywhere can carry the ``achievable`` convention.
 _COMPUTE_PEAK_SOURCES = {
-    "achievable": "TraceLens arch JSON (max-achievable sustained)",
-    "vendor": "the card's vendor dense peak (no TraceLens arch JSON peak for the label)",
+    "vendor": "the card's vendor dense peak",
     "unknown": "unavailable",
 }
 
@@ -720,7 +704,7 @@ def _fused_moe_flops(shape: _MoeShape) -> float:
 
 
 def _fused_moe_bytes(shape: _MoeShape, *, weight_bpe: float, act_bpe: float | None = None) -> float:
-    """HBM bytes for one gated SwiGLU MoE forward using the coupon-collector active-expert count, inlined from TraceLens FusedMoE.bytes_func."""
+    """HBM bytes for one gated SwiGLU MoE forward using the coupon-collector active-expert count."""
     if act_bpe is None:
         act_bpe = weight_bpe
     M, K, N, num_experts, topk = shape.M, shape.K, shape.N, shape.num_experts, shape.topk
@@ -735,7 +719,7 @@ def _fused_moe_bytes(shape: _MoeShape, *, weight_bpe: float, act_bpe: float | No
 
 @_dc.dataclass(frozen=True)
 class OpBreakdown:
-    """Per-operator roofline result from TraceLens PerfModel."""
+    """Per-operator roofline result from the PerfModel."""
 
     name: str
     flops: float  # total FLOPs across all layers
@@ -762,7 +746,7 @@ def _repeated_op_row(name: str, fl: float, by: float, rep: int, timing: tuple[fl
 
 @_dc.dataclass(frozen=True)
 class PerfModelBreakdown:
-    """Bottom-up per-op roofline breakdown via TraceLens PerfModel."""
+    """Bottom-up per-op roofline breakdown via the PerfModel."""
 
     decode_tok_per_s: float
     prefill_tok_per_s: float
@@ -771,7 +755,7 @@ class PerfModelBreakdown:
     ops: list[OpBreakdown]
     bound_kind: str  # "compute" | "memory" | "unknown"
     hbm_bw_gbps: float
-    peak_achievable_tflops: float
+    peak_tflops: float
 
 
 def _gemm_flops(*, M: int, N: int, K: int) -> float:
@@ -946,5 +930,5 @@ def compute_roofline_from_perfmodel(
         ops=ops_dec,
         bound_kind="memory" if t_dec_mem >= t_dec_cmp else "compute",
         hbm_bw_gbps=bw_gbps,
-        peak_achievable_tflops=f_peak_tflops,
+        peak_tflops=f_peak_tflops,
     )

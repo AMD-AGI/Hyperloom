@@ -898,15 +898,10 @@ def test_roofline_watermark_ratio():
 _TRACE = "/runs/roofline/t/torch_trace/rank0.trace.json.gz"
 _PROFILED = {"status": "succeeded", "main_trace_path": _TRACE, "workspace": "/runs/roofline/t"}
 _ANALYSED = {"status": "ok", "hot_kernels": [], "trace_health_warnings": []}
-_SPLIT_FAILED = {
-    "status": "failed",
-    "error": "RuntimeError: trace_split_no_steady_state: TraceLens splitter produced no steady-state chunks; "
-    "refusing to run TraceLens analysis on the raw trace",
-}
 _ANALYSIS_TIMED_OUT = {
     "status": "failed",
     "error_class": "subprocess_timeout",
-    "error": "TimeoutExpired after 3600s: python tracelens_analysis.py",
+    "error": "TimeoutExpired after 3600s",
 }
 _NO_TRACE_FILES = {
     "status": "failed",
@@ -921,7 +916,6 @@ _TRANSIENT = {
 
 #: (profile result, trace analysis result) of a roofline whose failure recurs on the same configuration.
 _DETERMINISTIC_FAILURES = {
-    "trace_split_no_steady_state": (_PROFILED, _SPLIT_FAILED),
     "analysis_timeout": (_PROFILED, _ANALYSIS_TIMED_OUT),
 }
 
@@ -987,7 +981,7 @@ async def test_a_keep_re_arms_the_roofline_that_failed(coord: Coordinator):
     """A new recipe is a new input: the failure on the old one says nothing about it."""
     state = coord.shared_state
     state.current_best = {"action": "baseline", "tput": 100.0}
-    await _fail_prelude_roofline(coord, _PROFILED, _SPLIT_FAILED)
+    await _fail_prelude_roofline(coord, _PROFILED, _ANALYSIS_TIMED_OUT)
 
     state.current_best = {"action": "explore", "tput": 110.0, "extra_server_args": "--chunked-prefill-size 8192"}
     state.working_recipe_generation += 1
@@ -1026,7 +1020,7 @@ async def test_a_failed_baseline_arm_does_not_block_a_current_best_that_moved_of
     state = coord.shared_state
     state.current_best = {"action": "replay_warm_recipe", "tput": 120.0, "extra_server_args": "--enable-dp-attention"}
     state.working_recipe_generation = 1
-    await _fail_prelude_roofline(coord, _PROFILED, _SPLIT_FAILED)
+    await _fail_prelude_roofline(coord, _PROFILED, _ANALYSIS_TIMED_OUT)
 
     assert await coord.phase_prelude.enqueue_internal_analysis_task(reason="cycle_start") is not None
 

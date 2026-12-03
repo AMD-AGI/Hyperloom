@@ -141,7 +141,7 @@ _PROBE = textwrap.dedent(
     from hyperloom.measure.runner import run
     from hyperloom.sandbox import card_occupancy, templates
     from hyperloom_multibranch.toolbox import acceptance, hosted_executor, mcp_tools
-    from hyperloom_multibranch.toolbox.tools import tracelens_report
+    from hyperloom_multibranch.toolbox.tools import trace
 
     out = {
         "signature": [pattern.pattern for rule in failure_signature._RULES for pattern in rule.patterns],
@@ -155,7 +155,7 @@ _PROBE = textwrap.dedent(
         "context": [eval_context.EVAL_CONTEXT_ENV, eval_context.CONTEXT_FLAGS],
         "reason": acceptance.ONLINE_TUNING_REASON,
         "tool": mcp_tools._PUT_KERNEL_ARTIFACT["properties"]["env"]["description"],
-        "hints": [tracelens_report.SPLIT_HINTS, tracelens_report.WORKLOAD_HINTS],
+        "hints": [trace.WORKLOAD_HINTS],
         "blocked": sorted(env_safety.BLOCKED_EXTERNAL_ENV_NAMES),
         "reserved": sorted(templates.RESERVED_ENV_NAMES),
         "rocr": visible_devices.ROCR_LEVEL_VARS[0],
@@ -243,7 +243,7 @@ def test_tunableop_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
 
 
 def test_inferencex_env_names_are_read_from_the_owner(probe: dict[str, Any]) -> None:
-    """InferenceX's variables: surface, points, local backend, splitter hints, block list, GPU and load readers."""
+    """InferenceX's variables: surface, points, local backend, workload hints, block list, GPU and load readers."""
     surface = probe["surface"]
     assert surface[0] == [
         "ENV_ISL",
@@ -259,7 +259,7 @@ def test_inferencex_env_names_are_read_from_the_owner(probe: dict[str, Any]) -> 
         ["envs.ENV_OSL"],
     ]
     assert probe["local"] == [["ENV_NUM_PROMPTS", "ENV_RUN_EVAL"], ["ENV_RUN_EVAL"], ["ENV_EVAL_ONLY", "ENV_RUN_EVAL"]]
-    assert [hint[2] for hint in probe["hints"][1]] == ["ENV_CONC", "ENV_OSL", "ENV_RANDOM_RANGE_RATIO", "ENV_ISL"]
+    assert [hint[1] for hint in probe["hints"][0]] == ["ENV_CONC", "ENV_ISL", "ENV_OSL"]
     assert {"ENV_TP", "ENV_EP", "ENV_CONC", "ENV_ISL", "ENV_OSL", "ENV_MAX_MODEL_LEN", "ENV_RUN_EVAL"} <= set(
         probe["blocked"]
     )

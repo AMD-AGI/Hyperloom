@@ -14,9 +14,7 @@ import pytest
 from hyperloom.inference_optimizer.breakdown.recorder.event_sink import EventSink
 from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
     ANALYSIS_ATTEMPT_INITIAL,
-    ANALYSIS_ATTEMPT_N26_RETRY,
     PRODUCER,
-    PROFILE_ATTEMPT_COMPUTE_BOUND,
     PROFILE_ATTEMPT_INITIAL,
     AnalysisRunOutcome,
     ProfileRunOutcome,
@@ -35,7 +33,9 @@ from hyperloom.orchestrator.actions.executors.profile import (
     _TraceProbe,
     _build_trace_validate,
 )
-from hyperloom.orchestrator.actions.executors.trace_analyze import _analysis_steady_state
+
+#: The reason a test gives a second attempt of one half; the recorder rows any reason it is given.
+_SECOND_ATTEMPT = "second_attempt"
 
 
 @pytest.fixture(autouse=True)
@@ -89,20 +89,18 @@ def _profile_result(**overrides: Any) -> dict[str, Any]:
 def _ta_result(**overrides: Any) -> dict[str, Any]:
     result: dict[str, Any] = {
         "status": "ok",
-        "run_id": "tl-1",
-        "orchestrator_mode": "claude_agent_sdk",
-        "hot_kernels": [{"name": "gemm", "gpu_time_us": 10.0, "gpu_pct": 50.0, "count": 2}],
+        "hot_kernels": [
+            {
+                "name": "gemm",
+                "op": "aten::mm",
+                "kernel_category": "GEMM",
+                "duration_us": 10.0,
+                "gpu_pct": 50.0,
+                "call_count": 2,
+            }
+        ],
         "trace_health_warnings": [],
-        "analysis_meta": {
-            "route": "agent",
-            "tool": "tracelens",
-            "steady_state": {"requested_mode": "decode_only"},
-            "preflight": {"trace_input_type": "file", "trace_file_count": 1},
-            "split": {"chunks_extracted": 3},
-            "selection": {"selected_chunk": "decode_only_steady_state_0.json.gz"},
-            "steps": [{"step_id": "discover_inputs", "order": 1, "status": "ok"}],
-            "route_ext": {},
-        },
+        "analysis_meta": {"tool": "trace_digest", "trace_input": "/w/traces/a.gz", "duration_sec": 4.2},
     }
     result.update(overrides)
     return result
@@ -198,7 +196,7 @@ def _validate(**overrides: Any) -> dict[str, Any]:
         "probe_version": "selfcert-1.0.0",
         "probe_status": "ok",
         "verdict": {
-            "usable_by": ["tracelens"],
+            "usable_by": ["trace_digest"],
             "decode_conclusions_valid": True,
             "silently_wrong": False,
             "severity": "ok",
@@ -209,7 +207,7 @@ def _validate(**overrides: Any) -> dict[str, Any]:
         },
         "trace_dir_level": {
             "selected_role": "source",
-            "file_count_by_role": {"source": 1, "capture_sidecar": 3, "split_chunk": 0},
+            "file_count_by_role": {"source": 1, "capture_sidecar": 3},
             "candidates": [{"path": f"/w/t/{i}.json", "bytes": 10, "role": "source"} for i in range(40)],
             "capture_sidecar_probe": {
                 "files_present": 3,
@@ -305,68 +303,6 @@ def test_selfcert_scalars_reach_the_event_and_the_tables_do_not(tmp_path: Path) 
     assert "capture_traces/bs_" not in flat
 
 
-def test_an_attempt_that_produced_no_trace_still_carries_its_patch_state(tmp_path: Path) -> None:
-    """Patch facts cannot live in the certificate: the attempts whose patching is in question produce none."""
-    recorder = _recorder()
-    recorder.begin()
-    recorder.end_profile_run(
-        recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
-        ProfileRunOutcome(
-            status="failed",
-            disable_cuda_graph=False,
-            profile_result=None,
-            failure={"stage": "profile", "error_class": "RuntimeError", "message": "boom"},
-            instrumentation={
-                "check_id": "instrumentation_preflight",
-                "status": "failed",
-                "detail": {
-                    "tracelens_patch_status": "unavailable",
-                    "degraded_reason": "tracelens_runtime_patch_unavailable",
-                    "patchers": {"benchmark_lib": True, "benchmark_serving": False},
-                    "failed_patchers": ["benchmark_serving"],
-                },
-            },
-        ),
-    )
-    recorder.finish_failed(phase="profile", message="boom")
-
-    run = _actions(tmp_path)[0]["profile"]["runs"][0]
-    assert run["validate"] == {}, "no trace was produced, so there is no certificate"
-    assert run["instrumentation"]["status"] == "failed"
-    assert run["instrumentation"]["detail"]["failed_patchers"] == ["benchmark_serving"]
-    assert run["instrumentation"]["detail"]["tracelens_patch_status"] == "unavailable"
-
-
-def test_a_successful_attempt_records_the_patchers_that_worked(tmp_path: Path) -> None:
-    """A patch that succeeded used to write nothing, making "fine" and "nobody looked" the same record."""
-    recorder = _recorder()
-    recorder.begin()
-    recorder.end_profile_run(
-        recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL),
-        ProfileRunOutcome(
-            status="succeeded",
-            disable_cuda_graph=False,
-            profile_result=_profile_result(trace_validate=_validate()),
-            instrumentation={
-                "check_id": "instrumentation_preflight",
-                "status": "passed",
-                "detail": {
-                    "tracelens_patch_status": "ok",
-                    "degraded_reason": "",
-                    "patchers": {"benchmark_lib": True, "benchmark_serving": True},
-                    "failed_patchers": [],
-                },
-            },
-        ),
-    )
-    recorder.finish_failed(phase="analysis", message="stop")
-
-    detail = _actions(tmp_path)[0]["profile"]["runs"][0]["instrumentation"]["detail"]
-    assert detail["tracelens_patch_status"] == "ok"
-    assert detail["patchers"] == {"benchmark_lib": True, "benchmark_serving": True}
-    assert detail["failed_patchers"] == []
-
-
 def test_profile_runs_collapse_into_one_action(tmp_path: Path) -> None:
     recorder = _recorder(reason="kernel_followup")
     recorder.begin()
@@ -380,7 +316,7 @@ def test_profile_runs_collapse_into_one_action(tmp_path: Path) -> None:
         ),
     )
     recorder.end_profile_run(
-        recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_COMPUTE_BOUND),
+        recorder.begin_profile_run(attempt_reason=_SECOND_ATTEMPT),
         ProfileRunOutcome(status="succeeded", disable_cuda_graph=True, profile_result=_profile_result()),
     )
     recorder.adopt_profile_run(run_index=2, profile_result=_profile_result(), params={"reason": "kernel_followup"})
@@ -400,7 +336,7 @@ def test_profile_runs_collapse_into_one_action(tmp_path: Path) -> None:
     assert profile["attempt_count"] == 2
     assert [row["attempt_reason"] for row in profile["runs"]] == [
         PROFILE_ATTEMPT_INITIAL,
-        PROFILE_ATTEMPT_COMPUTE_BOUND,
+        _SECOND_ATTEMPT,
     ]
     assert [row["effective"] for row in profile["runs"]] == [False, True]
     assert profile["effective_run_index"] == 2
@@ -419,7 +355,7 @@ def test_the_recorder_numbers_each_half_and_times_each_run_from_its_begin(tmp_pa
 
     first_profile = recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_INITIAL)
     first_analysis = recorder.begin_analysis_run(attempt_reason=ANALYSIS_ATTEMPT_INITIAL)
-    second_analysis = recorder.begin_analysis_run(attempt_reason=ANALYSIS_ATTEMPT_N26_RETRY)
+    second_analysis = recorder.begin_analysis_run(attempt_reason=_SECOND_ATTEMPT)
     assert (first_profile, first_analysis, second_analysis) == (1, 1, 2)
     recorder.end_analysis_run(second_analysis, AnalysisRunOutcome(status="succeeded", trace_input="/w/traces/a.gz"))
     recorder.end_profile_run(first_profile, ProfileRunOutcome(status="succeeded", disable_cuda_graph=False))
@@ -435,7 +371,7 @@ def test_the_recorder_numbers_each_half_and_times_each_run_from_its_begin(tmp_pa
     )
     assert (analysis_run["run_index"], analysis_run["attempt_reason"], analysis_run["start_time"]) == (
         2,
-        ANALYSIS_ATTEMPT_N26_RETRY,
+        _SECOND_ATTEMPT,
         "2026-01-01T00:00:02+00:00",
     )
     assert analysis_run["end_time"] == "2026-01-01T00:00:03+00:00"
@@ -452,18 +388,13 @@ def test_analysis_retry_keeps_both_runs_and_one_conclusion(tmp_path: Path) -> No
             status="failed",
             trace_input="/w/traces/a.gz",
             ta_result=_ta_result(status="failed"),
-            failure={"stage": "trace_analyze", "error_class": "", "message": "steady_state_chunk_low_quality"},
+            failure={"stage": "trace_analyze", "error_class": "", "message": "trace_unreadable"},
         ),
     )
-    retried = _ta_result(n26_auto_retry={"applied": True, "from_mode": "mixed", "to_mode": "decode_only"})
+    retried = _ta_result()
     recorder.end_analysis_run(
-        recorder.begin_analysis_run(attempt_reason=ANALYSIS_ATTEMPT_N26_RETRY),
-        AnalysisRunOutcome(
-            status="succeeded",
-            trace_input="/w/traces/a.gz",
-            requested_steady_state_mode="decode_only",
-            ta_result=retried,
-        ),
+        recorder.begin_analysis_run(attempt_reason=_SECOND_ATTEMPT),
+        AnalysisRunOutcome(status="succeeded", trace_input="/w/traces/a.gz", ta_result=retried),
     )
     recorder.adopt_analysis_run(run_index=2, ta_result=retried, trace_input="/w/traces/a.gz")
     recorder.finish_succeeded(
@@ -480,18 +411,24 @@ def test_analysis_retry_keeps_both_runs_and_one_conclusion(tmp_path: Path) -> No
     assert analysis["attempt_count"] == 2
     assert analysis["effective_run_index"] == 2
     assert [row["effective"] for row in analysis["runs"]] == [False, True]
-    assert analysis["n26_auto_retry"]["to_mode"] == "decode_only"
     effective = analysis["effective_run"]
-    assert effective["route"] == "agent"
-    assert effective["tool"] == "tracelens"
+    assert effective["tool"] == "trace_digest"
+    assert effective["duration_sec"] == 4.2
     assert effective["hot_kernels"]["count"] == 1
-    assert effective["preflight"]["trace_file_count"] == 1
+    assert effective["hot_kernels"]["top"][0] == {
+        "name": "gemm",
+        "op_name": "aten::mm",
+        "category": "GEMM",
+        "gpu_time_us": 10.0,
+        "gpu_pct": 50.0,
+        "count": 2,
+    }
 
 
 def test_failed_action_names_the_failing_substep(tmp_path: Path) -> None:
     recorder = _recorder(reason="prelude_initial")
     recorder.begin()
-    recorder.finish_failed(phase="trace_analyze", message="splitter produced no steady-state chunks")
+    recorder.finish_failed(phase="trace_analyze", message="the trace holds no GPU kernels")
 
     event = _roofline_events(tmp_path)[0]
     assert event["status"] == "failed"
@@ -599,14 +536,12 @@ def test_degraded_when_the_analysis_is_degraded(tmp_path: Path, analysis_degrade
 
 
 def _write_sidecar(session_dir: Path, **overrides: Any) -> str:
-    """Write a kernel-roofline sidecar the way the analyzer subprocess does."""
+    """Write a kernel-roofline sidecar the way the analyzer does."""
     import json
 
     payload: dict[str, Any] = {
-        "schema_version": "1",
-        "source": "tracelens_analysis",
+        "source": "trace_digest",
         "trace_input": "/w/traces/a.gz",
-        "trace_input_type": "file",
         "analysis_md_path": "/w/reports/analysis.md",
         "kernel_candidates_path": "/w/reports/candidates.json",
         "kernels": [
@@ -618,11 +553,9 @@ def _write_sidecar(session_dir: Path, **overrides: Any) -> str:
                 "call_count": 900,
                 "kernel_category": "norm",
                 "bound_type": "memory",
-                "arithmetic_intensity": 0.5,
+                "flops_per_byte": 0.5,
                 "efficiency_percent": 3.0,
-                "bandwidth_utilization_pct": 41.0,
-                "recommended_actions": ["fuse"],
-                "roofline_source": "analytical",
+                "reusable_native_kernel": False,
             },
             {
                 "kernel_id": "k-hot",
@@ -632,11 +565,9 @@ def _write_sidecar(session_dir: Path, **overrides: Any) -> str:
                 "call_count": 120,
                 "kernel_category": "gemm",
                 "bound_type": "compute",
-                "arithmetic_intensity": 180.0,
+                "flops_per_byte": 180.0,
                 "efficiency_percent": 78.0,
-                "compute_utilization_pct": 77.5,
                 "reusable_native_kernel": True,
-                "roofline_source": "analytical",
             },
         ],
     }
@@ -660,7 +591,7 @@ def test_the_action_carries_the_per_kernel_roofline_table(tmp_path: Path) -> Non
     )
 
     table = _actions(tmp_path)[0]["kernel_roofline"]
-    assert table["source"] == "tracelens_analysis"
+    assert table["source"] == "trace_digest"
     assert table["kernel_count"] == 2
     assert table["truncated"] is False
     # Ranked by GPU share, so the reader meets the expensive kernel first.
@@ -676,7 +607,7 @@ def test_the_action_carries_the_per_kernel_roofline_table(tmp_path: Path) -> Non
     # and exactly what a reader is hunting: 4% of the GPU at 3% efficiency.
     assert cheap["bound_type"] == "memory"
     assert cheap["efficiency_percent"] == 3.0
-    assert cheap["recommended_actions"] == ["fuse"]
+    assert cheap["reusable_native_kernel"] is False
 
 
 def test_a_missing_sidecar_does_not_fail_a_run_that_succeeded(tmp_path: Path) -> None:
@@ -800,15 +731,6 @@ def test_trace_file_summary_stays_bounded_on_multi_rank() -> None:
     assert summary["files_by_rank"]["3"] == 53
 
 
-def test_steady_state_reports_the_split_chunk_selection() -> None:
-    steady = _analysis_steady_state(
-        {"run_meta": {"selection": {"selected_chunk": "decode_only_steady_state_0.json.gz"}}},
-        requested_mode="decode_only",
-    )
-    assert steady["selected"]["selected_chunk"].startswith("decode_only")
-    assert steady["fell_back_to_full_trace"] is False
-
-
 def _certificate(*, density: dict[str, Any], verdict: dict[str, Any], rank_count: int = 1) -> dict[str, Any]:
     """A probe record reduced to the fields the validation block reads."""
     return {
@@ -840,14 +762,14 @@ def test_trace_validate_keeps_the_two_verdict_axes_apart() -> None:
                     "graph_under_recorded": True,
                 },
                 verdict={
-                    "usable_by": ["tracelens"],
+                    "usable_by": ["trace_digest"],
                     "decode_conclusions_valid": False,
                     "silently_wrong": True,
                 },
             ),
         ),
     )
-    assert out["verdict"]["usable_by"] == ["tracelens"]
+    assert out["verdict"]["usable_by"] == ["trace_digest"]
     assert out["verdict"]["decode_conclusions_valid"] is False
     assert out["verdict"]["silently_wrong"] is True
     assert out["probe_status"] == "ok"
@@ -876,7 +798,7 @@ def test_eager_capture_skips_coverage_instead_of_failing_it() -> None:
                     "graph_under_recorded": False,
                 },
                 verdict={
-                    "usable_by": ["tracelens"],
+                    "usable_by": ["trace_digest"],
                     "decode_conclusions_valid": True,
                     "silently_wrong": False,
                 },
@@ -896,7 +818,7 @@ def test_tensor_parallel_capture_reports_the_uncertified_ranks() -> None:
             "sglang",
             certificate=_certificate(
                 density={"graph_mode": True, "graph_under_recorded": False},
-                verdict={"usable_by": ["tracelens"], "decode_conclusions_valid": True, "silently_wrong": False},
+                verdict={"usable_by": ["trace_digest"], "decode_conclusions_valid": True, "silently_wrong": False},
                 rank_count=8,
             ),
         ),
@@ -938,14 +860,14 @@ def test_validate_lands_per_profile_attempt(tmp_path: Path) -> None:
         ),
     )
     recorder.end_profile_run(
-        recorder.begin_profile_run(attempt_reason=PROFILE_ATTEMPT_COMPUTE_BOUND),
+        recorder.begin_profile_run(attempt_reason=_SECOND_ATTEMPT),
         ProfileRunOutcome(
             status="succeeded",
             disable_cuda_graph=False,
             profile_result=_profile_result(
                 trace_validate={
                     "verdict": {
-                        "usable_by": ["tracelens"],
+                        "usable_by": ["trace_digest"],
                         "decode_conclusions_valid": True,
                         "silently_wrong": False,
                     },
@@ -961,7 +883,7 @@ def test_validate_lands_per_profile_attempt(tmp_path: Path) -> None:
     runs = _actions(tmp_path)[0]["profile"]["runs"]
     assert runs[0]["validate"]["usable_by"] == []
     assert runs[0]["validate"]["failed_check_ids"] == [CHECK_TRACE_HAS_OPS]
-    assert runs[1]["validate"]["usable_by"] == ["tracelens"]
+    assert runs[1]["validate"]["usable_by"] == ["trace_digest"]
     assert runs[1]["validate"]["decode_conclusions_valid"] is True
     assert runs[1]["validate"]["failed_check_ids"] == []
 
@@ -1004,22 +926,6 @@ def test_crash_does_not_overwrite_a_closed_action(tmp_path: Path) -> None:
     event = _roofline_events(tmp_path)[0]
     assert event["status"] == "succeeded"
     assert event["ext"]["actions"][0]["failure"] is None
-
-
-def test_open_ended_route_ext_is_size_capped(tmp_path: Path) -> None:
-    recorder = _recorder(reason="kernel_followup")
-    recorder.begin()
-    bloated = _ta_result()
-    bloated["analysis_meta"]["route_ext"] = {
-        "attribution": {f"kernel_{index}": {"share": 0.001, "note": "x" * 200} for index in range(500)},
-        "rank_count": 8,
-    }
-    recorder.adopt_analysis_run(run_index=1, ta_result=bloated, trace_input="/w/traces/a.gz")
-    _succeed(recorder)
-
-    route_ext = _actions(tmp_path)[0]["analysis"]["effective_run"]["route_ext"]
-    assert route_ext["omitted"] is True
-    assert route_ext["keys"] == ["attribution", "rank_count"]
 
 
 def test_no_sink_records_nothing(tmp_path: Path) -> None:
