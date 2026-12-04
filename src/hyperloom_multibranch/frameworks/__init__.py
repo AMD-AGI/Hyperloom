@@ -18,7 +18,7 @@ reads every launch as vLLM reads its words first, from :mod:`.vllm`."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import PurePath
+from pathlib import PurePath, PurePosixPath
 
 from hyperloom_multibranch.frameworks.atom import ATOM
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
@@ -82,6 +82,13 @@ def image_components() -> dict[str, FrameworkTraits]:
     }
 
 
+def image_aiter_configs() -> tuple[PurePosixPath, ...]:
+    """Where every framework's images keep aiter's default tables outside the installed aiter."""
+    return tuple(
+        framework.image_aiter_configs for framework in FRAMEWORK_TRAITS.values() if framework.image_aiter_configs
+    )
+
+
 def weight_precision_flags() -> dict[str, tuple[str, ...]]:
     """The server flags that set the served weights' precision, by the name a change of one is reported under, each
     with every framework's spellings of it."""
@@ -109,6 +116,7 @@ __all__ = [
     "config_override_flags",
     "flag_conflicts",
     "framework_traits",
+    "image_aiter_configs",
     "image_components",
     "own_options",
     "prefix_cache_counters",

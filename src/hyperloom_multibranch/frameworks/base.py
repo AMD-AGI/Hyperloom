@@ -8,7 +8,7 @@ that."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 from types import MappingProxyType
 from typing import ClassVar
 
@@ -37,6 +37,9 @@ class FrameworkTraits:
     #: The distribution an image installs the framework's package as, whose record names :attr:`image_component`'s
     #: upstream commit; ``None`` for none.
     distribution: ClassVar[str | None] = None
+    #: Where the framework's images keep aiter's default tables outside the installed aiter; ``None`` where they keep
+    #: none.
+    image_aiter_configs: ClassVar[PurePosixPath | None] = None
     #: Where the framework's images keep the checkout its package is installed from; ``None`` where they keep none.
     image_checkout: ClassVar[Path | None] = None
     #: The variable naming :attr:`image_component`'s upstream commit for an image that names none.

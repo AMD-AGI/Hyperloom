@@ -8,8 +8,9 @@ checkout they install SGLang from."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path, PurePath
+from pathlib import Path, PurePath, PurePosixPath
 
+from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS
 from hyperloom.sandbox.local_sandbox import SGLANG_JIT_CACHE_ENV
 from hyperloom_multibranch.frameworks.base import FrameworkTraits
 from inference_suite.frameworks import Framework
@@ -34,6 +35,7 @@ class SGLang(FrameworkTraits):
     image_component = IMAGE_COMPONENT
     distribution = Framework.SGLANG.value
     image_checkout = IMAGE_CHECKOUT
+    image_aiter_configs = PurePosixPath(SGLANG_IMAGE_AITER_CONFIGS)
     commit_env = COMMIT_ENV
 
     # SGLang looks every prompt token up.

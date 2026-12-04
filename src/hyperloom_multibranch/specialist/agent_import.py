@@ -44,7 +44,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
-from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS, TUNABLEOP_TABLE_ENV
+from hyperloom.common.outside_facts import TUNABLEOP_TABLE_ENV
 from hyperloom.contracts.recipe import (
     ComponentChange,
     ConfigDelta,
@@ -57,7 +57,7 @@ from hyperloom.contracts.recipe import (
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.framework.tables import AITER_VARIABLE_PREFIX
 from hyperloom.measure.surface import measurement_envs
-from hyperloom_multibranch.frameworks import flag_conflicts
+from hyperloom_multibranch.frameworks import flag_conflicts, image_aiter_configs
 from hyperloom_multibranch.specialist.agent_manifest import ConfigSource, read_field
 from hyperloom_multibranch.specialist.component_agent import eval_envs
 from hyperloom_multibranch.specialist.worktree import Upstream
@@ -86,11 +86,11 @@ OFF_VALUES = frozenset({"", "0", "false", "False", "FALSE", "off", "no"})
 
 
 def _image_tables() -> tuple[PurePosixPath, ...]:
-    """Where the image keeps aiter's default tables: the installed aiter's (a vLLM image's site-packages) and an SGLang
-    image's, either of which a keep's aiter variable may name."""
+    """Where the image keeps aiter's default tables: the installed aiter's (a vLLM image's site-packages) and those a
+    framework's images keep elsewhere, any of which a keep's aiter variable may name."""
 
     installed = PurePosixPath(image_configs().as_posix())
-    return tuple(dict.fromkeys((installed, PurePosixPath(SGLANG_IMAGE_AITER_CONFIGS))))
+    return tuple(dict.fromkeys((installed, *image_aiter_configs())))
 
 
 @dataclass(frozen=True)
