@@ -31,6 +31,8 @@ DIST_INIT_PORT = 20000
 ATOM_HANDSHAKE_PORT = 6301
 ATOM_DP_MASTER_PORT = 29500
 ATOM_DP_BASE_PORT = 29501
+#: The flag whose value the launcher takes as a disaggregated launch's KV transfer backend.
+TRANSFER_BACKEND_FLAG = "disaggregation-transfer-backend"
 #: Shell that appends ``--disaggregation-ib-device`` when the host names its RDMA devices in ``HL_IB_DEVICE``.
 IB_DEVICE_TAIL = '${HL_IB_DEVICE:+--disaggregation-ib-device "$HL_IB_DEVICE"}'
 _PYTHON = "python3"
@@ -161,7 +163,8 @@ class MultinodeFacts:
     the bootstrap port the router names beside each prefill URL, ``None`` when it names none. ``host_ip_env`` is the
     variable the engine reads its host address from, set with the host's RDMA device before it starts; ``None`` when
     it finds both itself. ``probes_flags`` fits a launch from another source to the flags the engine's ``--help``
-    lists.
+    lists. ``pd_owned`` are the flags, in canonical spelling, a disaggregated launch's launcher sets for the engine
+    beyond those it owns in every launch.
     """
 
     command: Callable[[PdLaunch, Role, EngineSeat], str]
@@ -173,6 +176,7 @@ class MultinodeFacts:
     router_bootstrap: int | None = None
     host_ip_env: str | None = None
     probes_flags: bool = False
+    pd_owned: frozenset[str] = frozenset()
 
 
 _FACTS: dict[Framework, MultinodeFacts] = {
@@ -186,6 +190,17 @@ _FACTS: dict[Framework, MultinodeFacts] = {
         router_bootstrap=PREFILL_BOOTSTRAP_PORT,
         host_ip_env="SGLANG_HOST_IP",
         probes_flags=True,
+        pd_owned=frozenset(
+            {
+                "disaggregation-mode",
+                "disaggregation-bootstrap-port",
+                "disaggregation-ib-device",
+                "dist-init-addr",
+                "nnodes",
+                "node-rank",
+                TRANSFER_BACKEND_FLAG,
+            }
+        ),
     ),
     Framework.ATOM: MultinodeFacts(
         command=_atom_engine,
@@ -194,6 +209,7 @@ _FACTS: dict[Framework, MultinodeFacts] = {
         transfer_backend="mooncake",
         pd_ports={Role.PREFILL: 8010, Role.DECODE: 8020},
         pd_table=compose_atom,
+        pd_owned=frozenset({"kv-transfer-config"}),
     ),
 }
 #: The frameworks a multi-node launch runs.
@@ -208,6 +224,7 @@ def multinode_facts(framework: Framework) -> MultinodeFacts:
 __all__ = [
     "IB_DEVICE_TAIL",
     "MULTINODE_FRAMEWORKS",
+    "TRANSFER_BACKEND_FLAG",
     "CommandError",
     "EngineSeat",
     "MultinodeFacts",

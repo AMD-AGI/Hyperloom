@@ -18,14 +18,14 @@ from typing import Any
 
 from inference_suite.argv import canonical_flag_name, is_flag
 from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.multinode.engines import MULTINODE_FRAMEWORKS, TRANSFER_BACKEND_FLAG, multinode_facts
 from inference_suite.recipe.model import TopologySpelling, runner_owned
 
-TRANSFER_BACKEND_FLAG = "disaggregation-transfer-backend"
 TRUST_REMOTE_CODE = "--trust-remote-code"
 _FABRIC_PLACEHOLDER = "@fabric."
 _HOST_PATH_ENV = frozenset({"HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"})
 #: How each framework a PD session runs spells its topology.
-TOPOLOGY_SPELLING = {framework: TopologySpelling.of(framework) for framework in (Framework.SGLANG, Framework.ATOM)}
+TOPOLOGY_SPELLING = {framework: TopologySpelling.of(framework) for framework in MULTINODE_FRAMEWORKS}
 #: The flag that turns on DP attention, in the spelling every framework here shares.
 DP_ATTENTION = "enable-dp-attention"
 
@@ -45,15 +45,11 @@ def _context_flags(framework: Framework) -> frozenset[str]:
 
 #: The flags the PD launcher owns, by framework, in canonical spelling.
 PD_RUNNER_OWNED = {
-    Framework.SGLANG: runner_owned(Framework.SGLANG)
-    | _tp_flags(TOPOLOGY_SPELLING[Framework.SGLANG])
-    | {"disaggregation-mode", "disaggregation-bootstrap-port"}
-    | {"disaggregation-ib-device", "dist-init-addr", "nnodes", "node-rank", TRANSFER_BACKEND_FLAG}
-    | _context_flags(Framework.SGLANG),
-    Framework.ATOM: runner_owned(Framework.ATOM)
-    | _tp_flags(TOPOLOGY_SPELLING[Framework.ATOM])
-    | {"kv-transfer-config"}
-    | _context_flags(Framework.ATOM),
+    framework: runner_owned(framework)
+    | _tp_flags(TOPOLOGY_SPELLING[framework])
+    | multinode_facts(framework).pd_owned
+    | _context_flags(framework)
+    for framework in MULTINODE_FRAMEWORKS
 }
 
 
@@ -122,7 +118,6 @@ __all__ = [
     "DP_ATTENTION",
     "PD_RUNNER_OWNED",
     "TOPOLOGY_SPELLING",
-    "TRANSFER_BACKEND_FLAG",
     "TRUST_REMOTE_CODE",
     "RenderedRole",
     "flag_groups",
