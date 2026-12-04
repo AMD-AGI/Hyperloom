@@ -30,6 +30,7 @@ from hyperloom.common.agent_isolation import HOST_LAYER_ENV
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
 from hyperloom.hosted.host_info import HostInfo, read_host_info
+from hyperloom_multibranch.cli_options import build_parser
 from hyperloom_multibranch.scheduling import hosted_run as hosted_run_module
 from hyperloom_multibranch.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
 from hyperloom_multibranch.scheduling.hosted_run import (
@@ -157,23 +158,31 @@ def test_a_reference_script_that_is_no_path_is_refused_naming_the_field(path: ob
         run_argv(spec, 1.0, 1)
 
 
-@pytest.mark.parametrize(
-    ("launch", "named"),
-    [
-        ({"server_args": "--mem-fraction-static 0.8"}, "does not read launch.server_args:"),
-        ({"extra_env": {"AITER_BF16_FP8_MOE_BOUND": "0"}}, "does not read launch.extra_env:"),
-        ({"server_args": "--enforce-eager", "extra_env": {}}, "does not read launch.server_args or launch.extra_env:"),
-    ],
-    ids=["server-args", "extra-env", "both"],
-)
-def test_a_spec_whose_launch_a_multibranch_run_would_not_read_is_refused_pointing_at_the_reference_script(
-    launch: dict[str, object], named: str
-) -> None:
-    spec = _spec("hosted", launch=launch, multibranch={"workload": "inferencex", "reference_script": "/data/l.sh"})
+def test_a_spec_launch_section_maps_onto_server_args_and_one_extra_env_per_variable() -> None:
+    """Each value is written ``--option=value``, so one that starts with ``-``, or holds a space or ``=``, is no
+    option and stays one word."""
+    launch = {
+        "server_args": "--mem-fraction-static 0.8 --kv-cache-dtype=fp8_e4m3",
+        "extra_env": {"AITER_BF16_FP8_MOE_BOUND": "0", "OPTS": "-x=1 -y", "EMPTY": ""},
+    }
 
-    with pytest.raises(HostedRefused, match=named) as refused:
-        run_argv(spec, 1.0, 1)
-    assert "give the base launch as multibranch.reference_script" in str(refused.value)
+    argv = run_argv(_spec("hosted", launch=launch), 1.0, 1)
+
+    assert "--server-args=--mem-fraction-static 0.8 --kv-cache-dtype=fp8_e4m3" in argv
+    assert [word for word in argv if word.startswith("--extra-env=")] == [
+        "--extra-env=AITER_BF16_FP8_MOE_BOUND=0",
+        "--extra-env=OPTS=-x=1 -y",
+        "--extra-env=EMPTY=",
+    ]
+    parsed = build_parser().parse_args(argv)
+    assert parsed.server_args == launch["server_args"]
+    assert parsed.extra_env == ["AITER_BF16_FP8_MOE_BOUND=0", "OPTS=-x=1 -y", "EMPTY="]
+
+
+def test_a_spec_without_a_launch_section_gives_run_neither_option() -> None:
+    argv = run_argv(_spec("hosted"), 1.0, 1)
+
+    assert not [word for word in argv if word.startswith(("--server-args", "--extra-env"))]
 
 
 @pytest.mark.parametrize(
