@@ -278,9 +278,24 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   steps: no RSI archive, playbook proposal or lesson curation. Each is reported `skipped` with the reason
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
+- **The report of a stopped session:** CLOSE writes `MB-reports/MB-report.json` and `MB-report.md` twice. The first
+  is written as soon as the orderly stop ended and before any export: it has the stop reason, the error, FINAL's
+  choice and what outlived the stop, with `exports_status` `pending` and `exports` `null`. The second replaces it when
+  the exports ended, with `exports_status` `finished`, or `failed` when an export raised, overran the hard stop or was
+  cut short by a second stop signal (`exports` is then `null` too). A session killed while it exported, as when a host
+  allows less time between its stop signal and its kill than the exports take, therefore leaves the `pending` report
+  and no `session_breakdown.json`; one killed before its stop ended leaves no report. A `pending` report says why the
+  session stopped, not that it closed: `run --resume`, `final-only` and a hosted restart carry such a session on for
+  the stop reason it records, where a session with no report is carried on as `killed`, and run FINAL again even
+  where the report records a choice, as nothing exported that choice. A hosted session stopped before its baseline
+  that left a report, `pending` included, is not started again: the run ends with exit code 1 and that stop reason.
+  The earlier report stays in the directory while a resume or a `final-only` runs, until that leg's own CLOSE
+  replaces it, so a reader that finds a report must also check that the session is not running (`MB-pids.jsonl`)
+  before it takes the session to be over.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
   was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
-  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  still running, already chose in FINAL and closed (its report is not `pending`), failed in PRELUDE or recorded no
+  baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
   any other `run` option is given beside `--resume`.
@@ -292,7 +307,8 @@ tree that wrote it.
 
 `run` (on by default; `--no-enable-conc-sweep`, hosted `multibranch.conc_sweep: false`, turns it off) sweeps the closed session's root and the commit
 FINAL chose once CLOSE has run, apart from `--max-hours` and `--max-gpu-hours`; `conc-sweep SESSION_DIR` runs the same
-sweep by hand, measured on this machine, and takes `--conc-sweep-concs` and `--conc-sweep-parallel` in place of the
+sweep by hand, measured on this machine, is refused with exit code 2 over a session that left no report or a
+`pending` one (see [Resuming a stopped session](#resuming-a-stopped-session); finish it with `final-only` first), and takes `--conc-sweep-concs` and `--conc-sweep-parallel` in place of the
 session's own. It runs only when FINAL chose a commit other than the root whose reproduction gained over the baseline.
 The points are `--conc-sweep-concs C1,C2,...` when given (hosted: `multibranch.conc_sweep_concs`), else every
 concurrency the InferenceX recipe of the frozen base publishes for the workload, with `--conc` among them; a
