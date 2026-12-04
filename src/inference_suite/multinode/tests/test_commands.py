@@ -9,12 +9,12 @@ import pytest
 
 from inference_suite.frameworks import Framework
 from inference_suite.multinode.commands import (
-    IB_DEVICE_TAIL,
     CommandError,
     cluster_commands,
     engine_urls,
     router_command,
 )
+from inference_suite.multinode.engines import IB_DEVICE_TAIL
 from inference_suite.multinode.nodes import NodeListError, parse_node_list
 from inference_suite.multinode.record import Frontend, FrontendType, PdSourceKind, Role, RoleLaunch
 from inference_suite.multinode.tests.builders import node_document, pd_launch

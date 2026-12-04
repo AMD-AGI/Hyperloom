@@ -3,52 +3,27 @@
 
 """The command each host of a multi-node cluster runs, from the frozen launch and the node list.
 
-Every host of a role runs one engine process; a worker that spans several hosts runs one process per host, its first
-host serving HTTP. SGLang (and Infera's ``infera.engine.sglang``) joins the hosts of a worker with ``--dist-init-addr``
-/ ``--nnodes`` / ``--node-rank``; ATOM, whose TP stays within a node, spans them with multi-node data parallelism
-(``--data-parallel-*``). The launcher sets the model, served name, context, bind address, ports, TP, and for a
-disaggregated launch the role and KV transfer; everything else comes from the launch. The router (``sglang_router``
-or ``atomesh``) runs on the router host in front of every worker, PD-disaggregated or over plain worker URLs. Infera
-engines register with the platform's frontend through Kubernetes discovery, so an Infera launch runs no router.
+Every host of a role runs the engine command its framework composes (:mod:`inference_suite.multinode.engines`). The
+router (``sglang_router`` or ``atomesh``) runs on the router host in front of every worker, PD-disaggregated or over
+plain worker URLs. Infera engines register with the platform's frontend through Kubernetes discovery, so an Infera
+launch runs no router.
 """
 
 from __future__ import annotations
 
-import json
 import shlex
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from inference_suite.frameworks import Framework, framework_facts
-from inference_suite.multinode.infera_engine import INFERA_ENGINE, EngineHost, sglang_argv
+from inference_suite.multinode.engines import CommandError, EngineSeat, infera_command, multinode_facts
+from inference_suite.multinode.infera_engine import INFERA_ENGINE
 from inference_suite.multinode.nodes import ROUTER_PORT, LaunchMode, NodeList, engine_port, role_url
-from inference_suite.multinode.record import PD_ROLES, FrontendType, PdLaunch, PdMode, Role, RoleLaunch
+from inference_suite.multinode.record import FrontendType, PdLaunch, PdMode, Role, RoleLaunch
 
 ROUTER = "router"
-#: The multi-host rendezvous port and PD bootstrap port of an Infera engine.
-INFERA_DIST_INIT_PORT = 5000
-INFERA_BOOTSTRAP_PORT = 30001
-PREFILL_BOOTSTRAP_PORT = 8998
-DECODE_BOOTSTRAP_PORT = 9098
-DIST_INIT_PORT = 20000
-ATOM_HANDSHAKE_PORT = 6301
-ATOM_DP_MASTER_PORT = 29500
-ATOM_DP_BASE_PORT = 29501
-#: Shell that appends ``--disaggregation-ib-device`` when the host names its RDMA devices in ``HL_IB_DEVICE``.
-IB_DEVICE_TAIL = '${HL_IB_DEVICE:+--disaggregation-ib-device "$HL_IB_DEVICE"}'
 _PYTHON = "python3"
 _BIND_ALL = ("--host", "0.0.0.0")
-_BIND_ADDRESS = "0.0.0.0"
-_ATOM_KV_ROLE = {Role.PREFILL: "kv_producer", Role.DECODE: "kv_consumer"}
-_BOOTSTRAP = {Role.PREFILL: PREFILL_BOOTSTRAP_PORT, Role.DECODE: DECODE_BOOTSTRAP_PORT}
-_DIST_INIT_ADDR = "--dist-init-addr"
 _PORT = "--port"
-_NNODES = "--nnodes"
-_NODE_RANK = "--node-rank"
-
-
-class CommandError(ValueError):
-    """The launch cannot be laid out on the node list's hosts."""
 
 
 @dataclass(frozen=True)
@@ -59,10 +34,6 @@ class HostCommand:
     host: str
     rank: int
     command: str
-
-
-def _join(argv: Sequence[str]) -> str:
-    return " ".join(shlex.quote(part) for part in argv)
 
 
 def worker_hosts(role: RoleLaunch) -> list[tuple[str, ...]]:
@@ -85,110 +56,18 @@ def engine_urls(launch: PdLaunch, nodes: NodeList) -> dict[str, list[str]]:
     }
 
 
-def _context_args(framework: Framework, context_length: int | None) -> list[str]:
-    if context_length is None:
-        return []
-    return [framework_facts(framework).server_flags.context_length.aliases[0], str(context_length)]
-
-
-def _disaggregation_args(launch: PdLaunch, role: Role, bootstrap_port: int) -> list[str]:
-    """SGLang's disaggregation flags of a PD role; none for an aggregated worker."""
-    if role not in PD_ROLES:
-        return []
-    argv = ["--disaggregation-mode", role.value, "--disaggregation-transfer-backend", launch.transfer_backend]
-    return [*argv, "--disaggregation-bootstrap-port", str(bootstrap_port)]
-
-
-def _rendezvous_args(hosts: tuple[str, ...], rank: int, port: int) -> list[str]:
-    """The flags joining host ``rank`` to a worker on ``hosts``; none for a worker on one host."""
-    if len(hosts) == 1:
-        return []
-    return [_DIST_INIT_ADDR, f"{hosts[0]}:{port}", _NNODES, str(len(hosts)), _NODE_RANK, str(rank)]
-
-
-def _with_ib_device(command: str, role: Role) -> str:
-    """``command`` with the RDMA device tail of a PD role."""
-    return f"{command} {IB_DEVICE_TAIL}" if role in PD_ROLES else command
-
-
-def _sglang_engine(launch: PdLaunch, nodes: NodeList, role: Role, hosts: tuple[str, ...], rank: int) -> str:
-    """``sglang.launch_server`` for host ``rank`` of a worker on ``hosts``."""
-    launched = launch.role(role)
-    facts = framework_facts(Framework.SGLANG)
-    flags = facts.server_flags
-    argv = [*facts.server_command.argv(_PYTHON), flags.model, launch.model]
-    argv += [flags.served_model_name, launch.served_model_name, flags.host, _BIND_ADDRESS]
-    argv += [flags.port, str(engine_port(nodes, role)), "--tp-size", str(launched.tp)]
-    argv += _disaggregation_args(launch, role, _BOOTSTRAP.get(role, 0))
-    argv += _rendezvous_args(hosts, rank, DIST_INIT_PORT)
-    argv += _context_args(Framework.SGLANG, launch.context_length)
-    return _with_ib_device(_join([*argv, *launched.args]), role)
-
-
-def _infera_engine(launch: PdLaunch, nodes: NodeList, role: Role, hosts: tuple[str, ...], rank: int) -> str:
-    """``infera.engine.sglang`` for host ``rank`` of a worker on ``hosts``, advertised to the platform's frontend
-    at the host's address; a PD leg skips the server warmup."""
-    launched = launch.role(role)
-    host = EngineHost(
-        model=launch.model,
-        tp=launched.tp,
-        port=engine_port(nodes, role),
-        advertise_host=hosts[rank],
-        nnodes=len(hosts),
-        node_rank=rank,
-        leader=hosts[0],
-        dist_init_port=INFERA_DIST_INIT_PORT,
-        ep=launched.ep,
-    )
-    extra = [
-        *_disaggregation_args(launch, role, INFERA_BOOTSTRAP_PORT),
-        *_context_args(Framework.SGLANG, launch.context_length),
-        *launched.args,
-    ]
-    return _with_ib_device(_join(sglang_argv(host, extra)), role)
-
-
-def _atom_engine(launch: PdLaunch, nodes: NodeList, role: Role, hosts: tuple[str, ...], rank: int) -> str:
-    """``atom.entrypoints.openai_server`` for host ``rank`` of a worker on ``hosts``.
-
-    Raises:
-        CommandError: a worker spans hosts with a TP above one host's GPUs.
-    """
-    launched = launch.role(role)
-    facts = framework_facts(Framework.ATOM)
-    flags = facts.server_flags
-    argv = [*facts.server_command.argv(_PYTHON), flags.model, launch.model]
-    argv += [flags.host, _BIND_ADDRESS, flags.port, str(engine_port(nodes, role)), "-tp", str(launched.tp)]
-    if role in PD_ROLES:
-        kv = {
-            "kv_role": _ATOM_KV_ROLE[role],
-            "kv_connector": launch.transfer_backend,
-            "proxy_ip": hosts[rank],
-            "handshake_port": ATOM_HANDSHAKE_PORT,
-        }
-        argv += ["--kv-transfer-config", json.dumps(kv, separators=(",", ":"))]
-    if len(hosts) > 1:
-        if launched.tp > nodes.gpus_per_node:
-            raise CommandError(f"ATOM TP {launched.tp} cannot exceed the {nodes.gpus_per_node} GPUs of one host")
-        local = nodes.gpus_per_node // launched.tp
-        argv += ["--data-parallel-size", str(local * len(hosts)), "--data-parallel-size-local", str(local)]
-        argv += ["--data-parallel-rank", str(rank * local), "--data-parallel-master-ip", hosts[0]]
-        argv += ["--data-parallel-master-port", str(ATOM_DP_MASTER_PORT)]
-        argv += ["--data-parallel-base-port", str(ATOM_DP_BASE_PORT)]
-    argv += _context_args(Framework.ATOM, launch.context_length)
-    return _join([*argv, *launched.args])
-
-
 def engine_commands(launch: PdLaunch, nodes: NodeList, role: Role) -> list[HostCommand]:
     """One command per host of ``role``, worker by worker."""
-    compose = _sglang_engine if launch.framework is Framework.SGLANG else _atom_engine
     if launch.frontend.type is FrontendType.INFERA:
-        compose = _infera_engine
-    return [
-        HostCommand(role.value, host, rank, compose(launch, nodes, role, hosts, rank))
+        compose = infera_command
+    else:
+        compose = multinode_facts(launch.framework).command
+    seats = [
+        EngineSeat(hosts, rank, engine_port(nodes, role), nodes.gpus_per_node)
         for hosts in worker_hosts(launch.role(role))
-        for rank, host in enumerate(hosts)
+        for rank in range(len(hosts))
     ]
+    return [HostCommand(role.value, seat.hosts[seat.rank], seat.rank, compose(launch, role, seat)) for seat in seats]
 
 
 def _worker_urls(launch: PdLaunch, nodes: NodeList, role: Role) -> list[str]:
@@ -200,10 +79,10 @@ def _worker_urls(launch: PdLaunch, nodes: NodeList, role: Role) -> list[str]:
     return [f"http://{hosts[0]}:{port}" for hosts in worker_hosts(launch.role(role))]
 
 
-def _bootstrapped(urls: list[str], flag: str, bootstrap: bool) -> list[str]:
+def _bootstrapped(urls: list[str], flag: str, bootstrap: int | None) -> list[str]:
     argv: list[str] = []
     for url in urls:
-        argv += [flag, url, str(PREFILL_BOOTSTRAP_PORT)] if bootstrap else [flag, url]
+        argv += [flag, url, str(bootstrap)] if bootstrap is not None else [flag, url]
     return argv
 
 
@@ -226,12 +105,12 @@ def router_command(launch: PdLaunch, nodes: NodeList) -> HostCommand:
     if disaggregated:
         prefill = _worker_urls(launch, nodes, Role.PREFILL)
         decode = _worker_urls(launch, nodes, Role.DECODE)
-        sglang = launch.framework is Framework.SGLANG
-        argv += _bootstrapped(prefill, "--prefill", sglang) + _bootstrapped(decode, "--decode", False)
+        bootstrap = multinode_facts(launch.framework).router_bootstrap
+        argv += _bootstrapped(prefill, "--prefill", bootstrap) + _bootstrapped(decode, "--decode", None)
     else:
         argv += ["--worker-urls", *_worker_urls(launch, nodes, Role.WORKER)]
     argv += [*_BIND_ALL, _PORT, str(ROUTER_PORT), *launch.frontend.args]
-    return HostCommand(ROUTER, nodes.router, 0, _join(argv))
+    return HostCommand(ROUTER, nodes.router, 0, shlex.join(argv))
 
 
 def runs_router(launch: PdLaunch) -> bool:

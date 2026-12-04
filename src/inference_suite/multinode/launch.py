@@ -31,7 +31,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.multinode.commands import (
     ROUTER,
     HostCommand,
@@ -41,6 +41,7 @@ from inference_suite.multinode.commands import (
     router_command,
     runs_router,
 )
+from inference_suite.multinode.engines import multinode_facts
 from inference_suite.multinode.nodes import ROUTER_PORT, LaunchMode, NodeList
 from inference_suite.multinode.record import PdLaunch, PdSourceKind, Role, RoleLaunch
 from inference_suite.multinode.render import flag_groups, group_flag, render_role
@@ -178,9 +179,10 @@ def launch_script(command: HostCommand, env: Mapping[str, str], framework: Frame
     lines = ["#!/bin/bash", "set -uo pipefail"]
     lines += [f"export {key}={shlex.quote(value)}" for key, value in env.items()]
     if command.role != ROUTER:
-        if framework is Framework.SGLANG:
+        host_ip = multinode_facts(framework).host_ip_env
+        if host_ip:
             lines += _ib_device_lines()
-            lines.append("export SGLANG_HOST_IP=\"${SGLANG_HOST_IP:-$(hostname -i | awk '{print $1}')}\"")
+            lines.append(f"export {host_ip}=\"${{{host_ip}:-$(hostname -i | awk '{{print $1}}')}}\"")
         lines += _close_inherited_lines()
         lines += _log_lines(log_dir, command) if log_dir.startswith("/") else []
         lines += _gpu_release_lines()
@@ -246,14 +248,15 @@ def check_env(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def probe_engine_flags(launch: PdLaunch, cluster: Cluster, timeout: int) -> frozenset[str]:
-    """The canonical flags the first engine host's ``sglang.launch_server --help`` lists; empty for ATOM or when
-    the probe lists nothing."""
-    if launch.framework is not Framework.SGLANG:
+    """The canonical flags the first engine host's server ``--help`` lists; empty for a framework whose flags are not
+    probed, or when the probe lists nothing."""
+    if not multinode_facts(launch.framework).probes_flags:
         return frozenset()
+    server = shlex.join(framework_facts(launch.framework).server_command.entrypoint)
     script = "\n".join(
         [
             *_container_env_lines(cluster.nodes.launch_mode),
-            "python3 -m sglang.launch_server --help 2>/dev/null | grep -oE -- '--[a-z][a-z0-9_-]*' | sort -u",
+            f"{server} --help 2>/dev/null | grep -oE -- '--[a-z][a-z0-9_-]*' | sort -u",
         ]
     )
     result = cluster.client.run(launch.role(launch.served_roles[0]).hosts[0], script, timeout)
