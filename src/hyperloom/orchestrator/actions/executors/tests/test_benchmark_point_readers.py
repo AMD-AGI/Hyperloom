@@ -41,6 +41,18 @@ def test_launch_evidence_of_a_config_that_is_not_a_point_declares_nothing(tmp_pa
     assert evidence["materialized_config_path"] == str(path)
 
 
+@pytest.mark.parametrize("agentx", [True, False], ids=["agentx", "args-carrier"])
+def test_launch_evidence_says_whether_the_point_carries_its_launch_in_agentx_overrides(tmp_path, agentx) -> None:
+    benchmark = {"framework": "vllm", "model": "/m", "envs": {"EXTRA_VLLM_ARGS": "--max-num-seqs 8"}}
+    if agentx:
+        benchmark["agentx"] = {"launch_overrides": {"append_args": ["--max-num-seqs", "64"], "replace_args": True}}
+    path = _point(tmp_path, {"benchmark": benchmark})
+
+    evidence = build_launch_evidence(RequestedLaunch(path, "vllm"), actual_server_log=None, slot=tmp_path)
+
+    assert evidence["agentx"] is agentx
+
+
 def test_an_agentx_launch_is_restated_from_its_overrides(tmp_path: Path) -> None:
     overrides = {
         "env": {"A": 1},

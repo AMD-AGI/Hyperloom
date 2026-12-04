@@ -120,9 +120,14 @@ def test_another_flag_takes_a_value_under_its_own_spelling_only():
         resolve_pins(("parallel",), _sources("llamacpp", "-np 4"))
 
 
-def test_two_names_of_one_flag_are_refused_naming_both():
-    with pytest.raises(PinError, match=r"max-model-len and ctx-size both name --ctx-size; pin it once"):
-        resolve_pins(("max-model-len", "ctx-size"), _sources("llamacpp", "-c 8192"))
+@pytest.mark.parametrize(
+    ("framework", "names", "server_args"),
+    [("llamacpp", ("max-model-len", "ctx-size"), "-c 8192"), ("vllm", ("tp", "tensor-parallel-size"), "--tp 8")],
+    ids=["context", "aliased-option"],
+)
+def test_two_names_of_one_server_option_are_refused_naming_both(framework, names, server_args):
+    with pytest.raises(PinError, match=rf"{names[0]} and {names[1]} name one server option; pin it once"):
+        resolve_pins(names, _sources(framework, server_args))
 
 
 def test_a_recipe_base_is_not_the_operators_launch_and_its_flag_cannot_be_pinned_unset():
@@ -164,8 +169,8 @@ def test_a_flag_the_operator_did_not_set_is_pinned_unset():
             r"--server-args or the --reference-script launch, or an explicit --max-model-len / \$MAX_MODEL_LEN to pin "
             r"its value",
         ),
-        ("vllm", "port", "", r"cannot pin --port unset: the runner sets it on every round$"),
-        ("sglang", "enable-metrics", "", r"cannot pin --enable-metrics unset: the runner sets it on every round$"),
+        ("vllm", "port", "", r"cannot pin --port unset: the runner owns it and sets it itself$"),
+        ("sglang", "enable-metrics", "", r"cannot pin --enable-metrics unset: the runner owns it and sets it itself$"),
         ("sglang", "watchdog-timeout", "", r"cannot pin --watchdog-timeout unset: the run adds it to every round"),
         (
             "vllm",
@@ -177,7 +182,8 @@ def test_a_flag_the_operator_did_not_set_is_pinned_unset():
             "vllm",
             "max-num-seqs",
             "--max-num-se 64",
-            r"cannot pin --max-num-seqs unset: --server-args sets it with --max-num-se 64; set it as --max-num-seqs in ",
+            r"cannot pin --max-num-seqs unset: --server-args sets it with --max-num-se 64; a long flag that starts its "
+            r"name is read as its abbreviation",
         ),
         (
             "vllm",
@@ -457,12 +463,17 @@ def test_a_resume_whose_kept_step_sets_a_flag_pinned_unset_ends_the_run_naming_t
     )
 
 
-def _measured(server_args: str, **envs: str) -> dict:
+def _measured(server_args: str, envs: dict[str, str], *, agentx: bool = False) -> dict:
     """A current best promoted on a measurement whose round launched ``server_args`` with ``envs``."""
-    return {"measurement": {"launch_evidence": {"requested_server_args": server_args, "requested_server_env": envs}}}
+    evidence = {"requested_server_args": server_args, "requested_server_env": envs, "agentx": agentx}
+    return {"measurement": {"launch_evidence": evidence}}
 
 
-_MEASURED_AT_64 = _measured("--max-num-seqs 64", MAX_MODEL_LEN="131072")
+_MEASURED_AT_64 = _measured("--max-num-seqs 64", {"MAX_MODEL_LEN": "131072"})
+_MEASURED_BREAKS = (
+    "the launch the session's current best was measured with, read as a change that replaces the session's launch, "
+    "breaks a pinned server flag: "
+)
 
 
 @pytest.mark.parametrize(
@@ -486,9 +497,7 @@ def test_a_resume_pinning_a_flag_its_current_best_was_measured_otherwise_with_en
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [], names=("max-num-seqs",), launch=launch, current_best=_MEASURED_AT_64)
     assert exit_.value.code == 2
-    assert (
-        f"the session's current best was measured with a launch that breaks a pinned server flag: {broken}."
-    ) in capsys.readouterr().err
+    assert f"{_MEASURED_BREAKS}{broken}. Every round is compared to it" in capsys.readouterr().err
 
 
 def test_a_resume_pinning_the_values_its_current_best_was_measured_with_keeps_them(tmp_path, monkeypatch):
@@ -499,6 +508,76 @@ def test_a_resume_pinning_the_values_its_current_best_was_measured_with_keeps_th
     pins = _resume(tmp_path, [], names=("max-model-len", "max-num-seqs"), launch=launch, current_best=_MEASURED_AT_64)
 
     assert pins == _served("--max-model-len 131072 --max-num-seqs 64")
+
+
+def test_a_current_best_naming_the_pinned_context_keeps_it_whatever_max_model_len_it_ran_with(tmp_path, monkeypatch):
+    """vLLM's launcher passes ``MAX_MODEL_LEN`` only to argv naming no context flag, so the derived one never reached
+    the server."""
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    measured = _measured("--max-model-len 8192 --max-num-seqs 64", {"MAX_MODEL_LEN": "3072"})
+    launch = _OperatorLaunchShape("--max-model-len 8192", {})
+
+    pins = _resume(
+        tmp_path, [], recorded="--max-model-len 8192", launch=launch, max_model_len=3072, current_best=measured
+    )
+
+    assert pins == _served("--max-model-len 8192")
+
+
+def test_a_current_best_given_another_context_by_max_model_len_ends_the_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    measured = _measured("--max-num-seqs 64", {"MAX_MODEL_LEN": "3072"})
+
+    with pytest.raises(SystemExit) as exit_:
+        _resume(
+            tmp_path,
+            [],
+            recorded="--max-model-len 8192",
+            launch=_NO_CONTEXT_ARGS,
+            max_model_len=8192,
+            current_best=measured,
+        )
+    assert exit_.value.code == 2
+    assert f"{_MEASURED_BREAKS}--max-model-len 8192 is pinned; the change sets MAX_MODEL_LEN=3072." in (
+        capsys.readouterr().err
+    )
+
+
+def test_a_resume_reads_no_agentx_current_best_whose_evidence_does_not_carry_its_launch(tmp_path, monkeypatch):
+    """An AgentX round keeps its launch in the point's AgentX overrides, not in the args its evidence records."""
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+    launch = _OperatorLaunchShape("--max-model-len 131072 --max-num-seqs 128", {})
+    measured = _measured("", {"MAX_MODEL_LEN": "131072"}, agentx=True)
+
+    pins = _resume(tmp_path, [], names=("max-num-seqs",), launch=launch, current_best=measured)
+
+    assert pins == _served("--max-num-seqs 128")
+
+
+def test_a_current_best_whose_args_start_with_a_value_ends_the_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+    measured = _measured("8 --max-model-len 131072", {"MAX_MODEL_LEN": "131072"})
+
+    with pytest.raises(SystemExit) as exit_:
+        _resume(tmp_path, [], names=("max-num-seqs",), current_best=measured)
+    assert exit_.value.code == 2
+    assert "ERROR: --pin-server-args: the launch the session's current best was measured with, read as" in (
+        capsys.readouterr().err
+    )
+
+
+def test_a_flag_that_only_starts_the_name_of_a_flag_pinned_unset_is_named_as_the_prefix_limit():
+    """SGLang's ``--disable-cuda-graph`` is another option, which the rule reads as an abbreviation of
+    ``--disable-cuda-graph-padding``: the operator is told so, not to set a flag they never gave."""
+    with pytest.raises(
+        PinError,
+        match=r"cannot pin --disable-cuda-graph-padding unset: --server-args sets it with --disable-cuda-graph; a long "
+        r"flag that starts its name is read as its abbreviation, so it cannot be pinned unset beside "
+        r"--disable-cuda-graph$",
+    ):
+        resolve_pins(("disable-cuda-graph-padding",), _sources("sglang", "--disable-cuda-graph"))
 
 
 def _off_pin_base(session_dir) -> str:

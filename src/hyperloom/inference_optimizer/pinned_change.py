@@ -6,10 +6,10 @@
 inference_suite refuses every round whose composed launch serves a pin otherwise, or sets a flag pinned unset, and
 rounds start from the session's kept launch, so a kept change that breaks a pin has every later round refused. The
 lift asks this one rule of every change before it is kept, and a resume of every change its session kept and of the
-launch its current best was measured with. A script exported from the session replays that launch and serves the
-pins through :func:`with_pins_served`, also when the session recorded only the optimizer's change; since a keep and a
-resume that would break a pin are refused, the launch it replays never sets a flag pinned unset, so it has nothing to
-add for one.
+launch its current best was measured with, unless an AgentX round measured it. A script exported from the session
+replays that launch and serves the pins through :func:`with_pins_served`, also when the session recorded only the
+optimizer's change; since a keep and a resume that would break a pin are refused, the launch it replays never sets a
+flag pinned unset, so it has nothing to add for one.
 """
 
 from __future__ import annotations
@@ -130,9 +130,9 @@ class LaunchChange:
     def of_measured(cls, evidence: Mapping[str, Any]) -> LaunchChange | None:
         """The launch a measurement ran, from its ``launch_evidence``, as a change that replaces the launch: the args
         carrier's value, split as the launcher splits it, and the envs the round set; ``None`` when the evidence
-        records no args."""
+        records no args, or records an AgentX round, whose launch its AgentX overrides carry instead."""
         launched = evidence.get("requested_server_args")
-        if launched is None:
+        if launched is None or evidence["agentx"]:
             return None
         envs = {str(name): str(value) for name, value in dict(evidence.get("requested_server_env") or {}).items()}
         return cls(tuple(compact_json_server_args(launched).split()), (), True, envs, frozenset())
@@ -240,10 +240,11 @@ def _context_env_break(pinned: Sequence[str], framework: Framework, change: Laun
     """How the change's ``MAX_MODEL_LEN`` breaks the pinned context flag; ``None`` when it does not.
 
     On the frameworks whose launcher passes the context flag, ``MAX_MODEL_LEN`` becomes that flag on a launch whose
-    argv name none, so a change that unsets it or sets it to another value than the pinned one breaks the pin.
+    argv name none, so a change that unsets it or sets it to another value than the pinned one breaks the pin. A launch
+    the change replaces with argv naming the flag gets none of it, which :func:`_replaced_launch_break` reads.
     """
     context_pin = pinned_context(pinned, framework)
-    if context_pin is None:
+    if context_pin is None or (change.replaces and _context_flag(framework).value(change.added) is not None):
         return None
     value = change.set_envs.get(ENV_MAX_MODEL_LEN)
     if ENV_MAX_MODEL_LEN in change.unset_envs:

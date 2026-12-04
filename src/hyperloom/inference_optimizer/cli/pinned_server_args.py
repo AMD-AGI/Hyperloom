@@ -102,14 +102,15 @@ def resolve_pins(names: Sequence[str], sources: PinSources) -> ServerPins:
             sets a pinned flag more than once.
     """
     framework = Framework(sources.framework)
-    named: dict[str, str] = {}
+    named: dict[frozenset[str], str] = {}
     served: list[str] = []
     unset: list[str] = []
     for name in names:
         flag = _pinned_flag(name, framework)
-        if flag in named:
-            raise PinError(f"{named[flag]} and {name} both name {flag}; pin it once")
-        named[flag] = name
+        option = _option_names(flag, framework)
+        if option in named:
+            raise PinError(f"{named[option]} and {name} name one server option; pin it once")
+        named[option] = name
         group = _operator_group(flag, framework, sources)
         if group is not None:
             served.extend(group)
@@ -202,13 +203,7 @@ def refuse_pin_breaking_keeps(
     resolved = Framework(framework)
     refusal = _pin_breaking_step(pins, resolved, stack, context_length)
     if refusal is None and current_best is not None:
-        broken = pin_break(pins, resolved, current_best, context_length)
-        if broken is not None:
-            refusal = (
-                f"the session's current best was measured with a launch that breaks a pinned server flag: {broken}. "
-                "Every round is compared to it and current_setting.sh replays it, so it cannot stand under the pin. "
-                "Re-pass --pin-server-args without that flag, or start a new session to pin it."
-            )
+        refusal = _pin_breaking_measurement(pins, resolved, current_best, context_length)
     if refusal is not None:
         _refuse(refusal)
 
@@ -231,6 +226,26 @@ def _pin_breaking_step(
     return None
 
 
+def _pin_breaking_measurement(
+    pins: ServerPins, framework: Framework, launch: LaunchChange, context_length: int | None
+) -> str | None:
+    """Why the current best's measured ``launch`` cannot stand under ``pins``; ``None`` when it keeps every pin."""
+    what = (
+        "the launch the session's current best was measured with, read as a change that replaces the session's launch"
+    )
+    try:
+        broken = pin_break(pins, framework, launch, context_length)
+    except ValueError as exc:  # the measured args start with a value, so they cannot be read as flags
+        return f"--pin-server-args: {what}: {exc}"
+    if broken is None:
+        return None
+    return (
+        f"{what}, breaks a pinned server flag: {broken}. Every round is compared to it and current_setting.sh "
+        "replays it, so it cannot stand under the pin. Re-pass --pin-server-args without that flag, or start a new "
+        "session to pin it."
+    )
+
+
 def _pinned_flag(name: str, framework: Framework) -> str:
     """The flag the pin ``name`` holds: the framework's context flag, spelled as its first alias, for ``max-model-len``
     or any spelling of it, else ``--<name>``.
@@ -243,6 +258,13 @@ def _pinned_flag(name: str, framework: Framework) -> str:
         raise PinError(f"{framework.value} launches no server, so it has no server flag to pin")
     context = server_flags.context_length
     return context.aliases[0] if name == CONTEXT_PIN or name in context.names else f"--{name}"
+
+
+def _option_names(flag: str, framework: Framework) -> frozenset[str]:
+    """The names, read by the pin rule, of every spelling of the server option ``flag`` spells."""
+    key = pin_key(flag)
+    spellings = (frozenset(map(pin_key, spelled)) for spelled in framework_facts(framework).options())
+    return next((names for names in spellings if key in names), frozenset({key}))
 
 
 def _operator_group(flag: str, framework: Framework, sources: PinSources) -> tuple[str, ...] | None:
@@ -267,7 +289,7 @@ def _unset_refusal(flag: str, framework: Framework, sources: PinSources) -> str 
     """
     facts = framework_facts(framework)
     if flag in facts.round_flags():
-        return "the runner sets it on every round"
+        return "the runner owns it and sets it itself"
     if flag in flags_every_round_sets(framework):
         return f"the run adds it to every round whose args do not set it; {_value_advice(flag, framework)}"
     if "." in flag:
@@ -283,11 +305,17 @@ def _unset_refusal(flag: str, framework: Framework, sources: PinSources) -> str 
 
 
 def _setter_advice(flag: str, setter: str, framework: Framework) -> str:
-    """What the operator pins to hold ``flag`` as the group named ``setter`` sets it: a negation by its own name,
-    else the flag itself, set under its own name."""
-    negation = canonical_flag_name(setter)
-    if negation in negation_names(canonical_flag_name(flag)):
-        return f"pin {negation} instead, which takes its value from {_where_set(f'--{negation}', framework)}"
+    """What the operator pins to hold ``flag`` as the group named ``setter`` sets it: a negation by its own name, else
+    the flag itself, set under its own name. A long ``setter`` that only starts the flag's name may be another option
+    of the server, which the rule cannot tell from an abbreviation, so that limit is all there is to say."""
+    name, setter_name = canonical_flag_name(flag), canonical_flag_name(setter)
+    if setter_name in negation_names(name):
+        return f"pin {setter_name} instead, which takes its value from {_where_set(f'--{setter_name}', framework)}"
+    if setter.startswith("--") and setter_name != name and name.startswith(setter_name):
+        return (
+            "a long flag that starts its name is read as its abbreviation, so it cannot be pinned unset "
+            f"beside {setter}"
+        )
     return f"set it as {flag} in {_where_set(flag, framework)} to pin its value"
 
 

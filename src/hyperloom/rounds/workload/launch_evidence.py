@@ -188,6 +188,8 @@ def build_launch_evidence(
         "model_path": requested_model,
         "requested_server_args": requested_args,
         "requested_server_env": requested_env,
+        # An AgentX point carries its launch in its AgentX overrides, which the requested args above do not hold.
+        "agentx": point.agentx,
         "actual_server_log_path": actual_server_log or "",
         **_observed_launch_from_log(actual_server_log, resolved_framework),
         "requested_model_digest": operand_digest(requested_model),

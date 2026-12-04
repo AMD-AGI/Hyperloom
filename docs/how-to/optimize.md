@@ -192,8 +192,9 @@ a name cannot carry the case that tells `-c` from `-C`, so `--pin-server-args c`
 exits 2. Pinning a flag that `--server-args`, or the reference script it is
 read from, gives more than once in any of its spellings exits 2: a server may
 apply every copy of such an option, which one pinned value cannot hold, so give
-it once. Two names of one flag (`max-model-len,ctx-size` on llama.cpp) exit 2
-too: pin it once. `--max-model-len` on its own pins nothing.
+it once. Two names of one option (`max-model-len,ctx-size` on llama.cpp,
+`tp,tensor-parallel-size` on vLLM) exit 2 too: pin it once. `--max-model-len`
+on its own pins nothing.
 
 A pinned flag none of these set is pinned unset: no round may set it, so the
 server keeps choosing it, as vLLM chooses `--max-num-seqs` for each GPU. The
@@ -209,7 +210,8 @@ hyperloom optimize --model /models/Qwen3-8B --framework vllm \
 
 A flag every round launches with cannot be pinned unset, and exits 2: the
 runner's own flags (the model, the address, the served name and SGLang's
-`--enable-metrics`), which no layer may set, and the flags the run adds to every
+`--enable-metrics`, which it sets on a round that reads the server's metrics),
+which no layer may set, and the flags the run adds to every
 round that does not set them, the context flag on vLLM and ATOM and SGLang's
 `--context-length` and `--watchdog-timeout`, which you pin by giving them a
 value. So does a key of a flag's JSON object (`compilation-config.mode`), which
@@ -218,7 +220,8 @@ alias (`-np` for llama.cpp's `--parallel`), a negation or an abbreviation; and a
 flag the session's base launch sets under any name, its own included when the
 base comes from a recipe. The error says what to pin instead: the negation by
 its own name (`no-enable-prefix-caching`), or the flag spelled as itself in
-`--server-args`.
+`--server-args`; when the flag that sets it only starts its name, the error says
+it was read as an abbreviation (below).
 
 A flag the run adds only to some rounds is not checked at the start: the
 workarounds it adds for particular models (`--attention-backend`,
@@ -257,7 +260,9 @@ removes a pinned flag and sets it again at your value keeps the pin. On vLLM and
 `--max-model-len $MAX_MODEL_LEN` when the args name no context flag, so there a
 replaced launch without the flag keeps a pinned context only
 when the context length it runs with is the pinned one, and a launch that sets
-`MAX_MODEL_LEN` to another value, or unsets it, breaks that pin. The launch
+`MAX_MODEL_LEN` to another value, or unsets it, breaks that pin, unless it
+replaces the launch with args that name the context flag, which the server
+runs instead. The launch
 line of `current_setting.sh`, the script the session exports, serves every
 pinned flag at your value, also when the kept record holds only the optimizer's
 change. It replays the launch the current best was measured with, which never
@@ -304,7 +309,9 @@ the rule above. It exits 2 as well when the launch the session's current best
 was measured with breaks a pin, read as a launch that replaces the session's:
 a re-pin at another value than that launch ran, or of a flag it set as unset,
 would compare every round with, and export, a launch that was never measured
-under the pin. Re-pin without that flag, or start a new session. A KEEP the
+under the pin. Re-pin without that flag, or start a new session. A current best
+an AgentX round measured is not checked: the round's launch is in its AgentX
+overrides, which the measurement's record of server args does not hold. A KEEP the
 resume replays from the previous run that breaks a pin the same way is not
 kept, and neither is one whose args start with a value, which no pin can be
 read from; the resume carries on and warns of either. A pinned resume reads the session's frozen `base_launch.json` and exits 2

@@ -1450,7 +1450,8 @@ from this resume's values. A pinned resume exits 2 when the session's frozen
 base no longer matches this install, when a step the session already kept
 changes, removes or replaces away a pinned flag, or sets one pinned unset (the
 error names the step), or when the session's current best was measured at
-another value of a pinned flag, without it, or setting one pinned unset; one
+another value of a pinned flag, without it, or setting one pinned unset (an
+AgentX current best is not checked); one
 that keeps the recorded pins also exits 2 when its `--server-args` or reference script set a pinned flag to another value or no
 longer set it, or set a flag pinned unset. Re-pin
 without that flag, or start a fresh session. An unpinned resume reads none of
