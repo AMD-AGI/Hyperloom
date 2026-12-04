@@ -250,6 +250,10 @@ def session_dir(tmp_path: Path) -> Path:
             ]
         },
     )
+    _write(
+        root / "reports" / "sbd_v6" / "timeline" / "000001-baseline.json",
+        {"id": 1, "kind": "baseline", "start_time": iso(T0 + 12), "end_time": iso(T0 + 600), "status": "ok"},
+    )
     runs = root / "runs"
     _write(runs / "baseline" / "t-base" / "server.log", "INFO started\nINFO throughput 1685.16\n")
     _write(runs / "baseline" / "t-base" / "baseline_config.with_envs.yaml", "tp: 4\nenv:\n  A: '1'\n")
@@ -267,6 +271,7 @@ def _set_mtimes(root: Path) -> None:
     special = {
         "runs/baseline": T0 + 600,
         "runs/specialist": T0 + 300,
+        "reports/sbd_v6": T0 + 600,
     }
     for path in root.rglob("*"):
         if path.is_file():

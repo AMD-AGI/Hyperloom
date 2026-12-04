@@ -9,6 +9,7 @@ import os
 import pytest
 
 from hyperloom.inspector.collectors import (
+    ChangedFiles,
     CoordinatorDb,
     JsonlTail,
     first_exception,
@@ -55,6 +56,16 @@ def test_jsonl_tail_restarts_when_the_file_shrinks(tmp_path):
     assert len(tail.read_new()) == 2
     path.write_text('{"n": 3}\n', encoding="utf-8")
     assert tail.read_new() == [{"n": 3}]
+
+
+def test_changed_files_reports_only_new_or_modified(tmp_path):
+    (tmp_path / "a.json").write_text('{"v": 1}', encoding="utf-8")
+    watch = ChangedFiles(tmp_path, "*.json")
+    assert [d for _, d in watch.read_changed()] == [{"v": 1}]
+    assert watch.read_changed() == []
+    (tmp_path / "a.json").write_text('{"v": 2}', encoding="utf-8")
+    os.utime(tmp_path / "a.json", (1, 1))
+    assert [d for _, d in watch.read_changed()] == [{"v": 2}]
 
 
 def test_coordinator_db_reads_incrementally(session_dir):

@@ -40,6 +40,17 @@ _REDACT = "redact.py"
 _GRAPH = "graph.py"
 
 
+def test_the_timeline_glob_matches_the_files_the_session_writes(tmp_path: Path) -> None:
+    from hyperloom.inference_optimizer.session import session_paths
+
+    session = producers.new_session(tmp_path)
+    watcher = producers.watch(session)
+    event = session_paths.sbd_v6_timeline_event_path(session, 1, "baseline")
+    assert event.match(watcher._timeline_files.pattern), contract_message(
+        "session_paths.sbd_v6_timeline_event_path", _WATCHER, f"{event.name} is outside the Inspector's glob"
+    )
+
+
 async def test_coordinator_db_written_by_bus_and_registry_is_read(tmp_path: Path) -> None:
     from dataclasses import fields
 
@@ -268,7 +279,7 @@ def test_retried_run_dirs_are_attributed_to_their_task(tmp_path: Path) -> None:
     assert attributed == [("n", "t-int")] * 2, contract_message("session_paths.unique_runs_dir", _GRAPH, attributed)
 
 
-# The node each task kind of ACTION_CATALOGUE maps to; a kind the catalogue gains fails until it is placed here.
+# The node each task kind of ACTION_CATALOGUE is drawn as; a kind the catalogue gains fails until it is placed here.
 _NODE_OF_KIND = {
     "baseline": "exec:baseline",
     "explore": "exec:explore",
@@ -288,14 +299,14 @@ _NODE_OF_KIND = {
 
 # Task kinds graph.task_node special-cases that Hyperloom no longer creates. kernel_opt was retired with the kernel
 # harness (d501561ef) and framework_agent with its action (636f3ae0f); no producer of ``kernel`` or ``framework`` as a task
-# kind was found. Kept so older sessions map the same.
+# kind was found. Kept so older sessions draw the same.
 _LEGACY_KINDS = frozenset({"kernel_opt", "kernel", "framework_agent", "framework"})
 
 
-# The node each LLM component of the ledger's closed vocabulary (llm_trace.VALID_COMPONENTS) belongs to when its row
+# The node each LLM component of the ledger's closed vocabulary (llm_trace.VALID_COMPONENTS) is drawn on when its row
 # names no task; a component the vocabulary gains fails until it is placed here.
 _NODE_OF_COMPONENT = {
-    "orchestration": "orchestration",
+    "orchestration": graph.ORCHESTRATION,
     "kernel_agent": graph.KERNEL_AGENT,
     "framework": graph.FRAMEWORK_AGENT,
     "specialist": "specialist",
@@ -486,9 +497,10 @@ def test_ledger_fields_the_inspector_reads_are_in_the_closed_schema(tmp_path: Pa
     path = session / "reports" / "trace" / "llm_calls.jsonl"
     rows = [producers.RecordingDict(json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
     derive.llm_summary(rows)
+    graph.build_graph([], [], rows, [])
     read = set().union(*(r.read for r in rows))
     unknown = sorted(read - _ROW_FIELDS)
-    assert not unknown, contract_message("llm_trace._ROW_FIELDS", "derive.py", unknown)
+    assert not unknown, contract_message("llm_trace._ROW_FIELDS", "derive.py, graph.py", unknown)
 
 
 def test_ledger_status_vocabulary() -> None:

@@ -19,7 +19,7 @@ import re
 import sqlite3
 import time
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,9 @@ from hyperloom.inspector.redact import redact, redact_text
 
 log = logging.getLogger(__name__)
 
+# A task's states with no way out, the orchestrator's TERMINAL_STATES: spelled here, as the Inspector runs without
+# the orchestrator; a test keeps them equal.
+ENDED_STATES = frozenset({"succeeded", "failed", "cancelled"})
 _KIB = 1024
 _MIB = _KIB * _KIB
 _ENCODING = "utf-8"
@@ -98,6 +101,32 @@ class JsonlTail:
                 continue
             if isinstance(rec, dict):
                 out.append(rec)
+        return out
+
+
+@dataclass
+class ChangedFiles:
+    """Tracks a glob of JSON files and returns the ones added or modified since the last call."""
+
+    root: Path
+    pattern: str
+    seen: dict[str, float] = field(default_factory=dict)
+
+    def read_changed(self) -> list[tuple[Path, Any]]:
+        out = []
+        for path in sorted(self.root.glob(self.pattern)):
+            try:
+                mtime = path.stat().st_mtime
+            except FileNotFoundError:
+                continue
+            key = str(path)
+            if self.seen.get(key) == mtime:
+                continue
+            data = read_json(path)
+            if data is None:
+                continue
+            self.seen[key] = mtime
+            out.append((path, data))
         return out
 
 
