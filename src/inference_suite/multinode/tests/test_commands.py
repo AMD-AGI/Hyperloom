@@ -9,12 +9,12 @@ import pytest
 
 from inference_suite.frameworks import Framework
 from inference_suite.multinode.commands import (
-    IB_DEVICE_TAIL,
     CommandError,
     cluster_commands,
     engine_urls,
     router_command,
 )
+from inference_suite.multinode.engines import IB_DEVICE_TAIL
 from inference_suite.multinode.nodes import NodeListError, parse_node_list
 from inference_suite.multinode.record import Frontend, FrontendType, PdSourceKind, Role, RoleLaunch
 from inference_suite.multinode.tests.builders import node_document, pd_launch
@@ -105,6 +105,27 @@ def test_atom_tp_above_a_host_cannot_span_hosts():
     launch = _launch(Framework.ATOM, FrontendType.ATOMESH, decode_tp=16)
     with pytest.raises(CommandError, match="cannot exceed"):
         cluster_commands(launch, _nodes(framework="atom"))
+
+
+@pytest.mark.parametrize(
+    "framework", [Framework.VLLM, Framework.CUSTOM, "sglang"], ids=("vllm", "custom", "str-sglang")
+)
+def test_a_launch_of_a_framework_with_no_multinode_facts_of_its_own_runs_as_an_atom_one(framework):
+    launch = _launch(framework, decode_tp=8)
+    commands = cluster_commands(launch, _nodes(framework="atom"))
+    atom = cluster_commands(replace(launch, framework=Framework.ATOM), _nodes(framework="atom"))
+
+    assert [c.command for c in commands] == [c.command for c in atom]
+    assert _argv(commands[0])[:3] == ["python3", "-m", "atom.entrypoints.openai_server"]
+    assert IB_DEVICE_TAIL not in commands[0].command
+    router = _argv(commands[-1])
+    assert router[router.index("--prefill") : router.index("--prefill") + 3] == [
+        "--prefill",
+        "http://p0:8010",
+        "--decode",
+    ]
+    with pytest.raises(CommandError, match="cannot exceed"):
+        cluster_commands(_launch(framework, decode_tp=16), _nodes(framework="atom"))
 
 
 def test_hosts_must_split_into_workers():

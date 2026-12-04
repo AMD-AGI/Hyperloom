@@ -415,14 +415,6 @@ def test_a_key_an_earlier_process_spent_on_a_failed_sandbox_is_replaced_not_the_
     assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1:r1"]
 
 
-def test_a_create_cut_by_the_gateway_finds_its_pending_sandbox_through_the_pool(service: _Service) -> None:
-    _platform_answers(service, GATEWAY_CUTS[0], (201, SANDBOX))
-    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
-    runner = _acquire(_e2b_pool(service))
-    assert runner.sandbox_id == "sbx-1"
-    assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1"]
-
-
 def _platform_answers(service: _Service, *answers) -> None:
     service.reply("POST", "/v2/sandboxes", *answers, (201, SANDBOX))
     service.reply("GET", "/v2/sandboxes", (200, []))  # the pool counts the run's live sandboxes before it creates

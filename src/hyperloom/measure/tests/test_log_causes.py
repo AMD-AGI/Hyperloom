@@ -402,19 +402,17 @@ def test_the_snapshot_failure_is_the_exception_the_dumps_traceback_ended_on() ->
     assert log_causes.profiler_snapshot_failure(log) == "RuntimeError: stoi"
 
 
-def test_a_line_of_another_process_inside_the_dumps_traceback_leaves_it_unread() -> None:
-    log = (
+@pytest.mark.parametrize(
+    "log",
+    [
         '  File "/venv/torch/cuda/memory.py", line 1059, in _dump_snapshot\n'
         "[aiter] Registering 2820 cuda graph addresses\n"
-        "RuntimeError: stoi\n"
-    )
-
-    assert log_causes.profiler_snapshot_failure(log) is None
-
-
-def test_a_log_without_the_dump_has_no_snapshot_failure() -> None:
-    log = "Memory Usage is saved to cuda_graph_runner_memory_usage.pickle\nRuntimeError: stoi\n"
-
+        "RuntimeError: stoi\n",
+        "Memory Usage is saved to cuda_graph_runner_memory_usage.pickle\nRuntimeError: stoi\n",
+    ],
+    ids=["a_line_of_another_process_inside_the_dumps_traceback", "a_log_without_the_dump"],
+)
+def test_a_log_that_does_not_end_the_dumps_traceback_on_its_exception_has_no_snapshot_failure(log: str) -> None:
     assert log_causes.profiler_snapshot_failure(log) is None
 
 

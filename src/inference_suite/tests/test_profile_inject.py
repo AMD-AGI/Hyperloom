@@ -23,9 +23,8 @@ from inference_suite.contracts import (
 )
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.contracts.launch import Launch, LaunchError, LayerSource
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import SGLANG_PROFILER_DIR_ENV, Framework, framework_facts
 from inference_suite.profile.inject import (
-    SGLANG_PROFILER_DIR_ENV,
     START_PROFILE_PATH,
     admin_key,
     make_trace_dirs,
@@ -146,6 +145,17 @@ def test_an_sglang_server_launched_with_an_admin_key_is_sent_that_key_since_the_
 )
 def test_an_sglang_server_with_its_grpc_listener_gets_no_admin_key_since_it_would_refuse_to_start(args, env):
     assert admin_key(Framework.SGLANG, ("python3", "-m", "sglang.launch_server", *args), env) is None
+
+
+@pytest.mark.parametrize("name", [framework.value for framework in Framework])
+def test_a_plain_string_naming_a_framework_turns_on_no_profiler_of_it(tmp_path, name):
+    argv = ("python3", "-m", "sglang.launch_server", "--admin-api-key", "operator-key")
+
+    assert start_body(_WINDOW, name) == {"record_shapes": True}
+    assert admin_key(name, argv, {}) is None
+    assert profiler_layer(_fixed_config(tmp_path, ProfileConfig(enabled=False)), name) is None
+    with pytest.raises(AttributeError):
+        profiler_layer(_fixed_config(tmp_path), name)
 
 
 def test_a_control_request_the_server_answered_with_an_error_status_is_told_from_one_it_never_answered():

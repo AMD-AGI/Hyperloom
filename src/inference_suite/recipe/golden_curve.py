@@ -30,6 +30,7 @@ from inference_suite.argv import (
     without_speculative_config,
 )
 from inference_suite.contracts.base_launch import DEFAULT_THINKING_MODE, GoldenCurve, LaunchQuery
+from inference_suite.frameworks import DraftSpelling, framework_facts, framework_named
 from inference_suite.golden import SIMULATED_FLAG_PREFIXES
 from inference_suite.recipe.inferencex import GOLDEN_DIR, model_prefixes
 from inference_suite.recipe.model import (
@@ -213,7 +214,7 @@ def _force_vllm(launch: SourceLaunch, request: GoldenRequest, value: float) -> S
 
 @dataclass(frozen=True)
 class _GoldenSpelling:
-    """How one framework's launch reads its draft, and how a cookbook launch of it is made to force its golden
+    """How a launch of one draft spelling reads its draft, and how a cookbook launch of it is made to force its golden
     acceptance length as InferenceX's ``build_overrides`` forces it (``None``: its cookbook serves no AgentX)."""
 
     read: Callable[[list[tuple[str, str]], Mapping[str, str]], LaunchDraft]
@@ -221,20 +222,21 @@ class _GoldenSpelling:
 
 
 #: ATOM's catalog serves fixed workloads only, so no ATOM cookbook launch is forced.
-_SPELLINGS: Mapping[str, _GoldenSpelling] = MappingProxyType(
+_SPELLINGS: Mapping[DraftSpelling, _GoldenSpelling] = MappingProxyType(
     {
-        "sglang": _GoldenSpelling(_sglang_draft, _force_sglang),
-        "vllm": _GoldenSpelling(_vllm_draft, _force_vllm),
-        "atom": _GoldenSpelling(_atom_draft),
+        DraftSpelling.ALGORITHM_FLAGS: _GoldenSpelling(_sglang_draft, _force_sglang),
+        DraftSpelling.SPECULATIVE_CONFIG: _GoldenSpelling(_vllm_draft, _force_vllm),
+        DraftSpelling.METHOD_FLAGS: _GoldenSpelling(_atom_draft),
     }
 )
 
 
 def _spelling(framework: str) -> _GoldenSpelling:
-    spelling = _SPELLINGS.get(framework)
+    named = framework_named(framework)
+    spelling = None if named is None else framework_facts(named).draft_spelling
     if spelling is None:
         raise RecipeSourceError(f"a {framework} launch drafts nothing InferenceX keys a golden curve by")
-    return spelling
+    return _SPELLINGS[spelling]
 
 
 def launch_draft(framework: str, args: Sequence[str], env: Mapping[str, str]) -> LaunchDraft:
