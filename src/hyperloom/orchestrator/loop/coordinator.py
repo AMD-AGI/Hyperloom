@@ -18,9 +18,6 @@ from hyperloom_common.timeutil import now_iso
 from hyperloom.orchestrator.knowledge.config import KnowledgeConfig, KnowledgeStoreMode
 from hyperloom.orchestrator.knowledge.recipe_kb import RecipeKB
 
-# Periodic in-process maintenance cadence (lease cleanup report + disk trim), in wall-clock seconds.
-MAINTENANCE_INTERVAL_SEC: int = 1800
-
 # Default per-macro-cycle wall-clock window (hours) in cyclic mode.
 DEFAULT_CYCLE_HOURS: float = 24.0
 # Trailing window for the crash-rate emergency stop, in seconds.
@@ -226,9 +223,6 @@ class Coordinator:
             )
         self._stop = asyncio.Event()
         self._stop_classification = ""
-
-        # Wall-clock stamp of the last maintenance pass (lease cleanup report + disk trim).
-        self._last_maintenance_ts: float = time.monotonic()
 
         # Pin a per-macro-cycle budget window so per-phase budget fractions apply per cycle.
         if float(self.shared_state.cycle_minutes or 0) <= 0:
@@ -633,11 +627,7 @@ class Coordinator:
             await self.enablement_lane.pump_enablement_safely()
         # phase machine advance; runs even in_closing so CLOSE is recorded.
         await self.await_within_session_bound(self.phase_machine.advance_phase_if_needed, stage="advance_phase")
-        # Periodic maintenance; time-gated.
-        now = time.monotonic()
-        if now - self._last_maintenance_ts >= MAINTENANCE_INTERVAL_SEC:
-            await self.maintenance.run(tick=self.shared_state.tick)
-            self._last_maintenance_ts = now
+        await self.maintenance.run_due()
         failure, self._pump_failure = self._pump_failure, None
         if failure is not None:
             raise failure  # the dispatcher pump beside a reactor turn failed; the tick fails as for its own pump
