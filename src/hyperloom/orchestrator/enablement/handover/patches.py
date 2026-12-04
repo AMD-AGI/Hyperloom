@@ -53,7 +53,7 @@ class SortedPatches:
 def _upstream_path(path: str, spec: ComponentLayoutSpec, package_dir: str) -> str | None:
     """``path`` as ``spec``'s upstream repository names it, ``None`` when the layout does not place it.
 
-    ``package_dir`` is the name of the directory the patch was applied in, which makes a path inside that package one
+    ``package_dir`` is the name of the package the patch was applied in, which makes a path inside that package one
     of ``spec`` when it is ``spec``'s package.
     """
     package = next((section.prefix for section in spec.sections if section.base == PACKAGE_BASE), None)
@@ -121,7 +121,8 @@ def sort_patches(patches: Sequence[NamedPatch], package_dir: str = "") -> Sorted
 
     Args:
         patches: The kept patches.
-        package_dir: The name of the directory the patches were applied in, when it is a package directory.
+        package_dir: The name of the directory the patches were applied in when that directory is itself a package;
+            empty for any other directory, a checkout named like its package included.
     """
     stacks: dict[str, list[NamedPatch]] = {}
     unsorted: list[str] = []
