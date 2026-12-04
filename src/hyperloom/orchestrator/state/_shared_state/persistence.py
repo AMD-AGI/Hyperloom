@@ -158,7 +158,7 @@ class _PersistenceMixin:
             log.debug("langfuse status mirror failed", exc_info=True)
 
     def save_budget(self, session_dir: Path) -> None:
-        """Charge the elapsed budget and write only its fields into ``state.json``; :meth:`save` when there is none.
+        """Charge the elapsed budget and write only its fields into the existing ``state.json``.
 
         Task handlers load their own state and save the fields they own while their task is in flight (the GEMM
         handler's Roofline trace and snapshots), and the Coordinator merges them back only when the result arrives. A
@@ -166,9 +166,6 @@ class _PersistenceMixin:
         between the read and the write, so no handler on the event loop can save in between.
         """
         path = self.state_path(session_dir)
-        if not path.is_file():
-            self.save(session_dir)
-            return
         self.charge_elapsed()
         document = read_json_strict(path, require_dict=True)
         document["elapsed_charged_sec"] = self.elapsed_charged_sec
