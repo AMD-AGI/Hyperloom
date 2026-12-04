@@ -99,7 +99,7 @@ if TYPE_CHECKING:
     from hyperloom.measure.hosted_spec import SpecContext
     from hyperloom.measure.pins import ActiveImage
     from hyperloom.measure.points import CanonicalMeasurement
-    from hyperloom.orchestrator.state.base_launch import ServerBase
+    from hyperloom.orchestrator.state.base_launch import FrozenBase, ServerBase
     from hyperloom_multibranch.specialist.agent_session import AgentCommand
     from hyperloom_multibranch.specialist.agent_sessions import AgentSandboxes
     from hyperloom_multibranch.specialist.dev_sandbox import DevLeases, SandboxFor
@@ -396,6 +396,14 @@ def specialist_recall(reports: Path, learnings: ExperienceReader | None = None) 
     return LessonRecall(learnings, pool=LessonPool.from_env(), log=RetrievalLog(reports / LEARNINGS_LOG))
 
 
+def _frozen_base(setup: PeerSetup) -> FrozenBase:
+    """The session's base launch, frozen in its toolbox directory from what the operator gave for it."""
+
+    return freeze_session_base(
+        setup.layout.toolbox, setup.workload, setup.reference_script, setup.inferencex_commit, setup.operator_launch
+    )
+
+
 def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: PeerSetup) -> Peers:
     """The session's peers on this machine; exports the workload (:func:`_export_workload`) and the card the tests run
     on (:func:`_publish_session_card`) into this process and freezes the base launch every test runs on in ``MB-toolbox``
@@ -419,9 +427,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     layout, workload = setup.layout, setup.workload
     _export_workload(workload, layout.toolbox, host.image.ref)
     card = _publish_session_card(host.backend, workload)
-    frozen = freeze_session_base(
-        layout.toolbox, workload, setup.reference_script, setup.inferencex_commit, setup.operator_launch
-    )
+    frozen = _frozen_base(setup)
     base, setup = server_base(frozen.launch), replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)
