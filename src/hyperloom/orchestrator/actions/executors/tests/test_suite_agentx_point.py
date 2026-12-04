@@ -309,10 +309,10 @@ def _atom_profiled(**settings):
     return suite_config(point, base, _settings())
 
 
-def test_an_annotated_atom_agentx_profile_annotates_kernels_and_nothing_heavier() -> None:
+def test_an_annotated_atom_agentx_profile_annotates_kernels_and_records_shapes_and_nothing_heavier() -> None:
     user = _atom_profiled().server.user
 
-    assert user.env_set["ATOM_ENABLE_DETAILED_ANNOTATION"] == "1"
+    assert {"ATOM_ENABLE_DETAILED_ANNOTATION": "1", "ATOM_PROFILER_RECORD_SHAPES": "1"}.items() <= user.env_set.items()
     # Graph-capture traces for every captured batch size took the server two hours to boot, and stacks and memory
     # stalled its replay for the whole window.
     assert "--mark-trace" not in user.args_add
