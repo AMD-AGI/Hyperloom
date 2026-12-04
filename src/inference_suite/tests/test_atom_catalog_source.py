@@ -20,7 +20,8 @@ import pytest
 
 from inference_suite.contracts import LaunchQuery, SourceKind, Topology, Workload
 from inference_suite.recipe.atom_catalog import ATOM_REPO, CATALOG, atom_catalog_launches
-from inference_suite.recipe.model import ATOM_ENTRYPOINT, RecipeSourceError, RepoBundle, SourceLaunch, SourceMiss
+from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.recipe.model import RecipeSourceError, RepoBundle, SourceLaunch, SourceMiss
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "atom" / "b90ae9990.json.gz"
 _COMMIT = "b90ae9990abd42ed0424c0255a34a74ef464a060"
@@ -93,7 +94,11 @@ def test_catalog_launch_names_its_source():
     assert (kimi.source.repo, kimi.source.commit, kimi.source.path) == (ATOM_REPO, _COMMIT, CATALOG)
     assert (kimi.source.entry, kimi.source.locator) == ("Kimi-K3", "models[5].variants[0]")
     assert kimi.source.files == {CATALOG: hashlib.sha256(_main().text(CATALOG).encode()).hexdigest()}
-    assert (kimi.framework, kimi.entrypoint, kimi.image) == ("atom", ATOM_ENTRYPOINT, None)
+    assert (kimi.framework, kimi.entrypoint, kimi.image) == (
+        "atom",
+        framework_facts(Framework.ATOM).server_command.entrypoint,
+        None,
+    )
     assert (kimi.conc, kimi.exact) == (64, True)
     assert kimi.warnings == ()
 
