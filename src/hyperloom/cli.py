@@ -15,6 +15,11 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "setup": (f"{_IO}.setup", (), "Install and configure Hyperloom on this host"),
     "check": (f"{_IO}.tools.preflight_optimizer", (), "Check host readiness for a model before optimizing"),
     "optimize": (f"{_IO}.cli", ("optimize",), "Run a multi-agent optimization session"),
+    "enablement": (
+        "hyperloom.orchestrator.enablement.cli",
+        (),
+        "Establish a model's baseline, repair it when it fails, and leave a handover",
+    ),
     "recover": (f"{_IO}.cli", ("recover",), "Rebuild a crashed session's artifacts, or confirm cleanup for a resume"),
     "conc-sweep": (
         "hyperloom.orchestrator.conc_sweep.cli",
@@ -53,8 +58,9 @@ def _run(module: str, argv: list[str]) -> int:
 
 
 def _opens_a_ledger(command: str, rest: list[str]) -> bool:
-    """Whether the command opens a session's coordinator database: ``optimize``, ``recover`` and ``session events``."""
-    return command in ("optimize", "recover") or (command == "session" and rest[:1] == ["events"])
+    """Whether the command opens a session's coordinator database: ``optimize``, ``enablement``, ``recover`` and
+    ``session events``."""
+    return command in ("optimize", "enablement", "recover") or (command == "session" and rest[:1] == ["events"])
 
 
 def _ledger_dir_error(command: str, rest: list[str]) -> str | None:
