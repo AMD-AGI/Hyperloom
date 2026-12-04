@@ -60,7 +60,7 @@ def _lose(database: Database) -> None:
 def _service(home: Path, *, global_url: str | None = None, name: str = "") -> ExperienceHTTPService:
     global_kb = None if global_url is None else RemoteClient(RemoteConfig(global_url, TOKEN))
     return ExperienceHTTPService(
-        HTTPServiceConfig(home, TOKEN, name=name), SCHEMA, None, database=fresh_database(), global_kb=global_kb
+        HTTPServiceConfig(home, TOKEN), SCHEMA, None, database=fresh_database(), global_kb=global_kb, name=name
     )
 
 
@@ -225,7 +225,7 @@ def test_a_request_and_the_state_it_changes_are_logged_with_its_id_and_client(
         client = RemoteClient(RemoteConfig(url, TOKEN))
         client.identify("kb-0123456789abcdef0123456789abcdef", "laptop")
         client.write(experience, declaration=SCHEMA)
-        with caplog.at_level(logging.INFO, logger="hyperloom_kb"):
+        with caplog.at_level(logging.INFO, logger="hyperloom_kb.http_service"):
             client.exclude(experience.id, reason="measured on a noisy node")
             request = _logged(caplog, "http_request", route="/v1/exclusions")
     audit = _logged(caplog, "audit", action="exclude")
@@ -317,9 +317,7 @@ def test_a_stopped_service_finishes_the_request_in_flight(tmp_path: Path) -> Non
 
 def test_sigterm_stops_the_service_once_it_drained(tmp_path: Path) -> None:
     home, port = tmp_path / "home", _free_port()
-    env = {
-        key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_", "HYPERLOOM_"))
-    } | {
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "HYPERLOOM_"))} | {
         "HYPERLOOM_KB_TOKEN": TOKEN,
         "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
     }

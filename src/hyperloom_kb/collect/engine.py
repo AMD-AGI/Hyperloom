@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -19,7 +21,7 @@ from hyperloom_kb.collect.sensitive import FREE_TEXT_FIELDS, find_sensitive, fin
 from hyperloom_kb.config import ConfigurationError
 from hyperloom_kb.files import file_ref
 from hyperloom_kb.identity import derive_experience_id
-from hyperloom_kb.remote import ExperienceStart, RemoteWriteResult, SessionValue
+from hyperloom_kb.remote import RemoteWriteResult, SessionValue
 from hyperloom_kb.runtime import experience_kb_from_env
 from hyperloom_kb.schema import (
     Experience,
@@ -34,7 +36,7 @@ from hyperloom_kb.schema import (
     RenderedRef,
     SchemaValidationError,
 )
-from hyperloom_kb.storage import _atomic_write
+from hyperloom_kb.transitions import ExperienceConflictError
 
 REPORT_FORMAT = "hyperloom-kb.collect-report.v1"
 
@@ -60,7 +62,19 @@ class CollectionTarget(Protocol):
     def schema_ref(self) -> str:
         """The schema this KB's Experiences are written under."""
 
-    def begin(self, start: ExperienceStart) -> Any:
+    def begin(
+        self,
+        *,
+        run_id: str,
+        seq: int,
+        objective: str,
+        provenance: Provenance,
+        identity: Mapping[str, FieldValue] | None = None,
+        baseline: Mapping[str, SessionValue] | None = None,
+        parent_id: str = "",
+        supersedes: str = "",
+        created_at: datetime | None = None,
+    ) -> Any:
         """Open the Experience session for ``run_id``/``seq``, through which its decision and outcome are recorded."""
 
 
@@ -333,11 +347,10 @@ def _screen(mapping: CollectMapping, projected: _Projected) -> None:
                 path == item or path.startswith(f"{item}.") for item in free_text
             )
             for ref in value if isinstance(value, tuple) else (value,):
-                if not isinstance(ref, FileRef):
-                    continue
-                finding = find_sensitive_in_file(projected.files[ref.sha256], free_text=prose)
-                if finding:
-                    raise _Skip(f"sensitive content in {path} file {ref.name}, {finding}")
+                if isinstance(ref, FileRef):
+                    finding = find_sensitive_in_file(projected.files[ref.sha256], free_text=prose)
+                    if finding:
+                        raise _Skip(f"sensitive content in {path} file {ref.name}, {finding}")
     for ref in experience.raw_logs:
         finding = find_sensitive_in_file(projected.files[ref.sha256], free_text=True)
         if finding:
@@ -346,21 +359,16 @@ def _screen(mapping: CollectMapping, projected: _Projected) -> None:
 
 def _prepare(mapping: CollectMapping, unit: dict[str, Any], base: Path) -> _Projected:
     scope = dict(unit)
-    try:
-        for name, lookup in mapping.lookups:
-            matches = lookup.evaluate(scope)
-            scope[name] = matches[0] if matches else None
-        for name, expression in mapping.lets:
-            scope[name] = expression.evaluate(scope)
-        for rule in mapping.require:
-            if not truth(rule.condition.evaluate(scope)):
-                raise _Skip(rule.reason)
-        projected = _project(mapping, scope, base)
-        _screen(mapping, projected)
-    except EvaluationError as exc:
-        raise _Skip(f"mapping evaluation failed: {exc}") from exc
-    except SchemaValidationError as exc:
-        raise _Skip(f"schema validation failed: {exc}") from exc
+    for name, lookup in mapping.lookups:
+        matches = lookup.evaluate(scope)
+        scope[name] = matches[0] if matches else None
+    for name, expression in mapping.lets:
+        scope[name] = expression.evaluate(scope)
+    for rule in mapping.require:
+        if not truth(rule.condition.evaluate(scope)):
+            raise _Skip(rule.reason)
+    projected = _project(mapping, scope, base)
+    _screen(mapping, projected)
     return projected
 
 
@@ -379,25 +387,31 @@ def _with_paths(values: Mapping[str, FieldValue], files: Mapping[str, Path]) -> 
 def _publish(target: CollectionTarget, projected: _Projected) -> str:
     experience, files = projected.experience, projected.files
     session = target.begin(
-        ExperienceStart(
-            run_id=experience.run_id,
-            seq=experience.seq,
-            objective=experience.objective,
-            provenance=experience.provenance,
-            identity=dict(experience.identity),
-            baseline=_with_paths(experience.baseline, files),
-            parent_id=experience.parent_id,
-            supersedes=experience.supersedes,
-            created_at=experience.created_at,
-        )
+        run_id=experience.run_id,
+        seq=experience.seq,
+        objective=experience.objective,
+        provenance=experience.provenance,
+        identity=dict(experience.identity),
+        baseline=_with_paths(experience.baseline, files),
+        parent_id=experience.parent_id,
+        supersedes=experience.supersedes,
+        created_at=experience.created_at,
     )
-    if not isinstance(session.record, Experience):
+    record = session.record
+    if not isinstance(record, Experience):
         raise RuntimeError("collection target did not open an Experience session")
-    session.decide(
-        change=_with_paths(experience.change, files),
-        rationale=_with_paths(experience.rationale, files),
-        rendered_refs=experience.rendered_refs,
-    )
+    if record.status is ExperienceStatus.COMPLETE:
+        if record != experience:
+            raise ExperienceConflictError("a different complete Experience already has this id")
+        return "unchanged"
+    if not record.change:
+        session.decide(
+            change=_with_paths(experience.change, files),
+            rationale=_with_paths(experience.rationale, files),
+            rendered_refs=experience.rendered_refs,
+        )
+    elif record.change != experience.change or record.rationale != experience.rationale:
+        raise ExperienceConflictError("an in-progress Experience holds a different decision")
     session.complete(
         outcome=_with_paths(experience.outcome, files),
         reflection=_with_paths(experience.reflection, files),
@@ -416,7 +430,19 @@ def _publish(target: CollectionTarget, projected: _Projected) -> str:
 def write_report(path: str | Path, report: CollectReport) -> None:
     """Atomically write a collection report as JSON."""
 
-    _atomic_write(Path(path), (json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n").encode())
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = (json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n").encode()
+    descriptor, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def collect(
@@ -477,12 +503,22 @@ def collect(
         except _Skip as skip:
             skipped.append(SkippedUnit(unit_id, skip.reason))
             continue
+        except EvaluationError as exc:
+            skipped.append(SkippedUnit(unit_id, f"mapping evaluation failed: {exc}"))
+            continue
+        except SchemaValidationError as exc:
+            skipped.append(SkippedUnit(unit_id, f"schema validation failed: {exc}"))
+            continue
+        experience = projected.experience
+        if target is None:
+            collected.append(CollectedExperience(unit_id, experience.id, "dry_run", experience))
+            continue
         try:
-            status = "dry_run" if target is None else _publish(target, projected)
+            status = _publish(target, projected)
         except (LookupError, OSError, RuntimeError, ValueError) as exc:
             errors.append(FailedUnit(unit_id, f"{type(exc).__name__}: {exc}"))
             continue
-        collected.append(CollectedExperience(unit_id, projected.experience.id, status, projected.experience))
+        collected.append(CollectedExperience(unit_id, experience.id, status, experience))
 
     report = CollectReport(
         mapping=compiled.reference,

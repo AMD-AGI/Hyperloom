@@ -11,7 +11,6 @@ category is a mapping from the fields its declaration names to one expression
 each; a file field's expression evaluates to the path of a local file, relative
 to the source document. ``raw_logs`` is one optional expression for the list of
 local files that produced the Experience; an empty list records none.
-``code_fields`` names file fields collection screens with the token formats only.
 """
 
 from __future__ import annotations
@@ -116,7 +115,6 @@ class CollectMapping:
     require: tuple[Rule, ...]
     #: One expression per record field; a category field is keyed ``category.field``.
     experience: dict[str, Expression]
-    #: File fields screened with the token formats only, each ``category.field``.
     code_fields: frozenset[str] = frozenset()
 
 
@@ -218,51 +216,25 @@ def _experience(value: Any, names: frozenset[str], declaration: ExperienceDeclar
                 raise MappingError(f"experience.{category}.{name} is required by the declaration")
     for name, spec in _EXPERIENCE_FIELDS.items():
         if isinstance(spec, dict):
-            compiled.update(_experience_section(data, name, spec, names))
-        elif name in data:
+            if name not in data:
+                if any(spec.values()):
+                    raise MappingError(f"experience.{name} is required")
+                continue
+            section = _mapping(data[name], f"experience.{name}")
+            _reject_unknown(section, set(spec), f"experience.{name}")
+            for child, required in spec.items():
+                if child in section:
+                    compiled[f"{name}.{child}"] = compile_expression(
+                        section[child], names, f"experience.{name}.{child}"
+                    )
+                elif required:
+                    raise MappingError(f"experience.{name}.{child} is required")
+            continue
+        if name in data:
             compiled[name] = compile_expression(data[name], names, f"experience.{name}")
         elif spec:
             raise MappingError(f"experience.{name} is required")
     return compiled
-
-
-def _experience_section(
-    data: Mapping[str, Any], name: str, spec: dict[str, bool], names: frozenset[str]
-) -> dict[str, Expression]:
-    """Compile the ``experience.<name>`` sub-mapping whose children ``spec`` marks required or optional."""
-    if name not in data:
-        if any(spec.values()):
-            raise MappingError(f"experience.{name} is required")
-        return {}
-    section = _mapping(data[name], f"experience.{name}")
-    _reject_unknown(section, set(spec), f"experience.{name}")
-    compiled: dict[str, Expression] = {}
-    for child, required in spec.items():
-        if child in section:
-            compiled[f"{name}.{child}"] = compile_expression(section[child], names, f"experience.{name}.{child}")
-        elif required:
-            raise MappingError(f"experience.{name}.{child} is required")
-    return compiled
-
-
-def _units(raw_units: Any, outer: frozenset[str]) -> tuple[UnitStep, ...]:
-    """Compile the ``units`` steps, each seeing the names ``outer`` and the earlier steps bind."""
-    bound = set(outer)
-    if not isinstance(raw_units, list) or not raw_units:
-        raise MappingError("units must be a non-empty list")
-    units: list[UnitStep] = []
-    for index, item in enumerate(raw_units):
-        location = f"units[{index}]"
-        step = _mapping(item, location)
-        _reject_unknown(step, {"each", "as", "where"}, location)
-        if "each" not in step:
-            raise MappingError(f"{location}.each is required")
-        items = compile_expression(step["each"], frozenset(bound), f"{location}.each")
-        name = _identifier(step.get("as"), f"{location}.as", bound)
-        bound.add(name)
-        where = compile_expression(step["where"], frozenset(bound), f"{location}.where") if "where" in step else None
-        units.append(UnitStep(name, items, where))
-    return tuple(units)
 
 
 def compile_mapping(
@@ -283,8 +255,21 @@ def compile_mapping(
     bound = {"doc"}
     skip = _rules(data.get("skip"), "skip", "when", frozenset(bound))
 
-    units = _units(data.get("units"), frozenset(bound))
-    bound.update(unit.name for unit in units)
+    raw_units = data.get("units")
+    if not isinstance(raw_units, list) or not raw_units:
+        raise MappingError("units must be a non-empty list")
+    units: list[UnitStep] = []
+    for index, item in enumerate(raw_units):
+        location = f"units[{index}]"
+        step = _mapping(item, location)
+        _reject_unknown(step, {"each", "as", "where"}, location)
+        if "each" not in step:
+            raise MappingError(f"{location}.each is required")
+        items = compile_expression(step["each"], frozenset(bound), f"{location}.each")
+        name = _identifier(step.get("as"), f"{location}.as", bound)
+        bound.add(name)
+        where = compile_expression(step["where"], frozenset(bound), f"{location}.where") if "where" in step else None
+        units.append(UnitStep(name, items, where))
 
     unit_id = compile_expression(data["unit_id"], frozenset(bound), "unit_id") if "unit_id" in data else None
 
@@ -323,7 +308,7 @@ def compile_mapping(
         declaration=declaration,
         producer=producer,
         skip=skip,
-        units=units,
+        units=tuple(units),
         unit_id=unit_id,
         lookups=tuple(lookups),
         lets=tuple(lets),
@@ -334,8 +319,6 @@ def compile_mapping(
 
 
 def _code_fields(value: Any, declaration: ExperienceDeclaration) -> frozenset[str]:
-    """The file fields ``value`` names, each ``category.field`` of a field the declaration declares."""
-
     if value is None:
         return frozenset()
     if not isinstance(value, list):
@@ -350,8 +333,6 @@ def _code_fields(value: Any, declaration: ExperienceDeclaration) -> frozenset[st
 
 
 def _code_field(item: Any, index: int, declaration: ExperienceDeclaration) -> str:
-    """One ``code_fields`` entry: a declared file field, as ``category.field``."""
-
     where = f"code_fields[{index}]"
     category, separator, name = item.partition(".") if isinstance(item, str) else ("", "", "")
     field = (

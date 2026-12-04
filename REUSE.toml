@@ -74,3 +74,13 @@ path = "src/inference_suite/tests/fixtures/llamacpp/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2023-2026 The ggml authors"
 SPDX-License-Identifier = "MIT"
+
+# Arbor's arbor-v1 declaration and mapping, which the Experience KB's collection and sync are tested against.
+[[annotations]]
+path = [
+    "src/hyperloom_kb/tests/fixtures/arbor/declarations/arbor-v1.yaml",
+    "src/hyperloom_kb/tests/fixtures/arbor/mappings/arbor-v1.yaml",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "Apache-2.0"

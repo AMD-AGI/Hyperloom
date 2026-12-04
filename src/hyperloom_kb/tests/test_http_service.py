@@ -11,6 +11,7 @@ import os
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -24,7 +25,6 @@ from hyperloom_kb import (
     Experience,
     ExperienceDeclaration,
     ExperienceHTTPService,
-    ExperienceStart,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
@@ -34,9 +34,9 @@ from hyperloom_kb import (
     HTTPServiceError,
     LLMQueryPlanner,
     ObjectiveDeclaration,
+    PageQuery,
     PlannerConfiguration,
     Provenance,
-    ReadQuery,
     RemoteClient,
     RemoteClientError,
     RemoteConfig,
@@ -51,7 +51,7 @@ from hyperloom_kb import (
 from hyperloom_kb.config import PACKAGED_DECLARATION
 from hyperloom_kb import database as database_module
 from hyperloom_kb.database import Database, open_database
-from hyperloom_kb.experience_service import code_digest
+from hyperloom_kb.http_service import code_digest
 from hyperloom_kb.tests.conftest import fresh_database
 
 NOW = datetime(2026, 9, 28, tzinfo=timezone.utc)
@@ -265,7 +265,7 @@ def test_write_is_immediately_readable_immutable_and_rendered_losslessly(
         replayed = client.publish(experience)
         with pytest.raises(RemoteClientError, match="HTTP 409") as conflict:
             client.publish(replace(experience, reflection={"text": "Different content."}))
-        read = client.read(ReadQuery(DECISION, _read_context()))
+        read = client.read(DECISION, _read_context())
         page = client.list_experiences()
         health = client.health()
 
@@ -283,11 +283,9 @@ def test_write_is_immediately_readable_immutable_and_rendered_losslessly(
     assert (read.experiences[0]["baseline_value"], read.experiences[0]["outcome_value"]) == (100.0, 110.0)
     assert read.experiences[0]["decision"] == "keep"
     assert read.experiences[0]["source_run_id"] == "run-1"
-    assert read.experiences[0]["identity"] == {"model": "qwen3", "gpu": "mi325x"}
     assert read.experiences[0]["score"] > 0
     assert read.experiences[0]["why_matched"]
     assert [item["experience_id"] for item in page.items] == [experience.id]
-    assert page.items[0]["identity"] == {"model": "qwen3", "gpu": "mi325x"}
     assert "score" not in page.items[0]
     kb_id = str(health.pop("kb_id"))
     assert kb_id.startswith("kb-")
@@ -297,6 +295,7 @@ def test_write_is_immediately_readable_immutable_and_rendered_losslessly(
         "schema_ref": schema.schema_ref,
         "experience_count": 1,
         "schemas": {schema.schema_ref: 1},
+        "distills": {},
         "pid": os.getpid(),
         "config_digest": "",
         "code_digest": code_digest(),
@@ -322,7 +321,7 @@ def test_what_shaped_a_decision_stays_in_the_record_but_never_reaches_a_prompt(t
     with RunningServer(_app(tmp_path / "service", schema)) as url:
         client = _client(url, tmp_path)
         client.publish(experience)
-        read = client.read(ReadQuery(DECISION, _read_context()))
+        read = client.read(DECISION, _read_context())
         [exported] = client.export_page().items
 
     assert _record_json(read.prompt_block, experience.id) == experience.knowledge()
@@ -342,15 +341,13 @@ def test_a_file_field_is_kept_by_the_kb_and_a_read_renders_the_path_it_is_read_f
     with RunningServer(app) as url:
         client = _client(url, tmp_path)
         session = RemoteExperienceKB(client, schema).begin(
-            ExperienceStart(
-                run_id="run-file",
-                seq=0,
-                objective="throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={"model": "qwen3", "gpu": "mi325x"},
-                baseline={"config": "default", "value": 100.0},
-                created_at=NOW,
-            )
+            run_id="run-file",
+            seq=0,
+            objective="throughput@v1",
+            provenance=Provenance("service-test", "1"),
+            identity={"model": "qwen3", "gpu": "mi325x"},
+            baseline={"config": "default", "value": 100.0},
+            created_at=NOW,
         )
         session.decide(
             change={"knob": "page_size", "summary": "Test page_size.", "artifact": artifact},
@@ -359,7 +356,7 @@ def test_a_file_field_is_kept_by_the_kb_and_a_read_renders_the_path_it_is_read_f
         session.complete(outcome={"decision": "keep", "value": 110.0}, completed_at=NOW)
         receipt = session.publish()
         artifact.unlink()
-        read = client.read(ReadQuery(DECISION, _read_context()))
+        read = client.read(DECISION, _read_context())
         fetched = _fetched(client, hashlib.sha256(content).hexdigest())
         held = client.missing_files(session.record.files())
 
@@ -384,15 +381,13 @@ def test_raw_logs_are_kept_by_the_kb_with_their_record_and_a_read_renders_where_
     with RunningServer(app) as url:
         client = _client(url, tmp_path)
         session = RemoteExperienceKB(client, schema).begin(
-            ExperienceStart(
-                run_id="run-log",
-                seq=0,
-                objective="throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={"model": "qwen3", "gpu": "mi325x"},
-                baseline={"config": "default", "value": 100.0},
-                created_at=NOW,
-            )
+            run_id="run-log",
+            seq=0,
+            objective="throughput@v1",
+            provenance=Provenance("service-test", "1"),
+            identity={"model": "qwen3", "gpu": "mi325x"},
+            baseline={"config": "default", "value": 100.0},
+            created_at=NOW,
         )
         session.decide(
             change={"knob": "page_size", "summary": "Test page_size."},
@@ -401,7 +396,7 @@ def test_raw_logs_are_kept_by_the_kb_with_their_record_and_a_read_renders_where_
         session.complete(outcome={"decision": "keep", "value": 110.0}, completed_at=NOW, raw_logs=[log])
         receipt = session.publish()
         log.unlink()
-        read = client.read(ReadQuery(DECISION, _read_context()))
+        read = client.read(DECISION, _read_context())
         [exported] = client.export_page().items
 
     ref = FileRef("benchmark.log", hashlib.sha256(content).hexdigest(), len(content))
@@ -449,15 +444,13 @@ def test_notes_written_outside_the_schema_are_kept_and_rendered_like_other_text(
     with RunningServer(_app(tmp_path / "service", schema)) as url:
         client = _client(url, tmp_path)
         session = RemoteExperienceKB(client, schema).begin(
-            ExperienceStart(
-                run_id="run-notes",
-                seq=0,
-                objective="throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={"model": "qwen3", "gpu": "mi325x"},
-                baseline={"config": "default", "value": 100.0},
-                created_at=NOW,
-            )
+            run_id="run-notes",
+            seq=0,
+            objective="throughput@v1",
+            provenance=Provenance("service-test", "1"),
+            identity={"model": "qwen3", "gpu": "mi325x"},
+            baseline={"config": "default", "value": 100.0},
+            created_at=NOW,
         )
         session.decide(
             change={"knob": "page_size", "summary": "P."},
@@ -470,7 +463,7 @@ def test_notes_written_outside_the_schema_are_kept_and_rendered_like_other_text(
             notes={"xgmi": observed},
         )
         session.publish()
-        read = client.read(ReadQuery(DECISION, _read_context()))
+        read = client.read(DECISION, _read_context())
         [exported] = client.export_page().items
         schemas = client.health()["schemas"]
 
@@ -491,11 +484,11 @@ def test_a_read_budget_carries_whole_records_and_names_only_those_it_carries(tmp
         client = _client(url, tmp_path)
         for record in records:
             client.publish(record)
-        full = client.read(ReadQuery(DECISION, _read_context()))
+        full = client.read(DECISION, _read_context())
         starts = [match.start() for match in re.finditer(r"^Experience exp-", full.prompt_block, re.MULTILINE)]
         one_record = starts[1] - starts[0] - len("\n\n")
-        budgeted = client.read(ReadQuery(DECISION, _read_context(), render_budget_chars=one_record))
-        nothing_fits = client.read(ReadQuery(DECISION, _read_context(), render_budget_chars=1))
+        budgeted = client.read(DECISION, _read_context(), render_budget_chars=one_record)
+        nothing_fits = client.read(DECISION, _read_context(), render_budget_chars=1)
 
     assert all(_record_json(full.prompt_block, record.id) == record.knowledge() for record in records)
     [shown] = budgeted.rendered_refs
@@ -532,8 +525,8 @@ def test_read_defaults_to_ten_mixed_and_filters_by_the_declared_decision(tmp_pat
             "/v1/read",
             {"decision": DECISION, "context": context, "outcome": "keep"},
         )
-        reverted = client.read(ReadQuery(DECISION, context, outcome="revert", limit=3))
-        invalid = client.read(ReadQuery(DECISION, context, outcome="maybe"))
+        reverted = client.read(DECISION, context, outcome="revert", limit=3)
+        invalid = client.read(DECISION, context, outcome="maybe")
         too_many = _http(
             url,
             "POST",
@@ -563,8 +556,8 @@ def test_a_schema_without_a_decision_field_reads_mixed_only(tmp_path: Path) -> N
     with RunningServer(_app(tmp_path / "service", schema)) as url:
         client = _client(url, tmp_path)
         client.publish(experience)
-        mixed = client.read(ReadQuery(DECISION, _read_context()))
-        restricted = client.read(ReadQuery(DECISION, _read_context(), outcome="keep"))
+        mixed = client.read(DECISION, _read_context())
+        restricted = client.read(DECISION, _read_context(), outcome="keep")
         [listed] = client.list_experiences().items
 
     assert [item.id for item in mixed.rendered_refs] == [experience.id]
@@ -582,7 +575,7 @@ def test_outcome_filter_keeps_full_repeat_group_annotations(tmp_path: Path) -> N
         client = _client(url, tmp_path)
         client.publish(kept)
         client.publish(reverted)
-        read = client.read(ReadQuery(DECISION, _read_context(), outcome="keep"))
+        read = client.read(DECISION, _read_context(), outcome="keep")
 
     assert [item.id for item in read.rendered_refs] == [kept.id]
     annotations = json.loads(read.prompt_block.split("Repeat Group Annotations:\n", 1)[1].split("\nRecord:\n", 1)[0])
@@ -638,6 +631,58 @@ def test_list_pages_in_write_order_and_keeps_them_across_a_restart(tmp_path: Pat
     assert (bad_limit[0], bad_cursor[0]) == (400, 400)
 
 
+def test_list_and_export_name_only_what_a_scope_selects_and_page_through_it(tmp_path: Path) -> None:
+    schema = _declaration()
+    experiences = [
+        replace(
+            _experience(schema, seq=seq, knob=f"knob_{seq}", decision="keep" if seq % 2 else "revert"),
+            identity={"model": "qwen3", "gpu": "mi300x" if seq < 4 else "mi355x"},
+        )
+        for seq in range(6)
+    ]
+    on_mi300x = {"identity.gpu": ["mi300x"]}
+
+    def ids(page: Any) -> list[str]:
+        return [str(item["experience_id"]) for item in page.items]
+
+    with RunningServer(_app(tmp_path / "service", schema)) as url:
+        client = _client(url, tmp_path)
+        for experience in experiences:
+            client.publish(experience)
+        paged: list[list[str]] = []
+        cursor, has_more = 0, True
+        while has_more:
+            page = client.list_experiences(after=cursor, limit=1, schema_ref=schema.schema_ref, scope=on_mi300x)
+            paged.append(ids(page))
+            cursor, has_more = page.next_cursor, page.has_more
+        kept = client.export_page(schema_ref=schema.schema_ref, scope={**on_mi300x, "outcome.decision": ["keep"]})
+        either = client.list_experiences(schema_ref=schema.schema_ref, scope={"identity.gpu": ["mi300x", "mi355x"]})
+        client.exclude(experiences[1].id, reason="measured on a contended GPU")
+        hidden = client.list_experiences(schema_ref=schema.schema_ref, scope=on_mi300x)
+        shown = client.list_experiences(schema_ref=schema.schema_ref, scope=on_mi300x, include_excluded=True)
+        refused = [
+            _http(url, "GET", f"/v1/list?{urllib.parse.urlencode(query)}")
+            for query in (
+                {"scope": json.dumps(on_mi300x)},
+                {"schema_ref": schema.schema_ref, "scope": json.dumps({"identity.cpu": ["epyc"]})},
+                {"schema_ref": schema.schema_ref, "scope": json.dumps({"outcome.value": ["fast"]})},
+                {"schema_ref": schema.schema_ref, "scope": "gpu=mi300x"},
+            )
+        ]
+
+    mi300x = [experience.id for experience in experiences[:4]]
+    assert [experience_id for page in paged for experience_id in page] == mi300x
+    assert all(len(page) <= 1 for page in paged)
+    assert [item["experience"]["id"] for item in kept.items] == [experiences[1].id, experiences[3].id]
+    assert kept.declaration is not None and kept.declaration.schema_ref == schema.schema_ref
+    assert ids(either) == [experience.id for experience in experiences]
+    assert ids(hidden) == [mi300x[0], *mi300x[2:]]
+    assert ids(shown) == mi300x
+    assert [status for status, _ in refused] == [400, 400, 400, 400]
+    assert "needs a schema_ref" in refused[0][1]["detail"]
+    assert "not a declared field" in refused[1][1]["detail"]
+
+
 def test_a_restarted_sqlite_service_exports_a_schema_it_has_not_read_since_without_waiting_on_itself(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -653,7 +698,7 @@ def test_a_restarted_sqlite_service_exports_a_schema_it_has_not_read_since_witho
     )
     restarted = ExperienceHTTPService(HTTPServiceConfig(home, TOKEN), served, None, database=open_database(home))
 
-    page = restarted.export(schema_ref=pulled.schema_ref)
+    page = restarted.export(PageQuery(schema_ref=pulled.schema_ref))
 
     assert page["declaration"] == pulled.to_dict()
     assert [item["experience"]["id"] for item in page["items"]] == [_experience(pulled).id]
@@ -694,12 +739,20 @@ def test_invalid_requests_are_rejected(tmp_path: Path) -> None:
         missing_decision = _http(url, "POST", "/v1/read", {"context": {}})
         bad_file_check = _http(url, "POST", "/v1/files/missing", {"files": [{"sha256": "x"}]})
         unknown_path = _http(url, "GET", "/v1/events")
+        unregistered = (
+            wrong_schema,
+            _http(url, "GET", f"/v1/export?schema_ref={other.schema_ref}"),
+            _http(url, "POST", "/v1/read", {"decision": DECISION, "context": {}, "schema_ref": other.schema_ref}),
+        )
 
+    for status, body in unregistered:
+        assert status == 400
+        assert body["error"] == "unknown_schema"
+        assert f"schema_ref {other.schema_ref} is not registered" in body["detail"]
     for status, body in (
         mismatched,
         unfinished,
         not_declared,
-        wrong_schema,
         unknown_write_field,
         unknown_read_field,
         missing_decision,
@@ -780,7 +833,7 @@ def test_unavailable_service_fails_open_and_flushes_spool_idempotently(tmp_path:
         opener=unavailable,
     )
     experience = _experience(schema)
-    read = offline.read(ReadQuery(DECISION, _read_context()))
+    read = offline.read(DECISION, _read_context())
     spooled = offline.publish(experience)
     assert offline.flush_spool() == ()
 
@@ -837,7 +890,7 @@ def test_a_response_too_deeply_nested_to_decode_fails_open(tmp_path: Path) -> No
 
     client = RemoteClient(RemoteConfig("http://kb.invalid", TOKEN, spool_root=tmp_path / "spool"), opener=deep)
 
-    assert client.read(ReadQuery(DECISION, _read_context())).status == "unavailable"
+    assert client.read(DECISION, _read_context()).status == "unavailable"
     with pytest.raises(RemoteClientError, match="RecursionError"):
         client.health()
 
@@ -856,7 +909,7 @@ def test_an_error_response_cut_off_mid_body_is_still_a_client_error(tmp_path: Pa
     schema = _declaration()
     client = RemoteClient(RemoteConfig("http://kb.invalid", TOKEN, spool_root=tmp_path / "spool"), opener=proxy_error)
 
-    assert client.read(ReadQuery(DECISION, _read_context())).status == "unavailable"
+    assert client.read(DECISION, _read_context()).status == "unavailable"
     assert client.publish(_experience(schema)).status == "spooled"
     with pytest.raises(RemoteClientError, match="HTTP 502") as failed:
         client.write(_experience(schema, seq=1, knob="other"))
@@ -935,23 +988,21 @@ def test_sdk_uses_only_url_and_token_with_packaged_declaration(
         assert isinstance(kb, RemoteExperienceKB)
         assert kb.client.config.spool_root == tmp_path / "home" / ".cache/hyperloom/kb-spool"
         session = kb.begin(
-            ExperienceStart(
-                run_id="run-remote",
-                seq=0,
-                objective="e2e_throughput@v1",
-                provenance=Provenance("service-test", "1"),
-                identity={
-                    "model": "qwen3",
-                    "gpu": "mi325x",
-                    "framework": "vllm",
-                    "model_type": "dense",
-                    "architecture": "Qwen3ForCausalLM",
-                    "framework_version": "0.10.0",
-                    "precision": "bf16",
-                },
-                baseline={"baseline_fingerprint": "baseline-1", "value": 100.0},
-                created_at=NOW,
-            )
+            run_id="run-remote",
+            seq=0,
+            objective="e2e_throughput@v1",
+            provenance=Provenance("service-test", "1"),
+            identity={
+                "model": "qwen3",
+                "gpu": "mi325x",
+                "framework": "vllm",
+                "model_type": "dense",
+                "architecture": "Qwen3ForCausalLM",
+                "framework_version": "0.10.0",
+                "precision": "bf16",
+            },
+            baseline={"baseline_fingerprint": "baseline-1", "value": 100.0},
+            created_at=NOW,
         )
         session.decide(
             change={

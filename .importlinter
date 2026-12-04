@@ -131,6 +131,21 @@ ignore_imports =
 unmatched_ignore_imports_alerting = none
 
 
+[importlinter:contract:kb-is-standalone]
+name = hyperloom_kb imports nothing else from the project
+type = forbidden
+# src/hyperloom_kb is a copy of the standalone Hyperloom-KB repository (scripts/sync_hyperloom_kb.py), which has none
+# of these packages.
+source_modules = hyperloom_kb
+forbidden_modules =
+    hyperloom
+    hyperloom_common
+    kernelforge
+    hyperloom_multibranch
+    inference_suite
+unmatched_ignore_imports_alerting = none
+
+
 [importlinter:contract:kf-evaluation-foundation]
 name = kernelforge evaluation does not depend on product or entry layers
 type = forbidden

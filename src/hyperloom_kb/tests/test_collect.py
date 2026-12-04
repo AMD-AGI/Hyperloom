@@ -343,12 +343,6 @@ def test_document_skip_rule_blocks_every_unit() -> None:
     assert report["counts"]["units"] == 2
 
 
-def test_a_session_that_sent_a_prompt_dataset_publishes_nothing_under_the_random_prompt_identity() -> None:
-    document = _sbd(_attempt("a"))
-    document["metadata"]["grading"]["prompt_dataset"] = True
-    assert _dry(document)["blocked_reason"] == "dataset_experience_identity_not_supported"
-
-
 @pytest.mark.parametrize("objective", ["e2e_norm_intvty_p90", ""])
 def test_a_session_not_graded_on_throughput_publishes_nothing(objective: str) -> None:
     report = _dry(_sbd(_attempt("a"), objective=objective))
@@ -583,7 +577,7 @@ def test_custom_mapping_collects_a_custom_document() -> None:
     assert report.collected[0].experience.rationale["reasoning"] == "Tune alpha because the item asked for it."
 
 
-def _file_mapping(tmp_path: Path) -> Any:
+def _file_mapping(tmp_path: Path, **extra: Any) -> Any:
     declaration = {
         "schema_version": 2,
         "objectives": [{"id": "throughput@v1", "description": "Maximize throughput."}],
@@ -612,6 +606,7 @@ def _file_mapping(tmp_path: Path) -> Any:
                 "outcome": {"decision": "keep"},
                 "raw_logs": ["$item.patch"],
             },
+            **extra,
         }
     )
 
@@ -655,6 +650,23 @@ def test_a_unit_whose_file_is_absent_or_holds_a_credential_is_skipped(tmp_path: 
 
     assert skipped["secret"] == "sensitive content in change.patch file secret.diff, line 1: credential assignment"
     assert skipped["absent"].startswith("mapping evaluation failed: change.patch names")
+
+
+def test_a_code_field_keeps_a_name_the_configuration_rules_take_for_an_assignment(tmp_path: Path) -> None:
+    (tmp_path / "code.diff").write_text("+    eos_token = tokenizer.eos_token\n", encoding="utf-8")
+    (tmp_path / "key.diff").write_text("+    api_key = 'sk-abcdefgh'\n", encoding="utf-8")
+    document = tmp_path / "document.json"
+    items = [{"name": "code", "patch": "code.diff"}, {"name": "key", "patch": "key.diff"}]
+    document.write_text(json.dumps({"items": items}), encoding="utf-8")
+
+    as_configuration = collect(_file_mapping(tmp_path), document, dry_run=True).to_dict()
+    as_code = collect(_file_mapping(tmp_path, code_fields=["change.patch"]), document, dry_run=True).to_dict()
+
+    assert _skipped(as_configuration)["code"] == (
+        "sensitive content in change.patch file code.diff, line 1: credential assignment"
+    )
+    assert set(_collected(as_code)) == {"code"}
+    assert _skipped(as_code)["key"] == "sensitive content in change.patch file key.diff, line 1: api key"
 
 
 def test_raw_log_prose_keeps_a_benchmark_setting_and_skips_a_credential(tmp_path: Path) -> None:

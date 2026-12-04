@@ -384,6 +384,10 @@ class FieldDeclaration:
         name = _require_name(self.name, "field.name")
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "description", _require_string(self.description, f"field {name!r} description"))
+        if not isinstance(self.kind, FieldKind):
+            raise SchemaValidationError(f"field {name!r} has an invalid kind")
+        for flag in ("required", "sensitive", "many", "group"):
+            _boolean(getattr(self, flag), f"field {name!r} {flag}")
         if self.many and self.kind not in {FieldKind.STRING, FieldKind.TEXT, FieldKind.FILE}:
             raise SchemaValidationError(f"field {name!r}: only string, text, and file fields may hold many values")
         values = tuple(_require_string(item, f"field {name!r} values[]") for item in self.values)
@@ -401,22 +405,17 @@ class FieldDeclaration:
             if weight and self.kind is FieldKind.FILE:
                 raise SchemaValidationError(f"field {name!r}: a file's content is not searched")
             object.__setattr__(self, "search", weight)
-        self._check_role()
-
-    def _check_role(self) -> None:
-        """Refuse a role on a field whose kind or arity that role cannot read."""
-        if self.role is None:
-            return
-        name = self.name
-        if self.many:
-            raise SchemaValidationError(f"field {name!r}: a field with a role holds one value")
-        # Only a string field declares values, so declared values imply a string field.
-        if self.role is FieldRole.DECISION and not self.values:
-            raise SchemaValidationError(f"field {name!r}: the decision is a string field with declared values")
-        if self.role is FieldRole.MEASUREMENT and self.kind is not FieldKind.NUMBER:
-            raise SchemaValidationError(f"field {name!r}: the measurement is a number field")
-        if self.role is FieldRole.SUMMARY and self.kind not in {FieldKind.STRING, FieldKind.TEXT}:
-            raise SchemaValidationError(f"field {name!r}: the summary is a string or text field")
+        if self.role is not None:
+            if not isinstance(self.role, FieldRole):
+                raise SchemaValidationError(f"field {name!r} has an invalid role")
+            if self.many:
+                raise SchemaValidationError(f"field {name!r}: a field with a role holds one value")
+            if self.role is FieldRole.DECISION and (self.kind is not FieldKind.STRING or not values):
+                raise SchemaValidationError(f"field {name!r}: the decision is a string field with declared values")
+            if self.role is FieldRole.MEASUREMENT and self.kind is not FieldKind.NUMBER:
+                raise SchemaValidationError(f"field {name!r}: the measurement is a number field")
+            if self.role is FieldRole.SUMMARY and self.kind not in {FieldKind.STRING, FieldKind.TEXT}:
+                raise SchemaValidationError(f"field {name!r}: the summary is a string or text field")
 
     def validate(self, value: FieldValue, where: str) -> None:
         """Check one present value against this field's kind."""
@@ -476,18 +475,7 @@ class FieldDeclaration:
         data = _mapping(value, "field declaration")
         _reject_unknown(
             data,
-            {
-                "name",
-                "description",
-                "kind",
-                "required",
-                "sensitive",
-                "many",
-                "group",
-                "search",
-                "values",
-                "role",
-            },
+            {"name", "description", "kind", "required", "sensitive", "many", "group", "search", "values", "role"},
             "field declaration",
         )
         try:

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, TypeAlias, runtime_checkable
 
@@ -99,6 +99,17 @@ class ReadLeaseManager:
             self._leases[lease.lease_id] = lease
         return lease
 
+    def renew(self, lease_id: str, ttl_seconds: float | None = None) -> ReadLease:
+        with self._lock:
+            current = self.require(lease_id)
+            lease = ReadLease(
+                lease_id=current.lease_id,
+                view=current.view,
+                expires_at_monotonic=time.monotonic() + self._ttl(ttl_seconds),
+            )
+            self._leases[lease_id] = lease
+            return lease
+
     def release(self, lease_id: str) -> None:
         with self._lock:
             self._leases.pop(lease_id, None)
@@ -142,7 +153,7 @@ class RetrievalResult:
     groups: tuple[GroupCandidate, ...]
     rendered: RenderedResult
     executed_capabilities: tuple[RetrievalCapability, ...]
-    unavailable_capabilities: tuple[RetrievalCapability, ...] = ()
+    unavailable_capabilities: tuple[RetrievalCapability, ...]
 
 
 ExperienceRenderer: TypeAlias = Callable[[Experience, QueryView], str]
@@ -341,12 +352,24 @@ class LocalRetrievalService:
             truncated=len(shown) < len(experiences),
         )
 
-    def result(self, outcome: RetrievalResult) -> RetrievalResult:
-        self._leased_view(outcome.view, outcome.lease_id)
-        return replace(
-            outcome,
-            executed_capabilities=tuple(dict.fromkeys(outcome.executed_capabilities)),
-            unavailable_capabilities=tuple(dict.fromkeys(outcome.unavailable_capabilities)),
+    def result(
+        self,
+        groups: tuple[GroupCandidate, ...],
+        rendered: RenderedResult,
+        *,
+        view: QueryViewRef,
+        lease_id: str,
+        executed_capabilities: tuple[RetrievalCapability, ...],
+        unavailable_capabilities: tuple[RetrievalCapability, ...] = (),
+    ) -> RetrievalResult:
+        self._leased_view(view, lease_id)
+        return RetrievalResult(
+            view=view,
+            lease_id=lease_id,
+            groups=groups,
+            rendered=rendered,
+            executed_capabilities=tuple(dict.fromkeys(executed_capabilities)),
+            unavailable_capabilities=tuple(dict.fromkeys(unavailable_capabilities)),
         )
 
     def _resolve_view(

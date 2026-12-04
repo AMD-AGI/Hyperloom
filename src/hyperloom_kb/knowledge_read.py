@@ -9,14 +9,15 @@ import hashlib
 import json
 import math
 import os
+import ssl
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
-from hyperloom_common.llm import llm_config
-from hyperloom_common.llm.llm_headers import parse_custom_headers
 from hyperloom_kb.query_view import QueryViewRef, RepeatAnnotations, RetrievalCapability
 from hyperloom_kb.retrieval import (
     CandidateHit,
@@ -37,8 +38,24 @@ from hyperloom_kb.schema import (
     RenderedRef,
 )
 
+PLANNER_TOOL_NAME = "submit_query_plan"
 MAX_QUERY_SIGNALS = 8
-PLANNER_PLAN_SCHEMA: dict[str, JsonValue] = {
+PLANNER_SYSTEM_PROMPT = """You plan one Experience KB read.
+Select only the 1-8 most important retrieval signals.
+Use the submit_query_plan tool and return no prose.
+Call it exactly once with an object whose only top-level field is signals, an array.
+
+A structured signal has source_path, field, value, and weight:
+- source_path must identify a scalar request value such as context.model.
+- field must be copied from allowed_structured_fields.
+- value must exactly copy the scalar at source_path. Never infer a structured value from prose.
+
+A text signal has source_path, text, and weight:
+- source_path must identify decision or a string request value such as context.question.
+- text must exactly copy the full string at source_path.
+
+Every weight is greater than 0 and at most 1. Omit unimportant signals."""
+PLANNER_TOOL_INPUT_SCHEMA: dict[str, JsonValue] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["signals"],
@@ -91,26 +108,10 @@ PLANNER_PLAN_SCHEMA: dict[str, JsonValue] = {
         }
     },
 }
-PLANNER_SYSTEM_PROMPT = f"""You plan one Experience KB read.
-Select only the 1-8 most important retrieval signals.
-Reply with one JSON object and no prose: its only top-level field is signals, an array.
-
-A structured signal has source_path, field, value, and weight:
-- source_path must identify a scalar request value such as context.model.
-- field must be copied from allowed_structured_fields.
-- value must exactly copy the scalar at source_path. Never infer a structured value from prose.
-
-A text signal has source_path, text, and weight:
-- source_path must identify decision or a string request value such as context.question.
-- text must exactly copy the full string at source_path.
-
-Every weight is greater than 0 and at most 1. Omit unimportant signals.
-
-The object satisfies this JSON Schema:
-{json.dumps(PLANNER_PLAN_SCHEMA, sort_keys=True)}"""
 PLANNER_PROMPT_HASH = hashlib.sha256(PLANNER_SYSTEM_PROMPT.encode()).hexdigest()
 # A planner call measured 4-6 s; a gateway slower than this fails the read rather than stalling the decision it feeds.
 DEFAULT_PLANNER_TIMEOUT_SECONDS = 20.0
+DEFAULT_PLANNER_MODEL = "claude-sonnet-5-5"
 _SCHEMA_REF_PREFIX = "schema:sha256:"
 
 
@@ -126,35 +127,41 @@ class QueryPlanValidationError(ValueError):
     """Raised when an LLM plan violates the read contract."""
 
 
-PLANNER_ANTHROPIC = "anthropic"
-PLANNER_OPENAI = "openai"
-PLANNER_COMPONENT = "experience_kb"
-PLANNER_OPERATION = "plan_read"
-# The stop reason each protocol gives a reply cut at its token limit.
-_TRUNCATED = {PLANNER_ANTHROPIC: "max_tokens", PLANNER_OPENAI: "length"}
+def _custom_headers(text: str) -> tuple[tuple[str, str], ...]:
+    """The headers ``ANTHROPIC_CUSTOM_HEADERS`` names, one ``Name: value`` per line, as Claude Code reads them."""
+
+    headers: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        name, separator, value = line.partition(":")
+        if not separator or not name.strip():
+            raise QueryPlanValidationError("ANTHROPIC_CUSTOM_HEADERS holds one 'Name: value' per line")
+        headers.append((name.strip(), value.strip()))
+    return tuple(headers)
 
 
 @dataclass(frozen=True)
 class PlannerGatewayConfig:
-    """The gateway reads are planned through, resolved as the main flow's clients resolve theirs
-    (:mod:`hyperloom_common.llm.llm_config`): the Anthropic side when it has a key, else the OpenAI side.
-
-    ``base_url`` is empty on the OpenAI side when the SDK's default serves.
-    """
-
-    protocol: str
     base_url: str
     api_key: str
-    model: str
-    headers: tuple[tuple[str, str], ...] = ()
+    model: str = DEFAULT_PLANNER_MODEL
     timeout_seconds: float = DEFAULT_PLANNER_TIMEOUT_SECONDS
     max_output_tokens: int = 1_400
+    #: Sent with every request besides the API key, such as the subscription key an API gateway asks for.
+    headers: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
-        if self.protocol not in _TRUNCATED:
-            raise QueryPlanValidationError(f"unknown planner protocol {self.protocol!r}")
-        object.__setattr__(self, "base_url", self.base_url.rstrip("/"))
-        object.__setattr__(self, "api_key", _required_text(self.api_key, "planner api_key"))
+        object.__setattr__(
+            self,
+            "base_url",
+            _required_text(self.base_url, "planner base_url").rstrip("/"),
+        )
+        object.__setattr__(
+            self,
+            "api_key",
+            _required_text(self.api_key, "planner api_key"),
+        )
         object.__setattr__(self, "model", _required_text(self.model, "planner model"))
         if self.timeout_seconds <= 0 or self.max_output_tokens < 1:
             raise QueryPlanValidationError("planner gateway limits must be positive")
@@ -165,59 +172,36 @@ class PlannerGatewayConfig:
         env: Mapping[str, str] | None = None,
     ) -> PlannerGatewayConfig:
         source = os.environ if env is None else env
-        limits = (
+        base_url = str(source.get("ANTHROPIC_BASE_URL") or "")
+        api_key = str(source.get("ANTHROPIC_API_KEY") or source.get("ANTHROPIC_AUTH_TOKEN") or "")
+        model = str(
+            source.get("LOCAL_KB_PLANNER_MODEL")
+            or source.get("CLAUDE_MODEL")
+            or source.get("ANTHROPIC_MODEL")
+            or DEFAULT_PLANNER_MODEL
+        )
+        return cls(
+            base_url,
+            api_key,
+            model,
             float(source.get("LOCAL_KB_PLANNER_TIMEOUT_SECONDS") or DEFAULT_PLANNER_TIMEOUT_SECONDS),
             int(source.get("LOCAL_KB_PLANNER_MAX_OUTPUT_TOKENS") or 1_400),
+            _custom_headers(str(source.get("ANTHROPIC_CUSTOM_HEADERS") or "")),
         )
-        model = str(source.get("LOCAL_KB_PLANNER_MODEL") or "")
-        if key := llm_config.anthropic_synthesizable_key(source):
-            base_url = (source.get("ANTHROPIC_BASE_URL") or "").strip() or llm_config.DEFAULT_ANTHROPIC_BASE_URL
-            headers = parse_custom_headers(source.get("ANTHROPIC_CUSTOM_HEADERS"), env=source)
-            model = model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CLAUDE, env=source)
-            return cls(PLANNER_ANTHROPIC, base_url, key, model, tuple(sorted(headers.items())), *limits)
-        if not llm_config.openai_agent_credentialed(source):
-            raise QueryPlanValidationError("no Anthropic or OpenAI key names a planner gateway")
-        client = llm_config.resolve_openai_client_config(env=dict(source))
-        model = model or llm_config.resolve_forge_llm_model(llm_config.AGENT_BACKEND_CODEX, env=source)
-        headers = tuple(sorted(client.default_headers.items()))
-        return cls(PLANNER_OPENAI, client.base_url or "", client.api_key, model, headers, *limits)
 
 
-class GatewayPlannerBackend:
-    """Plans through the main flow's gateway clients, with their headers, connect retries and usage ledger, in the
-    environment ``config`` was resolved from."""
+class AnthropicPlannerBackend:
+    """Anthropic-compatible planner backend using only the Python standard library."""
 
-    def __init__(self, config: PlannerGatewayConfig) -> None:
+    def __init__(
+        self,
+        config: PlannerGatewayConfig,
+        *,
+        opener: Callable[..., Any] = urllib.request.urlopen,
+    ) -> None:
         self.config = config
         self.model = config.model
-
-    def _reply(self, system_prompt: str, user_payload: str, temperature: float) -> tuple[str, str]:
-        config = self.config
-        if config.protocol == PLANNER_OPENAI:
-            client = llm_config.get_openai_client(timeout=config.timeout_seconds)
-            chat = llm_config.chat_completion(
-                client,
-                component=PLANNER_COMPONENT,
-                operation=PLANNER_OPERATION,
-                model=config.model,
-                messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_payload}],
-                max_tokens=config.max_output_tokens,
-                temperature=temperature,
-            )
-            return chat.text, chat.finish_reason or ""
-        with llm_config.get_anthropic_client(timeout=config.timeout_seconds) as client:  # type: ignore[attr-defined]
-            message = llm_config.anthropic_messages(
-                client,
-                component=PLANNER_COMPONENT,
-                operation=PLANNER_OPERATION,
-                timeout_s=config.timeout_seconds,
-                model=config.model,
-                system=system_prompt,
-                messages=[{"role": "user", "content": user_payload}],
-                max_tokens=config.max_output_tokens,
-                temperature=temperature,
-            )
-        return message.text, message.stop_reason or ""
+        self._opener = opener
 
     def complete(
         self,
@@ -226,14 +210,68 @@ class GatewayPlannerBackend:
         user_payload: str,
         temperature: float,
     ) -> str:
+        body = json.dumps(
+            {
+                "model": self.model,
+                "max_tokens": self.config.max_output_tokens,
+                "temperature": temperature,
+                "system": system_prompt,
+                "messages": [{"role": "user", "content": user_payload}],
+                "tools": [
+                    {
+                        "name": PLANNER_TOOL_NAME,
+                        "description": "Submit the complete weighted Experience retrieval plan.",
+                        "input_schema": PLANNER_TOOL_INPUT_SCHEMA,
+                    }
+                ],
+                # A model that thinks by default, such as claude-sonnet-5-5, refuses a forced tool; it calls the one
+                # tool when free to, and an answer in text is read below.
+                "tool_choice": {"type": "auto"},
+            }
+        ).encode()
+        request = urllib.request.Request(
+            f"{self.config.base_url}/v1/messages",
+            data=body,
+            headers={
+                **dict(self.config.headers),
+                "Content-Type": "application/json",
+                "anthropic-version": "2023-06-01",
+                "x-api-key": self.config.api_key,
+            },
+            method="POST",
+        )
         try:
-            text, stop_reason = self._reply(system_prompt, user_payload, temperature)
-        except Exception as exc:  # isolation boundary: a failed gateway call fails the read, not the service
-            raise PlannerExecutionError(f"planner gateway failed with {type(exc).__name__}: {exc}") from exc
-        if stop_reason == _TRUNCATED[self.config.protocol]:
+            with self._opener(
+                request,
+                timeout=self.config.timeout_seconds,
+                context=ssl.create_default_context(),
+            ) as response:
+                payload = json.loads(response.read())
+        except (
+            OSError,
+            TimeoutError,
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            ValueError,
+        ) as exc:
+            raise PlannerExecutionError(f"planner gateway failed with {type(exc).__name__}") from exc
+        content = payload.get("content") if isinstance(payload, dict) else None
+        if not isinstance(content, list):
+            raise PlannerExecutionError("planner gateway returned no content")
+        stop_reason = str(payload.get("stop_reason") or "")
+        if stop_reason == "max_tokens":
             raise PlannerExecutionError("planner gateway truncated output at max_tokens")
-        if not text.strip():
-            raise PlannerExecutionError("planner gateway returned no text")
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == PLANNER_TOOL_NAME:
+                tool_input = item.get("input")
+                if not isinstance(tool_input, dict):
+                    raise PlannerExecutionError("planner tool input is not an object")
+                return _canonical(tool_input)
+        text = "".join(
+            str(item.get("text") or "") for item in content if isinstance(item, dict) and item.get("type") == "text"
+        ).strip()
+        if not text:
+            raise PlannerExecutionError("planner gateway did not call submit_query_plan")
         return text
 
 
@@ -755,14 +793,6 @@ class WeightedQueryExecution:
     latency_ms: float
 
 
-@dataclass(frozen=True)
-class _PlanRecall:
-    executed: tuple[RetrievalCapability, ...]
-    unavailable: tuple[RetrievalCapability, ...]
-    contributions: tuple[MatchContribution, ...]
-    candidate_sets: tuple[tuple[CandidateHit, ...], ...]
-
-
 class QueryExecutor:
     """Execute a validated weighted plan over one immutable Query View."""
 
@@ -804,16 +834,76 @@ class QueryExecutor:
         started = time.perf_counter()
         owns_lease = lease is None
         active_lease = lease or self.acquire_view(plan.schema_ref, view=view)
+        executed: list[RetrievalCapability] = []
+        unavailable: list[RetrievalCapability] = []
+        contributions: list[MatchContribution] = []
+        candidate_sets: list[tuple[CandidateHit, ...]] = []
         try:
-            recall = self._recall_plan(plan, configuration, active_lease)
+            for signal in plan.signals:
+                capabilities = (
+                    (RetrievalCapability.EXACT,)
+                    if signal.is_structured
+                    else (
+                        RetrievalCapability.FUZZY,
+                        RetrievalCapability.SEMANTIC,
+                    )
+                )
+                for capability in capabilities:
+                    if capability not in configuration.capabilities:
+                        continue
+                    try:
+                        hits = self._recall_signal(
+                            signal,
+                            capability,
+                            configuration,
+                            active_lease.view,
+                            active_lease.lease_id,
+                        )
+                    except CapabilityUnavailable:
+                        unavailable.append(capability)
+                        continue
+                    executed.append(capability)
+                    adjusted: list[CandidateHit] = []
+                    for hit in hits:
+                        raw_score = hit.score if hit.score is not None else 1.0
+                        normalized_score = self._normalized_score(
+                            capability,
+                            raw_score,
+                        )
+                        contribution = normalized_score * signal.weight
+                        contributions.append(
+                            MatchContribution(
+                                signal.signal_id,
+                                capability,
+                                hit.experience_id,
+                                raw_score,
+                                normalized_score,
+                                contribution,
+                            )
+                        )
+                        adjusted.append(
+                            CandidateHit(
+                                hit.experience_id,
+                                capability,
+                                contribution,
+                                {
+                                    **hit.details,
+                                    "signal_id": signal.signal_id,
+                                    "signal_weight": signal.weight,
+                                    "raw_score": raw_score,
+                                    "normalized_score": normalized_score,
+                                },
+                            )
+                        )
+                    candidate_sets.append(tuple(adjusted))
             organized = self._service.organize(
-                recall.candidate_sets,
+                tuple(candidate_sets),
                 view=active_lease.view,
                 lease_id=active_lease.lease_id,
             )
             grouped = self._rank_groups(
                 organized,
-                recall.contributions,
+                tuple(contributions),
                 configuration.max_groups,
                 configuration.ranking_policy_ref,
                 configuration.representative_policy,
@@ -830,85 +920,13 @@ class QueryExecutor:
                 plan.plan_id,
                 grouped,
                 rendered,
-                tuple(dict.fromkeys(recall.executed)),
-                tuple(dict.fromkeys(recall.unavailable)),
+                tuple(dict.fromkeys(executed)),
+                tuple(dict.fromkeys(unavailable)),
                 (time.perf_counter() - started) * 1000,
             )
         finally:
             if owns_lease:
                 self.release_view(active_lease)
-
-    def _recall_plan(
-        self, plan: WeightedQueryPlan, configuration: RetrievalConfiguration, lease: ReadLease
-    ) -> _PlanRecall:
-        """Recall every signal of ``plan`` through each configured capability, weighting each hit by its signal."""
-        executed: list[RetrievalCapability] = []
-        unavailable: list[RetrievalCapability] = []
-        contributions: list[MatchContribution] = []
-        candidate_sets: list[tuple[CandidateHit, ...]] = []
-        for signal in plan.signals:
-            capabilities = (
-                (RetrievalCapability.EXACT,)
-                if signal.is_structured
-                else (
-                    RetrievalCapability.FUZZY,
-                    RetrievalCapability.SEMANTIC,
-                )
-            )
-            for capability in capabilities:
-                if capability not in configuration.capabilities:
-                    continue
-                try:
-                    hits = self._recall_signal(
-                        signal,
-                        capability,
-                        configuration,
-                        lease.view,
-                        lease.lease_id,
-                    )
-                except CapabilityUnavailable:
-                    unavailable.append(capability)
-                    continue
-                executed.append(capability)
-                adjusted: list[CandidateHit] = []
-                for hit in hits:
-                    contribution = self._contribution(signal, capability, hit)
-                    contributions.append(contribution)
-                    adjusted.append(
-                        CandidateHit(
-                            hit.experience_id,
-                            capability,
-                            contribution.contribution,
-                            {
-                                **hit.details,
-                                "signal_id": signal.signal_id,
-                                "signal_weight": signal.weight,
-                                "raw_score": contribution.raw_score,
-                                "normalized_score": contribution.normalized_score,
-                            },
-                        )
-                    )
-                candidate_sets.append(tuple(adjusted))
-        return _PlanRecall(tuple(executed), tuple(unavailable), tuple(contributions), tuple(candidate_sets))
-
-    def _contribution(
-        self, signal: QuerySignal, capability: RetrievalCapability, hit: CandidateHit
-    ) -> MatchContribution:
-        """What ``hit`` recalled through ``capability`` contributes to its Experience's score under ``signal``."""
-        raw_score = hit.score if hit.score is not None else 1.0
-        normalized_score = self._normalized_score(
-            capability,
-            raw_score,
-        )
-        contribution = normalized_score * signal.weight
-        return MatchContribution(
-            signal.signal_id,
-            capability,
-            hit.experience_id,
-            raw_score,
-            normalized_score,
-            contribution,
-        )
 
     def _recall_signal(
         self,
@@ -1063,6 +1081,8 @@ class ReadResult:
 @dataclass(frozen=True)
 class ReadTrace:
     request: ReadRequest
+    query_plan: WeightedQueryPlan
+    retrieval_configuration_id: str
     execution: WeightedQueryExecution
 
 
@@ -1077,18 +1097,22 @@ class KnowledgeReadService:
         *,
         planner: LLMQueryPlanner | None = None,
         trace_sink: Callable[[ReadTrace], None] | None = None,
+        enabled: bool = True,
     ) -> None:
         self._declaration = declaration
         self._executor = executor
         self._configuration = configuration
         self._planner = planner
         self._trace_sink = trace_sink
+        self._enabled = enabled
 
     def read(
         self,
         decision: str,
         context: Mapping[str, JsonValue],
     ) -> ReadResult:
+        if not self._enabled:
+            return _empty_read(ReadStatus.DISABLED)
         if self._planner is None or self._executor is None or self._configuration is None:
             return _empty_read(
                 ReadStatus.UNAVAILABLE,
@@ -1107,7 +1131,14 @@ class KnowledgeReadService:
                 lease=lease,
             )
             if self._trace_sink is not None:
-                self._trace_sink(ReadTrace(request, execution))
+                self._trace_sink(
+                    ReadTrace(
+                        request,
+                        plan,
+                        self._configuration.configuration_id,
+                        execution,
+                    )
+                )
         except (RuntimeError, ValueError) as exc:
             return _empty_read(
                 ReadStatus.FAILED,
@@ -1155,10 +1186,8 @@ def _prompt_block(execution: WeightedQueryExecution) -> str:
 
 __all__ = [
     "PLANNER_PROMPT_HASH",
-    "PLANNER_ANTHROPIC",
-    "PLANNER_OPENAI",
     "PLANNER_SYSTEM_PROMPT",
-    "GatewayPlannerBackend",
+    "AnthropicPlannerBackend",
     "KnowledgeReadError",
     "KnowledgeReadService",
     "LLMQueryPlanner",

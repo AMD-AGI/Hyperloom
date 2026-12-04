@@ -3,27 +3,24 @@
 
 from __future__ import annotations
 
-import functools
-import os
 import json
-import types
 from datetime import datetime, timezone
 
-import httpx
-import openai
 import pytest
 
 from hyperloom_kb import (
     LEXICAL_FUZZY_PROVIDER_REF,
+    AnthropicPlannerBackend,
     Experience,
     ExperienceDeclaration,
+    ExperienceService,
     ExperienceStatus,
     FieldDeclaration,
     FieldKind,
     FieldRole,
-    GatewayPlannerBackend,
     InMemoryExperienceStore,
     InMemoryQueryViewStore,
+    InMemorySchemaRegistry,
     KnowledgeReadService,
     LexicalFuzzyProvider,
     LLMQueryPlanner,
@@ -34,18 +31,15 @@ from hyperloom_kb import (
     PlannerGatewayConfig,
     Provenance,
     QueryExecutor,
-    QueryPlanValidationError,
+    QueryViewMaintainer,
     ReadRequest,
     ReadStatus,
     ReadTrace,
-    ResultShape,
     RetrievalCapability,
     RetrievalConfiguration,
     WeightedQueryPlan,
     derive_experience_id,
 )
-from hyperloom_common.llm import llm_config
-from hyperloom_kb.tests.view_fixtures import publish_view, submit_complete
 
 NOW = datetime(2026, 9, 22, tzinfo=timezone.utc)
 
@@ -114,6 +108,20 @@ class FakePlannerBackend:
         return response
 
 
+class FakeHTTPResponse:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self) -> bytes:
+        return json.dumps(self.payload).encode()
+
+
 def _planner_response() -> str:
     return json.dumps(
         {
@@ -136,8 +144,11 @@ def _planner_response() -> str:
 
 def _stack():
     schema = _declaration()
+    schemas = InMemorySchemaRegistry()
     experiences = InMemoryExperienceStore()
     views = InMemoryQueryViewStore()
+    service = ExperienceService(schemas, experiences)
+    service.register_schema(schema)
     target = _experience(
         schema,
         "run-target",
@@ -152,9 +163,13 @@ def _stack():
         knob="fp8_kv",
         reasoning="FP8 KV cache reduces decode KV bandwidth.",
     )
-    submit_complete(schema, experiences, target, other)
+    for item in (target, other):
+        service.submit_complete(item)
     fuzzy = LexicalFuzzyProvider(experiences, schema)
-    view = publish_view(schema, experiences, views, fuzzy_ready=True)
+    view = QueryViewMaintainer(schemas, experiences, views).rebuild(
+        schema.schema_ref,
+        fuzzy_ready=True,
+    )
     retrieval = LocalRetrievalService(experiences, views, providers=(fuzzy,))
     configuration = RetrievalConfiguration.create(
         schema.schema_ref,
@@ -163,12 +178,14 @@ def _stack():
         provider_refs={
             RetrievalCapability.FUZZY: LEXICAL_FUZZY_PROVIDER_REF,
         },
-        shape=ResultShape(ranking_policy_ref="max-hit-score@v1"),
+        ranking_policy_ref="max-hit-score@v1",
     )
     return (
         schema,
+        schemas,
         experiences,
         views,
+        service,
         view,
         retrieval,
         configuration,
@@ -202,128 +219,46 @@ def test_llm_planner_retries_invalid_output_and_returns_validated_plan() -> None
     assert WeightedQueryPlan.from_dict(plan.to_dict()) == plan
 
 
-GATEWAY = {
-    "ANTHROPIC_BASE_URL": "https://gateway.test/Unified",
-    "ANTHROPIC_API_KEY": "secret",
-    "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: ${ANTHROPIC_API_KEY}",
-}
-OPENAI_GATEWAY = {
-    "OPENAI_BASE_URL": "https://gateway.test/v1",
-    "OPENAI_API_KEY": "sk",
-    "OPENAI_CUSTOM_HEADERS": "X-Team: kb",
-}
+def test_anthropic_planner_backend_reads_text_response() -> None:
+    seen = {}
 
+    def opener(request, **kwargs):
+        seen["url"] = request.full_url
+        seen["timeout"] = kwargs["timeout"]
+        return FakeHTTPResponse(
+            {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "name": "submit_query_plan",
+                        "input": json.loads(_planner_response()),
+                    }
+                ],
+                "stop_reason": "tool_use",
+            }
+        )
 
-def _messages_reply(text: str, stop_reason: str) -> bytes:
-    events = (
-        {"type": "message_start", "message": {"content": [], "usage": {"input_tokens": 1, "output_tokens": 0}}},
-        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
-        {"type": "content_block_stop", "index": 0},
-        {"type": "message_delta", "delta": {"stop_reason": stop_reason}, "usage": {"output_tokens": 1}},
-        {"type": "message_stop"},
+    backend = AnthropicPlannerBackend(
+        PlannerGatewayConfig(
+            "https://planner.example/api",
+            "secret",
+            "test-model",
+            timeout_seconds=5,
+        ),
+        opener=opener,
     )
-    return "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events).encode()
 
-
-def _chat_reply(text: str, finish_reason: str) -> bytes:
-    choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish_reason}
-    return json.dumps(
-        {"id": "c", "object": "chat.completion", "created": 0, "model": "m", "choices": [choice]}
-    ).encode()
-
-
-def _gateway(monkeypatch: pytest.MonkeyPatch, reply: bytes, status: int = 200) -> list[httpx.Request]:
-    """Answers both protocols' clients with ``reply`` through the main flow's own client construction."""
-
-    seen: list[httpx.Request] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(status, content=reply)
-
-    transport = httpx.MockTransport(handle)
-    stub = types.SimpleNamespace(
-        Client=functools.partial(httpx.Client, transport=transport),
-        ConnectError=httpx.ConnectError,
-        ConnectTimeout=httpx.ConnectTimeout,
+    text = backend.complete(
+        system_prompt="system",
+        user_payload="payload",
+        temperature=0,
     )
-    monkeypatch.setattr(llm_config, "_httpx_module", lambda: stub)
-    monkeypatch.setattr(
-        openai, "OpenAI", functools.partial(openai.OpenAI, http_client=httpx.Client(transport=transport))
-    )
-    return seen
 
-
-def _complete(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> str:
-    """One plan through the gateway ``env`` names, as the service's own environment."""
-
-    for name in list(os.environ):
-        if name.startswith(("ANTHROPIC_", "OPENAI_", "CLAUDE_", "CODEX_", "LOCAL_KB_PLANNER_")):
-            monkeypatch.delenv(name)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    backend = GatewayPlannerBackend(PlannerGatewayConfig.from_env())
-    return backend.complete(system_prompt="system", user_payload="payload", temperature=0)
-
-
-def test_the_planner_reads_through_the_anthropic_gateway_with_its_custom_headers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen = _gateway(monkeypatch, _messages_reply(_planner_response(), "end_turn"))
-
-    text = _complete(monkeypatch, GATEWAY)
-
-    [request] = seen
-    body = json.loads(request.content)
-    assert json.loads(text)["signals"] and str(request.url) == "https://gateway.test/Unified/v1/messages"
-    assert request.headers["ocp-apim-subscription-key"] == request.headers["x-api-key"] == "secret"
-    assert (body["model"], body["system"], body["temperature"]) == (llm_config.DEFAULT_CLAUDE_MODEL, "system", 0)
-    assert "tool_choice" not in body and "tools" not in body
-
-
-def test_an_openai_only_environment_plans_through_chat_completions(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = _gateway(monkeypatch, _chat_reply(_planner_response(), "stop"))
-
-    text = _complete(monkeypatch, OPENAI_GATEWAY)
-
-    [request] = seen
-    body = json.loads(request.content)
-    assert json.loads(text)["signals"] and str(request.url) == "https://gateway.test/v1/chat/completions"
-    assert request.headers["x-team"] == "kb" and request.headers["authorization"] == "Bearer sk"
-    assert (body["model"], body["temperature"]) == (llm_config.DEFAULT_CODEX_MODEL, 0)
-    assert [message["role"] for message in body["messages"]] == ["system", "user"]
-
-
-@pytest.mark.parametrize(
-    ("env", "reply"),
-    [(GATEWAY, _messages_reply("{", "max_tokens")), (OPENAI_GATEWAY, _chat_reply("{", "length"))],
-    ids=["anthropic", "openai"],
-)
-def test_a_reply_cut_at_the_token_limit_fails_the_plan(
-    monkeypatch: pytest.MonkeyPatch, env: dict[str, str], reply: bytes
-) -> None:
-    _gateway(monkeypatch, reply)
-
-    with pytest.raises(PlannerExecutionError, match="truncated output at max_tokens"):
-        _complete(monkeypatch, env)
-
-
-def test_a_gateway_that_refuses_the_call_fails_the_plan_not_the_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    _gateway(monkeypatch, b'{"error": "missing subscription key"}', status=401)
-
-    with pytest.raises(PlannerExecutionError, match="planner gateway failed with RuntimeError.*status=401"):
-        _complete(monkeypatch, GATEWAY)
-
-
-def test_the_planner_gateway_is_the_anthropic_side_with_a_key_else_the_openai_side() -> None:
-    both = PlannerGatewayConfig.from_env({**OPENAI_GATEWAY, **GATEWAY, "LOCAL_KB_PLANNER_MODEL": "planner"})
-
-    assert (both.protocol, both.model) == ("anthropic", "planner")
-    assert both.headers == (("Ocp-Apim-Subscription-Key", "secret"),)
-    assert PlannerGatewayConfig.from_env(OPENAI_GATEWAY).protocol == "openai"
-    with pytest.raises(QueryPlanValidationError, match="no Anthropic or OpenAI key"):
-        PlannerGatewayConfig.from_env({"ANTHROPIC_BASE_URL": "https://gateway.test"})
+    assert json.loads(text)["signals"]
+    assert seen == {
+        "url": "https://planner.example/api/v1/messages",
+        "timeout": 5,
+    }
 
 
 @pytest.mark.parametrize("field", ["identity.not_declared", "change.content", "baseline_identity.config"])
@@ -368,6 +303,45 @@ def test_planner_rejects_more_than_eight_signals() -> None:
         planner.plan(_request(schema), schema)
 
 
+def test_a_planner_without_a_model_setting_plans_with_sonnet_5_5() -> None:
+    env = {"ANTHROPIC_BASE_URL": "https://planner.example", "ANTHROPIC_API_KEY": "secret"}
+
+    assert PlannerGatewayConfig.from_env(env).model == "claude-sonnet-5-5"
+    assert PlannerGatewayConfig.from_env({**env, "ANTHROPIC_MODEL": "claude-opus-5-5"}).model == "claude-opus-5-5"
+    assert PlannerGatewayConfig.from_env({**env, "CLAUDE_MODEL": "a", "LOCAL_KB_PLANNER_MODEL": "b"}).model == "b"
+
+
+def test_a_planner_request_carries_the_custom_headers_its_gateway_asks_for_and_leaves_the_tool_to_the_model() -> None:
+    seen: dict[str, object] = {}
+
+    def opener(request, **_kwargs):
+        seen.update(request.header_items())
+        seen["tool_choice"] = json.loads(request.data)["tool_choice"]
+        return FakeHTTPResponse(
+            {
+                "content": [
+                    {"type": "tool_use", "name": "submit_query_plan", "input": json.loads(_planner_response())}
+                ],
+                "stop_reason": "tool_use",
+            }
+        )
+
+    env = {
+        "ANTHROPIC_BASE_URL": "https://planner.example/anthropic",
+        "ANTHROPIC_API_KEY": "secret",
+        "ANTHROPIC_CUSTOM_HEADERS": "Ocp-Apim-Subscription-Key: subscription\n\nX-Team:  kb ",
+    }
+    backend = AnthropicPlannerBackend(PlannerGatewayConfig.from_env(env), opener=opener)
+
+    backend.complete(system_prompt="system", user_payload="payload", temperature=0)
+
+    # urllib capitalizes a header's name as it sends it.
+    assert (seen["Ocp-apim-subscription-key"], seen["X-team"], seen["X-api-key"]) == ("subscription", "kb", "secret")
+    assert seen["tool_choice"] == {"type": "auto"}
+    with pytest.raises(ValueError, match="one 'Name: value' per line"):
+        PlannerGatewayConfig.from_env({**env, "ANTHROPIC_CUSTOM_HEADERS": "a header without its separator"})
+
+
 def test_a_planner_call_gives_up_after_twenty_seconds_unless_configured_otherwise() -> None:
     env = {"ANTHROPIC_BASE_URL": "https://planner.example", "ANTHROPIC_API_KEY": "secret", "CLAUDE_MODEL": "m"}
 
@@ -375,9 +349,34 @@ def test_a_planner_call_gives_up_after_twenty_seconds_unless_configured_otherwis
     assert PlannerGatewayConfig.from_env({**env, "LOCAL_KB_PLANNER_TIMEOUT_SECONDS": "45"}).timeout_seconds == 45.0
 
 
+def test_anthropic_backend_reports_truncated_tool_output() -> None:
+    backend = AnthropicPlannerBackend(
+        PlannerGatewayConfig(
+            "https://planner.example/api",
+            "secret",
+            "test-model",
+        ),
+        opener=lambda *_args, **_kwargs: FakeHTTPResponse(
+            {
+                "content": [],
+                "stop_reason": "max_tokens",
+            }
+        ),
+    )
+
+    with pytest.raises(PlannerExecutionError, match="truncated"):
+        backend.complete(
+            system_prompt="system",
+            user_payload="payload",
+            temperature=0,
+        )
+
+
 def test_read_service_plans_queries_and_returns_prompt_ready_evidence() -> None:
     (
         schema,
+        _,
+        _,
         _,
         _,
         _,
@@ -421,8 +420,10 @@ def test_read_service_plans_queries_and_returns_prompt_ready_evidence() -> None:
 def test_read_keeps_same_corpus_snapshot_while_planner_runs() -> None:
     (
         schema,
+        schemas,
         experiences,
         views,
+        experience_service,
         view,
         retrieval,
         configuration,
@@ -439,8 +440,11 @@ def test_read_keeps_same_corpus_snapshot_while_planner_runs() -> None:
 
     class PublishingBackend(FakePlannerBackend):
         def complete(self, **kwargs):
-            submit_complete(schema, experiences, late)
-            publish_view(schema, experiences, views, fuzzy_ready=True)
+            experience_service.submit_complete(late)
+            QueryViewMaintainer(schemas, experiences, views).rebuild(
+                schema.schema_ref,
+                fuzzy_ready=True,
+            )
             return super().complete(**kwargs)
 
     backend = PublishingBackend([_planner_response()])
@@ -475,6 +479,8 @@ def test_direct_query_is_replayable_without_planner() -> None:
         schema,
         _,
         _,
+        _,
+        _,
         view,
         retrieval,
         configuration,
@@ -499,3 +505,20 @@ def test_direct_query_is_replayable_without_planner() -> None:
 
     assert first.groups == second.groups
     assert first.groups[0].representative_ids == (target.id,)
+
+
+def test_disabled_read_is_a_no_op() -> None:
+    schema = _declaration()
+    service = KnowledgeReadService(
+        schema,
+        None,
+        None,
+        enabled=False,
+    )
+
+    request = _request(schema)
+    result = service.read(request.decision, request.context)
+
+    assert result.status is ReadStatus.DISABLED
+    assert result.prompt_block == ""
+    assert result.rendered_refs == ()
