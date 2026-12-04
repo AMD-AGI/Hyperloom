@@ -229,6 +229,41 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
   gives a launch file.
+- **Server flags and environment on the base:** `--server-args "FLAGS"` and `--extra-env NAME=VALUE` (repeatable)
+  change the base launch without replacing it: they are laid over the base, whichever recipe source or
+  `--reference-script` gave it (a base launch record included), before it is frozen. A flag the base already sets
+  takes the value given here and is kept once; the rest are appended; a variable replaces the base's value of that
+  name. The launch a recipe publishes for each concurrency takes the same layer, so every test point carries it. The
+  frozen `MB-toolbox/base_launch.json` holds the result (its `warnings` name what was laid over, its digest changes),
+  each test's `launch.json` attributes these settings to the base, the launch file the component agents are served
+  has them, and `MB-manifest.json` records both options under `settings.operator_launch`. Write a single flag as
+  `--server-args=--flag`, since a lone value starting with `-` reads as an option.
+  - `--extra-env` reaches the server only. A variable Hyperloom itself reads (`HYPERLOOM_*`, a credential the session
+    needs) is exported to the session's process, not given here.
+  - A credential-named variable (`HF_TOKEN`, `*_API_KEY`, ...) must also be exported to the session's process with
+    the same value: the base records its sha256, the manifest its name, and every round reads the value from its
+    host's variable of that name.
+  - Refused as a usage error (exit 2), before anything is created: shell syntax or bare words in `--server-args`; a
+    value passed to a credential-named flag (`--api-key ...`); a topology flag (`--tp`, `--tensor-parallel-size`,
+    the expert- and data-parallel sizes), which `--tp` and `--ep` set; for vLLM, a `--max-model-len` above the
+    context the model's `config.json` records or a `--gpu-memory-utilization` outside (0, 1]; an `--extra-env` that
+    is not `NAME=VALUE`, that names a variable no launch may set (a loader, a path, a proxy, a workload key such as
+    `TP` or `MAX_MODEL_LEN`), whose value reads as a credential under a name that is not one, or that names a
+    credential the session's process does not hold with that value.
+  - Refused when the base is frozen, before PRELUDE (exit 1), since only the resolved base says so: a flag or
+    variable its runner sets on every round (the model, host and port flags, the served model name,
+    `--enable-metrics`, the GPU masks), and, on a base with a golden layer (an AgentX base with a golden acceptance
+    length), a setting that layer owns (the speculative-decoding flags, the keys of `--speculative-config` it sets,
+    the acceptance-simulation variables).
+  - The settings become part of the base and are not pinned beyond it: a specialist's recipe may override or remove
+    them as it may any base setting. A flag that changes the served weights (`--quantization`, `--dtype`, ...) is
+    part of the base as it would be in a `--reference-script`: the weight-precision check compares a candidate with
+    the session's root, not the base with `--precision`, so keep `--precision` the label of what the base serves.
+  - `run --resume` takes neither option: the session keeps its frozen base.
+  - `INFERENCE_OPTIMIZER_SERVER_ARGS` and `INFERENCE_OPTIMIZER_EXTRA_ENV`, which `hyperloom optimize` exports for its
+    own `--server-args` and `--extra-env`, are refused in the environment of `run`, `run --resume`, `final-only`,
+    `conc-sweep` and `hosted run` (exit 2): they would change every test's launch without entering the frozen base.
+    Unset them and give the two options instead.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
@@ -376,6 +411,10 @@ two.
 | 1 | The session failed or was stopped, or the environment kept it from starting |
 | 2 | A usage error |
 | 3 | Another process holds the session |
+
+A `--server-args` or `--extra-env` the command line alone shows to be unusable is a usage error (2); one that only
+the resolved base refuses, a setting its runner or golden layer owns, ends the session before PRELUDE as any base
+that cannot be frozen does (1).
 
 Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
 the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a

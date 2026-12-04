@@ -36,6 +36,34 @@ it.
   leave it unset. See [Environment
   variables](reference/environment-variables.md).
 
+- **A multi-branch session takes `--server-args` and `--extra-env`.**
+  `hyperloom-multibranch run --server-args "FLAGS" --extra-env NAME=VALUE`
+  lays server flags and environment over the session's base launch,
+  whichever recipe source or `--reference-script` gave it, before the base is
+  frozen: a flag the base sets takes the new value, the rest are appended,
+  and the launch a recipe publishes per concurrency takes them too. Until
+  now, adding one flag to an InferenceX or cookbook launch meant writing the
+  whole launch as a `--reference-script` and losing the recipe lookup. The
+  frozen `base_launch.json`, its digest, every test's `launch.json`, the
+  launch file served to component agents and `MB-manifest.json` carry them,
+  and `run --resume` keeps the frozen base and takes neither option. The base
+  digest therefore differs from a session without them; the Recipe KB does not
+  key on it, so both sessions' recipes, which record changes relative to
+  their base, land in the same partition, as they already do for two sessions
+  on different `--reference-script` bases. A hosted campaign spec's
+  `launch.server_args` and `launch.extra_env`, which ended a multi-branch run
+  with exit code 2, map onto the two options. Refused with exit code 2 before
+  anything is created: shell syntax, a credential's value on the launch line,
+  a topology flag, a vLLM `--max-model-len` above the model's context or
+  `--gpu-memory-utilization` outside (0, 1], a malformed or blocked
+  `--extra-env`, a credential the session's process does not hold; refused
+  with exit code 1 when the base is frozen, before PRELUDE: a flag or
+  variable the base's runner or golden layer owns. A session also refuses to
+  start (exit code 2) with `INFERENCE_OPTIMIZER_SERVER_ARGS` or
+  `INFERENCE_OPTIMIZER_EXTRA_ENV` exported, which changed every test's launch
+  without being recorded, and hosted measurement sheets no longer pass them
+  on; see [the upgrade guide](reference/upgrade.md).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

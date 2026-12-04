@@ -170,9 +170,22 @@ python3 -m sglang.launch_server --model-path /mnt/shared/models/DeepSeek-V4-Flas
 "multibranch": {"workload": "inferencex", "reference_script": "/mnt/shared/hyperloom/launch/dsv4-flash-mi355x.sh"}
 ```
 
-A spec does not take `launch.server_args` or `launch.extra_env`, which only the retired flow `single` read: a spec
-that sets either ends the run (exit code 2), naming `multibranch.reference_script`, instead of running without them. A
-script that cannot serve as the base ends the run the same way, naming why.
+A script that cannot serve as the base ends the run (exit code 2), naming why.
+
+To change a few flags or variables of the base rather than replace it, set `launch.server_args` (one string of server
+flags) and `launch.extra_env` (an object of variables): they are `--server-args` and one `--extra-env` per variable of
+`hyperloom-multibranch run`, laid over the base, whichever source or `multibranch.reference_script` gave it, before it
+is frozen, under [the same rules](run-multibranch.md#options-of-run). A value `run` refuses as a usage error ends the
+run with exit code 2 and the reason in `exit.json`; one only the resolved base refuses (a flag its runner or its
+golden layer owns) ends it with exit code 1. A credential-named variable in `launch.extra_env` must also be in the
+app's own environment with the same value.
+
+```json
+"launch": {"server_args": "--kv-cache-dtype fp8_e4m3", "extra_env": {"SGLANG_USE_AITER": "1"}}
+```
+
+The app must not run with `INFERENCE_OPTIMIZER_SERVER_ARGS` or `INFERENCE_OPTIMIZER_EXTRA_ENV` in its environment: a
+run under either ends with exit code 2, and a measurement sheet no longer passes them to the sandbox.
 
 ## Dev sandbox template
 

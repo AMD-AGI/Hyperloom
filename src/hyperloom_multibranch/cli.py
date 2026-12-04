@@ -52,7 +52,13 @@ instead; a file the adapter cannot use, an unfilled template among them, a base 
 agent or with ``--reference-script``, is a usage error. ``--reference-script FILE`` is the session's base launch, as for
 ``hyperloom optimize``: a shell launch script, or a base launch record (``hyperloom-base-launch/1``) frozen elsewhere,
 which the session freezes without reading any recipe source. A file that cannot serve as a base of the session's
-framework is a usage error, and one on another topology than the workload's is refused when the session freezes it. ``--inferencex-commit SHA`` resolves a fresh
+framework is a usage error, and one on another topology than the workload's is refused when the session freezes it.
+``--server-args FLAGS`` and each ``--extra-env NAME=VALUE`` are laid over that base, whichever source gave it, before
+it is frozen: a flag replaces the base's of the same name, a variable the base's. What their words alone show no base
+may take (shell syntax, a credential's value, a topology flag, a blocked variable, a vLLM limit the model does not
+allow) is a usage error, and what the resolved base's runner or golden layer owns is refused when the session freezes
+it; ``INFERENCE_OPTIMIZER_SERVER_ARGS`` or ``INFERENCE_OPTIMIZER_EXTRA_ENV`` in the environment, which would change
+every launch outside the frozen base, is a usage error too. ``--inferencex-commit SHA`` resolves a fresh
 session's base launch from InferenceX at that commit instead of the head of its ``main``; one that is not 7 to 40 hex
 digits is a usage error. Each ``--specialist-prompt`` file holds a direction the user
 wrote for one specialist: its branch opens at PRELUDE's root ahead of the opening batch, counted within
