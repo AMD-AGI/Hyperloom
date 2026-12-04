@@ -252,11 +252,12 @@ def _add_parallelism_arguments(opt: argparse.ArgumentParser) -> None:
         help="Comma-separated server flags no candidate may change, e.g. 'max-model-len,max-num-seqs'. Each keeps the "
         "value the operator gave it: --server-args, else the --reference-script launch, else (max-model-len on vLLM "
         "and ATOM) an explicit --max-model-len / $MAX_MODEL_LEN. A flag none of them set is pinned unset: no round "
-        "may set it, so the server keeps choosing it; one the run itself sets on every round (vLLM's and ATOM's "
-        "--max-model-len, sglang's --context-length) is an error. max-model-len names the framework's context flag "
-        "(sglang's --context-length). A round whose launch serves a pinned flag at another value, without it, or "
-        "sets an unset one, is refused (pinned_arg_changed). --max-model-len alone pins nothing. On a resume, passing "
-        "it again re-pins; otherwise the session's pins are kept.",
+        "may set it, so the server keeps choosing it; one every round launches with (the runner's model, address, "
+        "served-name and metrics flags, vLLM's and ATOM's --max-model-len, sglang's --context-length and "
+        "--watchdog-timeout) is an error. max-model-len names the framework's context flag (sglang's "
+        "--context-length). A round whose launch serves a pinned flag at another value, without it, or sets an unset "
+        "one, is refused (pinned_arg_changed). --max-model-len alone pins nothing. On a resume, passing it again "
+        "re-pins; otherwise the session's pins are kept.",
     )
     opt.add_argument(
         "--ep",

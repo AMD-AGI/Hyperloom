@@ -698,9 +698,13 @@ class SharedState(
         session base, operator ``--server-args``, the optimizer's delta -- where ``extra_server_args`` holds the
         delta alone. ``None`` when that launch was not recorded.
         """
-        evidence = ((self.current_best or {}).get("measurement") or {}).get("launch_evidence") or {}
-        launched = evidence.get("requested_server_args")
+        launched = self.current_best_launch_evidence.get("requested_server_args")
         return None if launched is None else strip_benchmark_harness_flags(launched)
+
+    @property
+    def current_best_launch_evidence(self) -> dict[str, Any]:
+        """The ``launch_evidence`` of the measurement the current best was promoted on; empty when none was recorded."""
+        return ((self.current_best or {}).get("measurement") or {}).get("launch_evidence") or {}
 
     # Mutators (Coordinator only — LLM agents go via intents)
     def add_pruned_family(self, family: str) -> bool:

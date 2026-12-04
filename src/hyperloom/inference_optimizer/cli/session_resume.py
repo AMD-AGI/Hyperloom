@@ -29,7 +29,7 @@ from .custom_specialist import _apply_custom_specialist_resume
 from .geak_target import check_geak_target
 from .install_event import _persist_install_event
 from .model_gate import _record_resumed_model_gate
-from ..pinned_change import ServerPins
+from ..pinned_change import LaunchChange, ServerPins
 from .pinned_server_args import PinSources, recorded_context_pin, refuse_pin_breaking_keeps, settle_pins
 from .session_setup import (
     _SessionStart,
@@ -226,7 +226,11 @@ def _settle_resumed_pins(
     )
     if pins:
         refuse_pin_breaking_keeps(
-            pins, state.framework, state.optimization_stack, _resumed_context(args, state) or None
+            pins,
+            state.framework,
+            state.optimization_stack,
+            _resumed_context(args, state) or None,
+            LaunchChange.of_measured(state.current_best_launch_evidence),
         )
     return pins
 

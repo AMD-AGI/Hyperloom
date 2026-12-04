@@ -35,8 +35,9 @@ def operator_pinned_args_lines(pinned_args: str, pinned_unset: str) -> list[str]
         lines += [
             f"- operator_pinned_unset: {pinned_unset}",
             "  The operator pinned these server flags unset, so the server chooses them: a variant must not set them,"
-            " under any spelling, negation or abbreviation, in extra_args or an args_mode='replace' launch. A round"
-            " that does is refused as `pinned_arg_changed` and never measured.",
+            " under any spelling, negation or abbreviation, in extra_args or an args_mode='replace' launch. A long"
+            " flag that is the start of one of their names counts as its abbreviation, even when the server has such a"
+            " flag of its own. A round that does is refused as `pinned_arg_changed` and never measured.",
         ]
     return lines
 

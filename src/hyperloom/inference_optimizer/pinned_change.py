@@ -4,10 +4,12 @@
 """The server flags the operator pinned (``--pin-server-args``), and whether a kept launch change breaks one.
 
 inference_suite refuses every round whose composed launch serves a pin otherwise, or sets a flag pinned unset, and
-rounds start from the session's kept launch, so a kept change that breaks a pin has every later round refused. The lift asks this one rule of every
-change before it is kept, and a resume of every change its session kept. A script exported from the session serves
-the pins through :func:`with_pins_served`, whatever args its kept launch recorded; no kept launch sets a flag pinned
-unset, so it has nothing to add for one.
+rounds start from the session's kept launch, so a kept change that breaks a pin has every later round refused. The
+lift asks this one rule of every change before it is kept, and a resume of every change its session kept and of the
+launch its current best was measured with. A script exported from the session replays that launch and serves the
+pins through :func:`with_pins_served`, also when the session recorded only the optimizer's change; since a keep and a
+resume that would break a pin are refused, the launch it replays never sets a flag pinned unset, so it has nothing to
+add for one.
 """
 
 from __future__ import annotations
@@ -123,6 +125,17 @@ class LaunchChange:
             return cls(tuple(launched.split()), tuple(removed), True, set_envs, unset_envs)
         added = tuple(str(record.get("candidate_extra_server_args") or "").split())
         return cls(added, tuple(to_str_list(own.get("remove_args"))), False, set_envs, unset_envs)
+
+    @classmethod
+    def of_measured(cls, evidence: Mapping[str, Any]) -> LaunchChange | None:
+        """The launch a measurement ran, from its ``launch_evidence``, as a change that replaces the launch: the args
+        carrier's value, split as the launcher splits it, and the envs the round set; ``None`` when the evidence
+        records no args."""
+        launched = evidence.get("requested_server_args")
+        if launched is None:
+            return None
+        envs = {str(name): str(value) for name, value in dict(evidence.get("requested_server_env") or {}).items()}
+        return cls(tuple(compact_json_server_args(launched).split()), (), True, envs, frozenset())
 
 
 def round_context_length() -> int | None:
