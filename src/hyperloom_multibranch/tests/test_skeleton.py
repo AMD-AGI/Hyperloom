@@ -1347,6 +1347,7 @@ async def test_a_signal_during_a_hanging_close_cuts_it_short_and_leaves_no_proce
     assert outcome.close.stop.failures == (CUT_SHORT,) and outcome.close.stop.leftovers == ()
     written = json.loads(stage.layout.report.read_text())
     assert (written["stop_reason"], written["stop"]["failures"]) == ("signal", [CUT_SHORT])
+    assert (written["exports_status"], written["exports"]) == ("failed", None)
     assert stage.pids and not any(running(pid) for pid in stage.pids)
     assert await stage.processes.leftovers() == ()
     assert stage.toolbox.closed == 1
