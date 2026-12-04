@@ -22,6 +22,35 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A synthetic session grades speculative decoding a candidate turns on at
+  the acceptance InferenceX records for its draft.** On a base launch that
+  runs no speculative decoding, explore refuses before launch a variant that
+  turns on a model-based draft (MTP, EAGLE, a draft model) unless it forces
+  the acceptance length InferenceX records for that draft
+  (`speculative_acceptance_not_golden_on_synthetic`); the refusal names the
+  value to force and the curve it comes from. A draft InferenceX records no
+  value for, Qwen3.8-27B's MTP among them, is refused until one is measured.
+  A session that sends a prompt dataset (`DATASET_PATH`) sends real prompts,
+  so it still refuses only a context-copying draft. A multi-branch InferenceX
+  campaign on random prompts refuses the same candidates at acceptance, as
+  `speculative_acceptance_not_golden_on_synthetic`, the fifth row of
+  `FAKE_GAINS`, and now pins a draft its parent forces or verifies
+  (`speculative_decoding_pinned`), as main does on every workload; before,
+  only an AgentX campaign did. SGLang's `--speculative-algo` is read as the
+  `--speculative-algorithm` it abbreviates, by these checks and by the
+  context-copy refusal.
+  A variant whose launch forces an acceptance length is graded for accuracy
+  on an accuracy round of its own with the forcing taken out, since an eval
+  on the forced server scores text the target model never verified; an
+  AgentX accuracy round takes a forcing its candidate set out the same way.
+  Before, such a variant was graded on the acceptance it measured, which the
+  synthetic benchmark's greedy repetition loops inflate: Qwen3.8-27B with 2
+  MTP draft tokens accepted 93% of its draft tokens there, 68% under the
+  model's own sampling on the same random prompts, and InferenceX records 53%
+  for a comparable model on real prompts. The staged InferenceX now also holds `infx/golden_al_distribution/`
+  and `configs/amd-master.yaml`, so a tool cache staged before is staged again
+  once, and a shared runner cache publishes a new staging directory beside the
+  old one.
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's
