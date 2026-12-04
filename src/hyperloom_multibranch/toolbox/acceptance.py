@@ -32,7 +32,6 @@ from hyperloom.measure.fake_gain import (
     GoldenLookup,
     CONTEXT_COPY_REFUSAL,
     SPECULATIVE_DECODING_PINNED,
-    declared_acceptance_refusal,
     launch_golden_acceptance_refusal,
     launch_context_copy_refusal,
     pinned_speculative_refusal,
@@ -510,17 +509,13 @@ class Acceptance:
     def _check_fake_gain(self, parent: Recipe, candidate: Recipe) -> None:
         """Refuse a candidate whose gain main refuses as fake: its launch is compared with its parent's.
 
-        InferenceX runs a synthetic benchmark, where a context-copy draft is refused (#1904) and so is a simulated
-        acceptance in place of a draft the parent verifies; AgentX runs real datasets, where a draft whose acceptance
-        length the parent simulates stays pinned as well (#1885).
+        Either workload pins speculative decoding as main does (#1885): a draft whose acceptance length the parent
+        simulates stays as the parent sets it, and a draft the parent verifies keeps its measured acceptance.
+        InferenceX runs a synthetic benchmark, where a context-copy draft is refused as well (#1904).
         """
+        refusals = ((pinned_speculative_refusal, SPECULATIVE_DECODING_PINNED),)
         if self._workload is WorkloadKind.INFERENCEX:
-            refusals = (
-                (launch_context_copy_refusal, CONTEXT_COPY_REFUSAL),
-                (declared_acceptance_refusal, SPECULATIVE_DECODING_PINNED),
-            )
-        else:
-            refusals = ((pinned_speculative_refusal, SPECULATIVE_DECODING_PINNED),)
+            refusals = ((launch_context_copy_refusal, CONTEXT_COPY_REFUSAL), *refusals)
         for refusal, code in refusals:
             reason = refusal(parent.launch, candidate.launch)
             if reason:
