@@ -186,6 +186,10 @@ handover carries them, but no clean host has replayed them), and `no` when
 anything is unexpressed or the combo was not enabled. A lane that did not
 enable the combo leaves `handover.json` alone, with its identity and verdict.
 
+A multi-branch session continues from the directory with
+`hyperloom-multibranch run --enablement-handover`; see
+[Starting from an enablement handover](../how-to/run-multibranch.md#starting-from-an-enablement-handover).
+
 The lane's verdict does not depend on the handover. `enablement.handover_dir`
 in `state.json` names the directory once it is written; when it cannot be
 written (the baseline round left no `launch.json`, the measured launch

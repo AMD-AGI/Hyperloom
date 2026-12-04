@@ -265,6 +265,36 @@ original session, or the session never reached the point of writing
 
 ---
 
+## Multi-branch: "the environment is not the one the enablement handover was written in"
+
+**Symptom.** `hyperloom-multibranch run --enablement-handover DIR`, or a
+`run --resume`, `final-only` or `conc-sweep` over a session started that way,
+exits 1 with `cannot run a session, the environment is not the one the
+enablement handover was written in:` followed by one difference per item: an
+installed file that `is not the file the enablement installed there`, a patch
+that `is not applied to the installed <component>`, a distribution at another
+version, or another Python version.
+
+**Cause**: `hyperloom enablement` repairs a combo in place, in the container
+it ran in. The container was restarted or replaced since, or something
+reinstalled a package, so the repairs the session's baseline was measured on
+are gone. The session does not rebuild them.
+
+**Fix**:
+
+1. Rebuild the environment from the handover the message names (the
+   session's copy is `<session>/MB-handover/`): run its `setup.sh` when it
+   has one, apply the patches under `patch/<component>/` to the installed
+   package in order, and copy each file of `files/` to the `target`
+   `handover.json` lists for it.
+2. Run the command again; it compares the environment before it submits a
+   test.
+3. If the environment cannot be rebuilt (the setup commands no longer
+   resolve the same versions), run `hyperloom enablement` again and start a
+   new session from the new handover.
+
+---
+
 ## KB writes silently failing
 
 **Symptom**: Recipe KB warm-start is empty or new local KB records do not
