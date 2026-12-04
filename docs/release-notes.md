@@ -22,6 +22,30 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session killed while CLOSE exports leaves its report.**
+  CLOSE now writes `MB-reports/MB-report.json` and `MB-report.md` as soon as
+  the orderly stop ended, before the exports, and replaces them when the
+  exports ended. Before, the report was the last thing CLOSE wrote, after
+  exports that take tens of seconds for a session with a baseline, so a
+  session whose host killed it shortly after its stop signal left no report
+  and a reader could only take it for killed, without the stop reason. The
+  report gains `exports_status`: `pending` in the first report, then
+  `finished`, or `failed` when an export raised, overran the hard stop or
+  CLOSE was cut short by a second signal; `exports: null` alone no longer
+  says the exports failed, and `MB-report.md` says `Exports: pending` in the
+  first report. A `pending` report is a session that has not closed:
+  `run --resume`, `final-only` and a restart of a hosted run carry it on for
+  the stop reason it records instead of `killed`, and run FINAL again even
+  where it records a choice; the concurrency sweep of a hosted restart waits
+  until the session is finished, and `conc-sweep SESSION_DIR`, hosted or by
+  hand, refuses it with exit code 2 (by hand it now also refuses a session
+  with no report, which used to end in a traceback). A hosted session stopped
+  before its baseline that left a `pending` report ends the run with exit
+  code 1 and that stop reason, as one whose CLOSE finished does, where the
+  restart used to close it and start a new session. The `pending` report
+  comes with no `session_breakdown.json`. See
+  [Resuming a stopped session](how-to/run-multibranch.md#resuming-a-stopped-session)
+  and the [upgrade guide](reference/upgrade.md).
 - **`HYPERLOOM_SANDBOX_METADATA` adds the host's metadata to every sandbox
   create.** An optional host input, a JSON object of strings, added as it is
   to the metadata of every create of a hosted run, test and dev sandboxes

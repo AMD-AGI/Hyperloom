@@ -391,6 +391,19 @@ or `extend_lease_bounds`; an explore result no longer skips a variant as
 `compatibility_filter` for a model-class flag; and a specialist result no
 longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 
+### Recommended: read `exports_status` before taking an `MB-report.json` for a closed session
+
+A multi-branch session now writes `MB-reports/MB-report.json` as soon as its
+orderly stop ended, with `exports_status` `pending` and `exports` `null`, and
+replaces it when its exports ended (`finished`, or `failed` with `exports`
+`null`). A reader that took the file's existence for a closed session, or
+`exports: null` for failed exports, should read `exports_status`: a `pending`
+report whose session no longer runs is a session killed while it exported, with
+no `session_breakdown.json`, which `final-only` or a restart of its hosted run
+finishes. A hosted session stopped before its baseline and killed while CLOSE
+exported is no longer closed and started again by the restart: the run ends
+with exit code 1 and the stop reason the report records.
+
 ### Recommended: CLOSE no longer runs a post-optimization roofline
 
 CLOSE no longer profiles the final stack once more after a kernel-level
