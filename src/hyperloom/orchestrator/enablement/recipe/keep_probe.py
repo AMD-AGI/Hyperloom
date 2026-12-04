@@ -19,31 +19,12 @@ defect this closes in a new place.
 
 from __future__ import annotations
 
-import json
-import logging
 import os
-import subprocess  # nosec B404 - local interpreter probe, argv-only, no shell.
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-log = logging.getLogger(__name__)
-
-_PROBE_TIMEOUT_SEC = 120
-
-#: One invocation returns both the closure and the assertion set; the adapters'
-#: own helper makes the same shape of call one package at a time.
-_PROBE_SCRIPT = (
-    "import json,sys\n"
-    "import importlib.metadata as m\n"
-    "d={}\n"
-    "for dist in m.distributions():\n"
-    "    name=(dist.metadata['Name'] if dist.metadata else '') or ''\n"
-    "    if name:\n"
-    "        d[name]=dist.version or ''\n"
-    "print(json.dumps({'interpreter_tag': sys.version.split()[0], 'interpreter': sys.executable, "
-    "'distributions': d}))\n"
-)
+from hyperloom.common.environment_closure import probe_environment_closure
 
 
 def _linked_build_row(build_manifest: Sequence[Any], round_task_id: str) -> dict[str, Any]:
@@ -125,62 +106,6 @@ def keep_assertion_packages(
         return tuple(str(name) for name in provision_versions)
     row = _linked_build_row(build_manifest or (), specialist_task_id)
     return tuple(str(name) for name in row.get("installed_versions") or {})
-
-
-def probe_environment_closure(
-    interpreter: str,
-    *,
-    env: Mapping[str, str],
-    packages: tuple[str, ...] = (),
-) -> tuple[dict[str, Any], dict[str, str]]:
-    """Observe the distribution closure and the assertion set at the KEEP.
-
-    Args:
-        interpreter: The interpreter the graded server ran.
-        env: The environment the graded server was launched into, composed by
-            the caller. It is what the probe runs under, because a ``PYTHONPATH``
-            the launch saw and the probe does not yields a closure that is
-            missing distributions the KEEP actually depended on.
-        packages: Names to lift into the assertion map.
-
-    Returns:
-        ``(environment_closure, installed_versions_at_keep)``; both empty when
-        the probe cannot run or returns nothing.
-    """
-    if not interpreter:
-        return {}, {}
-    env = dict(env)
-    try:
-        completed = subprocess.run(  # nosec B603 - argv-only, no shell.
-            [interpreter, "-c", _PROBE_SCRIPT],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=_PROBE_TIMEOUT_SEC,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        log.debug("enablement: KEEP environment probe failed to spawn", exc_info=True)
-        return {}, {}
-    if completed.returncode != 0:
-        return {}, {}
-    try:
-        payload = json.loads(completed.stdout or "{}")
-    except ValueError:
-        return {}, {}
-    distributions = {str(k): str(v) for k, v in (payload.get("distributions") or {}).items()}
-    if not distributions:
-        return {}, {}
-    closure = {
-        "interpreter_tag": str(payload.get("interpreter_tag") or ""),
-        "interpreter": str(payload.get("interpreter") or ""),
-        "distributions": distributions,
-    }
-    lowered = {name.lower().replace("-", "_"): version for name, version in distributions.items()}
-    assertions = {
-        pkg: lowered[pkg.lower().replace("-", "_")] for pkg in packages if pkg.lower().replace("-", "_") in lowered
-    }
-    return closure, assertions
 
 
 def _keep_probe_env(override: Mapping[str, Any] | None) -> dict[str, str]:
