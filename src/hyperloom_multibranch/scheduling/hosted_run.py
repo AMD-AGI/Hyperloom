@@ -404,6 +404,11 @@ def _multibranch_section(section: object) -> dict[str, Any]:
         return {}
     if not isinstance(section, dict):
         raise HostedRefused("multibranch must be an object")
+    if "enablement_handover" in section:
+        raise HostedRefused(
+            "multibranch.enablement_handover is not supported: the repairs an enablement leaves are in the environment"
+            " it ran in, which a hosted run's measurement does not hold"
+        )
     return section
 
 

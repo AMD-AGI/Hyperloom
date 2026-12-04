@@ -33,6 +33,7 @@ BLACKBOARD_DIR = "MB-blackboard"
 REFERENCE_DIR = "MB-reference"
 REPO_DIR = "MB-repo"
 BLOBS_DIR = "MB-blobs"
+HANDOVER_DIR = "MB-handover"
 BRANCHES_DIR = "MB-branches"
 AGENT_PLANS_DIR = "MB-agent-plans"
 AGENT_MAP_DIR = "MB-agent-map"
@@ -113,6 +114,12 @@ class SessionLayout:
     def blobs(self) -> Path:
         """The patch and kernel files the session's recipes name, by content."""
         return self.root / BLOBS_DIR
+
+    @property
+    def handover(self) -> Path:
+        """The session's copy of the enablement handover it started from; absent for a session that started from
+        none."""
+        return self.root / HANDOVER_DIR
 
     @property
     def branches(self) -> Path:

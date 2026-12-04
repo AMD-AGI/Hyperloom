@@ -8,7 +8,9 @@ Every inference_suite round refuses a session that froze no base launch
 ``hyperloom optimize`` does (:func:`~hyperloom.inference_optimizer.cli.base_launch.resolve_server_base`) for its
 workload, on the cards one test runs on, InferenceX read at the operator's commit when one is given; a session that
 froze one, a resumed one, keeps it. The operator's ``--reference-script`` is the base as it is for ``hyperloom
-optimize``: a base launch record is frozen without reading any recipe source. The session's component agents are served
+optimize``: a base launch record is frozen without reading any recipe source. A session that starts from an enablement
+handover freezes the launch the handover carries, the same way, and is admitted only in the environment the handover
+was written in (:func:`session_base`), on every run over its directory. The session's component agents are served
 the frozen base, the one the gate measures on, unless the operator gave them a launch file (:func:`served_launch`). The
 workload fixes the topology every test is sized by, so a base on another one is refused.
 """
@@ -19,14 +21,47 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.common.model_paths import resolve_serving_model_path
-from hyperloom_multibranch.scheduling.peers import PeersUnavailable
+from hyperloom_multibranch.scheduling.peers import PeerSetup, PeersUnavailable
 from hyperloom_multibranch.scheduling.settings import Workload
-from inference_suite.contracts import BaseLaunchError
+from hyperloom_multibranch.toolbox.enablement_handover import (
+    EnvironmentMismatch,
+    HandoverRefused,
+    keep_handover,
+    require_environment,
+)
+from inference_suite.contracts import BaseLaunch, BaseLaunchError
 from inference_suite.contracts import Workload as LaunchWorkload
 
 if TYPE_CHECKING:
     from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
     from hyperloom.orchestrator.state.base_launch import FrozenBase
+
+#: The interpreter a test's server starts with unless its launch names one (:func:`hyperloom.measure.farm.server_python`).
+SERVER_PYTHON = "python3"
+
+
+def session_base(setup: PeerSetup) -> FrozenBase:
+    """The frozen base launch of the session ``setup`` describes (:func:`freeze_session_base`). A session that starts
+    from an enablement handover keeps its own copy of it, freezes the launch it carries, and is refused, with
+    :class:`PeersUnavailable`, where the environment is not the one the handover was written in."""
+
+    toolbox, workload = setup.layout.toolbox, setup.workload
+    if not setup.enablement_handover:
+        return freeze_session_base(toolbox, workload, setup.reference_script, setup.inferencex_commit)
+    try:
+        handover = keep_handover(Path(setup.enablement_handover), setup.layout.handover)
+        frozen = freeze_session_base(toolbox, workload, str(handover.base_launch))
+        require_environment(handover, _server_python(frozen.launch))
+    except (HandoverRefused, EnvironmentMismatch) as exc:
+        raise PeersUnavailable(str(exc)) from exc
+    return frozen
+
+
+def _server_python(launch: BaseLaunch) -> str:
+    from hyperloom.measure.runner.jit import FRAMEWORK_PYTHON_ENV
+
+    named = launch.env.get(FRAMEWORK_PYTHON_ENV)
+    return named if isinstance(named, str) and named else SERVER_PYTHON
 
 
 def freeze_session_base(
@@ -82,4 +117,4 @@ def _session_launch(workload: Workload, reference_script: str, inferencex_commit
     )
 
 
-__all__ = ["freeze_session_base", "served_launch"]
+__all__ = ["freeze_session_base", "served_launch", "session_base"]

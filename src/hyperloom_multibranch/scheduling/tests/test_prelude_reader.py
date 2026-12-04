@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.recipe import LaunchConfig
+from hyperloom.contracts.enablement_handover import HandoverComponent, HandoverEnvironment, SetupScript
+from hyperloom.contracts.recipe import LaunchConfig, PatchRef
 from hyperloom_multibranch.scheduling.prelude_reader import (
     MB_FRAMEWORK_REPO_ENV,
     MB_FRAMEWORK_VERSION_ENV,
@@ -21,6 +22,8 @@ from hyperloom_multibranch.scheduling.prelude_reader import (
     root_recipe,
 )
 from hyperloom_multibranch.scheduling.tests.framework_checkout import REMOTE_URL, framework_checkout, head_of
+from hyperloom_multibranch.tests.handovers import enabled_handover, put
+from hyperloom_multibranch.toolbox.enablement_handover import accept_handover
 
 #: The image the toolbox measures on, which the root recipe carries.
 IMAGE = "sha256:" + "1" * 64
@@ -95,3 +98,35 @@ def test_root_recipe_pins_the_framework_without_a_patch_on_the_main_flows_launch
 def test_a_pin_the_recipe_refuses_is_a_read_error(pin: UpstreamPin) -> None:
     with pytest.raises(PreludeReadError, match="not a valid root recipe"):
         root_recipe("sglang", pin, IMAGE)
+
+
+def test_a_root_from_a_handover_that_changed_the_launch_alone_is_the_root_without_one(tmp_path: Path) -> None:
+    handover = accept_handover(enabled_handover(tmp_path / "handover"), IMAGE)
+
+    assert launched_root("vllm", {}, IMAGE, handover) == launched_root("vllm", {}, IMAGE)
+
+
+def test_a_root_from_a_handover_names_what_the_environment_holds_as_unexpressed(tmp_path: Path) -> None:
+    directory = tmp_path / "handover"
+    setup = SetupScript(put(directory, "setup.sh", b"pip install demo==1.0\n"), ("a" * 64,))
+    handover = accept_handover(enabled_handover(directory, environment=HandoverEnvironment(setup=setup)), IMAGE)
+
+    recipe = launched_root("vllm", {}, IMAGE, handover)
+
+    assert (recipe.components, recipe.unexpressed, recipe.complete) == ((), ("setup_commands",), False)
+
+
+def test_a_root_from_a_handover_with_patches_keeps_them_out_of_the_recipe_and_pins_the_commit_under_them(
+    tmp_path: Path,
+) -> None:
+    framework = framework_checkout(tmp_path)
+    directory = tmp_path / "handover"
+    patch = put(directory, "patch/sglang/0001-fix.patch", b"diff --git a/python/sglang/a.py b/python/sglang/a.py\n")
+    component = HandoverComponent("sglang", (PatchRef(patch.path, patch.sha256),), True, base_commit=COMMIT)
+    handover = accept_handover(enabled_handover(directory, components=(component,)), IMAGE)
+
+    recipe = launched_root("sglang", {MB_FRAMEWORK_REPO_ENV: str(framework)}, IMAGE, handover)
+
+    assert head_of(framework) != COMMIT
+    assert recipe == root_recipe("sglang", UpstreamPin(REMOTE_URL, COMMIT), IMAGE, ("patch:sglang/0001-fix.patch",))
+    assert recipe.component("sglang").patches == ()

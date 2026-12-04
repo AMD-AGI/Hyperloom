@@ -390,6 +390,20 @@ async def test_an_integration_merge_keeps_what_either_side_leaves_unexpressed(re
     assert (await repo.read_recipe(merged)).unexpressed == ("setup_commands",)
 
 
+async def test_what_the_root_leaves_unexpressed_reaches_every_branch_head_and_the_integration_head(tmp_path, blobs):
+    handed_over = ("patch:vllm/0001-fix.patch", "setup_commands")
+    repo = GitExperimentRepo(tmp_path / "handed-over.git", blobs)
+    root = await repo.init_root(with_unexpressed(BASELINE, handed_over))
+    await repo.create_branch("s1", root)
+
+    tip = await repo.commit("s1", root, apply(await repo.read_recipe(root), CHUNKING), "enable chunked prefill")
+    merged = await repo.commit_integration(root, CHUNKING, (tip,))
+
+    for commit in (root, tip, merged):
+        recipe = await repo.read_recipe(commit)
+        assert recipe.unexpressed == handed_over and not recipe.complete
+
+
 async def test_a_stored_patch_reads_back_from_any_commit_and_an_unknown_one_is_a_key_error(repo, blobs):
     root = await repo.head(INTEGRATION_BRANCH)
     await repo.create_branch("s1", root)

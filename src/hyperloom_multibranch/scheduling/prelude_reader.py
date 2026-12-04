@@ -5,14 +5,16 @@
 
 The root is the checkout the operator named in :data:`MB_FRAMEWORK_REPO_ENV`, at its ``HEAD``, launched as the main
 flow launches it, without a patch (:func:`launched_root`); a session that names no checkout, its framework installed as
-a package, is pinned to nothing.
+a package, is pinned to nothing. A session that starts from an enablement handover runs on the repairs the enablement
+left in the environment, which no recipe carries: its root names each of them as unexpressed, and a checkout the
+enablement patched is pinned to the commit it sat at before.
 """
 
 from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hyperloom.common.url_userinfo import strip_url_userinfo
@@ -21,6 +23,7 @@ from hyperloom.inference_optimizer.recipe_snapshot_constants import (
     DEFAULT_FRAMEWORK_VERSION_SLUG,
     detect_framework_version,
 )
+from hyperloom_multibranch.toolbox.enablement_handover import SessionHandover
 
 #: How long one read-only git command may take before the checkout counts as unreadable.
 GIT_TIMEOUT_SECONDS = 60.0
@@ -47,11 +50,21 @@ class UpstreamPin:
     ref: str
 
 
-def launched_root(framework: str, env: Mapping[str, str], base_image_digest: str) -> Recipe:
+def launched_root(
+    framework: str, env: Mapping[str, str], base_image_digest: str, handover: SessionHandover | None = None
+) -> Recipe:
     """The root recipe of a session run with ``env``: the framework checkout ``env`` names, at its ``HEAD``, on
-    ``base_image_digest``. Raises :class:`PreludeReadError`. Blocks."""
+    ``base_image_digest``. A session that starts from ``handover`` names as unexpressed what the enablement left in the
+    environment, and pins a checkout the enablement patched to the commit it sat at before, the one its upstream has.
+    Raises :class:`PreludeReadError`. Blocks."""
 
-    return root_recipe(framework, framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, ""))), base_image_digest)
+    pin = framework_pin(_checkout(env.get(MB_FRAMEWORK_REPO_ENV, "")))
+    if handover is None:
+        return root_recipe(framework, pin, base_image_digest)
+    commit = handover.upstream_commit(framework)
+    if pin is not None and commit:
+        pin = replace(pin, ref=commit)
+    return root_recipe(framework, pin, base_image_digest, handover.unexpressed())
 
 
 def launched_framework_version(framework: str, env: Mapping[str, str]) -> str:
@@ -79,13 +92,15 @@ def framework_pin(root: Path | None) -> UpstreamPin | None:
     return UpstreamPin(repo_url=url, ref=_git(root, "rev-parse", "HEAD"))
 
 
-def root_recipe(framework: str, pin: UpstreamPin | None, base_image_digest: str) -> Recipe:
+def root_recipe(
+    framework: str, pin: UpstreamPin | None, base_image_digest: str, unexpressed: tuple[str, ...] = ()
+) -> Recipe:
     """The baseline as a recipe on ``base_image_digest``: the main flow's own launch, and ``framework`` at ``pin``
-    without a patch."""
+    without a patch; ``unexpressed`` names what the environment holds that the recipe does not carry."""
 
     try:
         components = () if pin is None else (ComponentPatches(framework, pin.repo_url, pin.ref),)
-        return Recipe(base_image_digest=base_image_digest, components=components)
+        return Recipe(base_image_digest=base_image_digest, components=components, unexpressed=unexpressed)
     except RecipeError as exc:
         raise PreludeReadError(f"the framework checkout is not a valid root recipe: {exc}") from exc
 

@@ -4,7 +4,9 @@
 """PRELUDE: root the session and measure its baseline, every test of it through the toolbox.
 
 The root recipe is the framework checkout the session runs on, at its ``HEAD``, on the toolbox's image
-(:func:`~hyperloom_multibranch.scheduling.prelude_reader.launched_root`): the experiment repository stores it as the
+(:func:`~hyperloom_multibranch.scheduling.prelude_reader.launched_root`), which for a session that starts from an
+enablement handover names what the enablement left in the environment as unexpressed, the decision
+:data:`STARTED_FROM_HANDOVER` recording the handover: the experiment repository stores it as the
 root commit, the integration branch is opened on it with its K at once, and the session profile is written, with the decode ceiling the
 main flow's roofline models for the workload (:func:`roofline_ceiling`). Three
 things then run together, any of them failing ending the others: as many tests of the root as the rule gate asks for,
@@ -76,6 +78,7 @@ from hyperloom_multibranch.scheduling.prelude_reader import (
 )
 from hyperloom_multibranch.scheduling.requests import SessionTests, integration_test_request, together
 from hyperloom_multibranch.scheduling.settings import Workload
+from hyperloom_multibranch.toolbox.enablement_handover import HANDOVER_OPTION, kept_handover
 
 if TYPE_CHECKING:
     from hyperloom_multibranch.toolbox.toolbox import RealToolbox
@@ -86,6 +89,12 @@ PREFLIGHT_SECONDS = 120.0
 PREFLIGHT_OUT_OF_TIME = "PRELUDE's time for the check ran out"
 ROOT_COMMITTED = "root committed"
 BASELINE_ESTABLISHED = "baseline established"
+STARTED_FROM_HANDOVER = "started from an enablement handover"
+#: What a session whose baseline does not serve is told to do next.
+ENABLEMENT_HINT = (
+    "A combo whose baseline cannot boot, or serves below its accuracy floor, is repaired by `hyperloom enablement`; "
+    f"start the session from the handover it leaves, with {HANDOVER_OPTION}"
+)
 
 
 class PreludeFailed(RuntimeError):
@@ -218,8 +227,13 @@ class Prelude:
         return str(outcome.detail.get("job_id") or "")
 
     async def _launched_root(self, framework: str, base_image_digest: str) -> Recipe:
+        handover = await asyncio.to_thread(kept_handover, self._layout.handover)
+        if handover is not None:
+            self._decisions.record(
+                Decision(DecisionKind.PRELUDE, STARTED_FROM_HANDOVER, INTEGRATION_BRANCH, handover.summary())
+            )
         try:
-            return await asyncio.to_thread(launched_root, framework, os.environ, base_image_digest)
+            return await asyncio.to_thread(launched_root, framework, os.environ, base_image_digest, handover)
         except PreludeReadError as exc:
             raise PreludeFailed(f"cannot root the session on the framework checkout it runs on: {exc}") from exc
 
@@ -311,9 +325,9 @@ class Prelude:
             baseline = await self._gate.establish_baseline(root, request_ids)
         except RequestRejected as exc:
             await self._withdraw(request_ids)
-            raise PreludeFailed(f"the toolbox refused the baseline test: {exc}") from exc
+            raise PreludeFailed(f"the toolbox refused the baseline test: {exc}. {ENABLEMENT_HINT}") from exc
         except NotMeasured as exc:
-            raise PreludeFailed(f"the baseline anchors nothing: {exc}") from exc
+            raise PreludeFailed(f"the baseline anchors nothing: {exc}. {ENABLEMENT_HINT}") from exc
         except asyncio.CancelledError:
             await asyncio.shield(self._withdraw(request_ids))
             raise

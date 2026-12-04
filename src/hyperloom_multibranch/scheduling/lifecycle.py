@@ -311,6 +311,7 @@ class Session:
             settings.inferencex_commit,
             settings.agentx_early_stop,
             test_points=self._test_points,
+            enablement_handover=settings.enablement_handover,
         )
 
     def _map_calls(self) -> MapCalls:
