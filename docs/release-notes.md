@@ -22,6 +22,31 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session starts from an enablement handover.**
+  `hyperloom-multibranch run --enablement-handover DIR` takes the handover
+  directory an enablement leaves for a combo whose baseline could not serve.
+  The session freezes the handover's `base_launch.json` as its base (the
+  option is not taken with `--reference-script`, `--inferencex-commit`,
+  `--agent-launch` or `--measurement hosted`), keeps a copy of the handover in
+  `MB-handover/`, and names in its root recipe, under `unexpressed`, the
+  source patches, setup commands and installed files the enablement left in
+  the environment; every branch head and the final recipe inherit the
+  entries, so CLOSE skips the Recipe KB write-back with `incomplete_recipe`,
+  and `MB-report.md` and `MB-report.json` (`enablement_handover`,
+  `exports.final_recipe_unexpressed`) say so. Before PRELUDE, and before a
+  `run --resume`, `final-only` or `conc-sweep` over the session, the
+  environment is compared with the handover (installed files, applied
+  patches, interpreter and changed distribution versions); a difference ends
+  the command with exit code 1 before any test is submitted, listing what
+  differs. A handover of a combo that was not enabled, one that lists
+  `active_runtime`, one written on another image, and a hosted spec that sets
+  `multibranch.enablement_handover` are refused with exit code 2. Before
+  this, a session could take the handover's launch as a `--reference-script`
+  but recorded nothing of the repairs, so its final recipe was written back
+  to the Recipe KB under an image the combo does not serve on. The detail of
+  `prelude_baseline_failed` now points at `hyperloom enablement`. See
+  [Starting from an enablement handover](how-to/run-multibranch.md#starting-from-an-enablement-handover).
+
 - **An enablement leaves a handover directory.** When the enablement lane of
   `hyperloom optimize` ends, the session writes
   `reports/enablement/handover/`: `handover.json` (schema

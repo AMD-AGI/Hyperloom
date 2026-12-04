@@ -171,6 +171,12 @@ A spec does not take `launch.server_args` or `launch.extra_env`, which only the 
 that sets either ends the run (exit code 2), naming `multibranch.reference_script`, instead of running without them. A
 script that cannot serve as the base ends the run the same way, naming why.
 
+A hosted session cannot start from the handover of `hyperloom enablement`: the repairs an enablement makes are in the
+container it ran in, and a hosted session's tests do not run there. A spec that sets `multibranch.enablement_handover`
+ends the run (exit code 2) instead of running without it. Start such a session with
+`hyperloom-multibranch run --enablement-handover` in the repaired container (see
+[Starting from an enablement handover](run-multibranch.md#starting-from-an-enablement-handover)).
+
 ## Dev sandbox template
 
 Only a session that lends dev sandboxes (`multibranch.dev_leases`, `--dev-leases`) or runs autonomous agents
