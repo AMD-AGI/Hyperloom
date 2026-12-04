@@ -130,6 +130,12 @@ or `instrumentation_preflight` check. In `ext.actions[].kernel_roofline`,
 `roofline_name`, `roofline_source`, `suggestion` and `recommended_actions`, are
 removed with the same disposition. Sessions recorded before keep the old
 values.
+On `kernel_agent` `ext.forge.discovered_kernels[]` rows the keys stay, but
+the digest's rows carry no bottleneck, utilization, suggestion or
+recommendation: `bottleneck` and `optimization_notes` are empty,
+`bandwidth_util_pct` and `compute_util_pct` are null,
+`recommended_backends` and `recommended_actions` are empty lists, and
+`selected` now means `reusable_native_kernel`.
 
 The PerfModel now rests on the card's vendor peak rather than TraceLens'
 measured achievable peak, so its key is renamed. Disposition: `roofline` event
