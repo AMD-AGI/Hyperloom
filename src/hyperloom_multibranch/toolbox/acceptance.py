@@ -16,7 +16,7 @@ seam.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
@@ -42,7 +42,13 @@ from hyperloom_multibranch.toolbox.agentx_checkpoint import CheckpointReferences
 from hyperloom_multibranch.toolbox.check_triggers import blob_patch_files, no_patch_files
 from hyperloom_multibranch.toolbox.long_context import LongContextSetup, ServedLongContext, launch_served_context
 from hyperloom_multibranch.toolbox.long_context import decide as decide_long_context
-from hyperloom_multibranch.toolbox.weight_precision import ambiguous_words, weight_precision_changes
+from hyperloom_multibranch.toolbox.weight_precision import (
+    SPEED_ONLY_LOAD_FORMATS,
+    WEIGHT_PRECISION_KEYS,
+    WEIGHT_PRECISION_OVERRIDE_FLAGS,
+    ambiguous_words,
+    weight_precision_changes,
+)
 from inference_suite.argv import tokenize_server_args_preserving_json
 from inference_suite.contracts.launch import unlaunchable_flags
 
@@ -148,6 +154,12 @@ def _check_launch_flags(candidate: Recipe) -> None:
         )
 
 
+def _series(items: Iterable[str], conjunction: str) -> str:
+    """``items`` as a sentence lists them, the last after ``conjunction``: ``a, b and c``."""
+    *rest, last = items
+    return f"{', '.join(rest)} {conjunction} {last}" if rest else last
+
+
 def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Recipe) -> None:
     """Refuse a candidate whose launch changes the model's weight precision from the session's root recipe, up or down.
 
@@ -179,9 +191,10 @@ def _check_weight_precision(root_commit: str, root: LaunchConfig, candidate: Rec
             f"the candidate changes the model's weight precision from the session's root recipe (commit "
             f"{root_commit}): {'; '.join(changed)}; the weight precision of the session cannot change, down or up: "
             "keep the weights' quantization, dtype, checkpoint, revision and config-file flags (--config, "
-            "--hf-config-path, --decrypted-config-file), the load format (a change only among auto, pt, safetensors, "
-            "npcache and fastsafetensors excepted), and what --hf-overrides or --json-model-override-args sets "
-            "under torch_dtype, dtype, quantization_config or compression_config at any depth, as the root sets them, "
+            "--hf-config-path, --decrypted-config-file), the load format (a change only among "
+            f"{_series(SPEED_ONLY_LOAD_FORMATS, 'and')} excepted), and what "
+            f"{_series(WEIGHT_PRECISION_OVERRIDE_FLAGS, 'or')} sets under {_series(WEIGHT_PRECISION_KEYS, 'or')} at "
+            "any depth, as the root sets them, "
             "giving such a flag the root sets under the root's spelling with its keys kept, and the values of a flag "
             "the root gives more than once in the root's order, since the server keeps one occurrence (the KV cache "
             "dtype, attention compute precision and activation quantization may change); a flag counts in every form "

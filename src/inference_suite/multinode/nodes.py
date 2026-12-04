@@ -25,22 +25,17 @@ from hyperloom_common.contract_fields import ContractFields
 
 from inference_suite.contracts.base_launch import LaunchQuery
 from inference_suite.frameworks import Framework
-from inference_suite.multinode.query import SERVED_FRONTENDS, PdQuery, RoleAsk
+from inference_suite.multinode.engines import MULTINODE_FRAMEWORKS, multinode_facts
+from inference_suite.multinode.query import PdQuery, RoleAsk
 from inference_suite.multinode.record import MODE_ROLES, FrontendType, PdMode, Role
 from inference_suite.multinode.recipe import OperatorArgs
 
 NODE_LIST_ENV = "HYPERLOOM_MN_NODE_LIST"
-_FRAMEWORKS = {Framework.SGLANG.value: Framework.SGLANG, Framework.ATOM.value: Framework.ATOM}
+_FRAMEWORKS = {framework.value: framework for framework in MULTINODE_FRAMEWORKS}
 _ROUTER = "router"
 ROUTER_PORT = 8000
-_SGLANG_ENGINE_PORT = 8000
-#: Engine HTTP ports when the node list names no engine URL.
-_DEFAULT_ENGINE_PORTS = {
-    Framework.SGLANG: {Role.PREFILL: _SGLANG_ENGINE_PORT, Role.DECODE: _SGLANG_ENGINE_PORT},
-    Framework.ATOM: {Role.PREFILL: 8010, Role.DECODE: 8020},
-}
 #: The HTTP port of an aggregated worker, every framework alike.
-_WORKER_PORT = _SGLANG_ENGINE_PORT
+_WORKER_PORT = 8000
 #: The HTTP port of an Infera engine.
 _INFERA_ENGINE_PORT = 30000
 _SSH_PORT = "ssh_port"
@@ -265,7 +260,7 @@ def _frontend(fields: Mapping[str, Any], framework: Framework) -> FrontendType |
     if not fields.get("frontend"):
         return None
     frontend: FrontendType = _FIELDS.enum(FrontendType, fields["frontend"], "frontend")
-    if frontend not in SERVED_FRONTENDS[framework]:
+    if frontend not in multinode_facts(framework).frontends:
         raise NodeListError(f"framework {framework.value} does not serve through the {frontend.value} frontend")
     return frontend
 
@@ -297,7 +292,7 @@ def engine_port(nodes: NodeList, role: Role) -> int:
         return _WORKER_PORT
     url = role_url(nodes, role)
     port = urlsplit(url).port if url else None
-    return port or _DEFAULT_ENGINE_PORTS[nodes.framework][role]
+    return port or multinode_facts(nodes.framework).pd_ports[role]
 
 
 def parse_node_list(document: Any) -> NodeList:
