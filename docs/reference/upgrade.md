@@ -232,6 +232,17 @@ or `extend_lease_bounds`; an explore result no longer skips a variant as
 `compatibility_filter` for a model-class flag; and a specialist result no
 longer carries the note `patch_safety_forbidden_fields`. Stop matching on them.
 
+### Recommended: CLOSE no longer runs a post-optimization roofline
+
+CLOSE no longer profiles the final stack once more after a kernel-level
+optimization landed. `close.steps` in `session_breakdown.json` no longer has a
+`post_opt_roofline` step, `reports/kernel_roofline_opt.json` is no longer
+written, `state.json` drops `roofline_runtime_sec`, and new sessions stamp the
+workflow-evaluation contract digest
+`85d2c5564e1dc82e62ab2cec6979ae0c9503f61bd2b3cab45e2f14b32f08da05`. The
+report's Roofline Comparison still sets the PRELUDE snapshot against the latest
+roofline the session ran. Stop reading the step and the file.
+
 ### Recommended: hosted runners are served the compiled-code cache
 
 A hosted multi-branch session with `HYPERLOOM_JIT_STORE` set now serves the
