@@ -473,6 +473,12 @@ def is_allowed_external_env_key(key: object) -> bool:
     return not is_credential_name(upper)
 
 
+def is_blocked_launch_env(name: str) -> bool:
+    """True when ``name`` is an env no base launch may set: a loader, a path, a traffic route or a workload key. A
+    credential among them is not one, as a base freezes it as its sha256 and the runner fills it."""
+    return name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)
+
+
 def is_allowed_variant_env_key(key: object) -> bool:
     """True when a per-variant env override is safe to hand a benchmark subprocess."""
     upper = str(key or "").strip().upper()
@@ -924,6 +930,7 @@ __all__ = [
     "is_allowed_external_env_key",
     "is_allowed_kernel_agent_env_key",
     "is_allowed_variant_env_key",
+    "is_blocked_launch_env",
     "is_credential_name",
     "is_file_referencing_env_name",
     "is_launch_provided_env_name",
