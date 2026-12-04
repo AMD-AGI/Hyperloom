@@ -19,6 +19,7 @@ _ERROR = "ERROR: HYPERLOOM_LEDGER_DIR must be an absolute path, not 'relative/le
 _COMMANDS = [
     pytest.param(["optimize", "--model", "/models/m", "--framework", "sglang"], id="optimize"),
     pytest.param(["optimize", "--resume-from", "/workspace/s"], id="optimize-resume"),
+    pytest.param(["enablement", "--model", "/models/m", "--framework", "sglang"], id="enablement"),
     pytest.param(["recover", "--session-dir", "/workspace/s"], id="recover"),
     pytest.param(["session", "events", "/workspace/s"], id="session-events"),
 ]

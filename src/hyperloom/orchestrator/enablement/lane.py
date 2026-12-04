@@ -53,6 +53,13 @@ def takes_enablement_round(state: Any) -> bool:
     return (state.phase or "").strip().upper() == PHASE_ENABLEMENT and state.enablement.accepts_rounds
 
 
+def host_admits_enablement() -> bool:
+    """Whether the lane can open on this host: it does not on a multi-node cluster."""
+    from ..actions.executors._multi_node_env import is_multi_node
+
+    return not is_multi_node()
+
+
 async def _stop_on_exhausted_attempts(
     state: Any,
     session_dir: Path | str,
@@ -100,9 +107,8 @@ class EnablementLane(CoordinatorCollaborator):
     def enablement_admitted(self) -> bool:
         """Whether this run and host admit the enablement lane at all."""
         from ..actions.executors._accuracy_gate import eval_enablement_allowed, launch_enablement_allowed
-        from ..actions.executors._multi_node_env import is_multi_node
 
-        if is_multi_node():
+        if not host_admits_enablement():
             return False
         state = self.shared_state
         if state.enablement.origin == "eval":
