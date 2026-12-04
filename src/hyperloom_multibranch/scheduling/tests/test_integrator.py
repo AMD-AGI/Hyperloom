@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY,
@@ -683,6 +684,7 @@ AGENTX_PARENT = {
     GRADED_ERROR_RATE: 0.0,
     GRADED_DURATION: 10.0,
     TOTAL_TOKEN_THROUGHPUT: 5000.0,
+    DECODE_SPEED_P50: 50.0,
 }
 
 

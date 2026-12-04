@@ -5,12 +5,14 @@ import pytest
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY_P50,
     GRADED_OUTPUT,
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
+    TPOT_P50_MS,
 )
 from hyperloom.contracts.measurement import AccuracyValue, RequestClasses, RoundValue, TestResult, Validity
 from hyperloom_multibranch.rulegate.inferencex import InferenceXReading
@@ -122,6 +124,31 @@ def test_agentx_averages_the_measure_rounds_and_leaves_out_a_metric_one_round_la
         accuracy=(),
     )
     assert agentx_reading(result, GRADED_INTVTY_P50) == {GRADED_DURATION: 605.0, GRADED_INTVTY_P50: 41.0}
+
+
+def test_agentx_reads_the_decode_speed_as_the_inverse_of_the_mean_tpot():
+    result = _result(
+        RoundValue("warmup", None, {GRADED_INTVTY_P50: 1.0, TPOT_P50_MS: 100.0}),
+        RoundValue(MEASURE, None, {GRADED_INTVTY_P50: 40.0, TPOT_P50_MS: 20.0}),
+        RoundValue(MEASURE, None, {GRADED_INTVTY_P50: 42.0, TPOT_P50_MS: 30.0}),
+        accuracy=(),
+    )
+    reading = agentx_reading(result, GRADED_INTVTY_P50)
+    assert reading[TPOT_P50_MS] == 25.0
+    assert reading[DECODE_SPEED_P50] == pytest.approx(40.0)
+
+
+@pytest.mark.parametrize(
+    "tpots",
+    [(20.0, None), (0.0, 0.0)],
+    ids=["a-round-without-tpot", "zero-tpot"],
+)
+def test_agentx_has_no_decode_speed_without_a_positive_tpot_in_every_round(tpots):
+    rounds = (
+        RoundValue(MEASURE, None, {GRADED_INTVTY_P50: 40.0, **({} if tpot is None else {TPOT_P50_MS: tpot})})
+        for tpot in tpots
+    )
+    assert DECODE_SPEED_P50 not in agentx_reading(_result(*rounds, accuracy=()), GRADED_INTVTY_P50)
 
 
 @pytest.mark.parametrize(

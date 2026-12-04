@@ -10,11 +10,12 @@ from dataclasses import dataclass, field, fields
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 from hyperloom_common.coerce import to_float
 from hyperloom.common.gain_math import gain_pct, gain_pct_or_zero
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, AgentXObjective, holds_root_decode_speed
 from hyperloom.common.perf_metric import (
     GRADED_OUTPUT,
     GradedComparison,
@@ -23,7 +24,7 @@ from hyperloom.common.perf_metric import (
     VERDICT_REVERT,
     axis_of,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     output_tput_of,
     perf_snapshot_from_mapping,
@@ -69,6 +70,15 @@ def resolve_grading_anchor_tput(state: Any) -> float:
     return float(baseline) if isinstance(baseline, (int, float)) and baseline > 0 else 0.0
 
 
+def _root_decode_gate(
+    objective: AgentXObjective, cand_perf: Mapping[str, float], baseline_perf: Any
+) -> tuple[str, bool]:
+    """The KEEP gate on the candidate's decode speed against the session baseline's: named only under an objective that
+    guards decode speed, so a gate with no name refuses nothing."""
+    name = DECODE_SPEED_BELOW_ROOT if objective.holds_decode_speed else ""
+    return name, holds_root_decode_speed(cand_perf, baseline_perf)
+
+
 def resolve_graded_comparison(
     state: Any,
     measurement: Any,
@@ -102,10 +112,11 @@ def resolve_graded_comparison(
             objective = AgentXObjective.P50_INTERACTIVITY
             gain = gain_pct_or_zero(axis_of(cand_perf, objective.metric), axis_of(ref_perf, objective.metric))
             # The chip count divides both sides of each throughput ratio, so the band holds identically per GPU.
-            holds = partial(holds_within_band, cand_perf, ref_perf, noise_pct=noise_pct)
+            holds = partial(guard_holds, cand_perf, ref_perf, noise_pct=noise_pct)
             gates = (
                 (objective.below_threshold, gain >= objective.bar_pct),
                 *((guard.refusal, holds(snapshot_axis(guard.metric))) for guard in objective.guards),
+                _root_decode_gate(objective, cand_perf, getattr(state, "baseline_perf", None)),
                 (incomparability_reason(cand_perf, ref_perf), False),
             )
             refused = [gate for gate, held in gates if gate and not held]
