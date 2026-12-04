@@ -28,15 +28,21 @@ import pytest
 
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.orchestrator.state.base_launch import freeze_base
+from hyperloom_common.io import atomic_write_json
 from hyperloom_common.tests.shared_accounts import Accounts, other_accounts
 from hyperloom_multibranch import cli
 from hyperloom.common.agent_isolation import AccountIsolation
 from hyperloom.common.env_safety import RunAs
 from hyperloom_multibranch.scheduling import hosted_run, specialist_reach
+from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH
+from hyperloom_multibranch.contracts.toolbox import QueueState
 from hyperloom_multibranch.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS, FinalWork
+from hyperloom_multibranch.scheduling.close import CloseReport, report_document
+from hyperloom_multibranch.scheduling.final import FinalCandidate, FinalChoice
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.settings import RunSettings
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
+from hyperloom_multibranch.scheduling.stops import SessionStopReason, StopReport
 from hyperloom_multibranch.tests.test_cli import (  # noqa: F401 - fixtures of the hosted entry
     ANOTHER_POD,
     EXPLORE_CAPS,
@@ -256,6 +262,63 @@ def test_a_restart_whose_specialists_account_cannot_reach_the_session_finishes_i
     [warning] = _warnings(caplog)
     assert warning.getMessage().startswith(f"hosted run: finishing {layout.root} instead of resuming it: ")
     assert f"cannot search {tmp_path}" in warning.getMessage()
+
+
+# -- a start the host killed while CLOSE exported: the report CLOSE writes before its exports is what it left ---------
+
+#: What FINAL chose in a session killed before CLOSE exported the choice.
+CHOSE = FinalChoice(
+    FinalCandidate("integration", INTEGRATION_BRANCH, "c9", 1.0, root=True), (), "the higher value", "m", 8
+)
+
+
+def _killed_while_exporting(layout: SessionLayout, final: FinalChoice | None = None) -> Path:
+    """``layout`` as a start stopped by the host's SIGTERM and killed while CLOSE exported leaves it; the state
+    directory of its run."""
+
+    report = CloseReport(
+        SessionStopReason.SIGNAL,
+        final,
+        None,
+        StopReport((), QueueState()),
+        "stopped by signal 15",
+        exports_pending=True,
+    )
+    atomic_write_json(layout.report, report_document(report, layout.session_id, time.time(), None))
+    state_dir = layout.root.parent / "state"
+    state_dir.mkdir()
+    (state_dir / "session.json").write_text(json.dumps({"session_dir": str(layout.root)}), encoding="utf-8")
+    return state_dir
+
+
+@pytest.mark.parametrize("final", [None, CHOSE], ids=["before FINAL", "after FINAL chose"])
+def test_a_restart_carries_on_a_session_killed_while_close_exported_for_the_reason_it_reported(
+    tmp_path: Path, final: FinalChoice | None
+) -> None:
+    """Its exports were never made, so it is resumed or finished as one with no report is, and not swept as a closed
+    one: FINAL runs over it again even where it had chosen."""
+
+    layout = _ended_before_final(tmp_path / "MB-earlier-session")
+    assert _settings().conc_sweep
+
+    earlier = hosted_run.take_over_earlier_session(_killed_while_exporting(layout, final))
+
+    assert earlier.finish is not None and earlier.finish.ended is SessionStopReason.SIGNAL
+    assert (earlier.sweep, earlier.closed, earlier.left) == (None, None, None)
+
+
+def test_a_session_killed_while_close_exported_before_its_baseline_ended_the_run_as_its_report_says(
+    tmp_path: Path,
+) -> None:
+    """Its stop ended and released what it held, and it measured nothing to export: the run ends for the reason it
+    reported, as it does when the same CLOSE has the time to finish, and no session is started in its place."""
+
+    layout = _ended_before_final(tmp_path / "MB-earlier-session", baseline=False)
+
+    earlier = hosted_run.take_over_earlier_session(_killed_while_exporting(layout))
+
+    assert earlier.closed == layout.root and (earlier.finish, earlier.left, earlier.sweep) == (None, None, None)
+    assert hosted_run.reported_stop_reason(layout.root) == "signal"
 
 
 # -- a reschedule onto another account of the run's group ------------------------------------------------------------
