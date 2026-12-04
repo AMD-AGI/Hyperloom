@@ -23,7 +23,10 @@ from inference_suite.contracts.base_launch import GoldenCurve
 from hyperloom.inference_optimizer.tests.test_explore_executor import _noop_filter_kwargs
 from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant
 from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_context_copy import CONTEXT_COPY_REFUSAL
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_pin import speculative_pin_reason
+from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_pin import (
+    declared_acceptance_reason,
+    speculative_pin_reason,
+)
 from hyperloom.orchestrator.actions.executors.explore_prefilter.spec_decode_golden import (
     GOLDEN_ACCEPTANCE_REFUSAL,
     GoldenLookup,
@@ -155,6 +158,31 @@ def test_a_base_with_draft_tuning_but_no_sglang_algorithm_runs_no_draft_and_exem
 
     assert "verifies a real draft" in reason and "SGLANG_SIMULATE_ACC_LEN=2.32" in reason
     assert len(lookup.asked) == 1
+
+
+_SGLANG_ALGO_ALIAS = _SGLANG.replace("--speculative-algorithm", "--speculative-algo")
+
+
+def test_a_draft_spelled_with_sglangs_algorithm_abbreviation_is_graded_like_the_full_spelling() -> None:
+    lookup = _Lookup()
+
+    real = golden_acceptance_refusal("", {}, _SGLANG_ALGO_ALIAS, {}, GoldenLookup("sglang", lookup))
+    forced = golden_acceptance_refusal("", {}, _SGLANG_ALGO_ALIAS, _SGLANG_FORCED, GoldenLookup("sglang", lookup))
+
+    assert "verifies a real draft" in real and forced == ""
+    assert len(lookup.asked) == 2
+
+
+def test_a_copying_draft_spelled_with_the_abbreviation_keeps_the_context_copy_refusal() -> None:
+    refused = synthetic_draft_refusal("", {}, "--speculative-algo NGRAM", {}, GoldenLookup("sglang", _Lookup()))
+
+    assert refused is not None and refused[0] == CONTEXT_COPY_REFUSAL
+
+
+def test_a_base_drafting_through_the_abbreviation_still_pins_its_measured_acceptance() -> None:
+    reason = declared_acceptance_reason(_SGLANG_ALGO_ALIAS, {}, _SGLANG_ALGO_ALIAS, {"SGLANG_SIMULATE_ACC_LEN": "2.32"})
+
+    assert reason is not None and "verifies a real draft" in reason
 
 
 def test_on_a_base_with_draft_tuning_but_no_draft_the_golden_forced_candidate_passes_both_checks() -> None:
