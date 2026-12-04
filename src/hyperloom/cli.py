@@ -1,12 +1,21 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Unified ``hyperloom <command>`` entry point; forwards the remaining argv to each command's ``main``."""
+"""Unified ``hyperloom <command>`` entry point; forwards the remaining argv to each command's ``main``.
+
+``session breakdown`` over a directory that holds no ``hyperloom optimize`` session is handed, options as given, to
+``hyperloom-multibranch rebuild-reports``, which rebuilds a multi-branch session's breakdown offline and refuses any
+other directory.
+"""
 
 from __future__ import annotations
 
+import argparse
 import importlib
+import shutil
+import subprocess
 import sys
+from pathlib import Path
 
 _IO = "hyperloom.inference_optimizer"
 
@@ -26,8 +35,14 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
 }
 
+#: The ``hyperloom-multibranch`` command that rebuilds a multi-branch session's breakdown from its directory.
+_MULTIBRANCH_REBUILD = "rebuild-reports"
+
 _SESSION_COMMANDS: dict[str, tuple[str, str]] = {
-    "breakdown": (f"{_IO}.tools.dump_session_breakdown", "Write session_breakdown.json for a session"),
+    "breakdown": (
+        f"{_IO}.tools.dump_session_breakdown",
+        "Write session_breakdown.json for a session, a multi-branch one included",
+    ),
     "backfill": (f"{_IO}.tools.backfill_langfuse", "Replay a session's trace into Langfuse"),
     "events": (f"{_IO}.tools.event_counts", "Count coordinator events of a session"),
     "state": (f"{_IO}.tools.read_optimizer_state", "Summarize a session's state.json"),
@@ -82,6 +97,32 @@ def _ledger_refusals(command: str, rest: list[str]) -> tuple[type[Exception], ..
     return (ResumeBlocked,)
 
 
+def _names_no_optimize_session(argv: list[str]) -> bool:
+    """Whether ``--session-dir`` in ``argv`` names a directory that holds neither the state nor the manifest of a
+    ``hyperloom optimize`` session, which is all this package can say of a directory that may be a multi-branch
+    session's."""
+    from hyperloom.inference_optimizer.session.session_paths import manifest_path, state_path
+
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--session-dir", type=Path)
+    named = parser.parse_known_args(argv)[0].session_dir
+    return named is not None and named.is_dir() and not (state_path(named).exists() or manifest_path(named).exists())
+
+
+def _run_multibranch(argv: list[str]) -> int:
+    """Run ``hyperloom-multibranch`` with ``argv`` and return its exit code; 2 when it is not installed."""
+    from hyperloom.hosted.entry import MULTIBRANCH_COMMAND
+
+    if shutil.which(MULTIBRANCH_COMMAND) is None:
+        print(
+            f"ERROR: the directory holds no hyperloom optimize session, and a multi-branch session's breakdown needs"
+            f" the {MULTIBRANCH_COMMAND} command, which is not installed",
+            file=sys.stderr,
+        )
+        return 2
+    return subprocess.run([MULTIBRANCH_COMMAND, *argv], check=False).returncode
+
+
 def _dispatch(command: str, rest: list[str]) -> int:
     if command != "session":
         module, prefix, _ = _COMMANDS[command]
@@ -92,6 +133,8 @@ def _dispatch(command: str, rest: list[str]) -> int:
     if not rest or rest[0] not in _SESSION_COMMANDS:
         print(_usage(), file=sys.stderr)
         return 2
+    if rest[0] == "breakdown" and _names_no_optimize_session(rest[1:]):
+        return _run_multibranch([_MULTIBRANCH_REBUILD, *rest[1:]])
     return _run(_SESSION_COMMANDS[rest[0]][0], rest[1:])
 
 
