@@ -142,6 +142,12 @@ accuracy-failure lane, `all` both. With `off`, a baseline that keeps failing
 terminates with `stop_reason='baseline_failed'` rather than opening an
 authoring loop.
 
+`hyperloom enablement` runs the PRELUDE baseline and this phase on their own,
+with every optimization switched off, and ends once the handover below is
+written; its flags and exit codes are in
+[Operations](../reference/operations.md#hyperloom-enablement). It is the same
+lane, driven by the same Coordinator.
+
 A KEEP in ENABLEMENT is graded on runnability and the accuracy floor, not
 throughput. The phase exits normally when `baseline_tput > 0`, the
 revalidation window is closed, and all in-flight enablement work is drained.
@@ -155,8 +161,10 @@ When the lane ends it writes a handover directory,
 written once the repaired baseline has been measured (the revalidation after a
 KEEP, or the baseline that anchored a boot-origin lane), and when the lane
 stops the run on `environment_fault` or `enablement_attempts_exhausted`. A
-session whose baseline booted on the first attempt never opens the lane and
-writes none.
+`hyperloom optimize` session whose baseline booted on the first attempt never
+opens the lane and writes none. `hyperloom enablement` writes one for every
+session that reaches its end: where the lane left none, the baseline as it was
+measured when the session closed on one, and the stop reason alone otherwise.
 
 `handover.json` (schema `hyperloom-enablement-handover/1`) names every other
 file of the directory by its sha256 and has four parts:
@@ -166,7 +174,7 @@ file of the directory by its sha256 and has four parts:
 | `launch` | The digest of `base_launch.json` beside it: a `hyperloom-base-launch/1` record of the launch the repaired baseline was measured with, taken from that round's `launch.json` (the session's base with the flags and environment the repair changed, without the round's own guard, runner and profiler layers). It is accepted as a `--reference-script`. Its `source` still names the launch before the repair, and a warning in the record says so. |
 | `components` | Per component, the kept source patches in the order they were applied, under `patch/<component>/`, renamed to paths relative to the component's upstream repository. `applied_in_place` is `true`: the patches stay applied in the environment the session ran in. `base_commit` is the commit the component's tree was pinned at when the session started (empty for a tree that is no git checkout) and `dist_version` the installed distribution's version. |
 | `environment` | `setup.sh` with the setup commands that ran in place, and the sha256 of each; the whole files the repair installed, under `files/`, each with the file it replaced when one was archived; and the interpreter and distributions the repaired server saw, with the versions the setup commands changed. |
-| `verdict` | Whether the combo was enabled, what opened the lane (`boot` or `eval`), the baseline throughput, the accuracy score and floor, the stop reason of a lane that did not enable it, and `rebuild`. |
+| `verdict` | Whether the combo was enabled, what opened the lane (`boot` or `eval`; `none` when it never opened), the baseline throughput, the accuracy score and floor, the stop reason of a lane that did not enable it, and `rebuild`. |
 
 `unexpressed` lists what the measured environment had that the handover does
 not carry, in the vocabulary a recipe's `unexpressed` uses:

@@ -199,9 +199,11 @@ or the split Anthropic/OpenAI credentials.
 
 ## Launcher contract
 
-Launchers can rely on these outputs of `hyperloom optimize`.
+Launchers can rely on these outputs of `hyperloom optimize` and `hyperloom enablement`.
 
 ### Exit codes
+
+`hyperloom optimize` exits with:
 
 | Code | Meaning |
 |---|---|
@@ -214,9 +216,44 @@ Launchers can rely on these outputs of `hyperloom optimize`.
 `hyperloom recover` exits 0 on success (including a cleanup confirmation that found nothing to confirm), 1 when the breakdown
 rebuild fails, and 2 on invalid arguments or when a `--confirm-stopped` / `--confirm-scope-gone` confirmation is refused.
 
+### `hyperloom enablement`
+
+`hyperloom enablement` runs the baseline of a model and, when the baseline
+does not boot or misses its accuracy floor, the enablement lane; it runs no
+optimization phase, warm replay, research scout, static recon or concurrency
+sweep, and neither reads nor writes the Recipe KB. It takes these flags of
+`hyperloom optimize`, each with the same meaning, and exits 2 on any other:
+`--model`, `--framework`, `--gpu-type`, `--tp`, `--ep`, `--conc`, `--isl`,
+`--osl`, `--precision`, `--max-model-len`, `--framework-path`,
+`--framework-version`, `--reference-script`, `--inferencex-commit`,
+`--server-args`, `--extra-env`, `--max-hours`, `--session-dir`,
+`--launch-info-file`, `--claude-model`, `--codex-model`, `--specialist-model`,
+`--resume-from` and `-v`. `--enablement {launch,eval,all}` selects what is
+repaired and defaults to `all`; there is no `off`. `--resume-from` resumes the
+session under the rules of an `optimize` resume.
+
+The session directory is the one `hyperloom optimize` writes. The part of it
+this command guarantees is the handover directory,
+`reports/enablement/handover/` (see
+[The handover](../conceptual/optimization-loop.md#the-handover)): every run
+that reaches its end writes it, and the last lines of stdout name its absolute
+path, its verdict, its `unexpressed` entries and the next step. The exit code
+is read from that handover:
+
+| Code | Meaning |
+|---|---|
+| 0 | The handover says the combo is enabled: the baseline measured a throughput and met its accuracy floor, repaired or as it was |
+| 1 | The combo was not enabled (attempts exhausted, an environment fault, arguments the server refuses, no idle GPUs, the budget spent), the run was stopped by a signal, or no handover could be written. The handover of a session that stopped holds its stop reason alone |
+| 2 | Invalid arguments, a multi-node cluster (the lane does not open on one), or a startup check failed |
+| 3 | The session lock is held by another session |
+| 5 | The combo is enabled in this environment, but the repair provisioned a framework runtime or a native build the handover does not carry (`unexpressed` holds `active_runtime`); continue with `hyperloom optimize` in the same environment |
+
+The Coordinator of `hyperloom optimize` still drives the session, and
+`hyperloom optimize --enablement` is unchanged.
+
 ### Launch line
 
-Once the session directory exists, stdout carries one line
+Once the session directory exists, stdout of `hyperloom optimize` and of `hyperloom enablement` carries one line
 
 ```text
 HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
