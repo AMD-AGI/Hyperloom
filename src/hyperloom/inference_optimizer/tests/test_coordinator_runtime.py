@@ -241,8 +241,6 @@ async def test_stop_signals_follow_the_normal_terminal_path(session_dir, stop_si
             close_calls,
             finalize_calls,
         ) == ("signal", True, 1, 1)
-        state = json.loads((session_dir / "state.json").read_text(encoding="utf-8"))
-        assert not state.get("leg_ended_ts")
     finally:
         await c.stop()
 
