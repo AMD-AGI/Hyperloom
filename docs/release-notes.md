@@ -1543,6 +1543,18 @@ variables, report fields and defaults move; see the
   `host_token=`. Each has its replacement in
   [Upgrade](reference/upgrade.md).
 
+- **The remaining IntelliKit and AgentKernelArena references are gone.** The
+  manually dispatched `forge-kernel-bench` workflow and its
+  `.github/scripts/forge_ci.py` are removed. In
+  `kernelforge.evaluation.correctness.canonical`,
+  `ARENA_DEFAULT_COMPILE_TIMEOUT_SEC` and
+  `ARENA_DEFAULT_CORRECTNESS_TIMEOUT_SEC` are renamed
+  `DEFAULT_COMPILE_TIMEOUT_SEC` and `DEFAULT_CORRECTNESS_TIMEOUT_SEC` (still
+  3600 s), the acceptance log line reads `[canonical] Running the acceptance
+  suite ...`, and a malformed `compile_command` or `correctness_command` is
+  refused with "it must be a list of shell command strings". What the
+  acceptance suite runs, its timeouts and the speedup metric are unchanged.
+
 - **The sandbox socket's `Role` is `measurement` or `dev`.** The `subrun`
   role is gone from `hyperloom.sandbox.socket.Role`, so a local template
   declared with it is refused. No Hyperloom code ever created a sub-run
