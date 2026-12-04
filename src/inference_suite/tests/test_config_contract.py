@@ -267,6 +267,31 @@ def test_malformed_pinned_args_are_refused(pinned, match):
         replace(_config().server, pinned_args=pinned)
 
 
+def test_pinned_unset_flags_round_trip_and_a_server_without_them_writes_no_key():
+    server = replace(_config().server, pinned_args=("--max-model-len", "131072"), pinned_unset=("--max-num-seqs",))
+    document = json.loads(json.dumps(_config(server=server).to_document()))
+
+    assert document["server"]["pinned_unset"] == ["--max-num-seqs"]
+    assert SuiteConfig.from_document(document).server == server
+    assert "pinned_unset" not in _config().to_document()["server"]
+
+
+@pytest.mark.parametrize(
+    "unset, match",
+    [
+        (("--max-num-seqs=64",), "one long option without a value or a key"),
+        (("-n",), "one long option without a value or a key"),
+        (("--compilation-config.mode",), "one long option without a value or a key"),
+        (("--max-num-seqs", "--max_num_seqs"), "pins --max-num-seqs more than once"),
+        (("--max-model-len",), "pins --max-model-len more than once"),
+    ],
+    ids=["value", "short", "dotted-key", "twice", "also-at-a-value"],
+)
+def test_malformed_pinned_unset_flags_are_refused(unset, match):
+    with pytest.raises(ConfigError, match=match):
+        replace(_config().server, pinned_args=("--max-model-len", "131072"), pinned_unset=unset)
+
+
 @pytest.mark.parametrize("interval", [1.6, 3.0])
 def test_a_gpu_sampling_interval_too_long_to_keep_the_energy_window_valid_is_refused(interval):
     with pytest.raises(ConfigError, match="GPU power sampling interval"):

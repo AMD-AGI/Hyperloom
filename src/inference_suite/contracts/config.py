@@ -233,6 +233,24 @@ def _pinned_args(value: object) -> tuple[str, ...]:
     return pinned
 
 
+_UNSET_PIN = re.compile(r"--[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def _pinned_unset(value: object, pinned_args: tuple[str, ...]) -> tuple[str, ...]:
+    """``value`` as flags pinned unset: each a whole long option without a value, pinned once, and not pinned at a
+    value by ``pinned_args`` too."""
+    unset = _FIELDS.string_tuple(value, "the pinned-unset flags")
+    malformed = [flag for flag in unset if not _UNSET_PIN.fullmatch(flag)]
+    if malformed:
+        raise ConfigError(f"a flag pinned unset is one long option without a value or a key, got {malformed[0]!r}")
+    at_a_value = {canonical_flag_name(token) for token in pinned_args if is_flag(token)}
+    names = [canonical_flag_name(flag) for flag in unset]
+    twice = sorted({f"--{name}" for name in names if names.count(name) > 1 or name in at_a_value})
+    if twice:
+        raise ConfigError(f"the server pins {', '.join(twice)} more than once")
+    return unset
+
+
 _SERVER_KEYS = (
     "base",
     "user",
@@ -251,6 +269,7 @@ _SERVER_KEYS = (
     "env",
     "cpus",
     "pinned_args",
+    "pinned_unset",
 )
 
 
@@ -264,7 +283,8 @@ class ServerConfig:
     server runs in and the version probe and parser check read. ``import_packages`` are packages beside the
     framework's own whose import roots the probe records. ``cpus`` are the CPUs the server is pinned to; empty, it runs
     on the round's own. Nothing else is kept off them. ``pinned_args`` are ``--flag [value...]`` groups the composed
-    launch must end with as given, whichever layer would change or drop them.
+    launch must end with as given, whichever layer would change or drop them; ``pinned_unset`` are long flags no layer
+    of it may set.
     """
 
     base: BaseRef
@@ -284,6 +304,7 @@ class ServerConfig:
     env_inherit: tuple[str, ...] = ()
     cpus: tuple[int, ...] = ()
     pinned_args: tuple[str, ...] = ()
+    pinned_unset: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("model_path", "served_model_name", "host", "framework_python"):
@@ -311,10 +332,11 @@ class ServerConfig:
             _FIELDS.integer(cpu, "a server cpu", minimum=0)
         _FIELDS.unique(self.cpus, "server cpus")
         object.__setattr__(self, "pinned_args", _pinned_args(self.pinned_args))
+        object.__setattr__(self, "pinned_unset", _pinned_unset(self.pinned_unset, self.pinned_args))
 
     def to_document(self) -> dict[str, object]:
-        """The server's document; one with no ``cpus`` or no ``pinned_args`` has no such key, as configs written
-        before either had."""
+        """The server's document; one with no ``cpus``, ``pinned_args`` or ``pinned_unset`` has no such key, as
+        configs written before them had."""
         document = {
             "base": self.base.to_document(),
             "user": self.user.to_document(),
@@ -336,6 +358,8 @@ class ServerConfig:
             document["cpus"] = list(self.cpus)
         if self.pinned_args:
             document["pinned_args"] = list(self.pinned_args)
+        if self.pinned_unset:
+            document["pinned_unset"] = list(self.pinned_unset)
         return document
 
     @classmethod
@@ -360,6 +384,7 @@ class ServerConfig:
             env_inherit=_FIELDS.strings(env.get("inherit", ()), "the inherited env"),
             cpus=_FIELDS.items(fields.get("cpus", ()), "the server's cpus"),
             pinned_args=_FIELDS.strings(fields.get("pinned_args", ()), "the pinned args"),
+            pinned_unset=_FIELDS.strings(fields.get("pinned_unset", ()), "the pinned-unset flags"),
         )
 
 

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import pytest
 
@@ -259,6 +259,42 @@ def test_a_launch_that_serves_its_pins_as_given_composes(pinned):
 )
 def test_a_launch_that_breaks_a_pin_is_refused_naming_the_layer(pinned, changes, source, detail):
     refusal = _refusal(pinned_args=pinned, **changes)
+
+    assert (refusal.step, refusal.source, refusal.detail) == (FailedStep.PINNED_ARG_CHANGED, source, detail)
+
+
+def test_a_launch_that_leaves_an_unset_pin_unset_composes():
+    launch = _launch(pinned_unset=("--max-running-requests",))
+
+    assert "--max-running-requests" not in launch.argv
+
+
+@pytest.mark.parametrize(
+    "unset, changes, source, detail",
+    [
+        (
+            "--max-running-requests",
+            {"base": _base(args=("--tp", "8", "--max-running-requests", "64"))},
+            LayerSource.BASE,
+            "--max-running-requests is pinned unset; the base layer sets --max-running-requests 64",
+        ),
+        (
+            "--max-running-requests",
+            {"candidate": LaunchDelta(args_add=("--max-running-requests", "64"))},
+            LayerSource.CANDIDATE,
+            "--max-running-requests is pinned unset; the candidate layer sets --max-running-requests 64",
+        ),
+        (
+            "--watchdog-timeout",
+            {},
+            LayerSource.RUNNER,
+            "--watchdog-timeout is pinned unset; the runner layer sets --watchdog-timeout 600",
+        ),
+    ],
+    ids=["base", "candidate", "runner-floor"],
+)
+def test_a_launch_that_sets_an_unset_pin_is_refused_naming_the_layer(unset, changes, source, detail):
+    refusal = _refusal(pinned_unset=(unset,), **changes)
 
     assert (refusal.step, refusal.source, refusal.detail) == (FailedStep.PINNED_ARG_CHANGED, source, detail)
 
@@ -679,7 +715,32 @@ _EP_OFF_PIN = ("--no-enable-expert-parallel",)
 _EP_DISABLE_PIN = ("--disable-expert-parallel",)
 _EPLB_PIN = ("--eplb-config", '{"num_redundant_experts":0}')
 _DP_SYNC_PIN = ("--dp-sync-interval", "1")
-_VLLM_PINS = (_TP_PIN, _LEVEL_PIN, _QUANT_PIN, _EP_OFF_PIN, _EP_DISABLE_PIN, _EPLB_PIN, _DP_SYNC_PIN)
+
+
+@dataclass(frozen=True)
+class _Unset:
+    """A flag the shared table pins unset rather than at a value."""
+
+    flag: str
+
+
+_SEQS_UNSET = _Unset("--max-num-seqs")
+_SWITCH_UNSET = _Unset("--enable-x")
+_COMPILATION_UNSET = _Unset("--compilation-config")
+_CTX_UNSET = _Unset("--ctx-size")
+_QUANT_UNSET = _Unset("--quantization")
+_LEVEL_UNSET = _Unset("--optimization-level")
+_VLLM_PINS = (
+    _TP_PIN,
+    _LEVEL_PIN,
+    _QUANT_PIN,
+    _EP_OFF_PIN,
+    _EP_DISABLE_PIN,
+    _EPLB_PIN,
+    _DP_SYNC_PIN,
+    _QUANT_UNSET,
+    _LEVEL_UNSET,
+)
 
 
 @pytest.mark.parametrize(
@@ -780,6 +841,27 @@ _VLLM_PINS = (_TP_PIN, _LEVEL_PIN, _QUANT_PIN, _EP_OFF_PIN, _EP_DISABLE_PIN, _EP
         pytest.param(
             _DP_SYNC_PIN, (*_TP_PIN, *_DP_SYNC_PIN), ("--dp", "2"), (), False, False, id="dp-abbreviates-dp-sync"
         ),
+        # A flag pinned unset is broken by any group that may set it, whatever it carries.
+        pytest.param(_SEQS_UNSET, (), _SEQS, (), False, False, id="unset-spelled"),
+        pytest.param(_QUANT_UNSET, _TP_PIN, ("-q", "fp8"), (), False, False, id="unset-short-alias"),
+        pytest.param(_CTX_UNSET, (), ("-c", "4096"), (), False, False, id="unset-one-letter-alias"),
+        pytest.param(_SWITCH_UNSET, (), _SWITCH, (), False, False, id="unset-switch"),
+        pytest.param(_SWITCH_UNSET, (), ("--no-enable-x",), (), False, False, id="unset-negation"),
+        pytest.param(_SWITCH_UNSET, (), ("--disable-x",), (), False, False, id="unset-paired-disable"),
+        pytest.param(
+            _COMPILATION_UNSET,
+            (),
+            ("--compilation-config.cudagraph_mode", "PIECEWISE"),
+            (),
+            False,
+            False,
+            id="unset-dotted-sub-key",
+        ),
+        pytest.param(_SEQS_UNSET, (), ("--max-num-se", "64"), (), False, False, id="unset-abbreviation"),
+        pytest.param(_SWITCH_UNSET, (), ("--enable",), (), False, False, id="unset-abbreviated-switch"),
+        pytest.param(_LEVEL_UNSET, _TP_PIN, ("-O3",), (), False, False, id="unset-attached-number"),
+        pytest.param(_SEQS_UNSET, (), ("--max-num-batched-tokens", "8192"), (), True, True, id="unset-left-unset"),
+        pytest.param(_SEQS_UNSET, (), (), ("--max-num-seqs",), True, True, id="unset-removed"),
     ],
 )
 def test_compose_and_pin_touch_decide_a_pin_alike(
@@ -791,20 +873,22 @@ def test_compose_and_pin_touch_decide_a_pin_alike(
     Once kept, the change is part of the launch the next round composes as its user layer, under the framework's own
     options."""
     kept = LaunchDelta(args_add=added, args_remove=removed)
-    if pinned is _CTX_PIN:
+    served, unset = ((), (pinned.flag,)) if isinstance(pinned, _Unset) else (pinned, ())
+    pins = {"pinned_args": served, "pinned_unset": unset, "user": kept}
+    if pinned in (_CTX_PIN, _CTX_UNSET):
         (tmp_path / "Qwen-Q8_0.gguf").write_text("")
         framework = Framework.LLAMACPP
-        composed = _llamacpp_compose(tmp_path, args=("-ngl", "99", *base_args), pinned_args=pinned, user=kept)
+        composed = _llamacpp_compose(tmp_path, args=("-ngl", "99", *base_args), **pins)
     elif pinned in _VLLM_PINS:
         base = _base(framework="vllm", entrypoint=("vllm", "serve"), args=base_args)
         framework = Framework.VLLM
-        composed = _compose(base, pinned_args=pinned, user=kept)
+        composed = _compose(base, **pins)
     else:
         base = _base(args=("--tp", "8", *base_args))
         framework = Framework(base.framework)
-        composed = _compose(base, pinned_args=pinned, user=kept)
+        composed = _compose(base, **pins)
 
-    touched = pin_touch(pinned, added, removed, framework_facts(framework).options())
+    touched = pin_touch(served, unset, added, removed, framework_facts(framework).options())
 
     assert isinstance(composed, Launch) is composed_keeps, composed
     assert (touched is None) is touch_keeps, touched

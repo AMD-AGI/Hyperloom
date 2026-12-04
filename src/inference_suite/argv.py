@@ -551,6 +551,17 @@ def decide_pin(pin: FlagGroup, groups: Sequence[FlagGroup], aliases: Collection[
     return PinDecision(last, keeps, removed_under)
 
 
+def unset_pin_setter(flag: str, groups: Sequence[FlagGroup], aliases: Collection[Collection[str]]) -> int | None:
+    """The position of the last of ``groups`` that may set ``flag``, a long flag pinned unset; ``None`` when none does.
+
+    A pin unset holds no value, so every group :func:`decide_pin` reads as able to set the flag breaks it, whatever it
+    carries: a spelling of the flag under ``aliases``, a negation of it as a switch, a ``--<flag>.<key>`` group, an
+    abbreviation of any of them, and a one-letter spelling with a number attached.
+    """
+    names = _PinNames.of(flag, (), aliases)
+    return _last_index([_attached_number(group, names.known) for group in groups], lambda group: names.names(group[0]))
+
+
 @dataclass(frozen=True)
 class _PinNames:
     """The names :func:`decide_pin` reads a pinned group under.
@@ -596,6 +607,14 @@ class _PinNames:
             return True
         return given != values and self._abbreviates(flag, key, self.options)
 
+    def names(self, flag: str) -> bool:
+        """Whether ``flag`` may set the pinned flag, whatever it carries: a spelling of it or of a negation, one key of
+        its JSON object, or an abbreviation of any of them."""
+        key = pin_key(flag)
+        if key in self.own or key in self.negations or self.part(flag):
+            return True
+        return self._abbreviates(flag, key, self.options | self.negated_options)
+
     def _abbreviates(self, flag: str, name: str, options: frozenset[str]) -> bool:
         """Whether the long ``flag``, named ``name``, is a strict prefix of one of ``options`` and no known option."""
         unknown = flag.startswith("--") and name not in self.known
@@ -625,29 +644,34 @@ def _last_index(items: Sequence[_T], matches: Callable[[_T], bool]) -> int | Non
 
 @dataclass(frozen=True)
 class PinBreak:
-    """A pinned group a change breaks: ``by`` is the group the change sets it with, ``None`` when it removes it."""
+    """A pin a change breaks: ``by`` is the group the change sets it with, ``None`` when it removes it. ``unset`` says
+    the pin holds the flag ``pin`` names unset, which only a group that sets it breaks."""
 
     pin: tuple[str, ...]
     by: tuple[str, ...] | None
+    unset: bool = False
 
     def __str__(self) -> str:
         change = f"removes {self.pin[0]}" if self.by is None else f"sets {shlex.join(self.by)}"
-        return f"{shlex.join(self.pin)} is pinned; the change {change}"
+        return f"{shlex.join(self.pin)} is pinned{' unset' if self.unset else ''}; the change {change}"
 
 
 def pin_touch(
     pinned: Sequence[str],
+    unset: Sequence[str],
     added: Sequence[str],
     removed: Sequence[str],
     aliases: Collection[Collection[str]],
 ) -> PinBreak | None:
-    """The first pinned group that a change sets to another value, negates or removes.
+    """The first pin that a change breaks: a group of ``pinned`` it sets to another value, negates or removes, else a
+    flag of ``unset`` (long flags pinned unset) it sets.
 
     ``added`` is argv the change adds and ``removed`` its removal specs; each collection in ``aliases`` holds the
     spellings of one option. :func:`decide_pin` reads the added groups, so a change that restates a pin keeps it even
     when it also removes the flag. With no added group deciding it, the change breaks the pin when it removes the
     flag, unscoped or scoped to the pinned values, or adds a group ``compose`` files under the same canonical name
-    (``-C`` beside a launch's ``-c``), which drops the launch's copy.
+    (``-C`` beside a launch's ``-c``), which drops the launch's copy. :func:`unset_pin_setter` reads the added groups
+    for an unset pin, which a removal keeps.
 
     Raises:
         ValueError: When ``pinned`` or ``added`` starts with a value.
@@ -661,6 +685,10 @@ def pin_touch(
         broken = _pin_break(pin, decide_pin(pin, added_groups, aliases), added_groups, removals)
         if broken is not None:
             return broken
+    for flag in unset:
+        index = unset_pin_setter(flag, added_groups, aliases)
+        if index is not None:
+            return PinBreak((flag,), (added_groups[index][0], *added_groups[index][1]), unset=True)
     return None
 
 
@@ -715,5 +743,6 @@ __all__ = [
     "speculative_config",
     "split_args_preserving_json",
     "tokenize_server_args_preserving_json",
+    "unset_pin_setter",
     "without_speculative_config",
 ]

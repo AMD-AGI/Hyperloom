@@ -334,7 +334,7 @@ _CTX = ("--ctx-size", "-c")
 def test_pin_touch_finds_the_first_pin_a_change_sets_otherwise_negates_or_removes(
     pinned, added, removed, aliases, broken
 ):
-    found = pin_touch(pinned, added, removed, aliases)
+    found = pin_touch(pinned, (), added, removed, aliases)
     if broken is None:
         assert found is None
     else:
@@ -347,6 +347,9 @@ def test_a_pin_break_reads_as_one_line_naming_the_pin_and_the_change():
         "--max-model-len 131072 is pinned; the change sets --max-model-len 4096"
     )
     assert str(PinBreak(pin, None)) == "--max-model-len 131072 is pinned; the change removes --max-model-len"
+    assert str(PinBreak(("--max-num-seqs",), ("--max-num-seqs", "64"), unset=True)) == (
+        "--max-num-seqs is pinned unset; the change sets --max-num-seqs 64"
+    )
 
 
 def test_aliases_resolve_to_the_last_spelling():
