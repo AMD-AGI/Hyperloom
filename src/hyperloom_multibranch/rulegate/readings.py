@@ -9,9 +9,11 @@ import statistics
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_OUTPUT,
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
+    decode_speed_of,
 )
 from hyperloom.contracts.measurement import RequestClasses, RoundValue, TestResult, Validity
 from hyperloom_multibranch.rulegate.inferencex import InferenceXReading
@@ -65,7 +67,10 @@ def agentx_reading(result: TestResult, graded: str) -> dict[str, float]:
     """Each metric every measure-phase round reports, averaged over them, and the request classes summed over them.
 
     A guard or comparability metric some round lacks stays out, so the comparison fails closed on it rather than
-    trusting a partial reading; without the ``graded`` metric there is nothing to compare.
+    trusting a partial reading; without the ``graded`` metric there is nothing to compare. The decode speed is the
+    inverse of the mean TPOT, ``1000 / tpot_p50_ms`` on the average over rounds rather than the average of each
+    round's inverse, read only where that TPOT is positive. No round reports it, so a test's rounds record what they
+    did.
     """
     rounds = _measured(result)
     if not rounds:
@@ -74,6 +79,9 @@ def agentx_reading(result: TestResult, graded: str) -> dict[str, float]:
     if graded not in shared:
         raise UnreadableResult(f"{result.request_id} does not report {graded} in every measure-phase round")
     reading = {key: statistics.fmean(r.metrics[key] for r in rounds) for key in sorted(shared)}
+    decode_speed = decode_speed_of(reading)
+    if decode_speed is not None:
+        reading[DECODE_SPEED_P50] = decode_speed
     return {**reading, **_request_classes(result.request_classes, len(rounds))}
 
 

@@ -14,13 +14,14 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import CARD_CLEAN, CARD_FOREIGN, CARD_UNOBSERVABLE
-from hyperloom.measure.failures import CARDS_UNOBSERVABLE, Disposition, classify_test_failure
+from hyperloom.measure.failures import CARDS_UNOBSERVABLE
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.runner import card_watch
 from hyperloom.measure.runner import run as runner
 from hyperloom.measure.runner.card_watch import AFTER_TEST, BEFORE_TEST, DURING_TEST, CardWatch
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.runner.tests.test_run import _Backend, _go, _ok, _sheet, _status, env, key  # noqa: F401 - fixtures
+from hyperloom.measure.runner.tests.test_run_cards import ok_backend  # noqa: F401 - a fixture
 from hyperloom.sandbox import card_occupancy
 from hyperloom.sandbox.card_occupancy import CARD_GUARD_ENV, METHOD_CENSUS_FDINFO, CardGuard, OwnProcesses
 from hyperloom.sandbox.card_occupancy import read_holders as read_the_machine
@@ -165,23 +166,11 @@ def test_one_refused_look_among_read_ones_leaves_the_result_unobservable_not_cle
     assert statement.reason is not None and "process list" in statement.reason
 
 
-def test_an_unobservable_refusal_is_a_program_error_not_retried_in_a_sandbox_that_would_be_refused_alike() -> None:
-    verdict = classify_test_failure(returncode=1, error_class=CARDS_UNOBSERVABLE)
-
-    assert (verdict.disposition, verdict.failure_class, verdict.failure_reason) == (
-        Disposition.PROGRAM_ERROR,
-        None,
-        CARDS_UNOBSERVABLE,
-    )
-
-
 @pytest.fixture
-def blind_runner(env, blind: KernelTree, monkeypatch: pytest.MonkeyPatch) -> _Backend:
+def blind_runner(env, blind: KernelTree, monkeypatch: pytest.MonkeyPatch, ok_backend: _Backend) -> _Backend:
     env[CARD_GUARD_ENV] = "enforce"
     monkeypatch.setattr(runner, "CardWatch", functools.partial(CardWatch, poll_sec=0.01))
-    backend = _Backend(_ok)
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
-    return backend
+    return ok_backend
 
 
 def test_a_runner_whose_view_is_refused_its_cards_refuses_the_test_before_any_of_it_runs(

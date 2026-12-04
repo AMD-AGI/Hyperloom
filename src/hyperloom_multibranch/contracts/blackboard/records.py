@@ -919,7 +919,8 @@ class SessionProfile:
 
 @dataclass(frozen=True)
 class ManifestFingerprint:
-    """The versions one activity ran with: measurement sockets, specialist prompts and scheduling policies."""
+    """The versions one activity ran with: specialist prompts and scheduling policies. ``sockets`` is always empty for
+    a new session and is kept only for the export shape of ``session_breakdown.json``."""
 
     activity: str
     sockets: Mapping[str, str] = field(default_factory=dict)

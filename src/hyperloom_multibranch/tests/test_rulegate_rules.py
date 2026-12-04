@@ -6,7 +6,7 @@ from dataclasses import replace
 import pytest
 
 from hyperloom.common.gain_math import ACCURACY_METRICS, AGENTX_ERROR_RATE_THRESHOLD_PCT
-from hyperloom.common.perf_metric import GRADED_ERROR_RATE, GRADED_INTVTY_P50, GRADED_OUTPUT
+from hyperloom.common.perf_metric import DECODE_SPEED_P50, GRADED_ERROR_RATE, GRADED_INTVTY_P50, GRADED_OUTPUT
 from hyperloom.contracts.long_context import (
     LongContextResult,
     LongContextRoot,
@@ -66,7 +66,7 @@ async def test_an_inferencex_test_without_a_score_is_unreadable_unless_it_is_an_
     purpose, accuracy
 ):
     with pytest.raises(UnreadableResult, match="no eval score"):
-        await InferenceXRule(_Baseline(), 64).first(_unscored(purpose, accuracy), {GRADED_OUTPUT: 1000.0})
+        await InferenceXRule(_Baseline(), 64).first(_unscored(purpose, accuracy), {GRADED_OUTPUT: 1000.0}, {})
 
 
 PARENT = {GRADED_OUTPUT: 1000.0}
@@ -117,7 +117,7 @@ def _long_context(passed, *, root=ROOT, sha=SHA, errored=0, n=64) -> LongContext
     ids=["below-the-bar", "at-the-bar", "no-root-reading", "another-prompt-set", "incomplete", "no-check"],
 )
 async def test_an_inferencex_candidate_is_refused_on_a_long_context_drop_beyond_the_checks_noise(check, refused):
-    judgement = await InferenceXRule(_Baseline(), 64).first(_checked(1000.0, long_context=check), PARENT)
+    judgement = await InferenceXRule(_Baseline(), 64).first(_checked(1000.0, long_context=check), PARENT, {})
 
     assert (LONG_CONTEXT_DROPPED in judgement.refused_by) is refused
     assert judgement.verdict is (Verdict.REGRESSED if refused else Verdict.FLAT)
@@ -125,11 +125,11 @@ async def test_an_inferencex_candidate_is_refused_on_a_long_context_drop_beyond_
 
 async def test_a_gain_with_a_long_context_drop_on_both_measurements_is_blocked():
     rule = InferenceXRule(_Baseline(), 64)
-    first = await rule.first(_checked(1100.0, long_context=_long_context(50)), PARENT)
+    first = await rule.first(_checked(1100.0, long_context=_long_context(50)), PARENT, {})
     assert first.verdict is Verdict.NEEDS_CONFIRM and first.refused_by == (LONG_CONTEXT_DROPPED,)
 
     retest = _checked(1100.0, request_id="r2", retest_of="r1", long_context=_long_context(50))
-    settled = await rule.retest(first, retest, PARENT)
+    settled = await rule.retest(first, retest, PARENT, {})
 
     assert (settled.verdict, decide(settled)) == (Verdict.BLOCKED, Action.DIAGNOSE)
 
@@ -222,3 +222,9 @@ def test_a_test_counts_as_a_retraction_only_when_its_forced_check_ran_to_the_end
 )
 def test_an_agentx_retraction_counts_with_its_check_incomplete_since_an_agentx_test_cannot_run_it(record, counts):
     assert retracts(record, AgentXRule(AgentXObjective.P50_INTERACTIVITY)) is counts
+
+
+async def test_an_inferencex_rule_holds_nothing_to_the_root_s_decode_speed():
+    rule = InferenceXRule(_Baseline(), 64)
+    root = {DECODE_SPEED_P50: 1.0e9}
+    assert await rule.first(_checked(1000.0), PARENT, root) == await rule.first(_checked(1000.0), PARENT, {})

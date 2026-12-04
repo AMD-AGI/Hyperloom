@@ -310,6 +310,22 @@ def _succeed(recorder, *, snapshot_id: int = 1) -> None:
     )
 
 
+def test_rooflines_of_one_phase_and_cycle_are_actions_of_one_event(tmp_path: Path) -> None:
+    for index, reason in enumerate(("kernel_followup", "cycle_start")):
+        recorder = _recorder(task_id=f"t-{index}", reason=reason, phase="sweep", macro_cycle=2)
+        recorder.begin()
+        _succeed(recorder, snapshot_id=index + 1)
+
+    events = _roofline_events(tmp_path)
+    assert len(events) == 1
+    assert events[0]["id"] == roofline_event_id("sweep", 2)
+    assert [action["request"]["reason"] for action in events[0]["ext"]["actions"]] == [
+        "kernel_followup",
+        "cycle_start",
+    ]
+    assert events[0]["status"] == "succeeded"
+
+
 def test_one_failed_action_is_not_hidden_by_a_later_success(tmp_path: Path) -> None:
     first = _recorder(task_id="t-0", phase="sweep", macro_cycle=2)
     first.begin()
