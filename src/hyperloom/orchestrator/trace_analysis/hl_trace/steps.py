@@ -37,6 +37,8 @@ _ATOM = re.compile(r"^(prefill|decode|eager_decode|mixed)\[(.*)\]$")
 _DRAFT_SPANS = frozenset({"draft", "draft_extend"})
 _BS = re.compile(r"\bbs=(\d+)")
 _TOKENS = re.compile(r"\btoks?=(\d+)")
+#: The context (prompt) tokens SGLang's detailed annotation writes on every extend-shaped step; ``toks=`` is on EXTEND only.
+_CONTEXT_TOKENS = re.compile(r"\bc_sq=(\d+)")
 _SQ = re.compile(r"\bsq(\d+)")
 _SGLANG_PREFILL = frozenset({"EXTEND", "PREFILL"})
 _SGLANG_DRAFT = "DRAFT"
@@ -71,8 +73,13 @@ def _number(pattern: re.Pattern[str], text: str) -> int:
 
 
 def _sglang(mode: str, rest: str) -> _StepKind:
+    """SGLang names every draft-model step ``DRAFT``: one with prompt tokens is the drafter's prefill after a target
+    EXTEND, the others its decode."""
+    tokens = _number(_TOKENS, rest) or _number(_CONTEXT_TOKENS, rest)
+    if mode == _SGLANG_DRAFT:
+        return _StepKind(PREFILL if tokens else DECODE, _number(_BS, rest), tokens, draft=True)
     phase = PREFILL if mode in _SGLANG_PREFILL else MIXED if mode == "MIXED" else DECODE
-    return _StepKind(phase, _number(_BS, rest), _number(_TOKENS, rest) if phase != DECODE else 0, mode == _SGLANG_DRAFT)
+    return _StepKind(phase, _number(_BS, rest), tokens if phase != DECODE else 0)
 
 
 def _vllm(found: re.Match[str]) -> _StepKind:
