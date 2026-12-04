@@ -104,7 +104,7 @@ doc is the authority on where that boundary lives.
   docs-only changes, are exempt — say which in the PR description rather than leaving
   the omission to be guessed at.
 - **Fix upstream, not around it.** When the root cause is inside a component (GEAK,
-  TraceLens, IntelliKit) or a framework, fix it there and pin the fix — don't paper over it
+  TraceLens) or a framework, fix it there and pin the fix — don't paper over it
   with a local workaround.
 - **New framework or platform?** Work bring-up through the owning components before
   integration code lands — see [`CONTRIBUTING.md`](CONTRIBUTING.md) § *Proposing a new
