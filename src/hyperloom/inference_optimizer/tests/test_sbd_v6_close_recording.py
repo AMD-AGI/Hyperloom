@@ -408,13 +408,11 @@ def test_a_close_that_never_snapshotted_progress_omits_the_key(sd: Path) -> None
 
 def test_the_baseline_failure_tally_is_snapshotted_at_the_close(sd: Path) -> None:
     record_close_opened(sd)
-    record_baseline_progress(sd, failure_streak=2, total_failures=5, arg_error_streak=1)
+    record_baseline_progress(sd, failure_streak=2, total_failures=5)
 
     progress = _close(sd)["baseline_progress"]
     assert progress["failure_streak"] == 2
     assert progress["total_failures"] == 5
-    # Counted apart: a rejected server arg is correctable, a dying server is not.
-    assert progress["arg_error_streak"] == 1
 
 
 def test_a_session_whose_baselines_all_landed_reports_zeroes(sd: Path) -> None:
@@ -424,7 +422,6 @@ def test_a_session_whose_baselines_all_landed_reports_zeroes(sd: Path) -> None:
     assert _close(sd)["baseline_progress"] == {
         "failure_streak": 0,
         "total_failures": 0,
-        "arg_error_streak": 0,
     }
 
 
