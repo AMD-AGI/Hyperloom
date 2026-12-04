@@ -194,8 +194,29 @@ def test_the_stop_a_killed_session_had_begun_is_kept_beside_the_report_and_not_a
     report = rebuild(measured.root, NOW).report
 
     assert report is not None and (report["stop_reason"], report["closed_at"]) == ("killed", DECIDED_AT)
-    recorded = {"stop_reason": "signal", "error": SIGNALLED, "source": "close_phase"}
-    assert report[REBUILT]["recorded"] == recorded  # type: ignore[index]
+    note = report[REBUILT]
+    assert (note["ending_source"], note["recorded"]) == ("close_phase", {"stop_reason": "signal", "error": SIGNALLED})  # type: ignore[index]
+
+
+def test_rebuilding_a_session_that_left_no_report_twice_keeps_what_its_decision_log_holds(
+    measured: SessionLayout,
+) -> None:
+    """The report the first rebuild wrote is not one the session left, so the second does not take its word."""
+
+    chosen = {"label": "integration", "branch": INTEGRATION_BRANCH, "commit": CHOSEN, "value": 1041.0}
+    final_ran = Decision(DecisionKind.FINAL, "the higher value", detail={"chosen": chosen})
+    _decide(measured, final_ran, _close_began(SessionStopReason.SIGNAL, SIGNALLED))
+
+    assert _rebuild_into(measured.root) == 0
+    first = _files(measured.root), _read(measured.report)
+    assert _rebuild_into(measured.root) == 0
+
+    report = _read(measured.report)
+    assert (report["stop_reason"], report["final"], report["exports_status"]) == ("killed", None, "pending")
+    assert report[REBUILT]["recorded"] == {"stop_reason": "signal", "error": SIGNALLED}
+    assert report[REBUILT]["unreported_final_choice"] == chosen
+    assert {**report, REBUILT: {**report[REBUILT], "at": 0}} == {**first[1], REBUILT: {**first[1][REBUILT], "at": 0}}
+    assert set(_files(measured.root)) == set(first[0])
 
 
 def test_a_choice_final_made_with_no_report_of_its_checks_is_not_rebuilt_as_the_final_choice(
@@ -228,7 +249,7 @@ async def test_the_report_close_wrote_before_its_exports_keeps_its_ending_and_ga
     report = _read(measured.report)
     note = report.pop(REBUILT)
     assert report == json.loads(json.dumps(left)) and report["exports_status"] == "pending"
-    assert (note["recorded"], note["unreported_final_choice"]) == (None, None)
+    assert (note["ending_source"], note["recorded"], note["unreported_final_choice"]) == ("report", None, None)
     close = _read(measured.reports / FILENAME)["close"]
     assert close["final"]["commit_id"] == root and close["final"]["recipe"] == final.recipe.to_document()
     assert close["selection"] == left["final"]
@@ -236,6 +257,8 @@ async def test_the_report_close_wrote_before_its_exports_keeps_its_ending_and_ga
     markdown = measured.report_markdown.read_text(encoding="utf-8")
     assert "Stop reason: signal" in markdown and f"Chosen: integration `{root}`" in markdown
     assert ended_before_final(measured) is SessionStopReason.SIGNAL
+    assert await asyncio.to_thread(_rebuild_into, measured.root) == 0
+    assert {**_read(measured.report), REBUILT: None} == {**report, REBUILT: None}
 
 
 @pytest.mark.parametrize("baseline", [True, False], ids=["with a baseline", "before its baseline"])
@@ -284,6 +307,17 @@ def test_a_directory_the_rebuild_cannot_take_is_refused_and_nothing_is_written(
     assert _rebuild_into(measured.root) == cli.EXIT_USAGE
 
     assert message in capsys.readouterr().err and _files(measured.root) == before
+
+
+def test_a_breakdown_that_cannot_be_written_fails_the_rebuild(
+    measured: SessionLayout, capsys: pytest.CaptureFixture[str]
+) -> None:
+    below_a_file = measured.manifest / "breakdown.json"
+
+    done = cli.main(["rebuild-reports", "--session-dir", str(measured.root), "--output", str(below_a_file)])
+
+    assert done == cli.EXIT_FAILED and "rebuild-reports: " in capsys.readouterr().err
+    assert not measured.report.exists()
 
 
 def test_a_directory_that_is_none_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

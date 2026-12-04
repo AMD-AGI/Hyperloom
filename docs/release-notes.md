@@ -81,13 +81,14 @@ it.
   wrote, a held lock), 1 when its blackboard or chosen recipe cannot be
   read. A rebuilt breakdown marks the Recipe KB write-back and every
   knowledge step `skipped` with the reason `rebuilt offline from the session
-  directory: CLOSE's exports were not made`, has `metadata.session.image` and
+  directory: the outcome of CLOSE's exports was not recorded`, has `metadata.session.image` and
   `node_name` `null`, and is stamped with the time of the rebuild. A rebuilt
   report keeps `exports_status: pending`, so `final-only`, `run --resume` and
   a hosted restart take the session as they did before; one rebuilt for a
   session that left no report says `killed` with `final: null`; and it alone
   carries a `rebuilt` object with the two builds, the stop the decision log
-  recorded and a FINAL choice no report held. See
+  recorded and a FINAL choice no report held, which a later rebuild of the
+  same session writes again. See
   [Rebuilding the reports of a killed session](how-to/run-multibranch.md#rebuilding-the-reports-of-a-killed-session).
 
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
