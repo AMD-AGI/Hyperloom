@@ -41,7 +41,7 @@ from inference_suite.multinode.commands import (
     router_command,
     runs_router,
 )
-from inference_suite.multinode.engines import multinode_facts
+from inference_suite.multinode.engines import engine_facts
 from inference_suite.multinode.nodes import ROUTER_PORT, LaunchMode, NodeList
 from inference_suite.multinode.record import PdLaunch, PdSourceKind, Role, RoleLaunch
 from inference_suite.multinode.render import flag_groups, group_flag, render_role
@@ -179,7 +179,7 @@ def launch_script(command: HostCommand, env: Mapping[str, str], framework: Frame
     lines = ["#!/bin/bash", "set -uo pipefail"]
     lines += [f"export {key}={shlex.quote(value)}" for key, value in env.items()]
     if command.role != ROUTER:
-        host_ip = multinode_facts(framework).host_ip_env
+        host_ip = engine_facts(framework).host_ip_env
         if host_ip:
             lines += _ib_device_lines()
             lines.append(f"export {host_ip}=\"${{{host_ip}:-$(hostname -i | awk '{{print $1}}')}}\"")
@@ -250,7 +250,7 @@ def check_env(env: Mapping[str, str]) -> dict[str, str]:
 def probe_engine_flags(launch: PdLaunch, cluster: Cluster, timeout: int) -> frozenset[str]:
     """The canonical flags the first engine host's server ``--help`` lists; empty for a framework whose flags are not
     probed, or when the probe lists nothing."""
-    if not multinode_facts(launch.framework).probes_flags:
+    if not engine_facts(launch.framework).probes_flags:
         return frozenset()
     server = shlex.join(framework_facts(launch.framework).server_command.entrypoint)
     script = "\n".join(

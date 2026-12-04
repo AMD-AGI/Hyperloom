@@ -221,6 +221,12 @@ def multinode_facts(framework: Framework) -> MultinodeFacts:
     return _FACTS[framework]
 
 
+def engine_facts(framework: Framework) -> MultinodeFacts:
+    """The facts a launch's engines and router run with: ``framework``'s, else ATOM's, since a launch of a framework
+    with no multi-node facts has always been laid out as an ATOM one."""
+    return _FACTS.get(framework, _FACTS[Framework.ATOM])
+
+
 __all__ = [
     "IB_DEVICE_TAIL",
     "MULTINODE_FRAMEWORKS",
@@ -228,6 +234,7 @@ __all__ = [
     "CommandError",
     "EngineSeat",
     "MultinodeFacts",
+    "engine_facts",
     "infera_command",
     "multinode_facts",
 ]

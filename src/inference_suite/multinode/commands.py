@@ -15,7 +15,7 @@ import shlex
 from dataclasses import dataclass
 
 from inference_suite.frameworks import Framework, framework_facts
-from inference_suite.multinode.engines import CommandError, EngineSeat, infera_command, multinode_facts
+from inference_suite.multinode.engines import CommandError, EngineSeat, engine_facts, infera_command
 from inference_suite.multinode.infera_engine import INFERA_ENGINE
 from inference_suite.multinode.nodes import ROUTER_PORT, LaunchMode, NodeList, engine_port, role_url
 from inference_suite.multinode.record import FrontendType, PdLaunch, PdMode, Role, RoleLaunch
@@ -61,7 +61,7 @@ def engine_commands(launch: PdLaunch, nodes: NodeList, role: Role) -> list[HostC
     if launch.frontend.type is FrontendType.INFERA:
         compose = infera_command
     else:
-        compose = multinode_facts(launch.framework).command
+        compose = engine_facts(launch.framework).command
     seats = [
         EngineSeat(hosts, rank, engine_port(nodes, role), nodes.gpus_per_node)
         for hosts in worker_hosts(launch.role(role))
@@ -105,7 +105,7 @@ def router_command(launch: PdLaunch, nodes: NodeList) -> HostCommand:
     if disaggregated:
         prefill = _worker_urls(launch, nodes, Role.PREFILL)
         decode = _worker_urls(launch, nodes, Role.DECODE)
-        bootstrap = multinode_facts(launch.framework).router_bootstrap
+        bootstrap = engine_facts(launch.framework).router_bootstrap
         argv += _bootstrapped(prefill, "--prefill", bootstrap) + _bootstrapped(decode, "--decode", None)
     else:
         argv += ["--worker-urls", *_worker_urls(launch, nodes, Role.WORKER)]
