@@ -376,10 +376,11 @@ before.
 | 2 | A usage error |
 | 3 | Another process holds the session |
 
-Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when a process the
-session recorded is still running on this machine, or when another of those commands holds the session's lock file
-`MB-final-only.lock`. stderr names the processes or the lock file. Stop that run or wait for it to end, then start
-the command again.
+Exit 3 is what `run --resume`, `final-only` and `conc-sweep` return, having changed nothing, when another run holds
+the session's lock file `MB-final-only.lock`: a `run --resume`, a `final-only`, a `conc-sweep`, or the sweep a
+session runs after its CLOSE. `run --resume` and `final-only` return it too when a process the session recorded is
+still running on this machine. stderr names the lock file or the processes. Stop that run or wait for it to end,
+then start the command again.
 
 A lock file outlives a holder that was killed, so exit 3 does not prove that something is still running: the file
 holds the pid of the process that took it, and when that process is gone, delete the file. A session that ran on a
