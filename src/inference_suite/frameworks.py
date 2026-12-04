@@ -24,7 +24,11 @@ class Framework(str, Enum):
 
 
 class Cookbook(Enum):
-    """A framework project's own published launches, which the recipe layer fetches and reads."""
+    """A framework project's own published launches, which the recipe layer fetches and reads.
+
+    Its values are :class:`~inference_suite.contracts.base_launch.SourceKind`'s for the same sources; it is not that
+    enum because the contracts import this module.
+    """
 
     SGLANG_COOKBOOK = "sglang_cookbook"
     VLLM_RECIPES = "vllm_recipes"
