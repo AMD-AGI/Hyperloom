@@ -34,9 +34,10 @@ from hyperloom.contracts.enablement_handover import (
 from hyperloom.contracts.recipe import PATCH_ROOT, PatchRef
 from hyperloom.inference_optimizer.session.session_paths import enablement_dir
 from hyperloom_common.io import atomic_write_json
-from inference_suite.contracts import BaseLaunch
+from hyperloom_common.jsonio import read_json_strict
+from inference_suite.contracts import BaseLaunch, RunLayout
+from inference_suite.contracts.launch import Launch
 
-from ...actions.executors import read_round_launch
 from ...bringup.trees import read_trees
 from ...state._shared_state.enablement_round import EnablementRound
 from ...state.base_launch import frozen_base
@@ -202,10 +203,10 @@ def write_enabled_handover(session_dir: Path, state: Any, baseline: MeasuredBase
     """
     enablement: EnablementRound = state.enablement
     directory = _fresh_dir(session_dir)
-    launch = read_round_launch(Path(baseline.run_dir)) if baseline.run_dir else None
-    if launch is None:
+    launch_file = RunLayout(Path(baseline.run_dir)).launch
+    if not baseline.run_dir or not launch_file.is_file():
         raise HandoverNotWritten(f"the baseline round {baseline.run_dir!r} left no launch.json to hand over")
-    handed_launch = measured_base(launch)
+    handed_launch = measured_base(Launch.from_document(read_json_strict(launch_file)))
     closure = _closure(state)
     atomic_write_json(directory / BASE_LAUNCH_FILE, handed_launch.base.to_document())
     kept, missing = _kept_patches(session_dir, enablement)
