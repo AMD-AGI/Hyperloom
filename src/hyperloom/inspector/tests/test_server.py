@@ -354,7 +354,7 @@ def test_credentials_alone_build_no_narrator(session_dir, tmp_path, monkeypatch,
     monkeypatch.setattr(InspectorServer, "serve_forever", lambda self, poll_interval=0.5: served.append(self.narrator))
     server_mod.serve(session_dir, ServeOptions(port=0, token_dir=tmp_path))
     assert served == [None]
-    assert "Narrator: off (start the Inspector with --narrate to enable it)" in capsys.readouterr().out
+    assert "Narrator: off: the Inspector was started without --narrate" in capsys.readouterr().out
 
 
 def test_narrate_builds_the_narrator_from_the_environment(session_dir, tmp_path, monkeypatch):

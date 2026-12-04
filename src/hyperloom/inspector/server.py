@@ -68,7 +68,7 @@ _SECURITY_HEADERS = {
 }
 _HEARTBEAT_SEC = 15.0
 _ENCODING = "utf-8"
-NARRATOR_OFF_REASON = "off (start the Inspector with --narrate to enable it)"
+NARRATOR_OFF_REASON = "the Inspector was started without --narrate"
 _MAX_BODY = 4096
 
 
@@ -441,7 +441,7 @@ def serve(session_dir: Path, options: ServeOptions | None = None) -> None:
     watcher.start()
     narrator = _build_narrator(watcher) if options.narrate else None
     if narrator is None:
-        print(f"Narrator: {NARRATOR_OFF_REASON}", flush=True)
+        print(f"Narrator: off: {NARRATOR_OFF_REASON}", flush=True)
     httpd = InspectorServer((options.host, options.port), watcher, narrator)
     _announce(options.host, httpd.server_address[1], session_dir, "replay" if options.watch.replay else "live")
     if _modern_page() is None:
