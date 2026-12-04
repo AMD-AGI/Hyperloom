@@ -43,6 +43,10 @@ FILES_ROOT = "files"
 #: The parts every handover document holds, the failed one's empty.
 _PARTS = ("identity", "launch", "components", "environment", "unexpressed", "verdict")
 
+#: What a verdict may name as its origin; the last is a session whose lane never opened.
+ORIGIN_NONE = "none"
+ORIGINS = ("boot", "eval", ORIGIN_NONE)
+
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _LAUNCH_DIGEST = re.compile(rf"{DIGEST_PREFIX}[0-9a-f]{{64}}")
@@ -311,8 +315,8 @@ class HandoverEnvironment:
 class Verdict:
     """How the enablement ended.
 
-    ``origin`` is what opened it: a baseline that could not boot (``boot``) or one below its accuracy floor
-    (``eval``). An enabled combo names the throughput its baseline measured, and its accuracy and floor when the
+    ``origin`` is what opened the lane: a baseline that could not boot (``boot``) or one below its accuracy floor
+    (``eval``); ``none`` says the lane never opened, so nothing was repaired. An enabled combo names the throughput its baseline measured, and its accuracy and floor when the
     baseline was graded; one that was not enabled names the reason the session stopped.
     """
 
@@ -327,8 +331,8 @@ class Verdict:
 
     def __post_init__(self) -> None:
         _FIELDS.boolean(self.enabled, "the verdict's enabled")
-        if self.origin not in ("boot", "eval"):
-            raise HandoverError(f"the verdict's origin is boot or eval, got {self.origin!r}")
+        if self.origin not in ORIGINS:
+            raise HandoverError(f"the verdict's origin is one of {', '.join(ORIGINS)}, got {self.origin!r}")
         object.__setattr__(self, "rebuild", _FIELDS.enum(Rebuild, self.rebuild, "the verdict's rebuild"))
         _FIELDS.text(self.rebuild_reason, "the verdict's rebuild reason")
         for name in ("baseline_throughput", "accuracy", "accuracy_floor"):
@@ -493,6 +497,8 @@ __all__ = [
     "HandoverIdentity",
     "InstalledFile",
     "Inventory",
+    "ORIGINS",
+    "ORIGIN_NONE",
     "Rebuild",
     "SetupScript",
     "Verdict",

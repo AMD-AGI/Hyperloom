@@ -6,6 +6,9 @@
 An enabled combo hands over the launch its baseline was measured with, its kept patches sorted by component, what
 changed its environment in place and the verdict; one that was not enabled hands over its verdict alone. The source
 patches stay applied in the session's environment, and every component says so.
+
+The lane writes the handover when it ends. A session whose lane left none, because it never opened or was cut short,
+gets one from :func:`write_session_handover` once the session has stopped.
 """
 
 from __future__ import annotations
@@ -25,12 +28,14 @@ from hyperloom.contracts.enablement_handover import (
     HandoverComponent,
     HandoverEnvironment,
     HandoverIdentity,
+    ORIGIN_NONE,
     Rebuild,
     Verdict,
     write_handover,
 )
 from hyperloom.contracts.recipe import PATCH_ROOT, PatchRef
 from hyperloom.inference_optimizer import __version__
+from hyperloom.inference_optimizer.breakdown.stop_reasons import outcome_status
 from hyperloom.inference_optimizer.session.session_paths import enablement_dir
 from hyperloom_common.fs_utils import file_sha256
 from hyperloom_common.io import atomic_write_json
@@ -275,11 +280,38 @@ def write_stopped_handover(session_dir: Path, state: Any, end: LaneEnd) -> Path:
     return directory
 
 
+def write_session_handover(session_dir: Path, state: Any) -> Path:
+    """Write the handover of a stopped session whose lane left none; returns its directory.
+
+    A session that closed on a baseline no lane had to repair hands that baseline over as it was measured. Any other
+    hands over the reason it stopped.
+
+    Raises:
+        HandoverNotWritten: The lane ended and could not write its handover, or the session lacks a fact one needs.
+        OSError: The directory cannot be written.
+        ValueError: A part breaks the handover contract.
+    """
+    enablement: EnablementRound = state.enablement
+    if enablement.handover_error:
+        raise HandoverNotWritten(f"the lane ended and wrote no handover: {enablement.handover_error}")
+    throughput = float(state.baseline_tput or 0.0)
+    if enablement.origin or outcome_status(str(state.stop_reason or ""), throughput) != "completed":
+        end = LaneEnd(origin=enablement.origin or ORIGIN_NONE, stop_reason=str(state.stop_reason or ""))
+        return write_stopped_handover(session_dir, state, end)
+    baseline = MeasuredBaseline(
+        run_dir=str(state.last_baseline.get("workspace") or ""),
+        throughput=throughput,
+        accuracy=float(state.baseline_accuracy) if state.baseline_accuracy else None,
+    )
+    return write_enabled_handover(session_dir, state, baseline, LaneEnd(origin=ORIGIN_NONE))
+
+
 __all__ = [
     "HandoverNotWritten",
     "LaneEnd",
     "MeasuredBaseline",
     "handover_dir",
     "write_enabled_handover",
+    "write_session_handover",
     "write_stopped_handover",
 ]

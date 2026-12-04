@@ -164,6 +164,13 @@ def test_a_part_lacking_a_field_is_refused(tmp_path: Path) -> None:
         Handover.from_document(document)
 
 
+def test_a_verdict_names_what_opened_the_lane_or_that_it_never_opened() -> None:
+    assert replace(ENABLED, origin="none").origin == "none"
+
+    with pytest.raises(HandoverError, match="origin is one of boot, eval, none"):
+        replace(ENABLED, origin="launch")
+
+
 @pytest.mark.parametrize(
     "path", ["patch/sglang/0001-fix.patch", "setup.sh", "files/000_table.py", "files/000_table.py.orig"]
 )
