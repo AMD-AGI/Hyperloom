@@ -180,7 +180,11 @@ class FrameworkFacts:
     the requests the server runs at once, ``None`` when it has none that a load past it only queues behind.
     ``crash_dump_env`` is the switch, on unless set to ``0``, with which a crashing server has its workers write GPU
     core dumps and waits for them before it exits; ``None`` when it has none.
-    ``profiler`` is ``None`` when the server has no profiler a round turns on.
+    ``tensor_parallel`` is every spelling of the TP size option, the first the one written; empty when it has none.
+    ``allocated_flags`` are the options a launcher sets on each worker beside the runner's guard (ports it allocates,
+    the node's rank and rendezvous), which the runner owns as well. ``profiler`` is ``None`` when the server has no
+    profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
+    verification, under which InferenceX simulates no acceptance.
     """
 
     kind: FrameworkKind
@@ -195,7 +199,10 @@ class FrameworkFacts:
     model_file: str | None = None
     request_slots: RequestSlotsFlag | None = None
     crash_dump_env: str | None = None
+    tensor_parallel: tuple[str, ...] = ()
+    allocated_flags: tuple[str, ...] = ()
     profiler: ServerProfiler | None = None
+    adaptive_verification: bool = False
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -293,6 +300,8 @@ _SERVED_MODEL_NAME_FLAG = "--served-model-name"
 _MAX_MODEL_LEN = ContextLengthFlag(("--max-model-len",))
 #: The expert-parallel switch vLLM and ATOM share.
 _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
+#: The spelling sglang, vLLM and ATOM share for the TP size.
+_TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
 SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
 
 _FACTS: dict[Framework, FrameworkFacts] = {
@@ -312,6 +321,8 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ready_timeout_env="SGLANG_WARMUP_TIMEOUT",
         # Its crash handler waits 60 s for the dumps (``SGLANG_CUDA_COREDUMP_BEFORE_CRASH_WAIT_SECS``).
         crash_dump_env="SGLANG_CUDA_COREDUMP_BEFORE_CRASH",
+        tensor_parallel=(_TENSOR_PARALLEL_SIZE, "--tp-size", "--tp"),
+        allocated_flags=("--nccl-port", "--grpc-http-sidecar-port", "--smg-http-sidecar-port"),
         profiler=ServerProfiler(
             dir_env=SGLANG_PROFILER_DIR_ENV,
             window_keys=("start_step", "num_steps"),
@@ -330,7 +341,10 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         # How long the frontend waits for the engine cores to report ready (600 s unset), the Rust frontend's
         # ``engine_ready_timeout_secs`` included.
         ready_timeout_env="VLLM_ENGINE_READY_TIMEOUT_S",
+        tensor_parallel=(_TENSOR_PARALLEL_SIZE, "-tp"),
+        allocated_flags=("--headless", "--master-addr", "--nnodes", "--node-rank"),
         profiler=ServerProfiler(config_flag="--profiler-config."),
+        adaptive_verification=True,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -341,6 +355,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ),
         expert_parallel=ExpertParallelFlag(_VLLM_STYLE_EP_SWITCH, (_VLLM_STYLE_EP_SWITCH,), False),
         parser_source=_ATOM_PARSER_SOURCE,
+        tensor_parallel=("-tp", _TENSOR_PARALLEL_SIZE),
         # The server's wait for its engine to write the trace (300 s unset) is set to the round's own.
         profiler=ServerProfiler(dir_flag="--torch-profiler-dir", timeout_env="ATOM_PROFILER_TIMEOUT"),
     ),
@@ -353,6 +368,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         server_command=ServerCommand(("llama-server",), None),
         model_file=".gguf",
         request_slots=RequestSlotsFlag(("-np", "--parallel")),
+        # No TP size: llama-server spreads one replica's layers over every card it sees, so every launch reads tp 1.
     ),
     Framework.XDIT: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package="xfuser"),
     Framework.CUSTOM: FrameworkFacts(kind=FrameworkKind.SCRIPTABLE, python_package=None),

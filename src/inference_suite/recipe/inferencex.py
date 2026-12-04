@@ -22,7 +22,7 @@ from typing import Any
 import yaml
 
 from inference_suite.argv import argv_flag_occurrences, speculative_config
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.contracts.base_launch import (
     AGENTX_FRAMEWORKS,
     GoldenCurve,
@@ -33,20 +33,15 @@ from inference_suite.contracts.base_launch import (
     Workload,
 )
 from inference_suite.recipe.model import (
-    ATOM_ENTRYPOINT,
-    ATOM_RUNNER_OWNED,
     InferencexSelection,
     InferencexSnapshot,
     RecipeSourceError,
     RepoBundle,
-    SGLANG_ENTRYPOINT,
-    SGLANG_RUNNER_OWNED,
     SourceGolden,
     SourceLaunch,
     SourceMiss,
-    VLLM_ENTRYPOINT,
-    VLLM_RUNNER_OWNED,
     adaptive_verification_reason,
+    runner_owned,
 )
 
 INFERENCEX_REPO = "https://github.com/SemiAnalysisAI/InferenceX"
@@ -319,10 +314,12 @@ def _arm_points(arm: _Arm, runners: Mapping[str, Any]) -> Iterator[InferencexPoi
 
 def srtctl_cli_args(engine: str, config: Mapping[str, Any]) -> tuple[str, ...]:
     """srtctl's ``_config_to_cli_args`` for ``engine``: keys sorted, ``True`` a bare flag, ``False`` and ``None``
-    left out, a list one flag with several values. ATOM keeps its mixed spelling; the others take ``_`` as ``-``."""
+    left out, a list one flag with several values, each key with ``_`` as ``-`` unless the engine keeps its spelling."""
+    rules = _ENGINES.get(engine)
+    verbatim = rules is not None and rules.verbatim_keys
     args: list[str] = []
     for key, value in sorted(config.items()):
-        flag = f"--{key if engine == Framework.ATOM else key.replace('_', '-')}"
+        flag = f"--{key if verbatim else key.replace('_', '-')}"
         if value is True:
             args.append(flag)
         elif value is False or value is None:
@@ -371,33 +368,29 @@ def _with_overrides(recipe: Mapping[str, Any], overrides: Sequence[str]) -> dict
 class _EngineRules:
     """How srtctl starts one engine's aggregated single-node worker.
 
-    ``owned`` are the arguments srtctl itself sets or allocates, which the runner owns here (compared in srtctl's
-    spelling with ``_`` read as ``-``); ``unported`` are arguments whose rendering needs the srtctl job topology.
+    ``unported`` are arguments whose rendering needs the srtctl job topology (compared in srtctl's spelling with
+    ``_`` read as ``-``). ``verbatim_keys`` keeps a config key's spelling in its flag, for an engine whose options mix
+    ``_`` and ``-``; ``json_args`` are the arguments whose mapping is written as JSON text; ``sizes_tp`` writes the
+    TP size from the worker's GPUs over its pipeline and prefill-context stages.
     """
 
-    entrypoint: tuple[str, ...]
     frontend: str
-    owned: frozenset[str]
     unported: frozenset[str] = frozenset()
+    verbatim_keys: bool = False
+    json_args: frozenset[str] = frozenset()
+    sizes_tp: bool = False
 
 
 _ENGINES = {
-    "sglang": _EngineRules(
-        entrypoint=SGLANG_ENTRYPOINT,
-        frontend="sglang",
-        owned=SGLANG_RUNNER_OWNED,
+    Framework.SGLANG: _EngineRules(frontend="sglang"),
+    Framework.VLLM: _EngineRules(
+        frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
     ),
-    "vllm": _EngineRules(
-        entrypoint=VLLM_ENTRYPOINT,
-        frontend="vllm",
-        owned=VLLM_RUNNER_OWNED,
-        unported=frozenset({"connector"}),
-    ),
-    "atom": _EngineRules(
-        entrypoint=ATOM_ENTRYPOINT,
+    Framework.ATOM: _EngineRules(
         frontend="atomesh",
-        owned=ATOM_RUNNER_OWNED,
         unported=frozenset({"tp", "tensor-parallel-size", "kv-transfer-config", "extra-kv-connectors"}),
+        verbatim_keys=True,
+        sizes_tp=True,
     ),
 }
 
@@ -441,33 +434,34 @@ class _ServerCommand:
 
 
 def _server_command(engine: str, role: Mapping[str, Any]) -> _ServerCommand:
-    owned = _ENGINES[engine].owned
+    rules = _ENGINES[Framework(engine)]
+    owned = runner_owned(Framework(engine))
     config = dict(role.get("args") or {})
     stripped = tuple(f"--{key}" for key in sorted(config) if key.replace("_", "-") in owned)
     config = {key: value for key, value in config.items() if key.replace("_", "-") not in owned}
+    config = {
+        key: _json_text(value) if key.replace("_", "-") in rules.json_args else value for key, value in config.items()
+    }
     prefix: tuple[str, ...] = ()
-    if engine == Framework.VLLM:
-        config = {key: _kv_transfer_text(key, value) for key, value in config.items()}
-    elif engine == Framework.ATOM:
-        prefix = ("-tp", str(_atom_tensor_parallel_size(role["gpus"], config)))
+    if rules.sizes_tp:
+        tp_flag = framework_facts(Framework(engine)).tensor_parallel[0]
+        prefix = (tp_flag, str(_tensor_parallel_size(role["gpus"], config)))
     return _ServerCommand((*prefix, *srtctl_cli_args(engine, config)), stripped)
 
 
-def _kv_transfer_text(key: str, value: Any) -> Any:
-    if key.replace("_", "-") == "kv-transfer-config" and isinstance(value, Mapping):
-        return json.dumps(dict(value))
-    return value
+def _json_text(value: Any) -> Any:
+    return json.dumps(dict(value)) if isinstance(value, Mapping) else value
 
 
-_ATOM_STAGE_ARGS = frozenset({"pipeline-parallel-size", "prefill-context-parallel-size"})
+_STAGE_ARGS = frozenset({"pipeline-parallel-size", "prefill-context-parallel-size"})
 
 
-def _atom_tensor_parallel_size(gpus: int, config: Mapping[str, Any]) -> int:
+def _tensor_parallel_size(gpus: int, config: Mapping[str, Any]) -> int:
     """The worker's GPUs left for tensor parallelism after its pipeline and prefill-context stages, as srtctl
-    sizes ATOM's ``-tp``."""
+    sizes it."""
     stages = 1
     for key, value in config.items():
-        if key.replace("_", "-") in _ATOM_STAGE_ARGS and value is not None and value is not False:
+        if key.replace("_", "-") in _STAGE_ARGS and value is not None and value is not False:
             stages *= int(value)
     if stages < 1 or gpus % stages:
         raise RecipeSourceError(f"an ATOM worker of {gpus} GPUs cannot split into {stages} stages")
@@ -477,7 +471,7 @@ def _atom_tensor_parallel_size(gpus: int, config: Mapping[str, Any]) -> int:
 def _no_golden_reason(point: InferencexPoint, engine: str, args: Sequence[str]) -> str:
     if point.spec_decoding == UNSET:
         return "the launch drafts no tokens"
-    if engine == Framework.VLLM and (
+    if framework_facts(Framework(engine)).adaptive_verification and (
         adaptive := adaptive_verification_reason(speculative_config(argv_flag_occurrences(args)))
     ):
         return adaptive
@@ -566,7 +560,7 @@ def _launch(
     return SourceLaunch(
         source=source,
         framework=engine,
-        entrypoint=_ENGINES[engine].entrypoint,
+        entrypoint=framework_facts(Framework(engine)).server_command.entrypoint,
         topology=Topology(tp=point.tp, ep=point.ep),
         conc=point.conc,
         exact=point.conc == target,

@@ -25,6 +25,7 @@ import pytest
 import yaml
 
 from inference_suite.contracts import LaunchQuery, SourceKind, Workload
+from inference_suite.frameworks import Framework
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_REPO_URL
 from inference_suite.recipe import inferencex
 from inference_suite.recipe.inferencex import (
@@ -38,14 +39,12 @@ from inference_suite.recipe.inferencex import (
     srtctl_cli_args,
 )
 from inference_suite.recipe.model import (
-    ATOM_RUNNER_OWNED,
-    SGLANG_RUNNER_OWNED,
-    VLLM_RUNNER_OWNED,
     InferencexSnapshot,
     RepoBundle,
     RecipeSourceError,
     SourceLaunch,
     SourceMiss,
+    runner_owned,
 )
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "inferencex"
@@ -159,19 +158,19 @@ def test_argv_renders_role_args_as_srtctl_does():
 
 
 @pytest.mark.parametrize(
-    ("owned", "own"),
+    ("framework", "own"),
     [
         (
-            SGLANG_RUNNER_OWNED,
+            Framework.SGLANG,
             {"model-path", "port", "enable-metrics", "nccl-port", "grpc-http-sidecar-port", "smg-http-sidecar-port"},
         ),
-        (VLLM_RUNNER_OWNED, {"model", "port", "headless", "master-addr", "nnodes", "node-rank"}),
-        (ATOM_RUNNER_OWNED, {"model", "server-port"}),
+        (Framework.VLLM, {"model", "port", "headless", "master-addr", "nnodes", "node-rank"}),
+        (Framework.ATOM, {"model", "server-port"}),
     ],
     ids=("sglang", "vllm", "atom"),
 )
-def test_a_recipe_keeps_none_of_the_flags_the_runner_sets_on_every_round(owned, own):
-    assert owned == {"host", "served-model-name", *own}
+def test_a_recipe_keeps_none_of_the_flags_the_runner_sets_on_every_round(framework, own):
+    assert runner_owned(framework) == {"host", "served-model-name", *own}
 
 
 def test_dsr1_fixed_launch_is_the_selected_variant_without_runner_owned_flags():

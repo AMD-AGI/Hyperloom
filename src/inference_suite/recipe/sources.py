@@ -38,6 +38,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from inference_suite.client_env import ClientEnvError, pinned_python
 from inference_suite.contracts.base_launch import LaunchQuery, UpstreamRevision, UpstreamSource, Workload
+from inference_suite.frameworks import Framework
 from inference_suite.recipe.atom_catalog import ATOM_REPO, CATALOG, RECIPES_DIR
 from inference_suite.recipe.golden_curve import GoldenLength, GoldenRequest, golden_requests
 from inference_suite.recipe.image_version import release_version
@@ -467,38 +468,44 @@ def _nested_statements(statement: ast.stmt) -> list[ast.stmt]:
     return []
 
 
-def _sglang_cookbook(into: Path) -> RepoBundle:
-    checkout = checkout_main(SGLANG_REPO, (CONFIG_DIR, AGENTX_DIR, COOKBOOK_DIR), into)
-    return checkout.bundle(
+def _with_sglang_cookbook(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
+    checkout = checkout_main(SGLANG_REPO, (CONFIG_DIR, AGENTX_DIR, COOKBOOK_DIR), scratch / query.framework)
+    bundle = checkout.bundle(
         (
             *checkout.paths(CONFIG_DIR, ".jsx"),
             *checkout.paths(AGENTX_DIR, ".jsx"),
             *checkout.paths(COOKBOOK_DIR, ".mdx"),
         )
     )
+    return dataclasses.replace(snapshot, sglang_cookbook=bundle)
 
 
-def _atom_catalog(into: Path) -> RepoBundle:
-    checkout = checkout_main(ATOM_REPO, (str(Path(CATALOG).parent), RECIPES_DIR), into)
-    return checkout.bundle((CATALOG, *checkout.paths(RECIPES_DIR, ".md", nested=False)))
+def _with_atom_catalog(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
+    checkout = checkout_main(ATOM_REPO, (str(Path(CATALOG).parent), RECIPES_DIR), scratch / query.framework)
+    bundle = checkout.bundle((CATALOG, *checkout.paths(RECIPES_DIR, ".md", nested=False)))
+    return dataclasses.replace(snapshot, atom_catalog=bundle)
 
 
-def _vllm_recipes(query: LaunchQuery) -> VllmRecipesSnapshot:
-    snapshot = VllmRecipesSnapshot({})
-    while urls := vllm_recipes_requests(query, snapshot):
-        snapshot = VllmRecipesSnapshot({**snapshot.responses, **{url: fetch_response(url) for url in urls}})
-    return snapshot
+def _with_vllm_recipes(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
+    """The recipes site is fetched page by page, so ``scratch`` holds nothing of it."""
+    recipes = VllmRecipesSnapshot({})
+    while urls := vllm_recipes_requests(query, recipes):
+        recipes = VllmRecipesSnapshot({**recipes.responses, **{url: fetch_response(url) for url in urls}})
+    return dataclasses.replace(snapshot, vllm_recipes=recipes)
+
+
+#: How the cookbook of each framework that has one is read into a snapshot.
+_COOKBOOKS: Mapping[Framework, Callable[[SourceSnapshot, LaunchQuery, Path], SourceSnapshot]] = {
+    Framework.SGLANG: _with_sglang_cookbook,
+    Framework.VLLM: _with_vllm_recipes,
+    Framework.ATOM: _with_atom_catalog,
+}
 
 
 def _with_cookbook(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
     """``snapshot`` carrying the cookbook of the query's framework."""
-    if query.framework == "sglang":
-        return dataclasses.replace(snapshot, sglang_cookbook=_sglang_cookbook(scratch / "sglang"))
-    if query.framework == "vllm":
-        return dataclasses.replace(snapshot, vllm_recipes=_vllm_recipes(query))
-    if query.framework == "atom":
-        return dataclasses.replace(snapshot, atom_catalog=_atom_catalog(scratch / "atom"))
-    return snapshot
+    read = _COOKBOOKS.get(query.framework)
+    return snapshot if read is None else read(snapshot, query, scratch)
 
 
 def _with_model_card(snapshot: SourceSnapshot, model_id: str) -> SourceSnapshot:

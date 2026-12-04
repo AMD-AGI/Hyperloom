@@ -26,14 +26,14 @@ from typing import Any
 from hyperloom_common.contract_fields import ContractFields
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
 from inference_suite.contracts.base_launch import LaunchQuery, LaunchSource, SourceKind, Topology, Workload
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.model import (
-    ATOM_ENTRYPOINT,
-    ATOM_RUNNER_OWNED,
-    ATOM_TOPOLOGY,
     RecipeSourceError,
     RepoBundle,
     SourceLaunch,
     SourceMiss,
+    TopologySpelling,
+    runner_owned,
 )
 from inference_suite.recipe.shell_launch import _logical_lines
 
@@ -42,7 +42,10 @@ CATALOG = ".github/benchmark/models.json"
 RECIPES_DIR = "recipes/"
 
 _FIELDS = ContractFields(RecipeSourceError)
-_FRAMEWORK = "atom"
+_FRAMEWORK = Framework.ATOM.value
+_ENTRYPOINT = framework_facts(Framework.ATOM).server_command.entrypoint
+_RUNNER_OWNED = runner_owned(Framework.ATOM)
+_TOPOLOGY = TopologySpelling.of(Framework.ATOM)
 # catalog.py's band when a variant sets none, at the pinned commit.
 _DEFAULT_CONC_MIN = 0
 _DEFAULT_CONC_MAX = 256
@@ -116,7 +119,7 @@ def _literal_command(text: str) -> _Command | str:
         env.update(assigned)
         if not rest:
             continue
-        if exporting or tuple(rest[1:3]) != ATOM_ENTRYPOINT[1:] or rest[0] not in ("python", "python3"):
+        if exporting or tuple(rest[1:3]) != _ENTRYPOINT[1:] or rest[0] not in ("python", "python3"):
             return f"it runs {shlex.join(rest[:3])!r}"
         if argv is not None:
             return "it starts more than one server"
@@ -134,7 +137,7 @@ def _server_args(argv: Sequence[str]) -> tuple[tuple[str, ...], tuple[str, ...]]
     for token in argv:
         if token.startswith("-") and not token[1:2].isdigit():
             flag = token.partition("=")[0]
-            owned = canonical_flag_name(flag) in ATOM_RUNNER_OWNED
+            owned = canonical_flag_name(flag) in _RUNNER_OWNED
             stripped += [flag] if owned else []
         if not owned:
             args.append(token)
@@ -176,7 +179,7 @@ def _launch(candidate: _Candidate, query: LaunchQuery) -> SourceLaunch | str:
     """The launch ``candidate`` states for ``query``, or why it does not serve it."""
     where = f"{candidate.source.path} {candidate.source.locator}"
     args, stripped = _server_args(candidate.command.argv)
-    topology = ATOM_TOPOLOGY.read(args)
+    topology = _TOPOLOGY.read(args)
     misfit = _misfit(args, topology, query)
     if misfit is not None:
         return f"{where}: {misfit}"
@@ -184,7 +187,7 @@ def _launch(candidate: _Candidate, query: LaunchQuery) -> SourceLaunch | str:
     return SourceLaunch(
         source=candidate.source,
         framework=_FRAMEWORK,
-        entrypoint=ATOM_ENTRYPOINT,
+        entrypoint=_ENTRYPOINT,
         topology=topology,
         conc=candidate.conc,
         exact=candidate.exact,
@@ -318,7 +321,7 @@ def _page_blocks(path: str, text: str) -> Iterator[_PageBlock]:
         if fence is None:
             continue
         body = "\n".join(_fenced_body(lines))
-        if fence.group(1) in _SHELL_LANGUAGES and ATOM_ENTRYPOINT[-1] in body:
+        if fence.group(1) in _SHELL_LANGUAGES and _ENTRYPOINT[-1] in body:
             nearest_first = tuple(headings[depth] for depth in sorted(headings, reverse=True))
             yield _PageBlock(path, index, nearest_first, body)
             index += 1
