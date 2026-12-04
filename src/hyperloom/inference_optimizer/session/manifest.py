@@ -187,7 +187,7 @@ def build_manifest(
         isl, osl = getattr(args, "isl", None), getattr(args, "osl", None)
         workload["isl"] = _env_digits("ISL") if isl is None else int(isl)
         workload["osl"] = _env_digits("OSL") if osl is None else int(osl)
-    # Shared provenance builder (WP-0) so a trace consumer can pin gfx arch / EP / graph mode / server args.
+    # Shared provenance builder (WP-0) so a trace consumer can pin gfx arch / EP / server args.
     _prov = build_provenance(args, env=os.environ)
     return {
         "schema_version": SCHEMA_VERSION,
@@ -204,7 +204,7 @@ def build_manifest(
         "gpu_type": gpu_type,
         "gpu_card": _archived_card(),
         "tp": _env_digits("TP"),
-        **{key: _prov.get(key) for key in ("gfx_arch", "ep", "graph_mode", "server_args", "server_args_hash")},
+        **{key: _prov.get(key) for key in ("gfx_arch", "ep", "server_args", "server_args_hash")},
         "workload": workload,
         "objective": _objective_summary(args),
         "max_minutes": int((getattr(args, "max_hours", 0) or 0) * 60),

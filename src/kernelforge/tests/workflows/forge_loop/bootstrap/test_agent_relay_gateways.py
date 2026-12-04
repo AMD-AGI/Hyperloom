@@ -26,7 +26,6 @@ _LINE_ENV = (
     "ANTHROPIC_CUSTOM_HEADERS",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
 )
 
 _CLAUDE = AgentProfile("claude", "claude", "claude-opus-5")

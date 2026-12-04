@@ -169,21 +169,21 @@ def test_runtime_loader_fills_missing_values_and_corrects_only_invalid_paths(mon
     runtime.write_text(
         f"TRACELENS_ROOT='{installed}'\n"
         "GEAK_ROOT=/installed/GEAK\n"
-        "KERNEL_AGENT_LOG_LEVEL=INFO\n"
+        "GEAK_RUN_MODE=full\n"
         "PYTHONPATH=/untrusted/raw/path\nPATH=/untrusted/raw/bin\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("KERNEL_AGENT_ENV", str(runtime))
     monkeypatch.delenv("GEAK_ROOT", raising=False)
     monkeypatch.setenv("TRACELENS_ROOT", str(override))
-    monkeypatch.setenv("KERNEL_AGENT_LOG_LEVEL", "DEBUG")
+    monkeypatch.setenv("GEAK_RUN_MODE", "quick")
     monkeypatch.delenv("PYTHONPATH", raising=False)
     path_before = os.environ.get("PATH")
 
     cli_preflight_env._load_kernel_agent_env_fallback()
 
     assert os.environ["GEAK_ROOT"] == "/installed/GEAK"
-    assert os.environ["KERNEL_AGENT_LOG_LEVEL"] == "DEBUG"
+    assert os.environ["GEAK_RUN_MODE"] == "quick"
     assert os.environ["TRACELENS_ROOT"] == str(override if valid_override else installed)
     assert "PYTHONPATH" not in os.environ
     assert os.environ.get("PATH") == path_before

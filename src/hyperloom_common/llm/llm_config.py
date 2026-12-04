@@ -188,7 +188,7 @@ _ANTHROPIC_SIDE_KEYS: tuple[str, ...] = ("ANTHROPIC_BASE_URL", *ANTHROPIC_CREDEN
 _OPENAI_SIDE_KEYS: tuple[str, ...] = ("OPENAI_BASE_URL", "OPENAI_API_KEY")
 
 # A managed gateway carries the credential itself, so it can drive the Claude CLI without naming a key.
-_ANTHROPIC_MANAGED_GATEWAY_ENVS: tuple[str, ...] = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+_ANTHROPIC_MANAGED_GATEWAY_ENVS: tuple[str, ...] = ("CLAUDE_CODE_USE_BEDROCK",)
 
 # The agent CLIs that can drive this repository's agentic roles.
 AGENT_BACKEND_CLAUDE = "claude"
@@ -233,7 +233,7 @@ def anthropic_agent_credentialed(env: Mapping[str, str] | None = None) -> bool:
     carry the credential themselves and so name no key. It is a predicate of its
     own rather than a widening of that one because the credential checks in
     ``cli/credentials.py`` hand a key to the Anthropic Messages API or persist it
-    to ``~/.claude/config.json``, and a Bedrock or Vertex box satisfies neither.
+    to ``~/.claude/config.json``, and a Bedrock box satisfies neither.
     """
     source = env if env is not None else os.environ
     if has_anthropic_credential(source):
@@ -671,7 +671,9 @@ def claude_sdk_env_options(
     source = with_synthesized_anthropic_keys(source)
     # Claude/Anthropic side reads only ANTHROPIC_CUSTOM_HEADERS.
     if source.get("ANTHROPIC_CUSTOM_HEADERS"):
-        source["ANTHROPIC_CUSTOM_HEADERS"] = expand_env_refs(source["ANTHROPIC_CUSTOM_HEADERS"], source)
+        source["ANTHROPIC_CUSTOM_HEADERS"] = expand_env_refs(
+            source["ANTHROPIC_CUSTOM_HEADERS"], source, only=HEADER_REF_ALLOWLIST
+        )
     # Disable the advisor-tool beta header by default since strict gateways reject it.
     source.setdefault("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1")
     if model:
@@ -692,7 +694,7 @@ def apply_reasoning_effort(
     ``max`` is a Claude-only level and comes back a 400 here, so it is sent as ``xhigh``.
     """
     source = env if env is not None else os.environ
-    raw = source.get("HYPERLOOM_REASONING_EFFORT") or source.get("OPENAI_REASONING_EFFORT") or ""
+    raw = source.get("HYPERLOOM_REASONING_EFFORT") or ""
     val = gateway_reasoning_effort(raw)
     if val:
         params["reasoning_effort"] = val

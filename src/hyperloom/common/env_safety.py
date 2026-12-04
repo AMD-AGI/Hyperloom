@@ -215,7 +215,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "OPENAI_CUSTOM_HEADERS",
         "ROCM_PATH",
         "SGLANG_ROCM_EXTRA",
-        "SGLANG_ROCM_INDEX_URL",
         "SGLANG_ROCM_PYPI_VERSION",
         "USER_DATA_PATH",
         "VIRTUAL_ENV",
@@ -281,7 +280,6 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV",
         "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS",
         "INFERENCEX_PATH",
-        "KERNEL_AGENT_LOG_LEVEL",
         # KernelForge's writable-state root.
         "KERNELFORGE_PROJECT_ROOT",
         "KERNEL_OPT_BACKEND_ORDER",

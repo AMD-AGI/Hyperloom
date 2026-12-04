@@ -1033,7 +1033,6 @@ def test_infera_install_timeout_failure(monkeypatch: pytest.MonkeyPatch) -> None
 def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hyperloom.agents.framework import isolation
     from hyperloom.agents.framework.models import Candidate
-    from hyperloom_common.env import EnvValueError
 
     repo_url = "https://github.com/sgl-project/sglang.git"
     candidate = Candidate(ref="PR:42")
@@ -1043,10 +1042,7 @@ def test_framework_isolation_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
     usage = SimpleNamespace(free=2 * 1024**3)
     monkeypatch.setattr(isolation.shutil, "disk_usage", lambda _p: usage)
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "bad")
-    with pytest.raises(EnvValueError, match="FRAMEWORK_EXPLORER_DISK_MIN_GB"):
-        isolation.disk_preflight(tmp_path / "typo", n_candidates=1)
-    monkeypatch.setenv("FRAMEWORK_EXPLORER_DISK_MIN_GB", "1.0")
+    monkeypatch.setattr(isolation, "DISK_MIN_GB", 1.0)
     isolation.disk_preflight(tmp_path / "ok", n_candidates=1, per_candidate_gb=0.5)
     with pytest.raises(isolation.DiskPreflightError, match="insufficient disk"):
         isolation.disk_preflight(tmp_path / "bad", n_candidates=3, per_candidate_gb=1.0)

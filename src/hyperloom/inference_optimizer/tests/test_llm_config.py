@@ -60,7 +60,6 @@ def test_apply_reasoning_effort_is_noop_without_env():
     ("env", "expected"),
     [
         pytest.param({"HYPERLOOM_REASONING_EFFORT": "MEDIUM"}, "medium", id="hyperloom_env_case_folded"),
-        pytest.param({"OPENAI_REASONING_EFFORT": "high"}, "high", id="openai_env"),
         pytest.param({"HYPERLOOM_REASONING_EFFORT": " XHigh "}, "xhigh", id="top_of_the_ladder_padded"),
     ],
 )
@@ -255,10 +254,9 @@ def test_openai_agent_credential_requires_a_key_not_a_bare_base_url():
     assert llm_config.openai_agent_credentialed({"OPENAI_API_KEY": "sk-test"})
 
 
-@pytest.mark.parametrize("gateway", ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"])
-def test_a_managed_gateway_drives_the_claude_cli_without_naming_a_key(gateway):
+def test_a_managed_gateway_drives_the_claude_cli_without_naming_a_key():
     """It authenticates the CLI, but hands no key to the callers that need one."""
-    env = {gateway: "1"}
+    env = {"CLAUDE_CODE_USE_BEDROCK": "1"}
     assert llm_config.anthropic_agent_credentialed(env)
     assert not llm_config.has_anthropic_credential(env)
     assert not llm_config.has_anthropic_side(env)
@@ -614,6 +612,19 @@ def test_claude_sdk_env_options_expands_anthropic_custom_header_reference():
     )
     headers = parse_custom_headers(opts["env"]["ANTHROPIC_CUSTOM_HEADERS"])
     assert headers["Ocp-Apim-Subscription-Key"] == "ak-anthropic"
+
+
+def test_claude_sdk_env_options_leaves_a_header_reference_outside_the_allowlist_as_written():
+    opts = claude_sdk_env_options(
+        env={
+            "_".join(("ANTHROPIC", "API", "KEY")): "ak-anthropic",
+            "ANTHROPIC_BASE_URL": "https://llm-api.amd.com/anthropic",
+            "ANTHROPIC_CUSTOM_HEADERS": "X-Token: ${GITHUB_TOKEN}",
+            "GITHUB_TOKEN": "gh-secret",
+        }
+    )
+
+    assert opts["env"]["ANTHROPIC_CUSTOM_HEADERS"] == "X-Token: ${GITHUB_TOKEN}"
 
 
 def test_claude_sdk_env_options_no_header_auto_injection():

@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom_common import weight_prefetch as wp
+from hyperloom_common.env import EnvValueError
 from hyperloom_common.weight_prefetch import (
     WEIGHT_PREFETCH_ENV,
     LinuxHost,
@@ -968,7 +969,9 @@ def test_it_is_off_unless_the_environment_turns_it_on(tmp_path, machine) -> None
     machine(host)
     assert start_weight_prefetch(str(model), {}) is None
     assert start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "0"}) is None
-    assert start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "bogus"}) is None
+    assert start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "false"}) is None
+    with pytest.raises(EnvValueError, match=WEIGHT_PREFETCH_ENV):
+        start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "ture"})
 
     prefetch = start_weight_prefetch(str(model), {WEIGHT_PREFETCH_ENV: "1"})
     assert prefetch is not None

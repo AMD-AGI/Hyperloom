@@ -286,8 +286,9 @@ you pick that gateway. Supply it per side with `ANTHROPIC_CUSTOM_HEADERS` or
 `Name: value` form, and a JSON object as a convenience for launchers that already
 store structured values.
 
-`${VAR}` references are expanded by Hyperloom from the same environment, so a
-single copy of the secret is enough. Quote the value so the space and the colon
+`${ANTHROPIC_API_KEY}`, `${ANTHROPIC_AUTH_TOKEN}` and `${OPENAI_API_KEY}`
+references are expanded by Hyperloom from the same environment, so a single copy
+of the secret is enough; a reference to any other variable is sent as written. Quote the value so the space and the colon
 survive: use single quotes when exporting in a shell, and double quotes in
 `.env`, which setup and the launch scripts might load with `source`.
 
