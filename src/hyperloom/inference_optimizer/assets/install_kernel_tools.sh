@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-# Kernel-tool steps of install.sh: GEAK, the Claude CLI and the
+# Kernel-tool steps of install.sh: TraceLens, GEAK, the Claude CLI and the
 # kernel-agent env file. install.sh sources this file in a
 # subshell after its own setup (paths, .env, credentials, install lock) and
 # calls install_kernel_tools; the file has no entry point of its own.
@@ -56,6 +56,20 @@ _resolve_rocm_path() {
   [ -n "$root" ] && [ -d "$root" ] && printf '%s' "$root"
 }
 ROCM_PATH="$(_resolve_rocm_path)"
+# TraceLens base repo is required; the internal extension is OPTIONAL.
+#   1. AMD-AGI/TraceLens          -> $TRACELENS_ROOT  (base: skills, patches, CLI, analysis orchestrator)
+#   2. TraceLens-internal -> $TRACELENS_INTERNAL_ROOT (optional rehydration module)
+# Default base clones the public repo into the workspace runtime tree
+# rather than persisting pod-local mirrors.
+# The internal extension is used ONLY when $TRACELENS_INTERNAL_ROOT is set
+# (env / .env); leave it unset for the base-only report. No separate toggle.
+TRACELENS_REPO="https://github.com/AMD-AGI/TraceLens.git"
+# TraceLens SHA.
+TRACELENS_REF="a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
+# Operator override iff TRACELENS_ROOT is not a TraceLens@<sha> checkout in the
+# cache root. Installs re-export that path (kernel-agent env, .env), so a
+# presence-only check would freeze a rerun on the old checkout instead of
+# cloning/realigning to the current TRACELENS_REF (#722).
 # Canonicalize a path (resolve symlinks/.. , strip trailing slash) so the
 # override comparison matches the Python side's Path.resolve();
 # unresolvable paths fall back to the trimmed literal so a not-yet-cloned
@@ -85,6 +99,25 @@ _home_dir() {
   while [ -n "$h" ] && [ "${h%/}" != "$h" ]; do h="${h%/}"; done
   printf '%s' "${h:-/}"
 }
+_TRACELENS_SHA="$(_resolve_ref_sha "$TRACELENS_REPO" "$TRACELENS_REF")"
+_tracelens_root_was_set=""
+if [ -n "${TRACELENS_ROOT:-}" ]; then
+  _tracelens_root_canonical="$(_canonicalize_path "${TRACELENS_ROOT}")"
+  if [ "$(dirname "${_tracelens_root_canonical}")" = "$(_canonicalize_path "${_open_source_root}")" ] \
+     && [[ "$(basename "${_tracelens_root_canonical}")" == TraceLens@* ]]; then
+    TRACELENS_ROOT=""
+  elif [ ! -e "${_tracelens_root_canonical}" ]; then
+    warn "TRACELENS_ROOT=${TRACELENS_ROOT} does not exist; using the pinned TraceLens checkout instead"
+    TRACELENS_ROOT=""
+  else
+    _tracelens_root_was_set=1
+  fi
+fi
+TRACELENS_ROOT="${TRACELENS_ROOT:-${_open_source_root}/TraceLens@${_TRACELENS_SHA}}"
+TRACELENS_INTERNAL_ROOT="${TRACELENS_INTERNAL_ROOT:-}"
+# Writable mirror when the optional internal extension is on a read-only mount.
+TRACELENS_MIRROR_DIR="${TRACELENS_MIRROR_DIR:-${_open_source_root}/TraceLens-internal}"
+
 DOTENV="${REPO_ROOT}/.env"
 
 # kernel-agent consumes ANTHROPIC_* and nothing else. Translating a retired
@@ -113,7 +146,7 @@ if [ -n "${GEAK_ROOT:-}" ]; then
   _geak_cache_root="$(_canonicalize_path "${_open_source_root}")"
   if [ "$(dirname "${_geak_root_canonical}")" = "${_geak_cache_root}" ] \
      && [[ "$(basename "${_geak_root_canonical}")" == GEAK@* ]]; then
-    # A cache path re-resolves to the current GEAK_REF, and the runner inside it follows.
+    # As for TraceLens: a cache path re-resolves to the current GEAK_REF, and the runner inside it follows.
     GEAK_ROOT=""
     GEAK_E2E_RUNNER=""
   elif [ ! -e "${_geak_root_canonical}" ]; then
@@ -221,6 +254,14 @@ remove_derived_dotenv_path() {
   done < "$DOTENV"
 }
 
+# In --check-only mode, downgrade post-install verification failures to a
+# warning so report_status can still enumerate what's missing. The caller
+# explicitly asked us NOT to install; failing on the first missing piece
+# defeats the point of check-only.
+verify_die() {
+  if [ "$CHECK_ONLY" -eq 1 ]; then warn "$1"; else die "$1"; fi
+}
+
 ensure_python() {
   python3 --version >/dev/null || die "python3 is required"
   python3 -m pip --version >/dev/null || die "pip is required"
@@ -314,6 +355,224 @@ ensure_moreutils() {
   command -v ts >/dev/null 2>&1 || warn "ts still missing after apt-get install moreutils"
 }
 
+_pip_install_editable() {
+  local root="$1"
+  local label="$2"
+  local extras="${3:-}"
+  if [ ! -d "$root" ]; then
+    if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
+      warn "${label} checkout not found: ${root}"
+      return 1
+    fi
+    die "${label} checkout not found: ${root}"
+  fi
+  if [ "$CHECK_ONLY" -eq 0 ]; then
+    local project_name
+    project_name="$(_project_name_from_pyproject "$root")"
+    if [ -n "$project_name" ] && _local_install_matches_root "$project_name" "$root"; then
+      log "${label} already installed from ${root}; skipping reinstall"
+      return 0
+    fi
+  fi
+  log "ensuring ${label} editable install from ${root}"
+  if [ "$CHECK_ONLY" -eq 0 ]; then
+    local spec="."
+    [ -n "$extras" ] && spec=".[${extras}]"
+    # Do not use bash -lc: login profiles reset PATH (drops venv) and break pip.
+    run sh -c "cd '$root' && python3 -m pip install -q --no-cache-dir --break-system-packages -e '$spec'"
+  fi
+  return 0
+}
+
+_project_name_from_pyproject() {
+  local root="$1"
+  local pyproject="${root%/}/pyproject.toml"
+  [ -f "$pyproject" ] || return 0
+  python3 - "$pyproject" <<'PY' 2>/dev/null || true
+import sys
+path = sys.argv[1]
+try:
+    import tomllib
+except Exception:
+    import tomli as tomllib  # py<3.11 fallback
+with open(path, "rb") as f:
+    data = tomllib.load(f)
+name = (((data.get("project") or {}).get("name")) or "").strip()
+print(name)
+PY
+}
+
+_local_install_matches_root() {
+  local project_name="$1"
+  local root="$2"
+  [ -n "$project_name" ] || return 1
+  python3 - "$project_name" "$root" <<'PY' >/dev/null 2>&1
+import importlib.metadata
+import json
+import os
+import sys
+from urllib.parse import urlparse, unquote
+
+project = sys.argv[1]
+root = os.path.realpath(sys.argv[2])
+try:
+    dist = importlib.metadata.distribution(project)
+except importlib.metadata.PackageNotFoundError:
+    raise SystemExit(1)
+direct = dist.read_text("direct_url.json")
+if not direct:
+    raise SystemExit(1)
+try:
+    payload = json.loads(direct)
+except Exception:
+    raise SystemExit(1)
+url = payload.get("url") or ""
+if not url.startswith("file:"):
+    raise SystemExit(1)
+parsed = urlparse(url)
+installed_root = os.path.realpath(unquote(parsed.path))
+if os.path.normcase(installed_root) != os.path.normcase(root):
+    raise SystemExit(1)
+raise SystemExit(0)
+PY
+}
+
+# Internal extension is opt-in: enabled iff $TRACELENS_INTERNAL_ROOT is set.
+_tracelens_internal_enabled() {
+  [ -n "${TRACELENS_INTERNAL_ROOT:-}" ]
+}
+
+# TraceLens runs only as an optional reference report beside the trace digest
+# (HYPERLOOM_TRACELENS_REPORT; orchestrator/trace_analysis/tracelens/report.py).
+_tracelens_enabled() {
+  case "$(printf '%s' "${HYPERLOOM_TRACELENS_REPORT:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+ensure_tracelens() {
+  if [ -n "${_tracelens_root_was_set:-}" ]; then
+    # Operator override: never auto-clone, but still fail fast when the checkout
+    # is missing OR an incomplete non-git tree (a half-done clone lacking .git),
+    # mirroring the handler/tool completeness check (#722 / PR#789).
+    if [ ! -d "$TRACELENS_ROOT/.git" ]; then
+      if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
+        warn "TraceLens root not found or not a git checkout: $TRACELENS_ROOT"
+      else
+        die "TraceLens root not found or not a git checkout: $TRACELENS_ROOT"
+      fi
+    fi
+  elif [ ! -d "$TRACELENS_ROOT/.git" ]; then
+    if [ "$CHECK_ONLY" -eq 1 ]; then
+      warn "TraceLens checkout missing/incomplete at ${TRACELENS_ROOT} (check-only mode, skipping clone)"
+      _STALE_KEYS+=("TRACELENS_ROOT")
+    elif [ "$DRY_RUN" -eq 1 ]; then
+      [ -e "$TRACELENS_ROOT" ] && log "would: rm -rf ${TRACELENS_ROOT} (incomplete, not a git repo)"
+      log "would: git clone --depth 1 ${TRACELENS_REPO} ${TRACELENS_ROOT}"
+    else
+      # An existing dir without .git is a half-done/incomplete clone (e.g. a
+      # crashed installer). On this installer-managed default path, drop it and
+      # rebuild so it never lingers as an unusable tree that trace_analyze's
+      # self-heal would treat as complete (#722/PR#789) — matches
+      # _ensure_tracelens_checkout, which moves aside and re-clones.
+      if [ -e "$TRACELENS_ROOT" ]; then
+        warn "TraceLens checkout at ${TRACELENS_ROOT} is not a git repo; rebuilding"
+        rm -rf "$TRACELENS_ROOT"
+      fi
+      # Clone AND pin the ref inside a temp sibling, then atomically rename into
+      # place only after everything succeeds. Publishing before the ref pin (or
+      # on a mid-clone crash) would leave an unpinned/half-cloned $TRACELENS_ROOT
+      # that a concurrent reader (trace_analyze self-heal) treats as complete (#722).
+      # Keep this temp-clone+pin+atomic-rename in lockstep with
+      # src/hyperloom/orchestrator/trace_analysis/tracelens_analysis.py
+      # (_ensure_tracelens_checkout).
+      mkdir -p "$(dirname "$TRACELENS_ROOT")"
+      _tl_tmp="$(dirname "$TRACELENS_ROOT")/.$(basename "$TRACELENS_ROOT").clone.$$"
+      rm -rf "$_tl_tmp"
+      if ! git clone --depth 1 "$TRACELENS_REPO" "$_tl_tmp" \
+        || ! git -C "$_tl_tmp" fetch --depth 1 origin "$TRACELENS_REF" \
+        || ! git -C "$_tl_tmp" checkout -q FETCH_HEAD; then
+        rm -rf "$_tl_tmp"
+        die "TraceLens clone/pin to ${TRACELENS_REF} failed; refusing to publish an unpinned checkout at ${TRACELENS_ROOT}"
+      fi
+      mv "$_tl_tmp" "$TRACELENS_ROOT"
+    fi
+  elif [ -z "${_tracelens_root_was_set:-}" ] && [ -d "$TRACELENS_ROOT/.git" ]; then
+    # Existing default checkout: realign to the pinned ref in place.
+    if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+      run git -C "$TRACELENS_ROOT" fetch --depth 1 origin "$TRACELENS_REF"
+      run git -C "$TRACELENS_ROOT" checkout -q FETCH_HEAD
+    elif [ "$DRY_RUN" -eq 1 ]; then
+      log "would: git -C ${TRACELENS_ROOT} fetch --depth 1 origin ${TRACELENS_REF}"
+      log "would: git -C ${TRACELENS_ROOT} checkout -q FETCH_HEAD"
+    fi
+  fi
+  # Internal extension is opt-in via TRACELENS_INTERNAL_ROOT only; no implicit
+  # bundle/default path is probed (keeps internal location out of this repo).
+
+  if [ ! -d "$TRACELENS_ROOT" ]; then
+    if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
+      warn "TraceLens root not found: $TRACELENS_ROOT"
+    else
+      die "TraceLens root not found: $TRACELENS_ROOT"
+    fi
+  fi
+  _pip_install_editable "$TRACELENS_ROOT" "TraceLens (public)" "kernel_source" || {
+    [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ] || die "install AMD-AGI/TraceLens at TRACELENS_ROOT=${TRACELENS_ROOT}"
+  }
+  # TraceLens at this commit fails on pandas 3's string dtype, as rocprof-compute
+  # does (install.sh pins pandas<3 for it too).
+  if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_ONLY" -eq 0 ]; then
+    run python3 -m pip install -q --no-cache-dir --break-system-packages "pandas<3"
+  fi
+
+  if ! _tracelens_internal_enabled; then
+    log "TraceLens-internal: not provided (open-source-only; set TRACELENS_INTERNAL_ROOT to enable)"
+    TRACELENS_INTERNAL_ROOT=""
+    export TRACELENS_ROOT
+    return 0
+  fi
+
+  if [ ! -d "$TRACELENS_INTERNAL_ROOT" ]; then
+    warn "TRACELENS_INTERNAL_ROOT set but not found: $TRACELENS_INTERNAL_ROOT; falling back to open-source-only (provide an existing internal checkout to enable)"
+    TRACELENS_INTERNAL_ROOT=""
+    export TRACELENS_ROOT
+    return 0
+  fi
+  # Editable installation needs writable source for package metadata. Mirror
+  # read-only checkouts before the install-time pip call; runtime analysis only
+  # checks dependencies. write_env_file() preserves the mirror path for later
+  # CLI subprocesses.
+  if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    if ! ( : > "$TRACELENS_INTERNAL_ROOT/.hl_write_test" ) 2>/dev/null; then
+      log "TraceLens-internal root not writable ($TRACELENS_INTERNAL_ROOT); mirroring to $TRACELENS_MIRROR_DIR"
+      mkdir -p "$(dirname "$TRACELENS_MIRROR_DIR")"
+      if [ ! -d "$TRACELENS_MIRROR_DIR" ]; then
+        log "mirroring TraceLens-internal to writable dir (large tree; may take minutes): $TRACELENS_INTERNAL_ROOT -> $TRACELENS_MIRROR_DIR"
+        run cp -r "$TRACELENS_INTERNAL_ROOT" "$TRACELENS_MIRROR_DIR"
+      else
+        log "TraceLens-internal mirror already present: $TRACELENS_MIRROR_DIR"
+      fi
+      TRACELENS_INTERNAL_ROOT="$TRACELENS_MIRROR_DIR"
+      export TRACELENS_INTERNAL_ROOT
+    else
+      rm -f "$TRACELENS_INTERNAL_ROOT/.hl_write_test"
+    fi
+  fi
+  _pip_install_editable "$TRACELENS_INTERNAL_ROOT" "TraceLens-internal"
+  export TRACELENS_ROOT TRACELENS_INTERNAL_ROOT
+  if [ "$DRY_RUN" -eq 0 ]; then
+    # The analysis agent's report step runs through this config-driven CLI.
+    if command -v TraceLens_generate_perf_report_from_config >/dev/null 2>&1; then
+      TraceLens_generate_perf_report_from_config --help >/dev/null
+      log "TraceLens perf CLI verified: TraceLens_generate_perf_report_from_config"
+    else
+      verify_die "TraceLens_generate_perf_report_from_config not found after install (reinstall TraceLens, plus the optional extension if TRACELENS_INTERNAL_ROOT is set)"
+    fi
+  fi
+}
+
 # Write the container-local kernel-agent env file users should source so subsequent CLI calls
 # pick up the upstream gateway URLs.
 write_env_file() {
@@ -382,6 +641,16 @@ write_env_file() {
     # resolves neither URL nor key, so without this line sourcing the file
     # leaves the kernel-agent with no Anthropic credential at all.
     [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && _emit_credential_fallback CLAUDE_CODE_OAUTH_TOKEN "${CLAUDE_CODE_OAUTH_TOKEN}"
+    # Pin TRACELENS_ROOT and TRACELENS_INTERNAL_ROOT to the (possibly
+    # mirrored) values resolved by ensure_tracelens(). This is what lets
+    # setsid nohup python -m hyperloom optimize →
+    # python -m hyperloom.orchestrator.trace_analysis.tracelens_analysis inherit the writable
+    # mirrors instead of falling back to the read-only /path defaults.
+    [ -n "${TRACELENS_ROOT:-}" ] && echo "export TRACELENS_ROOT='${TRACELENS_ROOT}'"
+    if [ -n "${TRACELENS_INTERNAL_ROOT:-}" ]; then
+      echo "export TRACELENS_INTERNAL_ROOT='${TRACELENS_INTERNAL_ROOT}'"
+      echo "export TL_EXTENSION='TraceLens_internal'"
+    fi
     [ -n "${HYPERLOOM_ROOT:-}" ] && echo "export HYPERLOOM_ROOT='${HYPERLOOM_ROOT}'"
     # e2e optimizer ("geak") checkout + runner (GEAK_ROOT / GEAK_E2E_RUNNER),
     # consumed by src/hyperloom/orchestrator/kernel/geak_runner.py.
@@ -491,6 +760,13 @@ write_env_file() {
   remove_dotenv_var SAFE_API_KEY
   remove_dotenv_var AMD_LLM_API_KEY
   remove_dotenv_var LLM_GATEWAY_KEY
+  # A pinned cache path written here would read back as an override after the pin moves. The
+  # kernel-agent env file carries it to the runtime; an operator's own path is left as written.
+  [ -z "${_tracelens_root_was_set:-}" ] && remove_dotenv_var TRACELENS_ROOT
+  if [ -n "${TRACELENS_INTERNAL_ROOT:-}" ]; then
+    upsert_dotenv_var TRACELENS_INTERNAL_ROOT "$TRACELENS_INTERNAL_ROOT"
+    upsert_dotenv_var TL_EXTENSION "TraceLens_internal"
+  fi
   # The runner lives in the GEAK checkout, so it follows GEAK_ROOT out of .env.
   if [ -z "${_geak_root_is_operator_override:-}" ]; then
     remove_dotenv_var GEAK_ROOT
@@ -725,6 +1001,14 @@ ensure_geak_node() {
 }
 
 report_status() {
+  # The optional TraceLens reference report runs through this config-driven CLI.
+  if _tracelens_enabled; then
+    if command -v TraceLens_generate_perf_report_from_config >/dev/null 2>&1; then
+      log "found TraceLens_generate_perf_report_from_config: $(command -v TraceLens_generate_perf_report_from_config)"
+    else
+      warn "TraceLens_generate_perf_report_from_config not found"
+    fi
+  fi
   for tool in git patch; do
     if command -v "$tool" >/dev/null 2>&1; then
       log "found ${tool}: $(command -v "$tool")"
@@ -744,46 +1028,22 @@ report_status() {
   fi
 }
 
-# TraceLens's inference perf report is an optional reference beside the trace
-# digest, run only when HYPERLOOM_TRACELENS_REPORT is true
-# (orchestrator/trace_analysis/tracelens/report.py); nothing else needs it.
-# TraceLens's build fetches its torch CPU requirements from download.pytorch.org.
-ensure_tracelens_report() {
-  local repo="https://github.com/AMD-AGI/TraceLens.git"
-  local ref="a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
-  case "$(printf '%s' "${HYPERLOOM_TRACELENS_REPORT:-}" | tr '[:upper:]' '[:lower:]')" in
-    1|true|yes|on) ;;
-    *) return 0 ;;
-  esac
-  # The installed version ends in +g<short sha> of the commit it was built from.
-  if python3 -m pip show TraceLens 2>/dev/null | grep -q "^Version: .*+g${ref:0:7}"; then
-    log "TraceLens ${ref:0:7} already installed"
-    return 0
-  fi
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    warn "TraceLens ${ref:0:7} is not installed; the optional TraceLens report is unavailable"
-    return 0
-  fi
-  # TraceLens at this commit fails on pandas 3's string dtype, as rocprof-compute
-  # does (install.sh pins pandas<3 for it too).
-  run python3 -m pip install -q --no-cache-dir --break-system-packages "TraceLens @ git+${repo}@${ref}" "pandas<3" \
-    || warn "TraceLens install failed; the optional TraceLens report is unavailable"
-}
-
 install_kernel_tools() {
   ensure_python
   ensure_patch_tools
   ensure_moreutils
+  # TraceLens / GEAK clones run under the install lock install.sh holds.
+  if _tracelens_enabled; then
+    ensure_tracelens
+  fi
   ensure_claude_cli
   ensure_geak_node
   _geak_codex_bin="$(_resolve_geak_codex_bin)"
 
   # The GEAK e2e whole-pipeline optimizer is always installed; whether it is
   # used at runtime is decided per-session via KERNEL_OPT_BACKEND_ORDER.
-  # The GEAK clone runs under the install lock install.sh holds.
   ensure_geak
-  _prune_dep_cache "GEAK"
-  ensure_tracelens_report
+  _prune_dep_cache "TraceLens" "GEAK"
   write_env_file
 
   report_status

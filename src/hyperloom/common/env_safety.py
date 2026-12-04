@@ -290,6 +290,8 @@ KERNEL_AGENT_ENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         # install.sh never writes the OpenAI side itself, but the URL and key are already accepted from an
         # operator-supplied env file; the header that authenticates the same endpoint is read on the same terms.
         "OPENAI_CUSTOM_HEADERS",
+        "TRACELENS_INTERNAL_ROOT",
+        "TRACELENS_ROOT",
         "USER_DATA_PATH",
         *_RUNTIME_PATH_ENV_NAMES,
     }

@@ -428,6 +428,8 @@ omit = [
     "src/hyperloom/orchestrator/actions/executors/serving/_multi_node_server_lifecycle.py",
     "src/hyperloom/orchestrator/actions/executors/_multi_node_env.py",
     # Kernel tools that need real traces or a live framework install.
+    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_analysis.py",
+    "src/hyperloom/orchestrator/trace_analysis/tracelens/tracelens_skill_runner.py",
     "src/hyperloom/orchestrator/kernel/apply_kernel_patch.py",
     "src/hyperloom/orchestrator/kernel/patch_restore.py",
     "src/hyperloom/orchestrator/kernel/patch_snapshot.py",
@@ -648,6 +650,7 @@ extend-exclude = [
     "_audit_artifacts",
     "build",
     ".venv",
+    "TraceLens-internal",
     "InferenceX",
     # Local-wiki resources and example drivers are not source whose style this
     # repository owns.
