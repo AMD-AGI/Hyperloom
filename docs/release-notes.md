@@ -48,6 +48,19 @@ it.
   its call, so each compaction summarized only the previous summary and
   rewrote the cached conversation on every step. A compaction, still at 25%
   of the model's window, now summarizes everything after the system prompt.
+- **AgentX P50 interactivity also guards decode speed.** A candidate whose
+  P50 decode speed per user, `1000 / tpot_p50_ms`, falls more than the guard
+  band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%) below its parent's is refused
+  as `decode_speed_regressed`, in a multi-branch and a single-lineage session
+  alike. The objective counts the time to first token, so a faster prefill
+  could pay for slower decode and still clear the bar. A multi-branch
+  judgement records `decode_speed_p50` and `tpot_p50_ms`, and a root test
+  without `tpot_p50_ms` sets no baseline. Each step holds the band against
+  its parent only, so a candidate is also refused as `decode_speed_below_root`
+  when its decode speed falls more than a fixed 5% below the root's baseline,
+  however many steps each inside the band led there; the noise band does not
+  widen that 5%. `total_token_throughput` sessions are unchanged. See
+  [Upgrade](reference/upgrade.md).
 - **A multi-branch session's Codex specialists keep their conversation.**
   A `codex` specialist ran `codex exec`: one prompt per launch, so it was
   never woken with what arrived for its branch, never resumed, and its
