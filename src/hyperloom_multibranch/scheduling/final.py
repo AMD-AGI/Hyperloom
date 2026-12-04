@@ -68,6 +68,7 @@ from hyperloom_common.jsonio import read_json_strict
 from hyperloom_multibranch.contracts.gate import NotMeasured
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord, BranchProgress
+from hyperloom_multibranch.contracts.close_report import exports_pending
 from hyperloom_multibranch.contracts.repo import ExperimentRepo
 from hyperloom_multibranch.contracts.toolbox import RequestRejected, TestWithdrawn
 from hyperloom_multibranch.blackboard.changes import same_recipe
@@ -544,10 +545,12 @@ def sweep_tests_at_once(settings: RunSettings) -> int:
 
 def sweep_unfinished(layout: SessionLayout, settings: RunSettings) -> bool:
     """Whether the session in ``layout`` closed after a FINAL that chose, asked for a conc sweep, and that sweep has
-    not run its course; a session that ended before FINAL chose is finished first."""
+    not run its course; a session that ended before FINAL chose, or was killed while CLOSE exported, is finished
+    first."""
     if not (settings.conc_sweep and layout.report.is_file()):
         return False
-    if not (read_json_strict(layout.report, require_dict=True).get("final") or {}).get("chosen"):
+    report = read_json_strict(layout.report, require_dict=True)
+    if exports_pending(report) or not (report.get("final") or {}).get("chosen"):
         return False
     summary = read_summary(layout.reports)
     return summary is None or summary["status"] not in SETTLED

@@ -109,12 +109,14 @@ settings and the frontier policy its manifest holds, the branches its roster and
 manifest. It
 creates no session directory, so it cannot start one. It carries the stop reason that session ended with, which is
 also what its exit code says: a session that did not run its course stays a failed session however FINAL goes. A
-session that was killed with its machine wrote no report at all; it ends for ``killed``, and so fails too. The
+session killed before its stop ended wrote no report at all; it ends for ``killed``, and so fails too. One killed while
+CLOSE exported left the report CLOSE writes before its exports (``exports_status`` ``pending``): it keeps the stop
+reason that report records, and FINAL runs again whatever it chose the first time. The
 search tree the session's own CLOSE archived is left as it was. It is refused with exit code 2, having written
 nothing, when the directory is no session that ran, was written by another tree than this one, committed no
-root or already chose in FINAL, and with exit code 3, having written nothing, when the session is still
-running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this environment -- or
-another run over it holds its lock file.
+root or already chose in FINAL and made or failed its exports, and with exit code 3, having written nothing, when the
+session is still running -- any process ``MB-pids.jsonl`` records, the scheduler included, still alive in this
+environment -- or another run over it holds its lock file.
 ``run --resume SESSION_DIR`` continues such a session on its manifest's settings and no option but ``-v`` and
 ``--launch-info-file``: no PRELUDE,
 new branches on the integration head, the deadline moved by the time it was down. It is refused, holds the lock and
@@ -157,9 +159,9 @@ from hyperloom_multibranch.cli_options import (
     refuse_options_beside_resume,
     settings_from,
 )
-from hyperloom_multibranch.scheduling.close import SessionBusy
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
+from hyperloom_multibranch.scheduling.close import SessionBusy, session_closed
 from hyperloom.orchestrator.conc_sweep.report import SETTLED
 from hyperloom_multibranch.scheduling.final import FrozenBaseUnusable, sweep_plan, write_skipped
 from hyperloom_multibranch.scheduling.hosted_peers import PinnedToolboxInputs, load_hosted_peers, local_grant_peers
@@ -365,6 +367,15 @@ async def sweep_closed(
     host = SessionHost(layout, ProcessRegistry(layout.pids, clock), clock)
     session = Session(settings, peer_factory, host, services, test_points=plan.test_points(settings.workload))
     return await session.conc_sweep(plan, deadline_unix)
+
+
+def _closed_session(session_dir: Path) -> SessionLayout:
+    """The session ``conc-sweep`` is given; raises ValueError unless its CLOSE ended."""
+
+    layout = SessionLayout(session_dir)
+    if not session_closed(layout):
+        raise ValueError(f"{session_dir} holds no closed multi-branch session; finish it with final-only first")
+    return layout
 
 
 def conc_sweep(
@@ -700,7 +711,7 @@ def main(argv: list[str] | None = None) -> int:
     persisted = grant = swept = None
     try:
         if args.command == CONC_SWEEP_COMMAND:
-            swept = SessionLayout(args.session_dir)
+            swept = _closed_session(args.session_dir)
             settings = _with_sweep_options(
                 read_manifest(swept.manifest).settings, args.conc_sweep_concs, args.conc_sweep_parallel
             )

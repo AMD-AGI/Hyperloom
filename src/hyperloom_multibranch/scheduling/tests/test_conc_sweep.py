@@ -277,6 +277,16 @@ def test_a_closed_session_whose_sweep_did_not_settle_is_swept_again(tmp_path: Pa
     assert not final.sweep_unfinished(layout, replace(_settings(), conc_sweep=False))
 
 
+def test_a_session_killed_while_close_exported_is_not_swept_until_it_is_finished(tmp_path: Path):
+    layout = _layout(tmp_path)
+    report = json.loads(layout.report.read_text())
+    layout.report.write_text(json.dumps({**report, "exports_status": "pending"}))
+
+    assert not final.sweep_unfinished(layout, _settings())
+    layout.report.write_text(json.dumps({**report, "exports_status": "failed"}))
+    assert final.sweep_unfinished(layout, _settings()), "a CLOSE whose exports failed still closed the session"
+
+
 @pytest.mark.parametrize(
     ("stop", "held", "swept"),
     [
