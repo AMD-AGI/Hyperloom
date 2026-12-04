@@ -93,6 +93,7 @@ from hyperloom_multibranch.scheduling.budget import (
     MB_SECONDS_PER_HOUR,
     FinalWork,
 )
+from hyperloom_multibranch.scheduling.close import session_closed
 from hyperloom_multibranch.scheduling.final import sweep_unfinished
 from hyperloom.orchestrator.conc_sweep.report import read_summary
 from hyperloom_multibranch.scheduling.launch_isolation import launch_isolation
@@ -792,7 +793,8 @@ def prelude_landed(root: Path) -> bool:
 
 
 def reported_stop_reason(root: Path) -> str | None:
-    """The stop reason the CLOSE of the session in ``root`` reported, ``None`` when it wrote no report."""
+    """The stop reason the CLOSE of the session in ``root`` reported, ``None`` when it wrote no report. A session
+    killed while CLOSE exported reported one too: its report is written once its stop ended."""
 
     try:
         text = SessionLayout(root).report.read_text(encoding=_ENCODING)
@@ -823,7 +825,7 @@ def swept_session(spec: CampaignSpec) -> SessionLayout:
     if not resolved.is_relative_to(root) or resolved == root:
         raise HostedRefused(f"conc_sweep.session_dir {named} is not below the run's workspace {root}")
     layout = SessionLayout(resolved)
-    if not (layout.manifest.is_file() and layout.report.is_file()):
+    if not (layout.manifest.is_file() and session_closed(layout)):
         raise HostedRefused(f"conc_sweep.session_dir {named} holds no closed multi-branch session")
     return layout
 

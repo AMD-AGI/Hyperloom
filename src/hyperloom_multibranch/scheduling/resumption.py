@@ -41,8 +41,8 @@ RESUME_READER = "resume-check"
 class PersistedRun:
     """A session directory that ended without FINAL, as
     :meth:`~hyperloom_multibranch.scheduling.lifecycle.Session.finish` takes it again; ``ended`` is the stop reason
-    that session reported, or :data:`SessionStopReason.KILLED` when it was killed before it could report one, and the
-    second report carries it."""
+    that session reported, or :data:`SessionStopReason.KILLED` when it was killed before its stop ended and so
+    reported none, and the second report carries it."""
 
     layout: SessionLayout
     settings: RunSettings
@@ -60,7 +60,7 @@ async def recorded_baseline(blackboard: LocalBlackboard) -> BaselineRecord | Non
 
 def persisted_run(root: Path) -> PersistedRun:
     """The session in ``root``, read back from what the session manifest and CLOSE left there, or from what
-    a session that was killed left without a CLOSE; raises ValueError naming what keeps FINAL from running over it,
+    a session that was killed left with no report or with the one CLOSE writes before its exports; raises ValueError naming what keeps FINAL from running over it,
     another tree having written it included (:func:`refuse_other_tree`). Creates nothing. Blocks."""
 
     if not root.is_dir():

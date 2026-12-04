@@ -69,8 +69,9 @@ class SessionStopReason(str, Enum):
     REVIEW_REJECTED = "review_rejected"
     #: The session raised an error it does not handle; CLOSE still runs before it propagates.
     ABORTED = "aborted"
-    #: The session was killed with the machine it ran on, so it never closed and wrote no report; only the emergency
-    #: ``final-only`` recovery reports it, and finishing a dead session does not make it one that ran its course.
+    #: The session was killed before its orderly stop ended, so it wrote no report; only the emergency ``final-only``
+    #: recovery reports it, and finishing a dead session does not make it one that ran its course. A session killed
+    #: later, while CLOSE exported, left a report and keeps the reason it stopped for.
     KILLED = "killed"
     #: A restart of a hosted run, which its host starts again after a preemption, ran FINAL over a session an earlier
     #: start left before FINAL and FINAL chose a commit: the run finished, after a restart, and counts as one that ran

@@ -64,13 +64,15 @@ def test_a_closed_session_below_the_runs_workspace_is_swept_by_the_directory_it_
         (lambda data, outside: outside, "is not below the run's workspace"),
         (lambda data, outside: data / "link", "is not below the run's workspace"),
         (lambda data, outside: data / "Model" / "empty", "holds no closed multi-branch session"),
+        (lambda data, outside: data / "Model" / "exporting", "holds no closed multi-branch session"),
     ],
-    ids=["outside", "a link out of the workspace", "not closed"],
+    ids=["outside", "a link out of the workspace", "not closed", "killed while CLOSE exported"],
 )
 def test_a_session_dir_outside_the_runs_workspace_or_not_closed_is_refused(
     user_data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, named, message: str
 ):
     (user_data / "Model" / "empty").mkdir(parents=True)
+    _closed(user_data / "Model" / "exporting").report.write_text('{"exports_status": "pending"}')
     outside = _closed(tmp_path / "elsewhere" / "MB-2").root
     (user_data / "link").symlink_to(outside)
     monkeypatch.setenv("USER_DATA_PATH", str(user_data))
