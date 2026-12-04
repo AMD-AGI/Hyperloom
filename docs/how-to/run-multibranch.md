@@ -10,7 +10,9 @@ myst:
 session: PRELUDE, EXPLORE, FINAL and CLOSE; `run --resume SESSION_DIR` continues one that stopped before FINAL (see
 [Resuming a stopped session](#resuming-a-stopped-session)). The other subcommands are `review` (see
 [Review the agent map](multibranch-review-gate.md)), `final-only SESSION_DIR` (emergency FINAL and CLOSE over a
-session that ended before FINAL) and `hosted run` (a session a host injects, measured in the grant's sandboxes or, when
+session that ended before FINAL), `rebuild-reports --session-dir SESSION_DIR` (the breakdown and the report of a
+session killed before CLOSE ended, rebuilt without a GPU; see
+[Rebuilding the reports of a killed session](#rebuilding-the-reports-of-a-killed-session)) and `hosted run` (a session a host injects, measured in the grant's sandboxes or, when
 its spec says `placement.measurement: local`, on the app container's own cards; see
 [Run hosted multi-branch on a new cluster](hosted-multibranch-new-cluster.md)).
 
@@ -302,6 +304,61 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
+
+## Rebuilding the reports of a killed session
+
+A session killed before CLOSE ended leaves no `session_breakdown.json`, and one killed before its stop ended no
+`MB-report.json` either, although its baseline, its tests and its branches are all on disk.
+`rebuild-reports --session-dir SESSION_DIR` builds both from what the directory holds: the blackboard, read as an
+observer, `MB-manifest.json`, the decision log, the merge log and the report, if there is one.
+
+```bash
+hyperloom-multibranch rebuild-reports --session-dir /mnt/shared/hyperloom/model/MB-20260101T000000Z-0a1b2c3d
+hyperloom session breakdown --session-dir /mnt/shared/hyperloom/model/MB-20260101T000000Z-0a1b2c3d   # the same
+```
+
+It differs from `final-only`, which is still the way to finish such a session:
+
+| | `final-only SESSION_DIR` | `rebuild-reports --session-dir SESSION_DIR` |
+|---|---|---|
+| Needs | the session's environment, its cards and the tree that wrote it | the directory; no GPU, no image or knowledge-base variable |
+| Runs | FINAL's validation tests, then CLOSE and its exports | nothing: no toolbox, no test, no LLM call |
+| Writes outside the directory | the Recipe KB write-back, the Experience KB, the RSI archive | nothing |
+| Leaves the session | closed | as unclosed as it was |
+| A session another tree wrote | refused | read, and the report names both builds |
+
+- **What it writes.** By default `MB-reports/session_breakdown.json`, and for a session whose CLOSE did not end
+  `MB-reports/MB-report.json` and `MB-report.md`, under the session's lock file. `--output FILE` writes the breakdown
+  to `FILE` and nothing into the session directory; `--dry-run` writes nothing; `--print` also prints the breakdown.
+  The command prints the file it wrote and a one-line summary.
+- **The breakdown** is the document CLOSE builds, from the same builder, with these differences: `exported_at_utc` is
+  when it was rebuilt; `close.kb_write_back` and every step of `close.knowledge` have status `skipped` and the reason
+  `rebuilt offline from the session directory: CLOSE's exports were not made`, which is how a reader tells a rebuilt
+  breakdown from CLOSE's; `metadata.session.image` and `node_name` are `null`, as only the process that ran the
+  session was given them (`claw_session_id` and `code_revision` come from the manifest). `conc_sweep_summary` is
+  carried when the session's sweep left its summary. The dashboard is not rebuilt.
+- **The report** of a session that left none says `stop_reason: killed`, `final: null`, `exports_status: pending` and
+  `exports: null`, which is what `final-only`, `run --resume` and a hosted restart already take such a session for,
+  so they treat the directory as they did before the rebuild. A report CLOSE wrote before its exports (`pending`) keeps
+  its stop reason, error, final choice and stop outcome. Either gains a `rebuilt` object, which only a rebuilt report
+  has: `at`, `by` and `session_written_by` (the package version and commit of the rebuilding build and of the one
+  that wrote the session), `breakdown`, `recorded` (the stop reason, the error and their source, `close_phase` or
+  `session_stop`, when the decision log holds the stop a session with no report had begun, else `null`) and
+  `unreported_final_choice` (the candidate FINAL chose when the session was killed before any report recorded its
+  checks, else `null`; `final` stays `null` because the concurrency sweep reads a choice with its checks, and
+  `final-only` chooses again). The report of a session whose CLOSE ended (`finished` or `failed`) is left as it is.
+- **Refusals (exit 2, nothing written):** `SESSION_DIR` is not a directory or holds no `MB-manifest.json` that
+  reads; its report or decision log does not say how it ended; and, when writing into the session directory, a
+  process the session recorded still runs on this machine, its CLOSE ended and wrote a breakdown (which records a
+  write-back and knowledge steps a rebuild would lose; use `--output`), or the session's lock file is held. Exit 1
+  when the blackboard or the chosen commit's recipe cannot be read.
+- **Limits.** Whether a session still runs is known only on the machine it runs on: on shared storage, rebuilding
+  into the directory of a session that runs on another machine writes a `killed` report beside it, which its own
+  CLOSE later replaces; use `--output` when unsure. The blackboard and the manifest are a session's own resume data,
+  with no compatibility promise across builds: a row this build cannot read is skipped with a warning, so a session
+  another build wrote may rebuild with less than it recorded, and a manifest this build cannot read is refused.
+  Nothing is published: the final recipe of a rebuilt session is not in the Recipe KB and its search tree is not in
+  the RSI archive until `final-only` finishes it.
 
 ## Concurrency sweep after CLOSE
 

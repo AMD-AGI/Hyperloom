@@ -794,6 +794,18 @@ All three paths share the same builder
 (`hyperloom.inference_optimizer.breakdown.build`), so the output is identical
 regardless of producer.
 
+A multi-branch session's breakdown (`schema_version` `multibranch-2`) is
+written by its CLOSE into `MB-reports/`. For a session killed before CLOSE
+ended, the same command, or `hyperloom-multibranch rebuild-reports`, rebuilds
+it from the session directory with the builder CLOSE uses. A rebuilt
+breakdown differs from CLOSE's in that `close.kb_write_back` and every step
+of `close.knowledge` are `skipped` with the reason
+`rebuilt offline from the session directory: CLOSE's exports were not made`,
+`metadata.session.image` and `node_name` are `null`, `close.final` and
+`close.selection` are empty unless a report recorded FINAL's choice, and
+`exported_at_utc` is the time of the rebuild. See
+[Rebuilding the reports of a killed session](../how-to/run-multibranch.md#rebuilding-the-reports-of-a-killed-session).
+
 ---
 
 ## Stability guarantee
