@@ -22,6 +22,17 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A hosted result carries aiperf's diagnostic exports gzipped.** The
+  runner replaces `server_metrics_export.json` and
+  `profile_export_aiperf_timeslices.csv` / `.json` in each round's
+  `aiperf_artifacts/` with `<name>.gz` (gzip level 6) after the test, and with
+  it the round's KV telemetry, has ended and before the output is listed and
+  signed, so the manifest lists the `.gz` files. Nothing on the host reads
+  these exports; they were most of a large result's bytes and the part whose
+  download was cut on a slow link. `profile_export.jsonl`,
+  `profile_export_aiperf.json` and `logs/aiperf.log` are unchanged, and
+  results signed before this change verify as before. Read a gzipped export
+  with `gzip -dc` or `zcat`.
 - **A multi-branch session can run on the DeepSeek Harness.**
   `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
   it ignored: `claude` or `codex` pins the specialists' CLI instead of the
