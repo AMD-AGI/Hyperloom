@@ -434,10 +434,10 @@ def _vllm_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
 
 
 def _atom_annotation(user: LaunchDelta, base: BaseLaunch) -> LaunchDelta:
-    # Neither --mark-trace nor ATOM_PROFILER_MORE: the first writes a capture trace for every captured batch size at
-    # boot (two hours on DeepSeek-V4.1-Flash), and the second's stacks and memory stall a replay that runs on through
-    # the window.
-    return LaunchDelta(env_set={_ATOM_ANNOTATION_ENV: "1"})
+    # Only the light knobs: --mark-trace writes a capture trace for every captured batch size at boot (two hours on
+    # DeepSeek-V4.1-Flash), and ATOM_PROFILER_MORE's stacks and memory stall a replay that runs on through the window.
+    # ATOM before v0.1.7 ignores ATOM_PROFILER_RECORD_SHAPES and records no shapes.
+    return LaunchDelta(env_set={_ATOM_ANNOTATION_ENV: "1", "ATOM_PROFILER_RECORD_SHAPES": "1"})
 
 
 class _AgentxProfileSpelling(NamedTuple):
