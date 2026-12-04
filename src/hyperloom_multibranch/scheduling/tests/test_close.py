@@ -62,6 +62,7 @@ from hyperloom_multibranch.blackboard.tests.sessions import METRIC, scripted_ses
 from hyperloom_multibranch.scheduling.close import (
     CloseReport,
     Closer,
+    SessionBusy,
     ended_before_final,
     report_document,
     report_markdown,
@@ -674,7 +675,7 @@ def test_a_session_killed_before_it_could_close_ended_killed(layout: SessionLayo
 
 
 def test_a_session_whose_processes_still_run_here_is_refused(layout: SessionLayout) -> None:
-    with pytest.raises(ValueError, match=f"still running as .{os.getpid()}."):
+    with pytest.raises(SessionBusy, match=f"still running as .{os.getpid()}."):
         ended_before_final(_recorded(layout, _this_process(SCHEDULER_BRANCH)))
 
 
@@ -683,7 +684,7 @@ def test_a_closed_session_a_process_of_outlived_its_report_is_refused(layout: Se
 
     closed = _written(layout, SessionStopReason.TIME_EXHAUSTED, None)
 
-    with pytest.raises(ValueError, match=f"still running as .{os.getpid()}."):
+    with pytest.raises(SessionBusy, match=f"still running as .{os.getpid()}."):
         ended_before_final(_recorded(closed, _this_process("b01")))
 
 
