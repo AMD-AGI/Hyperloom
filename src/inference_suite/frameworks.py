@@ -31,6 +31,17 @@ class Cookbook(Enum):
     ATOM_CATALOG = "atom_catalog"
 
 
+class DraftSpelling(Enum):
+    """How a server's argv names its speculative draft, which the recipe layer reads as InferenceX reads it."""
+
+    #: ``--speculative-algorithm`` and the step or token flags of that algorithm.
+    ALGORITHM_FLAGS = "algorithm_flags"
+    #: One ``--speculative-config`` JSON object.
+    SPECULATIVE_CONFIG = "speculative_config"
+    #: ``--method`` beside its token count and draft model flags.
+    METHOD_FLAGS = "method_flags"
+
+
 class FrameworkKind(str, Enum):
     #: Runs an OpenAI-compatible server that a load client drives.
     SERVING = "serving"
@@ -198,7 +209,8 @@ class FrameworkFacts:
     profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
     verification, under which InferenceX simulates no acceptance.
     ``repo`` is the repository its releases are tagged in, ``None`` when none is read. ``cookbook`` is where its
-    project publishes launches, ``None`` when it publishes none.
+    project publishes launches, ``None`` when it publishes none. ``draft_spelling`` is how its argv names a
+    speculative draft, ``None`` when it drafts none InferenceX reads.
     """
 
     kind: FrameworkKind
@@ -219,6 +231,7 @@ class FrameworkFacts:
     adaptive_verification: bool = False
     repo: str | None = None
     cookbook: Cookbook | None = None
+    draft_spelling: DraftSpelling | None = None
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -352,6 +365,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ),
         repo="https://github.com/sgl-project/sglang",
         cookbook=Cookbook.SGLANG_COOKBOOK,
+        draft_spelling=DraftSpelling.ALGORITHM_FLAGS,
     ),
     Framework.VLLM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -373,6 +387,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         adaptive_verification=True,
         repo="https://github.com/vllm-project/vllm",
         cookbook=Cookbook.VLLM_RECIPES,
+        draft_spelling=DraftSpelling.SPECULATIVE_CONFIG,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -390,6 +405,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         profiler=ServerProfiler(dir_flag="--torch-profiler-dir", timeout_env="ATOM_PROFILER_TIMEOUT"),
         repo="https://github.com/ROCm/ATOM",
         cookbook=Cookbook.ATOM_CATALOG,
+        draft_spelling=DraftSpelling.METHOD_FLAGS,
     ),
     Framework.LLAMACPP: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -426,6 +442,7 @@ __all__ = [
     "ContextLengthFlag",
     "Cookbook",
     "DataParallelFlag",
+    "DraftSpelling",
     "ExpertParallelFlag",
     "Framework",
     "FrameworkFacts",
