@@ -22,6 +22,14 @@ model (its requests are booked on the session's ledger, within the
 multi-branch tool's report takes `non-llm`, as its TraceLens tool did: no model
 session per profile.
 
+On vLLM the `agent` route writes TraceLens's deterministic fallback
+`analysis.md`, not the model's analysis: vLLM writes no graph-capture traces, so
+most decode kernel time stays under its graph launches, and TraceLens skips the
+model when more than 10% of the kernel time is graph replay it cannot split.
+That report keeps each kernel's name, time and share, without shapes, launcher
+or efficiency. SGLang writes graph-capture traces beside its profile, and ATOM
+too; the report passes them to TraceLens.
+
 **GEAK.** GEAK looks for TraceLens's files under the session's `kernel-agent/`
 directory when it starts: with `analysis.md` there its profiler builds its first
 Top-N from it, and its architect reads the newest `kernel_candidates.json` as a
