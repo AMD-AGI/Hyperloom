@@ -59,9 +59,9 @@ def forge_loop_prompts(monkeypatch):
 # lever_cheap_sweeps.md and friends). That last one moved every hash even
 # though only ck/hip/triton prompts.py changed, because the two cards every
 # backend is pointed at live in the shared prompt_utils.py preamble.
-# The intellikit backend's removal moved only aiter's hash: its prompt listed
-# `languages/asm/` in the language-folder routing, and that folder went with the
-# backend (diffed: one line changed, nothing else).
+# Removing a former assembly-language backend moved only aiter's hash: its prompt
+# listed `languages/asm/` in the language-folder routing, and that folder went
+# with the backend (diffed: one line changed, nothing else).
 # The token-efficiency pass moved aiter/ck/hip/triton and nothing else. Two
 # edits, both diffed line by line against the previous rendering: the four
 # prompts stopped naming `build`/`test`/`bench`/`pmc`/`registers` as tools --

@@ -54,7 +54,6 @@ from hyperloom.contracts.measurement import (
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom.hosted.mcp_server import McpServer, McpServerConfig
 from hyperloom.measure.runner.native.server_options import OptionInventory, ServerOption, write_inventory
-from hyperloom.measure.versions import socket_versions
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
 from hyperloom_multibranch.contracts.fork import AdmissionStatus, ForkAdmission, ForkRequest, RepairRequest
 from hyperloom_multibranch.contracts.gate import RegressionOutcome
@@ -713,7 +712,7 @@ async def test_a_session_runs_every_phase_and_leaves_nothing_behind(tmp_path: Pa
     assert fingerprint.policy_versions[LESSONS_KEY] == ""
     [policy] = [row for row in _decisions(stage) if row["kind"] == "prelude" and row["reason"] == "scheduling policy"]
     assert policy["detail"] == {"values": dict(SCHEDULING_POLICY)}
-    assert dict(fingerprint.sockets) == socket_versions()
+    assert not fingerprint.sockets
     assert dict(fingerprint.prompt_versions) == prompt_versions()
 
     fix, queued_fix = await stage.repo.head("b03"), await stage.repo.head("b04")

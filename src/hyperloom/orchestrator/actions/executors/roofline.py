@@ -609,19 +609,16 @@ def _analysis_payload(task_params: dict[str, Any], *, trace_path: str, framework
     """Build the trace_analyze request for the adopted trace.
 
     The arm is named explicitly so neither the snapshot's ceiling precision nor the recorded workload relies on a
-    transient current_best inference. Each roofline writes its own report so the PRELUDE baseline snapshot is never
-    overwritten: prelude keeps the default file, close_post_opt the "after" file, every other reason a rolling one.
+    transient current_best inference. The PRELUDE roofline keeps the default report file and every later one writes a
+    rolling file, so the baseline snapshot is never overwritten.
     """
     reason = str(task_params.get("reason") or "")
     payload: dict[str, Any] = {"trace_input": str(trace_path), "framework": framework}
     if task_params.get("workspace_path") not in (None, ""):
         payload["workspace_path"] = task_params["workspace_path"]
     payload["roofline_arm"] = roofline_arm(reason)
-    output_name = {"prelude_initial": "", "close_post_opt": "kernel_roofline_opt.json"}.get(
-        reason, "kernel_roofline_current.json"
-    )
-    if output_name:
-        payload["roofline_output_name"] = output_name
+    if reason != "prelude_initial":
+        payload["roofline_output_name"] = "kernel_roofline_current.json"
     return payload
 
 
@@ -1078,7 +1075,6 @@ class RooflineExecutor:
         self.shared_state.last_profile_status = status
         self.shared_state.record_profile_workload(profile.params, arm=analysis.payload["roofline_arm"])
         self.shared_state.record_trace_analyze(analysis.payload, analysis.result)
-        self.shared_state.roofline_runtime_sec = max(self.shared_state.roofline_runtime_sec, time.monotonic() - started)
         cached = self.shared_state.last_trace_analyze or {}
         _hand_pd_profile_to_geak(
             Path(ctx.extra["session_dir"]) / GEAK_PROFILE_TRACE_DIR / ctx.task.task_id,

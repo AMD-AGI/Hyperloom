@@ -89,7 +89,7 @@ def _stopped(record: TestRecord, ruling: AgentxCheckpointRuling = STOPPED) -> Te
 
 async def test_a_candidate_the_checkpoint_stopped_regresses_on_its_partial_gain_and_records_no_value() -> None:
     record = _stopped(TestRecord(request("r1", _intent())))
-    judged = await AgentXRule(P50).first(record, {GRADED_INTVTY_P50: 100.0})
+    judged = await AgentXRule(P50).first(record, {GRADED_INTVTY_P50: 100.0}, {})
     assert (judged.verdict, judged.refused_by, judged.gain_pct) == (Verdict.REGRESSED, (CHECKPOINT_TRAILED,), -10.0)
     assert judged.recorded_value == {} and judged.accuracy is AccuracyVerdict.NOT_MEASURED
     assert partial_window(judged) and not partial_window(judgement(5.0, ("r2",)))

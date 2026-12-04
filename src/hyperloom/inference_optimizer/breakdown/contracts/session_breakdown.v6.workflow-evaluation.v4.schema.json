@@ -36,7 +36,7 @@
               "const": "hyperloom.workflow_evaluation.v4"
             },
             "contract_digest": {
-              "const": "e0554a629a1527d6b5e88c253540d14395a6160c7734a0866d3a576ecc411e88"
+              "const": "85d2c5564e1dc82e62ab2cec6979ae0c9503f61bd2b3cab45e2f14b32f08da05"
             },
             "run_flags": {
               "type": "object",
