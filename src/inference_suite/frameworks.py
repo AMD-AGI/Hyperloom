@@ -270,7 +270,8 @@ class FrameworkFacts:
     aliased_options: tuple[tuple[str, ...], ...] = ()
 
     def round_flags(self) -> tuple[str, ...]:
-        """The flags a round sets whatever its layers say: the guard's, and the runner's metrics flag."""
+        """The flags the runner owns on a round, which no layer may set: the guard's, which every round sets, and the
+        metrics flag, which a round sets when it scrapes ``/metrics``."""
         guarded = self.server_flags.guarded() if self.server_flags is not None else ()
         return (*guarded, *((self.metrics_flag,) if self.metrics_flag else ()))
 
