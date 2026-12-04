@@ -331,9 +331,10 @@ variables, report fields and defaults move; see the
 - **The concurrency sweep runs after the session closes, on the recipe's own
   points.** Once CLOSE has run, `hyperloom optimize` sweeps the baseline and
   the optimized launch over the concurrencies of the InferenceX arm the base
-  was taken from, with `--conc` among them, writes
-  `reports/conc_sweep_summary.json`, `conc_sweep_raw.csv` and
-  `conc_sweep_curve.png` after every point, and points `final.json` at them.
+  was taken from, with `--conc` among them, rewrites
+  `reports/conc_sweep_summary.json` and `conc_sweep_raw.csv` after every point,
+  draws `conc_sweep_curve.png` when the sweep ends, and points `final.json` at
+  them.
   `hyperloom conc-sweep SESSION_DIR` runs the same sweep on a closed session
   (exit 0 when it settled, 1 otherwise, 2 when another process holds the
   session), and a later run measures only the points still missing.
@@ -1224,9 +1225,8 @@ variables, report fields and defaults move; see the
   quarantines its node. The next attempt waits (60, 120, 240 s) and may run on
   the same node; it avoids that node only after two refusals there in a row.
   Failures of the image, the platform or a shared service
-  (`framework_version_mismatch`, `sandbox_create_failed`, `hub_rate_limited`,
-  `sandbox_acquire_timeout`, `hf_cache_permission`,
-  `result_download_incomplete`) no longer make the retry avoid the node. A
+  (`sandbox_create_failed`, `hub_rate_limited`, `result_download_incomplete`)
+  no longer make the retry avoid the node. A
   node-held failure makes only the next attempt avoid its node. Before, every
   earlier failed attempt's node stayed in the avoid list for the rest of the
   test, so where the platform treats avoided nodes as a hard exclusion a
@@ -1436,9 +1436,8 @@ variables, report fields and defaults move; see the
   `hosted/control/stop.json` stop request the Coordinator read.
   `HYPERLOOM_EVENTS_DIR` and `HYPERLOOM_MCP_HOST` / `_PORT` / `_TOKEN` are no
   longer read or checked, and are still removed from the environment of every
-  child. `optimize --session-dir` stays. `options.conc_sweep` is no longer
-  part of the spec (it is ignored like any unknown field); a multi-branch run
-  takes its sweep switch from `multibranch.conc_sweep`.
+  child. `optimize --session-dir` stays. A multi-branch run takes its sweep
+  switch from `multibranch.conc_sweep`.
 
 - **The trace analysis drops the outputs of the retired per-kernel dispatch,
   and `trace_analyze` is no longer a kernel request.** `kernel_candidates.json`
@@ -1730,7 +1729,7 @@ variables, report fields and defaults move; see the
   roofline. On a ROCm installed from Python wheels, preflight points
   `ROCM_PATH` at the `_rocm_sdk_*` wheel that carries `librocm_smi64.so`, and
   `install_kernel_tools.sh` writes the same root to `.env`, unless `ROCM_PATH`
-  is already set to an existing directory. Before, `ROCM_PATH` was unset or
+  is already set. Before, `ROCM_PATH` was unset or
   named a `/opt/rocm` the install never created.
 
 - **A TraceLens analysis whose report step moves to the background
@@ -1805,9 +1804,9 @@ variables, report fields and defaults move; see the
   same point, and the profiled commit was recorded `candidate_failed`.
 
 - **A round whose point names no `PORT` boots on a free port, not 8888.**
-  Profile and roofline rounds, integrate benches of AgentX points,
-  concurrency-sweep restarts and the multi-branch runner's rounds now listen
-  on a port picked free when the point names none. Before, on a host where
+  Profile and roofline rounds, integrate benches of AgentX points and
+  concurrency-sweep restarts now listen on a port picked free when the point
+  names none. Before, on a host where
   another tenant held 8888, they failed at once with `port_in_use`, so such a
   session never captured a profile trace.
 

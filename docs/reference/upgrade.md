@@ -156,13 +156,8 @@ ran the single-session flow; that default is gone.
   every child). The single flow's MCP host tools and progress events are gone,
   and the Coordinator no longer reads `hosted/control/stop.json`; stop a run
   with a signal.
-* `options.conc_sweep` is no longer part of the spec: it switched the single
-  flow's sweep, and like any unknown field it is now accepted and ignored.
-  Turn a multi-branch run's sweep off with `"multibranch": {"conc_sweep": false}`.
-  The single flow's two other sweep behaviours go with it: restarted, the
-  hosted entry no longer runs the unfinished sweep of a closed single-flow
-  session, and that sweep no longer warns when its estimate outlasts the
-  hosted grant.
+* A hosted multi-branch run sweeps after CLOSE unless its spec turns the
+  sweep off with `"multibranch": {"conc_sweep": false}`.
 
 ### Required: `session_breakdown.json` drops the held Critic verdict
 
@@ -484,10 +479,11 @@ These are no longer read and are silently ignored, so drop them:
 
 `hyperloom optimize` still refuses a model whose input is broken (a corrupt
 `config.json`, missing tokenizer files, an adapter without base weights and the
-like), but no longer refuses model types or architectures from hand-kept lists
-(`model_config_incompatible` / `unsupported_model_arch`). Such a model now
-boots, and the baseline fails with the framework's own error if it cannot
-serve it. A launcher that relied on the gate to skip a model skips it itself.
+like) and a checkpoint that is not a text-generation model
+(`unsupported_model_arch`, exit 2), but no longer refuses model types from
+hand-kept lists. Such a model now boots, and the baseline fails with the
+framework's own error if it cannot serve it. A launcher that relied on the
+gate to skip a listed model type skips it itself.
 
 ### Recommended: accept `inference-suite-report/3`
 
@@ -1483,7 +1479,7 @@ Update anything that matches on the following, which no longer occur:
   | 1.2.0 reason | Now, rule of the `policy_denied` |
   |---|---|
   | `duplicate_proposal_content` | `duplicate_idempotency_key_running` |
-  | `baseline_already_succeeded`, `integrate_patch_already_measured` | `duplicate_idempotency_key` |
+  | `baseline_already_succeeded` | `duplicate_idempotency_key` |
   | `idempotency_key_exhausted` | `duplicate_idempotency_key`, reason `... idempotency_key exhausted retries for '<key>'` |
 
 * The observations `proposal_pruned_advisory` and `proposal_rejected`; a
