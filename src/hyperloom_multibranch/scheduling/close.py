@@ -11,8 +11,10 @@ by a second stop signal is reported by the session through :meth:`Closer.write_r
 The report is written as soon as the stop ended, with its exports pending
 (:mod:`~hyperloom_multibranch.contracts.close_report`), and again when they ended: a session killed while it exported
 leaves the first one, and only one killed before its stop ended leaves none.
-:func:`ended_before_final` reads ``MB-report.json`` back to say how a session ended and whether FINAL may still be run
-over its directory; the concurrency sweep and a hosted restart read it too, for the final choice and the stop reason.
+:func:`reported_ending` reads ``MB-report.json`` back to say how a session ended, and :func:`session_ending` falls back
+on the decision log for a session that left no report. :func:`ended_before_final` says on the report whether FINAL may
+still be run over the directory; the concurrency sweep and a hosted restart read it too, for the final choice and the
+stop reason.
 Whether FINAL may run is not the report's to answer alone: what the session recorded as its processes says whether
 it is over.
 """
@@ -21,15 +23,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 
 from hyperloom_common.io import SHARED, atomic_write_json, atomic_write_text
-from hyperloom_common.jsonio import read_json_strict
+from hyperloom_common.jsonio import read_json_strict, read_jsonl
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardError
 from hyperloom_multibranch.contracts.close_report import EXPORTS_STATUS, ExportsStatus, exports_pending
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.scheduling.clock import Clock
+from hyperloom_multibranch.scheduling.decisions import DecisionKind
 from hyperloom_multibranch.scheduling.exports import CloseExports, SessionExports, step_lines
 from hyperloom_multibranch.scheduling.final import FinalChoice
 from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
@@ -42,6 +47,8 @@ logger = logging.getLogger(__name__)
 #: What an export raises when it cannot finish: a timeout at the hard stop, the disk, a recipe the repository holds,
 #: or the blackboard. Anything else is a bug and propagates once the report is written.
 EXPORT_FAILURES: tuple[type[BaseException], ...] = (asyncio.TimeoutError, OSError, RecipeError, BlackboardError)
+#: The phase decision CLOSE opens with, whose detail carries the stop reason and the error the session ended for.
+CLOSE_PHASE = "close"
 
 
 @dataclass(frozen=True)
@@ -105,6 +112,73 @@ def session_closed(layout: SessionLayout) -> bool:
     return layout.report.is_file() and not exports_pending(read_json_strict(layout.report, require_dict=True))
 
 
+class EndingSource(str, Enum):
+    """The record of a session directory that says how the session ended, in the order they are trusted."""
+
+    REPORT = "report"
+    CLOSE_PHASE = "close_phase"
+    SESSION_STOP = "session_stop"
+    #: Nothing says it: the session was killed before CLOSE began.
+    NONE = "none"
+
+
+@dataclass(frozen=True)
+class SessionEnding:
+    """How a session ended, as ``source`` records it.
+
+    ``final`` is the ``final`` of its report and ``chosen`` the commit that names, each ``None`` where FINAL did not
+    run, chose nothing or no report says; ``exports_pending`` is set by the report CLOSE wrote before its exports.
+    """
+
+    stop_reason: SessionStopReason
+    error: str
+    source: EndingSource
+    final: Mapping[str, object] | None = None
+    chosen: str | None = None
+    exports_pending: bool = False
+
+
+def reported_ending(layout: SessionLayout) -> SessionEnding | None:
+    """How ``MB-report.json`` says the session in ``layout`` ended, ``None`` when the session left none; raises
+    ValueError when the report does not say. Blocks."""
+
+    report_file = layout.report
+    if not report_file.is_file():
+        return None
+    try:
+        document = read_json_strict(report_file, require_dict=True)
+        final, ended = document["final"], SessionStopReason(document["stop_reason"])
+        chosen = None if final is None else final["chosen"]
+        commit = None if chosen is None else chosen["commit"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{report_file} does not say how the session ended: {exc}") from exc
+    error = document.get("error") or ""
+    return SessionEnding(ended, error, EndingSource.REPORT, final, commit, exports_pending(document))
+
+
+def session_ending(layout: SessionLayout) -> SessionEnding:
+    """How the session in ``layout`` ended, from the first record that says: its report, the decision its last CLOSE
+    opened with, its last session stop, and :data:`SessionStopReason.KILLED` when none does. A decision carries no
+    final choice. Raises ValueError when the record found does not say. Blocks."""
+
+    reported = reported_ending(layout)
+    if reported is not None:
+        return reported
+    decisions = read_jsonl(layout.decisions)
+    try:
+        for row in reversed(decisions):
+            if row["kind"] == DecisionKind.PHASE.value and row["reason"] == CLOSE_PHASE:
+                detail = row["detail"]
+                reason = SessionStopReason(detail["stop_reason"])
+                return SessionEnding(reason, detail.get("error") or "", EndingSource.CLOSE_PHASE)
+        for row in reversed(decisions):
+            if row["kind"] == DecisionKind.SESSION_STOP.value:
+                return SessionEnding(SessionStopReason(row["reason"]), "", EndingSource.SESSION_STOP)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{layout.decisions} does not say how the session ended: {exc}") from exc
+    return SessionEnding(SessionStopReason.KILLED, "", EndingSource.NONE)
+
+
 def ended_before_final(layout: SessionLayout) -> SessionStopReason:
     """How the session in ``layout`` ended, for FINAL and CLOSE to carry forward; raises ValueError naming what keeps
     FINAL from running over it.
@@ -125,20 +199,14 @@ def ended_before_final(layout: SessionLayout) -> SessionStopReason:
             f"the session in {layout.root} is still running as {[record.pid for record in alive]}; "
             "stop it before finishing it"
         )
-    report_file = layout.report
-    if not report_file.is_file():
+    ending = reported_ending(layout)
+    if ending is None:
         return SessionStopReason.KILLED
-    try:
-        document = read_json_strict(report_file, require_dict=True)
-        final, ended = document["final"], SessionStopReason(document["stop_reason"])
-        chosen = None if final is None else final["chosen"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ValueError(f"{report_file} does not say how the session ended: {exc}") from exc
-    if chosen is not None and not exports_pending(document):
-        raise ValueError(f"the session {report_file} reports already chose {chosen['commit']} in FINAL")
-    if ended is SessionStopReason.PRELUDE_FAILED:
-        raise ValueError(f"PRELUDE failed in the session {report_file} reports, so there is no root to validate")
-    return ended
+    if ending.chosen is not None and not ending.exports_pending:
+        raise ValueError(f"the session {layout.report} reports already chose {ending.chosen} in FINAL")
+    if ending.stop_reason is SessionStopReason.PRELUDE_FAILED:
+        raise ValueError(f"PRELUDE failed in the session {layout.report} reports, so there is no root to validate")
+    return ending.stop_reason
 
 
 def _final_lines(final: FinalChoice | None) -> list[str]:
@@ -270,16 +338,29 @@ class Closer:
 
         session_id, isolation = self._layout.session_id, self._agent_isolation
         document = report_document(report, session_id, self._clock.now(), isolation)
-        atomic_write_json(self._layout.report, document, options=SHARED)
-        atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
+        write_report_files(self._layout, document, report_markdown(report, session_id, isolation))
+
+
+def write_report_files(layout: SessionLayout, document: Mapping[str, object], markdown: str) -> None:
+    """Write ``document`` as the ``MB-report.json`` of the session in ``layout`` and ``markdown`` as its
+    ``MB-report.md``, each replaced whole and readable by the group."""
+
+    atomic_write_json(layout.report, dict(document), options=SHARED)
+    atomic_write_text(layout.report_markdown, markdown, options=SHARED)
 
 
 __all__ = [
+    "CLOSE_PHASE",
     "EXPORT_FAILURES",
     "CloseReport",
     "Closer",
+    "EndingSource",
+    "SessionEnding",
     "ended_before_final",
     "report_document",
     "report_markdown",
+    "reported_ending",
     "session_closed",
+    "session_ending",
+    "write_report_files",
 ]

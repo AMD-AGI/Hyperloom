@@ -86,7 +86,7 @@ from hyperloom_multibranch.scheduling.branches import BranchControl
 from hyperloom_multibranch.scheduling.budget import ExploreCap, HardStop, SessionBudget, budget_seconds
 from hyperloom_multibranch.scheduling.budget import explore_gpu_seconds
 from hyperloom_multibranch.scheduling.checkpoint_tally import CheckpointScope
-from hyperloom_multibranch.scheduling.close import CloseReport, Closer
+from hyperloom_multibranch.scheduling.close import CLOSE_PHASE, CloseReport, Closer
 from hyperloom_multibranch.scheduling.context import SchedulerContext
 from hyperloom_multibranch.scheduling.decisions import Decision, DecisionKind, DecisionLog, downtime_until
 from hyperloom_multibranch.scheduling.events import IntegrationProfiler, SessionEvents
@@ -1035,7 +1035,7 @@ class Session:
             hard_stop.bring_forward()
         close_by = hard_stop.at
         try:
-            self._phase("close", stop_reason=ending.stop_reason.value, error=ending.error)
+            self._phase(CLOSE_PHASE, stop_reason=ending.stop_reason.value, error=ending.error)
             closer = self._closer()
         except BaseException:  # re-raised: nothing is stopped yet, so the sandboxes and processes go first
             await self._stopper.release(TOOLBOX_CLOSE_SECONDS)

@@ -59,11 +59,14 @@ from hyperloom_multibranch.scheduling import exports
 from hyperloom_multibranch.blackboard.tests.factories import FakeClock
 from hyperloom_multibranch.blackboard.tests.sessions import METRIC, scripted_session
 from hyperloom_multibranch.scheduling.close import (
+    CLOSE_PHASE,
     CloseReport,
     Closer,
+    EndingSource,
     ended_before_final,
     report_document,
     report_markdown,
+    session_ending,
 )
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.decisions import Decision, DecisionKind, DecisionLog
@@ -737,6 +740,53 @@ def test_a_session_killed_while_it_exported_ended_for_the_reason_it_reported_and
     killed = _written(layout, SessionStopReason.SIGNAL, CHOICE, exporting=True)
 
     assert ended_before_final(killed) is SessionStopReason.SIGNAL
+
+
+def _decided(layout: SessionLayout, *decisions: Decision) -> SessionLayout:
+    log = DecisionLog(layout.decisions, CLOCK)
+    for decision in decisions:
+        log.record(decision)
+    return layout
+
+
+CLOSE_BEGAN = Decision(DecisionKind.PHASE, CLOSE_PHASE, detail={"stop_reason": "aborted", "error": "the judge raised"})
+STOPPED = Decision(DecisionKind.SESSION_STOP, "signal", detail={"leftover_pids": [], "failures": [], "clean": True})
+
+
+@pytest.mark.parametrize(
+    ("decisions", "reported", "ended"),
+    [
+        ((), False, (SessionStopReason.KILLED, "", EndingSource.NONE)),
+        ((STOPPED,), False, (SessionStopReason.SIGNAL, "", EndingSource.SESSION_STOP)),
+        ((CLOSE_BEGAN,), False, (SessionStopReason.ABORTED, "the judge raised", EndingSource.CLOSE_PHASE)),
+        ((CLOSE_BEGAN, STOPPED), False, (SessionStopReason.ABORTED, "the judge raised", EndingSource.CLOSE_PHASE)),
+        ((CLOSE_BEGAN, STOPPED), True, (SessionStopReason.TIME_EXHAUSTED, "", EndingSource.REPORT)),
+    ],
+    ids=["nothing recorded", "only the session stop", "only the close phase", "both decisions", "a report"],
+)
+def test_how_a_session_ended_is_read_from_its_report_then_its_close_phase_then_its_session_stop(
+    layout: SessionLayout,
+    decisions: tuple[Decision, ...],
+    reported: bool,
+    ended: tuple[SessionStopReason, str, EndingSource],
+) -> None:
+    """The report CLOSE wrote before its exports says it too, with the choice FINAL made; a decision carries none."""
+
+    _decided(layout, Decision(DecisionKind.PHASE, "explore"), *decisions)
+    if reported:
+        _written(layout, SessionStopReason.TIME_EXHAUSTED, CHOICE, exporting=True)
+
+    ending = session_ending(layout)
+
+    assert (ending.stop_reason, ending.error, ending.source) == ended
+    assert (ending.chosen, ending.exports_pending) == ((CHOSEN, True) if reported else (None, False))
+
+
+def test_a_decision_that_names_no_stop_reason_does_not_say_how_the_session_ended(layout: SessionLayout) -> None:
+    _decided(layout, Decision(DecisionKind.SESSION_STOP, "stopped by a later build's reason"))
+
+    with pytest.raises(ValueError, match="MB-decisions.jsonl does not say how the session ended"):
+        session_ending(layout)
 
 
 def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_and_its_regression_cases() -> None:
