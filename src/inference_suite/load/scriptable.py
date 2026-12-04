@@ -35,6 +35,7 @@ from inference_suite.contracts.base_launch import (
 from inference_suite.contracts.config import ScriptableRunEnv, ScriptableWorkload, ServerConfig, SuiteConfig
 from inference_suite.contracts.layout import RunLayout
 from inference_suite.contracts.report import FailedStep, ScriptableResult
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.load import exit_stop, inherited_env, read_result, server_tp
 from inference_suite.runtime.phases import Phase, PhaseClock
 from inference_suite.runtime.process import spawn
@@ -43,6 +44,12 @@ from inference_suite.runtime.watch import RoundGate, Stop, wait_child
 SCRIPTS_DIR = Path(__file__).with_name("scripts")
 _SCRIPT_SUFFIX = ".sh"
 _WHAT = "the scriptable script"
+#: The variables naming a profile round's trace dir: each framework's that a script running it reads.
+_PROFILER_DIR_ENVS = frozenset(
+    profiler.script_dir_env
+    for profiler in (framework_facts(framework).profiler for framework in Framework)
+    if profiler is not None and profiler.script_dir_env
+)
 
 
 class ShippedScript(str, Enum):
@@ -141,8 +148,7 @@ def script_env(workload: ScriptableWorkload, server: ServerConfig, layout: RunLa
     if profile:
         trace_dir = str(layout.profile_torch_trace)
         scoped[ScriptableRunEnv.PROFILE] = "1"
-        scoped[ScriptableRunEnv.VLLM_TORCH_PROFILER_DIR] = trace_dir
-        scoped[ScriptableRunEnv.SGLANG_TORCH_PROFILER_DIR] = trace_dir
+        scoped.update({name: trace_dir for name in ScriptableRunEnv if name.value in _PROFILER_DIR_ENVS})
     return {**params, **{name.value: value for name, value in scoped.items()}}
 
 

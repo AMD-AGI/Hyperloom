@@ -172,6 +172,7 @@ class ServerProfiler:
     window in engine steps as well; ``window_keys`` are the ``/start_profile`` body keys that bound it instead. With
     neither, the window is the time between ``/start_profile`` and ``/stop_profile``. ``timeout_env`` is the
     variable, in seconds, after which ``/stop_profile`` stops waiting for the trace to be written.
+    ``script_dir_env`` is the variable a server-less script running the framework reads the trace dir from.
     """
 
     dir_env: str | None = None
@@ -180,6 +181,7 @@ class ServerProfiler:
     window_keys: tuple[str, str] | None = None
     timeout_env: str | None = None
     admin_key: AdminKey | None = None
+    script_dir_env: str | None = None
 
 
 class ModelFileError(ValueError):
@@ -362,6 +364,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
             dir_env=SGLANG_PROFILER_DIR_ENV,
             window_keys=("start_step", "num_steps"),
             admin_key=AdminKey("--admin-api-key", "SGLANG_ADMIN_API_KEY", "--grpc-port", "SGLANG_GRPC_PORT"),
+            script_dir_env=SGLANG_PROFILER_DIR_ENV,
         ),
         repo="https://github.com/sgl-project/sglang",
         cookbook=Cookbook.SGLANG_COOKBOOK,
@@ -383,7 +386,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ready_timeout_env="VLLM_ENGINE_READY_TIMEOUT_S",
         tensor_parallel=(_TENSOR_PARALLEL_SIZE, "-tp"),
         allocated_flags=("--headless", "--master-addr", "--nnodes", "--node-rank"),
-        profiler=ServerProfiler(config_flag="--profiler-config."),
+        profiler=ServerProfiler(config_flag="--profiler-config.", script_dir_env="VLLM_TORCH_PROFILER_DIR"),
         adaptive_verification=True,
         repo="https://github.com/vllm-project/vllm",
         cookbook=Cookbook.VLLM_RECIPES,
