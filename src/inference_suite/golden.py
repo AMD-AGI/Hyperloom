@@ -28,12 +28,16 @@ from inference_suite.argv import (
     speculative_config,
 )
 
+#: SGLang's ``--speculative-algorithm`` and the abbreviation its argparse accepts for it; the settings below key
+#: either under the full name.
+_SGLANG_ALGORITHM = "speculative-algorithm"
+SGLANG_ALGORITHM_FLAGS = frozenset({_SGLANG_ALGORITHM, "speculative-algo"})
 GOLDEN_OWNED_FLAGS = frozenset(
     {
         "speculative-num-steps",
         "speculative-num-draft-tokens",
         "speculative-eagle-topk",
-        "speculative-algorithm",
+        _SGLANG_ALGORITHM,
         "speculative-draft-model-path",
         "speculative-dspark-block-size",
         "num-speculative-tokens",
@@ -74,6 +78,23 @@ SIMULATED_SPEC_CONFIG_KEYS = (_REJECTION_SAMPLER, _SYNTHETIC_LENGTH)
 _SYNTHETIC_SAMPLER = "synthetic"
 
 
+#: The settings that turn a draft on, keyed as :func:`golden_owned_settings` keys them: SGLang's algorithm, ATOM's
+#: method, the method or draft model in vLLM's speculative config, llama.cpp's draft type or draft model. The
+#: others only tune a draft, and an engine ignores them while none is set.
+DRAFT_SWITCHES = frozenset(
+    {
+        f"--{_SGLANG_ALGORITHM}",
+        "--method",
+        f"--{SPECULATIVE_CONFIG_FLAG}.method",
+        f"--{SPECULATIVE_CONFIG_FLAG}.model",
+        "--spec-type",
+        "--md",
+        "--model-draft",
+        "--spec-draft-model",
+    }
+)
+
+
 def is_golden_owned_flag(name: str) -> bool:
     """Whether the flag ``name`` (canonical, as :func:`~inference_suite.argv.flag_occurrences` spells it) is golden's."""
     return name in GOLDEN_OWNED_FLAGS or name.startswith(GOLDEN_OWNED_FLAG_PREFIXES)
@@ -82,12 +103,14 @@ def is_golden_owned_flag(name: str) -> bool:
 def golden_owned_settings(occurrences: list[tuple[str, str]], envs: Mapping[str, object]) -> dict[str, object]:
     """The golden-owned settings a launch carries, keyed by ``--flag``, ``--speculative-config.<key>`` or env name.
 
-    A repeated flag keeps its last value, as the server parses it. vLLM also takes a ``--speculative-config.<key>``
+    A repeated flag keeps its last value, as the server parses it, and SGLang's ``--speculative-algo`` is keyed as
+    ``--speculative-algorithm``, the flag it abbreviates. vLLM also takes a ``--speculative-config.<key>``
     per key, merged over the JSON object by :func:`~inference_suite.argv.speculative_config`, so both spellings land
     in the same key.
     """
     settings: dict[str, object] = {str(k): v for k, v in envs.items() if str(k).startswith(GOLDEN_OWNED_ENV_PREFIXES)}
-    settings.update({f"--{name}": value for name, value in dict(occurrences).items() if is_golden_owned_flag(name)})
+    named = [(_SGLANG_ALGORITHM if name in SGLANG_ALGORITHM_FLAGS else name, value) for name, value in occurrences]
+    settings.update({f"--{name}": value for name, value in dict(named).items() if is_golden_owned_flag(name)})
     config = speculative_config(occurrences)
     settings.update(
         {f"--{SPECULATIVE_CONFIG_FLAG}.{key}": config[key] for key in GOLDEN_OWNED_SPEC_CONFIG_KEYS & config.keys()}
@@ -144,10 +167,12 @@ def real_acceptance(args: Sequence[str], env: Mapping[str, str]) -> tuple[tuple[
 
 
 __all__ = [
+    "DRAFT_SWITCHES",
     "GOLDEN_OWNED_ENV_PREFIXES",
     "GOLDEN_OWNED_FLAGS",
     "GOLDEN_OWNED_FLAG_PREFIXES",
     "GOLDEN_OWNED_SPEC_CONFIG_KEYS",
+    "SGLANG_ALGORITHM_FLAGS",
     "SIMULATED_ENV_PREFIXES",
     "SIMULATED_SPEC_CONFIG_KEYS",
     "golden_owned_settings",
