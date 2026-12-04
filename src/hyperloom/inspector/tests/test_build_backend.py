@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,14 @@ _BACKEND = Path(__file__).resolve().parents[4] / "build_backend" / "hyperloom_bu
 def backend(tmp_path, monkeypatch):
     if not _BACKEND.is_file():
         pytest.skip("needs a source checkout (build_backend/ is not installed)")
+    # These tests cover the UI build only. On Python 3.10, importing the real setuptools into a worker where another
+    # test already loaded the standard library's distutils fails setuptools' own distutils check; the packaging
+    # workflow builds the wheel through the real backend in a fresh process.
+    build_meta = types.ModuleType("setuptools.build_meta")
+    setuptools = types.ModuleType("setuptools")
+    setuptools.build_meta = build_meta
+    monkeypatch.setitem(sys.modules, "setuptools", setuptools)
+    monkeypatch.setitem(sys.modules, "setuptools.build_meta", build_meta)
     spec = importlib.util.spec_from_file_location("hyperloom_build_under_test", _BACKEND)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
