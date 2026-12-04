@@ -46,7 +46,7 @@ def _context_flags(framework: Framework) -> frozenset[str]:
     flags = framework_facts(framework).server_flags
     if flags is None:
         return frozenset()
-    return frozenset(canonical_flag_name(alias) for alias in flags.context_length.aliases)
+    return flags.context_length.names
 
 
 #: The flags the PD launcher owns, by framework, in canonical spelling.
