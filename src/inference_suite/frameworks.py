@@ -122,10 +122,14 @@ class ServerCommand:
     ``entrypoint`` is the command the recipes spell, resolved through ``PATH``, which a base records as provenance.
     ``module`` runs that same server under a named interpreter, so the server runs in the install the version probe
     and the parser check read; ``None`` for a native server, which runs as its entrypoint and is probed as one.
+    A launch script starts it with ``-m`` and a module whose name starts with ``script_module``, or as the program
+    ``serve_cli`` with ``serve``; ``None`` when a script does not start it that way.
     """
 
     entrypoint: tuple[str, ...]
     module: tuple[str, ...] | None
+    script_module: str | None = None
+    serve_cli: str | None = None
 
     @property
     def native(self) -> bool:
@@ -315,6 +319,7 @@ _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
 #: The spelling sglang, vLLM and ATOM share for the TP size.
 _TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
 SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
+_SGLANG_SERVER_MODULE = "sglang.launch_server"
 
 _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.SGLANG: FrameworkFacts(
@@ -323,7 +328,12 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         server_flags=ServerFlags(
             "--model-path", _HOST_FLAG, _PORT_FLAG, _SERVED_MODEL_NAME_FLAG, ContextLengthFlag(("--context-length",))
         ),
-        server_command=ServerCommand(("python3", "-m", "sglang.launch_server"), ("-m", "sglang.launch_server")),
+        server_command=ServerCommand(
+            ("python3", "-m", _SGLANG_SERVER_MODULE),
+            ("-m", _SGLANG_SERVER_MODULE),
+            script_module=_SGLANG_SERVER_MODULE,
+            serve_cli=Framework.SGLANG.value,
+        ),
         expert_parallel=ExpertParallelFlag("--ep-size", ("--ep-size", "--expert-parallel-size", "--ep"), True),
         data_parallel=DataParallelFlag(("--data-parallel-size", "--dp-size"), shares_tp=("--enable-dp-attention",)),
         parser_source=_SGLANG_PARSER_SOURCE,
@@ -348,7 +358,9 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         python_package=Framework.VLLM.value,
         server_flags=ServerFlags(_MODEL_FLAG, _HOST_FLAG, _PORT_FLAG, _SERVED_MODEL_NAME_FLAG, _MAX_MODEL_LEN),
         # The ``vllm`` console script is ``vllm.entrypoints.cli.main:main``.
-        server_command=ServerCommand(("vllm", "serve"), ("-m", "vllm.entrypoints.cli.main", "serve")),
+        server_command=ServerCommand(
+            ("vllm", "serve"), ("-m", "vllm.entrypoints.cli.main", "serve"), serve_cli=Framework.VLLM.value
+        ),
         expert_parallel=ExpertParallelFlag(_VLLM_STYLE_EP_SWITCH, (_VLLM_STYLE_EP_SWITCH, "-ep"), False),
         data_parallel=DataParallelFlag(("--data-parallel-size", "-dp")),
         parser_source=_VLLM_PARSER_SOURCE,
@@ -367,7 +379,9 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         python_package=Framework.ATOM.value,
         server_flags=ServerFlags(_MODEL_FLAG, _HOST_FLAG, "--server-port", _SERVED_MODEL_NAME_FLAG, _MAX_MODEL_LEN),
         server_command=ServerCommand(
-            ("python3", "-m", "atom.entrypoints.openai_server"), ("-m", "atom.entrypoints.openai_server")
+            ("python3", "-m", "atom.entrypoints.openai_server"),
+            ("-m", "atom.entrypoints.openai_server"),
+            script_module="atom.entrypoints",
         ),
         expert_parallel=ExpertParallelFlag(_VLLM_STYLE_EP_SWITCH, (_VLLM_STYLE_EP_SWITCH,), False),
         parser_source=_ATOM_PARSER_SOURCE,
