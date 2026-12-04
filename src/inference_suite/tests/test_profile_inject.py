@@ -147,6 +147,17 @@ def test_an_sglang_server_with_its_grpc_listener_gets_no_admin_key_since_it_woul
     assert admin_key(Framework.SGLANG, ("python3", "-m", "sglang.launch_server", *args), env) is None
 
 
+@pytest.mark.parametrize("name", [framework.value for framework in Framework])
+def test_a_plain_string_naming_a_framework_turns_on_no_profiler_of_it(tmp_path, name):
+    argv = ("python3", "-m", "sglang.launch_server", "--admin-api-key", "operator-key")
+
+    assert start_body(_WINDOW, name) == {"record_shapes": True}
+    assert admin_key(name, argv, {}) is None
+    assert profiler_layer(_fixed_config(tmp_path, ProfileConfig(enabled=False)), name) is None
+    with pytest.raises(AttributeError):
+        profiler_layer(_fixed_config(tmp_path), name)
+
+
 def test_a_control_request_the_server_answered_with_an_error_status_is_told_from_one_it_never_answered():
     refused = urllib.error.HTTPError(START_PROFILE_PATH, 403, "Forbidden", None, None)
     unanswered = urllib.error.URLError(TimeoutError("timed out"))
