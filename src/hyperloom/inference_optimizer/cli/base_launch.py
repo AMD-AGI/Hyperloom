@@ -26,8 +26,7 @@ from typing import NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_credential_name
-from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
+from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env, refused_env_names
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
 from hyperloom.common.visible_devices import detect_gpu_count
@@ -177,13 +176,6 @@ def _run_at_base_topology(args: argparse.Namespace, base: BaseLaunch) -> None:
     os.environ["TP"], os.environ["EP"] = str(base.topology.tp), str(base.topology.ep)
 
 
-def _refused_env(base: BaseLaunch) -> list[str]:
-    """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
-    A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
-    layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
-
-
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
     """``base`` with its credential-named env frozen as sha256s; raises :class:`BaseLaunchUnresolved` for a credential
     it holds anywhere else, or an env no launch may take from a source, which every server of the session would run."""
@@ -194,7 +186,7 @@ def _frozen_form(base: BaseLaunch) -> BaseLaunch:
             f"the base launch holds a credential in {', '.join(found)}; pass it through the environment instead, "
             "which is frozen as its sha256 and read from the runner host's variable of the same name"
         )
-    refused = _refused_env(redacted)
+    refused = [f"env {name}" for name in refused_env_names(redacted)]
     if refused:
         raise BaseLaunchUnresolved(
             f"the base launch sets {', '.join(refused)}, which the session or the runner owns or no launch may take "
