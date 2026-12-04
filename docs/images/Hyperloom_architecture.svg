@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Editable source of Hyperloom_architecture.png, the image the README and the docs display.
+     After a change, export this file to PNG at 4125 x 1650 (2.5x) on a transparent background. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1650" height="660" viewBox="0 0 1650 660" font-family="Arial, 'Liberation Sans', Helvetica, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">Hyperloom architecture</title>
+  <desc id="desc">A workload is baselined and profiled with InferenceSuite and TraceLens. The Coordinator then runs framework and kernel optimization cycles, and a measurement gate keeps or reverts every change. The session ends with a final report, session artifacts and a recipe, which is written to the recipe knowledge base that warm-starts later sessions.</desc>
+  <defs>
+    <style>
+      .panel { fill: #262626; }
+      .box { fill: none; stroke: #ffffff; stroke-width: 1.5; }
+      .optional { fill: none; stroke: #ffffff; stroke-width: 1.5; stroke-dasharray: 7 6; }
+      .group { fill: none; stroke: #0091a6; stroke-width: 2; }
+      .store { fill: #262626; stroke: #00c2de; stroke-width: 2; }
+      .head { fill: #ffffff; font-size: 26px; font-weight: bold; text-anchor: middle; }
+      .title { fill: #ffffff; font-weight: bold; text-anchor: middle; }
+      .sub { fill: #b8b8b8; font-size: 16px; text-anchor: middle; }
+      .note { fill: #00c2de; font-size: 15px; }
+      .flow { fill: none; stroke: #00c2de; stroke-width: 3; }
+      .link { fill: none; stroke: #00c2de; stroke-width: 2; }
+      .loop { fill: none; stroke: #00c2de; stroke-width: 2; stroke-dasharray: 6 5; }
+    </style>
+    <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#00c2de"/>
+    </marker>
+    <marker id="head-thin" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#00c2de"/>
+    </marker>
+  </defs>
+
+  <rect width="1650" height="660" rx="30" fill="#000000"/>
+
+  <!-- Column headers and panels -->
+  <polygon points="32,30 232,30 232,82 214,100 32,100" fill="#00616f"/>
+  <text class="head" x="132" y="74">Input</text>
+  <rect class="panel" x="32" y="106" width="200" height="454"/>
+  <polygon points="274,30 600,30 600,82 582,100 274,100" fill="#007a8d"/>
+  <text class="head" x="437" y="74">Baseline + Profiling</text>
+  <rect class="panel" x="274" y="106" width="326" height="454"/>
+  <polygon points="642,30 1260,30 1260,82 1242,100 642,100" fill="#0091a6"/>
+  <text class="head" x="951" y="74">Framework + Kernel Optimization</text>
+  <rect class="panel" x="642" y="106" width="618" height="454"/>
+  <polygon points="1304,30 1618,30 1618,82 1600,100 1304,100" fill="#00a0b8"/>
+  <text class="head" x="1461" y="74">Results</text>
+  <rect class="panel" x="1304" y="106" width="314" height="454"/>
+
+  <!-- Main flow between the columns -->
+  <line class="flow" x1="237" y1="333" x2="268" y2="333" marker-end="url(#head)"/>
+  <line class="flow" x1="605" y1="333" x2="636" y2="333" marker-end="url(#head)"/>
+  <line class="flow" x1="1265" y1="333" x2="1298" y2="333" marker-end="url(#head)"/>
+
+  <!-- Input -->
+  <rect class="box" x="50" y="283" width="164" height="100"/>
+  <text class="title" x="132" y="318" font-size="21">Workload</text>
+  <text class="sub" x="132" y="342">Model + framework</text>
+  <text class="sub" x="132" y="363">on AMD GPUs</text>
+
+  <!-- Baseline + Profiling -->
+  <rect class="box" x="302" y="128" width="270" height="68"/>
+  <text class="title" x="437" y="158" font-size="21">InferenceSuite</text>
+  <text class="sub" x="437" y="182">Baseline and profile rounds</text>
+  <line class="link" x1="437" y1="196" x2="437" y2="216" marker-end="url(#head-thin)"/>
+  <rect class="box" x="302" y="218" width="270" height="68"/>
+  <text class="title" x="437" y="248" font-size="21">TraceLens</text>
+  <text class="sub" x="437" y="272">Trace analysis</text>
+  <line class="link" x1="437" y1="286" x2="437" y2="306" marker-end="url(#head-thin)"/>
+  <rect class="box" x="302" y="308" width="270" height="68"/>
+  <text class="title" x="437" y="338" font-size="21">Roofline</text>
+  <text class="sub" x="437" y="362">Bottlenecks and headroom</text>
+  <rect class="optional" x="302" y="452" width="270" height="68"/>
+  <text class="title" x="437" y="482" font-size="21">Enablement</text>
+  <text class="sub" x="437" y="506">Only if the baseline fails</text>
+
+  <!-- Framework + Kernel Optimization -->
+  <rect class="group" x="678" y="128" width="546" height="178"/>
+  <text class="title" x="951" y="157" font-size="20">Coordinator</text>
+  <rect class="box" x="700" y="170" width="502" height="44"/>
+  <text class="title" x="951" y="199" font-size="19">Think → Decide → Implement → Benchmark</text>
+  <rect class="box" x="700" y="228" width="242" height="60"/>
+  <text class="title" x="821" y="253" font-size="18">Orchestration</text>
+  <text class="sub" x="821" y="277">Plans each step</text>
+  <rect class="box" x="960" y="228" width="242" height="60"/>
+  <text class="title" x="1081" y="253" font-size="18">Specialists</text>
+  <text class="sub" x="1081" y="277">Author patches</text>
+  <line class="link" x1="809.5" y1="306" x2="809.5" y2="330" marker-end="url(#head-thin)"/>
+  <line class="link" x1="1092.5" y1="306" x2="1092.5" y2="330" marker-end="url(#head-thin)"/>
+  <rect class="box" x="678" y="332" width="263" height="96"/>
+  <text class="title" x="809.5" y="364" font-size="20">Framework optimization</text>
+  <text class="sub" x="809.5" y="388">Flags, precision, batching</text>
+  <text class="sub" x="809.5" y="409">Source and upstream patches</text>
+  <rect class="box" x="961" y="332" width="263" height="96"/>
+  <text class="title" x="1092.5" y="364" font-size="20">Kernel optimization</text>
+  <text class="sub" x="1092.5" y="388">GEAK or KernelForge</text>
+  <text class="sub" x="1092.5" y="409">HIP · Triton · FlyDSL</text>
+  <line class="link" x1="809.5" y1="428" x2="809.5" y2="448" marker-end="url(#head-thin)"/>
+  <line class="link" x1="1092.5" y1="428" x2="1092.5" y2="448" marker-end="url(#head-thin)"/>
+  <rect class="box" x="678" y="450" width="546" height="66"/>
+  <text class="title" x="951" y="478" font-size="20">Measurement gate</text>
+  <text class="sub" x="951" y="502">Apply · benchmark · accuracy check → KEEP or REVERT</text>
+  <polyline class="loop" points="1224,483 1242,483 1242,217 1227,217" marker-end="url(#head-thin)"/>
+  <text class="note" x="951" y="544" text-anchor="middle">Another cycle while budget and headroom remain</text>
+
+  <!-- Results -->
+  <rect class="box" x="1332" y="150" width="258" height="72"/>
+  <text class="title" x="1461" y="182" font-size="21">Final report</text>
+  <text class="sub" x="1461" y="206">Validated end-to-end gain</text>
+  <rect class="box" x="1332" y="250" width="258" height="72"/>
+  <text class="title" x="1461" y="282" font-size="21">Session artifacts</text>
+  <text class="sub" x="1461" y="306">Machine-readable breakdown</text>
+  <rect class="box" x="1332" y="350" width="258" height="72"/>
+  <text class="title" x="1461" y="382" font-size="21">Recipe</text>
+  <text class="sub" x="1461" y="406">Winning configuration, lessons</text>
+
+  <!-- Recipe knowledge base: written at close, read by the next session -->
+  <rect class="store" x="32" y="592" width="1586" height="48"/>
+  <text x="471" y="623" fill="#ffffff" font-size="20" font-weight="bold">Recipe knowledge base</text>
+  <text x="719" y="622" fill="#b8b8b8" font-size="16">winning configurations · measured throughput · lessons · failures</text>
+  <line class="link" x1="1461" y1="422" x2="1461" y2="589" marker-end="url(#head-thin)"/>
+  <text class="note" x="1473" y="582">written at close</text>
+  <line class="link" x1="437" y1="591" x2="437" y2="564" marker-end="url(#head-thin)"/>
+  <text class="note" x="449" y="582">warm start</text>
+</svg>
