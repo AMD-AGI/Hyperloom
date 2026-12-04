@@ -6,8 +6,9 @@
 A throughput measured on a card another process was using is not the candidate's number, and nothing in the result would
 say so. The runner therefore reads who holds its cards (:mod:`hyperloom.sandbox.card_occupancy`) before the test starts,
 at a fixed interval while it runs, and once more when it has ended. A holder that is not a process of this sandbox is
-remembered with the time it was first seen. Before the test, a holder is read again for up to ``EXCESS_SETTLE_SEC`` and
-counts only if it is still there: the previous test's server, as it exits, stays listed for a few seconds.
+remembered with the time it was first seen. At every look, a holder is read again for up to ``EXCESS_SETTLE_SEC`` and
+counts only if it is still there: the previous test's server, as it exits, stays listed for a few seconds, and so does a
+short-lived process that opened a card for a moment.
 
 While the test runs and after it, the test's own server stops: its descriptors close and the kernel still lists its memory
 for as long as the driver takes to free it, which can be longer for hundreds of GiB. In a pod
@@ -18,7 +19,10 @@ takes to go.
 
 What is done about it is the card guard's say. Enforcing, which is the default, the result is refused as
 ``foreign_process_on_card``: an infrastructure failure, whatever the test itself did, because a failure it showed may be the
-intruder's doing as much as a number may. The first look during the test that finds such a process ends the test then, as
+intruder's doing as much as a number may. A holder first seen by the look after the test has ended, its measured work done
+and its server stopped, refuses nothing: it was on no card the test measured on, and the kept result says it was seen
+(the signed result says ``foreign`` and the runner leaves a note). The first look during the test that finds such a
+process, and still finds it when it reads again, ends the test then, as
 a boot limit does, rather than at its end: a test that runs beside another process's matrix multiply is slowed many times
 over, and would otherwise run its whole course before it could be refused. Observing, nothing is refused and the test runs
 to its end: the signed result says ``foreign`` with the process, the card and when, and the runner leaves a note.
@@ -187,9 +191,7 @@ class CardWatch:
         first_seen = self._clock()
         with self._lock:
             accounted = self._accounted
-        reading, found = self._look(when, accounted)
-        if when == BEFORE_TEST:
-            reading, found = self._settled(reading, found)
+        reading, found = self._settled(when, *self._look(when, accounted), accounted)
         with self._lock:
             if reading.unavailable is not None and reading.denied:
                 self._unobservable = self._unobservable or reading.unavailable
@@ -214,22 +216,25 @@ class CardWatch:
             return reading, ()
         return reading, reading.intrusions(self._own, before_test=when == BEFORE_TEST, accounted=accounted)
 
-    def _settled(self, reading: CardReading, found: tuple[Intrusion, ...]) -> tuple[CardReading, tuple[Intrusion, ...]]:
+    def _settled(
+        self, when: str, reading: CardReading, found: tuple[Intrusion, ...], accounted: frozenset[tuple[int, int]]
+    ) -> tuple[CardReading, tuple[Intrusion, ...]]:
         """Read the cards again while something is on them, until it is gone or ``EXCESS_SETTLE_SEC`` has passed; the
-        last reading decides. A process that is exiting (the previous test's server) stays listed for a few seconds and
-        is not an intruder; one that is still there after that is."""
+        last reading decides. A process that is exiting (the previous test's server, a process that opened a card for a
+        moment) stays listed for a few seconds and is not an intruder; one that is still there after that is."""
         deadline = time.monotonic() + EXCESS_SETTLE_SEC
         while found and time.monotonic() < deadline:
             time.sleep(_SETTLE_STEP_SEC)
-            reading, found = self._look(BEFORE_TEST)
+            reading, found = self._look(when, accounted)
         return reading, found
 
     @contextlib.contextmanager
     def watching(self, end_test: Callable[[], None] | None = None) -> Iterator[None]:
         """Look at the cards every ``poll_sec`` for as long as the block runs, then once more when it has ended.
 
-        Enforcing, the first look that finds a process outside the test calls ``end_test``, once, and the watch stops
-        looking until the block has ended: the result is refused whatever else is seen.
+        Enforcing, the first look that finds a process outside the test, still there when the look reads again, calls
+        ``end_test``, once, and the watch stops looking until the block has ended: the result is refused whatever else is
+        seen.
         """
         stop = threading.Event()
         failure: Exception | None = None
@@ -260,11 +265,11 @@ class CardWatch:
 
     def enforce_guard(self) -> None:
         """Raise the failure that refuses the result when the guard enforces and a process outside the test held a card
-        at any look, or (while :data:`REFUSE_UNOBSERVABLE` is set) a look was refused the list; observing, do nothing
-        (:meth:`observation` and :meth:`statement` carry what was seen)."""
+        at any look before the test had ended, or (while :data:`REFUSE_UNOBSERVABLE` is set) a look was refused the list;
+        observing, do nothing (:meth:`observation` and :meth:`statement` carry what was seen)."""
         if self._guard is not CardGuard.ENFORCE:
             return
-        found = self._seen()
+        found = self._refusing()
         if found:
             ended = f"; {ENDED_AT_SIGHTING}" if self._ended_early else ""
             raise RunnerFailure(FOREIGN_PROCESS_ON_CARD, _describe(found) + ended)
@@ -274,12 +279,15 @@ class CardWatch:
 
     def observation(self) -> str | None:
         """The note a runner leaves when it keeps a result the guard did not refuse although a process outside the test
-        held a card (observing) or no look could see the cards (``unobservable``, kept), else ``None``."""
+        held a card (observing) or was first seen once the test had ended (enforcing) or no look could see the cards
+        (``unobservable``, kept), else ``None``."""
         found = self._seen()
         if self._guard is CardGuard.OBSERVE and found:
             return (
                 f"CARD GUARD OBSERVES ONLY ({CARD_GUARD_ENV}=observe): this result was kept although {_describe(found)}"
             )
+        if found and not self._refusing():
+            return f"CARD GUARD SAW A HOLDER {AFTER_TEST.upper()}: this result was kept although {_describe(found)}"
         unobservable = self._unobservable_reason()
         if unobservable and not found:
             return (
@@ -290,6 +298,10 @@ class CardWatch:
     def _unobservable_reason(self) -> str:
         with self._lock:
             return self._unobservable
+
+    def _refusing(self) -> list[Sighting]:
+        """The sightings that refuse an enforcing guard's result: all but those first seen once the test had ended."""
+        return [sighting for sighting in self._seen() if sighting.when != AFTER_TEST]
 
     def _seen(self) -> list[Sighting]:
         with self._lock:

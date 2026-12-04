@@ -7,6 +7,8 @@ signed result how it told a foreign holder from the test's own."""
 from __future__ import annotations
 
 import shutil
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -152,3 +154,90 @@ def test_the_previous_tests_server_still_listed_before_the_test_is_not_foreign_o
     statement = watch.statement()
     assert statement is not None and (statement.state, statement.checks) == (CARD_CLEAN, 1)
     assert settle_clock.sleeps == [0.5, 0.5]
+
+
+def _checks(watch: CardWatch) -> int:
+    statement = watch.statement()
+    return 0 if statement is None else statement.checks
+
+
+def _a_holder_for(pod: KernelTree, monkeypatch: pytest.MonkeyPatch, settle_clock: SettleClock, seconds: float) -> None:
+    """A process outside the pod's view opens the card beside the server with a little memory, and is gone from the
+    kernel's list ``seconds`` after it is first read there."""
+    pod.holds(1_900_000, CARD, vram=100 << 20, queues=1)
+    read_pod = card_occupancy.read_holders
+
+    def read(cards):
+        if settle_clock.now >= seconds and (pod.kfd / "proc" / "1900000").exists():
+            shutil.rmtree(pod.kfd / "proc" / "1900000")
+        return read_pod(cards)
+
+    monkeypatch.setattr(card_occupancy, "read_holders", read)
+
+
+def test_a_second_holder_gone_when_the_look_reads_again_neither_ends_the_test_nor_refuses_it(
+    pod: KernelTree, monkeypatch: pytest.MonkeyPatch, settle_clock: SettleClock
+) -> None:
+    """A short-lived process that opened each card for a moment, gone before the look has read the card again."""
+    _server(pod)
+    _a_holder_for(pod, monkeypatch, settle_clock, 1.0)
+    watch = CardWatch((CARD,), OwnProcesses(frozenset({100}), procfs=pod.procfs), CardGuard.ENFORCE, poll_sec=0.01)
+    ended = threading.Event()
+
+    with watch.watching(ended.set):
+        deadline = time.monotonic() + 5.0
+        while _checks(watch) < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    watch.enforce_guard()
+
+    assert not ended.is_set() and _checks(watch) >= 3
+    statement = watch.statement()
+    assert statement is not None and statement.state == CARD_CLEAN
+    assert settle_clock.sleeps[:2] == [0.5, 0.5]
+
+
+def test_a_second_holder_still_there_when_the_look_reads_again_ends_the_test_and_refuses_it(
+    pod: KernelTree, monkeypatch: pytest.MonkeyPatch, settle_clock: SettleClock
+) -> None:
+    _server(pod)
+    _a_holder_for(pod, monkeypatch, settle_clock, float("inf"))
+    watch = CardWatch((CARD,), OwnProcesses(frozenset({100}), procfs=pod.procfs), CardGuard.ENFORCE, poll_sec=0.01)
+    ended = threading.Event()
+
+    with watch.watching(ended.set):
+        assert ended.wait(5.0), "the watch ended the test at the look that read the card again"
+    with pytest.raises(RunnerFailure) as refused:
+        watch.enforce_guard()
+
+    assert "2 processes with memory on card 5 at once" in str(refused.value) and "during the test" in str(refused.value)
+
+
+def test_a_holder_first_seen_once_the_test_has_ended_is_kept_with_a_note_and_named_in_the_result(
+    pod: KernelTree,
+) -> None:
+    """The test's measured work is done and its server stopped: what holds the card then was on no card it measured on."""
+    _server(pod)
+    watch = _watch(pod, CardGuard.ENFORCE)
+    watch.check(DURING_TEST)
+    pod.holds(1_900_000, CARD, vram=FOREIGN_VRAM, queues=2)
+    watch.check(AFTER_TEST)
+
+    watch.enforce_guard()
+
+    note = watch.observation()
+    assert note is not None and note.startswith("CARD GUARD SAW A HOLDER AFTER THE TEST: this result was kept")
+    assert "card 5" in note and "after the test" in note
+    statement = watch.statement()
+    assert statement is not None and statement.state == CARD_FOREIGN and "after the test" in (statement.reason or "")
+
+
+def test_a_holder_seen_while_the_test_ran_still_refuses_however_long_it_stays_after(pod: KernelTree) -> None:
+    _server(pod)
+    watch = _watch(pod, CardGuard.ENFORCE)
+    pod.holds(1_900_000, CARD, vram=FOREIGN_VRAM, queues=2)
+    watch.check(DURING_TEST)
+    watch.check(AFTER_TEST)
+
+    with pytest.raises(RunnerFailure, match="during the test"):
+        watch.enforce_guard()
+    assert watch.observation() is None

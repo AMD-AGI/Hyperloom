@@ -22,6 +22,17 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A card holder seen for a moment no longer throws away a finished test.**
+  Enforcing, the card watch reads a card again for up to 6 s before it ends a
+  test on a holder found while the test runs, as it already did before the
+  test starts, and ends the test only if the holder is still there; a
+  process that opened the cards for a moment (such as one seen in the second
+  the server shut down) refuses nothing. A holder first seen by the look after
+  the test has ended, its measured work done and its server stopped, no longer
+  refuses the result as `foreign_process_on_card`: the result is kept, its
+  card statement says `foreign` with the holder, and `status.json` carries the
+  note `CARD GUARD SAW A HOLDER AFTER THE TEST`. A holder that is still on the
+  card while the test runs is refused as before.
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's

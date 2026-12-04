@@ -169,7 +169,11 @@ def test_an_observing_guard_lets_the_test_run_to_its_end_beside_a_process(tmp_pa
     assert ENDED_AT_SIGHTING not in _status(tmp_path)["message"]
 
 
-def test_a_process_still_on_the_card_when_the_test_ends_refuses_the_result(tmp_path, env, tree, monkeypatch) -> None:
+def test_a_process_first_seen_on_the_card_once_the_test_has_ended_is_kept_with_a_note(
+    tmp_path, env, tree, monkeypatch
+) -> None:
+    """The measured work is done and the server stopped when it is first seen: the result is kept and says so."""
+
     def a_test_that_ends_with_an_intruder(call: TestCall) -> TestOutcome:
         _intruder(tree)
         return _ok(call)
@@ -177,9 +181,10 @@ def test_a_process_still_on_the_card_when_the_test_ends_refuses_the_result(tmp_p
     monkeypatch.setattr(runner, "CardWatch", functools.partial(CardWatch, poll_sec=3600))
     monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(a_test_that_ends_with_an_intruder))
 
-    assert _go(tmp_path, env, _sheet()) == EXIT_FOREIGN_PROCESS
+    assert _go(tmp_path, env, _sheet()) == 0
 
-    assert "after the test" in _status(tmp_path)["message"]
+    assert _manifest(tmp_path).runner.card_occupancy.state == "foreign"  # type: ignore[union-attr]
+    assert "CARD GUARD SAW A HOLDER AFTER THE TEST" in _status(tmp_path)["message"]
 
 
 def test_a_test_that_failed_beside_an_intruder_is_refused_as_infrastructure_not_signed_as_the_candidates_failure(
@@ -189,6 +194,9 @@ def test_a_test_that_failed_beside_an_intruder_is_refused_as_infrastructure_not_
 
     def failing(call: TestCall) -> TestOutcome:
         _intruder(tree)
+        started = time.monotonic()
+        while call.cancel is not None and not call.cancel.cancelled and time.monotonic() - started < _LONG_TEST_SEC:
+            time.sleep(0.01)
         return TestOutcome(1, "", "HIP out of memory", (), SandboxFacts(sandbox_id="x"))
 
     monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(failing))
