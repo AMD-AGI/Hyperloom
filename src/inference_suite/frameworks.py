@@ -231,7 +231,8 @@ class FrameworkFacts:
     ``repo`` is the repository its releases are tagged in, ``None`` when none is read. ``cookbook`` is where its
     project publishes launches, ``None`` when it publishes none. ``draft_spelling`` is how its argv names a
     speculative draft, ``None`` when it drafts none InferenceX reads. ``srtctl`` is how srtctl starts it, ``None``
-    when srtctl starts no worker of it.
+    when srtctl starts no worker of it. ``agentx`` is whether AgentX launches are published for it, by InferenceX
+    or by its cookbook.
     """
 
     kind: FrameworkKind
@@ -254,6 +255,7 @@ class FrameworkFacts:
     cookbook: Cookbook | None = None
     draft_spelling: DraftSpelling | None = None
     srtctl: SrtctlRules | None = None
+    agentx: bool = False
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -390,6 +392,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         cookbook=Cookbook.SGLANG_COOKBOOK,
         draft_spelling=DraftSpelling.ALGORITHM_FLAGS,
         srtctl=SrtctlRules(frontend="sglang"),
+        agentx=True,
     ),
     Framework.VLLM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -415,6 +418,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         srtctl=SrtctlRules(
             frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
         ),
+        agentx=True,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -439,6 +443,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
             verbatim_keys=True,
             sizes_tp=True,
         ),
+        agentx=True,
     ),
     Framework.LLAMACPP: FrameworkFacts(
         kind=FrameworkKind.SERVING,
