@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The rounds of a sweep arm, as the local backend asks ``run_grid`` for them.
+"""The rounds of a sweep arm and of a graded test, as the local backend asks ``run_grid`` for them.
 
 These tests run a real sweep arm through ``LocalMeasurementBackend`` with the points the toolbox renders and
 ``run_grid``'s own ``_build_variant_yaml``: one small boot, the levels from the highest down on the server it booted, one
