@@ -1,0 +1,12 @@
+# Written by scripts/sync_hyperloom_kb.py: src/hyperloom_kb is a copy of this commit of the repository.
+repository = "AMD-BRAIN-Internal/Hyperloom-KB"
+commit = ""
+# SHA-256 of the copied files' "<mode> <blob> <path>" lines, sorted by path, the overlay left out.
+listing = ""
+# Files under src/hyperloom_kb this repository owns; a sync keeps them. The KernelForge schema stays here until it
+# moves to the kernelforge package or into Hyperloom-KB.
+overlay = [
+  "src/hyperloom_kb/declarations/kernelforge-run-v1.yaml",
+  "src/hyperloom_kb/mappings/kernelforge-v1.yaml",
+  "src/hyperloom_kb/tests/test_collect_kernelforge.py",
+]
