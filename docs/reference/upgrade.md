@@ -149,7 +149,7 @@ ran the single-session flow; that default is gone.
   unknown argument, exit 2 with `unrecognized arguments`. Drop them.
   `HYPERLOOM_MANIFEST` and `HYPERLOOM_MANIFEST_OVERRIDES` are no longer read,
   and a session's `plugs.resolved.json` is no longer written or read back on
-  `--resume-from`; an old session that has one resumes and ignores it.
+  `--resume-from`.
 * `HYPERLOOM_EVENTS_DIR`, `HYPERLOOM_MCP_HOST`, `HYPERLOOM_MCP_PORT` and
   `HYPERLOOM_MCP_TOKEN` are no longer read or checked; a host may stop
   setting them (any value is accepted and removed from the environment of
@@ -698,9 +698,7 @@ and `integrate` tasks now ignore it, whatever its value:
   repeated `workspace`, which still names the round's run directory.
 * The baseline fingerprint, which decides whether a proposed baseline repeats
   one already queued or measured, is six parameters instead of seven. Two
-  proposals that differ only in `result_dir` are now the same baseline. In a
-  session resumed across the upgrade, a baseline proposed again is not matched
-  with one measured before the upgrade and runs once more.
+  proposals that differ only in `result_dir` are now the same baseline.
 
 Custom workload scripts are not affected: a script is still run with
 `RESULT_DIR` in its environment and writes its result there.
@@ -1448,7 +1446,7 @@ the Coordinator:
 | Delegate | Key | What it is taken over |
 |---|---|---|
 | `integrate_patch` naming a specialist | `integrate_patch:<specialist_task_id>` | The deliverable, as before. |
-| `baseline` | `baseline:<16 hex>` | The seven launch fields: `benchmark_script`, `result_dir`, `extra_server_args`, `extra_envs`, `model_path`, `gpu_type`, `config_path`. |
+| `baseline` | `baseline:<16 hex>` | The six launch fields: `benchmark_script`, `extra_server_args`, `extra_envs`, `model_path`, `gpu_type`, `config_path`. |
 | `explore` | `explore:<16 hex>` (1.2.0: `explore:<10 hex>`) | The grid with the stack, KEEP bar and round cursor the Coordinator seeds it with, as before. |
 | `specialist` | `specialist:<16 hex>` | The params as delegated, with its owner and a cited predictor mandate resolved, before the dispatch is warmed with session context. |
 | any other action | `<action>:<16 hex>` | Its `params`. |
