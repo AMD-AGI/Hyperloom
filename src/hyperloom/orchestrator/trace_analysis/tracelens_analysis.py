@@ -501,8 +501,8 @@ def _add_run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--roofline-output-name",
         default="kernel_roofline.json",
-        help="Report file name under reports/. Pass kernel_roofline_opt.json "
-        "for the post-kernel-opt snapshot so it does not overwrite baseline.",
+        help="Report file name under reports/. Later rooflines pass kernel_roofline_current.json "
+        "so they do not overwrite the baseline.",
     )
     parser.add_argument(
         "--capture-folder",
