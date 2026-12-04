@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Keep credentials out of a frozen base launch, which is written to the session and carried in every sheet.
+"""Keep credentials, and the env no launch may take from a source, out of a frozen base launch, which is written to
+the session and carried in every sheet.
 
 Only the base's own env has a redacted form: the runner fills a :class:`~inference_suite.contracts.Redacted` value from
 its host's variable of the same name. A credential anywhere else (an arg, an entrypoint word, the client's or the golden
@@ -14,7 +15,12 @@ import dataclasses
 import hashlib
 from collections.abc import Mapping, Sequence
 
-from hyperloom.common.env_safety import credential_arg_indices, is_credential_name, redact_secret_values
+from hyperloom.common.env_safety import (
+    BLOCKED_EXTERNAL_ENV_NAMES,
+    credential_arg_indices,
+    is_credential_name,
+    redact_secret_values,
+)
 from inference_suite.contracts import BaseLaunch, Redacted
 
 
@@ -51,4 +57,11 @@ def credentials_in_the_clear(base: BaseLaunch) -> list[str]:
     return found
 
 
-__all__ = ["credentials_in_the_clear", "redact_credential_env"]
+def refused_env_names(base: BaseLaunch) -> list[str]:
+    """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
+    A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
+    layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
+    return [name for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
+
+
+__all__ = ["credentials_in_the_clear", "redact_credential_env", "refused_env_names"]
