@@ -949,6 +949,30 @@ def test_a_tree_that_keeps_forking_past_the_window_is_unseen(monkeypatch) -> Non
     assert left.unseen and not left.clean
 
 
+def test_a_look_slower_than_both_windows_still_signals_what_it_found(monkeypatch) -> None:
+    """A loaded host can take longer than the window and the one after it to list ``/proc`` once: what that look found
+    is signalled, not named unseen without a signal."""
+    sent: list[proctree.ProcessId] = []
+
+    def _send(processes, sig):
+        sent.extend(processes)
+        return list(processes)
+
+    monkeypatch.setattr(proctree, "signal_processes", _send)
+    window = 0.1
+    looks: list[None] = []
+
+    def _find() -> list[proctree.ProcessId]:
+        looks.append(None)
+        if len(looks) == 1:
+            time.sleep(2.5 * window)
+            return [(10, 1)]
+        return []
+
+    assert reaper._signal_until_gone(_find, signal.SIGKILL, window) == reaper.Leftovers()
+    assert sent == [(10, 1)]
+
+
 def test_withheld_cards_come_back_once_what_outlived_the_reap_is_gone(make, monkeypatch) -> None:
     monkeypatch.setattr(reaper, "_WINDOW_SEC", 0.5)
     provider = make([LocalTemplate("dev", "dev", gpus=1)], gpus=[0, 1])
