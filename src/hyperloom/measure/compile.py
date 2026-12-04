@@ -315,6 +315,19 @@ def locate_source(layout: ComponentLayout) -> PackageBase:
     return locate_installed_package(layout)
 
 
+def component_bases(layout: ComponentLayout, locator: PackageLocator = locate_source) -> dict[str, PackageBase]:
+    """What the sections of ``layout`` lie over in the image, by base: the package ``locator`` finds, and the meta
+    directory beside it when a section lies over that."""
+
+    package = locator(layout)
+    bases = {PACKAGE_BASE: package}
+    if any(section.base == META_BASE for section in layout.spec.sections):
+        bases[META_BASE] = PackageBase(
+            AITER_META_WHEEL_DIR, image_aiter_meta(package.path), package.dist_name, package.dist_version
+        )
+    return bases
+
+
 # --- the compiled overlay --------------------------------------------------------------------------------------------
 
 
@@ -847,12 +860,7 @@ class EnvironmentCompiler:
             raise UnsupportedComponentError(
                 f"{component.component} has no package layout; its patches cannot be applied"
             )
-        package = self.locator(layout)
-        bases = {PACKAGE_BASE: package}
-        if any(section.base == META_BASE for section in layout.spec.sections):
-            bases[META_BASE] = PackageBase(
-                AITER_META_WHEEL_DIR, image_aiter_meta(package.path), package.dist_name, package.dist_version
-            )
+        bases = component_bases(layout, self.locator)
         roots = apply_component_stack(component, layout, bases, self.blobs)
         if META_BASE not in bases:
             return roots, ()
@@ -882,6 +890,7 @@ __all__ = [
     "apply_patch_stack",
     "attachment_placeholder",
     "check_base_image",
+    "component_bases",
     "kernel_attachments",
     "kernel_load_env",
     "kernel_rows_only",
