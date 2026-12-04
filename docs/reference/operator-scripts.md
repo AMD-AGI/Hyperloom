@@ -63,6 +63,18 @@ The default output path is `<session_dir>/session_breakdown.json`
 (overwrites if present; the file is rebuilt deterministically from raw
 artifacts).
 
+A `--session-dir` that holds neither the `state.json` nor the `manifest.json`
+of a `hyperloom optimize` session is handed, options as given, to
+`hyperloom-multibranch rebuild-reports`, which rebuilds the breakdown and the
+report of a multi-branch session from its directory and refuses any other
+directory with exit code 2. There the default output is
+`<session_dir>/MB-reports/session_breakdown.json`, `--output` writes the
+breakdown alone, and a session whose CLOSE already wrote a breakdown is
+rebuilt only with `--output`. See
+[Rebuilding the reports of a killed session](../how-to/run-multibranch.md#rebuilding-the-reports-of-a-killed-session).
+The command fails with exit code 2 when `hyperloom-multibranch` is not
+installed.
+
 ### Output
 
 `session_breakdown.json` conforming to

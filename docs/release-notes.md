@@ -63,6 +63,33 @@ it.
   leave it unset. See [Environment
   variables](reference/environment-variables.md).
 
+- **A killed multi-branch session's breakdown and report can be rebuilt
+  without a GPU.** `hyperloom-multibranch rebuild-reports --session-dir
+  SESSION_DIR` builds `MB-reports/session_breakdown.json`, and for a session
+  whose CLOSE did not end `MB-report.json` and `MB-report.md`, from what the
+  directory holds; `hyperloom session breakdown --session-dir` now hands a
+  directory that holds no `hyperloom optimize` session to it, where it used
+  to read the directory as a single-lineage session. Before, a
+  session killed before CLOSE ended had no breakdown, so a collector that
+  reads breakdowns did not see it, and the only remedy was `final-only`,
+  which needs the session's cards and the tree that wrote it. The rebuild
+  starts no toolbox, runs no FINAL, asks no LLM and writes to no knowledge
+  base, and it reads a session another build wrote. Options: `--output FILE`
+  (the breakdown alone, nothing written into the session), `--dry-run`,
+  `--print`; exit code 2 when the directory is refused (no session, a
+  process of it still running on this machine, a breakdown CLOSE already
+  wrote, a held lock), 1 when its blackboard or chosen recipe cannot be
+  read. A rebuilt breakdown marks the Recipe KB write-back and every
+  knowledge step `skipped` with the reason `rebuilt offline from the session
+  directory: CLOSE's exports were not made`, has `metadata.session.image` and
+  `node_name` `null`, and is stamped with the time of the rebuild. A rebuilt
+  report keeps `exports_status: pending`, so `final-only`, `run --resume` and
+  a hosted restart take the session as they did before; one rebuilt for a
+  session that left no report says `killed` with `final: null`; and it alone
+  carries a `rebuilt` object with the two builds, the stop the decision log
+  recorded and a FINAL choice no report held. See
+  [Rebuilding the reports of a killed session](how-to/run-multibranch.md#rebuilding-the-reports-of-a-killed-session).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,
