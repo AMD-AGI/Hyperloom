@@ -24,7 +24,7 @@ import pytest
 from hyperloom.common.outside_facts import SGLANG_IMAGE_AITER_CONFIGS
 from hyperloom.contracts.measurement import TestRequest, Validity
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta, RecipeError, apply
-from hyperloom.measure.compile import LocalBlobStore, kernel_load_env
+from hyperloom.measure.compile import kernel_load_env
 from hyperloom.measure.framework.rows import DEFAULT_TABLE_PLACEHOLDER
 from hyperloom.measure.points import AcceptedMeasurement, default_canonical
 from hyperloom.measure.tests.hosted_fixtures import spec_context
@@ -68,14 +68,7 @@ class ReportingPlanner:
 
 
 def _variant(root: Path) -> Variant:
-    blobs = LocalBlobStore(root / "session" / "hosted" / "blobs")
-    spec = spec_context(
-        root,
-        image_ref="local",
-        image_digest=IMAGE,
-        blob_root=str(blobs.root),
-        blobs=blobs,
-    )
+    spec = spec_context(root, image_ref="local", image_digest=IMAGE)
     canonical = default_canonical(
         root / "canonical", primary_concurrency=4, config_path=default_baseline_config(), model_path=str(root / "model")
     )

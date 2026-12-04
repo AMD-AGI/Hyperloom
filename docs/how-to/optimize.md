@@ -14,17 +14,14 @@ Open the Hyperloom workspace in Claude Code or Codex, then paste the following
 prompt into the agent chat, filling in your workload details:
 
 ```{note}
-The prompt includes `install.sh`. This is intentional: the agent runs in its own
-shell process, which does not inherit the environment you sourced during
-installation. The agent must re-source the env files and re-run `install.sh` in
-its own context before launching the optimizer. Because `install.sh` is
-idempotent, the second run is fast and safe.
-```
-
-```{note}
-Paths in the prompts on this page follow the recommended `pip install --target .`
-layout. In a source checkout, replace the `hyperloom/` prefix with
-`src/hyperloom/`.
+- The prompt includes `install.sh`. This is intentional: the agent runs in its own
+  shell process, which does not inherit the environment you sourced during
+  installation. The agent must re-source the env files and re-run `install.sh` in
+  its own context before launching the optimizer. Because `install.sh` is
+  idempotent, the second run is fast and safe.
+- Paths in the prompts on this page follow the recommended `pip install --target .`
+  layout. In a source checkout, replace the `hyperloom/` prefix with
+  `src/hyperloom/`.
 ```
 
 ```text
@@ -81,7 +78,7 @@ Logs are useful evidence, but activity alone does not prove useful progress.
 Under the hood the optimizer walks the phase chain
 `PRELUDE → ENABLEMENT → FRAMEWORK_AGENT → KERNEL_AGENT → CYCLE_END → CLOSE`; see
 [Hyperloom optimization loop](../conceptual/optimization-loop.md) for each phase
-and [benchmark deadlines](../reference/environment-variables.md#benchmark-deadlines-and-lifecycle)
+and [benchmark deadlines](../reference/environment-variables/env-vars-benchmark-deadlines.md)
 for the independent benchmark and session limits.
 
 ## Resume an interrupted session
@@ -140,8 +137,7 @@ exits 2 and names why each source missed. When `--tp` or `--ep`
 is omitted, the session runs at the
 topology the base chose. The base is frozen as `$SESSION_DIR/base_launch.json`
 and its warnings print in the startup banner; `--resume-from` reads that file
-and never refetches. A session whose state predates `base_launch.json` cannot
-be resumed: start a new one.
+and never refetches.
 
 `--reference-script` takes a shell launch script or a `base_launch.json` from
 an earlier session. A script must name the session's framework entrypoint and

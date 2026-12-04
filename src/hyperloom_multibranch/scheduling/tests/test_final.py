@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperloom.common.gain_math import gain_pct
 from hyperloom.common.perf_metric import GRADED_INTVTY_P50
 
 from hyperloom.contracts.measurement import (
@@ -41,7 +42,6 @@ from hyperloom_multibranch.scheduling.final import (
     FinalCandidate,
     FinalCandidates,
     PRIMARY_POINT_ONLY,
-    REPRODUCTION_POINT_ONLY,
     FinalSelector,
     choose_candidates,
     pick_final,
@@ -138,6 +138,7 @@ def test_the_higher_primary_point_wins() -> None:
 
     assert choice.chosen == BRANCH
     assert [check.degraded_concs for check in choice.checks] == [(), ()]
+    assert choice.reason == f"the higher {METRIC} at conc {CONC} (best_branch 1060.00, integration 1040.00)"
 
 
 def test_a_higher_primary_point_that_degrades_elsewhere_in_the_sweep_is_passed_over() -> None:
@@ -172,9 +173,9 @@ def test_an_ineligible_candidate_is_never_chosen_and_vetoes_nothing() -> None:
     assert pick_final(checks[1:], METRIC, CONC).chosen is None
 
 
-def test_the_sweep_brackets_the_primary_conc() -> None:
-    assert sweep_concs(CONC) == (32, CONC, 128)
-    assert sweep_concs(1) == (1, 2)
+def test_the_sweep_brackets_the_primary_conc_which_it_leaves_to_the_reproduction() -> None:
+    assert sweep_concs(CONC) == (32, 128)
+    assert sweep_concs(1) == (2,)
 
 
 def test_a_sweep_is_read_per_conc_from_its_measured_rounds() -> None:
@@ -202,7 +203,10 @@ class DroppingRequestsGate(GateService):
     double, not a placeholder."""
 
     async def compare(self, request_id: str) -> Judgement:
-        return Judgement(Verdict.BLOCKED, 0.0, 1.0, (request_id,), {}, AccuracyVerdict.PASSED, (DROPPED_REQUESTS,))
+        recorded = {METRIC: BASELINE_VALUE}
+        return Judgement(
+            Verdict.BLOCKED, 0.0, 1.0, (request_id,), recorded, AccuracyVerdict.PASSED, (DROPPED_REQUESTS,)
+        )
 
 
 class AgentXRefusingGate(GateService):
@@ -215,10 +219,21 @@ class AgentXRefusingGate(GateService):
         self.refused_by = refused_by
 
     async def compare(self, request_id: str) -> Judgement:
-        return Judgement(Verdict.REGRESSED, -2.0, 1.0, (request_id,), {}, AccuracyVerdict.PASSED, self.refused_by)
+        recorded = {METRIC: BASELINE_VALUE * 0.98}
+        return Judgement(Verdict.REGRESSED, -2.0, 1.0, (request_id,), recorded, AccuracyVerdict.PASSED, self.refused_by)
 
     async def accuracy_passes(self, request_id: str) -> bool:
         return True
+
+
+class InteractivityGate(GateService):
+    """The rule gate's session service, whose judgement records the throughput the fake toolbox measured under the
+    AgentX metric as well, as the AgentX rule records the metric it grades; the comparison is otherwise the real one."""
+
+    async def compare(self, request_id: str) -> Judgement:
+        judgement = await super().compare(request_id)
+        recorded = {**judgement.recorded_value, GRADED_INTVTY_P50: judgement.recorded_value[METRIC]}
+        return replace(judgement, recorded_value=recorded)
 
 
 class Bench:
@@ -307,8 +322,8 @@ async def test_each_candidate_is_swept_and_reproduced_with_accuracy_as_a_session
     tmp_path: Path,
 ) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0},
-        frozenset({"c7"}): {MAIN_POINT: 1000.0, CONC: 1060.0},
+        frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0},
+        frozenset({"c7"}): {MAIN_POINT: 1000.0, 128: 1060.0},
     }
     bench = await Bench(tmp_path).build(curves)
     choice = await bench.selector().select(bench.candidates())
@@ -330,20 +345,41 @@ async def test_each_candidate_is_swept_and_reproduced_with_accuracy_as_a_session
     assert (choice.metric, choice.primary_conc) == (METRIC, CONC)
 
 
-async def test_an_agentx_candidate_is_measured_at_the_primary_operating_point_alone(tmp_path: Path) -> None:
+async def test_the_reproduction_ranks_the_candidates_and_is_the_value_the_reason_and_the_gain_state(
+    tmp_path: Path,
+) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0},
-        frozenset({"c7"}): {MAIN_POINT: 1000.0, CONC: 1060.0},
+        frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1060.0},
+        frozenset({"c7"}): {MAIN_POINT: 1060.0, 128: 1040.0},
     }
     bench = await Bench(tmp_path).build(curves)
 
+    choice = await bench.selector().select(bench.candidates())
+
+    assert choice.chosen == bench.candidates().best_branch
+    assert [check.curve[CONC] for check in choice.checks] == [pytest.approx(1040.0), pytest.approx(1060.0)]
+    assert [check.gain_pct for check in choice.checks] == [
+        gain_pct(check.curve[CONC], BASELINE_VALUE) for check in choice.checks
+    ]
+    assert choice.reason.startswith(f"the higher {METRIC} at conc {CONC} (best_branch 1060.00, integration 1040.00)")
+    sweeps = {test.concurrency for test in bench.final_tests().values() if test.kind is TestKind.SWEEP}
+    assert sweeps == {(32, 128)}
+
+
+async def test_an_agentx_candidate_is_reproduced_at_the_primary_operating_point_alone_and_not_swept(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    gate = bench.handle(Role.GATE)
+    bench.gate = InteractivityGate(gate, bench.toolbox, InferenceXRule(gate, CONC), bench.toolbox)
+
     choice = await bench.selector(replace(WORKLOAD, inferencex=None)).select(bench.candidates())
 
-    sweeps = [test.concurrency for test in bench.final_tests().values() if test.kind is TestKind.SWEEP]
-    assert sweeps == [(CONC,), (CONC,)]
-    assert dict(choice.checks[0].curve) == {CONC: pytest.approx(52.0)}
-    assert (choice.chosen, choice.metric) == (bench.candidates().integration, GRADED_INTVTY_P50)
-    assert choice.reason == f"the higher {GRADED_INTVTY_P50} at conc {CONC}; {PRIMARY_POINT_ONLY}"
+    assert sorted(test.kind for test in bench.final_tests().values()) == [TestKind.TEST, TestKind.TEST]
+    assert (choice.chosen, choice.metric) == (bench.candidates().best_branch, GRADED_INTVTY_P50)
+    assert choice.reason == (
+        f"the higher {GRADED_INTVTY_P50} at conc {CONC} (best_branch 1060.00, integration 1040.00); {PRIMARY_POINT_ONLY}"
+    )
 
 
 async def test_an_unmeasured_test_or_a_failed_accuracy_disqualifies_a_failed_sweep_does_not(tmp_path: Path) -> None:
@@ -355,11 +391,11 @@ async def test_an_unmeasured_test_or_a_failed_accuracy_disqualifies_a_failed_swe
 
     assert choice.chosen == choice.checks[0].candidate
     assert (dict(choice.checks[0].curve), choice.checks[0].error) == ({CONC: pytest.approx(1040.0)}, "")
-    assert "the sweep ended candidate_failed (serve_flag)" in choice.reason
-    assert REPRODUCTION_POINT_ONLY in choice.reason
+    alone = "the sweep of integration ended candidate_failed (serve_flag), so it is compared at the primary conc alone"
+    assert alone in choice.reason
     assert "measurement_failed" in choice.checks[1].error
 
-    bench = await Bench(tmp_path / "again").build({frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0}})
+    bench = await Bench(tmp_path / "again").build({frozenset({"i1"}): {MAIN_POINT: 1040.0}})
     gate = bench.handle(Role.GATE)
     rule = InferenceXRule(gate, CONC)
     bench.gate = RefusingAccuracyGate(gate, bench.toolbox, rule, bench.toolbox)
@@ -369,8 +405,8 @@ async def test_an_unmeasured_test_or_a_failed_accuracy_disqualifies_a_failed_swe
 
 async def test_a_candidate_the_regression_set_fails_on_its_own_commit_is_not_eligible(tmp_path: Path) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1080.0, CONC: 1080.0},
-        frozenset({"c7"}): {MAIN_POINT: 1060.0, CONC: 1060.0},
+        frozenset({"i1"}): {MAIN_POINT: 1080.0},
+        frozenset({"c7"}): {MAIN_POINT: 1060.0},
     }
     bench = await Bench(tmp_path).build(curves)
     bench.regression.failures = {bench.commits["i1"]: "case kv-overflow reproduced"}
@@ -385,8 +421,8 @@ async def test_a_candidate_the_regression_set_fails_on_its_own_commit_is_not_eli
 
 async def test_a_candidate_check_says_how_many_regression_cases_ran_on_its_commit(tmp_path: Path) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1080.0, CONC: 1080.0},
-        frozenset({"c7"}): {MAIN_POINT: 1060.0, CONC: 1060.0},
+        frozenset({"i1"}): {MAIN_POINT: 1080.0},
+        frozenset({"c7"}): {MAIN_POINT: 1060.0},
     }
     bench = await Bench(tmp_path).build(curves)
     bench.regression.cases = {bench.commits["i1"]: 2}
@@ -400,8 +436,8 @@ async def test_a_candidate_that_carries_more_of_the_roots_defects_ranks_below_on
     tmp_path: Path,
 ) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0},
-        frozenset({"c7"}): {MAIN_POINT: 1060.0, CONC: 1060.0},
+        frozenset({"i1"}): {MAIN_POINT: 1040.0},
+        frozenset({"c7"}): {MAIN_POINT: 1060.0},
     }
     bench = await Bench(tmp_path).build(curves)
     bench.regression.carried = {bench.commits["c7"]: ("rope-swap",)}
@@ -411,7 +447,8 @@ async def test_a_candidate_that_carries_more_of_the_roots_defects_ranks_below_on
     assert choice.chosen == bench.candidates().integration
     assert [check.carried for check in choice.checks] == [(), ("rope-swap",)]
     assert choice.reason == (
-        f"best_branch carries more of the root's defects (rope-swap); among the rest, the higher {METRIC} at conc {CONC}"
+        f"best_branch carries more of the root's defects (rope-swap); among the rest, the higher {METRIC} at conc {CONC} "
+        "(integration 1040.00)"
     )
 
 
@@ -419,8 +456,8 @@ async def test_when_every_candidate_carries_a_defect_of_the_root_the_metric_deci
     tmp_path: Path,
 ) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0},
-        frozenset({"c7"}): {MAIN_POINT: 1060.0, CONC: 1060.0},
+        frozenset({"i1"}): {MAIN_POINT: 1040.0},
+        frozenset({"c7"}): {MAIN_POINT: 1060.0},
     }
     bench = await Bench(tmp_path).build(curves)
     bench.regression.carried = {bench.commits[tag]: ("rope-swap",) for tag in ("i1", "c7")}
@@ -428,15 +465,16 @@ async def test_when_every_candidate_carries_a_defect_of_the_root_the_metric_deci
     choice = await bench.selector().select(bench.candidates())
 
     assert choice.chosen == bench.candidates().best_branch
-    assert (
-        choice.reason == f"the higher {METRIC} at conc {CONC}; best_branch still carries the root's defects rope-swap"
+    assert choice.reason == (
+        f"the higher {METRIC} at conc {CONC} (best_branch 1060.00, integration 1040.00); best_branch still carries the "
+        "root's defects rope-swap"
     )
 
 
 async def test_a_cold_start_within_the_reproduction_tolerance_of_its_record_is_reproduced(tmp_path: Path) -> None:
     curves = {
-        frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0},
-        frozenset({"c7"}): {MAIN_POINT: 1040.0, CONC: 1040.0},
+        frozenset({"i1"}): {MAIN_POINT: 1040.0},
+        frozenset({"c7"}): {MAIN_POINT: 1040.0},
     }
     bench = await Bench(tmp_path).build(curves)
 
@@ -450,9 +488,9 @@ async def test_a_cold_start_within_the_reproduction_tolerance_of_its_record_is_r
 async def test_a_cold_start_below_the_reproduction_tolerance_is_refused_and_the_reason_says_why(
     tmp_path: Path,
 ) -> None:
-    curves = {frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0}}
+    curves = {frozenset({"i1"}): {MAIN_POINT: 1040.0}}
     bench = await Bench(tmp_path).build(curves)
-    curves[frozenset({"i1"})] = {MAIN_POINT: 936.0, CONC: 936.0}
+    curves[frozenset({"i1"})] = {MAIN_POINT: 936.0}
 
     choice = await bench.selector().select(bench.candidates(both=False))
 
@@ -477,7 +515,7 @@ async def _root_candidates(bench: Bench) -> FinalCandidates:
 async def test_a_remeasured_root_is_reproduced_whatever_its_speed_against_its_record(tmp_path: Path) -> None:
     curves: Curves = {}
     bench = await Bench(tmp_path).build(curves)
-    curves[frozenset()] = {MAIN_POINT: BASELINE_VALUE * 0.9, CONC: BASELINE_VALUE * 0.9}
+    curves[frozenset()] = {MAIN_POINT: BASELINE_VALUE * 0.9, 128: BASELINE_VALUE * 0.9}
     candidates = await _root_candidates(bench)
 
     choice = await bench.selector().select(candidates)
@@ -539,7 +577,7 @@ async def test_a_remeasured_root_that_fails_the_accuracy_gate_is_not_eligible(tm
 
 
 async def test_a_cold_start_that_dropped_requests_is_not_reproduced(tmp_path: Path) -> None:
-    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0}})
+    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0}})
     gate = bench.handle(Role.GATE)
     rule = InferenceXRule(gate, CONC)
     bench.gate = DroppingRequestsGate(gate, bench.toolbox, rule, bench.toolbox)
@@ -561,7 +599,7 @@ class ColdCacheGate(GateService):
 
 
 async def test_a_reproduction_whose_judgement_is_flagged_keeps_the_flag_on_its_candidates_check(tmp_path: Path) -> None:
-    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0}})
+    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0}})
     gate = bench.handle(Role.GATE)
     bench.gate = ColdCacheGate(gate, bench.toolbox, InferenceXRule(gate, CONC), bench.toolbox)
 
@@ -587,7 +625,7 @@ class CrashedSweepTests(SessionTests):
         )
 
 
-async def test_a_sweep_that_crashed_leaves_the_candidate_ranked_on_its_reproduction(tmp_path: Path) -> None:
+async def test_a_sweep_that_crashed_leaves_the_candidate_compared_at_the_primary_conc_alone(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0}})
     bench.tests = CrashedSweepTests(bench.toolbox, bench.time.clock)
 
@@ -597,12 +635,11 @@ async def test_a_sweep_that_crashed_leaves_the_candidate_ranked_on_its_reproduct
     assert choice.chosen == check.candidate and check.reproduced and check.accuracy_passed
     assert (dict(check.curve), check.error) == ({CONC: pytest.approx(1040.0)}, "")
     assert check.degraded_concs == ()
-    assert "the sweep ended candidate_failed (server crashed)" in choice.reason
-    assert REPRODUCTION_POINT_ONLY in choice.reason
+    assert "the sweep of integration ended candidate_failed (server crashed)" in choice.reason
 
 
 async def test_final_waits_for_its_validation_however_long_it_runs(tmp_path: Path) -> None:
-    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0, CONC: 1040.0}})
+    bench = await Bench(tmp_path).build({frozenset({"i1"}): {MAIN_POINT: 1040.0}})
     bench.toolbox.executor.gate.clear()
     selecting = asyncio.ensure_future(bench.selector().select(bench.candidates(both=False)))
 

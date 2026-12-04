@@ -107,8 +107,7 @@ async def test_a_queued_profile_covers_the_commit_too(tmp_path: Path) -> None:
 
 async def test_a_profile_that_measured_successfully_still_covers_its_commit(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await rig.toolbox.drain()
+    first = await rig.submit_drain(profile("b1"))
     assert (await rig.toolbox.outcome(first)).request_id == first
 
     assert (await refused(rig, profile("b2"))).existing_request_id == first
@@ -118,8 +117,7 @@ async def test_a_profile_that_measured_successfully_still_covers_its_commit(tmp_
 @pytest.mark.parametrize("failure", [FailureClass.CANDIDATE, FailureClass.INFRA], ids=["candidate", "infra"])
 async def test_a_profile_that_failed_does_not_block_a_new_one(tmp_path: Path, failure: FailureClass) -> None:
     rig = build(tmp_path, executor=ScriptedExecutor(script=[lambda job: failed(job, failure)]))
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await rig.toolbox.drain()
+    first = await rig.submit_drain(profile("b1"))
     assert (await rig.toolbox.outcome(first)).validity.value != "succeeded"
 
     second = await rig.toolbox.submit_test(profile("b2"))
@@ -265,8 +263,7 @@ async def test_a_queued_profile_still_covers_its_commit_after_a_restart(tmp_path
 
 async def test_a_measured_profile_still_covers_its_commit_after_a_restart(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    first = await rig.toolbox.submit_test(profile("b1"))
-    await rig.toolbox.drain()
+    first = await rig.submit_drain(profile("b1"))
     await rig.toolbox.close()
 
     again = build(tmp_path)

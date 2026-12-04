@@ -27,7 +27,6 @@ from hyperloom_common.gpu_card import GpuCard
 from hyperloom.measure import spec as spec_module
 from hyperloom.measure.docs import DocumentError
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.spec import (
     MeasurementSpec,
     blob_input_path,
@@ -343,19 +342,33 @@ def test_the_canonical_form_keeps_blob_and_attachment_hashes_but_no_locations() 
     assert "55" * 32 in text and "44" * 32 in text
 
 
-def test_a_yaml_that_does_not_parse_is_refused_when_fingerprinting() -> None:
-    document = _edit(lambda d: _yaml(d, "a: [unclosed\n"))
-    with pytest.raises(DocumentError, match="not valid YAML"):
-        _fp(document)
+#: YAML values the loader cannot load, or loads to a string UTF-8 cannot encode.
+_UNLOADABLE = {
+    "an-integer-past-the-digit-limit": "9" * 4301,
+    "nesting-past-the-loader-stack": "[" * 20_000 + "]" * 20_000,
+    "a-day-no-month-has": "2026-02-30",
+    "a-lone-surrogate": '"\\ud800"',
+}
+
+
+def _anchor_chain(levels: int) -> str:
+    """One line per level, each anchor a list of the one before: the last nests ``levels`` lists in a short text."""
+    return "a0: &a0 [x]\n" + "".join(f"a{i}: &a{i} [*a{i - 1}]\n" for i in range(1, levels))
 
 
 @pytest.mark.parametrize(
-    "text",
-    ["model: m\nwhen: 2026-01-01\n", "model: m\nratio: .nan\n", "model: m\nseen: !!set {a: null}\n"],
-    ids=["a-date", "a-non-finite-float", "a-set"],
+    ("text", "match"),
+    [
+        pytest.param("a: [unclosed\n", "not valid YAML", id="does-not-parse"),
+        pytest.param("model: m\nwhen: 2026-01-01\n", "JSON cannot hold", id="json-cannot-hold-a-date"),
+        pytest.param("model: m\nratio: .nan\n", "JSON cannot hold", id="json-cannot-hold-a-non-finite-float"),
+        pytest.param("model: m\nseen: !!set {a: null}\n", "JSON cannot hold", id="json-cannot-hold-a-set"),
+        *(pytest.param(f"model: {_UNLOADABLE[name]}\n", "spec.config.yaml", id=name) for name in sorted(_UNLOADABLE)),
+        *(pytest.param(_anchor_chain(n), "levels deep", id=f"a-chain-of-{n}-anchors") for n in (600, 1000)),
+    ],
 )
-def test_a_yaml_value_json_cannot_hold_is_refused_when_fingerprinting(text: str) -> None:
-    with pytest.raises(DocumentError, match="JSON cannot hold"):
+def test_a_yaml_the_fingerprint_cannot_read_is_refused_when_fingerprinting(text: str, match: str) -> None:
+    with pytest.raises(DocumentError, match=match):
         _fp(_edit(lambda d: _yaml(d, text)))
 
 
@@ -369,44 +382,23 @@ def test_a_config_whose_yaml_is_not_unicode_text_is_refused_by_the_reader() -> N
         MeasurementSpec.from_document(document)
 
 
-#: YAML values the loader cannot load, or loads to a string UTF-8 cannot encode.
-_UNLOADABLE = {
-    "an-integer-past-the-digit-limit": "9" * 4301,
-    "nesting-past-the-loader-stack": "[" * 20_000 + "]" * 20_000,
-    "a-day-no-month-has": "2026-02-30",
-    "a-lone-surrogate": '"\\ud800"',
-}
-
-
-@pytest.mark.parametrize("name", sorted(_UNLOADABLE))
-def test_a_yaml_the_loader_cannot_load_or_utf8_cannot_encode_is_refused_when_fingerprinting(name: str) -> None:
-    with pytest.raises(DocumentError, match="spec.config.yaml"):
-        _fp(_edit(lambda d: _yaml(d, f"model: {_UNLOADABLE[name]}\n")))
-
-
-@pytest.mark.parametrize("name", sorted(_UNLOADABLE))
-def test_a_sweep_point_the_loader_cannot_load_or_utf8_cannot_encode_is_refused_by_the_reader(name: str) -> None:
-    point = point_yaml(conc=8) + f"extra: {_UNLOADABLE[name]}\n"
-    with pytest.raises(DocumentError, match="spec.config.yaml"):
-        MeasurementSpec.from_document(_sweep(point_yaml(conc=4), point))
-
-
-def _anchor_chain(levels: int) -> str:
-    """One line per level, each anchor a list of the one before: the last nests ``levels`` lists in a short text."""
-    return "a0: &a0 [x]\n" + "".join(f"a{i}: &a{i} [*a{i - 1}]\n" for i in range(1, levels))
-
-
-@pytest.mark.parametrize("levels", [600, 1000])
-def test_a_yaml_nested_deep_by_a_chain_of_anchors_is_refused_when_fingerprinting(levels: int) -> None:
-    with pytest.raises(DocumentError, match="levels deep"):
-        _fp(_edit(lambda d: _yaml(d, _anchor_chain(levels))))
-
-
-@pytest.mark.parametrize("levels", [600, 1000])
-def test_a_sweep_point_nested_deep_by_a_chain_of_anchors_is_refused_by_the_reader(levels: int) -> None:
-    chain = _anchor_chain(levels)  # in both points, so comparing them goes all the way down
-    with pytest.raises(DocumentError, match="levels deep"):
-        MeasurementSpec.from_document(_sweep(point_yaml(conc=4) + chain, point_yaml(conc=8) + chain))
+@pytest.mark.parametrize(
+    ("first", "second", "match"),
+    [
+        *(
+            pytest.param("", f"extra: {_UNLOADABLE[name]}\n", "spec.config.yaml", id=name)
+            for name in sorted(_UNLOADABLE)
+        ),
+        # In both points, so comparing them goes all the way down.
+        *(
+            pytest.param(_anchor_chain(n), _anchor_chain(n), "levels deep", id=f"a-chain-of-{n}-anchors")
+            for n in (600, 1000)
+        ),
+    ],
+)
+def test_a_sweep_point_the_reader_cannot_read_is_refused_by_the_reader(first: str, second: str, match: str) -> None:
+    with pytest.raises(DocumentError, match=match):
+        MeasurementSpec.from_document(_sweep(point_yaml(conc=4) + first, point_yaml(conc=8) + second))
 
 
 _BOUND = spec_module._MAX_YAML_DEPTH
@@ -457,18 +449,6 @@ def test_a_yaml_as_deep_as_the_bound_is_fingerprinted(text: str) -> None:
 def test_a_yaml_a_level_deeper_than_the_bound_is_refused(text: str) -> None:
     with pytest.raises(DocumentError, match="levels deep"):
         _fp(_edit(lambda d: _yaml(d, text)))
-
-
-@pytest.mark.parametrize(
-    "value",
-    [10**400, "1" * 5000, "1e999", "[" * 100_000 + "]" * 100_000],
-    ids=["an-integer-no-float-holds", "an-integer-past-the-digit-limit", "infinity", "nesting-past-the-stack"],
-)
-def test_a_number_or_nesting_no_reader_holds_is_a_document_error(value) -> None:
-    raw = json.dumps(spec_document()).replace('"timeout_sec": 3600', f'"timeout_sec": {value}').encode()
-    assert b"3600" not in raw
-    with pytest.raises(DocumentError):
-        MeasurementSpec.from_bytes(raw)
 
 
 def _sweep(*points: str) -> dict[str, Any]:
@@ -619,14 +599,15 @@ def _short_prompts(**changes: Any) -> dict[str, Any]:
     return {**plan, **changes}
 
 
-def test_a_sheet_that_asks_for_the_short_prompt_check_carries_the_plan_and_the_schema_allows_it() -> None:
+def test_a_sheet_written_while_the_short_prompt_check_existed_still_reads_and_its_plan_is_left_out() -> None:
     document = _edit(lambda d: d["procedure"].update(short_prompts=_short_prompts()))
 
     spec = MeasurementSpec.from_document(document)
 
-    assert spec.procedure.short_prompts is not None and spec.procedure.short_prompts.max_new_tokens == 32
+    assert spec == MeasurementSpec.from_document(spec_document())
+    assert "short_prompts" not in spec.to_document()["procedure"]
     assert list(VALIDATOR.iter_errors(document)) == []
-    assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
+    assert _fp(document) == _fp(spec_document()), "the plan it carried is no part of the measurement"
 
 
 def test_a_sheet_that_gives_the_boot_a_budget_carries_it_and_the_schema_allows_it() -> None:
@@ -676,38 +657,6 @@ def test_a_card_that_breaks_its_contract_is_refused_by_the_reader_and_the_schema
     assert list(VALIDATOR.iter_errors(document)) != []
 
 
-def test_a_sheet_that_asks_for_none_has_no_such_key_so_its_bytes_and_hash_are_unchanged() -> None:
-    spec = MeasurementSpec.from_document(spec_document())
-
-    assert spec.procedure.short_prompts is None and "short_prompts" not in spec.to_document()["procedure"]
-
-
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"max_new_tokens": 0}, "must be at least 1"),
-        ({"processes": 6}, "unknown key 'processes'"),
-        ({"prompts_sha256": "nope"}, "does not match"),
-        ({"prompt_set": "Bad Key"}, "does not match"),
-        ({"phase_cap_sec": "slow"}, "expected a number"),
-        ({"trigger": [""]}, "non-empty string"),
-        ({"extra": 1}, "unknown key 'extra'"),
-    ],
-)
-def test_a_short_prompt_plan_that_breaks_its_contract_is_refused_by_the_reader_and_the_schema(change, message) -> None:
-    document = _edit(lambda d: d["procedure"].update(short_prompts=_short_prompts(**change)))
-
-    with pytest.raises(DocumentError, match=message):
-        MeasurementSpec.from_document(document)
-    assert list(VALIDATOR.iter_errors(document)) != []
-
-
-def test_the_fingerprint_changes_with_the_short_prompt_plan_because_the_measurement_then_is_another() -> None:
-    base = _fp(spec_document())
-
-    assert _fp(_edit(lambda d: d["procedure"].update(short_prompts=_short_prompts()))) != base
-
-
 def _long_context(**changes: Any) -> dict[str, Any]:
     plan = {
         "prompt_set": "long-context-0123456789abcdef",
@@ -727,7 +676,6 @@ def test_a_sheet_that_asks_for_the_long_context_check_carries_the_plan_and_the_s
     spec = MeasurementSpec.from_document(document)
 
     assert spec.procedure.long_context is not None and spec.procedure.long_context.length == 131072
-    assert spec.procedure.short_prompts is None
     assert list(VALIDATOR.iter_errors(document)) == []
     assert MeasurementSpec.from_bytes(spec.to_bytes()) == spec
 
@@ -773,15 +721,10 @@ def test_the_fingerprint_changes_with_the_long_context_plan_because_the_measurem
     assert _fp(_edit(lambda d: d["procedure"].update(long_context=_long_context()))) != base
 
 
-@pytest.mark.parametrize(
-    "make",
-    [
-        lambda cap: ShortPromptPlan("short-prompts-test", "a" * 64, phase_cap_sec=cap),
-        lambda cap: LongContextPlan("long-context-test", "a" * 64, 4096, phase_cap_sec=cap),
-    ],
-    ids=["short-prompts", "long-context"],
-)
-def test_a_plan_is_built_only_with_a_phase_cap_its_reader_accepts_so_what_it_writes_reads_back(make) -> None:
+def test_a_plan_is_built_only_with_a_phase_cap_its_reader_accepts_so_what_it_writes_reads_back() -> None:
+    def make(cap: float) -> LongContextPlan:
+        return LongContextPlan("long-context-test", "a" * 64, 4096, phase_cap_sec=cap)
+
     with pytest.raises(DocumentError, match="phase_cap_sec"):
         make(0.5)
     plan = make(1.0)

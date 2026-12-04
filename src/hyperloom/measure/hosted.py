@@ -49,7 +49,7 @@ from hyperloom.measure.failures import (
     FailureEvidence,
     classify_test_failure,
 )
-from hyperloom.measure.hosted_copy import DownloadIncomplete, copy_listed
+from hyperloom.measure.hosted_copy import DOWNLOAD_BUDGET_SEC, DownloadIncomplete, copy_listed
 from hyperloom.measure.hosted_live import LiveOutputs, finite_number
 from hyperloom.measure.hosted_logs import SeenProgress, save_runner_files, write_progress
 from hyperloom.measure.hosted_log import (
@@ -498,15 +498,23 @@ class HostedMeasurementBackend:
         )
         self._send(attempt)
 
-    def _send(self, attempt: _Attempt) -> None:
-        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe."""
+    def _send(self, attempt: _Attempt, *, resend: bool = False) -> None:
+        """Blobs, the cache offer, the sheet and the marker; each write replaces what is there, so a resend is safe.
+
+        The ``sent`` line says whether the runner was offered the cache (``jit_offered``). A resend that offers none
+        cannot tell: an earlier process may have written the offer before it stopped, and the host cannot read ``/in``
+        back nor remove the file, so it records ``None`` then.
+        """
         handle = _handle(attempt.runner)
         self._upload_blobs(handle, attempt.spec)
-        if self._config.jit_store is not None:
+        offered: bool | None = self._config.jit_store is not None
+        if offered:
             handle.write_file(jit_serve.SERVING_PATH, b"")
+        elif resend:
+            offered = None
         handle.write_file(SPEC_PATH, attempt.spec_raw)
         handle.write_file(READY_PATH, b"")
-        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix})
+        self._append(attempt, STATE_SENT, {"submitted_unix": attempt.started_unix, "jit_offered": offered})
 
     def _upload_blobs(self, handle: Sandbox, spec: MeasurementSpec) -> None:
         """Every attachment and overlay file goes to ``/in/blobs/<sha256>`` before the sheet that refers to it."""
@@ -551,7 +559,7 @@ class HostedMeasurementBackend:
                     call, HOSTED_RESULT_REJECTED_RC, "no_signing_key", "the platform reported no signing key"
                 )
             if previous.state == STATE_SUBMITTED:
-                self._send(attempt)
+                self._send(attempt, resend=True)
             return self._finish(attempt)
         except SandboxError as exc:
             return self._lost(call, runner, f"{type(exc).__name__}: {exc}")
@@ -746,6 +754,7 @@ class HostedMeasurementBackend:
         (staging / "manifest.json").write_bytes(manifest_raw)
         (staging / "manifest.sig").write_bytes(signature)
         listed = self._signed_file_list(manifest_raw, signature, public_key, attempt.spec)
+        self._keep_alive_for_download(attempt)
         for entry in listed.files:
             target = staging / entry.path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -762,6 +771,22 @@ class HostedMeasurementBackend:
             ),
             max_total_bytes=attempt.spec.outputs.max_total_bytes,
         )
+
+    def _keep_alive_for_download(self, attempt: _Attempt) -> None:
+        """Give the sandbox the time the download may take before the files are copied out of it.
+
+        A test that ended near its timeout leaves its sandbox only part of the slack, and re-copies of a cut file
+        (:func:`~hyperloom.measure.hosted_copy.copy_listed`) may take up to their budget. The lifetime is restarted to
+        that budget plus the slack, and never shortened: no less than what the sandbox could still have left (counted
+        from this attempt's start, which came after the sandbox's creation). Best effort: a refused extension is logged
+        and the download goes on in the lifetime the sandbox has.
+        """
+        left = attempt.started_unix + attempt.call.timeout_sec + self._config.timeout_slack_sec - self._clock()
+        lifetime = int(max(DOWNLOAD_BUDGET_SEC + self._config.timeout_slack_sec, left))
+        try:
+            _handle(attempt.runner).set_timeout(lifetime)
+        except SandboxError as exc:
+            log.warning("%s: the sandbox lifetime was not extended for the download (%s)", attempt.request_id, exc)
 
     @staticmethod
     def _signed_file_list(

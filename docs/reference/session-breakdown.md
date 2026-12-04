@@ -7,7 +7,7 @@ myst:
 # `session_breakdown.json` integration in Hyperloom
 
 ```{note}
-This page is for **integrators and downstream consumers** — teams building
+This page is for integrators and downstream consumers — teams building
 dashboards, reporting pipelines, or services
 that read Hyperloom session output programmatically. If you just ran an
 optimization and want to check your results, read the three headline fields
@@ -209,7 +209,7 @@ Because the sweep runs after CLOSE, the breakdown CLOSE sends to Langfuse never
 carries it, and a consumer that read the breakdown at CLOSE has to read it again
 for the sweep.
 
-The section is the schema `2.0` report, under the key breakdowns carried the
+The section is the schema `2.1` report, under the key breakdowns carried the
 sweep under before #1455. Its point rows, `comparison` and `summary` keep the
 fields of that earlier block; its header does not: `concs` and `concs_source`
 replace `concs_requested`, the budget keys, `was_skipped` and the report paths
@@ -437,7 +437,7 @@ entrypoint, model, topology, args, env, golden acceptance and client), not
 The starting point Hyperloom measured before any modifications.
 Includes throughput, accuracy, optional time to first token (TTFT) and end-to-end latency (E2EL), the materialised
 benchmark config path, attempt history (in case the baseline required
-retries), and the `BenchmarkInvocation` record needed to **replay**
+retries), and the `BenchmarkInvocation` record needed to replay
 the exact baseline benchmark.
 
 Disposition: `baseline.throughput_tok_s_per_gpu` (6.0) → `baseline.output_throughput` (6.1).
@@ -467,8 +467,9 @@ tensor-parallel degree is known. The set is
 `common/perf_metric.py:GRADED_AXIS_KEYS`, which both publishing projections
 read, and it is grouped as:
 
-* the objective and its two guards — `e2e_norm_intvty_p50`,
-  `e2e_norm_intvty_p90`, `output_tput_per_gpu`;
+* the objective and its guards — `e2e_norm_intvty_p50`,
+  `e2e_norm_intvty_p90`, `output_tput_per_gpu`; the decode-speed guard,
+  `1000 / tpot_p50_ms`, is published as the `tpot_p50_ms` below;
 * the comparability inputs a candidate/anchor pair is refused on —
   `duration_seconds`, `request_error_rate`. A pair is graded only when both
   replayed a window of the same length and the candidate's error rate exceeds
@@ -507,7 +508,7 @@ downstream consumers:
 | `invocation`                       | Same shape as `baseline.invocation`; lets a consumer replay the final benchmark.          |
 | `closing_phase_entered`            | True iff Coordinator entered the closing phase cleanly (vs SIGTERM exit).                  |
 
-> **Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.**
+> Scope of `output_throughput`: whole-server total in `throughput_unit`, not per-GPU.
 > Do not divide it by a GPU count.
 > `cumulative_gain_pct_validated` is a ratio of two such numbers and is unaffected.
 > Disposition: `throughput_tok_s_per_gpu` (6.0) → `output_throughput` (6.1).

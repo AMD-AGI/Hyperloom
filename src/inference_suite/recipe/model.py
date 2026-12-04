@@ -9,9 +9,9 @@ to compute (InferenceX's variant selection and golden acceptance) is recorded be
 no external code. A source answers a query with the launches it holds
 for it (:class:`SourceLaunch`), or with why it holds none (:class:`SourceMiss`).
 
-The per-framework facts every source and the resolver share live here as well: the serving entrypoint as recipes spell
-it (named from :mod:`inference_suite.frameworks`), the flags the runner owns, and how the framework spells its
-topology (:class:`TopologySpelling`), read and written in one place.
+What every source and the resolver derive from a framework's facts (:mod:`inference_suite.frameworks`) lives here as
+well: the flags the runner owns (:func:`runner_owned`) and how the framework spells its topology
+(:class:`TopologySpelling`), read and written in one place.
 """
 
 from __future__ import annotations
@@ -65,6 +65,18 @@ class TopologySpelling:
             return Topology(tp=tp)
         return Topology(tp=tp, ep=tp * _size(self.value(args, self.dp), "dp"))
 
+    @classmethod
+    def of(cls, framework: Framework) -> TopologySpelling | None:
+        """How ``framework`` spells its topology, from its facts; ``None`` when it runs no server."""
+        facts = framework_facts(framework)
+        if facts.server_command is None:
+            return None
+        ep = facts.expert_parallel
+        if ep is None or ep.takes_size:
+            return cls(tp=facts.tensor_parallel, ep=ep.aliases if ep is not None else ())
+        dp = facts.data_parallel.aliases if facts.data_parallel is not None else ()
+        return cls(tp=facts.tensor_parallel, ep_switch=ep.aliases, dp=dp)
+
     def argv(self, topology: Topology) -> tuple[str, ...] | str:
         """The flags that run ``topology`` on one replica, or why the framework cannot."""
         args = (self.tp[0], str(topology.tp))
@@ -77,49 +89,14 @@ class TopologySpelling:
         return (*args, self.ep_switch[0])
 
 
-def _entrypoint(framework: Framework) -> tuple[str, ...]:
-    command = framework_facts(framework).server_command
-    if command is None:
-        raise RecipeSourceError(f"{framework.value} runs no server")
-    return command.entrypoint
-
-
-#: The spelling sglang, vLLM and ATOM share for the TP size.
-_TENSOR_PARALLEL_SIZE = "--tensor-parallel-size"
-
-
-def _runner_owned(framework: Framework, *allocated: str) -> frozenset[str]:
-    """The server flags the runner sets for every round of ``framework`` (canonical names): its guard's flags and the
-    metrics switch it turns on when the round scrapes ``/metrics``, as the framework's facts spell them, and the
-    ``allocated`` ones srtctl owns beside them."""
+def runner_owned(framework: Framework) -> frozenset[str]:
+    """The server flags the runner sets for every round of ``framework`` (canonical names): its guard's flags, the
+    metrics switch it turns on when the round scrapes ``/metrics`` and the flags a launcher allocates beside them, as
+    the framework's facts spell them."""
     facts = framework_facts(framework)
     guard = facts.server_flags.guarded() if facts.server_flags is not None else ()
-    return frozenset({*allocated, *(canonical_flag_name(flag) for flag in (*guard, facts.metrics_flag) if flag)})
-
-
-SGLANG_ENTRYPOINT = _entrypoint(Framework.SGLANG)
-SGLANG_RUNNER_OWNED = _runner_owned(Framework.SGLANG, "nccl-port", "grpc-http-sidecar-port", "smg-http-sidecar-port")
-SGLANG_TOPOLOGY = TopologySpelling(
-    tp=(_TENSOR_PARALLEL_SIZE, "--tp-size", "--tp"), ep=("--ep-size", "--expert-parallel-size", "--ep")
-)
-
-VLLM_ENTRYPOINT = _entrypoint(Framework.VLLM)
-VLLM_RUNNER_OWNED = _runner_owned(Framework.VLLM, "headless", "master-addr", "nnodes", "node-rank")
-VLLM_TOPOLOGY = TopologySpelling(
-    tp=(_TENSOR_PARALLEL_SIZE, "-tp"),
-    ep_switch=("--enable-expert-parallel", "-ep"),
-    dp=framework_facts(Framework.VLLM).data_parallel.aliases,
-)
-
-
-ATOM_ENTRYPOINT = _entrypoint(Framework.ATOM)
-ATOM_RUNNER_OWNED = _runner_owned(Framework.ATOM)
-ATOM_TOPOLOGY = TopologySpelling(tp=("-tp", _TENSOR_PARALLEL_SIZE), ep_switch=("--enable-expert-parallel",))
-
-LLAMACPP_ENTRYPOINT = _entrypoint(Framework.LLAMACPP)
-LLAMACPP_RUNNER_OWNED = _runner_owned(Framework.LLAMACPP)
-#: llama-server spreads one replica's layers over every card it sees and has no TP size, so every launch reads tp 1.
-LLAMACPP_TOPOLOGY = TopologySpelling(tp=())
+    flags = (*facts.allocated_flags, *guard, facts.metrics_flag)
+    return frozenset(canonical_flag_name(flag) for flag in flags if flag)
 
 
 @dataclass(frozen=True)
@@ -351,26 +328,15 @@ def adaptive_verification_reason(spec: Mapping[str, Any]) -> str | None:
 
 
 __all__ = [
-    "ATOM_ENTRYPOINT",
-    "ATOM_RUNNER_OWNED",
-    "ATOM_TOPOLOGY",
     "ApiResponse",
     "InferencexSelection",
     "InferencexSnapshot",
-    "LLAMACPP_ENTRYPOINT",
-    "LLAMACPP_RUNNER_OWNED",
-    "LLAMACPP_TOPOLOGY",
     "RecipeSourceError",
     "RepoBundle",
-    "SGLANG_ENTRYPOINT",
-    "SGLANG_RUNNER_OWNED",
-    "SGLANG_TOPOLOGY",
     "SourceGolden",
     "SourceLaunch",
     "SourceMiss",
     "TopologySpelling",
-    "VLLM_ENTRYPOINT",
-    "VLLM_RUNNER_OWNED",
-    "VLLM_TOPOLOGY",
     "adaptive_verification_reason",
+    "runner_owned",
 ]

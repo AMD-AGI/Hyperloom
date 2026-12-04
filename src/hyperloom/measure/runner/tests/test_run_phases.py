@@ -14,6 +14,7 @@ from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.measure.manifest import ResultManifest
 from hyperloom.measure.runner import run as runner
 from hyperloom.measure.runner.tests.test_run import _Backend, _go, _ok, _sheet, env, key  # noqa: F401 - fixtures
+from hyperloom.measure.runner.tests.test_run_cards import ok_backend  # noqa: F401 - a fixture
 from hyperloom.measure.socket import MeasurementTimeout, TestCall, TestOutcome
 
 NAP = 0.02
@@ -54,14 +55,14 @@ def test_the_signed_result_states_the_runners_phases_in_order_with_the_backends_
     ]
     assert [p.point for p in timing.phases if p.name in ("server_boot", "measured")] == [0, 0]
     stated = sum(p.seconds for p in timing.phases)
-    assert stated == pytest.approx(timing.finished_unix - timing.runner_started_unix, abs=0.05), "no second is dropped"
+    first, last = timing.phases[0], timing.phases[-1]
+    assert stated == pytest.approx(last.started_at + last.seconds - first.started_at, abs=0.05), "no second is dropped"
     assert all(a.started_at + a.seconds <= b.started_at + 1e-6 for a, b in zip(timing.phases, timing.phases[1:]))
 
 
 def test_the_start_up_script_and_the_interpreters_start_are_the_first_phases_of_the_run(
-    tmp_path, env, monkeypatch
+    tmp_path, env, ok_backend
 ) -> None:
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
     now = time.time()
     env["HYPERLOOM_BOOTSTRAP_STARTED_UNIX"] = f"{now - 30.0:.6f}"
     env["HYPERLOOM_BOOTSTRAP_ENDED_UNIX"] = f"{now - 2.0:.6f}"
@@ -78,9 +79,8 @@ def test_the_start_up_script_and_the_interpreters_start_are_the_first_phases_of_
 
 
 def test_a_script_that_said_when_it_began_but_not_when_it_ended_is_one_phase_up_to_the_runner(
-    tmp_path, env, monkeypatch
+    tmp_path, env, ok_backend
 ) -> None:
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
     env["HYPERLOOM_BOOTSTRAP_STARTED_UNIX"] = f"{time.time() - 30.0:.6f}"
     env["HYPERLOOM_BOOTSTRAP_ENDED_UNIX"] = ""
 
@@ -92,9 +92,8 @@ def test_a_script_that_said_when_it_began_but_not_when_it_ended_is_one_phase_up_
 
 @pytest.mark.parametrize("said", [None, "", "not a time", "%N", "nan", "inf", "-5", "99999999999.0"])
 def test_a_start_time_that_is_not_one_the_runner_could_have_started_after_is_no_phase(
-    tmp_path, env, monkeypatch, said
+    tmp_path, env, ok_backend, said
 ) -> None:
-    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(_ok))
     if said is not None:
         env["HYPERLOOM_BOOTSTRAP_STARTED_UNIX"] = said
         env["HYPERLOOM_BOOTSTRAP_ENDED_UNIX"] = said

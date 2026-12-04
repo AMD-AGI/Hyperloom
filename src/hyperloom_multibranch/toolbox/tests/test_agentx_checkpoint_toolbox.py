@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from dataclasses import replace
@@ -42,7 +41,7 @@ from hyperloom_multibranch.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom_multibranch.toolbox.agentx_checkpoint import CheckpointReferences
 from hyperloom_multibranch.toolbox.attempts import AttemptRunner, TestJob
 from hyperloom_multibranch.toolbox.hosted_executor import HostedExecutor
-from hyperloom_multibranch.toolbox.tests.helpers import FakePlanner, FakeRepo, build, req
+from hyperloom_multibranch.toolbox.tests.helpers import FakePlanner, FakeRepo, build, req, settled_result
 from hyperloom_multibranch.toolbox.tests.test_hosted_executor import POLICY, PointPlanner
 
 P50, TOTAL = AgentXObjective.P50_INTERACTIVITY, AgentXObjective.TOTAL_TOKEN_THROUGHPUT
@@ -224,10 +223,7 @@ async def test_a_recorded_ruling_the_bundle_does_not_hold_is_named_on_reverify(t
     tb = build(tmp_path, executor=executor, planner=PointPlanner(point), policy=POLICY)
     await tb.toolbox.start()
     request_id = await tb.toolbox.submit_test(req())
-    await asyncio.wait_for(tb.toolbox.drain(), 60)
-    entry = tb.toolbox._log.get(request_id)
-    assert entry is not None and entry.outcome is not None
-    result = TestResult.from_document(entry.outcome["result"])
+    result = await settled_result(tb.toolbox, request_id)
     assert result.agentx_checkpoint is None and executor.difference(result) is None
 
     claimed = replace(result, agentx_checkpoint=RULING)

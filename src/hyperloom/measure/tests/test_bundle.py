@@ -17,7 +17,6 @@ from hyperloom.measure.tests.bundle_factory import (
     DEFAULT_FILES,
     REQUEST_ID,
     SANDBOX_ID,
-    SPEC_FINGERPRINT,
     flip_one_byte,
     make_bundle,
     verify_args,
@@ -139,7 +138,7 @@ def _sign_raw(bundle, raw: bytes) -> None:
 )
 def test_a_signed_manifest_with_a_number_or_nesting_no_reader_holds_is_invalid_not_a_crash(bundle, value) -> None:
     raw = encode_manifest(bundle.document)
-    tampered = raw.replace(b'"finished_unix":4.0', b'"finished_unix":' + value.encode())
+    tampered = raw.replace(b'"power_cap_w":1400', b'"power_cap_w":' + value.encode())
     assert tampered != raw
     _sign_raw(bundle, tampered)
     assert _reason(bundle.staging, bundle) is RejectReason.MANIFEST_INVALID
@@ -744,10 +743,6 @@ def test_a_record_for_a_bundle_whose_file_changed_fails_the_recheck(bundle) -> N
     with pytest.raises(ResultRejected) as raised:
         reverify_record(bundle.staging, verify_args(bundle), record)
     assert raised.value.reason is RejectReason.FILE_HASH_MISMATCH
-
-
-def test_the_spec_fingerprint_constant_is_the_one_the_fixture_uses() -> None:
-    assert len(SPEC_FINGERPRINT) == 16
 
 
 def test_placed_files_and_directories_have_fixed_modes_whatever_the_umask(bundle, tmp_path: Path) -> None:

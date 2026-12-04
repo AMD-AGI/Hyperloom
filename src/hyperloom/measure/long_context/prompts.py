@@ -10,13 +10,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Protocol, TypeVar
 
 from hyperloom.measure.docs import DocumentError, canonical_json, parse_json_object
-from hyperloom.measure.short_prompts.prompts import PromptSetError, parse_lines
 
-__all__ = ["GENERATOR", "PER_TASK", "TASKS", "Prompt", "PromptSetError", "parse_prompts", "prompts_bytes"]
+__all__ = [
+    "GENERATOR",
+    "PER_TASK",
+    "TASKS",
+    "Prompt",
+    "PromptSetError",
+    "parse_lines",
+    "parse_prompts",
+    "prompts_bytes",
+]
 
 #: The version of the generators: a change to a task, the filler or the placement rule changes it.
 GENERATOR = "hl-long-context/2"
@@ -24,6 +33,10 @@ TASKS = ("niah_single", "niah_multikey", "variable_tracking", "common_words")
 #: Prompts of each task: 16 prompts a set, at four needle depths a task.
 PER_TASK = 4
 _KEYS = {"id", "task", "input", "outputs", "tokens"}
+
+
+class PromptSetError(Exception):
+    """A prompt set that cannot be built or read; the message says what is wrong."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +84,24 @@ def _read_prompt(line: bytes, number: int) -> Prompt:
     if not _is_count(document["tokens"]):
         raise PromptSetError(f"{where}: tokens must be a positive integer")
     return Prompt(document["id"], document["task"], document["input"], tuple(refs), document["tokens"])
+
+
+class _Identified(Protocol):
+    @property
+    def id(self) -> str:
+        """The id the prompt has in its set; no two prompts of a set share one."""
+
+
+_P = TypeVar("_P", bound=_Identified)
+
+
+def parse_lines(raw: bytes, parse: Callable[[bytes, int], _P], where: str) -> tuple[_P, ...]:
+    """The prompts of a staged file's bytes, one for each line ``parse`` reads; no prompt, or an id twice, is refused."""
+    prompts = tuple(parse(line, number) for number, line in enumerate(raw.splitlines(), 1))
+    ids = [prompt.id for prompt in prompts]
+    if not prompts or len(set(ids)) != len(ids):
+        raise PromptSetError(f"{where} holds no prompt, or an id twice")
+    return prompts
 
 
 def parse_prompts(raw: bytes, where: str) -> tuple[Prompt, ...]:

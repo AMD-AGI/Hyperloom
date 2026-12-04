@@ -48,8 +48,7 @@ async def _record(rig, request_id: str):
 
 async def test_a_measured_test_is_written_to_the_blackboard_as_a_result(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert record.result is not None and record.result.validity.value == "succeeded"
     assert record.result.sandbox.node == "n1" and record.result.queued_at is not None
@@ -167,8 +166,7 @@ async def test_an_unclear_failure_is_rerun_on_another_node_and_one_that_did_not_
 ) -> None:
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.UNCLEAR, "n1"), lambda j: ok(j, "n2")])
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert record.result is not None and record.result.validity.value == "succeeded"
     assert [(a.node, a.failure and a.failure.value) for a in record.result.attempts] == [("n1", "infra"), ("n2", None)]
@@ -182,8 +180,7 @@ async def test_a_second_unclear_failure_that_did_not_reproduce_quarantines_its_n
     executor = ScriptedExecutor(unclear_then_ok * 2)
     rig = build(tmp_path, executor=executor)
     for flag in ("--a", "--b"):
-        await rig.toolbox.submit_test(req(server_args=flag))
-        await rig.toolbox.drain()
+        await rig.submit_drain(req(server_args=flag))
     assert [event.node for event in await rig.blackboard.quarantined()] == ["n1"]
     assert rig.toolbox.quarantined == {"n1"}
 
@@ -195,8 +192,7 @@ async def test_unclear_failures_that_did_not_reproduce_on_different_nodes_quaran
     executor = ScriptedExecutor([first_attempt_on_a_node_of_its_own, lambda j: ok(j, "n3")])
     rig = build(tmp_path, executor=executor)
     for branch in ("b1", "b2"):
-        await rig.toolbox.submit_test(req(branch))
-        await rig.toolbox.drain()
+        await rig.submit_drain(req(branch))
     assert [job.attempt for job in executor.jobs] == [1, 2, 1, 2]
     assert await rig.blackboard.quarantined() == ()
 
@@ -204,8 +200,7 @@ async def test_unclear_failures_that_did_not_reproduce_on_different_nodes_quaran
 async def test_an_infrastructure_failure_quarantines_its_node_at_once(tmp_path: Path) -> None:
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "n1"), lambda j: ok(j, "n2")])
     rig = build(tmp_path, executor=executor)
-    await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    await rig.submit_drain(req())
     assert [event.node for event in await rig.blackboard.quarantined()] == ["n1"]
 
 
@@ -214,8 +209,7 @@ async def test_an_unclear_failure_that_repeats_is_the_candidates_failure(tmp_pat
         [lambda j: failed(j, FailureClass.UNCLEAR, "n1"), lambda j: failed(j, FailureClass.UNCLEAR, "n2")]
     )
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert len(executor.jobs) == 2, "an unclear failure is rerun once, not more"
     assert record.result is not None
@@ -226,8 +220,7 @@ async def test_an_unclear_failure_that_repeats_is_the_candidates_failure(tmp_pat
 async def test_a_candidate_failure_is_final_without_a_rerun(tmp_path: Path) -> None:
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.CANDIDATE, "n1", "import_error")])
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert len(executor.jobs) == 1
     assert record.result is not None and record.result.failure_reason == "import_error"
@@ -239,8 +232,7 @@ async def test_infra_failures_retry_up_to_the_limit_then_measurement_failed_is_s
     nodes = iter(["n1", "n2", "n3", "n4", "n5"])
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, next(nodes), "pull failed")])
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     assert len(executor.jobs) == 4, "one try and three retries"
     record = await _record(rig, request_id)
     assert record.result is not None and record.result.validity is Validity.MEASUREMENT_FAILED
@@ -278,8 +270,7 @@ async def test_infra_retries_wait_their_backoff_only_when_not_the_node_s_and_nev
     rig = build(
         tmp_path, executor=executor, clock=clock, policy=policy, infra_backoff=INFRA_BACKOFF_SECONDS, sleep=sleep
     )
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     assert len(executor.jobs) == 4, "every retry still runs"
     assert slept == pytest.approx(waits, abs=0.1)
     record = await _record(rig, request_id)
@@ -339,8 +330,7 @@ async def test_a_measurement_failed_result_releases_its_claim_and_dedup_does_not
     specialist = rig.open_blackboard(Role.SPECIALIST_RUNTIME, "b1")
     target, action = intent("b1", PARENT), delta()
     claim = await specialist.acquire(target, action.fingerprint(), ttl_seconds=TTL)
-    request_id = await rig.toolbox.submit_test(req(intent=target.fingerprint, change=action))
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req(intent=target.fingerprint, change=action))
     record = await _record(rig, request_id)
     assert record.result is not None and record.result.validity is Validity.MEASUREMENT_FAILED
     answer = await specialist.lookup(claim.key, action.fingerprint())
@@ -353,8 +343,7 @@ async def test_a_measurement_failed_result_releases_its_claim_and_dedup_does_not
 async def test_an_infra_failure_then_success_is_the_result(tmp_path: Path) -> None:
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "n1"), lambda j: ok(j, "n2")])
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert record.result is not None and len(record.result.attempts) == 2
 
@@ -363,8 +352,7 @@ async def test_a_refused_measurement_is_not_retried_and_is_stored_as_measurement
     executor = ScriptedExecutor()
     executor.refuse = "spec_rejected: model hash differs"
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert len(executor.jobs) == 1
     assert record.withdrawn_at is None and record.result is not None
@@ -377,8 +365,7 @@ async def test_a_crashing_executor_is_a_measurement_failed_result_not_a_lost_tes
             raise RuntimeError("executor bug")
 
     rig = build(tmp_path, executor=Crashing())
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     record = await _record(rig, request_id)
     assert record.withdrawn_at is None and record.result is not None
     assert record.result.validity is Validity.MEASUREMENT_FAILED and "executor bug" in record.result.failure_reason
@@ -387,10 +374,8 @@ async def test_a_crashing_executor_is_a_measurement_failed_result_not_a_lost_tes
 async def test_on_a_single_node_avoiding_it_still_runs_there_and_marks_same_node(tmp_path: Path) -> None:
     executor = ScriptedExecutor([lambda j: ok(j, "only-node")])
     rig = build(tmp_path, executor=executor)
-    first = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
-    retest = await rig.toolbox.submit_test(req(purpose=Purpose.CONFIRM, retest_of=first, avoid_nodes=("only-node",)))
-    await rig.toolbox.drain()
+    first = await rig.submit_drain(req())
+    retest = await rig.submit_drain(req(purpose=Purpose.CONFIRM, retest_of=first, avoid_nodes=("only-node",)))
     assert executor.jobs[-1].avoid_nodes == ("only-node",)
     outcome = rig.toolbox._log.get(retest).outcome  # type: ignore[union-attr]
     assert outcome["result"]["sandbox"]["same_node"] is True  # type: ignore[index]
@@ -401,19 +386,16 @@ async def test_on_a_single_node_avoiding_it_still_runs_there_and_marks_same_node
 async def test_a_quarantined_node_is_passed_to_every_later_test_as_avoided(tmp_path: Path) -> None:
     executor = ScriptedExecutor([lambda j: failed(j, FailureClass.INFRA, "bad"), lambda j: ok(j, "good")])
     rig = build(tmp_path, executor=executor)
-    await rig.toolbox.submit_test(req(server_args="--a"))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(server_args="--a"))
     executor.script = [lambda j: ok(j, "good")]
-    await rig.toolbox.submit_test(req(server_args="--b"))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(server_args="--b"))
     assert executor.jobs[-1].avoid_nodes == ("bad",)
     assert rig.toolbox.quarantined == {"bad"}
 
 
 async def test_the_priority_is_handed_to_the_executor(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    await rig.toolbox.submit_test(req(priority=3))
-    await rig.toolbox.drain()
+    await rig.submit_drain(req(priority=3))
     assert rig.executor.jobs[0].priority == 3
 
 
@@ -451,8 +433,7 @@ async def test_cancelling_a_running_test_stops_it_and_writes_no_result(tmp_path:
 
 async def test_cancelling_a_finished_test_changes_nothing_and_an_unknown_id_is_an_error(tmp_path: Path) -> None:
     rig = build(tmp_path)
-    done = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    done = await rig.submit_drain(req())
     assert await rig.toolbox.cancel(done) is CancelOutcome.FINISHED
     assert (await _record(rig, done)).withdrawn_at is None
     with pytest.raises(UnknownTestRequest):
@@ -517,8 +498,7 @@ def test_the_toolbox_is_a_result_verifier(tmp_path: Path) -> None:
 async def test_a_recorded_result_with_a_bundle_hash_goes_to_the_executor(tmp_path: Path) -> None:
     executor = ScriptedExecutor([lambda j: ok(j, manifest_sha256=BUNDLE)])
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     await rig.toolbox.reverify(request_id)
     assert [r.request_id for r in executor.verified] == [request_id]
     assert executor.verified[0].manifest_sha256 == BUNDLE
@@ -528,8 +508,7 @@ async def test_what_the_executor_names_comes_back_as_the_reason(tmp_path: Path) 
     executor = ScriptedExecutor([lambda j: ok(j, manifest_sha256=BUNDLE)])
     executor.unverified = "rounds[0].metrics.output_tps: recorded 1, the bundle has 2"
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     with pytest.raises(ResultUnverified) as raised:
         await rig.toolbox.reverify(request_id)
     assert raised.value.request_id == request_id
@@ -560,8 +539,7 @@ async def test_a_record_without_a_result_is_unverified(tmp_path: Path) -> None:
 async def test_a_result_without_a_manifest_hash_is_unverified(tmp_path: Path) -> None:
     executor = ScriptedExecutor()  # ok() carries no hash
     rig = build(tmp_path, executor=executor)
-    request_id = await rig.toolbox.submit_test(req())
-    await rig.toolbox.drain()
+    request_id = await rig.submit_drain(req())
     with pytest.raises(ResultUnverified) as raised:
         await rig.toolbox.reverify(request_id)
     assert _unverified(raised) == "the result names no manifest hash"

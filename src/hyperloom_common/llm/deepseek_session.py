@@ -161,7 +161,29 @@ def gateway_env(env: Mapping[str, str]) -> dict[str, str]:
     return {GATEWAY_BASE_URL_ENV: gateway.base_url, GATEWAY_API_KEY_ENV: gateway.api_key}
 
 
-def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = None) -> str:
+def _messages_root(base_url: str) -> str:
+    """The root the Anthropic Messages client appends ``/v1/messages`` to: the OpenAI-compatible ``base_url``, which
+    ends in ``/v1``, without that segment."""
+    return base_url.strip().rstrip("/").removesuffix("/v1")
+
+
+def messages_env(env: Mapping[str, str]) -> dict[str, str]:
+    """The Anthropic-side variables one Messages request reaches the harness's gateway with.
+
+    They name the root and the key the runtime itself calls, so a single request is served wherever a harness session
+    is, and needs no Anthropic configuration of its own.
+
+    Raises:
+        DeepSeekSessionUnavailableError: As :func:`gateway_env` does.
+    """
+    gateway = gateway_env(env)
+    return {
+        "ANTHROPIC_BASE_URL": _messages_root(gateway[GATEWAY_BASE_URL_ENV]),
+        "ANTHROPIC_API_KEY": gateway[GATEWAY_API_KEY_ENV],
+    }
+
+
+def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = None, cache_retention: str = "") -> str:
     """The ``llm-pi-ai`` patch row that declares the gateway route serving ``model``.
 
     ``base_url`` is the OpenAI-compatible gateway root, which ends in ``/v1``; the
@@ -173,9 +195,10 @@ def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = N
         base_url: The gateway root as configured for the OpenAI-compatible line.
         model: The model id the gateway serves.
         max_tokens: Per-request output-token cap, or ``None`` for the ``llm-pi-ai`` default.
+        cache_retention: How long the route keeps a prompt cached: ``long`` is an hour;
+            empty leaves the ``llm-pi-ai`` default of 5 minutes.
     """
-    root = base_url.strip().rstrip("/")
-    root = root.removesuffix("/v1")
+    root = _messages_root(base_url)
     model_lines = [
         f"          - id: {json.dumps(model, ensure_ascii=False)}",
         f"            contextWindow: {_GATEWAY_CONTEXT_WINDOW}",
@@ -194,6 +217,7 @@ def gateway_route_patch(base_url: str, model: str, *, max_tokens: int | None = N
         f"        baseURL: {json.dumps(root)}",
         f"        apiKeyEnv: {GATEWAY_API_KEY_ENV}",
         f"        reasoning: {DEFAULT_REASONING_EFFORT}",
+        *([f"        cacheRetention: {cache_retention}"] if cache_retention else []),
         "        models:",
         *model_lines,
     ]
@@ -229,6 +253,12 @@ class HarnessLaunch:
     env: Mapping[str, str]
     request_timeout_sec: float
     initialize_timeout_sec: float = _INITIALIZE_TIMEOUT_SEC
+    #: The profile the runtime boots, and the patch files laid over it after the compaction and gateway patches, in
+    #: order.
+    profile: str = "sdk"
+    patches: tuple[Path, ...] = ()
+    #: The ``compaction-basic`` rows the runtime boots with.
+    compaction: str = COMPACTION_PATCH
 
 
 def start_harness(sdk: Any, launch: HarnessLaunch) -> Any:
@@ -244,7 +274,7 @@ def start_harness(sdk: Any, launch: HarnessLaunch) -> Any:
     workspace = str(launch.cwd)
     launch.dsh_home.mkdir(parents=True, exist_ok=True)
     compaction_patch = launch.dsh_home / _COMPACTION_PATCH_NAME
-    compaction_patch.write_text(COMPACTION_PATCH, encoding="utf-8")
+    compaction_patch.write_text(launch.compaction, encoding="utf-8")
     gateway_patch = launch.dsh_home / _GATEWAY_PATCH_NAME
     gateway_patch.write_text(
         gateway_route_patch(launch.env[GATEWAY_BASE_URL_ENV], launch.model, max_tokens=max_tokens), encoding="utf-8"
@@ -262,7 +292,8 @@ def start_harness(sdk: Any, launch: HarnessLaunch) -> Any:
         env=dict(launch.env),
         initialize_timeout_seconds=launch.initialize_timeout_sec,
         request_timeout_seconds=launch.request_timeout_sec,
-        patches=(str(compaction_patch), str(gateway_patch)),
+        profile=launch.profile,
+        patches=(str(compaction_patch), str(gateway_patch), *map(str, launch.patches)),
     )
     try:
         harness.start()
@@ -279,7 +310,21 @@ def step_usage(event: Mapping[str, Any]) -> dict[str, int] | None:
     One implementation for every reader of the harness's records: the live
     events of a turn and the records of a session log share this shape.
     """
-    if event.get("type") != "assistant/message":
+    return _reported_usage(event, "assistant/message")
+
+
+def compaction_usage(event: Mapping[str, Any]) -> dict[str, int] | None:
+    """The token counts one ``compaction/summary`` event reports, or ``None`` for any other event and for a
+    compaction that called no model.
+
+    The runtime summarizes the messages it drops from a long conversation with a model call of its own, which no
+    ``assistant/message`` reports.
+    """
+    return _reported_usage(event, "compaction/summary")
+
+
+def _reported_usage(event: Mapping[str, Any], kind: str) -> dict[str, int] | None:
+    if event.get("type") != kind:
         return None
     data = event.get("data")
     usage = data.get("usage") if isinstance(data, dict) else None
@@ -503,10 +548,12 @@ __all__ = [
     "HarnessLaunch",
     "MAX_TOKENS_ENV",
     "child_environment",
+    "compaction_usage",
     "gateway_env",
     "gateway_route_patch",
     "load_harness_sdk",
     "max_tokens_from_env",
+    "messages_env",
     "normalize_run_result",
     "sdk_failures",
     "start_harness",

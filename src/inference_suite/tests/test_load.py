@@ -39,6 +39,7 @@ from inference_suite.contracts import (
     WorkloadKind,
 )
 from inference_suite.contracts.launch import ClientInvocation
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.load.fixed import (
     ClientPass,
     ClientTarget,
@@ -288,6 +289,22 @@ def test_a_profile_round_hands_the_script_its_trace_directory(tmp_path: Path):
     trace = str(layout.profile_torch_trace)
     assert env["PROFILE"] == "1"
     assert env["VLLM_TORCH_PROFILER_DIR"] == trace and env["SGLANG_TORCH_PROFILER_DIR"] == trace
+
+
+def test_a_profile_round_names_its_trace_directory_after_the_run_names_under_each_frameworks_script_variable(
+    tmp_path: Path,
+):
+    layout = RunLayout(tmp_path / "run")
+    env = script_env(ScriptableWorkload(), _scriptable_config(tmp_path, ScriptableWorkload()).server, layout, True)
+    named = [
+        profiler.script_dir_env
+        for profiler in (framework_facts(framework).profiler for framework in Framework)
+        if profiler is not None and profiler.script_dir_env
+    ]
+
+    assert named
+    assert list(env)[-3:] == ["PROFILE", "VLLM_TORCH_PROFILER_DIR", "SGLANG_TORCH_PROFILER_DIR"]
+    assert all(env[name] == str(layout.profile_torch_trace) for name in named)
 
 
 def _script(tmp_path: Path, body: str) -> Path:

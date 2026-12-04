@@ -4,7 +4,7 @@ myst:
         "description": "Run a multi-branch Hyperloom session with hyperloom-multibranch run: the environment it needs, its options grouped by what they control, and its exit codes."
         "keywords": "Hyperloom, multi-branch, MB, hyperloom-multibranch, run, RSI archive, runner cache, Recipe KB"
 ---
-# Running a multi-branch session
+# Running a Hyperloom multi-branch session
 
 `hyperloom-multibranch` (also `python -m hyperloom_multibranch`) is installed with Hyperloom. `run` starts one
 session: PRELUDE, EXPLORE, FINAL and CLOSE; `run --resume SESSION_DIR` continues one that stopped before FINAL (see
@@ -42,10 +42,9 @@ fails it the same way when that directory cannot be written.
 | `HYPERLOOM_AGENTX_EARLY_STOP` | no | AgentX checkpoint mode: `shadow` (default here), `enforce` or `off`. Read once when the session starts and kept in `MB-manifest.json`, so a resumed session keeps it. Any other value is a usage error. |
 | `GITHUB_TOKEN` | no | Not checked when the session starts. The GitHub token this process asks GitHub with when a specialist searches an upstream repository's pull requests. `GH_TOKEN` is read when it is unset. Without either the session runs, logs one WARNING when its toolbox is built and asks GitHub anonymously, which GitHub refuses once the address's small quota is spent. See [Upstream pull-request search](#upstream-pull-request-search). |
 
-The short-prompt and long-context consistency checks are on by default and, when a test runs them, run on its own
-server, reading a prompt set staged in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_SHORT_PROMPTS`
-names the short-prompt set's key and `HYPERLOOM_LONG_CONTEXT` the long-context set's; `off` turns that check off.
-Unset, each uses the session model's own set: the local measurement stages it when it is missing, `--measurement
+The long-context check is on by default and, when a test runs it, runs on its own server, reading a prompt set staged
+in this host's runner cache (`HYPERLOOM_RUNNER_CACHE`). `HYPERLOOM_LONG_CONTEXT` names the set's key; `off` turns the
+check off. Unset, it uses the session model's own set: the local measurement stages it when it is missing, `--measurement
 hosted` runs the check only when it is already staged. A named set that is not staged refuses the measurement before
 any test starts.
 
@@ -63,9 +62,37 @@ FINAL and baseline tests, correctness fixes and retractions are never judged, no
 throughput verdict.
 
 `HYPERLOOM_ACTIVE_IMAGE_REF` and `HYPERLOOM_ACTIVE_IMAGE_DIGEST` must name the image the session runs on, and the
-agent CLI the specialists run must be installed: on `PATH`, or, for `claude`, in `~/.local/bin`, where `install.sh`
-puts it (only a shell that sourced the kernel-agent env file has that on `PATH`). `--measurement hosted` also needs the grant variables its help lists
-(see [Hosted run inputs](../reference/environment-variables.md#hosted-run-inputs)).
+agent CLI the specialists run must be installed: `claude` on `PATH` or in `~/.local/bin`, where `install.sh`
+puts it (only a shell that sourced the kernel-agent env file has that on `PATH`), and for `codex` the Codex SDK
+(`openai-codex`). `--measurement hosted` also needs the grant variables its help lists
+(see [Hosted run inputs](../reference/environment-variables/env-vars-hosted-inputs.md)).
+
+The specialists run on `claude` or `codex`, whichever the credentials pick, unless `INFERENCE_OPTIMIZER_AGENT_BACKEND`
+names one, as it does for `hyperloom optimize`. `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs them, and the
+onboarding of an autonomous branch's agent, on the DeepSeek Harness: it needs the `deepseek` extra and the
+`OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway, runs the model `DSH_MODEL` names, and needs no `dsh` on `PATH`, since a
+specialist's harness runtime is the one the extra installs. A harness specialist works as a `claude` one does: one
+conversation across turns, woken with what arrives for its branch, resumed after a crash or an idle end from the
+session log its runtime keeps in the branch's `session/.dsh`, with the session's tools as its MCP server and its token
+spend priced at the harness model's rates. It runs with the harness's own sandbox off, in the sandbox its launch is
+given, and without the harness tools that ask a person, install plugins or schedule reminders. Onboarding reads the
+agent's checkout with file reading and search only: no shell at all, and no instructions or skills taken from the
+checkout. The judge, the patch resolver, the fix critic and the playbook author of a harness session ask the same model
+at the same gateway, so the session needs the harness's configuration alone; a session on `claude` asks them on the
+Anthropic line (`CLAUDE_MODEL`), and one on `codex` asks `CODEX_MODEL` over the OpenAI gateway's chat completions, so
+it needs only the OpenAI side's credentials. A harness or `codex` session whose gateway is not configured is refused
+before anything is created.
+
+A `codex` specialist runs Codex's app-server through the Codex SDK, which ships the `codex` binary, so it needs no
+`codex` on `PATH`; it needs the `OPENAI_BASE_URL` / `OPENAI_API_KEY` gateway and runs the model `CODEX_MODEL` names.
+It keeps one conversation across turns, is woken with what arrives for its branch, and is resumed after a crash or an
+idle end from the thread Codex keeps in the branch's `session/.codex`, as a `claude` one is. The session's tools are
+its MCP server, and its token spend is priced at the model's rates. It asks for no approval and runs with Codex's own
+sandbox off, in the sandbox its launch is given. Onboarding an autonomous branch's agent on `codex` reads the agent's
+checkout with commands that only print: Codex asks before every command, and only a lone `ls`, `cat`, `head`, `tail`,
+`wc`, `grep`, `pwd`, `sed -n` of a line range, `rg` that runs no other program, or `git ls-files` is let run; every
+other command and every file change is declined. The checkout's `AGENTS.md`, skills and project configuration are not
+read, and no MCP server, web search or sub-agent is used.
 
 Before a test that carries patches is given a sandbox or cards, its toolbox byte-compiles every Python file the patch
 stack changes and imports each patched component on CPU, with no GPU visible (the merge smoke). A file that does not
@@ -169,8 +196,16 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   change is kept on a 2% gain on that metric in one measurement, while P90 interactivity and the other axis hold
   within the noise band (`HYPERLOOM_PERF_NOISE_PCT`, default 5%): total token throughput under `p50_interactivity`
   (refusal `total_regressed`), P50 interactivity under `total_token_throughput` (`p50_regressed`); P90 refuses as
-  `p90_regressed`. Output throughput is recorded but guards neither, as it follows the trace window's output-length
-  mix. A gain a guard holds back is retested once; the error-rate threshold holds under both. `total_token_throughput`
+  `p90_regressed`. `p50_interactivity` also holds each user's P50 decode speed, `1000 / tpot_p50_ms` in tokens per
+  second, in the same band (`decode_speed_regressed`): its objective counts the time to first token, so a faster
+  prefill could otherwise pay for slower decode. A judgement records the decode speed and the `tpot_p50_ms` it was
+  derived from, and a root test without a `tpot_p50_ms` sets no baseline. Each step holds that band against its parent
+  only, so a chain of steps could end further below the root: every candidate but the root itself is also refused when
+  its decode speed falls more than a fixed 5% below the root's PRELUDE baseline (`decode_speed_below_root`), a child of
+  the root included. That 5% is a bound on the whole chain, not the noise band, and `HYPERLOOM_PERF_NOISE_PCT` does
+  not move it; like a guard it holds a gain back for a retest and refuses a candidate short of the bar outright, and a
+  candidate that reports no decode speed is refused by it. Output throughput is recorded but guards neither, as it
+  follows the trace window's output-length mix. A gain a guard holds back is retested once; the error-rate threshold holds under both. `total_token_throughput`
   suits a high `--conc` only: at a low one the trace's tool and think time paces the lanes, so a server gain barely
   moves it (the same stack on GLM-5.3 TP4/EP4 gained +1.8% total per GPU at conc 4 and +7–14% at conc 8–16). The
   bar and guards are read from the code, so a resumed session judges by the current rule. The manifest records the
@@ -233,8 +268,8 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   stays the one the first start set and the `resume` phase records it with the downtime. Such a resume is refused when
   the session recorded no baseline, was to stop once its map was made, already spent the GPU hours EXPLORE has under
   `--max-gpu-hours`, or is past that deadline; the restart then finishes it with `final-only`. It is refused too,
-  with one warning naming the field, when the baseline was measured on another build, `MEASUREMENT_EPOCH`, image,
-  base launch or runner template card count than the restart would measure on, as recorded in
+  with one warning naming the field, when the baseline was measured on another image, base launch or runner template
+  card count than the restart would measure on, as recorded in
   `MB-toolbox/baseline-environment.json` when the first baseline test was accepted. The application's node and account
   are not compared: a reschedule changes them by design, and the tests run in the grant. The restart ends the
   measurement sandboxes the earlier start left running in the grant before it measures anything, and EXPLORE ends by
@@ -244,12 +279,14 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
   second `--resume` or a `final-only` included, and also when the earlier CLOSE's exports failed after it archived.
 - **Refusals (exit 2, nothing changed):** `SESSION_DIR` is not a directory or holds no session that ran; the session
-  ran on another build, is still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
+  was written by another tree than this one (the package version and commit `MB-manifest.json` records), is
+  still running, already chose in FINAL, failed in PRELUDE or recorded no baseline, was
   measured in a grant's sandboxes (`--measurement hosted`), was to stop once its map was made, or already spent the GPU
   hours EXPLORE has under `--max-gpu-hours` (all of it less FINAL's share), which would send it straight to FINAL; or
   any other `run` option is given beside `--resume`.
 
-A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`.
+A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
+tree that wrote it.
 
 ## Concurrency sweep after CLOSE
 

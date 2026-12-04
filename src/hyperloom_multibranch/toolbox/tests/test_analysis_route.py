@@ -195,9 +195,7 @@ async def _profile_test(stack: Stack, branch: str = "b1", commit: str = PARENT, 
     request = replace(
         req(branch, purpose=Purpose.PROFILE, kind=TestKind.PROFILE, server_args="--p"), parent_commit=commit
     )
-    request_id = await rig.toolbox.submit_test(request)
-    await rig.toolbox.drain()
-    return request_id
+    return await rig.submit_drain(request)
 
 
 @pytest.mark.parametrize("tool", ["tracelens", "roofline"])
@@ -614,8 +612,7 @@ async def _with_baseline(
     _land_rounds(tmp_path / "session" / BASELINE_LANDED, measured, warmup, listed=listed)
     rig = stack.rig
     rig.executor.script = [lambda job: ok(job, output_dir=BASELINE_LANDED)]
-    test = await rig.toolbox.submit_test(req("b1", purpose=Purpose.BASELINE))
-    await rig.toolbox.drain()
+    test = await rig.submit_drain(req("b1", purpose=Purpose.BASELINE))
     gate = rig.open_blackboard(Role.GATE)
     await gate.write_baseline(BaselineRecord(PARENT, values, {}, {}, (test,)))
 

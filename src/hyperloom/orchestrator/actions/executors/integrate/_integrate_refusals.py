@@ -9,12 +9,17 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hyperloom_common.coerce import to_str_list
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom_common.coerce import first_text, to_str_list
+from hyperloom.common.agentx_objective import (
+    DECODE_SPEED_BELOW_ROOT,
+    DECODE_SPEED_FLOOR_PCT,
+    AgentXObjective,
+    holds_root_decode_speed,
+)
 from hyperloom.common.perf_metric import (
     VERDICT_KEEP,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     perf_snapshot_from_mapping,
     resolve_grading_anchor_perf,
@@ -25,10 +30,13 @@ from hyperloom.orchestrator.measurement.runtime_findings import (
     CORRECTNESS_FIX_MAX_DROP_PCT,
     correctness_fix_refusal,
     load_runtime_findings,
+    restores_disabled_path,
 )
 
 from ....enablement.lane import takes_enablement_round
+from ....knowledge.static_recon_checklist import STATIC_RECON_GAP_PREFIX
 from ....specialists.patch_safety import patch_targets_missing
+from ..patching._patch_sources import _done_field
 
 
 def _derive_lane(params: dict[str, Any]) -> str:
@@ -100,6 +108,34 @@ def _preflight_missing_targets(
     return records
 
 
+UNSWITCHED_BRIDGE_ADVISORY = (
+    "Put the relaxed gate behind its own environment switch that defaults OFF, so the tree behaves exactly as before "
+    "with no switch set, and declare it in framework_switches (switch, target, evidence)."
+)
+
+
+def _unswitched_bridge_refusal(
+    params: Mapping[str, Any],
+    done_payload: dict[str, Any] | None,
+    *,
+    patch_paths: list[Path],
+    switch_manifest: list[dict[str, Any]],
+) -> str:
+    """What makes this round an un-switched bridge patch; empty when it is no bridge or its bridge is switch-gated.
+
+    A bridge relaxes a gate that switches a path off. Behind a default-off switch, one that does not clear the KEEP
+    gate stays in the tree dormant as a lever explore can turn on next to later changes; without one it is reverted.
+    An enablement round is judged on runnability alone, so it is never refused here.
+    """
+    if not patch_paths or switch_manifest or params.get("enablement"):
+        return ""
+    finding = first_text(_done_field(done_payload, "resolves_finding"))
+    if restores_disabled_path(finding):
+        return f"it restores {finding}"
+    gap = first_text(params.get("gap_canonical_id"), _done_field(done_payload, "gap_canonical_id"))
+    return f"it bridges {gap}" if gap.startswith(STATIC_RECON_GAP_PREFIX) else ""
+
+
 _FIX_ACCURACY_UNAVAILABLE = "accuracy result unavailable"
 
 
@@ -108,17 +144,23 @@ def _fix_axis(graded: Any) -> str:
 
 
 def _intvty_guard_refusals(shared_state: Any, bench_result: dict[str, Any]) -> list[str]:
-    """The interactivity KEEP guards a correctness fix still owes; only the p50 gain is relaxed."""
+    """The interactivity KEEP guards a correctness fix still owes, the decode speed against the baseline among them;
+    only the p50 gain is relaxed."""
     ref_perf, _ = resolve_grading_anchor_perf(shared_state)
     cand_perf = perf_snapshot_from_mapping(bench_result)
     _, noise_pct = resolved_grading(shared_state)
     band = f"{noise_pct:.1f}% noise band" if noise_pct is not None else "noise band"
-    axes = (snapshot_axis(guard.metric) for guard in AgentXObjective.P50_INTERACTIVITY.guards)
+    objective = AgentXObjective.P50_INTERACTIVITY
+    axes = (snapshot_axis(guard.metric) for guard in objective.guards)
     refusals = [
         f"{key} fell outside the {band}"
         for key in axes
-        if not holds_within_band(cand_perf, ref_perf, key, noise_pct=noise_pct)
+        if not guard_holds(cand_perf, ref_perf, key, noise_pct=noise_pct)
     ]
+    if objective.holds_decode_speed and not holds_root_decode_speed(
+        cand_perf, getattr(shared_state, "baseline_perf", None)
+    ):
+        refusals.append(f"{DECODE_SPEED_BELOW_ROOT}: fell more than {DECODE_SPEED_FLOOR_PCT:.1f}% below the baseline")
     incomparable = incomparability_reason(cand_perf, ref_perf)
     if incomparable:
         refusals.append(f"rounds are not comparable ({incomparable})")

@@ -6,15 +6,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
+import pytest
+
 from hyperloom.contracts.long_context import PROMPT_ERROR, PROMPT_NOT_RUN, PROMPT_OK
-from hyperloom.measure.long_context.outputs import read_outputs
+from hyperloom.measure.long_context.outputs import OutputsError, read_outputs
 from hyperloom.measure.long_context.plan import LONG_CONTEXT_DIR, OUTPUTS_FILE
-from hyperloom.measure.long_context.rounds import CheckServer, run_long_context
+from hyperloom.measure.long_context.rounds import PassFailed, Serving, run_long_context
 from hyperloom.measure.long_context.prompts import PER_TASK
 from hyperloom.measure.long_context.tests.support import MODEL, PROMPTS, FakeServer, prompt_set, staged_plan
-from hyperloom.measure.short_prompts.rounds import PassFailed, Serving
 
 
 class _Host:
@@ -40,7 +42,7 @@ class _Host:
 
 def _run(tmp_path: Path, host: _Host, *, served: int | None = None, **plan: object):
     planned = staged_plan(tmp_path / "cache", **plan)
-    return asyncio.run(run_long_context(planned, prompt_set(), host, tmp_path / "out", server=CheckServer(served)))
+    return asyncio.run(run_long_context(planned, prompt_set(), host, tmp_path / "out", served_context=served))
 
 
 def test_every_prompt_is_asked_greedily_as_text_and_its_answer_is_recorded(tmp_path: Path) -> None:
@@ -114,3 +116,26 @@ def test_the_phase_cap_leaves_the_prompts_it_did_not_reach_unrun_and_says_so(tmp
     assert done and unrun and len(done) + len(unrun) + sum(e.status == PROMPT_ERROR for e in found.prompts) == PROMPTS
     assert found.stopped == "the phase cap ended the check before every prompt was sent"
     assert read_outputs(tmp_path / "out").stopped == found.stopped
+
+
+def _with_key(tmp_path: Path, key: str, value: object) -> Path:
+    """A file the pass wrote, with ``key`` set to ``value``, as a file written by an older release can carry it."""
+    path = tmp_path / "out" / LONG_CONTEXT_DIR / OUTPUTS_FILE
+    path.write_text(json.dumps({**json.loads(path.read_text()), key: value}))
+    return tmp_path / "out"
+
+
+def test_the_file_names_no_server_and_an_older_files_held_server_is_read_and_ignored(tmp_path: Path) -> None:
+    with FakeServer() as server:
+        found = _run(tmp_path, _Host(server), served=4096)
+
+    assert "server" not in json.loads((tmp_path / "out" / LONG_CONTEXT_DIR / OUTPUTS_FILE).read_text())
+    assert read_outputs(_with_key(tmp_path, "server", "held")) == found
+
+
+def test_an_outputs_file_naming_another_server_is_refused(tmp_path: Path) -> None:
+    with FakeServer() as server:
+        _run(tmp_path, _Host(server), served=4096)
+
+    with pytest.raises(OutputsError, match="holds the keys"):
+        read_outputs(_with_key(tmp_path, "server", "real_acceptance"))

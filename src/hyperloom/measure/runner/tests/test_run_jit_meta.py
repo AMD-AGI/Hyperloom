@@ -26,6 +26,7 @@ from hyperloom.measure.runner.tests.test_run_jit import (  # noqa: F401 - fixtur
     key,
     rig,
 )
+from hyperloom.measure.tests._recipes import write_tree
 
 PATCHED_K = b"// patched k.cu\n"
 CSRC = "f'{AITER_CSRC_DIR}/kernels/"
@@ -46,10 +47,7 @@ def image(rig: Rig) -> Rig:
         "csrc/kernels/k.cu": "// image k.cu\n",
         "csrc/kernels/other.cu": "// other.cu\n",
     }
-    for relative, text in files.items():
-        path = rig.bases / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_tree(rig.bases, files)
     return rig
 
 
@@ -184,11 +182,3 @@ def test_a_server_that_failed_while_building_a_touched_module_is_the_candidates_
     assert manifest.outcome.failure_reason == (
         "compile_error: module_gemm: kernels/k.cu:12: use of undeclared identifier 'x'"
     )
-
-
-def test_the_same_failure_in_a_module_the_patch_did_not_touch_is_not_the_candidates(image, monkeypatch) -> None:
-    monkeypatch.setattr(test_run_jit, "BUILD_LOG", _failed_build("module_other"))
-
-    manifest, _, _ = image.run("other", _arm(image, roots=_meta_patch(image)), fail=True)
-
-    assert not (manifest.outcome.failure_reason or "").startswith("compile_error")

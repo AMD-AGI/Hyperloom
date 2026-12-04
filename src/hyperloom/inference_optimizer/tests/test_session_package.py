@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 import zipfile
 from pathlib import Path
@@ -23,6 +22,7 @@ from hyperloom.inference_optimizer.breakdown.session_package import (
     RESERVED_PATHS,
     package_session_artifacts,
 )
+from hyperloom_common.tests.fs_modes import setgid_dir, umasked
 
 
 @pytest.fixture(autouse=True)
@@ -725,19 +725,11 @@ def test_an_inference_suite_run_dir_ships_its_report_launch_config_and_phase_mar
 
 
 # -- a destination the accounts of one group share ----------------------------------------------------------------
-def _group_dest(dest: Path) -> Path:
-    dest.mkdir()
-    dest.chmod(0o2770)
-    if not dest.stat().st_mode & stat.S_ISGID:
-        pytest.skip("this filesystem does not keep the setgid bit for the test user")
-    return dest
-
-
 def test_below_a_setgid_root_each_directory_takes_its_mode_and_each_file_is_a_new_one_renamed_into_place(
     tmp_path: Path, dest: Path
 ) -> None:
     """The hosted archive: the next leg may be another account of the group, which replaces what this one left."""
-    _group_dest(dest)
+    setgid_dir(dest, 0o2770)
     sd = tmp_path / "session"
     _build_session(sd)
     package_session_artifacts(sd, session_id="s")
@@ -793,11 +785,8 @@ def test_the_zip_takes_the_mode_its_loose_copies_take_and_never_one_others_can_w
         pytest.skip("this filesystem does not keep the mode for the test user")
     sd = tmp_path / "session"
     _build_session(sd)
-    previous = os.umask(umask)
-    try:
+    with umasked(umask):
         out = package_session_artifacts(sd, session_id="s")
-    finally:
-        os.umask(previous)
     assert out is not None
     loose = {stat.S_IMODE(path.stat().st_mode) for path in dest.rglob("*") if path.is_file() and path != out}
     assert loose == {expected}

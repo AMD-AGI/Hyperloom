@@ -8,12 +8,13 @@ from __future__ import annotations
 import pytest
 
 from inference_suite.frameworks import Framework
-from inference_suite.multinode.table import RoleShape, TableError, TableQuery, compose
+from inference_suite.multinode.engines import compose_pd_table
+from inference_suite.multinode.table import RoleShape, TableError, TableQuery, compose_sglang
 
 
 def test_qwen35_matches_the_hyperloom_baseline() -> None:
     """The per-role args Hyperloom's ``baseline_args.py`` composed for Qwen3.5-397B-A17B-FP8 at TP 8."""
-    hit = compose(Framework.SGLANG, TableQuery("Qwen3.5-397B-A17B-FP8", RoleShape(8), RoleShape(8)))
+    hit = compose_sglang(TableQuery("Qwen3.5-397B-A17B-FP8", RoleShape(8), RoleShape(8)))
     graph = [str(n) for n in range(1, 129)]
     base = [
         *("--decode-log-interval", "1000", "--log-level", "warning", "--watchdog-timeout", "3600"),
@@ -32,9 +33,21 @@ def test_qwen35_matches_the_hyperloom_baseline() -> None:
 
 def test_unknown_model_is_refused() -> None:
     with pytest.raises(TableError, match="no row"):
-        compose(Framework.SGLANG, TableQuery("NoSuchModel", RoleShape(8), RoleShape(8)))
+        compose_sglang(TableQuery("NoSuchModel", RoleShape(8), RoleShape(8)))
 
 
 def test_agentic_keeps_the_prefill_radix_cache() -> None:
-    hit = compose(Framework.SGLANG, TableQuery("DeepSeek-R1", RoleShape(8), RoleShape(8), agentic=True))
+    hit = compose_sglang(TableQuery("DeepSeek-R1", RoleShape(8), RoleShape(8), agentic=True))
     assert "--disable-radix-cache" not in hit.prefill.args
+
+
+def test_a_launch_composes_the_rows_of_its_framework_and_only_a_framework_member_has_rows() -> None:
+    query = TableQuery("Qwen3.5-397B-A17B-FP8", RoleShape(8), RoleShape(8))
+
+    assert compose_pd_table(Framework.SGLANG, query) == compose_sglang(query)
+    with pytest.raises(TableError, match="no atom row Qwen3.5-397B-A17B-FP8"):
+        compose_pd_table(Framework.ATOM, query)
+    with pytest.raises(TableError, match="the PD table has no vllm rows"):
+        compose_pd_table(Framework.VLLM, query)
+    with pytest.raises(AttributeError):
+        compose_pd_table("sglang", query)

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Mapping
 
 from hyperloom.common.agentx_workload import BACKEND_ENV, is_mlperf_backend
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.agentx_objective import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom.common.perf_metric import is_agentx_mode
 from hyperloom.inference_optimizer.grading import resolved_grading
 
@@ -66,11 +66,8 @@ def corpus_lines(shape: Mapping[str, Any] | None) -> list[str]:
 
 
 def grading_lines(grading: Mapping[str, Any] | None = None, backend: str = "") -> list[str]:
-    """Describe what an AgentX KEEP is decided on, from the session's recorded ``grading`` and ``agentx_backend``.
-
-    A session recorded before the backend field existed falls back to the process environment for it.
-    """
-    if is_mlperf_backend({BACKEND_ENV: backend} if backend else None):
+    """Describe what an AgentX KEEP is decided on, from the session's recorded ``grading`` and ``agentx_backend``."""
+    if is_mlperf_backend({BACKEND_ENV: backend}):
         return [
             "**Graded on output token throughput** — the MLPerf agentic harness replays a",
             "fixed trajectory set and publishes no per-request interactivity, so a KEEP is",
@@ -88,7 +85,8 @@ def grading_lines(grading: Mapping[str, Any] | None = None, backend: str = "") -
         "**Graded on E2E normalised interactivity P50** — the median of",
         "`OSL_i / E2EL_i` in tok/s/user. InferenceX ranks submissions on the P90 of the",
         "same family; the median is what Hyperloom decides KEEP on.",
-        f"KEEP needs >=+{objective.bar_pct:g}% on it while {guards} each hold inside the noise band.",
+        f"KEEP needs >=+{objective.bar_pct:g}% on it while {guards} each hold inside the noise band,",
+        f"and P50 decode speed within {DECODE_SPEED_FLOOR_PCT:g}% of the baseline's (`{DECODE_SPEED_BELOW_ROOT}`).",
         "Anything short of all of them is REVERT. Output token throughput is still measured, and is",
         "neither the objective nor a guard.",
     ]

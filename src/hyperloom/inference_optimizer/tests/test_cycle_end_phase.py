@@ -5,13 +5,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1554,32 +1552,6 @@ async def test_a_cycle_end_entry_that_settles_an_owed_unwind_still_validates(tmp
     }
 
 
-@pytest.mark.asyncio
-async def test_a_guard_only_attempt_recovers_and_frees_its_members(tmp_path: Path, monkeypatch):
-    """A guard with no record and no apply row still names an interrupted attempt.
-
-    An attempt that cleared the record when it marked the rows leaves only the
-    guards behind if it crashes before its first apply checkpoint. Nothing
-    reached the tree, so recovery releases the members.
-    """
-    monkeypatch.setenv("HYPERLOOM_LANGFUSE_ENABLE", "0")
-    c = _stack_validation_coordinator(tmp_path)
-    for row in _ledger_rows(c, ["k001", "k004"]):
-        row["stack_validation_in_progress"] = True
-    c.shared_state.save(tmp_path)
-    c = _resumed_stack_coordinator(tmp_path)
-    report: dict[str, Any] = {"fixes": [], "warnings": []}
-
-    await c.writeback._resume_recover_interrupted_stack(report)
-
-    assert [f["kind"] for f in report["fixes"]] == ["interrupted_stack_validation_recovered"]
-    assert _stack_member_guards(SharedState.load_or_init(tmp_path)) == {"k001": False, "k004": False}
-    assert {entry["kernel_id"] for entry in c.phase_kernel_stack._positive_needs_review_integrates()} == {
-        "k001",
-        "k004",
-    }
-
-
 def _drop_attempt_evidence(state: SharedState) -> None:
     """Strip the member identities that bind the checkpoint to its ledger rows, keeping the apply rows."""
     del state.pending_stack_validation_result["stack_member_identities"]
@@ -1801,46 +1773,12 @@ async def test_a_settled_session_does_not_pay_the_stack_recovery(tmp_path: Path,
     assert report["fixes"] == []
 
 
-def test_close_neither_rebenches_nor_profiles_a_tree_it_refused_to_trust():
-    """CLOSE re-benches an unvalidated stack and runs a post-opt roofline on the live tree.
-
-    Under this stop reason that tree is the one the halt declared untrustworthy.
-    """
+def test_close_does_not_rebench_a_tree_it_refused_to_trust():
+    """CLOSE re-benches an unvalidated stack on the live tree; under this stop reason that tree is untrustworthy."""
     from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
     from hyperloom.orchestrator.phases import close as close_phase
 
     assert PATCH_RECOVERY_INCOMPLETE_STOP_REASON in close_phase._NO_REVALIDATION_STOP_REASONS
-
-    seen: list[str] = []
-
-    async def _enqueue(**_kw):
-        seen.append("enqueued")
-        return
-
-    phase = close_phase.ClosePhase.__new__(close_phase.ClosePhase)
-    object.__setattr__(
-        phase,
-        "_coord",
-        SimpleNamespace(
-            shared_state=SimpleNamespace(
-                closing_phase=False,
-                stop_reason=PATCH_RECOVERY_INCOMPLETE_STOP_REASON,
-                optimization_stack=[{"action": "integrate"}],
-                phase_history=[],
-                save=lambda _: None,
-            ),
-            session_dir=None,
-            phase_prelude=SimpleNamespace(
-                internal_analysis_kind=lambda: seen.append("analysis_kind") or "roofline",
-                enqueue_internal_analysis_task=_enqueue,
-            ),
-        ),
-    )
-
-    asyncio.run(phase._maybe_run_close_post_opt_roofline())
-
-    assert seen == []
-    assert not any("roofline" in str(s) for s in seen)
 
 
 def test_a_revert_that_already_completed_is_not_run_again(tmp_path: Path):

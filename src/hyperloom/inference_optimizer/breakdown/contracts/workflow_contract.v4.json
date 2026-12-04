@@ -219,7 +219,6 @@
     "steps": [
       {"step": "sequencer_started", "optional": false},
       {"step": "stack_revalidation", "optional": true},
-      {"step": "post_opt_roofline", "optional": true},
       {"step": "fact_finalize", "optional": true},
       {"step": "report", "optional": false},
       {"step": "session_breakdown", "optional": false},

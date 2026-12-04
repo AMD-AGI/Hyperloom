@@ -327,8 +327,7 @@ class Launch:
 
     ``entrypoint`` is the server command before its flags: the framework's server module under the framework python
     the round probed, not the base's ``PATH`` spelling. ``golden`` is the golden layer when the round applied it; such
-    a launch forces acceptance, so its output is not the target model's own text. A ``real_acceptance`` launch applied
-    the golden layer less its simulation: its draft is the golden one, its output the target model's own.
+    a launch forces acceptance, so its output is not the target model's own text.
     """
 
     base: BaseLaunch

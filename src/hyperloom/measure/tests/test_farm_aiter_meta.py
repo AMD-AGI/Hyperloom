@@ -147,6 +147,12 @@ def _build(tmp_path: Path, image: Image, **kwargs) -> Farm:
     return farm
 
 
+@pytest.fixture
+def farm(tmp_path: Path, image: Image) -> Farm:
+    """The farm built over the image, with its import watch installed."""
+    return _build(tmp_path, image)
+
+
 def _point(tmp_path: Path, image: Image, **envs: str) -> Path:
     path = tmp_path / "point.yaml"
     document = {"benchmark": {"framework": "sglang", "envs": {"HYPERLOOM_FRAMEWORK_PYTHON": image.python, **envs}}}
@@ -183,10 +189,9 @@ def test_the_farm_mirrors_the_image_meta_directory_where_aiter_keeps_it_without_
     assert _mirrors_the_image_meta_without_its_aiter(_build(tmp_path, image), image)
 
 
-def test_every_link_the_farm_lays_points_into_a_directory_it_names_as_mirrored(tmp_path, image):
+def test_every_link_the_farm_lays_points_into_a_directory_it_names_as_mirrored(image, farm):
     """The image's directories a sandbox that compiles from the farm binds read-only, so its links resolve there: the
     package's and the meta directory's (one inside the other in a checkout, apart in a wheel)."""
-    farm = _build(tmp_path, image)
 
     links = [Path(os.readlink(path)) for path in farm.site.rglob("*") if path.is_symlink()]
     assert len(farm.mirrored) == 2 and farm.mirrored[1] == image.meta
@@ -194,8 +199,7 @@ def test_every_link_the_farm_lays_points_into_a_directory_it_names_as_mirrored(t
     assert {root for root in farm.mirrored if any(link.is_relative_to(root) for link in links)} == set(farm.mirrored)
 
 
-def test_a_patched_aiter_in_the_farm_imports_because_it_is_told_the_mirrored_meta_directory(tmp_path, image):
-    farm = _build(tmp_path, image)
+def test_a_patched_aiter_in_the_farm_imports_because_it_is_told_the_mirrored_meta_directory(tmp_path, image, farm):
     point = _point(tmp_path, image)
 
     envs = place_farm(point, farm, {})
@@ -235,8 +239,7 @@ def test_the_unpatched_image_imports_without_the_variable_so_the_stand_in_is_fai
     assert done.stdout.strip() == "image", done.stderr[-400:]
 
 
-def test_a_variable_the_yaml_already_names_is_not_overwritten(tmp_path, image):
-    farm = _build(tmp_path, image)
+def test_a_variable_the_yaml_already_names_is_not_overwritten(tmp_path, image, farm):
 
     envs = place_farm(_point(tmp_path, image, AITER_META_DIR=str(tmp_path)), farm, {})
 
@@ -282,8 +285,7 @@ def test_a_wheels_aiter_meta_is_not_used_by_a_develop_install_which_aiter_does_n
         _build(tmp_path, image)
 
 
-def test_a_rebuilt_aiter_that_is_not_told_a_meta_directory_with_csrc_is_refused(tmp_path, image):
-    farm = _build(tmp_path, image)
+def test_a_rebuilt_aiter_that_is_not_told_a_meta_directory_with_csrc_is_refused(tmp_path, image, farm):
     envs = dict(place_farm(_point(tmp_path, image), farm, {}))
     del envs["AITER_META_DIR"]
 
@@ -370,8 +372,7 @@ def _serve_with_a_worker(tmp_path: Path, image: Image, envs: Mapping[str, str]) 
     return done.stdout.split()
 
 
-def test_a_worker_spawned_by_the_server_imports_the_farms_aiter_and_the_check_passes(tmp_path, image):
-    farm = _build(tmp_path, image)
+def test_a_worker_spawned_by_the_server_imports_the_farms_aiter_and_the_check_passes(tmp_path, image, farm):
     envs = place_farm(_point(tmp_path, image), farm, {})
 
     assert _serve_with_a_worker(tmp_path, image, envs) == ["patched", "patched"]
@@ -417,8 +418,7 @@ def test_the_import_watch_and_the_merge_hook_each_run_once_whichever_is_first_an
     assert len(read_import_notes(farm)) == 2 and (view.hook / aiter_merge_hook.STARTED_NOTE).is_file()
 
 
-def test_a_server_that_failed_before_importing_is_not_called_inert_but_one_that_ended_well_is(tmp_path, image):
-    farm = _build(tmp_path, image)
+def test_a_server_that_failed_before_importing_is_not_called_inert_but_one_that_ended_well_is(farm):
     failed = {**_ENDED_WELL, "returncode": 1, "failure_class": "unclear"}
 
     assert refine_imports(dict(failed), farm) == failed
@@ -429,8 +429,7 @@ def test_a_server_that_failed_before_importing_is_not_called_inert_but_one_that_
     )
 
 
-def test_an_unreadable_note_is_an_import_from_an_unknown_place(tmp_path, image):
-    farm = _build(tmp_path, image)
+def test_an_unreadable_note_is_an_import_from_an_unknown_place(farm):
     import_notes(farm).mkdir()
     (import_notes(farm) / "41-aiter.json").write_text("{", encoding="utf-8")
 

@@ -7,12 +7,14 @@ import pytest
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY,
     GRADED_INTVTY_P50,
     GRADED_OUTPUT,
     TOTAL_TOKEN_THROUGHPUT,
+    TPOT_P50_MS,
 )
 from hyperloom.contracts.measurement import AccuracyValue, Purpose, RoundValue, TestKind, TestRequest
 from hyperloom.contracts.recipe import RecipeDelta
@@ -30,7 +32,6 @@ from hyperloom_multibranch.rulegate.baseline import (
     write_inferencex_baseline,
 )
 from hyperloom_multibranch.rulegate.readings import UnreadableResult
-from hyperloom_multibranch.tests.short_prompt_checks import short_prompt_check
 
 ROOT = "c0"
 CONC = 64
@@ -42,7 +43,10 @@ AGENTX = {
     GRADED_DURATION: 600.0,
     GRADED_ERROR_RATE: 1.0,
     TOTAL_TOKEN_THROUGHPUT: 4000.0,
+    TPOT_P50_MS: 25.0,
 }
+#: What the gate reads from ``AGENTX``: the round metrics and the decode speed derived from their TPOT.
+AGENTX_READING = {**AGENTX, DECODE_SPEED_P50: 40.0}
 
 
 class _Session:
@@ -52,9 +56,7 @@ class _Session:
         self.toolbox = LocalBlackboard(root, Writer(Role.TOOLBOX, "toolbox"))
         self.gate = LocalBlackboard(root, Writer(Role.GATE, "gate"))
 
-    async def measured(
-        self, request_id, *, metrics, score=None, change=None, parent=ROOT, purpose=Purpose.BASELINE, check=None
-    ):
+    async def measured(self, request_id, *, metrics, score=None, change=None, parent=ROOT, purpose=Purpose.BASELINE):
         await self.toolbox.write_request(
             TestRequest(
                 kind=TestKind.TEST,
@@ -69,7 +71,7 @@ class _Session:
         rounds = (RoundValue("measure", CONC if score is not None else None, metrics),)
         accuracy = () if score is None else (AccuracyValue("gsm8k", STRICT, score),)
         measured = dataclasses.replace(result(request_id), rounds=rounds, accuracy=accuracy)
-        await self.toolbox.write_result(dataclasses.replace(measured, short_prompt_consistency=check))
+        await self.toolbox.write_result(measured)
         return await self.gate.record(request_id)
 
     async def inferencex(self, request_id, throughput, score=0.90, **fields):
@@ -81,11 +83,9 @@ def session(tmp_path):
     return _Session(tmp_path / "blackboard")
 
 
-async def _prelude(session, throughputs=(1000.0, 1010.0, 990.0), scores=(0.90, 0.91, 0.89), checks=None):
-    checks = checks or (None,) * len(throughputs)
+async def _prelude(session, throughputs=(1000.0, 1010.0, 990.0), scores=(0.90, 0.91, 0.89)):
     baselines = [
-        await session.inferencex(f"b{i}", t, s, check=c)
-        for i, (t, s, c) in enumerate(zip(throughputs, scores, checks, strict=True))
+        await session.inferencex(f"b{i}", t, s) for i, (t, s) in enumerate(zip(throughputs, scores, strict=True))
     ]
     return await write_inferencex_baseline(session.gate, ROOT, baselines, CONC)
 
@@ -101,15 +101,6 @@ async def test_the_prelude_baselines_become_the_record_the_gate_judges_by(sessio
     baseline = await read_inferencex_baseline(session.gate)
     assert baseline.bar_pct == pytest.approx(2.0)
     assert baseline.accuracy == pytest.approx(0.90)
-
-
-async def test_the_baseline_is_written_whatever_the_root_tests_short_prompt_checks_answered(session):
-    checks = (short_prompt_check(0, 1, 0, 0, 0, 0), short_prompt_check(0, 0, 2, 0, 0, 0), None)
-
-    record = await _prelude(session, checks=checks)
-
-    assert record.request_ids == ("b0", "b1", "b2")
-    assert await session.gate.baseline() == record
 
 
 @pytest.mark.parametrize(
@@ -138,7 +129,7 @@ async def test_an_agentx_baseline_is_its_one_root_test(session):
 
     record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.P50_INTERACTIVITY)
 
-    assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX, ("b0",), {})
+    assert (record.values, record.request_ids, record.dispersion_pct) == (AGENTX_READING, ("b0",), {})
     assert record.threshold_pct == {GRADED_INTVTY_P50: 2.0}
     assert (record.source, record.wall_seconds) == ("", None)
     assert await session.gate.baseline() == record
@@ -147,8 +138,8 @@ async def test_an_agentx_baseline_is_its_one_root_test(session):
 @pytest.mark.parametrize(
     ("objective", "dropped"),
     [
-        *((AgentXObjective.P50_INTERACTIVITY, key) for key in AGENTX if key != GRADED_OUTPUT),
-        *((AgentXObjective.TOTAL_TOKEN_THROUGHPUT, key) for key in AGENTX if key != GRADED_OUTPUT),
+        *((AgentXObjective.P50_INTERACTIVITY, key) for key in AGENTX if key not in (GRADED_OUTPUT, TPOT_P50_MS)),
+        *((AgentXObjective.TOTAL_TOKEN_THROUGHPUT, key) for key in AGENTX if key not in (GRADED_OUTPUT, TPOT_P50_MS)),
     ],
 )
 async def test_an_agentx_root_test_without_what_every_comparison_reads_anchors_nothing(session, objective, dropped):
@@ -164,6 +155,22 @@ async def test_an_agentx_root_test_without_output_throughput_still_anchors_the_s
     root_test = await session.measured("b0", metrics=partial)
 
     record = await write_agentx_baseline(session.gate, ROOT, root_test, objective)
+
+    assert record.values == {**partial, DECODE_SPEED_P50: 40.0}
+
+
+async def test_a_p50_interactivity_root_test_without_a_tpot_has_no_decode_speed_and_anchors_nothing(session):
+    partial = {key: value for key, value in AGENTX.items() if key != TPOT_P50_MS}
+    root_test = await session.measured("b0", metrics=partial)
+    with pytest.raises(UnreadableResult, match=DECODE_SPEED_P50):
+        await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.P50_INTERACTIVITY)
+
+
+async def test_a_total_throughput_root_test_without_a_tpot_still_anchors_the_session(session):
+    partial = {key: value for key, value in AGENTX.items() if key != TPOT_P50_MS}
+    root_test = await session.measured("b0", metrics=partial)
+
+    record = await write_agentx_baseline(session.gate, ROOT, root_test, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)
 
     assert record.values == partial
 

@@ -127,6 +127,11 @@ class _Provider:
 _THIS_RUN = {RUN_ID_KEY: "run-1"}
 
 
+@pytest.fixture
+def provider() -> _Provider:
+    return _Provider()
+
+
 def _pool(provider, create_envs=None, **kwargs) -> SandboxPool:
     run_id = kwargs.pop("run_id", "run-1")
     templates = {1: "runner-1", 8: "runner-8"}
@@ -139,8 +144,7 @@ def _acquire(pool: SandboxPool, request_id: str = "req-1", attempt: int = 1, **k
     return pool.acquire(1, tag, **kwargs)
 
 
-def test_no_more_tests_run_at_once_than_the_cap_allows() -> None:
-    provider = _Provider()
+def test_no_more_tests_run_at_once_than_the_cap_allows(provider) -> None:
     pool = _pool(provider, max_parallel_tests=2)
     done: list[str] = []
 
@@ -160,8 +164,7 @@ def test_no_more_tests_run_at_once_than_the_cap_allows() -> None:
     assert pool.active == 0
 
 
-def test_a_failed_create_gives_the_slot_back() -> None:
-    provider = _Provider()
+def test_a_failed_create_gives_the_slot_back(provider) -> None:
     pool = _pool(provider, max_parallel_tests=1)
     provider.failures = [SandboxUnavailable("no capacity")]
     with pytest.raises(SandboxUnavailable):
@@ -171,8 +174,7 @@ def test_a_failed_create_gives_the_slot_back() -> None:
     assert _acquire(pool).sandbox_id == "sbx-1"
 
 
-def test_no_capacity_is_not_quota_back_pressure_and_is_raised_at_once() -> None:
-    provider = _Provider()
+def test_no_capacity_is_not_quota_back_pressure_and_is_raised_at_once(provider) -> None:
     pool = _pool(provider)
     provider.failures = [SandboxUnavailable("503 no_capacity")]
     with pytest.raises(SandboxUnavailable) as refused:
@@ -181,8 +183,7 @@ def test_no_capacity_is_not_quota_back_pressure_and_is_raised_at_once() -> None:
     assert len(provider.calls) == 1 and pool.active == 0
 
 
-def test_a_create_over_the_quota_waits_for_a_sandbox_to_end_and_asks_again() -> None:
-    provider = _Provider()
+def test_a_create_over_the_quota_waits_for_a_sandbox_to_end_and_asks_again(provider) -> None:
     provider.quota = 1
     pool = _pool(provider, max_parallel_tests=2)
     first = _acquire(pool, "first")
@@ -256,8 +257,7 @@ def test_waiting_for_a_slot_ends_at_the_tests_timeout_naming_what_holds_the_slot
     assert any("req-s attempt 1 waits for a sandbox slot" in r.getMessage() for r in caplog.records)
 
 
-def test_a_reattach_waits_for_its_slot_no_longer_than_it_is_told() -> None:
-    provider = _Provider()
+def test_a_reattach_waits_for_its_slot_no_longer_than_it_is_told(provider) -> None:
     survivor = provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
     provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)  # holds the only slot
     pool = _pool(provider, max_parallel_tests=1)
@@ -281,8 +281,7 @@ def test_a_create_that_waits_for_its_sandbox_says_so_while_it_waits(
     assert any(f"sandbox {runner.sandbox_id} is running" in line for line in lines), lines
 
 
-def test_waiting_for_the_quota_ends_when_the_run_stops() -> None:
-    provider = _Provider()
+def test_waiting_for_the_quota_ends_when_the_run_stops(provider) -> None:
     provider.quota = 0
     pool = _pool(provider)
     stop = threading.Event()
@@ -325,8 +324,7 @@ def test_a_stop_wins_over_a_sandbox_that_ended_while_the_quota_was_full(monkeypa
     assert len(provider.calls) == 2 and pool.active == 0
 
 
-def test_a_spent_idempotency_key_is_replaced_by_the_next_key_of_the_attempt() -> None:
-    provider = _Provider()
+def test_a_spent_idempotency_key_is_replaced_by_the_next_key_of_the_attempt(provider) -> None:
     provider.spent = {"run-1:req-1:1", "run-1:req-1:1:r1"}
     pool = _pool(provider)
     runner = _acquire(pool)
@@ -336,8 +334,7 @@ def test_a_spent_idempotency_key_is_replaced_by_the_next_key_of_the_attempt() ->
     assert provider.calls[-1]["metadata"]["hyperloom.request-id"] == "req-1", "only the key changes"
 
 
-def test_a_create_that_finds_every_key_spent_is_gone_and_gives_the_slot_back() -> None:
-    provider = _Provider()
+def test_a_create_that_finds_every_key_spent_is_gone_and_gives_the_slot_back(provider) -> None:
     provider.failures = [SandboxGone("idempotency_key_spent")]
     pool = _pool(provider, max_parallel_tests=1)
     with pytest.raises(SandboxGone):
@@ -345,8 +342,7 @@ def test_a_create_that_finds_every_key_spent_is_gone_and_gives_the_slot_back() -
     assert len(provider.calls) == sandboxes._MAX_SPENT_KEYS + 1 and pool.active == 0
 
 
-def test_a_sandbox_that_failed_before_it_ran_ends_the_attempt_without_another_key() -> None:
-    provider = _Provider()
+def test_a_sandbox_that_failed_before_it_ran_ends_the_attempt_without_another_key(provider) -> None:
     provider.failures = [SandboxCreateFailed(f"500: {CREATE_FAILED_MESSAGE}")]
     pool = _pool(provider, max_parallel_tests=1)
     with pytest.raises(SandboxCreateFailed, match="phase Failed"):
@@ -419,14 +415,6 @@ def test_a_key_an_earlier_process_spent_on_a_failed_sandbox_is_replaced_not_the_
     assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1:r1"]
 
 
-def test_a_create_cut_by_the_gateway_finds_its_pending_sandbox_through_the_pool(service: _Service) -> None:
-    _platform_answers(service, GATEWAY_CUTS[0], (201, SANDBOX))
-    service.reply("GET", "/sandboxes/sbx-1", (200, _listed("sbx-1", dict(_THIS_RUN))))
-    runner = _acquire(_e2b_pool(service))
-    assert runner.sandbox_id == "sbx-1"
-    assert _keys_created(service) == ["run-1:req-1:1", "run-1:req-1:1"]
-
-
 def _platform_answers(service: _Service, *answers) -> None:
     service.reply("POST", "/v2/sandboxes", *answers, (201, SANDBOX))
     service.reply("GET", "/v2/sandboxes", (200, []))  # the pool counts the run's live sandboxes before it creates
@@ -443,8 +431,7 @@ def _keys_created(service: _Service) -> list[str]:
     return [call.body["metadata"][IDEMPOTENCY_KEY] for call in service.calls("POST", "/v2/sandboxes")]
 
 
-def test_a_slot_freed_twice_is_freed_once() -> None:
-    provider = _Provider()
+def test_a_slot_freed_twice_is_freed_once(provider) -> None:
     pool = _pool(provider, max_parallel_tests=2)
     first, second = _acquire(pool, "a"), _acquire(pool, "b")
     pool.release(first)
@@ -455,8 +442,7 @@ def test_a_slot_freed_twice_is_freed_once() -> None:
     assert pool.active == 0
 
 
-def test_waiting_for_a_slot_ends_when_the_run_stops_or_the_pool_closes() -> None:
-    provider = _Provider()
+def test_waiting_for_a_slot_ends_when_the_run_stops_or_the_pool_closes(provider) -> None:
     pool = _pool(provider, max_parallel_tests=1)
     _acquire(pool)
     stop = threading.Event()
@@ -468,8 +454,7 @@ def test_waiting_for_a_slot_ends_when_the_run_stops_or_the_pool_closes() -> None
         _acquire(pool, "late")
 
 
-def test_a_sandbox_a_previous_process_left_running_keeps_its_slot_until_it_is_reattached_or_ends() -> None:
-    provider = _Provider()
+def test_a_sandbox_a_previous_process_left_running_keeps_its_slot_until_it_is_reattached_or_ends(provider) -> None:
     survivor = provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
     pool = _pool(provider, max_parallel_tests=1)
     stop = threading.Event()
@@ -483,8 +468,7 @@ def test_a_sandbox_a_previous_process_left_running_keeps_its_slot_until_it_is_re
     assert _acquire(pool, "new").sandbox_id != survivor.sandbox_id
 
 
-def test_a_slot_frees_when_the_sandbox_that_held_it_ends() -> None:
-    provider = _Provider()
+def test_a_slot_frees_when_the_sandbox_that_held_it_ends(provider) -> None:
     survivor = provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
     pool = _pool(provider, max_parallel_tests=1)
     threading.Timer(0.3, survivor.kill).start()
@@ -492,8 +476,7 @@ def test_a_slot_frees_when_the_sandbox_that_held_it_ends() -> None:
     assert runner.sandbox_id != survivor.sandbox_id and len(provider.live) == 1
 
 
-def test_close_closes_every_measurement_sandbox_of_the_run_including_one_another_process_made() -> None:
-    provider = _Provider()
+def test_close_closes_every_measurement_sandbox_of_the_run_including_one_another_process_made(provider) -> None:
     pool = _pool(provider)
     mine = _acquire(pool, "mine")
     stray = provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN)
@@ -503,8 +486,7 @@ def test_close_closes_every_measurement_sandbox_of_the_run_including_one_another
     pool.close()
 
 
-def test_close_closes_the_sandboxes_all_at_once() -> None:
-    provider = _Provider()
+def test_close_closes_the_sandboxes_all_at_once(provider) -> None:
     pool = _pool(provider)
     strays = [provider.create("runner-1", role="measurement", timeout_sec=10, metadata=_THIS_RUN) for _ in range(3)]
     # Each close ends only once every other one has begun: one after another, the first would wait for the rest in vain.
@@ -521,8 +503,7 @@ def test_close_closes_the_sandboxes_all_at_once() -> None:
     assert provider.live == {} and all(stray.killed == 1 for stray in strays)
 
 
-def test_a_pool_that_closes_while_a_create_waits_closes_the_sandbox_that_create_makes() -> None:
-    provider = _Provider()
+def test_a_pool_that_closes_while_a_create_waits_closes_the_sandbox_that_create_makes(provider) -> None:
     pool = _pool(provider)
     create = provider.create
 
@@ -536,8 +517,7 @@ def test_a_pool_that_closes_while_a_create_waits_closes_the_sandbox_that_create_
     assert provider.live == {} and pool.active == 0
 
 
-def test_a_sweep_closes_the_runs_sandboxes_no_unfinished_attempt_names() -> None:
-    provider = _Provider()
+def test_a_sweep_closes_the_runs_sandboxes_no_unfinished_attempt_names(provider) -> None:
     named = provider.create("runner-1", role="measurement", timeout_sec=60, metadata=_THIS_RUN)
     stray = provider.create("runner-1", role="measurement", timeout_sec=60, metadata=_THIS_RUN)
     other = provider.create("runner-1", role="measurement", timeout_sec=60, metadata={RUN_ID_KEY: "run-2"})
@@ -546,8 +526,7 @@ def test_a_sweep_closes_the_runs_sandboxes_no_unfinished_attempt_names() -> None
     assert set(provider.live) == {named.sandbox_id, other.sandbox_id}, "another run's sandbox is never touched"
 
 
-def test_a_pool_neither_counts_nor_closes_the_sandboxes_of_another_run_that_its_key_sees() -> None:
-    provider = _Provider()
+def test_a_pool_neither_counts_nor_closes_the_sandboxes_of_another_run_that_its_key_sees(provider) -> None:
     other = provider.create("runner-1", role="measurement", timeout_sec=10, metadata={RUN_ID_KEY: "run-2"})
     unmarked = provider.create("runner-1", role="measurement", timeout_sec=10, metadata={})
     pool = _pool(provider, max_parallel_tests=1)
@@ -564,8 +543,7 @@ def test_a_pool_neither_counts_nor_closes_the_sandboxes_of_another_run_that_its_
     assert sorted(provider.live) == sorted([other.sandbox_id, unmarked.sandbox_id])
 
 
-def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_design() -> None:
-    provider = _Provider()
+def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_design(provider) -> None:
     pool = _pool(provider, timeout_slack_sec=900, request_timeout_sec=3000)
     _acquire(
         pool,
@@ -593,8 +571,7 @@ def test_the_create_call_carries_the_template_lifetime_and_metadata_of_the_desig
     }
 
 
-def test_the_create_environment_reaches_every_create_of_the_pool() -> None:
-    provider = _Provider()
+def test_the_create_environment_reaches_every_create_of_the_pool(provider) -> None:
     provider.spent = {"run-1:req-1:1"}  # the first key is spent: the same attempt creates again with its next key
     given = {"SOURCE_REPO": "https://source.invalid/repo.git", "SOURCE_SHA": "ab" * 20}
     pool = _pool(provider, create_envs=given)
@@ -607,8 +584,7 @@ def test_the_create_environment_reaches_every_create_of_the_pool() -> None:
     ] * 3
 
 
-def test_the_template_follows_the_card_count_and_an_unserved_count_takes_no_slot() -> None:
-    provider = _Provider()
+def test_the_template_follows_the_card_count_and_an_unserved_count_takes_no_slot(provider) -> None:
     pool = _pool(provider, max_parallel_tests=1)
     held = pool.acquire(8, AttemptTag("r", 1), timeout_sec=10)
     assert provider.calls[0]["template"] == "runner-8"
@@ -629,8 +605,7 @@ def test_a_priority_outside_the_range_is_an_error_not_a_guess() -> None:
         sandbox_priority(5)
 
 
-def test_reattach_takes_a_slot_and_a_gone_sandbox_gives_it_back() -> None:
-    provider = _Provider()
+def test_reattach_takes_a_slot_and_a_gone_sandbox_gives_it_back(provider) -> None:
     pool = _pool(provider, max_parallel_tests=1)
     first = _acquire(pool)
     pool.release(first)

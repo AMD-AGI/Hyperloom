@@ -44,7 +44,7 @@ from hyperloom.orchestrator.loop.dispatcher import DispatcherCollaborator
 from hyperloom.inference_optimizer.session.session_paths import target_baseline_json
 from hyperloom.orchestrator.bus.storage.connection import SqliteConnection
 from ._dispatch_helpers import pump_until_settled
-from .conftest import call_emit_intent
+from .conftest import call_emit_intent, make_coordinator
 from hyperloom.orchestrator.phases import phase_predicates, phase_transitions
 from ._lease_helpers import lane_holders
 
@@ -747,6 +747,67 @@ async def test_run_dispatches_and_books_a_task_before_a_failing_backend_is_retri
         assert failing.calls == 1
     finally:
         watcher.cancel()
+        await c.stop()
+
+
+@pytest.mark.asyncio
+async def test_an_idle_run_waits_for_running_work_instead_of_ticking(session_dir):
+    """With nothing owed to Orchestration, the loop holds until running work finishes, not for the next tick."""
+    c = Coordinator(session_dir, backends=_build_backends({}))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    c.dispatcher.poll_sec = 60.0
+    gate = asyncio.Event()
+
+    async def _profile(_ctx):
+        await gate.wait()
+        return {"status": "ok"}
+
+    c.sub.register_executor("profile", _profile)
+    lanes, ttl = c.dispatcher.registry_lanes_ttl("profile")
+    await c.tasks.create_or_return_existing(
+        TaskSpec(kind="profile", params={}, idempotency_key="profile-1", requires_lanes=lanes, lease_ttl_sec=ttl)
+    )
+
+    async def _release_then_stop() -> tuple[int, int]:
+        await asyncio.sleep(0.5)
+        ticks_while_running = int(c.shared_state.tick)
+        gate.set()
+        while not await c.bus.tail(topic="delegated_result", n=1):
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.5)
+        ticks_once_booked = int(c.shared_state.tick)
+        c._stop.set()
+        return ticks_while_running, ticks_once_booked
+
+    driver = asyncio.create_task(_release_then_stop())
+    try:
+        await asyncio.wait_for(c.run(options=RunOptions()), timeout=10)
+        ticks_while_running, ticks_once_booked = await driver
+        assert ticks_while_running <= 3
+        assert ticks_once_booked - ticks_while_running <= 3
+    finally:
+        driver.cancel()
+        await c.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("owner", "method"), [("reconciler", "run"), ("conversation", "admit_turn")])
+async def test_a_tick_that_raises_waits_for_the_poll_and_does_not_end_the_run(session_dir, monkeypatch, owner, method):
+    """A raising tick, before its turn or in the turn check itself, is recorded and waited out, not retried at once."""
+    c = Coordinator(session_dir, backends=_build_backends({}))
+    c.orch_prompt.set("orchestration", "SYSTEM PROMPT")
+    c.dispatcher.poll_sec = 0.2
+
+    async def _raise(*_args):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(getattr(c, owner), method, _raise)
+    asyncio.get_running_loop().call_later(0.5, c._stop.set)
+    try:
+        await asyncio.wait_for(c.run(options=RunOptions()), timeout=10)
+        assert 1 <= c.shared_state.crash_count <= 4
+        assert c.shared_state.last_tick_exception["message"] == "database is locked"
+    finally:
         await c.stop()
 
 
@@ -2167,11 +2228,13 @@ def _write_marker_target_baseline(session_dir: Path) -> None:
 @pytest.mark.asyncio
 async def test_idle_run_reaches_max_ticks_without_closing(session_dir):
     """An idle run keeps ticking until max_ticks rather than self-closing on silence."""
-    c = Coordinator(session_dir, backends=_silent_backends())
+    c = make_coordinator(session_dir)
+    c.dispatcher.poll_sec = 0.01
     try:
         reason = await c.run(options=RunOptions(tick_interval_sec=0.0, max_ticks=5))
         assert reason == "max_ticks"
         assert c.shared_state.closing_phase is False
+        assert c.shared_state.crash_count == 0
     finally:
         await c.stop()
 
@@ -2452,7 +2515,8 @@ async def test_a_queued_task_whose_kind_has_no_executor_fails_on_dispatch(sessio
 async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
     """A met objective goes to CYCLE_END first, then closes on the target."""
     _write_marker_target_baseline(session_dir)
-    c = Coordinator(session_dir, backends=_silent_backends())
+    c = make_coordinator(session_dir)
+    c.dispatcher.poll_sec = 0.01
     c.sub.register_executor("report", report_executor)
     c.shared_state.baseline_tput = 100.0
     c.shared_state.cumulative_gain_validated = 50.0
@@ -2463,32 +2527,10 @@ async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
         assert c.shared_state.target_reached_at
         hops = [(r.get("to_phase"), r.get("reason")) for r in c.shared_state.phase_history]
         assert ("CYCLE_END", "target_reached") in hops
+        assert c.shared_state.crash_count == 0
         assert ("CLOSE", "target_reached") in hops
         assert c.shared_state.close_sequence_done is True
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_target_reached_close_still_runs_the_post_opt_roofline(session_dir):
-    """A met target must not be treated as a wall-clock rescue."""
-    _write_marker_target_baseline(session_dir)
-    c = Coordinator(session_dir, backends=_silent_backends())
-    c.sub.register_executor("report", report_executor)
-    c.shared_state.baseline_tput = 100.0
-    c.shared_state.cumulative_gain_validated = 50.0
-    c.shared_state.optimization_stack = [{"action": "integrate", "kernel_id": "k1", "tput": 150.0}]
-    c.shared_state.save(session_dir)
-
-    ran: list[str] = []
-
-    async def _record_roofline() -> None:
-        ran.append(str(c.shared_state.closing_phase))
-
-    c.phase_close._maybe_run_close_post_opt_roofline = _record_roofline  # type: ignore[method-assign]
-    try:
-        reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
-        assert reason == "target_reached"
-        assert ran == ["False"], f"post-opt roofline saw closing_phase={ran}"
+        # A met target is not a wall-clock rescue: CLOSE still revalidates the stack.
+        assert c.shared_state.closing_phase is False
     finally:
         await c.stop()

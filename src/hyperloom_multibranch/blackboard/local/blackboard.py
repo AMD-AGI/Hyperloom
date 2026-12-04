@@ -1049,8 +1049,8 @@ class LocalBlackboard(
 
     async def write_manifest_fingerprint(self, fingerprint: ManifestFingerprint) -> None:
         self._require(Role.SCHEDULER)
-        parts = (len(fingerprint.sockets), len(fingerprint.prompt_versions), len(fingerprint.policy_versions))
-        summary = f"manifest of {fingerprint.activity}: {parts[0]} sockets, {parts[1]} prompts, {parts[2]} policies"
+        prompts, policies = len(fingerprint.prompt_versions), len(fingerprint.policy_versions)
+        summary = f"manifest of {fingerprint.activity}: {prompts} prompts, {policies} policies"
         self._append(EntryKind.MANIFEST, fingerprint, branch="", parent="", summary=summary)
 
     async def manifest_fingerprints(self) -> tuple[ManifestFingerprint, ...]:

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import errno
+import gzip
 import hashlib
 import importlib.metadata
 import json
@@ -34,9 +35,8 @@ from hyperloom.measure.runner import run as runner
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts
 from hyperloom.measure.long_context.plan import LongContextPlan
-from hyperloom.measure.short_prompts.plan import ShortPromptPlan
 from hyperloom.measure.socket import RoundOutcome, TestCall, TestOutcome
-from hyperloom.measure.tests._recipes import IMAGE, recipe_with
+from hyperloom.measure.tests._recipes import IMAGE, clear_workload_env, recipe_with
 from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.runner.cache_layout import CACHE_ENV
 from hyperloom.measure.tests.bundle_factory import (
@@ -47,10 +47,12 @@ from hyperloom.measure.tests.bundle_factory import (
     spec_document,
     stage_into,
 )
+from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
+from inference_suite.telemetry.kv_poll import server_metrics_exports
 
 SHEET_IMAGE = spec_document()["image"]["digest"]
 POINT = {"benchmark": {"model": "/m", "framework": "sglang", "envs": {"TP": 1, "CONC": 4, "RUN_EVAL": "false"}}}
@@ -295,6 +297,40 @@ def test_a_successful_test_leaves_a_signed_manifest_and_status_last(tmp_path, en
     assert manifest.runner.sandbox_id == "sbx-1" and manifest.runner.node_name == "node-1"
     assert manifest.platform_env_changed == ("NCCL_IB_SL",)
     assert _status(tmp_path) == {"state": "succeeded", "error_class": None, "message": ""}
+
+
+def test_aiperfs_diagnostic_exports_are_signed_gzipped_after_the_round_read_them(tmp_path, env, key, monkeypatch):
+    read_by_the_round = []
+
+    def agentx_round(call):
+        artifacts = call.output_dir / "client" / "aiperf_artifacts"
+        (artifacts / "logs").mkdir(parents=True)
+        for name in ("server_metrics_export.json", "profile_export_aiperf_timeslices.csv", "profile_export.jsonl"):
+            (artifacts / name).write_text(name * 100)
+        (artifacts / "logs" / "aiperf.log").write_text("log")
+        # the round's KV telemetry reads aiperf's server-metrics export before the round ends
+        read_by_the_round.extend(server_metrics_exports(call.output_dir / "client"))
+        return _ok(call)
+
+    monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(agentx_round))
+
+    assert _go(tmp_path, env, _sheet()) == 0
+
+    assert [path.name for path in read_by_the_round] == ["server_metrics_export.json"]
+    out = tmp_path / "out"
+    raw = (out / "manifest.json").read_bytes()
+    assert signing.verify(raw, (out / "manifest.sig").read_text(), signing.public_key_pem(key))
+    listed = {f.path: f for f in ResultManifest.from_bytes(raw).files}
+    artifacts = "client/aiperf_artifacts/"
+    assert sorted(path for path in listed if path.startswith(artifacts)) == [
+        artifacts + "logs/aiperf.log",
+        artifacts + "profile_export.jsonl",
+        artifacts + "profile_export_aiperf_timeslices.csv.gz",
+        artifacts + "server_metrics_export.json.gz",
+    ]
+    gzipped = (out / "files" / artifacts / "server_metrics_export.json.gz").read_bytes()
+    assert gzip.decompress(gzipped) == b"server_metrics_export.json" * 100
+    assert listed[artifacts + "server_metrics_export.json.gz"].sha256 == hashlib.sha256(gzipped).hexdigest()
 
 
 def test_the_call_is_built_from_the_sheet_and_the_environment_is_the_sandboxes(tmp_path, env, monkeypatch):
@@ -970,28 +1006,7 @@ def test_a_changed_surface_input_changes_the_signed_hash(tmp_path, env, key, mon
 @pytest.fixture
 def accepted(tmp_path, monkeypatch):
     """What acceptance makes of a request: the canonical surface and the YAML of its point, from the real renderer."""
-    for name in (
-        "CONC",
-        "ISL",
-        "OSL",
-        "RANDOM_RANGE_RATIO",
-        "RUN_EVAL",
-        "TP",
-        "EP",
-        "PORT",
-        "MAX_MODEL_LEN",
-        "PRECISION",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    for name in (
-        "HYPERLOOM_EVAL_TASKS",
-        "HYPERLOOM_EVAL_LIMIT",
-        "HYPERLOOM_EVAL_TOKENIZED_REQUESTS",
-        "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("FRAMEWORK", "sglang")
-    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path / "userdata"))
+    clear_workload_env(monkeypatch, tmp_path)
     model = tmp_path / "model"
     model.mkdir()
     (model / "config.json").write_text("{}")
@@ -1030,7 +1045,7 @@ SHORT_PROMPTS = {
 }
 
 
-def test_the_short_prompt_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
+def test_a_sheet_that_still_names_a_short_prompt_plan_runs_its_test_without_one(tmp_path, env, monkeypatch):
     backend = _Backend(_ok)
     monkeypatch.setattr(runner, "LocalMeasurementBackend", backend)
     sheet = _sheet()
@@ -1039,7 +1054,7 @@ def test_the_short_prompt_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path
     assert _go(tmp_path, env, sheet) == 0
 
     (call,) = backend.calls
-    assert call.short_prompts is not None and call.short_prompts.to_document() == SHORT_PROMPTS
+    assert not hasattr(call, "short_prompts") and call.long_context is None
 
 
 @pytest.mark.parametrize(("given", "carried"), [({"boot_budget_sec": 5400.0}, 5400.0), ({}, None)])
@@ -1055,33 +1070,7 @@ def test_the_boot_budget_of_the_sheet_is_the_one_the_call_carries(tmp_path, env,
     assert call.boot_budget_sec == carried
 
 
-def test_a_prompt_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):
-    monkeypatch.setenv("HYPERLOOM_RUNNER_CACHE", str(tmp_path / "empty-cache"))
-    call = TestCall(
-        points=(tmp_path / "p.yaml",),
-        output_dir=tmp_path / "out",
-        timeout_sec=60,
-        cwd=str(tmp_path),
-        task_id="t",
-        short_prompts=ShortPromptPlan.parse(SHORT_PROMPTS, "sheet"),
-    )
-
-    with pytest.raises(
-        runner.RunnerFailure, match="short-prompt set short-prompts-0123456789abcdef cannot be used"
-    ) as info:
-        runner._execute(call)
-    assert info.value.error_class == "spec_rejected"
-
-
-LONG_CONTEXT = {
-    "prompt_set": "long-context-0123456789abcdef",
-    "prompts_sha256": "a" * 64,
-    "length": 131072,
-    "max_new_tokens": 128,
-    "concurrency": 4,
-    "phase_cap_sec": 2400.0,
-    "trigger": ["request long_context_check"],
-}
+LONG_CONTEXT = _long_context()
 
 
 def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path, env, monkeypatch):
@@ -1094,7 +1083,6 @@ def test_the_long_context_plan_of_the_sheet_is_the_one_the_call_carries(tmp_path
 
     (call,) = backend.calls
     assert call.long_context is not None and call.long_context.to_document() == LONG_CONTEXT
-    assert call.short_prompts is None
 
 
 def test_a_long_context_set_the_sandbox_does_not_hold_is_spec_rejected_before_any_server_starts(tmp_path, monkeypatch):

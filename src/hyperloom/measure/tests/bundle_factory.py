@@ -75,7 +75,6 @@ def manifest_document(files: dict[str, bytes], public_pem: str, **overrides: Any
             "inference_suite_staging": "e" * 64,
             "inferencex_commit": "f" * 40,
             "gpu_ids": [0, 1],
-            "ecc_delta": {"correctable": 0, "uncorrectable": 0},
             "rule_pack": {"version": "1-test", "digest": "sha256:" + "22" * 32},
         },
         "outcome": {
@@ -88,13 +87,7 @@ def manifest_document(files: dict[str, bytes], public_pem: str, **overrides: Any
             "stderr_tail": "",
         },
         "platform_env_changed": ["MASTER_ADDR"],
-        "timing": {
-            "runner_started_unix": 1.0,
-            "spec_received_unix": 2.0,
-            "server_ready_unix": 3.0,
-            "finished_unix": 4.0,
-            "phases": [],
-        },
+        "timing": {"phases": []},
         "files": [
             {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             for path, data in sorted(files.items())

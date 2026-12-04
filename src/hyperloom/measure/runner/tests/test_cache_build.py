@@ -54,12 +54,14 @@ from hyperloom.measure.runner.cache_layout import (
 )
 from hyperloom.measure.runner.tests.bootstrap_rig import (
     UNFETCHABLE,
+    CacheRef,
     Rig,
     build_sdist,
     commit_edit,
     copy_cache,
     lock_text,
 )
+from hyperloom_common.tests.fs_modes import umasked
 
 _NO_WHEELS = BuildOptions(source=WheelSource(no_index=True))
 _LOCK_WHEEL = "lock_pkg-1.0-py3-none-any.whl"
@@ -167,13 +169,10 @@ def test_the_source_archive_is_the_same_bytes_for_the_same_commit_whoever_builds
         return run(command, what, env)
 
     monkeypatch.setattr(cache_build, "_run", recording)
-    umask = os.umask(0o027)
-    try:
+    with umasked(0o027):
         second = ensure_runner_cache(other, rig.cache.sha, tmp_path / "second", rig.build_options())
         # The same builder reuses the first builder's entry: the archive and tree it makes again to check it agree.
         reused = ensure_runner_cache(other, rig.cache.sha, tmp_path / "first", _NO_WHEELS)
-    finally:
-        os.umask(umask)
     assert (reused.reused, reused.manifest_sha256) == (True, first.manifest_sha256)
     archive = (first.path / SOURCE_ARCHIVE).read_bytes()
     assert (second.path / SOURCE_ARCHIVE).read_bytes() == archive == reference
@@ -292,9 +291,8 @@ def _as_an_older_builder_left_it(entry: Path) -> None:
     ],
 )
 def test_an_entry_that_differs_from_what_a_build_writes_is_refused_and_left_as_it_was(
-    rig: Rig, tmp_path: Path, damage: Callable[[Path], None], difference: str
+    rig: Rig, damage: Callable[[Path], None], difference: str, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     damage(entry)
     before = (tree_digest(entry), _digest(entry / MANIFEST_NAME))
@@ -337,9 +335,8 @@ def _plant_source(entry: Path) -> None:
     [(_plant_archive, f"its {SOURCE_ARCHIVE} is not the archive of"), (_plant_source, "its source is not the tree of")],
 )
 def test_an_entry_that_agrees_with_itself_but_not_with_the_commit_is_refused_on_reuse(
-    rig: Rig, tmp_path: Path, plant: Callable[[Path], None], difference: str
+    rig: Rig, tmp_path: Path, plant: Callable[[Path], None], difference: str, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     entry = cache.root / cache.sha
     committed = manifest_from_json((entry / MANIFEST_NAME).read_bytes())
     plant(entry)
@@ -384,9 +381,8 @@ def test_the_pin_is_the_hash_of_the_manifest_bytes_checked_not_of_the_file_read_
 
 
 def test_a_manifest_written_over_between_its_read_and_the_check_is_refused_on_reuse(
-    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, cache: CacheRef
 ) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
     check = cache_build.check_entry
 
     def swap_then_check(entry: Path, sha: str, *args: Any, **kwargs: Any) -> list[str]:
@@ -398,8 +394,7 @@ def test_a_manifest_written_over_between_its_read_and_the_check_is_refused_on_re
         ensure_runner_cache(rig.repo, cache.sha, cache.root, rig.build_options())
 
 
-def test_an_entry_built_for_another_target_is_refused_not_overwritten(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_an_entry_built_for_another_target_is_refused_not_overwritten(rig: Rig, cache: CacheRef) -> None:
     other = replace(
         rig.build_options(), target=WheelTarget(python_version="3.10", platforms=("manylinux_2_28_x86_64",))
     )
@@ -419,8 +414,7 @@ def _tree(root: Path) -> dict[str, tuple[int, bytes]]:
     return found
 
 
-def test_an_entry_without_a_manifest_is_refused_and_left_as_it_was(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_an_entry_without_a_manifest_is_refused_and_left_as_it_was(rig: Rig, cache: CacheRef) -> None:
     entry = cache.root / cache.sha
     (entry / MANIFEST_NAME).unlink()
     before = _tree(entry)
@@ -430,8 +424,9 @@ def test_an_entry_without_a_manifest_is_refused_and_left_as_it_was(rig: Rig, tmp
     assert _tree(entry) == before
 
 
-def test_what_a_build_of_this_account_killed_while_copying_left_is_removed(rig: Rig, tmp_path: Path) -> None:
-    cache = copy_cache(rig, tmp_path / "cache")
+def test_what_a_build_of_this_account_killed_while_copying_left_is_removed(
+    rig: Rig, tmp_path: Path, cache: CacheRef
+) -> None:
     (cache.root / cache.sha).rename(tmp_path / "moved")
     outside = tmp_path / "outside"
     outside.mkdir()
