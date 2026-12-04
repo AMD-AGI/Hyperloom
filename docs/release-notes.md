@@ -20,62 +20,87 @@ This section covers all changes shipped in version 1.2.0.
 
 ### Release highlights
 
-The [1.2.0 release](https://github.com/AMD-AGI/Hyperloom/releases/tag/v1.2.0)
-follows 1.1.5 and ships InferenceSuite-driven benchmarking, multi-branch
-sessions, bubblewrap agent isolation, per-round power tracking, DeepSeek Harness
-support, and new GPU recognition. Sessions started by 1.1.5 or earlier cannot be
-resumed; see the [upgrade guide](reference/upgrade.md#upgrading-from-115) for
-migration steps.
+The [1.2.0 release](https://github.com/AMD-AGI/Hyperloom/releases/tag/v1.2.0) makes
+the optimization loop faster, more transparent, and more secure. All benchmark
+measurements now run through InferenceSuite, a consistent layer that makes results
+comparable across every round and every phase. A new multi-branch mode runs several agent
+teams in parallel so the optimizer can explore more strategies in the same wall-clock time.
+Each agent now runs in a bubblewrap sandbox—an isolation layer that keeps specialists
+contained and credentials protected. Energy consumption is recorded alongside throughput
+for every round, giving you a full picture of efficiency as well as speed. DeepSeek Harness
+joins the list of supported agent backends, and new GPU models are recognized out of the
+box. If you are upgrading from an earlier version of Hyperloom, existing sessions cannot be resumed;
+follow the [upgrade guide](reference/upgrade.md#upgrading-from-115) for migration steps.
 
 #### InferenceSuite as the universal benchmark layer
 
-Every round — baseline, explore, grid, KEEP, and profile — now runs as an
-InferenceSuite run directory with a `report.json`. Magpie and the `bypass`
-backend are removed. A session resolves its base launch once from InferenceX or
-the framework's cookbook and freezes it as `base_launch.json`; a resumed session
-reads the frozen file. The 1.1.5 known issue (a removal KEEP on a Magpie AgentX
-recipe that pins golden acceptance) does not apply because that Magpie path is
-gone.
+A *round* is one end-to-end benchmark cycle: Hyperloom launches the inference
+server, runs a fixed workload, and records throughput and latency. Before 1.2.0,
+different round types used different internal paths. Now every round type—the
+initial baseline measurement, exploratory variants, grid-search sweeps, KEEP
+confirmations, and profiling passes—runs through InferenceSuite and produces a
+`report.json` output. InferenceSuite also resolves the server's launch
+configuration (model path, parallelism settings, server flags) once at session
+start, writes it to `base_launch.json`, and reuses that frozen configuration for
+every later round so results stay comparable. The Magpie benchmark path and the
+`bypass` backend are removed.
 
 #### Multi-branch optimization
 
-`hyperloom-multibranch` is a new top-level command that runs one optimization
-session as several parallel specialist branches. A judge opens, holds, and stops
-branches; an integration branch merges what they keep. `hyperloom hosted run` on
-a multi-branch campaign spec hands the run to `hyperloom-multibranch hosted run`.
+`hyperloom-multibranch` is a new top-level command that runs multiple
+optimization strategies in parallel, each as an independent *branch*. Each branch
+is a team of AI agents pursuing a different approach—different kernel patches,
+server flags, or quantization settings. A judge agent monitors all branches, keeps
+the ones making progress, and stops the ones that stall. When a branch finds a
+performance gain, an integration branch collects and assembles those gains into the
+final result. `hyperloom hosted run` with a multi-branch campaign spec hands the
+job to `hyperloom-multibranch hosted run`.
 
 #### Agent sandboxing with bubblewrap
 
-Specialists run in a bubblewrap sandbox where the host allows it. A sandboxed
-specialist cannot read the application's home directory, credentials, or state,
-and can only reach the LLM endpoints and MCP servers its launch names. A hosted
-run requires isolation; a local run logs one warning and runs unconfined where
-neither the specialist account nor bubblewrap is available.
+Hyperloom uses AI agents called *specialists* that read GPU traces, write kernel
+patches, and tune server flags. Each specialist now runs inside a bubblewrap
+sandbox—a standard Linux process isolation tool—that limits it to the files, LLM
+endpoints, and tool servers it was explicitly given access to. This prevents a
+specialist from reading credentials or touching unrelated system state. On hosted
+infrastructure, isolation is required. On a local machine where bubblewrap or a
+dedicated specialist account is unavailable, Hyperloom logs a warning and runs the
+specialist without sandboxing.
 
 #### Per-round power and energy tracking
 
-Each round writes `power.json` in place of `gpu_power.json` and
-`gpu_samples.csv`. The file records every card's sysfs power, temperatures,
-clocks, voltage, busy, and memory each second; energy accumulators at every
-phase mark; and NPM and CPU RAPL counters where the node has them. `report.json`
-gains a `power` section with the four `joules_per_*` figures and `power_valid`.
+Each benchmark round now writes a `power.json` file that samples GPU power draw,
+temperature, clock speed, and memory utilization once per second throughout the
+run. On hosts that expose them, CPU and northbridge energy counters are included
+as well. `report.json` gains a `power` section with four summary figures—joules
+per output token, per input token, per request, and per second—so you can
+directly compare energy cost against the performance gains the optimizer finds.
 
 #### DeepSeek Harness agent backend
 
-Setting `INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` runs orchestration,
-specialists, TraceLens, and quantization roles on the DeepSeek Harness; the
-Forge backend takes `--agent-backend deepseek`. It requires the `deepseek` extra
-and the `OPENAI_BASE_URL` and `OPENAI_API_KEY` gateway credentials.
+Hyperloom drives its optimization loop with a large language model—by default,
+Claude. This release adds DeepSeek as an alternative. Setting
+`INFERENCE_OPTIMIZER_AGENT_BACKEND=deepseek` routes all agent roles—
+orchestration, specialist tasks, trace analysis, and quantization—through the
+DeepSeek Harness; the Forge backend accepts `--agent-backend deepseek`. It
+requires the `deepseek` Python extra and a DeepSeek-compatible gateway configured
+through `OPENAI_BASE_URL` and `OPENAI_API_KEY`.
 
 #### New GPU support
 
-Hyperloom recognizes the MI350X, AMD Radeon™ AI PRO R9600D graphics, AMD Radeon
-PRO W7900 and W7900D, and AMD Radeon 8060S. The Radeon 8060S (gfx1151) is
-identified by device ID or product name and uses published roofline figures.
+Hyperloom now recognizes the MI350X, AMD Radeon™ AI PRO R9600D, AMD Radeon PRO
+W7900, AMD Radeon PRO W7900D, and AMD Radeon 8060S. GPU recognition matters
+because Hyperloom uses published roofline figures—theoretical performance ceilings
+for each GPU architecture—to interpret profiling data and decide whether a kernel
+is memory-bound or compute-bound. The Radeon 8060S (gfx1151) is identified by
+device ID or product name and uses AMD-published roofline values for that
+architecture.
 
 #### Updated validated stacks
 
-The recommended stacks move to SGLang 0.5.23
+SGLang and vLLM are open-source inference servers—the software that runs your
+model and handles requests. Hyperloom validates its optimization loop against
+specific versions of each. The validated versions are now SGLang 0.5.23
 (`lmsysorg/sglang-rocm:v0.5.23-rocm10`) and vLLM 0.33.0
 (`docker.io/vllm/vllm-openai-rocm:v0.33.0-rocm100`), both on ROCm™ 10.
 
