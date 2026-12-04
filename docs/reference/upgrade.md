@@ -1993,23 +1993,15 @@ The same command behaves differently with these defaults and gates:
 ### Recommended: clean up what earlier releases installed for Magpie
 
 Nothing has to be uninstalled before upgrading. Releases 1.0.0 through 1.1.5
-pip-installed `magpie-eval` into `$PYTHON` and wrote `MAGPIE_PATH` (and
-`MAGPIE_PYTHON` when set) into `.env`. Hyperloom no longer imports Magpie or
-reads any `MAGPIE_*` variable, so what is left is unused. To remove it:
+pip-installed `magpie-eval` into `$PYTHON` and wrote `MAGPIE_PATH` into
+`.env`; Hyperloom no longer imports Magpie or reads any `MAGPIE_*` variable,
+so what is left is unused and harmless. To clean up, delete the `MAGPIE_*`
+lines from `.env` and, optionally, run
+`"$PYTHON" -m pip uninstall magpie-eval`.
 
-1. Delete the `MAGPIE_*` lines from `.env`.
-2. If you had pointed `MAGPIE_PATH` at a Magpie source checkout, drop that
-   path from `PYTHONPATH` in your launchers; the checkout is no longer used.
-3. Optionally run `"$PYTHON" -m pip uninstall magpie-eval`.
-
-Do not delete the directory `MAGPIE_PATH` names unless it is such a checkout:
-by default it is the `site-packages` directory the package was installed
-into.
-
-A component that earlier documentation described but Hyperloom never
-installed needs no removal either. When upgrading from 1.0.x or 1.1.x,
-install into a new workspace and follow this page's sections for each release
-in between; sessions started by an earlier release cannot be resumed.
+When upgrading from 1.0.x or 1.1.x, install into a new workspace and follow
+this page's sections for each release in between; sessions started by an
+earlier release cannot be resumed.
 
 ### Session and report consumer changes
 
