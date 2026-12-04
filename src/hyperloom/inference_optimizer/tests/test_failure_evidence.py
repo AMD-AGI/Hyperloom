@@ -392,6 +392,18 @@ class TestFailedStepClasses:
             == FAILURE_ATTRIBUTION_CANDIDATE
         )
 
+    def test_a_broken_pin_is_a_candidate_failure_of_its_own_class(self):
+        from inference_suite.contracts import FailedStep
+
+        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+
+        error_class = failed_step_error_class(FailedStep.PINNED_ARG_CHANGED)
+        assert error_class == "pinned_arg_changed"
+        assert (
+            classify_failure_attribution(framework_changed=False, error_class=error_class)
+            == FAILURE_ATTRIBUTION_CANDIDATE
+        )
+
 
 class TestTheSuitePathClasses:
     def test_a_client_or_timeout_step_is_its_own_class(self):

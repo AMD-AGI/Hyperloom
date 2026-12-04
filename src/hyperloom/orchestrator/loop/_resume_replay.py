@@ -10,6 +10,7 @@ import time
 from typing import Any, Mapping
 
 from hyperloom.orchestrator.lever import patch_owner_phase
+from inference_suite.contracts import FailedStep
 
 from ..state.shared_state import SharedState
 from ._integrate_promotion import _integrate_keep_variant
@@ -65,15 +66,19 @@ class ResumeReplayMixin:
         else:
             report["fixes"].append({"kind": "reconciled_kb_stage_outbox", "count": pending_before})
 
-    def _replay_keep_from_result(self, result: dict[str, Any]) -> bool:
+    def _replay_keep_from_result(self, result: dict[str, Any], report: dict[str, Any]) -> bool:
         """Replay an integrate KEEP its task row recorded into current_best/stack.
 
         Reconstructs the winning-variant dict from the recorded result and routes
         it through :meth:`lift_to_current_best`, which dedupes by
         ``(action, variant_name)`` — so replay is idempotent.
 
+        The KEEP was decided under the previous leg's pins; one that breaks a pin of
+        this leg is not kept, since every round would start from it and be refused.
+
         Args:
             result: The result the ``integrate_patch`` task recorded for that KEEP.
+            report: The resume report a KEEP refused for a pin is recorded in.
 
         Returns:
             ``True`` when the replay appended a new stack entry, else ``False``.
@@ -82,7 +87,7 @@ class ResumeReplayMixin:
         if not (isinstance(tput, (int, float)) and float(tput) > 0):
             return False
         bv = _replayed_integrate_variant(result, float(tput))
-        if bv is None:
+        if bv is None or self._replay_refused_for_pins(bv, report):
             return False
         before = len(self.shared_state.optimization_stack or [])
         if not self.lift_to_current_best(
@@ -93,6 +98,23 @@ class ResumeReplayMixin:
         ):
             return False
         return len(self.shared_state.optimization_stack or []) > before
+
+    def _replay_refused_for_pins(self, bv: Mapping[str, Any], report: dict[str, Any]) -> bool:
+        """Whether the replayed winner ``bv`` cannot be kept under this leg's pins: keeping it breaks one, which the lift
+        would refuse, or its args start with a value, so no pin can be read from them. One refused is warned of in the
+        log and ``report``."""
+        try:
+            broken = self.kept_pin_break(bv)
+        except ValueError as exc:
+            warning, reason = "replayed_keep_unreadable", str(exc)
+        else:
+            if broken is None:
+                return False
+            warning, reason = "replayed_keep_breaks_pin", f"{FailedStep.PINNED_ARG_CHANGED.value}: {broken}"
+        variant = str(bv.get("name") or "")
+        log.warning("resume: replayed integrate KEEP %r is not kept: %s", variant, reason)
+        report["warnings"].append({"kind": warning, "variant": variant, "reason": reason})
+        return True
 
     @property
     def resumed_from(self) -> dict[str, Any]:

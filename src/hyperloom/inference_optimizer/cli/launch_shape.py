@@ -27,6 +27,7 @@ from .model_gate import (
 )
 from .multi_node import _resolve_gpus_per_node, _resolve_mn_backend
 from .parser import _positive_int_arg
+from .pinned_server_args import refuse_multi_node_pins
 from .preflight import _resumed_session_state
 
 
@@ -36,10 +37,14 @@ _DATASET_ESTIMATE_NOTE = (
 )
 
 
+#: The sources :func:`_resolve_run_max_model_len` names for a value the operator gave rather than one the run derived.
+EXPLICIT_MAX_MODEL_LEN = ("--max-model-len", "$MAX_MODEL_LEN")
+
+
 def _resolve_run_max_model_len(args: argparse.Namespace) -> tuple[int, str]:
     """Resolve planning context; native AgentX serving context remains in its YAML."""
     if getattr(args, "max_model_len", None):
-        return int(args.max_model_len), "--max-model-len"
+        return int(args.max_model_len), EXPLICIT_MAX_MODEL_LEN[0]
     try:
         return resolve_run_max_model_len(
             str(args.model or ""), args.isl, args.osl, lengths_from_data=request_lengths_from_data()
@@ -63,7 +68,7 @@ def resolve_run_max_model_len(model: str, isl: int, osl: int, *, lengths_from_da
     max_model_len_env = os.environ.get("MAX_MODEL_LEN", "").strip()
     if max_model_len_env:
         try:
-            return _positive_int_arg(max_model_len_env), "$MAX_MODEL_LEN"
+            return _positive_int_arg(max_model_len_env), EXPLICIT_MAX_MODEL_LEN[1]
         except argparse.ArgumentTypeError as exc:
             raise ValueError(f"MAX_MODEL_LEN={max_model_len_env!r} is invalid: {exc}") from exc
     # AgentX replays real agentic traces whose lengths come from the corpus, so ISL/OSL are meaningless placeholders
@@ -310,8 +315,9 @@ def _resolve_run_topology(args: argparse.Namespace) -> int:
     a caller in this process, so only it is returned. A resume runs its own
     ladder against the session's recorded values and skips the projection.
     """
-    # Surface --nodes (CLI flag wins) before _preflight runs.
+    # Surface --nodes (CLI flag wins) before _preflight runs, and refuse pins it cannot hold before anything exists.
     nodes_resolved = max(1, int(args.nodes))
+    refuse_multi_node_pins(nodes_resolved, args.pin_server_args, recorded="")
     # The operator's pins have to be in the environment before the ladder below reads them. A resume without pins of
     # its own takes the recorded ones here, so the gates that run before ``_resume_session`` read the same environment.
     server_args, extra_env = _launch_pins(args, *_recorded_launch_pins(args))

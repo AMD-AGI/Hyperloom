@@ -62,7 +62,7 @@ from hyperloom.common.outside_facts import (
     ENV_TP,
 )
 from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
-from hyperloom.inference_optimizer.framework_registry import extra_args_env, shipped_config_name
+from hyperloom.inference_optimizer.framework_registry import extra_args_env, launcher_context_flag, shipped_config_name
 from hyperloom.inference_optimizer.session.paths import asset_root
 from inference_suite.argv import (
     argv_flag_occurrences,
@@ -181,8 +181,6 @@ _PROBE_LENGTH_RATIO = 0.75
 #: The few-shot count of InferenceX's ``infx/evals/gsm8k.yaml``.
 _GSM8K_FEWSHOT = 5
 
-#: The frameworks whose generic launcher always passes ``--max-model-len`` (sglang's leaves the context to the host).
-_LAUNCHER_CONTEXT_LENGTH = frozenset({Framework.VLLM, Framework.ATOM})
 #: A flag the launcher drops from its defaults when the point's args carry the flag it cannot run beside:
 #: sglang's HiCache is built on the radix cache.
 _LAUNCHER_CONFLICTS: Mapping[Framework, tuple[tuple[str, str], ...]] = MappingProxyType(
@@ -200,6 +198,7 @@ class RoundSettings:
     ``server_cpus`` are the CPUs the round's server is pinned to (empty: the round's own).
     ``boot_budget_sec`` is the boot budget of the test the round belongs to (``Deadlines.boot_budget_sec``), ``None``
     for none.
+    ``pinned_args`` are the operator's pinned server flags (``--pin-server-args``), which every launch must serve as given.
     """
 
     base_path: str
@@ -213,6 +212,7 @@ class RoundSettings:
     server_url: str | None = None
     server_cpus: tuple[int, ...] = ()
     boot_budget_sec: float | None = None
+    pinned_args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -296,9 +296,9 @@ def _user_args(point: _Point) -> tuple[str, ...]:
     extra = tuple((point.text(extra_args_env(point.framework.value)) or "").split())
     flags = {name for name, _ in argv_flag_occurrences(extra)}
     added: tuple[str, ...] = ()
-    context = framework_facts(point.framework).server_flags.context_length
-    if point.framework in _LAUNCHER_CONTEXT_LENGTH and context.value(extra) is None:
-        added = (context.aliases[0], str(point.integer(ENV_MAX_MODEL_LEN, _LAUNCHER_MAX_MODEL_LEN)))
+    context_flag = launcher_context_flag(point.framework)
+    if context_flag is not None and framework_facts(point.framework).server_flags.context_length.value(extra) is None:
+        added = (context_flag, str(point.integer(ENV_MAX_MODEL_LEN, _LAUNCHER_MAX_MODEL_LEN)))
     conflicts = _LAUNCHER_CONFLICTS.get(point.framework, ())
     dropped = [drop for need, drop in conflicts if canonical_flag_name(need) in flags]
     if dropped:
@@ -386,6 +386,7 @@ def _server(
         import_packages=KERNEL_LIBRARY_PACKAGES,
         env_inherit=settings.env_inherit,
         cpus=settings.server_cpus,
+        pinned_args=settings.pinned_args,
     )
 
 

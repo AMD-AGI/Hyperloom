@@ -30,6 +30,7 @@ from .proposal_schemas import (
     EXPLORE_VARIANT_EXAMPLE,
     UPSTREAM_CANDIDATE_CONTRACT,
     UPSTREAM_CANDIDATE_EXAMPLE,
+    operator_pinned_args_lines,
 )
 from .specialist_focus import _DOMAIN_FOCUS_TEMPLATES
 from .specialist_prompt_text import (
@@ -101,6 +102,11 @@ BASH_KILL_SAFETY_PREAMBLE = (
 def _authors_patches(inp: SpecialistPromptInputs) -> bool:
     """Whether this dispatch may author patches; research mode gets no worktree."""
     return inp.mode == MODE_PATCH
+
+
+def _proposes_explore_variants(inp: SpecialistPromptInputs) -> bool:
+    """Whether the ``proposal_set`` holds explore variants (server args, envs); candidate discovery returns PR leads."""
+    return inp.domain.key != "candidate_discovery_specialist"
 
 
 #: Throughput domains that can answer a gap with a flag or with source, so the
@@ -403,6 +409,7 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
     if anchor:
         rows.append(f"- anchor: `{anchor}`")
     rows.extend(_mandate_run_status(inp))
+    rows.extend(_mandate_pinned_args(inp))
 
     rows.extend(
         [
@@ -448,6 +455,13 @@ def _section_mandate(inp: SpecialistPromptInputs) -> list[str]:
             rows.append(f"  - {ref} [{status}]{gain_str}{why_str}")
 
     return rows
+
+
+def _mandate_pinned_args(inp: SpecialistPromptInputs) -> list[str]:
+    """Render §0's operator-pinned server flags; empty when none are pinned or the agent proposes no server args."""
+    if not (inp.operator_pinned_args and _proposes_explore_variants(inp)):
+        return []
+    return ["", *operator_pinned_args_lines(inp.operator_pinned_args)]
 
 
 def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:
@@ -632,10 +646,10 @@ def _section_output_protocol(inp: SpecialistPromptInputs) -> list[str]:
     """Render Section 8 (output protocol) of the specialist prompt."""
     workspace = inp.workspace_path or "<workspace>"
     authors_patches = _authors_patches(inp)
-    if inp.domain.key == "candidate_discovery_specialist":
-        proposal_example, proposal_contract = UPSTREAM_CANDIDATE_EXAMPLE, UPSTREAM_CANDIDATE_CONTRACT
-    else:
+    if _proposes_explore_variants(inp):
         proposal_example, proposal_contract = EXPLORE_VARIANT_EXAMPLE, EXPLORE_VARIANT_CONTRACT
+    else:
+        proposal_example, proposal_contract = UPSTREAM_CANDIDATE_EXAMPLE, UPSTREAM_CANDIDATE_CONTRACT
 
     exit_lines = [
         "**Exit — file write:** write the ``specialist_done`` payload (schema below) to",

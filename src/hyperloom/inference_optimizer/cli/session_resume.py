@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING, Any
 from hyperloom_common import gpu_card
 
 from ..model_config_utils import summarize_model_config
+from ..session.base_launch import BaseLaunchMismatch, verified_base_launch
 from ..session.manifest import load_manifest
+from .base_launch import _refuse
 from .bootstrap import (
     LaunchInfo,
     _begin_resume_leg,
@@ -33,6 +35,7 @@ from .launch_shape import (
 )
 from .install_event import _persist_install_event
 from .model_gate import _record_resumed_model_gate
+from .pinned_server_args import PinSources, recorded_context_pin, refuse_pin_breaking_keeps, settle_pins
 from .session_setup import (
     _SessionStart,
     _acquire_session_lock_or_exit,
@@ -176,12 +179,75 @@ def _reexport_session_identity(args: argparse.Namespace, state, session_dir: Pat
     check_geak_target(args, nodes=nodes)
 
 
+def _settle_resumed_pins(
+    args: argparse.Namespace, state: SharedState, session: _SessionStart, launch_shape: _OperatorLaunchShape
+) -> str:
+    """This leg's pinned server flags, read against its server args, the context it launches with and the session's
+    frozen base, which no step the session kept may break.
+
+    A leg with no pins (none passed, none recorded) does nothing more than clear a pin a shell carried over: the base
+    is read, and held to the session's record, only for pins. A base that no longer matches that record ends the run
+    with exit code 2, the session lock released.
+    """
+    names = getattr(args, "pin_server_args", None)
+    base = None
+    if names is not None or state.operator_pinned_args:
+        try:
+            base = verified_base_launch(session.session_dir, state.base_launch_digest)
+        except BaseLaunchMismatch as exc:
+            session.session_lock.release()
+            _refuse(f"--pin-server-args: cannot resume this session -- {exc}")
+    context = _resumed_operator_context(args, state, launch_shape.extra_env)
+    pins = settle_pins(
+        names,
+        PinSources(state.framework, launch_shape.server_args, base, context),
+        nodes=_resumed_node_count(args, state),
+        recorded=state.operator_pinned_args,
+    )
+    if pins:
+        refuse_pin_breaking_keeps(
+            pins, state.framework, state.optimization_stack, _resumed_context(args, state) or None
+        )
+    return pins
+
+
+def _resumed_context(args: argparse.Namespace, state: SharedState) -> int:
+    """The context length a resumed leg launches with: this resume's ``--max-model-len``, else ``$MAX_MODEL_LEN``
+    (the session's recorded value, which :func:`_seed_env_from_resumed_state` put there unless an ``--extra-env``
+    pin names it), else the recorded value; 0 for none."""
+    return int(getattr(args, "max_model_len", None) or _positive_env_int("MAX_MODEL_LEN") or state.max_model_len or 0)
+
+
+def _resumed_operator_context(args: argparse.Namespace, state: SharedState, extra_env: Mapping[str, str]) -> int | None:
+    """The context length the resumed leg launches with when the operator gave it; ``None`` when the run derived it.
+
+    This resume's ``--max-model-len``, an ``--extra-env`` ``MAX_MODEL_LEN`` and a shell export over a session that
+    recorded none are the operator's. The session's recorded value is the leg's otherwise, and the state does not say
+    whether the operator gave it: it counts as theirs only when the session recorded a pin at it, since only the
+    operator's value was ever pinned, so a derived value is never pinned and a recorded pin is never refused for it.
+    """
+    launched = _resumed_context(args, state)
+    from_record = (
+        not getattr(args, "max_model_len", None)
+        and "MAX_MODEL_LEN" not in extra_env
+        and launched == state.max_model_len
+    )
+    if not launched or (from_record and recorded_context_pin(state.operator_pinned_args, state.framework) != launched):
+        return None
+    return launched
+
+
+def _resumed_node_count(args: argparse.Namespace, state: SharedState) -> int:
+    """The node count a resume runs under: a resume must re-pass ``--nodes``, so the persisted count is the one that
+    says whether this session was ever multi-node."""
+    return max(int(getattr(args, "nodes", 1) or 1), int(getattr(state, "nodes", 1) or 1))
+
+
 def _reexport_session_environment(
     args: argparse.Namespace,
     state,
     *,
-    session_dir: Path,
-    session_id: str,
+    session: _SessionStart,
     launch_shape: _OperatorLaunchShape,
 ) -> None:
     """Put the session's recorded environment back, so a fresh shell resumes what was measured.
@@ -192,11 +258,11 @@ def _reexport_session_environment(
     re-passed pin can still change it.
     """
     # Re-export session-level env from persisted state so a fresh-shell resume doesn't fall back to YAML defaults.
-    _reexport_session_identity(args, state, session_dir)
+    _reexport_session_identity(args, state, session.session_dir)
     info = LaunchInfo(
         pid=os.getpid(),
-        session_dir=session_dir,
-        session_id=session_id,
+        session_dir=session.session_dir,
+        session_id=str(session.manifest.get("session_id") or ""),
         run_log=os.environ.get("INFERENCE_OPTIMIZER_RUN_LOG", ""),
         gpu_type=state.gpu_type or "",
         framework=state.framework,
@@ -210,9 +276,7 @@ def _reexport_session_environment(
     _resolve_workload_knobs(args, state)
     _resolve_precision(args, state)
     # Same ladder as the knobs above; the environment rung is what lets a re-passed pin change it.
-    _resume_max_model_len = (
-        getattr(args, "max_model_len", None) or _positive_env_int("MAX_MODEL_LEN") or getattr(state, "max_model_len", 0)
-    )
+    _resume_max_model_len = _resumed_context(args, state)
     for env_name, val in (
         ("TP", args.tp),
         ("EP", args.ep),
@@ -239,6 +303,7 @@ def _reexport_session_environment(
     # Operator launch shape: already exported above, ahead of the staleness guard that reads the pins.
     state.operator_server_args = launch_shape.server_args
     state.operator_extra_env = launch_shape.extra_env
+    state.operator_pinned_args = _settle_resumed_pins(args, state, session, launch_shape)
     if launch_shape.server_args:
         print(f"  re-exported server_args   : {launch_shape.server_args}")
     if launch_shape.extra_env:

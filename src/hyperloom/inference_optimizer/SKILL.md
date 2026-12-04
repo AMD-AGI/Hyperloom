@@ -782,7 +782,8 @@ and the operator's stated value is lost:
 | GPU power settings | `--gpu-power-cap-w` / `--gpu-perf-level` / `--gpu-sclk-max-mhz` | Assertions by default. Only when the prompt says the cards were set to a cap, perf level or graphics-clock limit; the session refuses to start if a card differs. Add `--apply-gpu-power-settings` only when the prompt asks Hyperloom to set the cap or perf level (it never sets the clock limit): it sets the cards of the integer visible-device mask for the session and restores them when it ends, and needs root. |
 | Node power management | `--node-power-management` / `--node-power-limit-w` | Always assertions (MI350 series). Only when the prompt says NPM was enabled or disabled, or a node limit was set, on the BMC; the session refuses to start if `amd-smi node -p` differs. Never set by the session. |
 | Shared NPM node | `--allow-shared-npm-node` | With NPM enabled the session refuses to start unless its visible-device mask covers every GPU on the node. Pass it only when the prompt says to run on part of an NPM node anyway, on every launch and resume; the cards left out are recorded with the session. |
-| Max model len | `--max-model-len` | Optional; auto-derived from ISL+OSL+headroom when omitted. |
+| Max model len | `--max-model-len` | Optional; auto-derived from ISL+OSL+headroom when omitted. On its own it pins nothing: candidates may still change the served context. |
+| Pinned server flags | `--pin-server-args` | Only when the prompt says a server flag must not change ("keep max-model-len at 128k", "do not touch max-num-seqs"). Comma-separated flag names, e.g. `max-model-len,max-num-seqs`; each keeps the value the operator gave it in `--server-args`, the `--reference-script` launch or (`max-model-len` on vLLM/ATOM) `--max-model-len`, so pass that value too. On SGLang, `max-model-len` pins `--context-length`, which must be in `--server-args`. A round that would change or drop a pinned flag is refused (`pinned_arg_changed`). Single-node only: a multi-node session (`--nodes` >= 2) refuses it with exit 2, so never pass it there. Pins govern only the servers Hyperloom's rounds start, not a GPU specialist's own servers or its `rebench` helper, the servers GEAK's own search starts (the rebench round that decides GEAK's promotion holds the pins), the forge-fusion serving smoke, or the operator's server in a client-only (`BENCHMARK_BASE_URL`) session. |
 | External reference GPU | `--compare-against-gpu` | `target_analysis` writes `target_analysis/target_baseline.json` for query/status metadata and `competitor_target.json` for both advisory and final-report comparisons. Without a target GPU it writes `reason="no_target_gpu_configured"` and clears the competitor target. AgentX reads accepted `current_best.total_throughput / state.tp` and `current_best.e2e_norm_intvty_p90` at `state.conc`; it does not reread raw results or recipes. Missing targets or axes remain unavailable. This is a cross-system advisory, not proof of identical measurement estimators or deployment, and never changes Objective or KEEP/REVERT. |
 | Target advisory | `--no-target-advisory` | Disable external-target hints in prompts without disabling final-report comparison. `primary_gap` uses the existing latency/throughput categories; the interactivity axis is displayed as interactivity. |
 | Quantization prelude | `--quantize` | Optional. Natural-language quantization request. Runs the quantization-agent once before the loop and rewrites `--model` to the quantized model. See Step 2b. Never runs on a resume. |
@@ -1056,8 +1057,11 @@ Do not pass `ISL`, `OSL`, `RANDOM_RANGE_RATIO`, `MAX_MODEL_LEN`, `EP_SIZE`, or
 `AIPERF_*` / `AGENTX_*` / `AGENTIC_*` controls through `--extra-env`; use `--ep`
 for expert parallelism and `--benchmark-config` for advanced workload settings.
 
-Operator server flags are the workload baseline, but they are not sacred. When
-the configuration arm has evidence or an operator hint that a pinned flag may
+Operator server flags are the workload baseline, but they are not sacred,
+except those pinned with `--pin-server-args`: a variant that changes, removes
+or replaces away a pinned flag is refused (`pinned_arg_changed`) and never
+measured, so do not propose one. For any other operator flag, when
+the configuration arm has evidence or an operator hint that it may
 be harmful, it
 may test an ablation variant with `remove_args` (or `unset_envs` for inherited
 environment variables). Do not simulate deletion by adding an unrelated
@@ -1475,6 +1479,15 @@ Three exceptions:
   session to change the reference.
 - `--server-args` and `--extra-env` are restored as a **set**: re-passing either
   replaces the whole thing, so changing one pin means re-passing them all.
+
+`--pin-server-args` pins are kept by a resume too; re-pass it only to pin again
+from this resume's values. A pinned resume exits 2 when the session's frozen
+base no longer matches this install, or when a step the session already kept
+changes, removes or replaces away a pinned flag (the error names the step);
+one that keeps the recorded pins also exits 2 when its `--server-args` or
+reference script set a pinned flag to another value or no longer set it. Re-pin
+without that flag, or start a fresh session. An unpinned resume reads none of
+this.
 
 ## Monitoring
 

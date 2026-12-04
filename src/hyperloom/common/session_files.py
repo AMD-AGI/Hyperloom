@@ -19,9 +19,11 @@ from hyperloom.common.env_safety import holds_credentials, operator_extra_env
 from hyperloom_common.io import WriteOptions
 
 #: The fields of ``state.json`` that keep the operator's launch pins in plaintext.
-OPERATOR_PINS = ("operator_extra_env", "operator_server_args")
+OPERATOR_PINS = ("operator_extra_env", "operator_server_args", "operator_pinned_args")
 #: Where a run exports the operator's ``--server-args`` (the pins of ``--extra-env`` are exported by name and as a blob).
 SERVER_ARGS_ENV = "INFERENCE_OPTIMIZER_SERVER_ARGS"
+#: Where a run exports the server flags ``--pin-server-args`` pinned, with the operator's values, as one argv string.
+PINNED_SERVER_ARGS_ENV = "INFERENCE_OPTIMIZER_PINNED_SERVER_ARGS"
 
 
 def shared_options(document: object) -> WriteOptions:
@@ -37,5 +39,6 @@ def pins_hold_credentials(state: Mapping[str, Any]) -> bool:
     exported = {
         "operator_extra_env": operator_extra_env(),
         "operator_server_args": os.environ.get(SERVER_ARGS_ENV, ""),
+        "operator_pinned_args": os.environ.get(PINNED_SERVER_ARGS_ENV, ""),
     }
     return holds_credentials([recorded, exported])

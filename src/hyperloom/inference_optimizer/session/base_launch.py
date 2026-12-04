@@ -4,7 +4,9 @@
 """The session's frozen base launch, ``base_launch.json``.
 
 A fresh launch resolves the base once and writes it here; every later read, a resume's included, takes it from this
-file and never resolves it again. Reading refuses a file whose content no longer matches its recorded digest.
+file and never resolves it again. Reading refuses a file whose content no longer matches its recorded digest. A round
+runs the client this install stages, which is keyed by the InferenceX pin, so reading also refuses a base whose client
+names another commit rather than let it be measured with one client and signed with the other.
 """
 
 from __future__ import annotations
@@ -18,12 +20,17 @@ from hyperloom.common.env_safety import redact_secret_values
 from hyperloom.common.session_files import shared_options
 from hyperloom.common.url_userinfo import strip_url_userinfo
 from hyperloom_common.io import atomic_write_json
+from inference_suite import INFERENCEX_CLIENT_COMMIT
 from inference_suite.contracts import BaseLaunch, SourceKind
 
 BASE_LAUNCH_FILE = "base_launch.json"
 #: The parts of the frozen base a session breakdown reports: where it was resolved from (with the sha256 of each file
 #: read), the image it named and the topology it runs at. Its args and env stay in the file.
 BASE_LAUNCH_METADATA_KEYS = ("source", "image", "topology")
+
+
+class BaseLaunchMismatch(RuntimeError):
+    """``base_launch.json`` is not the base the session recorded, or its client is off the InferenceX pin."""
 
 
 def base_launch_path(session_dir: Path) -> Path:
@@ -104,6 +111,28 @@ def _redacted_source(source: Any) -> Any:
     return redacted
 
 
+def verified_base_launch(session_dir: Path, recorded_digest: str) -> BaseLaunch | None:
+    """The session's frozen base, held to the digest its state recorded (``recorded_digest``) and to the InferenceX
+    client pin; ``None`` for a session that froze none.
+
+    Raises:
+        BaseLaunchMismatch: The file and the recorded digest disagree, or the base's client is off the InferenceX pin.
+    """
+    base = read_base_launch(session_dir)
+    found = base.digest() if base is not None else ""
+    if found != recorded_digest:
+        raise BaseLaunchMismatch(
+            f"{base_launch_path(session_dir)} has digest {found or '(no file)'} but the session recorded "
+            f"{recorded_digest or '(none)'}; the session's base launch changed after it was frozen"
+        )
+    if base is not None and base.client is not None and base.client.commit != INFERENCEX_CLIENT_COMMIT:
+        raise BaseLaunchMismatch(
+            f"{base_launch_path(session_dir)} was frozen with the InferenceX client at {base.client.commit}, but this "
+            f"install pins {INFERENCEX_CLIENT_COMMIT}; start a new session to measure with the pinned client"
+        )
+    return base
+
+
 def shared_state_fields(base: BaseLaunch | None) -> dict[str, Any]:
     """The ``SharedState`` fields a fresh session seeds from its frozen ``base``: the digest naming the frozen file."""
     if base is None:
@@ -114,9 +143,11 @@ def shared_state_fields(base: BaseLaunch | None) -> dict[str, Any]:
 __all__ = [
     "BASE_LAUNCH_FILE",
     "BASE_LAUNCH_METADATA_KEYS",
+    "BaseLaunchMismatch",
     "base_launch_metadata",
     "base_launch_path",
     "read_base_launch",
     "shared_state_fields",
+    "verified_base_launch",
     "write_base_launch",
 ]

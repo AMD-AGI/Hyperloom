@@ -86,7 +86,7 @@ def test_completed_close_still_gets_its_close_out_package(tmp_path: Path, monkey
 def test_multinode_tp_exceeds_total_gpus_exits_2() -> None:
     """Gate 1: TP larger than nodes*gpus_per_node fails fast with exit code 2."""
     # nodes=2, gpus_per_node=1 -> total_gpus=2 < tp=4.
-    args = argparse.Namespace(nodes=2, tp=4, ep=1, gpus_per_node=1)
+    args = argparse.Namespace(nodes=2, tp=4, ep=1, gpus_per_node=1, pin_server_args=None)
     with pytest.raises(SystemExit) as exc:
         asyncio.run(ocli._run_optimize(args))
     assert exc.value.code == 2
@@ -96,7 +96,7 @@ def test_multinode_tp_exceeds_total_gpus_exits_2() -> None:
 def test_multinode_ep_exceeds_tp_exits_2() -> None:
     """Gate 2: EP greater than TP fails fast with exit code 2."""
     # total_gpus=16 >= tp=2 so gate 1 passes; ep=4 > tp=2 trips gate 2.
-    args = argparse.Namespace(nodes=2, tp=2, ep=4, gpus_per_node=8)
+    args = argparse.Namespace(nodes=2, tp=2, ep=4, gpus_per_node=8, pin_server_args=None)
     with pytest.raises(SystemExit) as exc:
         asyncio.run(ocli._run_optimize(args))
     assert exc.value.code == 2

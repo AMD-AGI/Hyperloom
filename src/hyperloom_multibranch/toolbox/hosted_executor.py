@@ -77,7 +77,8 @@ from hyperloom.measure.socket import (
 )
 from hyperloom.orchestrator.actions.executors import is_round_folder, staged_tool_cache
 from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
-from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, frozen_base
+from hyperloom.inference_optimizer.session.base_launch import BaseLaunchMismatch
+from hyperloom.orchestrator.state.base_launch import frozen_base
 from hyperloom_multibranch.contracts.gate import ResultUnverified
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.toolbox.acceptance import backend_kind

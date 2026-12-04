@@ -391,6 +391,8 @@ class SharedState(
     base_launch_digest: str = ""
     # Operator launch shape, persisted so a bare --resume serves the same contract.
     operator_server_args: str = ""
+    # ``--pin-server-args``: the pinned server flags with the operator's values, as one argv string.
+    operator_pinned_args: str = ""
     # Operator-defined specialist (``--custom-specialist-*``); empty prompt means not configured.
     custom_specialist_prompt: str = ""
     custom_specialist_description: str = ""

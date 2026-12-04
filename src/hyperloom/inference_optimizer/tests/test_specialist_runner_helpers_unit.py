@@ -111,6 +111,25 @@ async def test_a_dispatch_tag_beyond_the_primary_domain_adds_that_domains_focus(
     assert "### Domain focus — static_recon_specialist" in prep.system_prompt
 
 
+@pytest.mark.asyncio
+async def test_a_dispatch_warmed_with_pinned_args_tells_the_specialist_in_its_mandate(tmp_path):
+    task = Task(
+        task_id="t1",
+        kind="specialist",
+        state="queued",
+        params={
+            "domain": "serving_specialist",
+            "gap_canonical_id": "gap.x",
+            "framework": "sglang",
+            "operator_pinned_args": "--max-model-len 131072 --enable-prefix-caching",
+        },
+        idempotency_key="t1",
+        requires_lanes=tuple(),
+    )
+    prep = await _runner(session_dir=tmp_path)._prepare(RunnerContext(task=task, lease=None, extra={}))
+    assert "- operator_pinned_args: --max-model-len 131072 --enable-prefix-caching" in prep.user_prompt
+
+
 def test_classify_succeeded():
     assert classify_specialist_failure("succeeded", "") == (SpecialistFailureType.NONE, False)
 

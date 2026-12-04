@@ -11,6 +11,7 @@ from dataclasses import replace
 
 import pytest
 
+from inference_suite.argv import pin_touch
 from inference_suite.compose import (
     GPU_MASK_ENV,
     READY_MARGIN_SEC,
@@ -32,6 +33,7 @@ from inference_suite.contracts.launch import (
     Removal,
     VersionCheck,
 )
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.image_version import recipe_image_facts
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.tests.test_base_launch_contract import _base
@@ -203,6 +205,103 @@ def test_runner_owned_names_every_key_the_composer_refuses(framework):
     assert GPU_MASK_ENV in owned.env
     if framework == "sglang":
         assert "enable-metrics" in owned.flags()
+
+
+@pytest.mark.parametrize(
+    "pinned",
+    [
+        ("--context-length", "65536", "--tp", "8"),
+        ("--context_length=65536",),
+        ("--json-model-override-args", '{"a": 1}'),
+    ],
+)
+def test_a_launch_that_serves_its_pins_as_given_composes(pinned):
+    launch = _launch(pinned_args=pinned)
+
+    assert "--context-length" in launch.argv
+
+
+@pytest.mark.parametrize(
+    "pinned, changes, source, detail",
+    [
+        (
+            ("--context-length", "131072"),
+            {},
+            LayerSource.USER,
+            "--context-length 131072 is pinned; the user layer sets --context-length 65536",
+        ),
+        (
+            ("--context-length", "65536"),
+            {"candidate": LaunchDelta(args_add=("--context-length", "4096"))},
+            LayerSource.CANDIDATE,
+            "--context-length 65536 is pinned; the candidate layer sets --context-length 4096",
+        ),
+        (
+            ("--disable-radix-cache",),
+            {},
+            LayerSource.CANDIDATE,
+            "--disable-radix-cache is pinned; the candidate layer removes --disable-radix-cache",
+        ),
+        (
+            ("--watchdog-timeout", "300"),
+            {"candidate": LaunchDelta(args_add=("--watchdog-timeout", "300"))},
+            LayerSource.RUNNER,
+            "--watchdog-timeout 300 is pinned; the runner layer sets --watchdog-timeout 600",
+        ),
+        (
+            ("--max-running-requests", "64"),
+            {},
+            LayerSource.BASE,
+            "--max-running-requests 64 is pinned; no layer sets --max-running-requests",
+        ),
+    ],
+    ids=["user-value", "candidate-value", "candidate-removal", "runner-floor", "never-set"],
+)
+def test_a_launch_that_breaks_a_pin_is_refused_naming_the_layer(pinned, changes, source, detail):
+    refusal = _refusal(pinned_args=pinned, **changes)
+
+    assert (refusal.step, refusal.source, refusal.detail) == (FailedStep.PINNED_ARG_CHANGED, source, detail)
+
+
+@pytest.mark.parametrize(
+    "pinned, added",
+    [
+        ("--enable-prefix-caching", "--no-enable-prefix-caching"),
+        ("--no-enable-prefix-caching", "--enable-prefix-caching"),
+    ],
+    ids=["negation-added", "switch-added"],
+)
+def test_a_pinned_switch_is_broken_by_its_negation_added_after_it(pinned, added):
+    base = _base(args=("--tp", "8", pinned))
+
+    refusal = _refusal(base, pinned_args=(pinned,), candidate=LaunchDelta(args_add=(added,)))
+
+    assert (refusal.step, refusal.source) == (FailedStep.PINNED_ARG_CHANGED, LayerSource.CANDIDATE)
+    assert refusal.detail == f"{pinned} is pinned; the candidate layer sets {added}"
+
+
+def test_a_pinned_switch_stands_when_the_last_of_it_and_its_negation_is_the_pin():
+    base = _base(args=("--tp", "8", "--no-enable-prefix-caching"))
+    candidate = LaunchDelta(args_add=("--enable-prefix-caching",))
+
+    assert isinstance(_compose(base, pinned_args=("--enable-prefix-caching",), candidate=candidate), Launch)
+
+
+def test_the_last_copy_of_a_repeated_base_flag_is_the_one_a_pin_checks():
+    base = _base(args=("--tp", "4", "--tp", "8"))
+
+    assert isinstance(_compose(base, pinned_args=("--tp", "8")), Launch)
+    assert _refusal(base, pinned_args=("--tp", "4")).source is LayerSource.BASE
+
+
+def test_unsetting_an_environment_variable_is_not_removing_the_pinned_flag_it_spells():
+    refusal = _refusal(
+        base=_base(env={"MAX_RUNNING_REQUESTS": "1"}),
+        pinned_args=("--max-running-requests", "64"),
+        user=LaunchDelta(env_unset=("MAX_RUNNING_REQUESTS",)),
+    )
+
+    assert "no layer sets" in refusal.detail
 
 
 def test_a_base_naming_a_guard_flag_is_refused():
@@ -493,11 +592,12 @@ def test_the_guard_turns_off_the_core_dumps_sglang_waits_for_before_it_exits_a_c
     assert "SGLANG_CUDA_COREDUMP_BEFORE_CRASH" not in {entry.name for entry in _launch(_VLLM_BASE).env_sources}
 
 
-def _llamacpp_compose(model_path) -> Launch | Refusal:
+def _llamacpp_compose(model_path, args=("-ngl", "99"), **server_changes) -> Launch | Refusal:
     query = replace(_base().query, framework="llamacpp", workload=Workload.FIXED, tp=None, isl=1024, osl=512)
-    base = _base(query=query, framework="llamacpp", entrypoint=("llama-server",), args=("-ngl", "99"), golden_al=None)
+    base = _base(query=query, framework="llamacpp", entrypoint=("llama-server",), args=args, golden_al=None)
     config = _config(workload=WorkloadKind.FIXED, agentx=None, fixed=_FIXED, profile=ProfileConfig(False))
-    server = replace(config.server, base=replace(config.server.base, digest=base.digest()), model_path=str(model_path))
+    base_ref = replace(config.server.base, digest=base.digest())
+    server = replace(config.server, base=base_ref, model_path=str(model_path), **server_changes)
     return compose(replace(config, server=server), base, _FACTS)
 
 
@@ -520,3 +620,202 @@ def test_a_model_directory_without_one_model_file_is_refused(tmp_path, files):
 
     assert isinstance(refusal, Refusal)
     assert (refusal.step, refusal.source) == (FailedStep.CONFIG_INVALID, LayerSource.GUARD)
+
+
+def test_a_pinned_context_flag_is_served_by_any_of_its_spellings(tmp_path):
+    (tmp_path / "Qwen-Q8_0.gguf").write_text("")
+
+    launch = _llamacpp_compose(tmp_path, args=("-ngl", "99", "-c", "8192"), pinned_args=("--ctx-size", "8192"))
+
+    assert isinstance(launch, Launch), launch
+
+
+@pytest.mark.parametrize(
+    "context, candidate, detail",
+    [
+        (
+            ("--ctx-size", "8192"),
+            LaunchDelta(args_add=("-c", "4096")),
+            "--ctx-size 8192 is pinned; the candidate layer sets -c 4096",
+        ),
+        (
+            ("-c", "8192"),
+            # A removal spec must start with a long flag, so a layer drops -c by naming both spellings.
+            LaunchDelta(args_remove=("--ctx-size -c",)),
+            "--ctx-size 8192 is pinned; the candidate layer removes -c",
+        ),
+    ],
+    ids=["other-spelling-added", "other-spelling-removed"],
+)
+def test_a_pinned_context_flag_is_broken_by_any_of_its_spellings(tmp_path, context, candidate, detail):
+    (tmp_path / "Qwen-Q8_0.gguf").write_text("")
+
+    refusal = _llamacpp_compose(
+        tmp_path, args=("-ngl", "99", *context), pinned_args=("--ctx-size", "8192"), candidate=candidate
+    )
+
+    assert isinstance(refusal, Refusal), refusal
+    assert (refusal.step, refusal.source) == (FailedStep.PINNED_ARG_CHANGED, LayerSource.CANDIDATE)
+    assert refusal.detail == detail
+
+
+_SWITCH = ("--enable-x",)
+_SEQS = ("--max-num-seqs", "64")
+_COMPILATION = ("--compilation-config", '{"cudagraph_mode":"FULL"}')
+_CTX_PIN = ("--ctx-size", "8192")
+_TP_PIN = ("--tensor-parallel-size", "8")
+_LEVEL_PIN = ("--optimization-level", "0")
+_QUANT_PIN = ("--quantization", "fp8")
+_EP_OFF_PIN = ("--no-enable-expert-parallel",)
+_EP_DISABLE_PIN = ("--disable-expert-parallel",)
+_EPLB_PIN = ("--eplb-config", '{"num_redundant_experts":0}')
+_DP_SYNC_PIN = ("--dp-sync-interval", "1")
+_VLLM_PINS = (_TP_PIN, _LEVEL_PIN, _QUANT_PIN, _EP_OFF_PIN, _EP_DISABLE_PIN, _EPLB_PIN, _DP_SYNC_PIN)
+
+
+@pytest.mark.parametrize(
+    ("pinned", "base_args", "added", "removed", "composed_keeps", "touch_keeps"),
+    [
+        pytest.param(_SEQS, _SEQS, ("--max-num-seqs", "128"), (), False, False, id="other-value"),
+        pytest.param(_SEQS, _SEQS, _SEQS, (), True, True, id="same-value-restated"),
+        pytest.param(_SWITCH, _SWITCH, _SWITCH, (), True, True, id="switch-restated"),
+        pytest.param(_SWITCH, _SWITCH, ("--enable-x", "1"), (), False, False, id="switch-followed-by-a-value"),
+        pytest.param(_SWITCH, _SWITCH, ("--no-enable-x",), (), False, False, id="negation-added"),
+        pytest.param(("--no-enable-x",), ("--no-enable-x",), _SWITCH, (), False, False, id="switch-added-on-negation"),
+        pytest.param(_SWITCH, _SWITCH, ("--no-enable-x", "--enable-x"), (), True, True, id="negation-then-switch"),
+        # vLLM pairs --enable-x with --disable-x: each undoes the other.
+        pytest.param(_SWITCH, _SWITCH, ("--disable-x",), (), False, False, id="paired-disable-added"),
+        pytest.param(("--disable-x",), ("--disable-x",), _SWITCH, (), False, False, id="paired-enable-added"),
+        pytest.param(_SWITCH, _SWITCH, ("--disable-x", "--enable-x"), (), True, True, id="paired-disable-then-switch"),
+        pytest.param(
+            _COMPILATION,
+            _COMPILATION,
+            ("--compilation-config.cudagraph_mode", "PIECEWISE"),
+            (),
+            False,
+            False,
+            id="dotted-sub-key",
+        ),
+        pytest.param(("--x.y", "a"), ("--x.y", "a"), ("--x", '{"y":"b"}'), (), True, True, id="dotted-pin-exact"),
+        pytest.param(_CTX_PIN, ("-c", "8192"), ("-c", "4096"), (), False, False, id="alias-other-value"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), (), True, True, id="alias-same-value"),
+        pytest.param(_CTX_PIN, ("-c", "8192"), ("-C", "ff"), (), False, False, id="cpu-mask-beside-c"),
+        # The change rule cannot see that the launch spells the context --ctx-size, which -C does not drop.
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-C", "ff"), (), True, False, id="cpu-mask-beside-ctx-size"),
+        pytest.param(_SEQS, _SEQS, (), ("--max-num-seqs",), False, False, id="removal"),
+        pytest.param(_SEQS, _SEQS, _SEQS, ("--max-num-seqs",), True, True, id="removal-plus-restate"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "8192"), ("--ctx-size",), True, True, id="replaced-in-other-spelling"),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-c", "4096"), ("--ctx-size",), False, False, id="replaced-other-value"),
+        # Neither can the change rule see that the launch spells it -c, which a --ctx-size removal leaves.
+        pytest.param(_CTX_PIN, ("-c", "8192"), (), ("--ctx-size",), True, False, id="other-spelling-removed"),
+        # argparse serves an unambiguous prefix of a long option as that option.
+        pytest.param(_SEQS, _SEQS, ("--max-num-se", "128"), (), False, False, id="abbreviation-other-value"),
+        pytest.param(_SEQS, _SEQS, ("--max-num-se", "64"), (), True, True, id="abbreviation-same-value"),
+        pytest.param(_SEQS, _SEQS, ("--max-num-se", "64"), ("--max-num-seqs",), False, False, id="abbreviation-alone"),
+        pytest.param(_SWITCH, _SWITCH, ("--enable",), (), True, True, id="abbreviated-switch"),
+        pytest.param(_SWITCH, _SWITCH, ("--no-enable",), (), False, False, id="abbreviated-negation"),
+        pytest.param(_SWITCH, _SWITCH, ("--disable",), (), False, False, id="abbreviated-paired-disable"),
+        pytest.param(
+            _COMPILATION,
+            _COMPILATION,
+            ("--compilation-conf.cudagraph_mode", "PIECEWISE"),
+            (),
+            False,
+            False,
+            id="abbreviated-dotted-sub-key",
+        ),
+        # Another option sharing the prefix cannot be told from an abbreviation: a launch it serves is refused.
+        pytest.param(
+            ("--tokenizer-mode", "slow"),
+            ("--tokenizer-mode", "slow"),
+            ("--tokenizer", "/t"),
+            (),
+            False,
+            False,
+            id="another-option-sharing-the-prefix",
+        ),
+        pytest.param(_CTX_PIN, _CTX_PIN, ("-ct", "4096"), (), True, True, id="single-dash-prefix"),
+        pytest.param(_TP_PIN, _TP_PIN, ("-tp", "4"), (), False, False, id="short-alias-other-value"),
+        pytest.param(_TP_PIN, _TP_PIN, ("-tp", "8"), (), True, True, id="short-alias-same-value"),
+        pytest.param(_QUANT_PIN, (*_TP_PIN, *_QUANT_PIN), ("-q", "mxfp4"), (), False, False, id="one-letter-alias"),
+        # vLLM reads -O<n> as --optimization-level <n>.
+        pytest.param(_LEVEL_PIN, (*_TP_PIN, *_LEVEL_PIN), ("-O3",), (), False, False, id="attached-level"),
+        pytest.param(_LEVEL_PIN, (*_TP_PIN, *_LEVEL_PIN), ("-O0",), (), True, True, id="attached-same-level"),
+        # vLLM's -ep spells --enable-expert-parallel, so it undoes either negation.
+        pytest.param(
+            _EP_OFF_PIN, (*_TP_PIN, *_EP_OFF_PIN), ("-ep",), (), False, False, id="alias-of-the-negated-switch"
+        ),
+        pytest.param(
+            _EP_DISABLE_PIN, (*_TP_PIN, *_EP_DISABLE_PIN), ("-ep",), (), False, False, id="alias-of-the-paired-switch"
+        ),
+        pytest.param(
+            _EP_DISABLE_PIN,
+            (*_TP_PIN, *_EP_DISABLE_PIN),
+            ("-ep", *_EP_DISABLE_PIN),
+            (),
+            True,
+            True,
+            id="alias-of-the-paired-switch-then-pin",
+        ),
+        # vLLM's -ep is a short option, but --ep abbreviates --eplb-config, its one long option starting so.
+        pytest.param(
+            _EPLB_PIN,
+            (*_TP_PIN, *_EPLB_PIN),
+            ("--ep", '{"num_redundant_experts":1}'),
+            (),
+            False,
+            False,
+            id="long-prefix-spelled-like-a-short-alias",
+        ),
+        pytest.param(_EPLB_PIN, (*_TP_PIN, *_EPLB_PIN), ("-ep",), (), True, True, id="short-alias-sharing-the-prefix"),
+        pytest.param(
+            _DP_SYNC_PIN, (*_TP_PIN, *_DP_SYNC_PIN), ("--dp", "2"), (), False, False, id="dp-abbreviates-dp-sync"
+        ),
+    ],
+)
+def test_compose_and_pin_touch_decide_a_pin_alike(
+    tmp_path, pinned, base_args, added, removed, composed_keeps, touch_keeps
+):
+    """One rule decides a pin on a whole launch (every round's composition) and on a change (a kept step): they may
+    differ only where the change rule cannot see the launch, and then only by refusing what the launch would keep.
+
+    Once kept, the change is part of the launch the next round composes as its user layer, under the framework's own
+    options."""
+    kept = LaunchDelta(args_add=added, args_remove=removed)
+    if pinned is _CTX_PIN:
+        (tmp_path / "Qwen-Q8_0.gguf").write_text("")
+        framework = Framework.LLAMACPP
+        composed = _llamacpp_compose(tmp_path, args=("-ngl", "99", *base_args), pinned_args=pinned, user=kept)
+    elif pinned in _VLLM_PINS:
+        base = _base(framework="vllm", entrypoint=("vllm", "serve"), args=base_args)
+        framework = Framework.VLLM
+        composed = _compose(base, pinned_args=pinned, user=kept)
+    else:
+        base = _base(args=("--tp", "8", *base_args))
+        framework = Framework(base.framework)
+        composed = _compose(base, pinned_args=pinned, user=kept)
+
+    touched = pin_touch(pinned, added, removed, framework_facts(framework).options())
+
+    assert isinstance(composed, Launch) is composed_keeps, composed
+    assert (touched is None) is touch_keeps, touched
+    assert composed_keeps or not touch_keeps
+    if not composed_keeps:
+        assert composed.step is FailedStep.PINNED_ARG_CHANGED
+
+
+def test_an_abbreviated_pinned_flag_is_named_as_the_layer_wrote_it():
+    refusal = _refusal(
+        pinned_args=("--context-length", "65536"), candidate=LaunchDelta(args_add=("--context-len", "4096"))
+    )
+
+    assert refusal.detail == "--context-length 65536 is pinned; the candidate layer sets --context-len 4096"
+
+
+def test_an_option_the_guard_sets_is_no_abbreviation_of_a_pinned_flag():
+    """vLLM's guard sets --model on every round, a prefix of --model-impl."""
+    base = _base(
+        framework="vllm", entrypoint=("vllm", "serve"), args=("--tensor-parallel-size", "8", "--model-impl", "vllm")
+    )
+
+    assert isinstance(_compose(base, pinned_args=("--model-impl", "vllm")), Launch)

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV
 from hyperloom.inference_optimizer.session.manifest import manifest_path
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.orchestrator.actions.executors.grid._grid_inputs import _resolve_session_dir
@@ -128,3 +129,29 @@ def test_a_sweep_of_a_session_that_archived_no_card_reads_this_machines(
     cli._publish_session_card(session_dir)
 
     assert gpu_card.session_card() == MI355X_CARD
+
+
+@pytest.mark.parametrize(
+    ("recorded", "inherited", "seen"),
+    [("--max-model-len 4096", "", "--max-model-len 4096"), ("", "--max-model-len 8192", None)],
+    ids=["recorded-pins-reach-the-rounds", "stale-shell-pins-are-cleared"],
+)
+def test_a_standalone_sweep_runs_its_rounds_under_the_pins_the_session_recorded(
+    session_dir: Path, monkeypatch: pytest.MonkeyPatch, recorded: str, inherited: str, seen: str | None
+) -> None:
+    """The process is new, so the pins its rounds check come from the session, never from the shell it started in."""
+    SharedState(session_id="abcd1234", operator_pinned_args=recorded).save(session_dir)
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, inherited)
+    pins_seen: list[str | None] = []
+
+    async def run_conc_sweep(path: Path, **_: Any) -> dict[str, Any]:
+        pins_seen.append(os.environ.get(PINNED_SERVER_ARGS_ENV))
+        return {"status": "succeeded"}
+
+    monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)
+    monkeypatch.setattr(cli, "package_session_artifacts", lambda *_, **__: None)
+    _manifest(session_dir, gpu_card=dataclasses.asdict(MI325X_CARD))
+
+    assert cli.main([str(session_dir)]) == 0
+
+    assert pins_seen == [seen]

@@ -10,7 +10,9 @@ layer's flag beats every earlier group of the same flag; a later alias of it win
 last one. Neither the user nor the candidate may set what the guard or the runner owns, nor, under a golden layer, what
 golden owns; such a layer is refused, not overridden, so the refusal names whose layer it was. The framework's own
 ready timeout and crash-dump switch are the exception: recipes raise the timeout for a slow start, and a round's user
-layer re-states its base's environment, so the guard's value replaces whatever a layer below set.
+layer re-states its base's environment, so the guard's value replaces whatever a layer below set. A flag the server
+config pins must end the composition at its pinned values; a launch that does not is refused, naming the layer that
+changed or removed it.
 
 The server runs as the framework's server module under ``server.framework_python``, the interpreter the version probe
 and the parser check run, never the base's entrypoint through ``PATH``; a native server (llama.cpp's) runs as its
@@ -27,8 +29,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from inference_suite.argv import (
+    PinDecision,
     argv_flag_occurrences,
     canonical_flag_name,
+    decide_pin,
+    flag_groups,
     is_flag,
     normalize_argv,
     parse_removal_specs,
@@ -166,16 +171,11 @@ def _first_refusal(server: ServerConfig, base: BaseLaunch, owned: _Touch) -> Ref
 
 
 def _groups(tokens: Iterable[str]) -> list[tuple[str, tuple[str, ...]]]:
-    """``tokens`` as flag groups: each flag with the values that follow it."""
-    groups: list[tuple[str, list[str]]] = []
-    for token in tokens:
-        if is_flag(token):
-            groups.append((token, []))
-        elif groups:
-            groups[-1][1].append(token)
-        else:
-            raise LaunchError(f"a launch's args start with a flag, got {token!r}")
-    return [(flag, tuple(values)) for flag, values in groups]
+    """:func:`~inference_suite.argv.flag_groups`, refusing args that start with a value as a :class:`LaunchError`."""
+    try:
+        return flag_groups(tokens)
+    except ValueError as error:
+        raise LaunchError(str(error)) from error
 
 
 class _Composer:
@@ -249,6 +249,33 @@ def _beaten_sources(entries: Iterable[LaunchArg | LaunchEnv]) -> tuple[LayerSour
             if source not in sources:
                 sources.append(source)
     return tuple(sources)
+
+
+def _pin_refusal(pinned: tuple[str, ...], composer: _Composer, options: tuple[tuple[str, ...], ...]) -> Refusal | None:
+    """Why the composed launch breaks a pin, as :func:`~inference_suite.argv.decide_pin` decides it on the launch's
+    groups; ``options`` holds the server options the framework's flags name, each by every spelling of it."""
+    groups = [(arg.flag, arg.values) for arg in composer.args]
+    for flag, values in _groups(pinned):
+        decision = decide_pin((flag, values), groups, options)
+        if not decision.keeps:
+            return _broken_pin_refusal((flag, *values), decision, composer)
+    return None
+
+
+def _broken_pin_refusal(pin: tuple[str, ...], decision: PinDecision, composer: _Composer) -> Refusal:
+    """The refusal naming the layer that broke ``pin``: the one whose group decides it, else the last that removed it."""
+    pinned = shlex.join(pin)
+    if decision.index is not None:
+        served = composer.args[decision.index]
+        detail = f"{pinned} is pinned; the {served.source.value} layer sets {shlex.join((served.flag, *served.values))}"
+        return Refusal(FailedStep.PINNED_ARG_CHANGED, served.source, detail)
+    # A removal names a flag or an environment variable, and MAX_MODEL_LEN reads as --max-model-len once canonical.
+    flag_removals = (r for r in reversed(composer.removed) if is_flag(r.name))
+    removal = next((r for r in flag_removals if canonical_flag_name(r.name) in decision.removed_under), None)
+    if removal is not None:
+        detail = f"{pinned} is pinned; the {removal.by.value} layer removes {removal.name}"
+        return Refusal(FailedStep.PINNED_ARG_CHANGED, removal.by, detail)
+    return Refusal(FailedStep.PINNED_ARG_CHANGED, LayerSource.BASE, f"{pinned} is pinned; no layer sets {pin[0]}")
 
 
 def _number_text(value: float) -> str:
@@ -347,6 +374,9 @@ def compose(config: SuiteConfig, base: BaseLaunch, facts: RoundFacts) -> Launch 
     composer.apply_runner(server.runner, spec.metrics_flag if config.telemetry.kv else None)
     if facts.profiler is not None:
         composer.apply_delta(facts.profiler, LayerSource.PROFILE)
+    refusal = _pin_refusal(server.pinned_args, composer, spec.options())
+    if refusal is not None:
+        return refusal
 
     return Launch(
         base=base,

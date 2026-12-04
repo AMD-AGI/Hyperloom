@@ -153,6 +153,113 @@ recorded under `stripped`, because the runner sets them every round.
 `$SESSION_DIR/current_setting.sh` re-feeds as a launch file unless it carries
 launch controls (an overlay, unset envs, removed args or replaced args).
 
+## Pin server flags
+
+The optimizer may change any server flag of the base or of `--server-args`,
+including `--max-model-len`, when it finds a faster launch. To keep a flag at
+your value for the whole session, pin it:
+
+```bash
+hyperloom optimize --model /models/Qwen3-8B --framework vllm \
+  --server-args "--max-model-len 131072 --max-num-seqs 256" \
+  --pin-server-args max-model-len,max-num-seqs
+```
+
+`--pin-server-args` takes comma-separated flag names. Each pinned flag keeps
+the value you gave it: `--server-args` first, then the `--reference-script`
+launch, then, for `max-model-len` on vLLM and ATOM, an explicit
+`--max-model-len` / `$MAX_MODEL_LEN`. `max-model-len` names the framework's
+context flag, so on SGLang it pins `--context-length`, which must then be set in
+`--server-args` or the reference script: the optimizer derives SGLang's context
+itself otherwise. Any spelling of the context flag counts as that flag: on
+llama.cpp, `-c 8192` in `--server-args` pins `--ctx-size 8192` (`-C`, a CPU
+mask, is not it), and a later `-c` with another value breaks the pin. A
+one-letter flag is pinned by its long name (`ctx-size`, or `max-model-len`):
+a name cannot carry the case that tells `-c` from `-C`, so `--pin-server-args c`
+exits 2. Pinning a
+flag none of these set exits 2, and so does pinning one that `--server-args`,
+or the reference script it is read from, gives more than once in any of its
+spellings: a server may apply every copy of such an option, which one pinned
+value cannot hold, so give it once. `--max-model-len` on its own pins nothing.
+
+A multi-node session (`--nodes` 2 or more, including one that only benchmarks a
+cluster it cannot restart) refuses `--pin-server-args` with exit 2, on a fresh
+run and on a resume, and so does a resume of a multi-node session that recorded
+pins. The cluster's servers are started outside the launch a pin checks, so a
+pin there would be a promise the cluster does not keep; drop the flag for that
+run. A fresh run refused this way stops before preflight and creates no session
+directory. Any other refusal of a pin comes once the session directory exists:
+a fresh run leaves it behind with its lock file and `base_launch.json`, and no
+manifest or `state.json`.
+
+Every round whose server would run a pinned flag at another value, or without
+it, is refused before the server starts, with `failed_step`
+`pinned_arg_changed` naming the flag and the layer that changed it; the
+candidate counts as failed and is never kept. Values are compared as written,
+so `128k` and `131072` differ. If the base launch from a recipe sets the flag
+to another value, the baseline is refused the same way: set the value in
+`--server-args`, or pass the launch as `--reference-script`. Every round starts
+from the launch the session kept, so a change is checked before it is kept, as
+the launch it leaves; a pinned flag stays in that launch even when it is one the
+optimizer otherwise drops from a kept recipe, such as `--no-enable-prefix-caching`.
+A change whose kept launch does not serve a pinned flag at your value is not
+kept, with a warning naming the flag. A GEAK change is graded only on the
+rebench round that measured it, a Hyperloom round composed under the pins, so
+one that breaks a pin is refused there and never promoted. Breaking a pin is a
+launch that sets the flag to another value, removes it, or replaces the launch
+with args that do not restate it. A launch that sets the framework's
+`EXTRA_*_ARGS` variable is read as the args it carries less the flags the
+change removes, and one that unsets it as a launch with no args. A change that
+removes a pinned flag and sets it again at your value keeps the pin. On vLLM and ATOM the launcher passes
+`--max-model-len $MAX_MODEL_LEN` when the args name no context flag, so there a
+replaced launch without the flag keeps a pinned context only
+when the context length it runs with is the pinned one, and a launch that sets
+`MAX_MODEL_LEN` to another value, or unsets it, breaks that pin. The launch
+line of `current_setting.sh`, the script the session exports, serves every
+pinned flag at your value, also when the kept record holds only the optimizer's
+change.
+
+Pins govern only the servers a Hyperloom round starts. They do not reach:
+
+- servers a GPU specialist starts on its own cards, its `rebench` helper
+  included: the specialist's environment does not carry the pins;
+- the servers GEAK's own search starts: they run GEAK's flags, not yours, so
+  GEAK can arrive at a change at another value of a pinned flag. The rebench
+  round that decides its promotion holds the pins, as above;
+- the serving smoke of KernelForge's fusion lane, which builds its own launch;
+- your own server in a client-only session (`BENCHMARK_BASE_URL`): Hyperloom
+  starts no server there, so the flags it runs are whatever you started it with;
+- a multi-node session, which refuses pins (above).
+
+Where the rule cannot tell, it refuses. A pin can therefore refuse a launch
+that would have served your value:
+
+- a value is compared as text, so `--max-model-len 04096` or
+  `--gpu-memory-utilization 0.90` breaks a pin on `4096` or `0.9`;
+- a long flag that is the start of a pinned flag's name is read as its
+  abbreviation, so vLLM's `--tokenizer` breaks a pin on `--tokenizer-mode`;
+- each kept step is read on its own, so a keep or a resume is refused when one
+  step breaks a pin that a later step restores;
+- on vLLM and ATOM, a pinned context length whose round value cannot be read
+  from `MAX_MODEL_LEN` counts as changed.
+
+The pins are recorded in `state.json` and kept by `--resume-from`. Passing
+`--pin-server-args` on a resume pins anew from that leg's values, the context
+length included: on vLLM and ATOM an explicit `--max-model-len` or
+`--extra-env MAX_MODEL_LEN=...` on the resume, or the session's recorded context
+length when the session already pinned that value. A `MAX_MODEL_LEN` exported in
+the shell counts only when the session recorded no context length: a resume
+writes its recorded value over it. A resume that keeps the recorded pins exits 2 when its
+`--server-args` or reference script set a pinned flag to another value or no
+longer set it. Every round starts from the kept launch, so a pinned resume also
+exits 2, naming the step, when a step the session already kept breaks a pin by
+the rule above; re-pin without that flag, or start a new session. A KEEP the
+resume replays from the previous run that breaks a pin the same way is not
+kept, and neither is one whose args start with a value, which no pin can be
+read from; the resume carries on and warns of either. A pinned resume reads the session's frozen `base_launch.json` and exits 2
+when it no longer matches this install (an InferenceX pin moved, for one); a
+resume without pins does not read it for pins.
+
 ---
 
 ## Output and artifacts

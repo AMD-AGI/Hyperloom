@@ -4,10 +4,9 @@
 """The one reader of the session's frozen base launch for the orchestrator.
 
 Every round's server starts from the base: its argv sits below the round's own args (last wins) and its environment
-below the round's envs. The base comes from ``base_launch.json`` and must be the one ``SharedState`` recorded by digest;
-a session that froze no base (a scriptable workload) starts from nothing. A round runs the client this install
-stages, which is keyed by the InferenceX pin, so a base whose client names another commit is refused rather than
-measured with one client and signed with the other.
+below the round's envs. The base comes from ``base_launch.json`` and must be the one ``SharedState`` recorded by digest,
+on the InferenceX client pin (:func:`~hyperloom.inference_optimizer.session.base_launch.verified_base_launch`); a
+session that froze no base (a scriptable workload) starts from nothing.
 """
 
 from __future__ import annotations
@@ -18,17 +17,13 @@ from pathlib import Path
 from types import MappingProxyType
 
 from hyperloom.inference_optimizer.grid_server_args import server_arg_groups
-from hyperloom.inference_optimizer.session.base_launch import base_launch_path, read_base_launch, write_base_launch
+from hyperloom.inference_optimizer.session.base_launch import base_launch_path, verified_base_launch, write_base_launch
 from hyperloom.inference_optimizer.session.paths import session_dir
-from inference_suite import INFERENCEX_CLIENT_COMMIT, runner_owned
+from inference_suite import runner_owned
 from inference_suite.argv import canonical_flag_name
 from inference_suite.contracts import BaseLaunch, RunnerOwned
 
 from .shared_state import SharedState
-
-
-class BaseLaunchMismatch(RuntimeError):
-    """``base_launch.json`` is not the base the session recorded, or its client is off the InferenceX pin."""
 
 
 @dataclass(frozen=True)
@@ -118,19 +113,7 @@ def frozen_base(session: Path) -> FrozenBase | None:
         BaseLaunchMismatch: The file and the digest the session recorded disagree, or the base's client is off the
             InferenceX pin.
     """
-    recorded = SharedState.load_or_init(session).base_launch_digest
-    base = read_base_launch(session)
-    found = base.digest() if base is not None else ""
-    if found != recorded:
-        raise BaseLaunchMismatch(
-            f"{base_launch_path(session)} has digest {found or '(no file)'} but the session recorded "
-            f"{recorded or '(none)'}; the session's base launch changed after it was frozen"
-        )
-    if base is not None and base.client is not None and base.client.commit != INFERENCEX_CLIENT_COMMIT:
-        raise BaseLaunchMismatch(
-            f"{base_launch_path(session)} was frozen with the InferenceX client at {base.client.commit}, but this "
-            f"install pins {INFERENCEX_CLIENT_COMMIT}; start a new session to measure with the pinned client"
-        )
+    base = verified_base_launch(session, SharedState.load_or_init(session).base_launch_digest)
     return None if base is None else FrozenBase(base_launch_path(session), base)
 
 
@@ -172,7 +155,6 @@ def session_server_base() -> ServerBase:
 
 
 __all__ = [
-    "BaseLaunchMismatch",
     "FrozenBase",
     "ServerBase",
     "freeze_base",
