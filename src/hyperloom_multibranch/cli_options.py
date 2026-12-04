@@ -111,6 +111,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     _add_workload_options(run)
+    _add_base_launch_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
@@ -179,6 +180,11 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
         default=KernelOptimizer.FORGE.value,
         help="Kernel optimizer the session's recipes are scoped to.",
     )
+
+
+def _add_base_launch_options(run: argparse.ArgumentParser) -> None:
+    """Where the session's base launch comes from, and what the operator lays over it."""
+
     run.add_argument(
         "--reference-script",
         dest="reference_script",
