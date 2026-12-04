@@ -194,6 +194,8 @@ def _lane(session_dir: Path, **overrides: Any):
     for name in (
         "enablement_admitted",
         "_check_environment_terminal",
+        "_leave_stopped_handover",
+        "_leave_handover",
         "enablement_in_flight",
         "_round_has_live_work",
         "_open_authoring_round",
