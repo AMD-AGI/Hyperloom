@@ -176,13 +176,14 @@ The evidence blocks come from these sources:
   counts.
 - **`window`** (total GPU time, busy, idle, and exposed communication) and
   **`operators`** (the per-category GPU-time split, the top bottleneck, and the
-  attribution coverage), from TraceLens's `analysis.json` and the `summary.json`
-  beside it. Busy is everything but idle.
+  attribution coverage), from the trace digest's `trace_digest.json` timeline
+  and its `ops.csv`. Busy is everything but idle; the attribution coverage is
+  sent as absent.
 - **`hot_kernels`**: up to eight rows of `hot_kernels_top15`. Each row adds the
   operand `args` (the row's shapes with their dtypes, such as `(d0,d1) bf16`,
-  joined with commas), the `call_count` and `time_us`, and the `source_file`,
-  `source_line` and `source_function` that TraceLens resolved in
-  `kernel_source_resolution.json`.
+  joined with commas) and the `call_count` and `time_us`. `source_file`,
+  `source_line` and `source_function` are sent as absent: no candidate row
+  names its source.
 
 A bound label of `unknown` is sent as absent, because the service renders labels as
 `<label>-bound`.

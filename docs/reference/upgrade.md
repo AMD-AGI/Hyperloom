@@ -159,6 +159,127 @@ round's patches are under `reports/enablement/<task_id>/patches`,
 configuration. The other keys the event drops are listed under Versioning in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 
+### Required: TraceLens is no longer the trace analysis
+
+Hyperloom's own trace digest now reads the profile's trace in process, with no
+model; see [Trace analysis](kernel-execution-path.md#trace-analysis). No
+session needs [TraceLens](https://github.com/AMD-AGI/TraceLens), and none
+installs or runs it unless asked to.
+
+* **Install.** `install.sh` clones and installs TraceLens only with
+  `HYPERLOOM_TRACELENS_REPORT=1`, and preflight no longer checks for its CLI or
+  its checkout.
+* **Optional TraceLens report.** To keep TraceLens's analysis, set
+  `HYPERLOOM_TRACELENS_REPORT=1` before `install.sh` and the session: each
+  digest then also starts TraceLens's analysis of the same trace in the
+  background, into `tracelens/` beside the digest. A single-branch session's
+  takes the `agent` route by default, as its analysis did before, so GEAK's
+  profiler again finds an `analysis.md` once the report has written it; see
+  [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
+* **Moved modules.** TraceLens's analysis moved from
+  `hyperloom.orchestrator.trace_analysis.<module>` to
+  `hyperloom.orchestrator.trace_analysis.tracelens.<module>`
+  (`python -m hyperloom.orchestrator.trace_analysis.tracelens.tracelens_analysis`),
+  and `hyperloom.common.kernel_source_contract` and
+  `hyperloom.common.tracelens_report` moved into that package too.
+* **Environment variables read only by that report.** `TRACELENS_ROOT`,
+  `TRACELENS_INTERNAL_ROOT`, `TL_EXTENSION`, `TRACELENS_REPO`, `TRACELENS_REF`,
+  `TRACELENS_MIRROR_DIR`, `TRACELENS_SPLIT_NUM_STEPS`, `TRACELENS_SPLIT_CONC`,
+  `TRACELENS_SPLIT_OSL`, `TRACELENS_SPLIT_R`, `TRACELENS_CAPTURE_FOLDER`,
+  `TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC`, `HYPERLOOM_TRACE_ANALYSIS_ROUTE`,
+  `HYPERLOOM_TRACELENS_STREAM_IDLE_TIMEOUT_SEC`,
+  `HYPERLOOM_TRACELENS_TOOL_IDLE_TIMEOUT_SEC`,
+  `HYPERLOOM_STRICT_GATEWAY_MARKERS`,
+  `HYPERLOOM_TRACELENS_IDLE_PCT_THRESHOLD`,
+  `HYPERLOOM_TRACELENS_MIN_COMPUTE_PCT_THRESHOLD`,
+  `HYPERLOOM_COLLECTIVE_ALLOW_INFERRED_SHAPES` and
+  `INFERENCE_OPTIMIZER_CHUNK_QUALITY_MIN_BUSY_RATIO` no longer change the
+  session's analysis; with the report off, nothing reads them.
+* **Environment variables no longer read.** Drop these from `.env` and your
+  launchers: `HYPERLOOM_MN_PD_GATE_POLICY`, `HYPERLOOM_ENABLE_PATCH`,
+  `HYPERLOOM_SGLANG_PATCH_EXACT_VERSIONS`,
+  `HYPERLOOM_SGLANG_PATCH_ALLOWED_MINORS`,
+  `HYPERLOOM_VLLM_PATCH_EXACT_VERSIONS`, `HYPERLOOM_SGLANG_VERSION_PIN`,
+  `HYPERLOOM_PROFILE_SHAPE_DISCOVERY`,
+  `HYPERLOOM_PROFILE_SHAPE_DISCOVERY_FORCE`,
+  `HYPERLOOM_PROFILE_AUTO_COMPUTE_BOUND` and
+  `HYPERLOOM_MN_PROFILE_COMPUTE_BOUND`.
+* **No runtime patches.** No profile round patches vLLM, SGLang or xDiT, and
+  the multi-node `apply-tracelens-patch` command is gone. A rendered point YAML
+  no longer carries `HYPERLOOM_TRACELENS_PATCH_STATUS`,
+  `TRACELENS_SHAPE_DISCOVERY` or `--enable-shape-discovery-for-cuda-graph-profile`,
+  and a test record no longer gets the `profile_patch_not_laid` note.
+* **Only the latest framework versions are supported for profiling**: those the
+  [compatibility matrix](https://rocm.docs.amd.com/projects/hyperloom/en/latest/compatibility.html)
+  recommends (SGLang 0.5.23, vLLM 0.34.0, ATOM at its pinned commit). On an
+  older version that lacks the step annotations or capture traces the digest
+  reads, the digest covers less of the trace and warns.
+* **xDiT profiles are digested in one window.** xDiT annotates no serving
+  step, so its trace is one `whole` window with no prefill/decode split, and
+  the digest warns `no_step_annotations`, which marks the roofline degraded
+  (kernel work still dispatches on it, labelled). An xDiT profile round no
+  longer adds `--profile_capture_phase --profile_with_stack`, which only the
+  TraceLens patch of a known xDiT commit made available, so the trace carries
+  no Python stack and few kernels get a module.
+* **Profile rounds.** A vLLM profile round now passes
+  `--profiler-config.detailed_trace_annotation True` and
+  `torch_profiler_record_shapes True`, so its trace carries step annotations
+  and shapes. An ATOM profile round sets `ATOM_ENABLE_DETAILED_ANNOTATION=1`
+  and `ATOM_PROFILER_MORE=1` for step annotations and shapes, but not
+  `--mark-trace`: on gfx942 it faults the first warmup forward of a dense FP8
+  model, so ATOM graph replays are labelled by kernel name only. A multi-node roofline whose
+  trace is GPU-idle is no longer profiled again with DP attention stripped.
+* **Single-branch analysis files.** A roofline writes `digest.md`, `ops.csv`,
+  `trace_digest.json` and `kernel_candidates.json` under
+  `kernel-agent/runs/trace_digest/<timestamp>_<id>/`. `analysis.md`,
+  `analysis.json`, `perf_report.xlsx`, the `tracelens/` directory (with
+  `summary.json`, `tracelens_report.json`, `perf_report_csvs/`,
+  `category_findings/` and `system_findings/`) and
+  `kernel_source_resolution.json` are no longer written; the session package
+  collects the digest's files instead. `last_trace_analyze.analysis_md_path` names
+  `digest.md`. A candidate row's `source_file` is empty: the agent that
+  rewrites a kernel locates its source. A trace with high GPU idle or low
+  compute still lists its hot kernels.
+* **Candidate rows.** A `kernel_candidates.json` row and its
+  `last_trace_analyze.hot_kernels_top15` projection no longer carry
+  `tracelens_pitem_rank`, `impact_score`, `bottleneck`, `suggestion`,
+  `recommended_backends`, `recommended_actions`, `is_multigpu` or
+  `candidate_source`. They gain `kernel_name`, `module`, `op` and `phase`, and
+  a candidate row also `phase_pct`, its share of its phase. `gpu_pct` is a
+  share of the stepped kernel time of all phases together. Dtypes are the
+  trace's raw tokens (`c10::BFloat16`, not `bf16`), and
+  `reusable_native_kernel` follows the kernel-name rule. A candidate row's
+  `input_shapes` holds one entry per distinct call shape,
+  `{"inputs": [...], "call_num": n}`, its tensors in argument order.
+  `last_trace_analyze` no longer has `kernel_roofline_top15`; the roofline
+  fields are on the `hot_kernels_top15` rows.
+* **Fusion and system findings are gone.** `last_trace_analyze` no longer has
+  `fusion_findings` or `system_findings`, the specialist evidence section no
+  longer shows them, and forge-fuse is no longer given fusion hints.
+* **Lower efficiencies.** A GEMM's efficiency, and every roofline ceiling, is
+  computed against the card's vendor peak, not TraceLens' measured achievable
+  peak, so the same kernel reads a lower efficiency than before. A roofline
+  snapshot's `perfmodel_breakdown.peak_achievable_tflops` is now
+  `peak_tflops`, and a multi-branch session's `roofline_ceiling` rests on
+  vendor peaks. The `gpu_arch_json_vendor_peak` warning no longer occurs.
+* **Warnings.** The digest's warnings reach `trace_health_warnings` under
+  their own codes: `no_step_annotations`, `no_graph_captures`, `speculative_decoding` and
+  `low_<coverage>` (`low_stepped`, `low_graph_labelled`, `low_with_shapes`,
+  `low_with_module`).
+* **Warnings no longer written.** `steady_state_chunk_missing`, `steady_state_chunk_low_quality`,
+  `trace_split_phase_unconfirmed`, `trace_split_manifest_missing`,
+  `high_gpu_idle_pct`, `kernel_source_unresolved` and
+  `tracelens_analysis_failed` no longer occur, and a roofline is no longer
+  retried for a missing steady-state chunk.
+* **Multi-branch tools.** The `tracelens` and `roofline` tools are one tool,
+  `trace`; a `start_analysis` that names either old tool is refused. Its result
+  names `digest_md_path`, `ops_csv_path`, `trace_digest_path` and, when the
+  graded wave is not degraded, `kernel_shares_path`, and its pointer still
+  carries the op shares.
+* **`session_breakdown.json`.** The schema stays `v6.1`; see
+  [the dispositions](session-breakdown.md) for the analysis keys it no longer
+  writes.
+
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and

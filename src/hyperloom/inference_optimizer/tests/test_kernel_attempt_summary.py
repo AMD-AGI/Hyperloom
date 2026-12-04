@@ -38,7 +38,7 @@ def _bound_session(tmp_path):
 
 def _state(*, top15: list[dict[str, Any]] | None = None) -> SharedState:
     state = SharedState(session_id="20260529T104050Z", model_name="test/model")
-    state.last_trace_analyze = {"kernel_roofline_top15": list(top15 or [])}
+    state.last_trace_analyze = {"hot_kernels_top15": list(top15 or [])}
     return state
 
 

@@ -19,7 +19,7 @@ def _run_setup_env_script(tmp_path: Path, env: dict[str, str]) -> str:
             [
                 "OPENAI_API_KEY=ak-placeholder",
                 "# OPENAI_BASE_URL=",
-                "# TRACELENS_ROOT=",
+                "# INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=",
                 "USER_DATA_PATH=/workspace/hyperloom",
             ]
         )
@@ -52,13 +52,13 @@ def test_setup_env_preserves_sed_replacement_metacharacters(tmp_path: Path) -> N
         {
             "OPENAI_API_KEY": "ak-safe",
             "OPENAI_BASE_URL": r"https://gateway.example/v1?team=a&env=b|stage",
-            "TRACELENS_ROOT": r"/opt/Trace\Lens",
+            "INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS": r"/opt/sg\lang",
             "USER_DATA_PATH": "/workspace/hyperloom",
         },
     )
 
     assert r"OPENAI_BASE_URL=https://gateway.example/v1?team=a&env=b|stage" in text
-    assert r"TRACELENS_ROOT=/opt/Trace\Lens" in text
+    assert r"INFERENCE_OPTIMIZER_FRAMEWORK_SOURCE_ROOTS=/opt/sg\lang" in text
 
 
 def test_setup_env_keeps_existing_key_when_env_unset(tmp_path: Path, monkeypatch) -> None:

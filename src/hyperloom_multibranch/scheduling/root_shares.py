@@ -7,9 +7,8 @@ PRELUDE profiles the root and has the toolbox analyse the profile, naming the an
 its agents' directions, it waits for that job and, once the job succeeded, for the root's op shares to reach the
 blackboard with its result, at most :data:`WAIT_SECONDS` in all, then takes them from the blackboard.
 
-They are the shares the toolbox took from the analysis (``toolbox.tools.op_shares``): TraceLens' ops, or the kernels
-its report route ranks, which still give shares on a CUDA-graph trace, where TraceLens' op decomposition degrades.
-A component agent's map generator and its dossier pass take kernel names as they take ops. A job that did not succeed
+They are the shares the toolbox took from the trace digest (``toolbox.tools.op_shares``): kernels named by the module
+that launched them where the trace says. A component agent's map generator and its dossier pass take kernel names as they take ops. A job that did not succeed
 leaves the session mapping without shares at once; one whose analysis gave none, once the wait is over.
 """
 

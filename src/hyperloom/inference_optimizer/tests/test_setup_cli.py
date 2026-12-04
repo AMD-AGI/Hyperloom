@@ -2854,7 +2854,7 @@ def _kernel_env_writer_sources() -> tuple[str, str, str]:
     install_script = Path(setup.__file__).resolve().parent / "assets" / "install_kernel_tools.sh"
     script_text = install_script.read_text(encoding="utf-8")
     upsert_start = script_text.index("upsert_dotenv_var() {")
-    upsert_end = script_text.index("\n# In --check-only mode")
+    upsert_end = script_text.index("\nensure_python() {")
     compose_start = script_text.index("_compose_pythonpath() {")
     compose_end = script_text.index("\n# Keep REPO_ROOT on PYTHONPATH")
     env_start = script_text.index("write_env_file() {")
@@ -2909,8 +2909,6 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "TRACELENS_ROOT=",
-                "TRACELENS_INTERNAL_ROOT=",
                 "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
@@ -2985,8 +2983,6 @@ def test_kernel_env_keeps_anthropic_creds_in_dotenv(tmp_path: Path):
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "TRACELENS_ROOT=",
-                "TRACELENS_INTERNAL_ROOT=",
                 "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",
@@ -3061,8 +3057,6 @@ def test_kernel_env_persists_geak_claude_model_to_dotenv(tmp_path: Path):
                 "LLM_API_KEY=",
                 "PYTHONPATH=",
                 "INFERENCEX_PATH=",
-                "TRACELENS_ROOT=",
-                "TRACELENS_INTERNAL_ROOT=",
                 "HYPERLOOM_ROOT=",
                 "GEAK_E2E_RUNNER=",
                 "GEAK_ROOT=",

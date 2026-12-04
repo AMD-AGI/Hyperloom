@@ -66,11 +66,9 @@ from hyperloom.measure.farm import (
     build_farm,
     built_roots,
     inherited_environment,
-    lay_profile_patch,
     patched_configs,
     patched_sources,
     prepend_base_bins,
-    record_unpatched,
     server_environment,
     server_python,
     verify_farm,
@@ -302,11 +300,6 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             read_blob=ctx.read_blob,
             inherited=inherited,
         )
-        unpatched = (
-            lay_profile_patch(farm, yaml.safe_load(spec.config[0].yaml) or {}) if spec.kind == _PROFILE else None
-        )
-        if unpatched:
-            ctx.notes.append(unpatched)
         if farm is not None:
             install_import_watch(farm)
         placement = Placement(
@@ -322,9 +315,6 @@ def _prepare(ctx: _Context, spec: MeasurementSpec) -> tuple[list[Path], Path, Fa
             rewrite_config(point.yaml, ctx.work / f"point_{index}.yaml", placement)
             for index, point in enumerate(spec.config)
         ]
-        if unpatched:
-            for point in points:
-                record_unpatched(point)
         if farm is not None:
             for point in points:
                 verify_farm(farm, server_environment(yaml.safe_load(point.read_text())), python=python, cwd=ctx.work)

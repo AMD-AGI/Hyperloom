@@ -161,9 +161,9 @@ def test_parse_tool_stdout_no_json_returns_tail() -> None:
 
 
 _PRETTY_TOOL_STDOUT = """\
-[claude-sdk] Now Step 1: generating the performance report.
-[claude-sdk] Perf report completed successfully.
-TraceLens SDK orchestrator produced 43 hot kernels
+[claude-sdk] Now Step 1: reading the trace.
+[claude-sdk] Trace read.
+43 hot kernels
 {
   "hot_kernels": [
     {
@@ -172,7 +172,7 @@ TraceLens SDK orchestrator produced 43 hot kernels
     }
   ],
   "status": "ok",
-  "trace_report_path": "/s/tracelens/analysis.md"
+  "trace_report_path": "/s/trace/digest.md"
 }
 [aiter] import [module_aiter_core] under /sgl-workspace/aiter/aiter/jit/x.so
 """
@@ -183,7 +183,7 @@ def test_parse_tool_stdout_recovers_a_pretty_printed_result() -> None:
     out = kernel_agent_tool._parse_tool_stdout(_PRETTY_TOOL_STDOUT)
 
     assert out["status"] == "ok"
-    assert out["trace_report_path"] == "/s/tracelens/analysis.md"
+    assert out["trace_report_path"] == "/s/trace/digest.md"
     assert out["hot_kernels"][0]["name"] == "aten::_flash_attention_forward"
 
 

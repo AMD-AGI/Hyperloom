@@ -15,8 +15,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _profile_setup, baseline, profile
-from hyperloom.orchestrator.actions.executors._profile_setup import ProfilePatch
+from hyperloom.orchestrator.actions.executors import baseline, profile
 from hyperloom.orchestrator.actions.executors.benchmark_run.records import BenchmarkAttempt
 from inference_suite.contracts import RunLayout
 
@@ -30,14 +29,7 @@ def _agentx_point(path: Path) -> Path:
     return _write(path, {"framework": "sglang", "model": "org/model", "agentx": {"enabled": True}, "envs": {}})
 
 
-@pytest.fixture
-def unpatched(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        _profile_setup, "patch_for_profile", lambda envs, framework: ProfilePatch(True, False, None, True)
-    )
-
-
-def test_an_agentx_profile_point_turns_its_profiler_on_before_it_is_routed(tmp_path, unpatched) -> None:
+def test_an_agentx_profile_point_turns_its_profiler_on_before_it_is_routed(tmp_path) -> None:
     point = _agentx_point(tmp_path / "point.yaml")
 
     profile.ProfileExecutor()._prepare_point(point, tmp_path)
@@ -48,7 +40,7 @@ def test_an_agentx_profile_point_turns_its_profiler_on_before_it_is_routed(tmp_p
     assert window == (256, 1, 300)
 
 
-def test_a_fixed_profile_point_arms_the_host_probe_and_states_its_instrumentation(tmp_path, monkeypatch) -> None:
+def test_a_fixed_profile_point_arms_the_host_probe(tmp_path, monkeypatch) -> None:
     point = _write(tmp_path / "point.yaml", {"framework": "sglang", "model": "m", "envs": {"PROFILE": "1"}})
     executor = profile.ProfileExecutor()
     armed: list[Path] = []
@@ -58,7 +50,6 @@ def test_a_fixed_profile_point_arms_the_host_probe_and_states_its_instrumentatio
 
     assert armed == [point]
     assert executor._host_probe_dir == "/probe"
-    assert executor._instrumentation_preflight is not None
 
 
 def test_a_multi_node_profile_point_measures_the_external_server_while_the_engines_capture(
@@ -85,7 +76,7 @@ def test_a_multi_node_profile_point_measures_the_external_server_while_the_engin
     assert not config.profile.enabled
 
 
-def test_the_point_is_prepared_before_its_route_is_read(tmp_path, monkeypatch, unpatched) -> None:
+def test_the_point_is_prepared_before_its_route_is_read(tmp_path, monkeypatch) -> None:
     point = _agentx_point(tmp_path / "point.yaml")
     routed: list[bool] = []
 

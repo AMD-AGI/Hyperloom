@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``start_analysis``: a specialist starts tracelens or roofline on its own branch's head commit, over real HTTP."""
+"""``start_analysis``: a specialist starts the trace digest on its own branch's head commit, over real HTTP."""
 
 from __future__ import annotations
 
@@ -43,12 +43,11 @@ from hyperloom_multibranch.toolbox.tools.baseline_lengths import measuring_run_d
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.events import PROFILE_NOT_ANALYSED, PROFILED, IntegrationProfiler
 from hyperloom_multibranch.scheduling.requests import SessionTests
-from hyperloom_multibranch.toolbox.tools.kernel_launchers import Relabelled
-from hyperloom_multibranch.toolbox.tools.kernel_shares import KERNEL_SHARES_FILE, GpuEvent, kernel_window
-from hyperloom_multibranch.toolbox.tools.op_shares import OWN_DEGRADED_KEY
-from hyperloom_multibranch.toolbox.tools.phase_mix import (
+from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE, GpuEvent, kernel_window
+from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import (
     DECODE,
     MEASURED_LENGTH_KEYS,
+    OWN_DEGRADED_KEY,
     PREFILL,
     PhaseWindow,
     Workload,
@@ -63,7 +62,7 @@ FORGED = "forged-commit"
 
 
 class _Analysis:
-    """Stands in for the TraceLens analysis: it ends at once and fills shares the way the real tools do."""
+    """Stands in for an analysis tool: it ends at once and fills shares the way the real trace digest does."""
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -132,7 +131,7 @@ async def _stack(
     tmp_path: Path,
     *,
     with_tools: bool = True,
-    names: tuple[str, ...] = ("tracelens", "roofline", "profile"),
+    names: tuple[str, ...] = ("trace", "profile"),
     analyses: dict[str, Any] | None = None,
 ) -> AsyncIterator[Stack]:
     """``analyses`` replaces the stand-in of each tool it names."""
@@ -172,8 +171,8 @@ async def stack(tmp_path: Path) -> AsyncIterator[Stack]:
 
 
 @pytest.fixture
-async def roofline_only_stack(tmp_path: Path) -> AsyncIterator[Stack]:
-    async for item in _stack(tmp_path, names=("roofline", "profile")):
+async def knob_tune_only_stack(tmp_path: Path) -> AsyncIterator[Stack]:
+    async for item in _stack(tmp_path, names=("knob_tune", "profile")):
         yield item
 
 
@@ -198,13 +197,12 @@ async def _profile_test(stack: Stack, branch: str = "b1", commit: str = PARENT, 
     return await rig.submit_drain(request)
 
 
-@pytest.mark.parametrize("tool", ["tracelens", "roofline"])
-async def test_a_specialist_starts_each_analysis_tool_for_its_own_branch(stack: Stack, tool: str) -> None:
+async def test_a_specialist_starts_the_trace_digest_for_its_own_branch(stack: Stack) -> None:
     profile = await _profile_test(stack, commit=HEAD)
-    job = json.loads(_text(await stack.start(tool=tool, profile_request_id=profile)))["job_id"]
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=profile)))["job_id"]
     assert await stack.jobs.wait(job) is not None
-    (request,) = stack.tools[tool].requests
-    assert (request.tool, request.branch) == (tool, "b1")
+    (request,) = stack.tools["trace"].requests
+    assert (request.tool, request.branch) == ("trace", "b1")
     assert request.params["trace_input"] == "traces/p1"
     (pointer,) = stack.capture.pointers
     assert (pointer.branch, pointer.job_id) == ("b1", job)
@@ -212,7 +210,7 @@ async def test_a_specialist_starts_each_analysis_tool_for_its_own_branch(stack: 
 
 async def test_the_pointer_carries_the_server_side_head_commit_not_the_callers(stack: Stack) -> None:
     profile = await _profile_test(stack, commit=HEAD)
-    job = json.loads(_text(await stack.start(tool="tracelens", profile_request_id=profile)))["job_id"]
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=profile)))["job_id"]
     await stack.jobs.wait(job)
     (pointer,) = stack.capture.pointers
     assert pointer.commit_id == HEAD != PARENT
@@ -221,49 +219,51 @@ async def test_the_pointer_carries_the_server_side_head_commit_not_the_callers(s
 
 
 async def test_a_caller_supplied_commit_id_reaches_neither_the_schema_nor_the_params(stack: Stack) -> None:
-    top = await stack.refused(tool="tracelens", commit_id=FORGED)
+    top = await stack.refused(tool="trace", commit_id=FORGED)
     assert "additional properties" in top.lower()
-    inner = await stack.refused(tool="tracelens", params={"commit_id": FORGED})
+    inner = await stack.refused(tool="trace", params={"commit_id": FORGED})
     assert "server_owned_param" in inner and "commit_id" in inner
-    nested = await stack.refused(tool="roofline", params={"profile_request_id": "r1"})
+    nested = await stack.refused(tool="trace", params={"profile_request_id": "r1"})
     assert "server_owned_param" in nested
-    assert stack.tools["tracelens"].requests == [] and stack.capture.pointers == []
+    assert stack.tools["trace"].requests == [] and stack.capture.pointers == []
 
 
 async def test_a_caller_cannot_profile_another_branch(stack: Stack) -> None:
-    reply = await stack.start(tool="tracelens", branch="b2", profile_request_id="r1")
+    reply = await stack.start(tool="trace", branch="b2", profile_request_id="r1")
     assert "additional properties" in reply["error"]["message"].lower()
     profile = await _profile_test(stack, "b2")
-    job = json.loads(_text(await stack.start("b2", tool="tracelens", profile_request_id=profile)))["job_id"]
+    job = json.loads(_text(await stack.start("b2", tool="trace", profile_request_id=profile)))["job_id"]
     await stack.jobs.wait(job)
-    (request,) = stack.tools["tracelens"].requests
+    (request,) = stack.tools["trace"].requests
     assert request.branch == "b2" and request.params["commit_id"] == PARENT  # b2's own head, never b1's
 
 
 def test_the_schema_and_the_description_name_the_analysis_tools_the_toolbox_serves(stack: Stack) -> None:
     entry = stack.advertised()
     served = stack.rig.toolbox.analysis_tools
-    assert served == ("tracelens", "roofline") and set(stack.jobs.tool_names) >= set(served)  # type: ignore[union-attr]
+    assert served == ("trace",) and set(stack.jobs.tool_names) >= set(served)  # type: ignore[union-attr]
     assert entry["inputSchema"]["properties"]["tool"]["enum"] == list(served)
-    assert "tracelens" in entry["description"] and "roofline" in entry["description"]
+    assert "trace (digest a trace" in entry["description"]
 
 
 def test_a_registered_tool_that_is_not_an_analysis_tool_is_not_advertised(stack: Stack) -> None:
     assert "profile" in stack.jobs.tool_names  # type: ignore[union-attr]
     entry = stack.advertised()
     assert "profile" not in entry["inputSchema"]["properties"]["tool"]["enum"]
-    assert entry["inputSchema"]["properties"]["tool"]["description"] == "One of: tracelens, roofline."
+    assert entry["inputSchema"]["properties"]["tool"]["description"] == "One of: trace."
 
 
-async def test_a_tool_the_registry_does_not_hold_is_not_advertised_and_is_refused(roofline_only_stack: Stack) -> None:
-    stack = roofline_only_stack
+async def test_a_tool_the_registry_does_not_hold_is_not_advertised_and_is_refused(
+    knob_tune_only_stack: Stack,
+) -> None:
+    stack = knob_tune_only_stack
     entry = stack.advertised()
-    assert stack.rig.toolbox.analysis_tools == ("roofline",)
-    assert entry["inputSchema"]["properties"]["tool"]["enum"] == ["roofline"]
-    assert "tracelens" not in entry["description"] and "required for tracelens" not in json.dumps(entry)
-    assert "must be one of ['roofline']" in await stack.refused(tool="tracelens", profile_request_id="r1")
+    assert stack.rig.toolbox.analysis_tools == ("knob_tune",)
+    assert entry["inputSchema"]["properties"]["tool"]["enum"] == ["knob_tune"]
+    assert "digest a trace" not in entry["description"] and "required for trace" not in json.dumps(entry)
+    assert "must be one of ['knob_tune']" in await stack.refused(tool="trace", profile_request_id="r1")
     with pytest.raises(RequestRejected) as stale:  # the guard stays for a caller that does not go through the schema
-        await stack.rig.toolbox.submit_analysis("b1", "tracelens", {}, "r1")
+        await stack.rig.toolbox.submit_analysis("b1", "trace", {}, "r1")
     assert stale.value.code == "tool_unavailable_on_backend"
 
 
@@ -293,9 +293,9 @@ async def test_analysis_result_is_served_with_an_analysis_tool_pages_a_long_reco
     async def long(request: ToolRequest, workdir: Path) -> ToolOutput:
         return ToolOutput(result={"rows": ['\u00e9 "quoted" \\'] * 60}, summary="analysed")
 
-    monkeypatch.setattr(stack.tools["roofline"], "run", long)
+    monkeypatch.setattr(stack.tools["trace"], "run", long)
     profile = await _profile_test(stack, commit=HEAD)
-    job = json.loads(_text(await stack.start(tool="roofline", profile_request_id=profile)))["job_id"]
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=profile)))["job_id"]
     await stack.jobs.wait(job)
     whole = json.loads(_text(await asyncio.to_thread(stack.call, "b1", "analysis_result", job_id=job)))
     monkeypatch.setattr(mcp_tools, "ANALYSIS_RESULT_MAX_CHARS", 300)
@@ -304,7 +304,7 @@ async def test_analysis_result_is_served_with_an_analysis_tool_pages_a_long_reco
     paged = await read_pages(stack, job, 300)
     past = await asyncio.to_thread(stack.call, "b1", "analysis_result", job_id=job, offset=first["chars"])
     negative = await asyncio.to_thread(stack.call, "b1", "analysis_result", job_id=job, offset=-1)
-    unknown = await asyncio.to_thread(stack.call, "b1", "analysis_result", job_id="roofline-none")
+    unknown = await asyncio.to_thread(stack.call, "b1", "analysis_result", job_id="trace-none")
     unserved = await asyncio.to_thread(stack_without_tools.call, "b1", "analysis_result", job_id=job)
 
     assert whole["job_id"] == job and "page" not in whole and json.loads(paged) == whole
@@ -315,31 +315,28 @@ async def test_analysis_result_is_served_with_an_analysis_tool_pages_a_long_reco
         in past["result"]["content"][0]["text"]
     )
     assert "arguments.offset is below 0" in negative["error"]["message"]
-    assert unknown["result"]["isError"] and "no job 'roofline-none'" in unknown["result"]["content"][0]["text"]
+    assert unknown["result"]["isError"] and "no job 'trace-none'" in unknown["result"]["content"][0]["text"]
     assert unserved["error"]["message"] == "unknown tool"
     assert "analysis_result with the job id returns its result" in stack.advertised()["description"]
 
 
 @pytest.mark.parametrize("tool", ["profile", "build", "nonesuch"])
 async def test_any_other_tool_is_refused_with_its_reason(stack: Stack, tool: str) -> None:
-    assert "must be one of ['tracelens', 'roofline']" in await stack.refused(tool=tool)
+    assert "must be one of ['trace']" in await stack.refused(tool=tool)
     with pytest.raises(RequestRejected) as raised:  # the toolbox's own refusal, for a caller outside the MCP schema
         await stack.rig.toolbox.submit_analysis("b1", tool, {})
-    assert (
-        raised.value.code == "tool_not_allowed"
-        and "tracelens, roofline, knob_tune and upstream_pr_search" in raised.value.reason
-    )
+    assert raised.value.code == "tool_not_allowed" and "trace, knob_tune and upstream_pr_search" in raised.value.reason
     assert stack.tools["profile"].requests == []
 
 
 async def test_a_profile_request_id_is_kept_only_for_a_profile_test_of_this_commit(stack: Stack) -> None:
     stack.rig.repo.heads["b1"] = PARENT  # the commit the profile test ran on
     mine = await _profile_test(stack)
-    job = json.loads(_text(await stack.start(tool="tracelens", profile_request_id=mine)))
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=mine)))
     await stack.jobs.wait(job["job_id"])
     (pointer,) = stack.capture.pointers
     assert (pointer.commit_id, pointer.profile_request_id) == (PARENT, mine)
-    (request,) = stack.tools["tracelens"].requests
+    (request,) = stack.tools["trace"].requests
     assert request.params["trace_input"] == "traces/p1"  # the profile record's own location; the rig has no root
 
 
@@ -347,9 +344,9 @@ async def test_a_branch_whose_head_is_the_commit_integration_profiled_analyses_t
     # profile_exists points a refill branch at the profile another branch ran on the same commit: it must be analysable
     stack.rig.repo.heads["b1"] = HEAD
     theirs = await _profile_test(stack, INTEGRATION_BRANCH, commit=HEAD)
-    job = json.loads(_text(await stack.start(tool="tracelens", profile_request_id=theirs)))["job_id"]
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=theirs)))["job_id"]
     assert await stack.jobs.wait(job) is not None
-    (request,) = stack.tools["tracelens"].requests
+    (request,) = stack.tools["trace"].requests
     assert (request.branch, request.params["commit_id"]) == ("b1", HEAD)
     assert request.params["trace_input"] == "traces/p1"  # integration's own trace, read off its record
     (pointer,) = stack.capture.pointers
@@ -360,9 +357,9 @@ async def test_the_profile_another_branch_ran_is_that_of_the_commit_not_of_the_b
     stack.rig.repo.heads["b1"] = PARENT
     stack.rig.repo.heads["b2"] = PARENT
     theirs = await _profile_test(stack, "b2")
-    job = json.loads(_text(await stack.start(tool="roofline", profile_request_id=theirs)))["job_id"]
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=theirs)))["job_id"]
     await stack.jobs.wait(job)
-    (request,) = stack.tools["roofline"].requests
+    (request,) = stack.tools["trace"].requests
     assert (request.branch, request.params["commit_id"]) == ("b1", PARENT)
 
 
@@ -371,9 +368,9 @@ async def test_a_profile_of_another_commit_or_an_unknown_request_is_refused(stac
     integration = await _profile_test(stack, INTEGRATION_BRANCH, commit=HEAD)
     stack.rig.repo.heads["b1"] = "moved-on"  # a profile of PARENT or HEAD is not of b1's head, whoever ran it
     for wrong in (theirs, integration, "no-such-request"):
-        text = await stack.refused(tool="tracelens", profile_request_id=wrong)
+        text = await stack.refused(tool="trace", profile_request_id=wrong)
         assert "profile_request_unverified" in text
-    assert stack.tools["tracelens"].requests == []
+    assert stack.tools["trace"].requests == []
 
 
 async def test_a_branch_whose_head_cannot_be_read_is_refused(stack: Stack) -> None:
@@ -381,13 +378,13 @@ async def test_a_branch_whose_head_cannot_be_read_is_refused(stack: Stack) -> No
         raise KeyError(branch)
 
     stack.rig.repo.head = broken  # type: ignore[method-assign]
-    text = await stack.refused(tool="tracelens", profile_request_id="r1")
+    text = await stack.refused(tool="trace", profile_request_id="r1")
     assert "commit_unknown" in text and "b1" in text
-    assert stack.tools["tracelens"].requests == []
+    assert stack.tools["trace"].requests == []
 
 
 async def test_a_toolbox_without_a_tool_executor_refuses_by_name(stack_without_tools: Stack) -> None:
-    text = await stack_without_tools.refused(tool="tracelens", profile_request_id="r1")
+    text = await stack_without_tools.refused(tool="trace", profile_request_id="r1")
     assert "no_tool_executor" in text
 
 
@@ -403,7 +400,7 @@ async def test_without_an_analysis_starter_the_route_refuses_by_name(tmp_path: P
     server.start()
     try:
         bare = Stack(rig, None, None, {}, server, McpSpecialistTokens(server))  # type: ignore[arg-type]
-        assert "no_tool_executor" in await bare.refused(tool="tracelens")
+        assert "no_tool_executor" in await bare.refused(tool="trace")
     finally:
         server.stop()
 
@@ -414,16 +411,15 @@ async def test_a_trace_input_of_the_callers_is_refused_with_or_without_a_profile
 ) -> None:
     stack.rig.repo.heads["b1"] = PARENT
     mine = await _profile_test(stack) if with_profile else ""
-    for tool in ("tracelens", "roofline"):
-        text = await stack.refused(tool=tool, params={"trace_input": "/etc"}, profile_request_id=mine)
-        assert "server_owned_param" in text and "trace_input" in text
-    assert stack.tools["tracelens"].requests == [] and stack.tools["roofline"].requests == []
+    text = await stack.refused(tool="trace", params={"trace_input": "/etc"}, profile_request_id=mine)
+    assert "server_owned_param" in text and "trace_input" in text
+    assert stack.tools["trace"].requests == []
 
 
-async def test_tracelens_without_a_profile_request_id_is_refused_by_name(stack: Stack) -> None:
-    text = await stack.refused(tool="tracelens")
+async def test_trace_without_a_profile_request_id_is_refused_by_name(stack: Stack) -> None:
+    text = await stack.refused(tool="trace")
     assert "profile_required" in text and "name the profile test with profile_request_id" in text
-    assert stack.tools["tracelens"].requests == []
+    assert stack.tools["trace"].requests == []
 
 
 async def test_a_profile_test_without_a_trace_location_is_refused_by_name(stack: Stack) -> None:
@@ -437,9 +433,9 @@ async def test_a_profile_test_without_a_trace_location_is_refused_by_name(stack:
         return bare
 
     records.profiles = profiles  # type: ignore[method-assign]
-    text = await stack.refused(tool="tracelens", profile_request_id=mine)
+    text = await stack.refused(tool="trace", profile_request_id=mine)
     assert "profile_without_trace" in text
-    assert stack.tools["tracelens"].requests == []
+    assert stack.tools["trace"].requests == []
 
 
 POINT = """\
@@ -450,10 +446,9 @@ benchmark:
     CONC: '4'
     ISL: '256'
     OSL: 64
-    RANDOM_RANGE_RATIO: '1'
 """
 LANDED = "tests/p1/attempt-1"
-HINTS = {"split_conc": "4", "split_osl": "64", "split_r": "1", "split_isl": "256"}
+HINTS = {"split_conc": "4", "split_osl": "64", "split_isl": "256"}
 
 
 async def _profile_with_points(stack: Stack, tmp_path: Path, files: dict[str, str]) -> str:
@@ -467,18 +462,16 @@ async def _profile_with_points(stack: Stack, tmp_path: Path, files: dict[str, st
     return await _profile_test(stack, output_dir=LANDED)
 
 
-async def _split_params(stack: Stack, tool: str, profile: str) -> dict[str, Any]:
-    job = json.loads(_text(await stack.start(tool=tool, profile_request_id=profile)))["job_id"]
+async def _split_params(stack: Stack, profile: str) -> dict[str, Any]:
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=profile)))["job_id"]
     await stack.jobs.wait(job)
-    (request,) = stack.tools[tool].requests
+    (request,) = stack.tools["trace"].requests
     return {key: value for key, value in request.params.items() if key.startswith("split_")}
 
 
-async def test_the_splitter_hints_are_the_workload_of_the_profile_tests_own_point(stack: Stack, tmp_path: Path) -> None:
+async def test_the_workload_hints_are_the_workload_of_the_profile_tests_own_point(stack: Stack, tmp_path: Path) -> None:
     profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/config.yaml": POINT})
-    assert await _split_params(stack, "tracelens", profile) == HINTS
-    roofline_profile = await _split_params(stack, "roofline", profile)
-    assert roofline_profile == {}  # the roofline tool has no splitter
+    assert await _split_params(stack, profile) == HINTS
 
 
 @pytest.mark.parametrize("key", [*sorted(HINTS), *MEASURED_LENGTH_KEYS])
@@ -487,10 +480,9 @@ async def test_a_hint_of_the_callers_is_refused_and_cannot_replace_the_point(
     stack: Stack, tmp_path: Path, key: str, with_profile: bool
 ) -> None:
     profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/config.yaml": POINT})
-    for tool in ("tracelens", "roofline"):
-        text = await stack.refused(tool=tool, params={key: "1"}, profile_request_id=profile if with_profile else "")
-        assert "server_owned_param" in text and key in text
-    assert stack.tools["tracelens"].requests == [] and stack.tools["roofline"].requests == []
+    text = await stack.refused(tool="trace", params={key: "1"}, profile_request_id=profile if with_profile else "")
+    assert "server_owned_param" in text and key in text
+    assert stack.tools["trace"].requests == []
 
 
 @pytest.mark.parametrize(
@@ -503,19 +495,14 @@ async def test_a_hint_of_the_callers_is_refused_and_cannot_replace_the_point(
         ({"variant_00_test/config.yaml": "- a\n- list\n"}, {}),
         (
             {"variant_00_test/config.yaml": POINT.replace("    CONC: '4'\n", "")},
-            {"split_osl": "64", "split_r": "1", "split_isl": "256"},
+            {"split_osl": "64", "split_isl": "256"},
         ),
         (
             {"variant_00_test/config.yaml": POINT.replace("    ISL: '256'\n", "")},
-            {"split_conc": "4", "split_osl": "64", "split_r": "1"},
+            {"split_conc": "4", "split_osl": "64"},
         ),
         (
-            {
-                "variant_00_test/config.yaml": POINT.replace("'4'", "many")
-                .replace("64", "0")
-                .replace("'1'", "2")
-                .replace("'256'", "-1")
-            },
+            {"variant_00_test/config.yaml": POINT.replace("'4'", "many").replace("64", "0").replace("'256'", "-1")},
             {},
         ),
         ({"variant_00_test/benchmark_sglang_1/config.yaml": POINT}, {}),  # the benchmark's own copy is not the point
@@ -525,7 +512,7 @@ async def test_a_point_that_cannot_give_a_hint_gives_none_and_the_analysis_still
     stack: Stack, tmp_path: Path, files: dict[str, str], hints: dict[str, str]
 ) -> None:
     profile = await _profile_with_points(stack, tmp_path, files)
-    assert await _split_params(stack, "tracelens", profile) == hints
+    assert await _split_params(stack, profile) == hints
 
 
 async def test_a_point_that_is_a_link_out_of_the_session_gives_no_hint(stack: Stack, tmp_path: Path) -> None:
@@ -533,13 +520,13 @@ async def test_a_point_that_is_a_link_out_of_the_session_gives_no_hint(stack: St
     outside.write_text(POINT, encoding="utf-8")
     profile = await _profile_with_points(stack, tmp_path, {"variant_00_test/other.yaml": ""})
     (tmp_path / "session" / LANDED / "variant_00_test" / "config.yaml").symlink_to(outside)
-    assert await _split_params(stack, "tracelens", profile) == {}
+    assert await _split_params(stack, profile) == {}
 
 
 async def test_without_a_session_root_there_is_no_point_to_read_and_no_hint(stack: Stack, tmp_path: Path) -> None:
     stack.rig.repo.heads["b1"] = PARENT
     profile = await _profile_test(stack, output_dir=LANDED)  # the rig has no trace_root
-    assert await _split_params(stack, "tracelens", profile) == {}
+    assert await _split_params(stack, profile) == {}
 
 
 #: An AgentX point: a concurrency, and no prompt or output length to weight the phase windows by.
@@ -618,9 +605,9 @@ async def _with_baseline(
 
 
 async def _workload_params(stack: Stack, profile: str) -> dict[str, Any]:
-    job = json.loads(_text(await stack.start(tool="tracelens", profile_request_id=profile)))["job_id"]
+    job = json.loads(_text(await stack.start(tool="trace", profile_request_id=profile)))["job_id"]
     await stack.jobs.wait(job)
-    (request,) = stack.tools["tracelens"].requests
+    (request,) = stack.tools["trace"].requests
     return {key: value for key, value in request.params.items() if key.startswith(("split_", "measured_"))}
 
 
@@ -748,18 +735,16 @@ ROOT_PROFILED = {"profile_location": "traces/p1", "output_dir": LANDED}
 
 
 def _window(phase: str, steps: int, tokens: int, step_ms: float, kernel: str) -> PhaseWindow:
-    """A splitter window of ``steps`` steps that each run one ``kernel`` for ``step_ms``, one after another."""
+    """A phase window of ``steps`` steps that each run one ``kernel`` for ``step_ms``, one after another."""
     events = [GpuEvent(("0", "1"), i * step_ms * 1000, (i + 1) * step_ms * 1000, kernel) for i in range(steps)]
-    return PhaseWindow(
-        phase, f"{phase}.json.gz", kernel_window(events, list), Relabelled(events, 0, 0, ()), steps, tokens, ""
-    )
+    return PhaseWindow(phase, kernel_window(events, list), steps, tokens, "")
 
 
-class _GradedTraceLens:
-    """The report route from its phase windows on: a trace whose prefill and decode windows are both usable, weighted by
+class _GradedTrace:
+    """The trace digest from its phase windows on: a trace whose prefill and decode windows are both usable, weighted by
     the workload the request carries (``graded_mix``), the shares read off the table it writes (``with_op_shares``)."""
 
-    name = "tracelens"
+    name = "trace"
 
     def __init__(self) -> None:
         self.requests: list[ToolRequest] = []
@@ -778,10 +763,10 @@ class _GradedTraceLens:
 
 @pytest.fixture
 async def graded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Stack]:
-    """The stack with :class:`_GradedTraceLens` and the real share reader, the integration head at the profiled commit,
+    """The stack with :class:`_GradedTrace` and the real share reader, the integration head at the profiled commit,
     and the session root the profile test lands its point in."""
     monkeypatch.setattr(op_shares_module, "read_op_shares", _READ_OP_SHARES)
-    async for item in _stack(tmp_path, analyses={"tracelens": _GradedTraceLens()}):
+    async for item in _stack(tmp_path, analyses={"trace": _GradedTrace()}):
         item.rig.repo.heads[INTEGRATION_BRANCH] = PARENT
         item.rig.repo.heads["b1"] = PARENT
         item.rig.toolbox.trace_root = tmp_path / "session"
@@ -818,26 +803,26 @@ async def test_an_agentx_roots_analysis_waits_for_the_baseline_and_its_shared_re
     graded: Stack, tmp_path: Path
 ) -> None:
     """The profile test ends before the baseline is written (a toolbox running both at once). Analysed then, the request
-    would name no lengths and both windows would leave the mix degraded under ``tracelens:<profile>``; held for the
+    would name no lengths and both windows would leave the mix degraded under ``trace:<profile>``; held for the
     baseline, it carries the lengths the baseline measured and the shared result has the shares."""
     baseline: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     task = await _profiled_root(graded, tmp_path, AGENTX_POINT, baseline)
-    assert graded.tools["tracelens"].requests == [] and not task.done()
+    assert graded.tools["trace"].requests == [] and not task.done()
 
     await _with_baseline(graded, tmp_path, AGENTX_READING, _kv_metrics(1000.0, 950.0))
     baseline.set_result(None)
     outcome = await task
 
     assert outcome.reason == PROFILED and outcome.detail["after_baseline"] is True
-    (request,) = graded.tools["tracelens"].requests
+    (request,) = graded.tools["trace"].requests
     assert (request.params["measured_isl"], request.params["measured_osl"]) == ("7600", "100")
     profile, job = outcome.detail["request_id"], outcome.detail["job_id"]
     shares = await graded.rig.open_blackboard(Role.SCHEDULER).op_shares(PARENT)
     assert shares is not None and shares.profile_request_id == profile
     assert set(shares.shares) == {"prefill_gemm", "paged_attention"}
-    # The opening judge and every branch read the same job: the one the key tracelens:<profile> names.
-    shared = json.loads(_text(await graded.start(tool="tracelens", profile_request_id=profile)))["job_id"]
-    assert shared == job and len(graded.tools["tracelens"].requests) == 1
+    # The opening judge and every branch read the same job: the one the key trace:<profile> names.
+    shared = json.loads(_text(await graded.start(tool="trace", profile_request_id=profile)))["job_id"]
+    assert shared == job and len(graded.tools["trace"].requests) == 1
 
 
 async def test_an_agentx_root_whose_baseline_never_lands_is_analysed_as_before_degraded_with_its_reason(
@@ -847,14 +832,14 @@ async def test_an_agentx_root_whose_baseline_never_lands_is_analysed_as_before_d
     leave the mix degraded with today's reason, and PRELUDE raises the baseline's own failure."""
     baseline: asyncio.Future[None] = asyncio.get_running_loop().create_future()
     task = await _profiled_root(graded, tmp_path, AGENTX_POINT, baseline)
-    assert graded.tools["tracelens"].requests == []
+    assert graded.tools["trace"].requests == []
 
     baseline.set_exception(RuntimeError("the baseline anchors nothing"))
     outcome = await task
     baseline.exception()  # PRELUDE's to raise
 
     assert outcome.reason == PROFILE_NOT_ANALYSED
-    (request,) = graded.tools["tracelens"].requests
+    (request,) = graded.tools["trace"].requests
     assert not set(MEASURED_LENGTH_KEYS) & set(request.params)
     assert await graded.rig.open_blackboard(Role.SCHEDULER).op_shares(PARENT) is None
     result = graded.rig.toolbox.tool_result(str(outcome.detail["job_id"]))
@@ -869,7 +854,7 @@ async def test_an_inferencex_root_is_analysed_once_its_profile_test_ended_weight
     outcome = await task
 
     assert outcome.reason == PROFILED and "after_baseline" not in outcome.detail
-    (request,) = graded.tools["tracelens"].requests
+    (request,) = graded.tools["trace"].requests
     assert (request.params["split_isl"], request.params["split_osl"]) == ("256", "64")
     assert not set(MEASURED_LENGTH_KEYS) & set(request.params)
     shares = await graded.rig.open_blackboard(Role.SCHEDULER).op_shares(PARENT)
