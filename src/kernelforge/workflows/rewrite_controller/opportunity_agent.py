@@ -9,7 +9,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import re
 import time
 from collections.abc import Callable
@@ -677,7 +676,7 @@ class OpportunityAnalysisAgent:
                 write=True,
                 shell=False,
                 max_turns=self.max_turns,
-                permission_mode=os.environ.get("FORGE_PERMISSION_MODE", "acceptEdits"),
+                permission_mode="acceptEdits",
                 bare=False,
             ),
             hooks=tool_guard.hooks() if self.backend.capabilities.stop_hooks else None,

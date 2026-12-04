@@ -119,7 +119,10 @@ def _install_cli_fakes(monkeypatch, tmp_path):
         "kb_writes": [],
     }
     monkeypatch.setenv("GPU_TARGET", "gfx942")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
+    # The fake workspace's kernel carries no backend markers.
+    monkeypatch.setattr(
+        "kernelforge.workflows.forge_loop.campaign.campaign_config.infer_kernel_backend", lambda _paths: "triton"
+    )
 
     def fake_from_env(**overrides):
         captured.setdefault("config_overrides", []).append(dict(overrides))
@@ -740,9 +743,11 @@ def _driver_integrity_resume(tmp_path, monkeypatch):
         capture_output=True,
     )
     monkeypatch.setenv("GPU_TARGET", "gfx942")
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "triton")
     campaign = create_campaign_config(
-        str(workspace), CampaignInputs(kernel=str(kernel), driver=str(driver), source_files="", program_md_file=None)
+        str(workspace),
+        CampaignInputs(
+            kernel=str(kernel), driver=str(driver), source_files="", program_md_file=None, kernel_backend="triton"
+        ),
     )
     CampaignConfigStore(str(workspace)).save(campaign)
     iter_config = IterationConfig(
@@ -903,21 +908,6 @@ def test_forge_loop_falls_back_from_unsupported_kernel_backend(tmp_path, monkeyp
         tmp_path,
         ["--kernel-backend", "tilelang"],
     )
-
-    assert result.exit_code == 0, result.output
-    assert "Unknown kernel backend 'tilelang'" in result.output
-    assert "falling back to 'flydsl'" in result.output
-    assert CampaignConfigStore(str(workspace)).load().kernel_backend == "flydsl"
-
-
-def test_forge_loop_falls_back_from_unknown_environment_kernel_backend(
-    tmp_path,
-    monkeypatch,
-):
-    _install_cli_fakes(monkeypatch, tmp_path)
-    monkeypatch.setenv("FORGE_KERNEL_BACKEND", "tilelang")
-
-    result, workspace = _invoke_forge_loop(tmp_path, [])
 
     assert result.exit_code == 0, result.output
     assert "Unknown kernel backend 'tilelang'" in result.output

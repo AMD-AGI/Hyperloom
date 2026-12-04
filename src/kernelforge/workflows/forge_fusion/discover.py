@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -31,7 +30,6 @@ from .llm_failure import (
     RETRYABLE_KINDS,
     LlmUnavailableError,
     classify_llm_error,
-    env_setting,
     is_agent_safety_error,
     retry_delay,
 )
@@ -65,11 +63,11 @@ class DiscoverySession:
 
 @dataclass(frozen=True)
 class DiscoveryRetry:
-    """Overrides for how many attempts a discovery call makes and how it backs off between them."""
+    """How many attempts a discovery call makes and how it backs off between them."""
 
-    attempts: Optional[int] = None
-    base_delay_sec: Optional[float] = None
-    max_delay_sec: Optional[float] = None
+    attempts: int = DEFAULT_ATTEMPTS
+    base_delay_sec: float = DEFAULT_BASE_DELAY_SEC
+    max_delay_sec: float = DEFAULT_MAX_DELAY_SEC
     sleep: Optional[Callable[[float], Any]] = None
 
 
@@ -89,10 +87,6 @@ COMPUTE_CATEGORIES: frozenset[str] = frozenset({"gemm", "attention", "conv", "mo
 def _resolve_max_fusions(value: Optional[int] = None) -> int:
     if value is not None:
         return max(1, int(value))
-    raw = os.environ.get("FORGE_MAX_FUSIONS", "").strip()
-    if raw:
-        with contextlib.suppress(ValueError):
-            return max(1, int(raw))
     return _DEFAULT_MAX_FUSIONS
 
 
@@ -310,9 +304,6 @@ def _semantic_terms(boundary: dict[str, Any]) -> set[str]:
 
 
 def _default_knowledge_root() -> Path:
-    configured = os.environ.get("FORGE_LOCAL_KNOWLEDGE", "").strip()
-    if configured:
-        return Path(configured)
     return resource_path("local_knowledge", missing_ok=True)
 
 
@@ -544,11 +535,6 @@ def _run_agent_discovery_once(
     return result
 
 
-def _override_or_env(override: Any, name: str, default: float, cast: Callable[[Any], Any]) -> Any:
-    """An explicit override, else the environment setting ``name`` with its default."""
-    return cast(override) if override is not None else cast(env_setting(name, default, cast=cast))
-
-
 def _discovery_run_spec(
     prompt: str, session: DiscoverySession, model: str, max_turns: int, progress: list[str]
 ) -> AgentRunSpec:
@@ -606,15 +592,11 @@ def registered_agent_llm_fn(
 
     timeout_s, log_path = session.timeout_s, session.log_path
     selected_model = session.model.strip() or str(getattr(getattr(backend, "runtime", None), "model", "")).strip()
-    resolved_attempts = _override_or_env(retry.attempts, "FORGE_FUSION_LLM_ATTEMPTS", DEFAULT_ATTEMPTS, int)
-    resolved_turns = max(1, int(env_setting("FORGE_FUSION_DISCOVERY_TURNS", DEFAULT_DISCOVERY_TURNS, cast=int)))
-    resolved_base_delay = _override_or_env(
-        retry.base_delay_sec, "FORGE_FUSION_LLM_RETRY_BASE_SEC", DEFAULT_BASE_DELAY_SEC, float
-    )
-    resolved_max_delay = _override_or_env(
-        retry.max_delay_sec, "FORGE_FUSION_LLM_RETRY_MAX_SEC", DEFAULT_MAX_DELAY_SEC, float
-    )
-    resolved_deadline = float(env_setting("FORGE_LLM_RETRY_DEADLINE_SEC", DEFAULT_DEADLINE_SEC, cast=float))
+    resolved_attempts = retry.attempts
+    resolved_turns = DEFAULT_DISCOVERY_TURNS
+    resolved_base_delay = retry.base_delay_sec
+    resolved_max_delay = retry.max_delay_sec
+    resolved_deadline = DEFAULT_DEADLINE_SEC
     pause = retry.sleep or _time.sleep
     clock = _time.monotonic
     protected = list(session.protected_files or [])

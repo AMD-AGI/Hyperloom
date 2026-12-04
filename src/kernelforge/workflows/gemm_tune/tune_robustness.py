@@ -42,8 +42,8 @@ log = logging.getLogger(__name__)
 #: (_DEFAULT_GEMM_TUNING_TIMEOUT_SEC=5h in Hyperloom) so mp_tuner keeps its
 #: per-group fault isolation: a genuinely hung group is killed here and the tuner
 #: salvages the remaining shapes, instead of one bad group eating the whole outer
-#: budget and losing every shape. Overridable via env FORGE_TUNE_TASK_TIMEOUT.
-DEFAULT_TASK_TIMEOUT_S = int(os.environ.get("FORGE_TUNE_TASK_TIMEOUT", "7200") or "7200")
+#: budget and losing every shape.
+DEFAULT_TASK_TIMEOUT_S = 7200
 
 #: Opt-in switch for per-shape process isolation + blocklist.
 ISOLATE_ENV = "FORGE_ISOLATE_SHAPES"
@@ -51,13 +51,11 @@ ISOLATE_ENV = "FORGE_ISOLATE_SHAPES"
 #: ``run_subprocess``'s exit code for a run it killed at its timeout.
 _TIMED_OUT = 124
 
-#: Default blocklist location (provenance-keyed JSON), overridable via env.
+#: Default blocklist location (provenance-keyed JSON).
 #: The directory name predates this package moving under ``kernelforge`` and is
 #: deliberately left alone: it is a user-home cache, so renaming it would orphan
 #: every blocklist an operator has already accumulated.
-_DEFAULT_BLOCKLIST = os.path.expanduser(
-    os.environ.get("FORGE_FAULTED_BLOCKLIST", "~/.forge_gemm_tune/faulted_shapes.json")
-)
+_DEFAULT_BLOCKLIST = os.path.expanduser("~/.forge_gemm_tune/faulted_shapes.json")
 
 # Fault signatures in tuner output.
 _HARD_FAULT_RE = re.compile(

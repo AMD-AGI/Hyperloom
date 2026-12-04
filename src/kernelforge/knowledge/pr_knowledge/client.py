@@ -5,7 +5,6 @@ from __future__ import annotations
 import http.client
 import json
 import logging
-import os
 import time
 import urllib.error
 import urllib.parse
@@ -103,10 +102,10 @@ class PRMonitorClient:
         timeout_sec: float = 0.0,
         budget_sec: float = 0.0,
     ) -> None:
-        """Configure endpoint and budgets, using ``PR_KB_*`` env defaults."""
+        """Configure endpoint and budgets; zero means 10 s per request and 30 s overall."""
         self._base = normalize_base_url(base_url)
-        self._timeout = timeout_sec or float(os.environ.get("PR_KB_TIMEOUT_SEC", "10") or 10)
-        self._budget = budget_sec or float(os.environ.get("PR_KB_BUDGET_SEC", "30") or 30)
+        self._timeout = timeout_sec or 10.0
+        self._budget = budget_sec or 30.0
 
     @property
     def base_url(self) -> str:

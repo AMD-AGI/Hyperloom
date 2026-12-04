@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import csv
 import logging
-import os
 import re
 import shutil
 import time
@@ -281,13 +280,11 @@ def _gpu_ids(ctx: TuneContext) -> str:
 def _splitk_support_fn(script_key: str, ctx: TuneContext):
     """The per-shape production split-K limit for this op, or None to use the static cap.
 
-    The trial dispatch keeps splitK above ``FORGE_MAX_SPLITK`` where the kernel
+    The trial dispatch keeps splitK above the static cap where the kernel
     actually supports it and tightens below it where it does not. An op with no
     registered production callable falls back to the static cap -- validating
     against the wrong kernel is worse than not validating.
     """
-    if os.environ.get("FORGE_SPLITK_TRIAL", "1") == "0":
-        return None
     from ..aiter_splitk_validate import make_support_fn
 
     # Pin the in-process trial dispatch to the tuner's assigned card; on a shared node the assigned GPU
@@ -298,10 +295,8 @@ def _splitk_support_fn(script_key: str, ctx: TuneContext):
 def _splitk_rel_norm_fn(script_key: str, ctx: TuneContext) -> RelNormFn | None:
     """The relative-norm check for this op's asm split-K rows, or None to let errRatio decide them.
 
-    It dispatches in process like the split-K trial, so the same switch turns both off.
+    It dispatches in process like the split-K trial.
     """
-    if os.environ.get("FORGE_SPLITK_TRIAL", "1") == "0":
-        return None
     from ..aiter_splitk_validate import make_rel_norm_fn
 
     return make_rel_norm_fn(op=script_key, gpu_ids=_gpu_ids(ctx))
@@ -310,7 +305,7 @@ def _splitk_rel_norm_fn(script_key: str, ctx: TuneContext) -> RelNormFn | None:
 def _serve_safe_limit(script_key: str, ctx: TuneContext) -> _SplitKLimit:
     """The split-K each shape may ship and the accuracy check a replacement passes, for cap, filter and re-time."""
     support_fn, rel_norm = _splitk_support_fn(script_key, ctx), _splitk_rel_norm_fn(script_key, ctx)
-    return _SplitKLimit(int(os.environ.get("FORGE_MAX_SPLITK", "2")), support_fn, rel_norm)
+    return _SplitKLimit(2, support_fn, rel_norm)
 
 
 def _apply_splitk_cap(artifact: str, profile_csv: Path, limit: _SplitKLimit, *, script_key: str) -> bool:

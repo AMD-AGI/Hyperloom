@@ -69,9 +69,6 @@ class ScriptSurface:
 
 
 def _cache_root() -> Path:
-    override = os.environ.get("FORGE_SCRIPT_PROBE_CACHE", "").strip()
-    if override:
-        return Path(override)
     base = os.environ.get("XDG_CACHE_HOME", "").strip()
     root = Path(base) if base else Path.home() / ".cache"
     return root / "kernelforge.gemm_tune" / "script_probe"

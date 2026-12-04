@@ -14,7 +14,7 @@ from kernelforge.knowledge.kb_store import writer as sink
 from kernelforge.evaluation.scoring import passes_keep_threshold
 from kernelforge.config import KnowledgeConfig
 from kernelforge.knowledge.kb_store.config import knowledge_config_from_runtime
-from kernelforge.knowledge.kb_store import record_store
+from kernelforge.knowledge.kb_store import record_store, warmstart_policy
 from kernelforge.knowledge.kb_store.recipe import KernelRecipeKB
 from kernelforge.knowledge.kb_store.record_store import (
     LocalRewriteRecords,
@@ -698,17 +698,13 @@ def _publish_four_ranked_candidates(tmp_path: Path) -> None:
         )
 
 
-def test_warm_start_reads_the_candidate_count_the_environment_asks_for(
+def test_warm_start_reads_only_the_top_k_candidates(
     monkeypatch,
     tmp_path,
 ):
-    """The width of the field is resolved per call, not once per interpreter.
-
-    Binding it at import time silently ignored every override set afterwards -- including one a deployment exports
-    before invoking the CLI -- and left the three warm-start bounds resolving at different moments from each other.
-    """
+    """The width of the field bounds how many ranked candidates are read."""
     _publish_four_ranked_candidates(tmp_path)
-    monkeypatch.setenv("FORGE_KB_WARMSTART_TOP_K", "2")
+    monkeypatch.setattr(warmstart_policy, "TOP_K", 2)
     consumer, kernel, _base = _initialize_workspace(tmp_path, "consumer", CONSUMER_KERNEL_PATH)
     measured = _install_driver_doubles(monkeypatch, kernel)
 
@@ -735,7 +731,7 @@ def test_warm_start_closes_the_field_when_the_search_budget_is_spent(
     adopted: the search is cut short, not abandoned.
     """
     _publish_four_ranked_candidates(tmp_path)
-    monkeypatch.setenv("FORGE_KB_WARMSTART_BUDGET_SEC", "60")
+    monkeypatch.setattr(warmstart_policy, "BUDGET_SEC", 60)
     # Opens the search at t=0 and expires it on the third candidate. Letting real time decide would make the
     # assertions below depend on how fast the machine running them happens to be.
     monkeypatch.setattr(warmstart, "time", _StubClock([0.0, 0.0, 0.0, 61.0]))

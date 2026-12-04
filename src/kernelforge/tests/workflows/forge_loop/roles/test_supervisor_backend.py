@@ -26,7 +26,6 @@ _GATEWAY_ENV = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_CUSTOM_HEADERS",
     "SAFE_API_KEY",
-    "FORGE_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
@@ -59,12 +58,11 @@ def test_resolve_codex_gateway_uses_the_openai_line(monkeypatch):
 
 
 def test_resolve_codex_gateway_rejects_retired_keys(monkeypatch):
-    """Neither SAFE_API_KEY nor FORGE_API_KEY configures the supervisor."""
+    """SAFE_API_KEY does not configure the supervisor."""
     for k in _GATEWAY_ENV:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "https://direct/v1")
     monkeypatch.setenv("SAFE_API_KEY", "safe")
-    monkeypatch.setenv("FORGE_API_KEY", "forge")
     assert not resolve_codex_gateway().is_complete()
 
     monkeypatch.setenv("OPENAI_API_KEY", "openai")

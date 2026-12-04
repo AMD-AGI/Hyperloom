@@ -17,7 +17,7 @@ from kernelforge.knowledge.kb_store.identity.kernel_recipe import (
     kernel_recipe_canonical_id,
 )
 from kernelforge.workflows.flydsl_rewrite import driver_contract, identity as rewrite_identity, kb
-from kernelforge.knowledge.kb_store import record_store
+from kernelforge.knowledge.kb_store import record_store, warmstart_policy
 from kernelforge.knowledge.kb_store.recipe import (
     KernelRecipeKB,
     candidate_session_id as build_candidate_session_id,
@@ -813,7 +813,7 @@ def test_one_trial_cannot_spend_the_whole_search_budget(tmp_path, monkeypatch):
     _use_in_memory_kb_store(monkeypatch)
     spec, driver = _spec(tmp_path)
     config = _remote_config(tmp_path)
-    monkeypatch.setenv("FORGE_KB_WARMSTART_BUDGET_SEC", "60")
+    monkeypatch.setattr(warmstart_policy, "BUDGET_SEC", 60)
 
     _publish_ranked_candidates(spec, driver, config, [(1, 10.0, 5.0)])
     stage_timeouts: list[int] = []
