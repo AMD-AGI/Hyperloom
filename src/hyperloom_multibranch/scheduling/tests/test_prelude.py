@@ -19,6 +19,7 @@ import yaml
 
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.common.perf_metric import GRADED_OUTPUT
+from hyperloom.contracts.enablement_handover import HandoverEnvironment, SetupScript
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.inference_optimizer.roofline_ceiling import compute_roofline_breakdown_from_state
 from hyperloom.contracts.recipe import PATCH_ROOT, LaunchConfig, PatchRef, RecipeDelta
@@ -59,6 +60,7 @@ from hyperloom_multibranch.scheduling.prelude import (
     PreludeResult,
     PreludeServices,
     ReplayChampion,
+    STARTED_FROM_HANDOVER,
     WarmStartSource,
     roofline_ceiling,
 )
@@ -77,6 +79,8 @@ from hyperloom_multibranch.scheduling.tests.peer_fakes import (
     session_gate,
 )
 from hyperloom_multibranch.tests.fakes import quick_polls  # noqa: F401
+from hyperloom_multibranch.tests.handovers import enabled_handover, put
+from hyperloom_multibranch.toolbox.enablement_handover import keep_handover
 from hyperloom_multibranch.toolbox.tests.fake_model import Fate, FakeToolboxConfig
 from hyperloom_multibranch.toolbox.analysis import CODE_TOOL_UNAVAILABLE
 from hyperloom_multibranch.toolbox.attempts import TestJob
@@ -627,6 +631,24 @@ async def test_the_profile_names_the_model_type_and_architectures_of_the_models_
     assert await _blackboard(layout).session_profile() == result.profile
 
 
+async def test_a_session_from_a_handover_roots_on_a_recipe_that_names_the_repairs_and_records_the_handover(
+    tmp_path: Path,
+) -> None:
+    layout = _layout(tmp_path)
+    source = tmp_path / "handover"
+    setup = SetupScript(put(source, "setup.sh", b"pip install demo==1.0\n"), ("a" * 64,))
+    kept = keep_handover(enabled_handover(source, environment=HandoverEnvironment(setup=setup)), layout.handover)
+    peers = _peers(layout)
+
+    result = await _run(_prelude(layout, peers))
+
+    root = await peers.repo.read_recipe(result.root_commit)
+    assert root.unexpressed == ("setup_commands",) and not root.complete
+    assert json.loads(layout.root_recipe.read_text())["unexpressed"] == ["setup_commands"]
+    [started] = [entry for entry in _logged(layout) if entry["reason"] == STARTED_FROM_HANDOVER]
+    assert started["detail"] == kept.summary() and _established(layout)
+
+
 async def test_baseline_is_measured_through_the_toolbox(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout)
@@ -672,8 +694,9 @@ async def test_baseline_tests_that_fail_to_measure_fail_prelude(tmp_path: Path) 
 async def test_a_baseline_below_the_accuracy_floor_fails_prelude(tmp_path: Path) -> None:
     layout = _layout(tmp_path)
     peers = _peers(layout, accuracy=0.0)
-    with pytest.raises(PreludeFailed, match="the baseline anchors nothing: baseline accuracy"):
+    with pytest.raises(PreludeFailed, match="the baseline anchors nothing: baseline accuracy") as failed:
         await _run(_prelude(layout, peers))
+    assert "`hyperloom enablement`" in str(failed.value) and "--enablement-handover" in str(failed.value)
     assert set(_by_purpose(peers.toolbox, Purpose.BASELINE)) <= set(peers.toolbox.results)
 
 

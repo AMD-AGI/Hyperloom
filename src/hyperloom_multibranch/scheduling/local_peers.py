@@ -79,7 +79,7 @@ from hyperloom_multibranch.rulegate.service import GateService
 from hyperloom_multibranch.scheduling.experience_kb import experience_readers
 from hyperloom_multibranch.scheduling.launch_isolation import announce_launch_isolation, launch_isolation
 from hyperloom_multibranch.scheduling.peers import PeerFactory, Peers, PeerSetup, PeersUnavailable
-from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
+from hyperloom_multibranch.scheduling.session_base import served_launch, session_base
 from hyperloom_multibranch.scheduling.settings import AGENT_PORT, Workload
 from hyperloom_multibranch.specialist.backends import BACKENDS, AgentBackend, BackendUnavailable
 from hyperloom_multibranch.specialist.directions import session_directions
@@ -392,9 +392,10 @@ def specialist_recall(reports: Path, learnings: ExperienceReader | None = None) 
 def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: PeerSetup) -> Peers:
     """The session's peers on this machine; exports the workload (:func:`_export_workload`) and the card the tests run
     on (:func:`_publish_session_card`) into this process and freezes the base launch every test runs on in ``MB-toolbox``
-    unless the session froze one (:func:`~hyperloom_multibranch.scheduling.session_base.freeze_session_base`), which
+    unless the session froze one (:func:`~hyperloom_multibranch.scheduling.session_base.session_base`), which
     its component agents are served unless the operator gave them a launch file. Raises :class:`PeersUnavailable` when
-    the backend cannot describe its card, no base launch can be frozen or the canonical measurement cannot be taken.
+    the backend cannot describe its card, no base launch can be frozen, the environment is not the one the session's
+    enablement handover was written in, or the canonical measurement cannot be taken.
 
     Called on the event loop the session runs on. The toolbox is built, not started: the session starts it, and its
     close releases the backend and the sandboxes. The MCP service is started; the session stop stops it. How the
@@ -412,7 +413,7 @@ def local_peers(host: MeasurementHost, sessions: SpecialistSessions, setup: Peer
     layout, workload = setup.layout, setup.workload
     _export_workload(workload, layout.toolbox, host.image.ref)
     card = _publish_session_card(host.backend, workload)
-    frozen = freeze_session_base(layout.toolbox, workload, setup.reference_script, setup.inferencex_commit)
+    frozen = session_base(setup)
     base, setup = server_base(frozen.launch), replace(setup, agent_launch=served_launch(frozen, setup.agent_launch))
     native = native_trees(os.environ)
     repo = GitExperimentRepo(layout.repo, setup.blobs, native=native)

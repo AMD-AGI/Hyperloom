@@ -3,12 +3,15 @@
 
 """A session freezes the base launch its tests run on once, resolved as ``hyperloom optimize`` resolves it, and a
 resumed session keeps the one it froze; the operator's ``--reference-script`` is the base, a base launch record frozen
-without reading any recipe source. The component agents are served the frozen base unless given a launch file."""
+without reading any recipe source. The component agents are served the frozen base unless given a launch file. A
+session that starts from an enablement handover freezes the handover's launch from its own copy, and is refused where
+the environment is not the one handed over."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import NoReturn
@@ -19,11 +22,14 @@ from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
 from hyperloom.measure.tests.bundle_factory import base_launch
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom.orchestrator.state.base_launch import FrozenBase, freeze_base, frozen_base
-from hyperloom_multibranch.scheduling.peers import PeersUnavailable
-from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch
+from hyperloom.contracts.enablement_handover import HandoverEnvironment, InstalledFile, read_base_launch
+from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.scheduling.peers import PeerSetup, PeersUnavailable
+from hyperloom_multibranch.scheduling.session_base import freeze_session_base, served_launch, session_base
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
 from hyperloom_multibranch.specialist.component_agent import read_launch
 from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record, write_record
+from hyperloom_multibranch.tests.handovers import enabled_handover, put
 from inference_suite import InferencexCommitRefused, SourceSnapshot
 from inference_suite.contracts import BaseLaunch, LaunchModel, SourceKind
 from inference_suite.contracts import Workload as LaunchWorkload
@@ -254,3 +260,74 @@ def test_a_refused_inferencex_commit_leaves_the_session_unavailable(
     with pytest.raises(PeersUnavailable, match="8a76a78e41 lacks infx.srt_slurm.x.verifier"):
         freeze_session_base(tmp_path, WORKLOAD, "", "8a76a78e41")
     assert frozen_base(tmp_path) is None
+
+
+def _setup(session: Path, workload: Workload = RECORDED, **given: str) -> PeerSetup:
+    """What the base of the session in ``session`` is frozen from; the peers it does not read are left out."""
+
+    return PeerSetup(SessionLayout(session), workload, None, None, None, None, {}, 0, (), **given)
+
+
+def _repaired(tmp_path: Path) -> Path:
+    """A handover whose enablement installed ``table.py``, written in this environment."""
+
+    directory = tmp_path / "handover"
+    (tmp_path / "table.py").write_text("table = 1\n")
+    installed = InstalledFile(str(tmp_path / "table.py"), put(directory, "files/000_table.py", b"table = 1\n"))
+    return enabled_handover(directory, environment=HandoverEnvironment(files=(installed,)))
+
+
+def test_a_session_without_a_handover_freezes_its_base_as_before(tmp_path: Path, offline: None) -> None:
+    record = write_record(tmp_path / "base_launch.json")
+
+    frozen = session_base(_setup(tmp_path / "session", reference_script=str(record)))
+
+    assert frozen.launch.args == base_record().args and not SessionLayout(tmp_path / "session").handover.exists()
+
+
+def test_a_session_from_a_handover_freezes_the_handed_launch_from_its_own_copy(tmp_path: Path, offline: None) -> None:
+    handover = _repaired(tmp_path)
+    layout = SessionLayout(tmp_path / "session")
+
+    frozen = session_base(_setup(layout.root, enablement_handover=str(handover)))
+
+    handed = base_record()
+    assert (frozen.launch.args, frozen.launch.env, frozen.launch.golden_al) == (
+        handed.args,
+        handed.env,
+        handed.golden_al,
+    )
+    assert frozen.launch.digest() == read_base_launch(layout.handover).digest() == handed.digest()
+    assert (layout.handover / "handover.json").read_bytes() == (handover / "handover.json").read_bytes()
+
+
+def test_a_later_run_over_the_session_is_refused_once_the_repair_is_gone_from_the_environment(
+    tmp_path: Path, offline: None
+) -> None:
+    handover = _repaired(tmp_path)
+    setup = _setup(tmp_path / "session", enablement_handover=str(handover))
+    first = session_base(setup)
+    shutil.rmtree(handover)
+
+    assert session_base(setup) == first
+    (tmp_path / "table.py").write_text("table = 0\n")
+    with pytest.raises(PeersUnavailable, match=r"not the one the enablement handover was written in: .*table\.py"):
+        session_base(setup)
+
+
+def test_a_fresh_session_in_another_environment_than_its_handovers_freezes_then_stops(
+    tmp_path: Path, offline: None
+) -> None:
+    handover = _repaired(tmp_path)
+    (tmp_path / "table.py").unlink()
+
+    with pytest.raises(PeersUnavailable, match="install the files handover.json lists at their targets"):
+        session_base(_setup(tmp_path / "session", enablement_handover=str(handover)))
+
+
+def test_a_handover_written_for_another_model_is_refused_as_a_record_for_it_is(tmp_path: Path, offline: None) -> None:
+    other = replace(RECORDED, model="amd/Other-Model")
+
+    with pytest.raises(PeersUnavailable, match=f"was resolved for model {MODEL_ID!r}"):
+        session_base(_setup(tmp_path / "session", other, enablement_handover=str(_repaired(tmp_path))))
+    assert frozen_base(tmp_path / "session" / "MB-toolbox") is None

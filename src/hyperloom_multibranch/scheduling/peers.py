@@ -92,7 +92,8 @@ class PeerSetup:
     refused. ``inferencex_commit`` is the commit a fresh session's base launch reads InferenceX at (``""`` for the
     head of its ``main``). ``agentx_early_stop`` is the session's AgentX checkpoint mode (``RunSettings``).
     ``test_points`` is how many points one test measures one after the other; one attempt of a test may run that many
-    times as long.
+    times as long. ``enablement_handover`` is the enablement handover the session starts from (``""`` for none), whose
+    launch is its base.
     """
 
     layout: SessionLayout
@@ -115,6 +116,7 @@ class PeerSetup:
     inferencex_commit: str = ""
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
     test_points: int = 1
+    enablement_handover: str = ""
 
 
 PeerFactory = Callable[[PeerSetup], Peers]
