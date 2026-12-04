@@ -23,9 +23,8 @@ from inference_suite.contracts import (
 )
 from inference_suite.contracts.base_launch import Workload
 from inference_suite.contracts.launch import Launch, LaunchError, LayerSource
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import SGLANG_PROFILER_DIR_ENV, Framework, framework_facts
 from inference_suite.profile.inject import (
-    SGLANG_PROFILER_DIR_ENV,
     START_PROFILE_PATH,
     admin_key,
     make_trace_dirs,

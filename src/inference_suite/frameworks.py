@@ -129,6 +129,36 @@ class ServerCommand:
         return self.entrypoint if self.module is None else (python, *self.module)
 
 
+@dataclass(frozen=True)
+class AdminKey:
+    """How a server gates its profiler behind an admin key: the ``flag`` naming the key, which it takes over the
+    ``env`` variable. It takes no key while ``listener_flag`` or ``listener_env`` turns on a listener that bypasses
+    HTTP auth, and refuses to start with one."""
+
+    flag: str
+    env: str
+    listener_flag: str
+    listener_env: str
+
+
+@dataclass(frozen=True)
+class ServerProfiler:
+    """How a server's torch profiler is pointed at the trace dir and its capture window bounded.
+
+    The dir goes in ``dir_env``, after ``dir_flag``, or as a key of the ``config_flag`` options, which then bound the
+    window in engine steps as well; ``window_keys`` are the ``/start_profile`` body keys that bound it instead. With
+    neither, the window is the time between ``/start_profile`` and ``/stop_profile``. ``timeout_env`` is the
+    variable, in seconds, after which ``/stop_profile`` stops waiting for the trace to be written.
+    """
+
+    dir_env: str | None = None
+    dir_flag: str | None = None
+    config_flag: str | None = None
+    window_keys: tuple[str, str] | None = None
+    timeout_env: str | None = None
+    admin_key: AdminKey | None = None
+
+
 class ModelFileError(ValueError):
     """A model directory does not hold exactly one model file the server loads."""
 
@@ -150,6 +180,7 @@ class FrameworkFacts:
     the requests the server runs at once, ``None`` when it has none that a load past it only queues behind.
     ``crash_dump_env`` is the switch, on unless set to ``0``, with which a crashing server has its workers write GPU
     core dumps and waits for them before it exits; ``None`` when it has none.
+    ``profiler`` is ``None`` when the server has no profiler a round turns on.
     """
 
     kind: FrameworkKind
@@ -164,6 +195,7 @@ class FrameworkFacts:
     model_file: str | None = None
     request_slots: RequestSlotsFlag | None = None
     crash_dump_env: str | None = None
+    profiler: ServerProfiler | None = None
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -261,6 +293,7 @@ _SERVED_MODEL_NAME_FLAG = "--served-model-name"
 _MAX_MODEL_LEN = ContextLengthFlag(("--max-model-len",))
 #: The expert-parallel switch vLLM and ATOM share.
 _VLLM_STYLE_EP_SWITCH = "--enable-expert-parallel"
+SGLANG_PROFILER_DIR_ENV = "SGLANG_TORCH_PROFILER_DIR"
 
 _FACTS: dict[Framework, FrameworkFacts] = {
     Framework.SGLANG: FrameworkFacts(
@@ -279,6 +312,11 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ready_timeout_env="SGLANG_WARMUP_TIMEOUT",
         # Its crash handler waits 60 s for the dumps (``SGLANG_CUDA_COREDUMP_BEFORE_CRASH_WAIT_SECS``).
         crash_dump_env="SGLANG_CUDA_COREDUMP_BEFORE_CRASH",
+        profiler=ServerProfiler(
+            dir_env=SGLANG_PROFILER_DIR_ENV,
+            window_keys=("start_step", "num_steps"),
+            admin_key=AdminKey("--admin-api-key", "SGLANG_ADMIN_API_KEY", "--grpc-port", "SGLANG_GRPC_PORT"),
+        ),
     ),
     Framework.VLLM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -292,6 +330,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         # How long the frontend waits for the engine cores to report ready (600 s unset), the Rust frontend's
         # ``engine_ready_timeout_secs`` included.
         ready_timeout_env="VLLM_ENGINE_READY_TIMEOUT_S",
+        profiler=ServerProfiler(config_flag="--profiler-config."),
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -302,6 +341,8 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         ),
         expert_parallel=ExpertParallelFlag(_VLLM_STYLE_EP_SWITCH, (_VLLM_STYLE_EP_SWITCH,), False),
         parser_source=_ATOM_PARSER_SOURCE,
+        # The server's wait for its engine to write the trace (300 s unset) is set to the round's own.
+        profiler=ServerProfiler(dir_flag="--torch-profiler-dir", timeout_env="ATOM_PROFILER_TIMEOUT"),
     ),
     Framework.LLAMACPP: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -324,6 +365,8 @@ def framework_facts(framework: Framework) -> FrameworkFacts:
 
 
 __all__ = [
+    "SGLANG_PROFILER_DIR_ENV",
+    "AdminKey",
     "ContextLengthFlag",
     "DataParallelFlag",
     "ExpertParallelFlag",
@@ -334,5 +377,6 @@ __all__ = [
     "RequestSlotsFlag",
     "ServerCommand",
     "ServerFlags",
+    "ServerProfiler",
     "framework_facts",
 ]
