@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
-from hyperloom.common.environment_closure import probe_environment_closure
+from hyperloom.common.provenance import probe_environment_closure
 from hyperloom.orchestrator.enablement.recipe.keep_probe import (
     KeepEvidence,
     graded_framework,

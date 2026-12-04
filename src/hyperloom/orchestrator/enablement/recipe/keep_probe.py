@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from hyperloom.common.environment_closure import probe_environment_closure
+from hyperloom.common.provenance import probe_environment_closure
 
 
 def _linked_build_row(build_manifest: Sequence[Any], round_task_id: str) -> dict[str, Any]:
