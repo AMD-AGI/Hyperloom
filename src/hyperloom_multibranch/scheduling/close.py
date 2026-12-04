@@ -8,10 +8,13 @@ and the exports (:mod:`~hyperloom_multibranch.scheduling.exports`) read a blackb
 and exporting are each bounded by the hard stop. ``MB-report.json`` and ``MB-report.md`` record the outcome whatever
 became of the exports, including what outlived the stop, and how the session's agents were isolated; a CLOSE cut short
 by a second stop signal is reported by the session through :meth:`Closer.write_report`.
-``MB-report.json`` is read back by one caller, :func:`ended_before_final`, which says how a session ended and
-whether FINAL may still be run over its directory; it lives here so the format has one reader beside its writer.
+The report is written as soon as the stop ended, with its exports pending
+(:mod:`~hyperloom_multibranch.contracts.close_report`), and again when they ended: a session killed while it exported
+leaves the first one, and only one killed before its stop ended leaves none.
+:func:`ended_before_final` reads ``MB-report.json`` back to say how a session ended and whether FINAL may still be run
+over its directory; the concurrency sweep and a hosted restart read it too, for the final choice and the stop reason.
 Whether FINAL may run is not the report's to answer alone: what the session recorded as its processes says whether
-it is over, and a session that was killed never reached CLOSE and left no report at all.
+it is over.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from hyperloom_common.io import SHARED, atomic_write_json, atomic_write_text
 from hyperloom_common.jsonio import read_json_strict
 from hyperloom.contracts.recipe import RecipeError
 from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardError
+from hyperloom_multibranch.contracts.close_report import EXPORTS_STATUS, ExportsStatus, exports_pending
 from hyperloom_multibranch.blackboard.codec import encode
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.exports import CloseExports, SessionExports, step_lines
@@ -44,7 +48,8 @@ EXPORT_FAILURES: tuple[type[BaseException], ...] = (asyncio.TimeoutError, OSErro
 class CloseReport:
     """``error`` is what ended the session abnormally, as the caller gave it; ``stop.clean`` says nothing was left.
 
-    ``exports`` is ``None`` when an export failed with one of :data:`EXPORT_FAILURES` or overran the hard stop.
+    ``exports`` is ``None`` when an export failed with one of :data:`EXPORT_FAILURES` or overran the hard stop, and
+    in the report written before the exports, which alone sets ``exports_pending``.
     """
 
     stop_reason: SessionStopReason
@@ -52,6 +57,13 @@ class CloseReport:
     exports: CloseExports | None
     stop: StopReport
     error: str
+    exports_pending: bool = False
+
+    @property
+    def exports_status(self) -> ExportsStatus:
+        if self.exports_pending:
+            return ExportsStatus.PENDING
+        return ExportsStatus.FAILED if self.exports is None else ExportsStatus.FINISHED
 
 
 def report_document(
@@ -68,6 +80,7 @@ def report_document(
         "error": report.error,
         "agent_isolation": None if agent_isolation is None else agent_isolation.to_dict(),
         "final": encode(report.final),
+        EXPORTS_STATUS: report.exports_status.value,
         "exports": None
         if exports is None
         else {
@@ -85,14 +98,23 @@ def report_document(
     }
 
 
+def session_closed(layout: SessionLayout) -> bool:
+    """Whether the CLOSE of the session in ``layout`` ended: it left a report, and not the one it writes before its
+    exports. Blocks."""
+
+    return layout.report.is_file() and not exports_pending(read_json_strict(layout.report, require_dict=True))
+
+
 def ended_before_final(layout: SessionLayout) -> SessionStopReason:
     """How the session in ``layout`` ended, for FINAL and CLOSE to carry forward; raises ValueError naming what keeps
     FINAL from running over it.
 
     Nothing the session recorded may still run, whatever its report says: a process of it that is alive would race
     the FINAL run, and a report says how CLOSE went, not that the kill it ordered reached everything.
-    A session with no report never closed at all: it was killed before CLOSE could write one, and ended for
-    :data:`SessionStopReason.KILLED`.
+    A session with no report was killed before its stop ended, and ended for :data:`SessionStopReason.KILLED`. One
+    whose report was written before its exports was killed while it exported: it ended for the reason that report
+    records, and a choice its FINAL made keeps nothing from running FINAL again, as the exports that would have
+    published that choice were never made.
     A FINAL that ran and chose nothing keeps nothing from running it again: the session still has no winner, which is
     what running FINAL over it a second time is for.
     """
@@ -112,7 +134,7 @@ def ended_before_final(layout: SessionLayout) -> SessionStopReason:
         chosen = None if final is None else final["chosen"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{report_file} does not say how the session ended: {exc}") from exc
-    if chosen is not None:
+    if chosen is not None and not exports_pending(document):
         raise ValueError(f"the session {report_file} reports already chose {chosen['commit']} in FINAL")
     if ended is SessionStopReason.PRELUDE_FAILED:
         raise ValueError(f"PRELUDE failed in the session {report_file} reports, so there is no root to validate")
@@ -165,7 +187,7 @@ def report_markdown(report: CloseReport, session_id: str, agent_isolation: Launc
         "",
         "## Close",
         "",
-        *_export_lines(report.exports),
+        *_export_lines(report),
         *_stop_lines(report.stop),
         *_checkpoint_lines(report.exports),
     ]
@@ -179,9 +201,11 @@ def _isolation_line(agent_isolation: LaunchIsolation | None) -> str:
     return line[:1].upper() + line[1:]
 
 
-def _export_lines(exports: CloseExports | None) -> list[str]:
+def _export_lines(report: CloseReport) -> list[str]:
+    exports = report.exports
     if exports is None:
-        return ["Exports: not finished"]
+        pending = report.exports_status is ExportsStatus.PENDING
+        return ["Exports: pending" if pending else "Exports: not finished"]
     kb = exports.kb_write_back
     return [
         f"Recipe KB write-back: {kb.status} {kb.reason}".rstrip(),
@@ -227,9 +251,11 @@ class Closer:
     async def close(
         self, stop_reason: SessionStopReason, final: FinalChoice | None, error: str, hard_stop_at: float
     ) -> CloseReport:
-        """Stop everything, then export by ``hard_stop_at``; the report is written whatever became of the exports."""
+        """Stop everything, then export by ``hard_stop_at``; the report is written once the stop ended, for a
+        session killed while it exports, and again whatever became of the exports."""
 
         stop = await self._stopper.stop_everything(stop_reason, hard_stop_at)
+        self.write_report(CloseReport(stop_reason, final, None, stop, error, exports_pending=True))
         exports = None
         try:
             exports = await self._clock.wait_for(self._exports.export(final), hard_stop_at - self._clock.now())
@@ -249,4 +275,12 @@ class Closer:
         atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
 
 
-__all__ = ["EXPORT_FAILURES", "CloseReport", "Closer", "ended_before_final", "report_document", "report_markdown"]
+__all__ = [
+    "EXPORT_FAILURES",
+    "CloseReport",
+    "Closer",
+    "ended_before_final",
+    "report_document",
+    "report_markdown",
+    "session_closed",
+]
