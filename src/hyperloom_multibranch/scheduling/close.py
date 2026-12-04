@@ -157,13 +157,18 @@ def reported_ending(layout: SessionLayout) -> SessionEnding | None:
 
 
 def session_ending(layout: SessionLayout) -> SessionEnding:
-    """How the session in ``layout`` ended, from the first record that says: its report, the decision its last CLOSE
-    opened with, its last session stop, and :data:`SessionStopReason.KILLED` when none does. A decision carries no
-    final choice. Raises ValueError when the record found does not say. Blocks."""
+    """How the session in ``layout`` ended, from the first record that says: its report, then its decision log
+    (:func:`logged_ending`). A decision carries no final choice. Raises ValueError when the record found does not
+    say. Blocks."""
 
-    reported = reported_ending(layout)
-    if reported is not None:
-        return reported
+    return reported_ending(layout) or logged_ending(layout)
+
+
+def logged_ending(layout: SessionLayout) -> SessionEnding:
+    """How the decision log says the session in ``layout`` ended, whatever its report says: the decision its last
+    CLOSE opened with, its last session stop, and :data:`SessionStopReason.KILLED` when it holds neither. Raises
+    ValueError when the decision found does not say. Blocks."""
+
     decisions = read_jsonl(layout.decisions)
     try:
         for row in reversed(decisions):
@@ -357,6 +362,7 @@ __all__ = [
     "EndingSource",
     "SessionEnding",
     "ended_before_final",
+    "logged_ending",
     "report_document",
     "report_markdown",
     "reported_ending",

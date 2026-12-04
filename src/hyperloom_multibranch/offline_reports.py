@@ -16,7 +16,8 @@ no FINAL, so what it writes says so:
 
 A session that left no report is reported as killed, as ``final-only`` takes it, whatever its decision log says of a
 stop that began: that reason is kept under ``rebuilt``, and so is a choice FINAL made whose checks no report holds,
-which is not a final choice a sweep could read. The report of a session whose CLOSE ended is left as it is.
+which is not a final choice a sweep could read. That report is the rebuild's and not the session's: a later rebuild
+reads the ending from the decision log again. The report of a session whose CLOSE ended is left as it is.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from hyperloom_multibranch.scheduling.close import (
     CloseReport,
     EndingSource,
     SessionEnding,
+    logged_ending,
     report_document,
     report_markdown,
     session_ending,
@@ -62,10 +64,13 @@ from hyperloom_multibranch.scheduling.stops import SessionStopReason, StopReport
 #: The writer name a rebuild reads a session's blackboard as; it writes nothing.
 REBUILD_READER = "offline-rebuild"
 #: Why a rebuilt breakdown records the Recipe KB write-back and every knowledge step as skipped.
-NOT_MADE = "rebuilt offline from the session directory: CLOSE's exports were not made"
+NOT_MADE = "rebuilt offline from the session directory: the outcome of CLOSE's exports was not recorded"
 #: The key of ``MB-report.json`` only a rebuilt report carries: when and by which build it was rebuilt, the build that
-#: wrote the session, the breakdown, and what the decision log says that the report does not.
+#: wrote the session, the breakdown, the record its ending was read from (:data:`ENDING_SOURCE`), and what the
+#: decision log says that the report does not.
 REBUILT = "rebuilt"
+#: The key of the :data:`REBUILT` object that names the :class:`EndingSource` the report was rebuilt from.
+ENDING_SOURCE = "ending_source"
 
 
 @dataclass(frozen=True)
@@ -136,7 +141,7 @@ def rebuild(root: Path, now: float) -> RebuiltReports:
         manifest = read_manifest(layout.manifest)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{root} is no multi-branch session that ran: {exc}") from exc
-    ending = session_ending(layout)
+    ending = _ending(layout)
     snapshot = asyncio.run(_snapshot(layout))
     chosen = None if ending.chosen is None else asyncio.run(_recipe(layout, ending.chosen, manifest.metric))
     skipped = CloseStep(SKIPPED, NOT_MADE)
@@ -154,6 +159,18 @@ def rebuild(root: Path, now: float) -> RebuiltReports:
     document = {**report_document(report, layout.session_id, closed_at, manifest.agent_isolation), REBUILT: rebuilt}
     markdown = report_markdown(report, layout.session_id, manifest.agent_isolation) + _rebuilt_markdown(rebuilt, now)
     return RebuiltReports(layout, ending, breakdown, document, markdown)
+
+
+def _ending(layout: SessionLayout) -> SessionEnding:
+    """How the session in ``layout`` ended. A report an earlier rebuild wrote for a session that left none is not a
+    record of the session's, so the decision log says it again."""
+
+    ending = session_ending(layout)
+    if ending.source is EndingSource.REPORT:
+        rebuilt = read_json_strict(layout.report, require_dict=True).get(REBUILT)
+        if isinstance(rebuilt, Mapping) and rebuilt.get(ENDING_SOURCE) != EndingSource.REPORT.value:
+            return logged_ending(layout)
+    return ending
 
 
 async def _snapshot(layout: SessionLayout) -> BlackboardSnapshot:
@@ -191,18 +208,19 @@ def _unclosed_report(
 
 
 def _rebuilt(layout: SessionLayout, ending: SessionEnding, manifest: SessionManifest, now: float) -> dict[str, object]:
-    """The :data:`REBUILT` object: ``recorded`` is the ending the decision log holds for a session that left no
+    """The :data:`REBUILT` object: ``recorded`` is the stop the decision log holds for a session that left no
     report, and ``unreported_final_choice`` the candidate its FINAL chose, whose checks nothing recorded."""
 
     reported = ending.source is EndingSource.REPORT
     recorded = None
     if ending.source in (EndingSource.CLOSE_PHASE, EndingSource.SESSION_STOP):
-        recorded = {"stop_reason": ending.stop_reason.value, "error": ending.error, "source": ending.source.value}
+        recorded = {"stop_reason": ending.stop_reason.value, "error": ending.error}
     return {
         "at": now,
         "by": encode(code_version()),
         "session_written_by": encode(manifest.code_version),
         "breakdown": str(layout.reports / FILENAME),
+        ENDING_SOURCE: ending.source.value,
         "recorded": recorded,
         "unreported_final_choice": None if reported else _logged_choice(read_jsonl(layout.decisions)),
     }
@@ -212,8 +230,9 @@ def _logged_choice(decisions: list[dict[str, object]]) -> object:
     """The candidate the last FINAL decision of ``decisions`` chose, ``None`` when FINAL did not run or chose none."""
 
     for row in reversed(decisions):
-        if row["kind"] == DecisionKind.FINAL.value and isinstance(row["detail"], Mapping):
-            return row["detail"].get("chosen")
+        detail = row.get("detail")
+        if row.get("kind") == DecisionKind.FINAL.value and isinstance(detail, Mapping):
+            return detail.get("chosen")
     return None
 
 
@@ -222,17 +241,18 @@ def _rebuilt_markdown(rebuilt: Mapping[str, object], now: float) -> str:
         "",
         "## Rebuilt offline",
         "",
-        f"Rebuilt from the session directory at {epoch_iso(now)}; no FINAL ran and none of CLOSE's exports was made.",
+        f"Rebuilt from the session directory at {epoch_iso(now)}; the rebuild ran no FINAL and made none of CLOSE's exports.",
         f"Rebuilt by: {json.dumps(rebuilt['by'], sort_keys=True)}",
         f"Session written by: {json.dumps(rebuilt['session_written_by'], sort_keys=True)}",
         f"Breakdown: {rebuilt['breakdown']}",
     ]
     if rebuilt["recorded"] is not None:
-        lines.append(f"Ending the decision log records: {json.dumps(rebuilt['recorded'], sort_keys=True)}")
+        recorded = json.dumps(rebuilt["recorded"], sort_keys=True)
+        lines.append(f"Stop the decision log records ({rebuilt[ENDING_SOURCE]}): {recorded}")
     if rebuilt["unreported_final_choice"] is not None:
         choice = json.dumps(rebuilt["unreported_final_choice"], sort_keys=True)
         lines.append(f"FINAL chose, with no report of its checks: {choice}")
     return "\n".join(lines) + "\n"
 
 
-__all__ = ["NOT_MADE", "REBUILD_READER", "REBUILT", "RebuiltReports", "rebuild"]
+__all__ = ["ENDING_SOURCE", "NOT_MADE", "REBUILD_READER", "REBUILT", "RebuiltReports", "rebuild"]

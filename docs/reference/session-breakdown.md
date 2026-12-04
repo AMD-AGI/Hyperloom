@@ -800,7 +800,7 @@ ended, the same command, or `hyperloom-multibranch rebuild-reports`, rebuilds
 it from the session directory with the builder CLOSE uses. A rebuilt
 breakdown differs from CLOSE's in that `close.kb_write_back` and every step
 of `close.knowledge` are `skipped` with the reason
-`rebuilt offline from the session directory: CLOSE's exports were not made`,
+`rebuilt offline from the session directory: the outcome of CLOSE's exports was not recorded`,
 `metadata.session.image` and `node_name` are `null`, `close.final` and
 `close.selection` are empty unless a report recorded FINAL's choice, and
 `exported_at_utc` is the time of the rebuild. See
