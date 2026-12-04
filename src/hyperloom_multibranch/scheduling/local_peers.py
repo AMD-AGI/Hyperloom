@@ -57,7 +57,7 @@ from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom_common import gpu_card
 from hyperloom_common.amd_smi import AmdSmiError
 from hyperloom_common.gpu_card import GpuCard
-from hyperloom_multibranch.contracts.llm_prices import price_of
+from hyperloom_common.llm.llm_prices import price_of
 from hyperloom_multibranch.contracts.blackboard import Role, Writer
 from hyperloom_multibranch.contracts.blackboard.interfaces import BranchLogStore, CommitQuery
 from hyperloom_multibranch.contracts.repo import ExperimentRepo

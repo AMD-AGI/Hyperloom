@@ -11,10 +11,13 @@ Two kinds of data come out of here:
   In replay a stream releases an item once the virtual clock passes its time,
   so a backward scrub shrinks the released prefix and the client gets a reset.
 * **Views** are recomputed at the clock on every request (run info, tasks with
-  health, the harness graph, timeline bars and phase bands, badges).
+  health, the harness graph, timeline bars and phase bands, badges, token
+  consumption).
 
 Nothing here writes into the session directory, and every payload is
-redacted before it leaves the process.
+redacted before it leaves the process. The token timeline file
+(:mod:`hyperloom.inspector.tokens`) is written outside it. Tokens are always
+counted and priced by the built-in price sheet (:mod:`hyperloom.inspector.price_sheet`).
 """
 
 from __future__ import annotations
@@ -24,7 +27,6 @@ import contextlib
 import json
 import logging
 import os
-import re
 import socket
 import threading
 import time
@@ -39,6 +41,7 @@ from hyperloom.inference_optimizer.session.session_paths import (
     manifest_path,
     optimizer_lock_path,
     pod_history_path,
+    runs_dir,
     runs_root,
     sbd_v6_timeline_dir,
     session_failures_dir,
@@ -66,11 +69,12 @@ from hyperloom.inspector.collectors import (
 )
 from hyperloom.inspector.history import MetricsHistory
 from hyperloom.inspector.redact import redact
+from hyperloom.inspector.tokens import TokenTracker
 
 log = logging.getLogger(__name__)
 
 _METRICS_STREAM = "metrics"
-STREAMS = ("event", "llm_call", "journal", _METRICS_STREAM)
+STREAMS = ("event", "llm_call", "journal", _METRICS_STREAM, "benchmark")
 # The task kind and state the watcher looks for.
 _BASELINE_KIND = "baseline"
 _RUNNING_STATE = "running"
@@ -78,6 +82,7 @@ _TS_KEYS = ("ts_unix", "ts", "recorded_unix", "completed_at", "started_at", "sta
 _METRIC_SAMPLES = 4000
 _METRIC_EVERY_SEC = 5.0
 _INDEX_EVERY_SEC = 10.0
+_BENCH_EVERY_SEC = 10.0
 _ACTIVE_SEC = 600.0
 
 
@@ -193,9 +198,11 @@ class Watcher:
         session_dir: Path,
         options: WatchOptions | None = None,
         history: MetricsHistory | None = None,
+        tokens: TokenTracker | None = None,
     ) -> None:
         options = options or WatchOptions()
         self.session_dir = Path(session_dir)
+        self.tokens = tokens if tokens is not None else TokenTracker(self.session_dir)
         self.clock = Clock(replay=options.replay, speed=options.speed)
         self.poll_sec = options.poll_sec
         self.stall_after_sec = options.stall_after_sec
@@ -207,6 +214,7 @@ class Watcher:
         self.db = CoordinatorDb(db_path)
         self._llm_tail = JsonlTail(llm_calls_path(self.session_dir))
         self._timeline_files = ChangedFiles(sbd_v6_timeline_dir(self.session_dir), "*.json")
+        self._benchmarks = ChangedFiles(runs_root(self.session_dir), "*/*/**/inferencex_result.json")
         self.state: dict = {}
         self.manifest: dict = {}
         self.pod_history: list[dict] = []
@@ -216,8 +224,10 @@ class Watcher:
         self.timeline: dict[str, dict] = {}
         self.watcher_error: str | None = None
         self.journal_seen = 0
+        self._baselines: set[str] = set()
         self.artifact_index = artifacts_mod.ArtifactIndex()
         self._last_index = 0.0
+        self._last_bench = 0.0
         self._last_sample = 0.0
         self.history = history
         self.gpu_problem: str | None = None
@@ -236,6 +246,8 @@ class Watcher:
 
     def stop(self) -> None:
         self._stop.set()
+        with self.lock:
+            self.tokens.save(force=True)
 
     def _run(self) -> None:
         while not self._stop.wait(self.poll_sec):
@@ -259,6 +271,7 @@ class Watcher:
         with self.lock:
             changed = self._poll_files()
             changed |= self._poll_db()
+            changed |= self._poll_tokens()
             if self.sample_metrics:
                 changed |= self._sample_metrics()
             now = time.monotonic()
@@ -281,12 +294,41 @@ class Watcher:
             self.pod_history, changed = history, True
         for rec in self._llm_tail.read_new():
             self.streams["llm_call"].add(rec, item_time(rec))
+            self.tokens.add_ledger(rec)
             changed = True
         for path, rec in self._timeline_files.read_changed():
             if isinstance(rec, dict):
                 self.timeline[path.name] = rec
                 changed = True
+                point = derive.baseline_point(rec, parse_ts, self._baseline_raw)
+                if point is not None and point["task_id"] not in self._baselines:
+                    self._baselines.add(point["task_id"])
+                    self.streams["benchmark"].add(point, point["ts"])
         changed |= self._poll_journal()
+        changed |= self._poll_benchmarks()
+        return changed
+
+    def _baseline_raw(self, task_id: str) -> Any:
+        """The baseline's measured-round result file, which has the percentiles its timeline record lacks."""
+        try:
+            runs = runs_dir(self.session_dir, _BASELINE_KIND, task_id)
+        except ValueError:  # an id that is not one directory name under runs/baseline
+            return None
+        path = next(iter(sorted(runs.glob("measure_round/*/inferencex_result.json"))), None)
+        return read_json(path) if path else None
+
+    def _poll_benchmarks(self) -> bool:
+        """Benchmark result files under ``runs/``; the walk is throttled because that tree can be large."""
+        now = time.monotonic()
+        if self._last_bench and now - self._last_bench < _BENCH_EVERY_SEC:
+            return False
+        self._last_bench = now
+        changed = False
+        for path, raw in self._benchmarks.read_changed():
+            point = derive.benchmark_point(path.relative_to(self._benchmarks.root).parts, raw, newest_mtime(path))
+            if point is not None:
+                self.streams["benchmark"].add(point, point["ts"])
+                changed = True
         return changed
 
     def _poll_journal(self) -> bool:
@@ -319,6 +361,12 @@ class Watcher:
             found = ((t["task_id"], derive.recorded_result(t["history"], parse_ts)) for t in tasks)
             self.results = {task_id: r for task_id, r in found if r is not None}
         return changed or self.db.error != error
+
+    def _poll_tokens(self) -> bool:
+        """Running specialists' new turns, then the timeline file (throttled)."""
+        changed = self.tokens.poll(self.tasks, self.state.get("phase_history"))
+        self.tokens.save()
+        return changed
 
     def _sample_metrics(self) -> bool:
         """Memory and GPU use of this machine, every few seconds; none while the optimizer is known to run on another
@@ -358,9 +406,11 @@ class Watcher:
         self.clock.set_range(start, last if last is not None else start)
 
     def _last_activity(self) -> float | None:
-        """The run's last recorded activity: its streams but resources, and its tasks' updates."""
+        """The run's last recorded activity: its streams but resources, its tasks' updates, and its token events,
+        as a specialist's log can go on after the coordinator stops."""
         ends = [s.times[-1] for name, s in self.streams.items() if s.times and name != _METRICS_STREAM]
         ends += [t for t in (parse_ts(x.get("updated_at")) for x in self.tasks) if t is not None]
+        ends += [e["t"] for e in self.tokens.events()[-1:]]
         return max(ends, default=None)
 
     # ----- views ---------------------------------------------------------------------------------------------
@@ -456,10 +506,12 @@ class Watcher:
         """state.json summary; in replay, rolled back to *clock*.
 
         state.json holds each field's last value only. In replay, phase, budget used and best throughput are
-        worked out for the clock; the baseline, the stop and the validated gain appear once the clock passes them;
+        worked out for the clock; the baseline (its accuracy too), the stop, the validated gain and each variant's
+        accuracy appear once the clock passes them;
         tick and crash count, which have no history, are left out.
         """
         summary = derive.state_summary(self.state)
+        summary["accuracy"] = derive.accuracy_results(self.state, parse_ts)
         summary["failures_count"] = self._failures_by(clock if self.clock.replay else None)
         if not self.clock.replay:
             summary["current_best"] = self._best_at(summary.get("current_best") or {}, None)
@@ -480,8 +532,10 @@ class Watcher:
         start, used = parse_ts(summary.get("start_ts")), summary.get("elapsed_charged_sec")
         if start is not None and isinstance(used, (int, float)):
             summary["elapsed_charged_sec"] = max(0.0, min(float(used), clock - start))
+        accuracy = summary["accuracy"]
+        accuracy["variants"] = [v for v in accuracy["variants"] if v["t"] is not None and v["t"] <= clock]
         if not self._baseline_by(clock):
-            summary["baseline_tput"] = None
+            summary["baseline_tput"] = accuracy["baseline"] = None
         stop = parse_ts(summary.get("stop_ts"))
         if stop is None or stop > clock:
             summary["stop_ts"] = summary["stop_reason"] = summary["cumulative_gain_validated"] = None
@@ -572,6 +626,7 @@ class Watcher:
                 "graph": graph.build_graph(tasks, events, calls, artifacts),
                 "timeline": self.timeline_view(tasks, clock),
                 "llm": derive.llm_summary(calls),
+                "tokens": self.tokens.view(clock, *self._token_window(clock)),
                 "badges": self._error_badges() + derive.health_badges(summary, tasks, memory),
                 "artifact_count": len(artifacts),
                 "artifacts_cut_at": artifacts_mod.MAX_FILES if self.artifact_index.truncated else None,
@@ -591,14 +646,27 @@ class Watcher:
             badges.append({"level": "warn", "text": f"GPU metrics unavailable: {self.gpu_problem}"})
         return badges
 
+    def _token_window(self, clock: float) -> tuple[float | None, float | None, float | None]:
+        """(cut-off, chart start, chart end). Replay cuts at the clock. Live shows everything from the session
+        start, up to now while the run is active, else up to its last activity."""
+        if self.clock.replay:
+            return clock, self.clock.start, clock
+        end = self._run_end(clock)
+        return None, parse_ts(self.state.get("start_ts")), clock if end is None else end
+
     def _run_end(self, clock: float) -> float | None:
         """Live, the run's last activity once it has gone quiet (its optimizer not known to be alive, and nothing new
         for ``_ACTIVE_SEC``); None while it is active, and in replay."""
         if self.clock.replay:
             return None
-        last = self._last_activity()
+        last = max((t for t in (self._last_activity(), self.tokens.latest_write()) if t is not None), default=None)
         active = self.optimizer_status().get("alive") or last is None or clock - last < _ACTIVE_SEC
         return None if active else last
+
+    def token_document(self) -> dict:
+        """The token timeline document (as saved to the token file), up to the clock in replay; redacted."""
+        with self.lock:
+            return redact(self.tokens.document(self._token_window(self.clock.now())[0]))
 
     def delta(self, cursors: dict[str, int]) -> dict:
         """Stream items released since *cursors*; ``reset`` when the clock moved back past one."""
@@ -684,15 +752,17 @@ def _conversation_matches(rec: dict, call_id: str, task_id: str, turn: str) -> b
 
 
 def _unit_dirs(base: Path, label: str) -> list[Path]:
-    """The directories directly below a task's *base* that hold unit *label*'s logs: a variant's slot,
-    ``v<NN>_<variant_slug(label)>`` with two or more digits as ``{index:02d}`` writes them, matched whole so variant
-    ``tp2`` does not take ``x_tp2``'s slot, and a baseline round's ``<label>_round``."""
-    slot = re.compile(rf"v\d{{2,}}_{re.escape(variant_slug(label))}")
+    """The directories directly below a task's *base* that hold unit *label*'s logs: a variant's slot, whose slug
+    (:func:`derive.variant_slot_slug`) is ``variant_slug(label)`` whole, so variant ``tp2`` does not take ``x_tp2``'s
+    slot, and a baseline round's ``<label>_round``."""
+    slug = variant_slug(label)
     try:
         children = list(base.iterdir())
     except FileNotFoundError:
         return []
-    return [d for d in children if d.is_dir() and (slot.fullmatch(d.name) or d.name == f"{label}_round")]
+    return [
+        d for d in children if d.is_dir() and (derive.variant_slot_slug(d.name) == slug or d.name == f"{label}_round")
+    ]
 
 
 def _read_jsonl(path: Path) -> list[dict]:
