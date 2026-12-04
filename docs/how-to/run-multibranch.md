@@ -22,6 +22,10 @@ hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type
 
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts.
 
+A session repairs nothing: one whose PRELUDE baseline cannot boot ends there. `hyperloom enablement` establishes
+and, when needed, repairs the baseline of a model on its own and leaves a handover directory with the launch that
+worked; see [Operations](../reference/operations.md#hyperloom-enablement).
+
 ## Environment
 
 Every variable below is checked before anything is created: a missing or malformed one fails the command with no

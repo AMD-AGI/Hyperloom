@@ -172,6 +172,17 @@ verdict. `enablement.handover_dir` in `state.json` names it, and
 session reads. See
 [The handover](../conceptual/optimization-loop.md#the-handover).
 
+### Optional: bring a model up with `hyperloom enablement`
+
+`hyperloom enablement` is a new command: the baseline and the enablement lane
+of `hyperloom optimize` without any optimization, ending on the handover
+directory. It takes a subset of the `optimize` flags and has its own exit
+codes (0 enabled, 1 not enabled, 2 usage or multi-node, 3 session lock held,
+5 enabled with a runtime or native build the handover does not carry); see
+[Operations](operations.md#hyperloom-enablement). `hyperloom optimize
+--enablement` and its exit codes are unchanged. A handover's
+`verdict.origin` can now read `none`, for a baseline that needed no repair.
+
 ### Recommended: drop `HYPERLOOM_SHORT_PROMPTS`; the short-prompt consistency check is removed
 
 No test runs the short-prompt check any more. What it wrote is gone, and

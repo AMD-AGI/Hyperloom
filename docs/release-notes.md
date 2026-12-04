@@ -22,6 +22,21 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **`hyperloom enablement` brings a model up without optimizing it.** The
+  new command runs the baseline and, when it does not boot or misses its
+  accuracy floor, the enablement lane, then stops: no optimization phase,
+  warm replay, research scout, static recon, Recipe KB or concurrency sweep.
+  It takes a subset of the `hyperloom optimize` flags (any other exits 2) and
+  is refused on a multi-node cluster. Every run that reaches its end leaves
+  `reports/enablement/handover/` and prints its path and verdict, including a
+  baseline that needed no repair (`verdict.origin` is then `none`) and a
+  session that stopped without a baseline. Exit codes: 0 enabled, 1 not
+  enabled or interrupted, 2 usage, 3 session lock held, 5 enabled with a
+  framework runtime or native build the handover does not carry. The
+  Coordinator still drives the session, and `hyperloom optimize --enablement`
+  is unchanged. See
+  [Operations](reference/operations.md#hyperloom-enablement).
+
 - **An enablement leaves a handover directory.** When the enablement lane of
   `hyperloom optimize` ends, the session writes
   `reports/enablement/handover/`: `handover.json` (schema
