@@ -148,6 +148,50 @@ revalidation window is closed, and all in-flight enablement work is drained.
 It exits terminally on `server_argv_invalid`, `environment_fault`, or
 `enablement_attempts_exhausted` (eight consecutive failed rounds).
 
+### The handover
+
+When the lane ends it writes a handover directory,
+`reports/enablement/handover/`, for a later session to continue from. It is
+written once the repaired baseline has been measured (the revalidation after a
+KEEP, or the baseline that anchored a boot-origin lane), and when the lane
+stops the run on `environment_fault` or `enablement_attempts_exhausted`. A
+session whose baseline booted on the first attempt never opens the lane and
+writes none.
+
+`handover.json` (schema `hyperloom-enablement-handover/1`) names every other
+file of the directory by its sha256 and has four parts:
+
+| Part | What it holds |
+|------|---------------|
+| `launch` | The digest of `base_launch.json` beside it: a `hyperloom-base-launch/1` record of the launch the repaired baseline was measured with, taken from that round's `launch.json` (the session's base with the flags and environment the repair changed, without the round's own guard, runner and profiler layers). It is accepted as a `--reference-script`. Its `source` still names the launch before the repair, and a warning in the record says so. |
+| `components` | Per component, the kept source patches in the order they were applied, under `patch/<component>/`, renamed to paths relative to the component's upstream repository. `applied_in_place` is `true`: the patches stay applied in the environment the session ran in. `base_commit` is the commit the component's tree was pinned at when the session started (empty for a tree that is no git checkout) and `dist_version` the installed distribution's version. |
+| `environment` | `setup.sh` with the setup commands that ran in place, and the sha256 of each; the whole files the repair installed, under `files/`, each with the file it replaced when one was archived; and the interpreter and distributions the repaired server saw, with the versions the setup commands changed. |
+| `verdict` | Whether the combo was enabled, what opened the lane (`boot` or `eval`), the baseline throughput, the accuracy score and floor, the stop reason of a lane that did not enable it, and `rebuild`. |
+
+`unexpressed` lists what the measured environment had that the handover does
+not carry, in the vocabulary a recipe's `unexpressed` uses:
+
+| Entry | Meaning |
+|-------|---------|
+| `patch:<file>` | A kept patch that no component's layout places, that spans two components, or that the round archive does not hold. |
+| `setup_commands:<sha256>` | A setup command that is no plain package installation, or that holds a credential; the command is not written anywhere in the handover. |
+| `kept_artifacts:<target>` | An installed file the round archive holds no copy of (over the 2 MB archive limit). |
+| `active_runtime` | The repair provisioned another framework runtime beside the image's, or a targeted native build succeeded. |
+| `environment_closure`, `environment_closure:changed` | The server's interpreter could not be read; or setup commands ran and no reading from before them exists to compare with. |
+| `launch_env:<NAME>` | The measured launch set a variable no frozen base may carry (a loader or path variable); it is left out of `base_launch.json`. |
+
+`verdict.rebuild` is `from_handover` when nothing ran in place and nothing is
+unexpressed, `unverified` when setup commands ran or files were installed (the
+handover carries them, but no clean host has replayed them), and `no` when
+anything is unexpressed or the combo was not enabled. A lane that did not
+enable the combo leaves `handover.json` alone, with its identity and verdict.
+
+The lane's verdict does not depend on the handover. `enablement.handover_dir`
+in `state.json` names the directory once it is written; when it cannot be
+written (the baseline round left no `launch.json`, or the measured launch
+holds a credential outside its environment), `enablement.handover_error` says
+why and the session carries on.
+
 Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
 

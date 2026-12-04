@@ -22,6 +22,21 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **An enablement leaves a handover directory.** When the enablement lane of
+  `hyperloom optimize` ends, the session writes
+  `reports/enablement/handover/`: `handover.json` (schema
+  `hyperloom-enablement-handover/1`) names by sha256 a `base_launch.json`
+  holding the launch the repaired baseline was measured with (accepted as a
+  `--reference-script`), the kept source patches per component relative to
+  each upstream repository, the setup commands and installed files, and the
+  verdict. What the handover does not carry (a patch outside every component,
+  a setup command that is no plain install or holds a credential, a
+  provisioned runtime or native build) is listed under `unexpressed`, and
+  `verdict.rebuild` is then `no`. `enablement.handover_dir` and
+  `enablement.handover_error` in `state.json` report the outcome; no flag,
+  default or exit code changes. See
+  [The handover](conceptual/optimization-loop.md#the-handover).
+
 - **Hyperloom's own trace digest analyses every profile; TraceLens is
   optional.** No session needs TraceLens, and no profile round patches the
   framework. The digest reads the profile's trace in process, with no model,

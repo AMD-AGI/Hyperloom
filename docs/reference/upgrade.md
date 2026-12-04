@@ -159,6 +159,19 @@ round's patches are under `reports/enablement/<task_id>/patches`,
 configuration. The other keys the event drops are listed under Versioning in
 [`session_breakdown.json` integration in Hyperloom](session-breakdown.md).
 
+### Optional: read an enablement's result from its handover directory
+
+A session whose enablement lane ended now writes
+`reports/enablement/handover/`: `handover.json` (schema
+`hyperloom-enablement-handover/1`) with the launch the repaired baseline was
+measured with (`base_launch.json`, usable as a `--reference-script`), the kept
+source patches by component, the setup commands and installed files, and the
+verdict. `enablement.handover_dir` in `state.json` names it, and
+`enablement.handover_error` says why none was written. The `enablement` keys of
+`state.json` named above are unchanged; the handover is the form another
+session reads. See
+[The handover](../conceptual/optimization-loop.md#the-handover).
+
 ### Required: TraceLens is no longer the trace analysis
 
 Hyperloom's own trace digest now reads the profile's trace in process, with no
