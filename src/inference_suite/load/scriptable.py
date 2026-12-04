@@ -44,9 +44,10 @@ from inference_suite.runtime.watch import RoundGate, Stop, wait_child
 SCRIPTS_DIR = Path(__file__).with_name("scripts")
 _SCRIPT_SUFFIX = ".sh"
 _WHAT = "the scriptable script"
-#: The variables naming a profile round's trace dir: each framework's that a script running it reads.
+#: The variables naming a profile round's trace dir: each framework's that a script running it reads, every one a
+#: name of the round's contract with the script (a ``ValueError`` here when one is not).
 _PROFILER_DIR_ENVS = frozenset(
-    profiler.script_dir_env
+    ScriptableRunEnv(profiler.script_dir_env)
     for profiler in (framework_facts(framework).profiler for framework in Framework)
     if profiler is not None and profiler.script_dir_env
 )
@@ -148,7 +149,7 @@ def script_env(workload: ScriptableWorkload, server: ServerConfig, layout: RunLa
     if profile:
         trace_dir = str(layout.profile_torch_trace)
         scoped[ScriptableRunEnv.PROFILE] = "1"
-        scoped.update({name: trace_dir for name in ScriptableRunEnv if name.value in _PROFILER_DIR_ENVS})
+        scoped.update({name: trace_dir for name in ScriptableRunEnv if name in _PROFILER_DIR_ENVS})
     return {**params, **{name.value: value for name, value in scoped.items()}}
 
 
