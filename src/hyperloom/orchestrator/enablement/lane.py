@@ -418,7 +418,7 @@ class EnablementLane(CoordinatorCollaborator):
         state = self.shared_state
         try:
             directory = await offload(write, deadline=Deadline.after(_HANDOVER_BUDGET_SEC), label="enablement handover")
-        except Exception as exc:  # isolation boundary: the handover of a lane that has already ended
+        except (OSError, ValueError) as exc:
             log.exception("ENABLEMENT: the handover was not written")
             state.enablement.record_handover_failure(f"{type(exc).__name__}: {exc}")
         else:
