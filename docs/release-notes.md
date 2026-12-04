@@ -22,6 +22,30 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **The Experience KB is the standalone Hyperloom-KB's, and gains Distills.**
+  `src/hyperloom_kb` is a copy of the Hyperloom-KB repository at the commit
+  `scripts/hyperloom_kb_upstream.toml` pins, made by
+  `scripts/sync_hyperloom_kb.py`; a change to it is made in Hyperloom-KB first.
+  The KernelForge declaration and mapping stay Hyperloom's. With the copy:
+  - `hyperloom-kb distill` explores a schema's Experiences and writes, reads,
+    keeps current and syncs Distills, claims about a group of Experiences kept
+    with that group as their evidence; the `hyperloom-kb-distill` skill is
+    installed beside `hyperloom-kb`.
+  - `hyperloom-kb list` and `export` take a scope, and name pulled records and
+    a label's state; the service lists every schema and names an unregistered
+    one.
+  - **Upgrade note:** the first time a workspace's service starts on its KB
+    home, the database moves from schema version 1 to 2, and an older Hyperloom
+    then refuses it (`the database is at schema version 2, newer than this
+    code's 1`). Upgrade every Hyperloom that shares a KB home together.
+  - Read and list summaries no longer carry each Experience's `identity`.
+  - The `hyperloom-sbd-v6` mapping no longer skips a session that sent a prompt
+    dataset: its Experiences are published under the identity of random
+    prompts, which names `isl` and `osl`, and a read groups them with the
+    Experiences measured on random prompts.
+  - `RemoteClient.read` and `RemoteExperienceKB.begin` take keywords again:
+    `ReadQuery`, `ExperienceStart`, `ResultShape` and `GatewayPlannerBackend`
+    are no longer exported.
 - **A multi-branch session can run on the DeepSeek Harness.**
   `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
   it ignored: `claude` or `codex` pins the specialists' CLI instead of the
@@ -817,16 +841,16 @@ it.
   serving; one serving with other settings is not restarted
   (`experience_kb_service ensure --no-restart`). Before, a session read and
   wrote no Experience KB, whatever the environment named.
-- **The Experience KB service plans reads through Hyperloom's gateway
-  clients.** Its planner calls the Anthropic gateway when it has a key, else
-  the OpenAI one, with the clients the rest of Hyperloom uses: their custom
-  headers (`ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS`), connect
-  retries and usage ledger, and it asks for the plan as JSON text instead of
-  forcing a tool call. The model is `LOCAL_KB_PLANNER_MODEL`, else
-  `CLAUDE_MODEL` (or `CODEX_MODEL`), else the backend's default;
-  `ANTHROPIC_MODEL` no longer names it. Before, every read failed on an AMD
-  gateway, which refuses a call without its subscription header and a forced
-  tool choice, and an OpenAI-only workspace planned no reads.
+- **The Experience KB service plans reads through an Anthropic gateway that
+  wants its own headers.** Its planner sends each `Name: value` line of
+  `ANTHROPIC_CUSTOM_HEADERS` with every request, beside the key in
+  `x-api-key`, and lets the model call its one tool instead of forcing it. A
+  `${VAR}` reference in `ANTHROPIC_CUSTOM_HEADERS` is sent as written, not
+  expanded. The model is `LOCAL_KB_PLANNER_MODEL`, else `CLAUDE_MODEL`, else
+  `ANTHROPIC_MODEL`, else `claude-sonnet-5-5`. A workspace with only an OpenAI
+  key plans no reads, and the planner's calls are not in Hyperloom's usage
+  ledger. Before, every read failed on an AMD gateway, which refuses a call
+  without its subscription header and a forced tool choice.
 - **The EXPLORE screen pre-filter is removed.** The opt-in reduced-GPU probe
   that 1.2.0 added behind `HYPERLOOM_EXPLORE_SCREEN=1` is gone: on the one grid
   it was measured against, the order of variants did not transfer to fewer
