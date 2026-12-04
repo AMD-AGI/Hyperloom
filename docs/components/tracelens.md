@@ -20,12 +20,14 @@ Hyperloom analyses its profile traces with its own trace digest (see
 session needs TraceLens. With `HYPERLOOM_TRACELENS_REPORT=1`, install.sh clones
 TraceLens (`TRACELENS_ROOT`), and every digest, in a single-branch or a
 multi-branch session, also starts TraceLens's analysis of the same rank trace
-in the background (`src/hyperloom/orchestrator/trace_analysis/tracelens/`, its
-no-model route). The report lands in `tracelens/` beside the digest's files,
-with its outcome in `tracelens/status.json`. It is reference material for a
-person or a model reading the digest: no decision reads it, and a report still
+in the background (`src/hyperloom/orchestrator/trace_analysis/tracelens/`). A
+single-branch report takes TraceLens's `agent` route by default, as the
+analysis did before the digest, and writes the `analysis.md` GEAK's profiler
+reads; a multi-branch report takes the no-model route. The report lands in
+`tracelens/` beside the digest's files, with its outcome in
+`tracelens/status.json`. No Hyperloom decision reads it, and a report still
 running after an hour is stopped. See
-[Environment variables](../reference/environment-variables.md).
+[Optional TraceLens report](../reference/environment-variables/env-vars-tracelens-report.md).
 
 ## TraceLens documentation
 

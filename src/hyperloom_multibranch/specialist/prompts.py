@@ -230,9 +230,9 @@ instead. To profile: \
 submit_test with kind "profile", purpose "profile", your head as the parent commit and no delta. A profile refused \
 as profile_exists names the one already queued, running or measured on that commit, maybe another branch's: \
 wait_test on it rather than profiling again. Once the profile succeeded, start_analysis with tool "trace" and that test's id as profile_request_id reports each operator's share through \
-poll_inbox; its digest (digest_md_path) lists each phase's hot kernels with the module, host op and shapes that launched them \
-and how far a GEMM is from the card's compute or memory bound: a kernel far below its bound is one a kernel change can gain on. \
-When the digest warns, the raw trace it names holds what it lacks: read it yourself, any way you need. When a second tracer \
+poll_inbox; its result (analysis_result) carries the digest, which lists each phase's hot kernels with the module, host op and \
+shapes that launched them and how far a GEMM is from the card's compute or memory bound: a kernel far below its bound is one \
+a kernel change can gain on. When the digest warns, the raw trace it names holds what it lacks, where your sandbox shows it. When a second tracer \
 traced the profile, the result also names module_shares_path, a table of decode and prefill GPU time per module with \
 graph-replayed kernels attributed, which you may read. When start_analysis lists upstream_pr_search, search with tool "upstream_pr_search" (params repo_url and \
 keywords) before you write a source or kernel change: an upstream PR that already does it is the patch to start from. \

@@ -412,7 +412,7 @@ def _markdown(digest: TraceDigest) -> str:
         *(f"- Warning ({warning.code}): {warning.message}" for warning in digest.warnings),
     ]
     if digest.warnings:
-        lines += ["", "What this digest lacks, the raw trace above holds: read it yourself, any way you need."]
+        lines += ["", "What this digest lacks, the raw trace above holds."]
     for name, phase in digest.phases.items():
         lines += [
             "",

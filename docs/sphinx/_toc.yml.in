@@ -141,6 +141,10 @@ subtrees:
         title: Reactor budgets
       - file: reference/environment-variables/env-vars-tracelens-report.md
         title: Optional TraceLens report
+      - file: reference/environment-variables/env-vars-tracelens-route.md
+        title: TraceLens analysis route
+      - file: reference/environment-variables/env-vars-tracelens-budgets.md
+        title: TraceLens analysis budgets
       - file: reference/environment-variables/env-vars-framework-discovery.md
         title: Framework / source-tree discovery
       - file: reference/environment-variables/env-vars-targeted-builds.md

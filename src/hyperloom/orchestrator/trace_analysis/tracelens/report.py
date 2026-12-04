@@ -4,11 +4,12 @@
 """An optional TraceLens report beside a trace digest.
 
 With :data:`TRACELENS_REPORT_ENV` true, the rank trace a digest read is also given to the TraceLens analysis this package
-keeps (:mod:`.tracelens_analysis`, its no-model ``non-llm`` route, with the digest's graph-capture folder), in the
-background, into :data:`REPORT_DIR` beside the digest's files. The report is reference material for a person or a model
-reading the digest: nothing decides on it, and the analysis that starts it does not wait for it. It runs the arch
-microbenchmark on no card, since the session's benchmark rounds hold them, so its roofline reads the bundled arch spec or
-the vendor peaks.
+keeps (:mod:`.tracelens_analysis`, with the digest's graph-capture folder), in the background, into :data:`REPORT_DIR`
+beside the digest's files. Its route is the caller's: the single-branch analysis takes :data:`ROUTE_ENV`, ``agent``
+unless set (TraceLens's skill under the session's model, which writes ``analysis.md``, the prior GEAK's profiler reads),
+and the multi-branch ``trace`` tool takes ``non-llm``. Nothing in Hyperloom decides on the report, and the analysis that
+starts it does not wait for it. It runs the arch microbenchmark on no card, since the session's benchmark rounds hold
+them, so its roofline reads the bundled arch spec or the vendor peaks.
 
 The report runs as ``python -m`` this module in its own session, at the lowest CPU priority since it shares the host with
 benchmark rounds. That process alone writes :data:`STATUS_FILE`: ``running`` with its ``pid`` when it starts, then
@@ -23,15 +24,21 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from hyperloom.inference_optimizer.session import paths
+from hyperloom.inference_optimizer.trace.trajectory_trace import inherited_scope_fields
 from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import Workload
 from hyperloom_common.env import env_flag
 from hyperloom_common.gpu_card import board_label, session_card
 from hyperloom_common.io import atomic_write_json
 
+from .analysis_route import AnalysisRoute
+
 TRACELENS_REPORT_ENV = "HYPERLOOM_TRACELENS_REPORT"
+#: The single-branch report's route; unset is ``agent``.
+ROUTE_ENV = "HYPERLOOM_TRACE_ANALYSIS_ROUTE"
 TIMEOUT_SEC = 3600
 REPORT_DIR = "tracelens"
 STATUS_FILE = "status.json"
@@ -41,24 +48,50 @@ RUNNING, SUCCEEDED, TIMED_OUT, FAILED = "running", "succeeded", "timed_out", "fa
 _LOWEST_PRIORITY = 19
 
 
+@dataclass(frozen=True)
+class ReportRequest:
+    """What one report reads: the rank trace and graph captures the digest read, the workload it split them for, and the
+    session's framework and model, which the ``agent`` route tells TraceLens's skill."""
+
+    trace: Path
+    capture: Path | None
+    workload: Workload | None
+    framework: str = ""
+    model_name: str = ""
+
+
 def _write_status(report: Path, state: str, **fields: object) -> None:
     atomic_write_json(report / STATUS_FILE, {"state": state, **fields})
 
 
-def _command(trace: Path, capture: Path | None, report: Path, platform: str, workload: Workload | None) -> list[str]:
-    command = [sys.executable, "-m", _ANALYSIS_MODULE, "--trace-input", str(trace), "--session-id", "report"]
-    command += ["--workspace-path", str(report), "--route", "non-llm", "--tracelens-root", str(paths.tracelens_root())]
+def _command(request: ReportRequest, report: Path, platform: str, route: str) -> list[str]:
+    command = [sys.executable, "-m", _ANALYSIS_MODULE, "--trace-input", str(request.trace), "--session-id", "report"]
+    command += ["--workspace-path", str(report), "--route", route, "--tracelens-root", str(paths.tracelens_root())]
     command += ["--target-platform", platform, "--arch-gpus", ""]
-    command += ["--capture-folder", str(capture)] if capture else []
+    # The agent route books its model requests onto this session's trajectory ledger.
+    for key, value in inherited_scope_fields().items():
+        command += [f"--trajectory-{key.replace('_', '-')}", str(value)]
+    for flag, value in (("--framework", request.framework), ("--model-name", request.model_name)):
+        command += [flag, value] if value else []
+    command += ["--capture-folder", str(request.capture)] if request.capture else []
+    workload = request.workload
     if workload is None:
         return command + ["--steady-state-mode", "generic"]
     return command + ["--split-llm-inference", "--split-conc", f"{workload.conc:g}", "--split-osl", f"{workload.osl:g}"]
 
 
-def _unmet(platform: str) -> str:
+def _unmet(platform: str, route: str) -> str:
+    if route not in {r.value for r in AnalysisRoute}:
+        # An unknown route is not taken as ``agent``: that could turn a no-model request into a paid model session.
+        return f"{ROUTE_ENV}={route!r} names no route: {', '.join(r.value for r in AnalysisRoute)}"
     if not paths.tracelens_root().is_dir():
         return f"no TraceLens checkout at {paths.tracelens_root()}: run assets/install.sh with {TRACELENS_REPORT_ENV}=1"
     return "" if platform else "the session published no GPU card, so the report has no target platform"
+
+
+def session_route() -> str:
+    """The single-branch report's route: :data:`ROUTE_ENV`, ``agent`` when unset."""
+    return os.environ.get(ROUTE_ENV, "").strip().lower() or AnalysisRoute.AGENT.value
 
 
 def report_enabled() -> bool:
@@ -66,15 +99,15 @@ def report_enabled() -> bool:
     return env_flag(TRACELENS_REPORT_ENV)
 
 
-def start_report(trace: Path, capture: Path | None, digest_dir: Path, workload: Workload | None) -> Path:
-    """Start the TraceLens report of ``trace`` (its graph captures ``capture``, split for ``workload`` when the digest
-    had one) into :data:`REPORT_DIR` under ``digest_dir``, and return that directory."""
+def start_report(request: ReportRequest, digest_dir: Path, route: str) -> Path:
+    """Start the TraceLens report of ``request`` on ``route`` into :data:`REPORT_DIR` under ``digest_dir``, and return
+    that directory."""
     report = digest_dir / REPORT_DIR
     report.mkdir(parents=True, exist_ok=True)
     card = session_card()
     platform = board_label(card.name) if card else ""
-    command = _command(trace, capture, report, platform, workload)
-    if error := _unmet(platform):
+    command = _command(request, report, platform, route)
+    if error := _unmet(platform, route):
         _write_status(report, FAILED, error=error, command=command)
         return report
     with (report / "tracelens.log").open("ab") as log:
@@ -112,6 +145,7 @@ if __name__ == "__main__":
 
 __all__ = [
     "FAILED",
+    "ROUTE_ENV",
     "REPORT_DIR",
     "RUNNING",
     "STATUS_FILE",
@@ -119,6 +153,8 @@ __all__ = [
     "TIMED_OUT",
     "TIMEOUT_SEC",
     "TRACELENS_REPORT_ENV",
+    "ReportRequest",
     "report_enabled",
+    "session_route",
     "start_report",
 ]

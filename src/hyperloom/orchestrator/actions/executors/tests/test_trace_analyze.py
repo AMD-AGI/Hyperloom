@@ -15,6 +15,8 @@ from hyperloom.orchestrator.actions.executors.trace_analyze import trace_analyze
 from hyperloom.orchestrator.kernel.gemm_shape_coverage import traced_gemm_shapes
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.tests._fixtures import MI355X_CARD, publish_card
+from hyperloom.orchestrator.trace_analysis.tracelens.report import ROUTE_ENV, STATUS_FILE
+from hyperloom.orchestrator.trace_analysis.tracelens.report import TRACELENS_REPORT_ENV as REPORT_ENV
 
 _GEMM = "Cijk_Alik_Bljk_BBS_BH_MT64x16x256_MI16x16x1_SN_K1"
 
@@ -88,3 +90,44 @@ def test_a_trace_input_with_no_gpu_kernel_is_a_failure_naming_why(tmp_path):
         "trace_without_gpu_kernels",
         [],
     )
+
+
+def _report_command(tmp_path: Path, monkeypatch, route: str | None) -> dict[str, Any]:
+    """The status the optional TraceLens report of a digested trace records, its checkout missing so it starts nothing."""
+    publish_card(monkeypatch, MI355X_CARD)
+    monkeypatch.setenv(REPORT_ENV, "1")
+    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "no-checkout"))
+    if route is None:
+        monkeypatch.delenv(ROUTE_ENV, raising=False)
+    else:
+        monkeypatch.setenv(ROUTE_ENV, route)
+    session = tmp_path / "session"
+    session.mkdir()
+    state = SharedState()
+    state.framework, state.model_name = "vllm", "Qwen3-8B"
+    state.save(session)
+
+    result = asyncio.run(trace_analyze_handler({"trace_input": str(_trace(tmp_path))}, session_dir=session))
+
+    return json.loads((Path(result["tracelens_report_dir"]) / STATUS_FILE).read_text())
+
+
+def test_the_tracelens_report_takes_the_agent_route_with_the_sessions_framework_and_model(tmp_path, monkeypatch):
+    """As the single-branch analysis ran TraceLens before: its skill writes the analysis.md GEAK's profiler reads."""
+    command = _report_command(tmp_path, monkeypatch, None)["command"]
+
+    assert command[command.index("--route") + 1] == "agent"
+    assert command[command.index("--framework") + 1] == "vllm"
+    assert command[command.index("--model-name") + 1] == "Qwen3-8B"
+
+
+def test_the_tracelens_report_takes_the_route_the_session_names(tmp_path, monkeypatch):
+    command = _report_command(tmp_path, monkeypatch, "non-llm")["command"]
+
+    assert command[command.index("--route") + 1] == "non-llm"
+
+
+def test_a_route_that_names_none_is_refused_rather_than_taken_as_agent(tmp_path, monkeypatch):
+    status = _report_command(tmp_path, monkeypatch, "llm")
+
+    assert status["state"] == "failed" and ROUTE_ENV in status["error"] and "no-checkout" not in status["error"]

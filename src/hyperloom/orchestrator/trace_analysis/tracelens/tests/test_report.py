@@ -27,7 +27,10 @@ def test_a_missing_checkout_is_recorded_as_failed_with_the_fix(tmp_path, monkeyp
     monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "no-checkout"))
 
     status = json.loads(
-        (tl.start_report(tmp_path / "trace.json.gz", None, tmp_path, None) / tl.STATUS_FILE).read_text()
+        (
+            tl.start_report(tl.ReportRequest(tmp_path / "trace.json.gz", None, None), tmp_path, "agent")
+            / tl.STATUS_FILE
+        ).read_text()
     )
 
     assert status["state"] == tl.FAILED and f"{tl.TRACELENS_REPORT_ENV}=1" in status["error"]

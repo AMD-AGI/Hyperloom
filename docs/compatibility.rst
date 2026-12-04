@@ -10,6 +10,10 @@ Hyperloom compatibility matrix
 
    <i class="fab fa-github"></i>
 
+.. |tracelens-github| raw:: html
+
+   <a href="https://github.com/AMD-AGI/TraceLens"><i class="fab fa-github"></i></a>
+
 .. |geak-github| raw:: html
 
    <a href="https://github.com/AMD-AGI/GEAK"><i class="fab fa-github"></i></a>
@@ -94,6 +98,15 @@ The following table lists the validated Hyperloom version and component combinat
 
 .. _TraceLens a601b9d: https://github.com/AMD-AGI/TraceLens/commit/a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65
 .. _GEAK 4.3.0: https://rocm.docs.amd.com/projects/geak/en/docs-4.3.0/
+
+.. note::
+
+   TraceLens does not have hard requirements for the GPU, ROCm version, or the OS; it has scripts to verify whether a trace is valid/parseable. TraceLens is:
+
+   - OS-independent and runs anywhere Python does.
+   - Not limited to MI300X/MI325X/MI355X; it's hardware-agnostic.
+
+   See the `TraceLens documentation <https://rocm.docs.amd.com/projects/tracelens/en/latest/reference/compatibility.html>`_ for more information.
 
 .. note::
 

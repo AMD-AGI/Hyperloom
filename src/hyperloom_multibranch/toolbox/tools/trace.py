@@ -7,11 +7,12 @@ It reads the rank trace that holds GPU kernels and the graph captures beside it,
 phase's op table with the module, host op and shapes of each kernel and a GEMM's roofline against the session card's
 vendor peaks, the timeline, how much of the trace it could label, and the op shares of a graded wave
 (:mod:`~hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix`), which the pointer carries (:mod:`~.op_shares`). The digest
-needs no card and no model session.
+needs no card and no model session. The result carries the digest's text (``digest``) as well as its files: a specialist
+reads the result through ``analysis_result``, and its sandbox may not show the toolbox's files.
 
 The workload the graded wave is weighted by (``CONC``, ``ISL``, ``OSL`` of the profile test's own point, or the lengths
 the session's baseline measured) comes from the request alone (``toolbox/analysis.py``): a toolbox serving many branches
-has no workload of its own. A digest that warns names the raw trace for whoever reads it to look at directly.
+has no workload of its own. A digest that warns names the raw trace, for whoever can read it to look at directly.
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
 from hyperloom.orchestrator.trace_analysis.hl_trace.digest import TraceInputError, analyse, write_digest
 from hyperloom.orchestrator.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE
 from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
-from hyperloom.orchestrator.trace_analysis.tracelens.report import report_enabled, start_report
+from hyperloom.orchestrator.trace_analysis.tracelens.analysis_route import AnalysisRoute
+from hyperloom.orchestrator.trace_analysis.tracelens.report import ReportRequest, report_enabled, start_report
 from hyperloom_common.gpu_card import session_card
 from hyperloom_multibranch.toolbox.tools.base import ToolOutput, ToolRequest
 from hyperloom_multibranch.toolbox.tools.executor_tool import ScratchHandlerTool
@@ -130,6 +132,7 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
         "trace_input": str(trace_input),
         "analysed_trace": str(digest.trace),
         "capture_folder": str(digest.capture or ""),
+        "digest": files.markdown.read_text(encoding="utf-8"),
         "digest_md_path": str(files.markdown),
         "ops_csv_path": str(files.ops),
         "trace_digest_path": str(files.summary),
@@ -163,7 +166,9 @@ class _TraceTool(ScratchHandlerTool):
         result = output.result
         capture = str(result.get("capture_folder") or "")
         trace, digest_dir = Path(result["analysed_trace"]), Path(result["digest_md_path"]).parent
-        report = start_report(trace, Path(capture) if capture else None, digest_dir, _workload(request.params)[1])
+        # TraceLens's report alone, as the multi-branch tool ran it before: no model session per profile.
+        read = ReportRequest(trace, Path(capture) if capture else None, _workload(request.params)[1])
+        report = start_report(read, digest_dir, AnalysisRoute.NON_LLM.value)
         note = f"TraceLens's report of the same trace, reference only, is in {report}"
         return replace(
             output, result={**result, "tracelens_report_dir": str(report)}, summary=f"{output.summary} | {note}"
@@ -176,7 +181,7 @@ class _TraceTool(ScratchHandlerTool):
             return output
         note = (
             f"the digest warns ({'; '.join(warnings)}): what it lacks, the raw trace {result.get('analysed_trace')} "
-            "holds; read it yourself, any way you need"
+            "holds, where your sandbox shows it"
         )
         return replace(output, summary=f"{output.summary} | {note}")
 
