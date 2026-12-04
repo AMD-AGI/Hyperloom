@@ -1431,6 +1431,22 @@ def test_a_healthy_input_dims_fraction_passes_the_check(tmp_path):
     assert _check_row(health, pf.CHECK_CAPTURE_INPUT_DIMS)["status"] == "passed"
 
 
+@pytest.mark.parametrize("framework", ["atom", "vllm", "sglang"])
+def test_only_a_framework_whose_profile_writes_graph_captures_is_failed_for_missing_ones(tmp_path, framework):
+    """ATOM's profile passes no --mark-trace (it faults gfx942) and vLLM writes no capture: neither is told to."""
+    import shutil
+
+    from hyperloom.orchestrator.actions.executors import profile as pf
+
+    shutil.rmtree(_capture_trace_dir(tmp_path, cpu_ops=10, with_input_dims=10, dirname="graph_capture_profile"))
+    health = pf._validate_trace_structure(tmp_path, framework)
+
+    row = _check_row(health, pf.CHECK_CAPTURE_TRACES_PRESENT)
+    assert row["status"] == ("failed" if framework == "sglang" else "skipped")
+    assert not any("--mark-trace" in issue for issue in health["issues"])
+    assert any("subdirectory missing" in issue for issue in health["issues"]) is (framework == "sglang")
+
+
 def test_upstream_sglang_capture_directory_passes_health_check(tmp_path):
     from hyperloom.orchestrator.actions.executors import profile as pf
 

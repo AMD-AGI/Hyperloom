@@ -27,6 +27,7 @@ from inference_suite.contracts import RunLayout
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS
 from .baseline import BenchmarkRunExecutor
 from ._pd_profile_round import graph_capture_round, leave_capture_to_engines, trace_fs_round_start
+from ._profile_setup import profile_writes_graph_captures
 
 
 log = logging.getLogger(__name__)
@@ -268,7 +269,7 @@ def _check_capture_traces(capture: Path | None, capture_files: list[Path]) -> tu
         return _check_row(CHECK_CAPTURE_TRACES_PRESENT, status="failed", capture_dir_present=False, file_count=0), (
             "[1] graph-capture subdirectory missing — graph capture "
             "didn't fire. Verify the profiled server ran with SGLang "
-            "--enable-profile-cuda-graph / ATOM --mark-trace."
+            "--enable-profile-cuda-graph."
         )
     row = _check_row(
         CHECK_CAPTURE_TRACES_PRESENT,
@@ -422,9 +423,11 @@ def _validate_trace_structure(
 
     scriptable = _fw_reg.is_scriptable(framework)
     capture_files: list[Path] = []
-    if scriptable or framework.lower() == "vllm":
+    if scriptable or not profile_writes_graph_captures(framework):
         skip = (
-            "scriptable framework writes a plain torch-profiler trace" if scriptable else "vLLM writes no capture trace"
+            "scriptable framework writes a plain torch-profiler trace"
+            if scriptable
+            else f"a {framework} profile writes no graph-capture trace"
         )
         capture_result = (_check_row(CHECK_CAPTURE_TRACES_PRESENT, status="skipped", skip_reason=skip), "")
     else:

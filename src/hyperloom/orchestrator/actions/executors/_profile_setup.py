@@ -295,6 +295,12 @@ def _fit_profile_osl(osl: int, *, cap: int, ratio: float, safe_conc: int, explic
     return fitted_osl
 
 
+def profile_writes_graph_captures(framework: str) -> bool:
+    """Whether a profile of ``framework``'s server writes graph-capture traces beside its trace: SGLang's does
+    (``--enable-profile-cuda-graph``); vLLM writes none, and ATOM's would need ``--mark-trace``, which no profile passes."""
+    return "sglang" in framework.lower()
+
+
 def _apply_framework_profile(bench: dict[str, Any], envs: dict[str, Any], plan: CapturePlan) -> ProfileInstrumentation:
     framework = str(bench.get("framework") or "").lower()
     if "atom" in framework:
