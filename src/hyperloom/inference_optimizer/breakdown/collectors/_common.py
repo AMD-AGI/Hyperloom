@@ -78,18 +78,6 @@ def _to_int(value: Any) -> int | None:
     return int(number) if number is not None else None
 
 
-def _safe_get(d: Any, *keys: str, default: Any = None) -> Any:
-    """Walk a nested dict by successive keys without raising."""
-    cur = d
-    for k in keys:
-        if not isinstance(cur, dict):
-            return default
-        if k not in cur:
-            return default
-        cur = cur[k]
-    return cur if cur is not None else default
-
-
 def phase_at(
     ts_unix: float,
     phase_boundaries: list[tuple[float, str]],
