@@ -65,7 +65,6 @@ from ._collective_candidates_inject import _inject_collective_candidates
 from ._kernel_roofline import default_roofline_fields
 from ._kernel_search import refresh_kernel_search_roots
 from ._perf_report_analysis import analyze_perf_report
-from ._stream_overlap_repair import clamp_chunk_stream_overlaps
 from ._trace_gates import WorkloadShares, _evaluate_idle_gate_with_graph_guard, _evaluate_low_compute_gate
 from ._trace_probe import capture_classification_root, count_kernels_if_readable
 from .._trace_inputs import (
@@ -644,12 +643,6 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trajectory-task-id", default="")
     parser.add_argument("--trajectory-parent-span-id", default="")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--pd-node-traces", default="", help="PD profile node traces, read by _pd_trace_analysis.")
-    parser.add_argument(
-        "--clamp-stream-overlaps",
-        action=argparse.BooleanOptionalAction,
-        help="Truncate same-stream overrunning GPU events in the steady-state chunk (set for PD profiles).",
-    )
     parser.add_argument(
         "--route",
         choices=[route.value for route in AnalysisRoute],
@@ -921,7 +914,6 @@ def _analyse_trace(run: AnalysisRun, trace_input: Path, trace_files: list[Path])
     run.run_status.write(state="running", current_step="split_trace")
     split_dir = tracelens_dir / "trace_split"
     cli_trace_path = _split_steady_state(run, TraceSplitJob(analysis_trace_path, split_dir, tl_root))
-    clamp_chunk_stream_overlaps(run, cli_trace_path)
 
     capture_folder = _resolve_capture_folder(run, trace_input, analysis_trace_path)
     request = TraceLensSkillRequest(
