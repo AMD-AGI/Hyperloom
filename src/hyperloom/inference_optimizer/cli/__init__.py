@@ -12,9 +12,9 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom_common.llm import llm_config
@@ -85,7 +85,7 @@ from .recover import (
 )
 
 
-__all__ = ["main"]
+__all__ = ["SessionEnd", "main", "optimize_args", "run_session", "settle_process_environment"]
 from ..session.manifest import write_manifest
 from ..protocol.action_surfaces import ACTION_CATALOGUE
 from hyperloom.orchestrator.loop.coordinator import AdvisoryServices, Coordinator, CoordinatorSettings, RunOptions
@@ -903,8 +903,17 @@ def _run_options(args: argparse.Namespace) -> RunOptions:
     )
 
 
-async def _run_optimize(args: argparse.Namespace) -> int:
-    """Run the ``optimize`` subcommand end to end."""
+@dataclass(frozen=True)
+class SessionEnd:
+    """How a session ended: its directory, its final state, and the reason it stopped."""
+
+    session_dir: Path
+    state: SharedState
+    stop_reason: str
+
+
+async def _run_session(args: argparse.Namespace) -> SessionEnd:
+    """Run one session from the ``optimize`` arguments through its close and terminal artifacts."""
     nodes_resolved = _resolve_run_topology(args)
     _settle_custom_specialist_only(args)
     intent = await _prepare_run(args)
@@ -963,13 +972,19 @@ async def _run_optimize(args: argparse.Namespace) -> int:
         await _close_optimize_run(coordinator, session_lock, session_dir, stop_reason)
 
     _reconcile_crash_count(coordinator.shared_state, session_dir)
-    if sweeps_after_close(coordinator.shared_state, stop_reason):
+    return SessionEnd(session_dir, coordinator.shared_state, stop_reason or coordinator.stop_classification)
+
+
+async def _run_optimize(args: argparse.Namespace) -> int:
+    """Run the ``optimize`` subcommand end to end."""
+    end = await _run_session(args)
+    if sweeps_after_close(end.state, end.stop_reason):
         from hyperloom.orchestrator.conc_sweep.cli import sweep_session
 
-        await sweep_session(session_dir)
+        await sweep_session(end.session_dir)
 
-    _print_final_summary(coordinator.shared_state, stop_reason, session_dir)
-    return _exit_code_for_stop_reason(stop_reason, coordinator.shared_state.baseline_tput)
+    _print_final_summary(end.state, end.stop_reason, end.session_dir)
+    return _exit_code_for_stop_reason(end.stop_reason, end.state.baseline_tput)
 
 
 def sweeps_after_close(state: Any, stop_reason: str | None) -> bool:
@@ -997,8 +1012,8 @@ async def _close_optimize_run(coordinator: Any, session_lock: Any, session_dir: 
             log.exception("failed to persist post-stop state (non-fatal)")
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: parse arguments and dispatch the requested subcommand."""
+def settle_process_environment() -> None:
+    """Settle what a session's process needs before its arguments are parsed."""
     # Force line-buffering so output piped through a non-TTY sink flushes every line immediately instead of
     # block-buffering, which would otherwise freeze the top-level log for the duration of a blocking benchmark
     # subprocess.
@@ -1011,22 +1026,51 @@ def main(argv: list[str] | None = None) -> int:
     if user_data and not Path(user_data).is_absolute():
         os.environ[ENV_USER_DATA_PATH] = str(Path(user_data).expanduser().absolute())
 
+
+def _configure_logging(verbose: int) -> None:
+    level = logging.WARNING - 10 * min(verbose, 2)
+    logging.basicConfig(level=level, format="%(asctime)s %(name)s [%(levelname)s] %(message)s")
+
+
+def _prepare_session(args: argparse.Namespace, usage_error: Callable[[str], NoReturn]) -> None:
+    """Settle the ``optimize`` arguments that are read from files and the environment before a session starts."""
+    dump_thread_stacks_on_sigusr1()
+    agent_isolation.announce_agent_isolation()  # before any agent runs: the WARNING and the report's line
+    # Resolve an --orch-prompt that points at a file.
+    if args.orch_prompt and Path(args.orch_prompt).exists():
+        args.orch_prompt = Path(args.orch_prompt).read_text(encoding="utf-8")
+    try:
+        configure_benchmark(args)
+        _load_custom_specialist_args(args)
+    except (ValueError, OSError) as exc:
+        usage_error(str(exc))
+
+
+def optimize_args(argv: Sequence[str]) -> argparse.Namespace:
+    """The arguments ``hyperloom optimize`` parses from ``argv``, every flag it leaves out at its default."""
+    return _build_parser().parse_args(["optimize", *argv])
+
+
+def run_session(args: argparse.Namespace, usage_error: Callable[[str], NoReturn]) -> SessionEnd:
+    """Run one session from ``optimize`` arguments, for a command that concludes the session its own way.
+
+    ``usage_error`` reports an argument the session refuses and ends the process with exit code 2.
+    """
+    _configure_logging(args.verbose)
+    _prepare_session(args, usage_error)
+    with gpu_power_restore_guard():
+        return asyncio.run(_run_session(args))
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: parse arguments and dispatch the requested subcommand."""
+    settle_process_environment()
     parser = _build_parser()
     # Strict on purpose.
     args = parser.parse_args(argv)
-    level = logging.WARNING - 10 * min(args.verbose, 2)
-    logging.basicConfig(level=level, format="%(asctime)s %(name)s [%(levelname)s] %(message)s")
+    _configure_logging(args.verbose)
     if args.command == "optimize":
-        dump_thread_stacks_on_sigusr1()
-        agent_isolation.announce_agent_isolation()  # before any agent runs: the WARNING and the report's line
-        # Resolve an --orch-prompt that points at a file.
-        if args.orch_prompt and Path(args.orch_prompt).exists():
-            args.orch_prompt = Path(args.orch_prompt).read_text(encoding="utf-8")
-        try:
-            configure_benchmark(args)
-            _load_custom_specialist_args(args)
-        except (ValueError, OSError) as exc:
-            parser.error(str(exc))
+        _prepare_session(args, parser.error)
         with gpu_power_restore_guard():
             return asyncio.run(_run_optimize(args))
     if args.command == "recover":
