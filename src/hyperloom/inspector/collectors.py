@@ -16,7 +16,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
+import subprocess  # nosec B404 - runs amd-smi with a fixed argv only.
+import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -37,6 +40,21 @@ _MIB = _KIB * _KIB
 _ENCODING = "utf-8"
 _DECODE_ERRORS = "replace"
 _ASSISTANT = "assistant"
+_GPU_ERROR_CHARS = 200
+
+_warned: set[str] = set()
+_warned_lock = threading.Lock()
+
+
+def warn_once(message: str, *args: object) -> None:
+    """Log a WARNING the first time this text is seen in the process: a read that fails on every poll is reported once,
+    not once per poll."""
+    text = message % args
+    with _warned_lock:
+        if text in _warned:
+            return
+        _warned.add(text)
+    log.warning("%s", text)
 
 
 def parse_ts(value: Any) -> float | None:
@@ -385,3 +403,67 @@ def newest_mtime(path: Path) -> float | None:
             except FileNotFoundError:
                 continue
     return newest
+
+
+def container_memory() -> dict:
+    """cgroup v2 (or v1) memory usage and limit of this container, in bytes."""
+    candidates = [
+        (Path("/sys/fs/cgroup/memory.current"), Path("/sys/fs/cgroup/memory.max")),
+        (Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"), Path("/sys/fs/cgroup/memory/memory.limit_in_bytes")),
+    ]
+    for cur_p, max_p in candidates:
+        try:
+            current = int(cur_p.read_text().strip())
+            raw_max = max_p.read_text().strip()
+        except (OSError, ValueError):
+            continue
+        limit = None if raw_max == "max" else int(raw_max)
+        if limit is not None and limit > 1 << 60:
+            limit = None
+        return {"used_bytes": current, "limit_bytes": limit, "source": str(cur_p.parent)}
+    return {}
+
+
+def _metric_value(obj: Any) -> float | None:
+    if isinstance(obj, dict):
+        obj = obj.get("value")
+    return float(obj) if isinstance(obj, (int, float)) else None
+
+
+class GpuMetricsError(RuntimeError):
+    """``amd-smi`` is on this host but gave no readable metrics."""
+
+
+def gpu_metrics(timeout: float = 8.0) -> list[dict]:
+    """Per-GPU utilisation and VRAM from ``amd-smi metric --json``; empty on a host without ``amd-smi``.
+
+    Raises :class:`GpuMetricsError` when ``amd-smi`` is there and does not run, times out or prints no JSON.
+    """
+    exe = shutil.which("amd-smi") or ("/opt/rocm/bin/amd-smi" if Path("/opt/rocm/bin/amd-smi").exists() else None)
+    if not exe:
+        return []
+    try:
+        proc = subprocess.run(  # nosec B603 - fixed argv, no caller input.
+            [exe, "metric", "-u", "-m", "--json"], capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise GpuMetricsError(f"{exe} did not run: {exc}") from exc
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        detail = (proc.stderr or proc.stdout).strip()[:_GPU_ERROR_CHARS] or exc.msg
+        raise GpuMetricsError(f"{exe} exited {proc.returncode} without JSON: {detail}") from exc
+    gpus = data.get("gpu_data", data) if isinstance(data, dict) else data
+    out = []
+    for g in gpus if isinstance(gpus, list) else []:
+        usage, mem = g.get("usage") or {}, g.get("mem_usage") or {}
+        out.append(
+            {
+                "gpu": g.get("gpu"),
+                "gfx_pct": _metric_value(usage.get("gfx_activity")),
+                "umc_pct": _metric_value(usage.get("umc_activity")),
+                "vram_used_mb": _metric_value(mem.get("used_vram")),
+                "vram_total_mb": _metric_value(mem.get("total_vram")),
+            }
+        )
+    return out

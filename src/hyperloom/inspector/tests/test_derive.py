@@ -107,6 +107,14 @@ def test_throughput_series_reads_throughput_after():
     assert derive.throughput_series(None) == []
 
 
+def test_health_badges_order_and_thresholds():
+    tasks = [{"health": "crashed", "label": "scout"}, {"health": "stalled"}]
+    memory = {"used_bytes": 96, "limit_bytes": 100}
+    badges = derive.health_badges({"crash_count": 1}, tasks, memory)
+    assert badges[0] == {"level": "error", "text": "1 task(s) crashed but recorded as succeeded: scout"}
+    assert {"level": "error", "text": "container memory at 96% of limit (OOM risk)"} in badges
+
+
 def test_best_throughput_falls_back_when_state_has_none():
     explore = {"status": "succeeded", "output_throughput": 1706.8, "best_variant": {"name": "mnbt_16k"}}
     results = [("baseline", {"status": "succeeded", "output_throughput": 1685.2}), ("explore", explore)]

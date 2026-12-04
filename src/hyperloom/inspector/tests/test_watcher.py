@@ -14,13 +14,13 @@ import time
 import pytest
 
 from hyperloom.inference_optimizer.session import paths
-from hyperloom.inspector import artifacts
+from hyperloom.inspector import artifacts, collectors
 from hyperloom.inspector.tests.conftest import FAKE_KEY, FAKE_SECRET, T0, iso
 from hyperloom.inspector.watcher import Clock, Stream, Watcher, WatchOptions
 
 
 def _live(session_dir):
-    w = Watcher(session_dir)
+    w = Watcher(session_dir, WatchOptions(sample_metrics=False))
     w.poll()
     return w
 
@@ -42,8 +42,9 @@ def test_crashed_specialists_that_landed_as_succeeded_are_flagged(session_dir):
     assert tasks["t-recon"]["node"] == "spec:static_recon"
 
 
-def test_snapshot_graph_and_budget(session_dir):
+def test_snapshot_badges_graph_and_budget(session_dir):
     snap = _live(session_dir).snapshot()
+    assert "2 task(s) crashed" in snap["badges"][0]["text"]
     edges = {(e["source"], e["target"], e["label"]): e["count"] for e in snap["graph"]["edges"]}
     assert edges[("orchestration", "bus", "observation")] == 1
     assert edges[("coordinator", "bus", "delegated_result")] == 4
@@ -263,6 +264,71 @@ def test_running_task_shows_its_step_and_failed_variants_their_root_cause(sessio
     assert progress["units"][0]["error"] == "ValueError: Mixed FP8 tensors"
     replayed = {t["task_id"]: t for t in _replay_at(session_dir, T0 + 725).snapshot()["tasks"]}
     assert replayed["t-roof"]["progress"]["current"]["label"] == "k7"
+
+
+def test_resource_history_backfills_and_records_outside_the_session(session_dir, tmp_path, monkeypatch):
+    from hyperloom.inspector import watcher as watcher_mod
+    from hyperloom.inspector.history import MetricsHistory
+
+    monkeypatch.setattr(watcher_mod, "container_memory", lambda: {"used_bytes": 2, "limit_bytes": 4})
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", lambda: [{"gfx_pct": 50.0}])
+    monkeypatch.setattr(watcher_mod.socket, "gethostname", lambda: "pod-a")  # the optimizer's host
+    path = tmp_path / "hist" / "s.jsonl"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"t": T0 + 5, "memory": {"used_bytes": 1, "limit_bytes": 4}, "gpus": []}) + "\n")
+    w = Watcher(session_dir, history=MetricsHistory(path))
+    w.poll()
+    w.poll()  # within the sample interval: no second sample
+    metrics = w.streams["metrics"].items
+    assert [m["memory"]["used_bytes"] for m in metrics] == [1, 2]
+    assert metrics[1]["gpus"] == [{"gfx_pct": 50.0}]
+    assert len(path.read_text().splitlines()) == 2
+    replay = Watcher(session_dir, WatchOptions(replay=True), history=MetricsHistory(path))
+    replay.poll()
+    # History samples, including the one written just now, don't stretch the replay range.
+    assert replay.clock.end < metrics[1]["_t"]
+    assert len(path.read_text().splitlines()) == 2
+
+
+def test_a_failing_amd_smi_is_logged_once_and_shown_as_a_badge(session_dir, monkeypatch, caplog):
+    from hyperloom.inspector import watcher as watcher_mod
+
+    failure = "amd-smi exited 1: driver not loaded (test_a_failing_amd_smi)"
+
+    def failing_gpu_metrics():
+        raise collectors.GpuMetricsError(failure)
+
+    monkeypatch.setattr(watcher_mod, "container_memory", lambda: {"used_bytes": 2, "limit_bytes": 4})
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", failing_gpu_metrics)
+    monkeypatch.setattr(watcher_mod.socket, "gethostname", lambda: "pod-a")  # the optimizer's host
+    w = Watcher(session_dir)
+    with caplog.at_level(logging.WARNING, logger=collectors.log.name):
+        w.poll()
+        w._last_sample = 0.0
+        w.poll()
+    assert len([r for r in caplog.records if failure in r.getMessage()]) == 1
+    assert {"level": "warn", "text": f"GPU metrics unavailable: {failure}"} in w.snapshot()["badges"]
+    assert w.streams["metrics"].items[-1]["gpus"] == []
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", lambda: [{"gfx_pct": 50.0}])
+    w._last_sample = 0.0
+    w.poll()
+    assert not [b for b in w.snapshot()["badges"] if "GPU metrics" in b["text"]]
+
+
+def test_no_resources_are_sampled_while_the_optimizer_runs_on_another_host(session_dir, monkeypatch):
+    from hyperloom.inspector import watcher as watcher_mod
+
+    monkeypatch.setattr(watcher_mod, "container_memory", lambda: {"used_bytes": 2, "limit_bytes": 4})
+    monkeypatch.setattr(watcher_mod, "gpu_metrics", list)
+    w = Watcher(session_dir)
+    w.poll()
+    assert w.streams["metrics"].items == []
+    assert w.snapshot()["run"]["optimizer"]["host"] == "pod-a"
+    monkeypatch.setattr(watcher_mod.socket, "gethostname", lambda: "pod-a")
+    w._last_sample = 0.0
+    w.poll()
+    assert [m["memory"]["used_bytes"] for m in w.streams["metrics"].items] == [2]
+    assert "host" not in w.snapshot()["run"]["optimizer"]
 
 
 def test_specialist_turns_without_a_conversation_come_from_process_log(session_dir):
