@@ -288,6 +288,25 @@ def resolve_inside(session_dir: Path, rel: str) -> Path | None:
     return target
 
 
+def tail_file(path: Path, max_bytes: int = 64 * _KIB) -> str:
+    """The last *max_bytes* of a text file, whole lines only; empty when there is no such file or it is a directory.
+
+    Raises ``PermissionError`` for a file that exists and may not be read: the caller says so.
+    """
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            fh.seek(max(0, size - max_bytes))
+            data = fh.read()
+    except (FileNotFoundError, IsADirectoryError):
+        return ""
+    text = data.decode(_ENCODING, errors=_DECODE_ERRORS)
+    if size > max_bytes:
+        # Whole lines only: the caller masks what it gets, and a secret cut by the window's edge would not match.
+        text = text.partition("\n")[2]
+    return text
+
+
 _EXCEPTION = re.compile(r"\b[A-Z][\w.]*(?:Error|Exception): \S.*")
 _EXCEPTION_CHARS = 400
 

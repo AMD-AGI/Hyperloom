@@ -315,6 +315,9 @@ _NODE_OF_COMPONENT = {
     "tracelens": "tracelens",
     "breakdown": "breakdown",
     "quantization": "quantization",
+    # The narrator's own calls: they go to the gateway from the Inspector's process and Hyperloom writes no session
+    # row for them, so a row naming this component is drawn as a node of its own, like any other.
+    "inspector": "inspector",
 }
 
 
@@ -396,6 +399,14 @@ def test_failure_packets_written_by_write_failure_are_counted(tmp_path: Path) ->
     producers.write_failure_packet(session, "f2")
     count = producers.watch(session).summary_at(float("inf"))["failures_count"]
     assert count == 2, contract_message("failure_packets.write_failure", "watcher.py (_failures_by)", count)
+
+
+def test_bus_vocabulary() -> None:
+    from hyperloom.orchestrator.bus.message_bus import TOPIC_ALLOWLIST
+
+    assert "delegated_result" in TOPIC_ALLOWLIST, contract_message(
+        "message_bus.TOPIC_ALLOWLIST", "explain.py", sorted(TOPIC_ALLOWLIST)
+    )
 
 
 async def test_task_history_written_by_registry_drives_progress(tmp_path: Path) -> None:

@@ -21,6 +21,7 @@ from hyperloom.inspector.collectors import (
     read_json,
     resolve_inside,
     specialist_turn,
+    tail_file,
 )
 from hyperloom.inspector.tests import producers
 
@@ -105,6 +106,17 @@ def test_resolve_inside_refuses_symlinks_out(session_dir, tmp_path):
     (session_dir / "link.txt").symlink_to(tmp_path / "outside.txt")
     assert resolve_inside(session_dir, "link.txt") is None
     assert resolve_inside(session_dir, "state.json") == (session_dir / "state.json").resolve()
+
+
+def test_tail_file_reads_the_end_of_a_file(session_dir):
+    big = session_dir / "runs" / "big.log"
+    big.write_text("first\n" + "y" * 100 + "\nlast\n", encoding="utf-8")
+    text = tail_file(big, max_bytes=20)
+    assert text.endswith("last\n") and "first" not in text
+    assert tail_file(session_dir / "missing.log") == ""
+    # A line longer than the window is left out, not cut: a cut secret would slip past the masking.
+    (session_dir / "runs" / "one.log").write_text("x" * 100, encoding="utf-8")
+    assert tail_file(session_dir / "runs" / "one.log", max_bytes=20) == ""
 
 
 def test_gpu_metrics_says_why_an_amd_smi_that_is_there_gave_none(monkeypatch):
