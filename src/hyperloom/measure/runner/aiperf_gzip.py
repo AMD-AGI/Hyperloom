@@ -36,7 +36,8 @@ _CHUNK = 1 << 20
 
 def gzip_in_place(path: Path) -> bool:
     """Replace the regular file ``path`` with ``<path>.gz`` (level 6, read in pieces: the file can be larger than
-    memory). Nothing is done, and ``False`` returned, when ``path`` is a link or ``<path>.gz`` already exists."""
+    memory). Nothing is done, and ``False`` returned, when ``path`` is a link or ``<path>.gz`` already exists. When the
+    write fails the partial ``<path>.gz`` is removed, ``path`` kept, and the error raised."""
     target = path.with_name(path.name + GZIP_SUFFIX)
     try:
         source_fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -47,15 +48,19 @@ def gzip_in_place(path: Path) -> bool:
             raw = open(target, "xb")
         except FileExistsError:
             return False
-        with raw, gzip.GzipFile(filename="", mode="wb", compresslevel=_LEVEL, fileobj=raw, mtime=0) as sink:
-            shutil.copyfileobj(source, sink, length=_CHUNK)
+        try:
+            with raw, gzip.GzipFile(filename="", mode="wb", compresslevel=_LEVEL, fileobj=raw, mtime=0) as sink:
+                shutil.copyfileobj(source, sink, length=_CHUNK)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
     path.unlink()
     return True
 
 
 def gzip_aiperf_diagnostics(files_dir: Path) -> list[str]:
     """Gzip every :data:`AIPERF_DIAGNOSTICS` export below ``files_dir``; the relative paths of those gzipped. Links are
-    neither followed nor touched (the inventory refuses them)."""
+    neither followed nor touched (the inventory refuses them); an export that cannot be written is kept as it is."""
     root = Path(files_dir)
     if root.is_symlink():
         return []
@@ -63,6 +68,15 @@ def gzip_aiperf_diagnostics(files_dir: Path) -> list[str]:
     for current, _, names in os.walk(root):
         for name in sorted(AIPERF_DIAGNOSTICS.intersection(names)):
             path = Path(current, name)
-            if path.is_file() and not path.is_symlink() and gzip_in_place(path):
+            if path.is_file() and not path.is_symlink() and _gzip_kept(path):
                 done.append(str(path.relative_to(root)))
     return sorted(done)
+
+
+def _gzip_kept(path: Path) -> bool:
+    """:func:`gzip_in_place`, the export left as it is when it cannot be (a full disk): it is only a diagnostic, and a
+    failed write must not cost the round's result."""
+    try:
+        return gzip_in_place(path)
+    except OSError:
+        return False

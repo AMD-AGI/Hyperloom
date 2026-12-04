@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import gzip
 import os
+
+import pytest
 from pathlib import Path
 
+from hyperloom.measure.runner import aiperf_gzip
 from hyperloom.measure.runner.aiperf_gzip import AIPERF_DIAGNOSTICS, gzip_aiperf_diagnostics, gzip_in_place
 from inference_suite.telemetry.kv_poll import server_metrics_exports
 
@@ -94,3 +97,23 @@ def test_the_kv_telemetry_cannot_read_a_gzipped_export_so_it_must_read_before(tm
     gzip_aiperf_diagnostics(tmp_path)
 
     assert server_metrics_exports(tmp_path / "client") == []
+
+
+def test_a_failed_write_keeps_the_export_and_leaves_no_partial_gzip(tmp_path, monkeypatch):
+    export = tmp_path / "aiperf_artifacts" / "server_metrics_export.json"
+    export.parent.mkdir()
+    export.write_bytes(b"x" * (3 << 20))
+
+    def disk_full(source, sink, length):
+        sink.write(source.read(length))
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(aiperf_gzip.shutil, "copyfileobj", disk_full)
+    with pytest.raises(OSError):
+        aiperf_gzip.gzip_in_place(export)
+    assert export.read_bytes() == b"x" * (3 << 20)
+    assert not export.with_name(export.name + ".gz").exists()
+
+    assert aiperf_gzip.gzip_aiperf_diagnostics(tmp_path) == []
+    assert export.read_bytes() == b"x" * (3 << 20)
+    assert sorted(p.name for p in export.parent.iterdir()) == ["server_metrics_export.json"]
