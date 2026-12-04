@@ -333,7 +333,7 @@ It differs from `final-only`, which is still the way to finish such a session:
   The command prints the file it wrote and a one-line summary.
 - **The breakdown** is the document CLOSE builds, from the same builder, with these differences: `exported_at_utc` is
   when it was rebuilt; `close.kb_write_back` and every step of `close.knowledge` have status `skipped` and the reason
-  `rebuilt offline from the session directory: CLOSE's exports were not made`, which is how a reader tells a rebuilt
+  `rebuilt offline from the session directory: the outcome of CLOSE's exports was not recorded`, which is how a reader tells a rebuilt
   breakdown from CLOSE's; `metadata.session.image` and `node_name` are `null`, as only the process that ran the
   session was given them (`claw_session_id` and `code_revision` come from the manifest). `conc_sweep_summary` is
   carried when the session's sweep left its summary. The dashboard is not rebuilt.
@@ -342,11 +342,13 @@ It differs from `final-only`, which is still the way to finish such a session:
   so they treat the directory as they did before the rebuild. A report CLOSE wrote before its exports (`pending`) keeps
   its stop reason, error, final choice and stop outcome. Either gains a `rebuilt` object, which only a rebuilt report
   has: `at`, `by` and `session_written_by` (the package version and commit of the rebuilding build and of the one
-  that wrote the session), `breakdown`, `recorded` (the stop reason, the error and their source, `close_phase` or
-  `session_stop`, when the decision log holds the stop a session with no report had begun, else `null`) and
+  that wrote the session), `breakdown`, `ending_source` (the record the ending was read from: `report`, or for a session that left no report
+  `close_phase`, `session_stop` or `none`), `recorded` (the stop reason and the error, when the decision log holds
+  the stop a session with no report had begun, else `null`) and
   `unreported_final_choice` (the candidate FINAL chose when the session was killed before any report recorded its
   checks, else `null`; `final` stays `null` because the concurrency sweep reads a choice with its checks, and
-  `final-only` chooses again). The report of a session whose CLOSE ended (`finished` or `failed`) is left as it is.
+  `final-only` chooses again). Running the command again rebuilds the same report: one rebuilt for a session that
+  left none is read from the decision log again. The report of a session whose CLOSE ended (`finished` or `failed`) is left as it is.
 - **Refusals (exit 2, nothing written):** `SESSION_DIR` is not a directory or holds no `MB-manifest.json` that
   reads; its report or decision log does not say how it ended; and, when writing into the session directory, a
   process the session recorded still runs on this machine, its CLOSE ended and wrote a breakdown (which records a
