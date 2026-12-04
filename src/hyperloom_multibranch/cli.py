@@ -99,6 +99,11 @@ It tells the host the run is over -- ``final: true`` in ``exit.json`` -- once CL
 environment, agents it cannot isolate, a missing ``hosted`` package, the runner cache or an unreadable file keeps a
 session from running (exit 2 for a refused spec or session, else 1); a crash leaves no ``exit.json`` and is restarted.
 
+``rebuild-reports --session-dir SESSION_DIR`` rebuilds the breakdown and the report of a session killed before CLOSE
+ended from what its directory holds (:mod:`~hyperloom_multibranch.offline_reports`): it needs no GPU and no session
+environment, runs no FINAL and makes none of CLOSE's exports, and ``hyperloom session breakdown`` hands a multi-branch
+session directory to it.
+
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
 that directory: it runs FINAL and CLOSE over what the session persisted -- the settings and the frontier policy its
 manifest holds, the branches its roster and blackboard hold -- and rewrites its report, breakdown and manifest. It
@@ -123,6 +128,7 @@ import argparse
 import asyncio
 import contextlib
 import io
+import json
 import logging
 import os
 import sys
@@ -135,6 +141,7 @@ from typing import Any
 
 from hyperloom_common.llm.llm_config import expand_custom_header_env_refs
 from hyperloom_common.shared_storage import open_shared_append
+from hyperloom.contracts.recipe import RecipeError
 from hyperloom.hosted.campaign import FLOW_CONC_SWEEP, MEASUREMENT_LOCAL, CampaignSpec
 from hyperloom.hosted.host_info import HostGroup, HostInfo, take_host_info
 from hyperloom.hosted.toolbox_inputs import ToolboxInputsError
@@ -148,10 +155,14 @@ from hyperloom_multibranch.cli_options import (
     HOSTED_COMMAND,
     HOSTED_MEASUREMENT,
     PROG,
+    REBUILD_COMMAND,
     build_parser,
     refuse_options_beside_resume,
     settings_from,
 )
+from hyperloom_multibranch.contracts.blackboard.interfaces import BlackboardError
+from hyperloom_multibranch.offline_reports import rebuild
+from hyperloom_multibranch.repo.git_repo import GitError
 from hyperloom_multibranch.rulegate.critic import CRITIC_MAX_TOKENS, CRITIC_TIMEOUT_SECONDS, LlmCritic
 from hyperloom_multibranch.scheduling.clock import Clock
 from hyperloom_multibranch.scheduling.close import session_closed
@@ -366,6 +377,40 @@ def conc_sweep(
             payload = asyncio.run(sweep_closed(layout, settings, peer_factory, services, deadline_unix))
     print(f"{PROG}: conc sweep {payload['status']} {payload.get('skip_reason', '')}".rstrip(), flush=True)
     return 0 if payload["status"] in SETTLED else EXIT_FAILED
+
+
+def rebuild_reports(args: argparse.Namespace) -> int:
+    """``rebuild-reports``: the breakdown and the report of the session ``--session-dir`` names, rebuilt from its
+    directory (:func:`~hyperloom_multibranch.offline_reports.rebuild`) and written into it under the session's lock
+    file, to ``--output`` alone, or nowhere with ``--dry-run``. 0 once done, :data:`EXIT_USAGE` when the directory is
+    refused and :data:`EXIT_FAILED` when what it holds cannot be read or the documents cannot be written."""
+
+    target: Path | None = None
+    try:
+        rebuilt = rebuild(args.session_dir, Clock().now())
+        if args.dry_run:
+            pass
+        elif args.output is not None:
+            rebuilt.write_breakdown(args.output)
+            target = args.output
+        else:
+            with _session_lock(rebuilt.layout) as held:
+                if not held:
+                    return EXIT_USAGE
+                target = rebuilt.write_into_session()
+    except ValueError as exc:
+        print(f"{PROG}: {REBUILD_COMMAND}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    except (OSError, BlackboardError, RecipeError, GitError) as exc:
+        print(f"{PROG}: {REBUILD_COMMAND}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    if target is not None:
+        print(f"Wrote {target}")
+    print(rebuilt.summary())
+    if args.print_json:
+        written = rebuilt.breakdown if target is None else json.loads(target.read_text(encoding=ENCODING))
+        print(json.dumps(written, indent=2, sort_keys=True))
+    return 0
 
 
 def final_only(
@@ -676,6 +721,9 @@ def main(argv: list[str] | None = None) -> int:
         return hosted_run()
     if args.command == "review":
         return review.main(args)
+    if args.command == REBUILD_COMMAND:
+        logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format=LOG_FORMAT)
+        return rebuild_reports(args)
     persisted = grant = swept = None
     try:
         if args.command == CONC_SWEEP_COMMAND:
@@ -730,6 +778,7 @@ __all__ = [
     "hosted_run",
     "main",
     "ready_session",
+    "rebuild_reports",
     "resume",
     "run_session",
     "session_services",
