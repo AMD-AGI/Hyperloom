@@ -280,7 +280,9 @@ class SessionPlace:
     directory; ``code_revision`` is the source revision the session's manifest recorded at start, which a process that
     exports another run's session, such as ``final-only``, does not have in its environment, and ``claw_session_id``
     the Claw session the manifest records, which the breakdown names when the exporting process is given none.
-    ``toolbox_dir`` is the directory the session froze its base launch in.
+    ``toolbox_dir`` is the directory the session froze its base launch in. ``environ`` is the environment
+    ``metadata.session`` reads the framework image and the node from (:data:`SESSION_VARIABLES`): the exporting
+    process's when ``None``, and an export made where the session did not run gives its own, an empty one for none.
     """
 
     session_dir: Path | None = None
@@ -288,6 +290,7 @@ class SessionPlace:
     code_revision: str | None = None
     claw_session_id: str | None = None
     toolbox_dir: Path | None = None
+    environ: Mapping[str, str] | None = None
 
 
 def build_breakdown(
@@ -297,6 +300,7 @@ def build_breakdown(
     did and ``place`` where the session's other records are, each empty by default."""
 
     outcome, place = outcome or CloseOutcome(), place or SessionPlace()
+    environ = os.environ if place.environ is None else place.environ
     close: dict[str, object] = {
         "final": _final(outcome.final),
         "selection": dict(outcome.selection or {}),
@@ -315,7 +319,7 @@ def build_breakdown(
         "metadata": {
             "session_profile": encode(snapshot.profile),
             "manifest_fingerprints": encode(snapshot.fingerprints),
-            "session": session_metadata(snapshot, os.environ, place.code_revision, place.claw_session_id),
+            "session": session_metadata(snapshot, environ, place.code_revision, place.claw_session_id),
             **hosted_records(place.session_dir),
             **agent_resources(place.runner_dir),
             **base_launch_record(place.toolbox_dir),
