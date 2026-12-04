@@ -315,38 +315,6 @@ def target_analysis_report_md(session_dir: Path) -> Path:
     return target_analysis_dir(session_dir) / "target_analysis_report.md"
 
 
-# Recipe KB integration paths — single source of truth for every file under ``<sd>/runtime/recipe_kb/``.
-
-
-def recipe_kb_dir(session_dir: Path) -> Path:
-    """Compute ``<sd>/runtime/recipe_kb/``, the Recipe KB per-session bookkeeping root.
-
-    This directory holds only *derived* bookkeeping — the authoritative recipe
-    store is the local KB root (``$KNOWLEDGE_LOCAL_ROOT``,
-    mirrored to gbrain), which lives outside the session tree. The snapshots
-    here (``.kb_pitfalls.json`` / ``.kb_lessons.json``) are rewritten by every
-    T0 anchor, so a session that predates the ``runtime/cortex`` ->
-    ``runtime/recipe_kb`` rename simply regenerates them; no migration is needed.
-
-    Args:
-        session_dir (Path): The session root directory.
-
-    Returns:
-        Path: The absolute path to ``<session_dir>/runtime/recipe_kb``.
-    """
-    return Path(session_dir) / "runtime" / "recipe_kb"
-
-
-def recipe_kb_pitfalls_json(session_dir: Path) -> Path:
-    """Compute the path to ``.kb_pitfalls.json``, the T0 ``traps`` snapshot."""
-    return recipe_kb_dir(session_dir) / ".kb_pitfalls.json"
-
-
-def recipe_kb_lessons_json(session_dir: Path) -> Path:
-    """Compute the path to ``.kb_lessons.json``, the T0 ``lessons`` snapshot."""
-    return recipe_kb_dir(session_dir) / ".kb_lessons.json"
-
-
 # recipe-snapshot per-session bookkeeping.
 def recipe_snapshot_dir(session_dir: Path) -> Path:
     """Compute ``<sd>/runtime/recipe_snapshot/``, the dispatcher bookkeeping root."""
@@ -380,9 +348,6 @@ __all__ = [
     "breakdown_parts_dir",
     "competitor_target_json",
     "conversations_path",
-    "recipe_kb_dir",
-    "recipe_kb_lessons_json",
-    "recipe_kb_pitfalls_json",
     "decision_trace_path",
     "gemm_tuning_steps_path",
     "llm_calls_path",

@@ -80,8 +80,7 @@ _INSTALL_OWNED_MODE = 0o2755
 # every session_dir launched from this workspace.
 _WORKSPACE_SKELETON: dict[str, int] = {
     "runtime": _INSTALL_OWNED_MODE,  # install-generated runtime state (GEAK litellm config, source mirrors)
-    # Workspace-level KB root; it only coincides with the KB path when session_dir == workspace_root. What the accounts
-    # of a run write there is a marker nothing sources.
+    # Workspace-level KB root. What the accounts of a run write there is a marker nothing sources.
     "runtime/recipe_kb": SHARED_DIR_MODE,
     "logs": SHARED_DIR_MODE,  # launcher stdout (workspace-shared)
 }
