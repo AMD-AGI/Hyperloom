@@ -105,6 +105,8 @@ def test_the_runner_sees_the_base_and_what_the_lock_installs_comes_first(rig: Ri
 
 
 def test_the_runner_gets_its_directories_and_its_own_arguments(rig: Rig, tmp_path: Path) -> None:
+    # The script runs under POSIX sh, not bash: an image without bash still starts.
+    assert _START[:3] == ("/bin/sh", "-c", BOOTSTRAP_SCRIPT)
     assert _run(rig, tmp_path).returncode == 0
     assert read_probe(tmp_path / "out")["argv"] == [
         "run",
