@@ -384,8 +384,6 @@ class SharedState(
     # The COLD round above from the server-ready marker onward (benchmark and accuracy eval), and that eval's own time.
     baseline_post_ready_runtime_sec: float = 0.0
     baseline_eval_runtime_sec: float = 0.0
-    # Wall-clock of the slowest roofline (profile + TraceLens) this session finished; CLOSE sizes its own from it.
-    roofline_runtime_sec: float = 0.0
     current_best: dict[str, Any] = field(default_factory=dict)
     # Immutable measurement evidence captured with the current-best promotion.
     current_best_measurement: dict[str, Any] = field(default_factory=dict)
