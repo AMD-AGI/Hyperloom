@@ -45,6 +45,8 @@ Each group of variables has its own reference page:
 | [EXPLORE pre-filters](environment-variables/env-vars-explore-prefilters.md) | Measurement store, projection, and InferaSim anchors |
 | [Reactor budgets](environment-variables/env-vars-reactor-budgets.md) | Token and time budgets for reactor phases |
 | [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md) | TraceLens's report of a profile's trace beside the trace digest, as reference material |
+| [TraceLens analysis route](environment-variables/env-vars-tracelens-route.md) | The optional TraceLens report's route: agent or non-llm |
+| [TraceLens analysis budgets](environment-variables/env-vars-tracelens-budgets.md) | Idle timeouts of the optional TraceLens report's agent route |
 | [Framework / source-tree discovery](environment-variables/env-vars-framework-discovery.md) | Framework detection and source-tree search settings |
 | [Targeted builds (Rung 5)](environment-variables/env-vars-targeted-builds.md) | Rung 5 targeted-build controls and overrides |
 | [Security compatibility switches](environment-variables/env-vars-security.md) | Agent isolation, bubblewrap, and security policy switches |

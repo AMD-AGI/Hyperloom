@@ -1766,7 +1766,7 @@ install_kernel_agent_tools() {
     log "would install GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
     return 0
   fi
-  log "installing TraceLens + GEAK + LLM gateway env"
+  log "installing GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
   local stale_keys_file key
   stale_keys_file="$(mktemp)"
   # A subshell keeps the steps' variables and PATH out of the steps that follow;

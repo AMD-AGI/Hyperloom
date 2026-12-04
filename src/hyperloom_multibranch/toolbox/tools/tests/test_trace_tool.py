@@ -39,6 +39,9 @@ def test_a_profile_is_digested_into_the_files_it_names_and_its_pointer_carries_t
     assert result["status"] == "ok" and result["workload_hints"] == HINTS
     for key in ("digest_md_path", "ops_csv_path", "trace_digest_path", "kernel_shares_path"):
         assert Path(result[key]).is_file(), key
+    assert result["digest"] == Path(result["digest_md_path"]).read_text(encoding="utf-8"), (
+        "a sandbox may not show the file"
+    )
     assert not result["window_degraded_reason"] and set(result["phase_fractions"]) == {"prefill", "decode"}
     assert result["trace_health_warnings"], "the synthetic trace records no host op, so the digest warns"
 

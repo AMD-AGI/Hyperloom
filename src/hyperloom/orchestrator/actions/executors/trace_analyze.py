@@ -34,7 +34,12 @@ from hyperloom.orchestrator.trace_analysis.hl_trace.digest import (
 )
 from hyperloom.orchestrator.trace_analysis.hl_trace.ops import OpRow
 from hyperloom.orchestrator.trace_analysis.hl_trace.phase_mix import CONC_KEY, ISL_KEY, OSL_KEY, Workload
-from hyperloom.orchestrator.trace_analysis.tracelens.report import report_enabled, start_report
+from hyperloom.orchestrator.trace_analysis.tracelens.report import (
+    ReportRequest,
+    report_enabled,
+    session_route,
+    start_report,
+)
 from hyperloom_common.gpu_card import session_card
 from hyperloom_common.io import JsonFormat, atomic_write_json
 from hyperloom_common.timeutil import now_iso
@@ -135,18 +140,32 @@ def _write_run(digest: TraceDigest, run_dir: Path, roofline_path: Path, rows: li
     return _RunFiles(files, candidates, roofline_path)
 
 
-def _analyse(payload: dict, session_dir: Path, workload: Workload | None) -> HandlerResult:
+@dataclass(frozen=True)
+class _Session:
+    """What the session recorded that an analysis reads: the baseline's workload, and the framework and model the optional
+    TraceLens report tells its skill."""
+
+    workload: Workload | None
+    framework: str
+    model_name: str
+
+
+def _start_tracelens(digest: TraceDigest, session: _Session, digest_dir: Path) -> Path:
+    request = ReportRequest(digest.trace, digest.capture, session.workload, session.framework, session.model_name)
+    return start_report(request, digest_dir, session_route())
+
+
+def _analyse(payload: dict, session_dir: Path, session: _Session) -> HandlerResult:
     started = time.monotonic()
     trace_input = Path(str(payload["trace_input"])).expanduser().resolve()
-    digest = analyse(trace_input, workload=workload, card=session_card())
+    digest = analyse(trace_input, workload=session.workload, card=session_card())
     workspace = Path(str(payload.get("workspace_path") or session_dir))
     stamp = now_iso(timespec="seconds").replace("-", "").replace(":", "").split("+")[0]
     run_dir = workspace / RUNS_DIR / f"{stamp}_{uuid.uuid4().hex[:8]}"
     roofline_name = str(payload.get("roofline_output_name") or "").strip() or DEFAULT_ROOFLINE_FILE
     rows = candidate_rows(digest)
     files = _write_run(digest, run_dir, workspace / "reports" / roofline_name, rows)
-    report_dir = files.digest.markdown.parent
-    tracelens = start_report(digest.trace, digest.capture, report_dir, workload) if report_enabled() else None
+    tracelens = _start_tracelens(digest, session, files.digest.markdown.parent) if report_enabled() else None
     return {
         "status": "ok",
         "tool": TOOL,
@@ -180,9 +199,12 @@ async def trace_analyze_handler(payload: dict, *, session_dir: Path) -> HandlerR
         return {"status": "failed", "error_class": "trace_input_missing", "error": "missing 'trace_input' in payload"}
     from ...state.shared_state import SharedState
 
-    workload = baseline_workload(SharedState.load_or_init(session_dir).baseline_config_path)
+    state = SharedState.load_or_init(session_dir)
+    session = _Session(
+        baseline_workload(state.baseline_config_path), state.framework, state.model_name or state.model_path
+    )
     try:
-        return await asyncio.to_thread(_analyse, payload, session_dir, workload)
+        return await asyncio.to_thread(_analyse, payload, session_dir, session)
     except TraceInputError as exc:
         return {"status": "failed", "tool": TOOL, "error_class": exc.error_class, "error": str(exc), "hot_kernels": []}
 

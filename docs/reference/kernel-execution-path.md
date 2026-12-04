@@ -264,9 +264,11 @@ optional TraceLens report) beneath it.
   digest warns, or lacks what a reader needs, the model reading it
   (orchestration, a specialist or Forge) reads the raw trace itself.
 - **Optional TraceLens report.** With `HYPERLOOM_TRACELENS_REPORT` on, each
-  digest also starts TraceLens's analysis (its no-model route) of the same trace in the
-  background, into `tracelens/` beside the digest's files. It is reference
-  only: no decision reads it, and its `status.json` records a timeout or
+  digest also starts TraceLens's analysis of the same trace in the background,
+  into `tracelens/` beside the digest's files: on its `agent` route for a
+  single-branch session, unless `HYPERLOOM_TRACE_ANALYSIS_ROUTE` says
+  `non-llm`, so GEAK's profiler finds the `analysis.md` it reads. No Hyperloom
+  decision reads the report, and its `status.json` records a timeout or
   failure without affecting the digest. See
   [Optional TraceLens report](environment-variables/env-vars-tracelens-report.md).
 
