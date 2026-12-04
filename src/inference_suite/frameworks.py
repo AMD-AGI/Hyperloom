@@ -269,11 +269,17 @@ class FrameworkFacts:
     agentx: bool = False
     aliased_options: tuple[tuple[str, ...], ...] = ()
 
+    def round_flags(self) -> tuple[str, ...]:
+        """The flags a round sets whatever its layers say: the guard's, and the runner's metrics flag."""
+        guarded = self.server_flags.guarded() if self.server_flags is not None else ()
+        return (*guarded, *((self.metrics_flag,) if self.metrics_flag else ()))
+
     def options(self) -> tuple[tuple[str, ...], ...]:
         """Each server option these facts name, by every spelling of it: the server options the pin rule knows."""
         flags = self.server_flags
-        named = () if flags is None else (flags.context_length.aliases, *((flag,) for flag in flags.guarded()))
-        allocated = tuple((flag,) for flag in self.allocated_flags)
+        context = () if flags is None else (flags.context_length.aliases,)
+        owned = (*self.round_flags(), *self.allocated_flags)
+        named = (*context, *((flag,) for flag in owned))
         spelled: tuple[ExpertParallelFlag | DataParallelFlag | RequestSlotsFlag | None, ...] = (
             self.expert_parallel,
             self.data_parallel,
@@ -281,7 +287,7 @@ class FrameworkFacts:
         )
         tensor_parallel = (self.tensor_parallel,) if self.tensor_parallel else ()
         aliased = (*tensor_parallel, *(fact.aliases for fact in spelled if fact is not None), *self.aliased_options)
-        return (*named, *allocated, *aliased)
+        return (*named, *aliased)
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one

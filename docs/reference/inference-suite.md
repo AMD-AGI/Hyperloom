@@ -223,8 +223,10 @@ pinned long flag (or, for a switch, of its negation; `--x.<key>` included) is
 read as that flag: with another value it breaks the pin, and it never holds one
 by itself. The check cannot tell such a prefix from another option of the
 server that shares it, so a launch that sets vLLM's `--tokenizer` beside a
-pinned `--tokenizer-mode` is refused; the flags the guard sets and the spellings
-above are known options and never read as prefixes. A config with no
+pinned `--tokenizer-mode` is refused; the flags the runner owns (the guard's,
+its metrics flag and those a launcher allocates, such as SGLang's
+`--nccl-port`) and the spellings above are known options and never read as
+prefixes. A config with no
 pins writes no `pinned_args` key.
 
 `server.pinned_unset` lists long flags (`--max-num-seqs`, each a whole option
@@ -235,7 +237,12 @@ whatever it carries: the flag under any of its spellings, a negation of it as a
 switch, a `--x.<key>` flag, an abbreviation of any of them and a one-letter
 spelling with a number attached, read as for a pin above. The refusal names the
 layer and the group (`--max-num-seqs is pinned unset; the candidate layer sets
---max-num-seqs 64`); a layer that removes the flag keeps it unset. A config
+--max-num-seqs 64`); a layer that removes the flag keeps it unset. As for a
+pin, a long flag whose name is a strict prefix of the unset flag's is read as
+its abbreviation, so another option of the server that shares the prefix
+refuses the launch too (SGLang's `--disable-cuda-graph` beside an unset
+`--disable-cuda-graph-padding`); the flags the runner owns and the spellings
+above are known options, never read as prefixes. A config
 with none writes no `pinned_unset` key.
 
 The golden layer carries a base's golden acceptance length (speculative decoding

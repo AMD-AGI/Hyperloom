@@ -269,6 +269,13 @@ def test_a_launch_that_leaves_an_unset_pin_unset_composes():
     assert "--max-running-requests" not in launch.argv
 
 
+def test_the_runners_metrics_flag_is_no_abbreviation_of_a_flag_pinned_unset():
+    """The runner adds SGLang's --enable-metrics to every round that scrapes /metrics, a prefix of another option."""
+    launch = _launch(pinned_unset=("--enable-metrics-for-all-schedulers",))
+
+    assert "--enable-metrics" in launch.argv
+
+
 @pytest.mark.parametrize(
     "unset, changes, source, detail",
     [
