@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom.common.outside_facts import AIPERF_EXPORT_DIR, ENV_CONC
+from inference_suite import AGENTX_TRACE_ENV
 
 #: The ``benchmark_script`` that marks an MLPerf point; inference_suite runs the MLPerf harness for it, and no script by
 #: this name ships.
@@ -31,8 +32,6 @@ AGENTX_CLIENT_SCRIPTS = frozenset({MLPERF_CLIENT_SCRIPT})
 AIPERF_ARTIFACT_DIRS = (AIPERF_EXPORT_DIR, f"*/{AIPERF_EXPORT_DIR}")
 
 BACKEND_ENV = "HYPERLOOM_AGENTIC_BACKEND"
-#: The client environment variable naming the trace corpus a canonical AgentX replay loads.
-AGENTX_TRACE_ENV = "WEKA_LOADER_OVERRIDE"
 
 # The MLPerf agentic v6 corpus and the two flows ``run_agentic.sh`` accepts.
 MLPERF_CORPUS = "agentic_combined_v6"

@@ -98,7 +98,6 @@ class _Grid:
                     "INFERENCE_OPTIMIZER_CURRENT_SESSION_DIR",
                     "INFERENCEX_PATH",
                     "HL_TEST_FLAG",
-                    "PROFILE_EXTRA_BODY",
                 )
             }
         )
@@ -775,7 +774,7 @@ def test_a_graded_test_without_a_warmup_boots_in_its_measured_round_and_evaluate
 @pytest.mark.parametrize("plan", [None, 1])
 def test_an_agentx_test_is_measured_once_with_no_warmup_round_before_it(monkeypatch, grid, tmp_path, held, plan):
     """An AgentX replay is long and stable and warms its own client inside the round: one round, whatever the plan."""
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "run_grid_warmup_enabled", lambda: True)
     _Server(monkeypatch, eligible=held)
     point = _agentx_point(tmp_path, monkeypatch)
 
@@ -803,7 +802,7 @@ def test_a_graded_test_on_a_framework_that_cannot_hold_a_server_evaluates_in_its
 
 
 def test_the_default_warmup_of_run_grid_decides_for_a_graded_test_that_states_none(grid, server, tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", "1")
+    monkeypatch.setattr(local, "run_grid_warmup_enabled", lambda: True)
     _graded_answers(grid)
 
     _run(_graded_call(tmp_path, rounds=RoundPlan(warmup_rounds=None)))
@@ -1437,10 +1436,8 @@ def _agentx_point(tmp_path, monkeypatch, conc: int = 4, **launch_envs: str) -> P
 # --- profile test -------------------------------------------------------------------------------------------------
 
 
-def _profile_point(directory: Path, *, profile: object = "1", enabled: bool = True, body: str | None = None) -> Path:
+def _profile_point(directory: Path, *, profile: object = "1", enabled: bool = True) -> Path:
     envs: dict[str, object] = {"TP": 1, "CONC": 4, "RUN_EVAL": "false"}
-    if body is not None:
-        envs["PROFILE_EXTRA_BODY"] = body
     if profile is not None:
         envs["PROFILE"] = profile
     config = {"benchmark": {"framework": "sglang", "envs": envs, "profiler": {"torch_profiler": {"enabled": enabled}}}}
@@ -1468,18 +1465,6 @@ def test_a_profile_test_is_one_profiled_round_with_no_warmup_before_it(grid, tmp
     assert [v.name for v in kwargs["grid"]] == ["test"]
     assert kwargs["launch"].warmup_before_measure is False, "a profiled round is not a statistic: no warmup before it"
     assert outcome.returncode == 0 and [r.phase for r in outcome.rounds] == ["measure"]
-
-
-def test_a_profile_test_puts_the_points_start_profile_body_in_the_process_environment(grid, tmp_path, monkeypatch):
-    """The benchmark client reads PROFILE_EXTRA_BODY from its own environment; the point's envs never reach it."""
-    monkeypatch.delenv("PROFILE_EXTRA_BODY", raising=False)
-    _with_trace(grid)
-    body = '{"start_step": 320, "num_steps": 128, "profile_by_stage": false}'
-
-    _run(_call(tmp_path, _profile_point(tmp_path, body=body), kind="profile"))
-
-    assert [seen["PROFILE_EXTRA_BODY"] for seen in grid.env_seen] == [body]
-    assert "PROFILE_EXTRA_BODY" not in os.environ, "the test's environment is put back afterwards"
 
 
 def _vllm_profile_point(directory: Path) -> Path:

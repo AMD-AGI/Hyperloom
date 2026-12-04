@@ -23,7 +23,6 @@ from typing import Any
 
 import yaml
 
-from hyperloom_common.env import env_bool
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
 from hyperloom.common.outside_facts import ENV_TP
@@ -60,9 +59,6 @@ PROCESS_ENV_WHITELIST = (
     "HYPERLOOM_AGENTIC_BACKEND",
     "HYPERLOOM_PERF_METRIC",
     "HYPERLOOM_PERF_NOISE_PCT",
-    "INFERENCE_OPTIMIZER_RUN_GRID_WARMUP",
-    "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    "INFERENCE_OPTIMIZER_EXTRA_ENV",
 )
 #: What a request's attachments may hold in all, as blobs, and what one directory attachment may expand to.
 _MIB = 1024 * 1024
@@ -158,9 +154,7 @@ def _warmup_rounds(call: TestCall, first: BenchmarkPoint) -> int:
     if first.measured_once:
         return 0
     configured = call.rounds.warmup_rounds
-    if configured is not None:
-        return int(configured)
-    return 1 if env_bool("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", default=True) else 0
+    return 1 if configured is None else int(configured)
 
 
 # -- attachments -----------------------------------------------------------------------------------------------------

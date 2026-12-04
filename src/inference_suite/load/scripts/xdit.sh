@@ -6,8 +6,8 @@
 # against a BF16 reference when one is given, and writes the result JSON to ${RESULT_DIR}/${RESULT_FILENAME}.json.
 # Its quality_gate carries the scores raw, or says the reference was established; whoever reads the result judges it.
 #
-# Set by inference_suite.load.scriptable: RESULT_DIR, RESULT_FILENAME, MODEL, TP, ROCR_VISIBLE_DEVICES and, when the
-# workload names one, QUALITY_REFERENCE. The workload's params set the knobs below.
+# Set by inference_suite.load.scriptable: RESULT_DIR, RESULT_FILENAME, MODEL, TP, ROCR_VISIBLE_DEVICES,
+# HIP_VISIBLE_DEVICES and, when the workload names one, QUALITY_REFERENCE. The workload's params set the knobs below.
 #   XDIT_ATTENTION_BACKEND (aiter) XDIT_USE_TORCH_COMPILE (1) XDIT_HEIGHT (1024) XDIT_WIDTH (1024)
 #   XDIT_NUM_STEPS (28) XDIT_NUM_ITERATIONS (25) XDIT_WARMUP_CALLS (5) XDIT_GUIDANCE_SCALE (4.0) XDIT_SEED (42)
 #   XDIT_MAX_SEQ_LEN (512) XDIT_ULYSSES_DEGREE (${TP}) XDIT_MODEL_ARG (name|path) XDIT_INPUT_IMAGE XDIT_PROMPT
@@ -24,12 +24,7 @@ for locked in XDIT_USE_FP4_GEMMS XDIT_USE_FP8_GEMMS; do
     fi
 done
 
-# ROCR_VISIBLE_DEVICES re-indexes the visible GPUs to 0..N-1, so HIP takes the logical range.
 unset CUDA_VISIBLE_DEVICES 2>/dev/null || true
-if [ -n "${ROCR_VISIBLE_DEVICES:-}" ] && [ -z "${HIP_VISIBLE_DEVICES:-}" ]; then
-    n=$(echo "${ROCR_VISIBLE_DEVICES}" | awk -F, '{print NF}')
-    export HIP_VISIBLE_DEVICES=$(seq -s, 0 $((n - 1)))
-fi
 export HSA_NO_SCRATCH_RECLAIM=1
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-16}"
 

@@ -112,9 +112,6 @@ _TIMEOUT_CLASSES = frozenset({FailedStep.ROUND_TIMEOUT.value})
 _OUTPUT_POLL_SEC = 5.0
 _UTF8 = "utf-8"
 _PROFILE = "profile"
-#: The ``/start_profile`` body of the benchmark client. It reads it from its own process environment, not from the
-#: point's ``envs``; without it the client sends its built-in body, which captures one step per stage.
-_PROFILE_BODY_ENV = "PROFILE_EXTRA_BODY"
 _REPRO = "repro"
 _GRID = "grid"
 #: How long a repro case may run, and the share of what is left of the test's time it may take: a case that hangs must
@@ -370,8 +367,6 @@ def _test_environment(call: TestCall) -> Iterator[list[str]]:
         settings["INFERENCE_OPTIMIZER_BENCHMARK_SILENCE_TIMEOUT_SEC"] = str(call.silence_timeout_sec)
     if facts is not None and facts.inferencex_path:
         settings["INFERENCEX_PATH"] = facts.inferencex_path
-    if call.kind == _PROFILE and (body := _point(call.points[0]).envs.get(_PROFILE_BODY_ENV)):
-        settings[_PROFILE_BODY_ENV] = str(body)
     settings.update({str(key): str(value) for key, value in call.env_overrides.items()})
     # The boot budget is the backend's own: only the call sets it, and a test without one runs with it removed, so a
     # value the operator or the sheet exported never reaches its rounds.

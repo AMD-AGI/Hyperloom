@@ -279,6 +279,7 @@ def test_script_env_takes_params_and_keeps_run_scoped_names_for_the_round(tmp_pa
         "MODEL": "/models/GLM-5.3",
         "TP": "8",
         "ROCR_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
+        "HIP_VISIBLE_DEVICES": "0,1,2,3,4,5,6,7",
         "QUALITY_REFERENCE": "/refs/cat.png",
     }
 

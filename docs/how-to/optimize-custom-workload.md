@@ -84,7 +84,8 @@ base launch. A round whose script has changed since is refused with
 `source_files_changed`; start a new session to measure an edited script.
 
 Your script is invoked with `RESULT_DIR`, `RESULT_FILENAME=inferencex_result`,
-`MODEL`, `TP`, `ROCR_VISIBLE_DEVICES` and, when the session holds a quality
+`MODEL`, `TP`, `ROCR_VISIBLE_DEVICES` (the round's cards), `HIP_VISIBLE_DEVICES`
+(`0..N-1` over them) and, when the session holds a quality
 reference, `QUALITY_REFERENCE` injected into its environment; a profile round
 adds `PROFILE=1` and the trace directory as `VLLM_TORCH_PROFILER_DIR` and
 `SGLANG_TORCH_PROFILER_DIR`. Pins named like an acceptance threshold (`*_MAX`,

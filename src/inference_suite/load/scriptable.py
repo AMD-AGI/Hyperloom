@@ -143,6 +143,7 @@ def script_env(workload: ScriptableWorkload, server: ServerConfig, layout: RunLa
         ScriptableRunEnv.MODEL: server.model_path,
         ScriptableRunEnv.TP: server_tp(server),
         ScriptableRunEnv.ROCR_VISIBLE_DEVICES: ",".join(str(gpu) for gpu in server.gpus),
+        ScriptableRunEnv.HIP_VISIBLE_DEVICES: ",".join(str(index) for index in range(len(server.gpus))),
     }
     if workload.quality_reference is not None:
         scoped[ScriptableRunEnv.QUALITY_REFERENCE] = workload.quality_reference

@@ -22,7 +22,6 @@ from inference_suite.contracts import RunLayout
 from inference_suite.server_log import death_excerpt
 
 from hyperloom.common.deadline import Deadline
-from hyperloom_common.env import env_flag
 from hyperloom.common.env_safety import redact_secret_values
 
 from ....state import failure_evidence
@@ -116,8 +115,9 @@ _BENCHMARK_CAP_ERROR = "benchmark_cap_error"
 
 
 def _run_grid_warmup_enabled() -> bool:
-    """Whether ``run_grid`` should discard a cold warmup round when possible; a point measured once never has one."""
-    return env_flag("INFERENCE_OPTIMIZER_RUN_GRID_WARMUP", default=not os.environ.get("PYTEST_CURRENT_TEST"))
+    """Whether ``run_grid`` should discard a cold warmup round when possible (always, outside pytest); a point measured
+    once never has one."""
+    return not os.environ.get("PYTEST_CURRENT_TEST")
 
 
 @dataclass(frozen=True)
