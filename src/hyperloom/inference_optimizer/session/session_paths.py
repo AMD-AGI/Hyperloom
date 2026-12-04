@@ -209,11 +209,6 @@ def decision_trace_path(session_dir: Path) -> Path:
     return trace_dir(session_dir) / "decision_trace.jsonl"
 
 
-def forge_steps_path(session_dir: Path) -> Path:
-    """``<sd>/reports/trace/forge_steps.jsonl`` — append-only audit of the Kernel-Forge autonomous loop's key steps (per-iteration rationale / validation / bench / keep-revert + a run summary), recovered from the forge kernel-backend stdout."""
-    return trace_dir(session_dir) / "forge_steps.jsonl"
-
-
 def gemm_tuning_steps_path(session_dir: Path) -> Path:
     """``<sd>/reports/trace/gemm_tuning.jsonl`` — append-only audit of each GEMM-tuning run (forge / geak), one row per dispatched run carrying the tuning ``engine``, micro-decision, best speedup and per-tuner summary."""
     return trace_dir(session_dir) / "gemm_tuning.jsonl"
@@ -389,7 +384,6 @@ __all__ = [
     "recipe_kb_lessons_json",
     "recipe_kb_pitfalls_json",
     "decision_trace_path",
-    "forge_steps_path",
     "gemm_tuning_steps_path",
     "llm_calls_path",
     "manifest_path",
