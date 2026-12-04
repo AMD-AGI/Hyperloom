@@ -321,8 +321,6 @@ prepare_vllm_image_git_tree() {
        [ "$upstream_ref" != "$VLLM_IMAGE_SOURCE_COMMIT" ]; then
       die "vLLM image source HEAD is not the managed synthetic baseline: ${root}"; return 1
     fi
-    export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-    export VLLM_IMAGE_BASELINE_SHA="$head"
     return 0
   fi
   git -C "$root" fetch --quiet origin "$VLLM_IMAGE_SOURCE_COMMIT" ||
@@ -332,10 +330,7 @@ prepare_vllm_image_git_tree() {
      ! GIT_INDEX_FILE="$index_tmp" git -C "$root" add -u -- .; then
     rm -f "$index_tmp"; die "failed to capture vLLM image tracked deltas"; return 1
   fi
-  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline" ||
-    return 1
-  export VLLM_IMAGE_UPSTREAM_SHA="$VLLM_IMAGE_SOURCE_COMMIT"
-  export VLLM_IMAGE_BASELINE_SHA="$IMAGE_BASELINE_SHA"
+  commit_image_baseline "$root" "$VLLM_IMAGE_SOURCE_COMMIT" "$index_tmp" "Hyperloom prebuilt vLLM image baseline"
 }
 
 copy_missing_vllm_wheel_artifacts() {
@@ -444,9 +439,7 @@ persist_vllm_image_source_env() {
     "FRAMEWORK_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_REPO_PATH=${VLLM_IMAGE_SOURCE_ROOT}" \
     "VLLM_DIR=${VLLM_IMAGE_SOURCE_ROOT}" \
-    "HYPERLOOM_VLLM_IMAGE_SOURCE=1" \
-    "VLLM_IMAGE_UPSTREAM_SHA=${VLLM_IMAGE_UPSTREAM_SHA}" \
-    "VLLM_IMAGE_BASELINE_SHA=${VLLM_IMAGE_BASELINE_SHA}"; do
+    "HYPERLOOM_VLLM_IMAGE_SOURCE=1"; do
     name="${pair%%=*}"
     value="${pair#*=}"
     if grep -q "^export ${name}=" "$KERNEL_AGENT_ENV" 2>/dev/null; then
@@ -1048,19 +1041,14 @@ ensure_hosted_extra() {
 # --- 1b. forge GEMM tuning (`kernelforge gemm-tune`) ---
 # Nothing to install: the tuner is a subpackage of the kernelforge that ships in
 # this distribution, so `pip install -e "${REPO_ROOT}[test]"` above already put
-# it in place. It used to be its own wheel, resolved from a checkout via
-# FORGE_GEMM_TUNE_ROOT / FORGE_PATH and pip-installed editable on the side; that
-# whole resolver is gone with the separate distribution. What remains is worth
-# keeping as a probe, because a partial install shows up here rather than in the
-# middle of a tuning run.
+# it in place. It stays as a probe, because a partial install shows up here
+# rather than in the middle of a tuning run.
 ensure_forge_gemm_tune() {
   # Ask whether the subcommand is REGISTERED, not merely whether the module
   # imports. Tuning runs as `python -m kernelforge.cli gemm-tune run`, and a
   # tree whose module imports fine while the command never registered passes an
   # import probe and then dies mid-run on "No such command 'gemm-tune'".
   # Registration happens at import, so main.commands is populated by then.
-  # (Absorbed from the FORGE_PATH-era probe this replaced, which learned the
-  # same lesson against a checkout instead of against a packaged subpackage.)
   local probe='
 import sys
 import kernelforge.workflows.gemm_tune.pipeline  # noqa: F401
@@ -1812,23 +1800,6 @@ ensure_bubblewrap
 # forge session inherits still gets rocprof-compute + pandas<3.
 ensure_rocprof_compute
 
-_write_specialist_secret_env_opt_in() {
-  if [ "$DRY_RUN" -eq 1 ] || [ "$CHECK_ONLY" -eq 1 ]; then
-    log "would append HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1 to ${KERNEL_AGENT_ENV}"
-    return 0
-  fi
-  runtime_env_private_kernel_agent_env "$KERNEL_AGENT_ENV" write || die "kernel-agent env file not updated"
-  if [ -f "$KERNEL_AGENT_ENV" ] && grep -q '^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=' "$KERNEL_AGENT_ENV" 2>/dev/null; then
-    sed -i 's|^export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=.*|export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1|' "$KERNEL_AGENT_ENV"
-  else
-    {
-      echo ""
-      echo "# Production bootstrap: specialist subprocesses need env credentials unless claude CLI auth is preconfigured"
-      echo "export HYPERLOOM_SPECIALIST_INHERIT_SECRET_ENV=1"
-    } >> "$KERNEL_AGENT_ENV"
-  fi
-}
-
 # Runtime caches a framework checkout writes into itself without ignoring them.
 IMAGE_BASELINE_RUNTIME_CACHES=("aiter/jit/flydsl_cache/")
 IMAGE_BASELINE_UNTRACKED_LIMIT_BYTES=$((256 * 1024 * 1024))
@@ -1923,7 +1894,6 @@ PY
   fi
 }
 
-_write_specialist_secret_env_opt_in
 _probe_framework_source_roots
 pin_framework_image_baselines
 

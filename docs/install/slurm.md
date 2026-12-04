@@ -82,7 +82,7 @@ Copy the template and fill it in:
 cp proxy.env.template proxy.env
 ```
 
-In `proxy.env`, replace the three `ak-REPLACE_ME` placeholders with your SaFE API
+In `proxy.env`, replace the two `ak-REPLACE_ME` placeholders with your SaFE API
 key (issued from the Primus-SaFE LLM Gateway page), and set `HL_HOST_ALIAS_IP` to
 your gateway jump-host IP if the domain does not resolve on compute nodes.
 `run_hyperloom.sbatch` reads `proxy.env` (not the template) from the same
@@ -177,7 +177,7 @@ Useful `submit.sh` options (run `./submit.sh --help` for the full list):
 | `-g, --gpus <n>` | GPUs to request (default: the model's TP; use `0` on clusters without GPU gres). |
 | `-c, --constraint <feat>` | Slurm `--constraint` (for example `gfx950`). |
 | `--gpu-type <TYPE>` | Override the optimizer `--gpu-type` (lowercase, for example `mi355x`). |
-| `--shared-mount <path>` | Shared FS bind-mounted into the container. |
+| `--shared-mount <path>` | Shared FS bind-mounted into the container (required unless `HL_SHARED_MOUNT` is exported). |
 | `--source-dir <path>` | Existing Hyperloom checkout to use instead of cloning. |
 | `--data-root <path>` | Artifact root (default `<shared-mount>/hyperloom-slurm`). |
 | `--dry-run` | Print the sbatch command, do not submit. |
@@ -264,7 +264,7 @@ optimization. Model names must exist in your key's catalog:
 
 | Use | Environment variable | Allowed values | Notes |
 |---|---|---|---|
-| Orchestration | `CLAUDE_MODEL` / `LLM_MODEL` | Any model in the gateway catalog; `claude-opus-5-5` preferred, with `claude-opus-5` / `claude-opus-4-8` / `claude-opus-4-7` / `claude-opus-4-6` as the AMD allowlist fallbacks | Validated against your gateway's `/models` catalog. |
+| Orchestration | `CLAUDE_MODEL` | Any model in the gateway catalog; `claude-opus-5-5` preferred, with `claude-opus-5` / `claude-opus-4-8` / `claude-opus-4-7` / `claude-opus-4-6` as the AMD allowlist fallbacks | Validated against your gateway's `/models` catalog. |
 | GEAK (kernel optimization subprocess) | `GEAK_CLAUDE_MODEL` | For example `claude-opus-5-5` | Defaults from `CLAUDE_MODEL`; set explicitly only when GEAK should use a different model. |
 | Forge (fusion / rewrite) | `CLAUDE_MODEL` / `CODEX_MODEL` | For example `claude-opus-5-5` / `gpt-6-astra` | Forge reads the platform variable for the backend it is on; it has no model variable of its own. |
 
@@ -289,7 +289,7 @@ optimization. Model names must exist in your key's catalog:
 | `HL_CONTAINER_RUNTIME` | `auto` | Force `docker` or `pyxis`. |
 | `HL_ORPHAN_MIN_AGE_S` | `900` | Minimum age in seconds before a container whose `CLAW_SESSION_ID` has no live client is reclaimed as orphaned; younger containers are left alone. |
 | `HL_GPU_TYPE_OVERRIDE` | — | Override `--gpu-type` (lowercase) when hardware differs from the table row. |
-| `HL_SHARED_MOUNT` | `/path` | Shared FS bind-mounted into the container. |
+| `HL_SHARED_MOUNT` | — (required) | Shared FS bind-mounted into the container; the job stops when it is unset. |
 | `HL_DATA_ROOT` | `<shared-mount>/hyperloom-slurm` | Artifact root. |
 | `HL_CA_BUNDLE_HOST` | — | Combined CA bundle path (see [Build a combined CA bundle](#build-a-combined-ca-bundle)). |
 | `INFERENCE_OPTIMIZER_ALLOW_CUSTOM_ORCH_MODEL` | unset (custom models allowed) | Set `0` to enforce the stricter AMD Claude orchestration allowlist. |

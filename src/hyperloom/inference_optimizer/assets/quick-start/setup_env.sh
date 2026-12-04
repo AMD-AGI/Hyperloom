@@ -24,8 +24,9 @@ if [ -n "${OPENAI_BASE_URL}" ]; then
     set_env_var "OPENAI_BASE_URL" "${OPENAI_BASE_URL}"
 fi
 
-TRACELENS_ROOT=${TRACELENS_ROOT:-"/opt/TraceLens"}
-set_env_var "TRACELENS_ROOT" "${TRACELENS_ROOT}"
+if [ -n "${TRACELENS_ROOT}" ]; then
+    set_env_var "TRACELENS_ROOT" "${TRACELENS_ROOT}"
+fi
 
 if [ -n "${TRACELENS_INTERNAL_ROOT}" ]; then
     set_env_var "TRACELENS_INTERNAL_ROOT" "${TRACELENS_INTERNAL_ROOT}"

@@ -48,11 +48,10 @@ def _pd_decode_dist_init_port(prefill_dist_init_port: int) -> int:
 
 # sglang PD bootstrap (KV transfer rendezvous) port; override via --pd-bootstrap-port.
 _PD_DEFAULT_BOOTSTRAP_PORT = 8998
-# Max seconds to wait for ray.nodes() to surface every expected pod; raise it when pods queue behind a busy scheduler
-# or a cold image pull.
-_NODES_DISCOVERY_TIMEOUT_SEC = int(os.environ.get("RAY_NODES_DISCOVERY_TIMEOUT_SEC", "120"))
+# Max seconds to wait for ray.nodes() to surface every expected pod.
+_NODES_DISCOVERY_TIMEOUT_SEC = 120
 # rank-0 /health probe budget (cold MoE can exceed it; --no-wait-health to bypass).
-_HEALTH_PROBE_TIMEOUT_SEC = int(os.environ.get("SGLANG_HEALTH_PROBE_TIMEOUT_SEC", "1800"))
+_HEALTH_PROBE_TIMEOUT_SEC = 1800
 
 
 def _log(msg: str) -> None:
@@ -250,9 +249,11 @@ def _subprocess_env() -> dict[str, str]:
     # Prevent the MI300X fused-decode-MLA crash.
     env["SGLANG_ROCM_FUSED_DECODE_MLA"] = "0"
     env.setdefault("SGLANG_USE_AITER", "1")
-    env.setdefault("SGLANG_AITER_MLA_PERSIST", "1")
     if "HSA_NO_SCRATCH_RECLAIM" not in env and _probe_mec_firmware_lt_177():
         env["HSA_NO_SCRATCH_RECLAIM"] = "1"
+    # The round's unsets (cli._forward_runtime_env) win over the pod env and the defaults above.
+    for key in json.loads(env.get("HYPERLOOM_MN_UNSET_FWD_ENV") or "[]"):
+        env.pop(key, None)
     venv_bin = "/opt/venv/bin"
     cur_path = env.get("PATH", "")
     parts = cur_path.split(":") if cur_path else []

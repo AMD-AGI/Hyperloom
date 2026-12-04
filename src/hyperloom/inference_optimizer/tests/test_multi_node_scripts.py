@@ -767,6 +767,30 @@ def test_subprocess_env_idempotent_if_already_first(monkeypatch):
     assert env["PATH"].count("/opt/venv/bin") == 1
 
 
+def test_rayjob_round_unset_reaches_the_server_env(monkeypatch):
+    """A round's HYPERLOOM_MN_UNSET_FWD_ENV drops the var from the RayJob server env, as it does on Infera."""
+    from hyperloom.inference_optimizer.multi_node import cli as mncli
+
+    lm = _load_script_module("lm_test_env_unset", "launch_multinode.py")
+    monkeypatch.setenv("HYPERLOOM_MN_UNSET_FWD_ENV", json.dumps(["SGLANG_USE_AITER", "MORI_X"]))
+    monkeypatch.setenv("HYPERLOOM_MN_EXTRA_FWD_ENV", json.dumps({"MORI_X": "1"}))
+    runtime_env = mncli._forward_runtime_env(mncli.per_round_forward_overrides())
+    assert runtime_env is not None
+
+    # The head pod runs with the image env plus the runtime_env vars.
+    monkeypatch.setenv("SGLANG_USE_AITER", "1")
+    for key, value in runtime_env["env_vars"].items():
+        monkeypatch.setenv(key, value)
+    env = lm._subprocess_env()
+
+    assert "SGLANG_USE_AITER" not in env
+    assert env["MORI_X"] == "1", "a var the round also sets is reinstated, not dropped"
+    args = argparse.Namespace(framework="sglang", model="m", tp=8, extra_args="")
+    assert mncli._rayjob_topology_fingerprint(args, 2, runtime_env["env_vars"]) != (
+        mncli._rayjob_topology_fingerprint(args, 2, {"MORI_X": "1"})
+    )
+
+
 def test_detach_framework_launch_starts_sleep(tmp_path):
     lm = _load_script_module("lm_test_detach_sleep", "launch_multinode.py")
     log_f = tmp_path / "r0.log"

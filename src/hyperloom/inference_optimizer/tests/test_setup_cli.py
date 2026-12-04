@@ -2894,7 +2894,6 @@ def test_kernel_env_authoritative_anthropic_mode_does_not_emit_openai_aliases(tm
                 "CHECK_ONLY=0",
                 "DRY_RUN=0",
                 "HYPERLOOM_SETUP_ENV_AUTHORITATIVE=1",
-                "HYPERLOOM_SETUP_LLM_MODE=anthropic",
                 "_ANTHROPIC_BASE_URL_VAL=https://api.anthropic.com",
                 "_ANTHROPIC_KEY_VAL='<PLEASE_FILL_IN>'",
                 "_OPENAI_BASE_URL_VAL=",
