@@ -51,7 +51,7 @@ from inference_suite.contracts.base_launch import (
     UpstreamSource,
     Workload,
 )
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import Cookbook, framework_facts, framework_named
 from inference_suite.golden import GOLDEN_OWNED_ENV_PREFIXES, GOLDEN_OWNED_SPEC_CONFIG_KEYS, is_golden_owned_flag
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_TOOL
 from inference_suite.recipe.atom_catalog import atom_catalog_launches
@@ -188,12 +188,17 @@ def _atom_catalog(query: LaunchQuery, snapshot: SourceSnapshot) -> tuple[SourceL
     return atom_catalog_launches(query, _carried(snapshot.atom_catalog, "ATOM catalog"))
 
 
-_COOKBOOKS: Mapping[str, _Reader] = {"sglang": _sglang_cookbook, "vllm": _vllm_recipes, "atom": _atom_catalog}
+_COOKBOOKS: Mapping[Cookbook, _Reader] = {
+    Cookbook.SGLANG_COOKBOOK: _sglang_cookbook,
+    Cookbook.VLLM_RECIPES: _vllm_recipes,
+    Cookbook.ATOM_CATALOG: _atom_catalog,
+}
 
 
 def _readers(framework: str) -> tuple[_Reader, ...]:
-    cookbook = _COOKBOOKS.get(framework)
-    return (_inferencex,) if cookbook is None else (_inferencex, cookbook)
+    named = framework_named(framework)
+    cookbook = None if named is None else framework_facts(named).cookbook
+    return (_inferencex,) if cookbook is None else (_inferencex, _COOKBOOKS[cookbook])
 
 
 def _where(source: LaunchSource) -> str:
@@ -303,16 +308,8 @@ def _golden_warning(launch: SourceLaunch) -> tuple[str, ...]:
     return (f"the launch runs with no golden acceptance: {launch.golden.reason}",)
 
 
-def _framework(name: str) -> Framework | None:
-    """The framework ``name`` names, ``None`` when it names none of them."""
-    try:
-        return Framework(name)
-    except ValueError:
-        return None
-
-
 def _runner_owned(framework: str) -> RunnerOwned:
-    named = _framework(framework)
+    named = framework_named(framework)
     return RunnerOwned(
         args=tuple(f"--{name}" for name in sorted(() if named is None else runner_owned(named))),
         env=tuple(sorted(_RUNNER_OWNED_ENV)),
@@ -337,13 +334,13 @@ def _operator_env(env: Mapping[str, str]) -> dict[str, EnvValue]:
 
 
 def _entrypoint(framework: str) -> tuple[str, ...]:
-    named = _framework(framework)
+    named = framework_named(framework)
     command = None if named is None else framework_facts(named).server_command
     return _carried(None if command is None else command.entrypoint, f"{framework} serving entrypoint")
 
 
 def _topology(framework: str) -> TopologySpelling:
-    named = _framework(framework)
+    named = framework_named(framework)
     return _carried(None if named is None else TopologySpelling.of(named), f"{framework} topology spellings")
 
 

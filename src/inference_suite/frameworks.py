@@ -23,6 +23,14 @@ class Framework(str, Enum):
     CUSTOM = "custom"
 
 
+class Cookbook(Enum):
+    """A framework project's own published launches, which the recipe layer fetches and reads."""
+
+    SGLANG_COOKBOOK = "sglang_cookbook"
+    VLLM_RECIPES = "vllm_recipes"
+    ATOM_CATALOG = "atom_catalog"
+
+
 class FrameworkKind(str, Enum):
     #: Runs an OpenAI-compatible server that a load client drives.
     SERVING = "serving"
@@ -185,6 +193,8 @@ class FrameworkFacts:
     the node's rank and rendezvous), which the runner owns as well. ``profiler`` is ``None`` when the server has no
     profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
     verification, under which InferenceX simulates no acceptance.
+    ``repo`` is the repository its releases are tagged in, ``None`` when none is read. ``cookbook`` is where its
+    project publishes launches, ``None`` when it publishes none.
     """
 
     kind: FrameworkKind
@@ -203,6 +213,8 @@ class FrameworkFacts:
     allocated_flags: tuple[str, ...] = ()
     profiler: ServerProfiler | None = None
     adaptive_verification: bool = False
+    repo: str | None = None
+    cookbook: Cookbook | None = None
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -328,6 +340,8 @@ _FACTS: dict[Framework, FrameworkFacts] = {
             window_keys=("start_step", "num_steps"),
             admin_key=AdminKey("--admin-api-key", "SGLANG_ADMIN_API_KEY", "--grpc-port", "SGLANG_GRPC_PORT"),
         ),
+        repo="https://github.com/sgl-project/sglang",
+        cookbook=Cookbook.SGLANG_COOKBOOK,
     ),
     Framework.VLLM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -345,6 +359,8 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         allocated_flags=("--headless", "--master-addr", "--nnodes", "--node-rank"),
         profiler=ServerProfiler(config_flag="--profiler-config."),
         adaptive_verification=True,
+        repo="https://github.com/vllm-project/vllm",
+        cookbook=Cookbook.VLLM_RECIPES,
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -358,6 +374,8 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         tensor_parallel=("-tp", _TENSOR_PARALLEL_SIZE),
         # The server's wait for its engine to write the trace (300 s unset) is set to the round's own.
         profiler=ServerProfiler(dir_flag="--torch-profiler-dir", timeout_env="ATOM_PROFILER_TIMEOUT"),
+        repo="https://github.com/ROCm/ATOM",
+        cookbook=Cookbook.ATOM_CATALOG,
     ),
     Framework.LLAMACPP: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -380,10 +398,19 @@ def framework_facts(framework: Framework) -> FrameworkFacts:
     return _FACTS[framework]
 
 
+def framework_named(name: str) -> Framework | None:
+    """The framework ``name`` spells, ``None`` when it spells none."""
+    try:
+        return Framework(name)
+    except ValueError:
+        return None
+
+
 __all__ = [
     "SGLANG_PROFILER_DIR_ENV",
     "AdminKey",
     "ContextLengthFlag",
+    "Cookbook",
     "DataParallelFlag",
     "ExpertParallelFlag",
     "Framework",
@@ -395,4 +422,5 @@ __all__ = [
     "ServerFlags",
     "ServerProfiler",
     "framework_facts",
+    "framework_named",
 ]

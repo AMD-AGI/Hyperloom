@@ -38,7 +38,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
 from inference_suite.client_env import ClientEnvError, pinned_python
 from inference_suite.contracts.base_launch import LaunchQuery, UpstreamRevision, UpstreamSource, Workload
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Cookbook, framework_facts, framework_named
 from inference_suite.recipe.atom_catalog import ATOM_REPO, CATALOG, RECIPES_DIR
 from inference_suite.recipe.golden_curve import GoldenLength, GoldenRequest, golden_requests
 from inference_suite.recipe.image_version import release_version
@@ -67,12 +67,10 @@ from inference_suite.recipe.vllm_recipes import VllmRecipesSnapshot, vllm_recipe
 
 #: The only branch a source is read from unless InferenceX is pinned: what it has merged, never a pull request or a tag.
 MAIN = "main"
-VLLM_REPO = "https://github.com/vllm-project/vllm"
 HF_MODELS_API = "https://huggingface.co/api/models"
 #: The srt-slurm submodule InferenceX pins, under its project; its commit pins srtctl.
 SRT_SLURM = f"{PROJECT}/utils/srt-slurm"
 
-_FRAMEWORK_REPOS = {"sglang": SGLANG_REPO, "vllm": VLLM_REPO, "atom": ATOM_REPO}
 _INFERENCEX_SOURCE = "InferenceX"
 # What git says when the remote holds no object for the sha asked for, as opposed to failing to reach it.
 _NO_SUCH_OBJECT = re.compile(r"not our ref|unadvertised object")
@@ -494,18 +492,19 @@ def _with_vllm_recipes(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Pa
     return dataclasses.replace(snapshot, vllm_recipes=recipes)
 
 
-#: How the cookbook of each framework that has one is read into a snapshot.
-_COOKBOOKS: Mapping[Framework, Callable[[SourceSnapshot, LaunchQuery, Path], SourceSnapshot]] = {
-    Framework.SGLANG: _with_sglang_cookbook,
-    Framework.VLLM: _with_vllm_recipes,
-    Framework.ATOM: _with_atom_catalog,
+#: How each cookbook is read into a snapshot.
+_COOKBOOKS: Mapping[Cookbook, Callable[[SourceSnapshot, LaunchQuery, Path], SourceSnapshot]] = {
+    Cookbook.SGLANG_COOKBOOK: _with_sglang_cookbook,
+    Cookbook.VLLM_RECIPES: _with_vllm_recipes,
+    Cookbook.ATOM_CATALOG: _with_atom_catalog,
 }
 
 
 def _with_cookbook(snapshot: SourceSnapshot, query: LaunchQuery, scratch: Path) -> SourceSnapshot:
     """``snapshot`` carrying the cookbook of the query's framework."""
-    read = _COOKBOOKS.get(query.framework)
-    return snapshot if read is None else read(snapshot, query, scratch)
+    framework = framework_named(query.framework)
+    cookbook = None if framework is None else framework_facts(framework).cookbook
+    return snapshot if cookbook is None else _COOKBOOKS[cookbook](snapshot, query, scratch)
 
 
 def _with_model_card(snapshot: SourceSnapshot, model_id: str) -> SourceSnapshot:
@@ -546,7 +545,8 @@ def latest_release(repo: str) -> str | None:
 
 
 def _latest_releases(framework: str) -> dict[str, str]:
-    repo = _FRAMEWORK_REPOS.get(framework)
+    named = framework_named(framework)
+    repo = None if named is None else framework_facts(named).repo
     release = None if repo is None else latest_release(repo)
     return {} if release is None else {framework: release}
 
@@ -678,7 +678,6 @@ __all__ = [
     "HF_MODELS_API",
     "MAIN",
     "SRT_SLURM",
-    "VLLM_REPO",
     "Checkout",
     "InferencexAnswers",
     "InferencexCommitRefused",
