@@ -62,7 +62,7 @@ from .preflight_env import (
     _provider_only_mode,
     _restore_provider_only_mode,
 )
-from .server_args import validate_server_args
+from ..server_limits import ContextLimit, validate_explicit_limits
 
 from .credentials import (
     _is_stale_proxy_url,
@@ -668,7 +668,20 @@ def _validate_explicit_server_limits(args: argparse.Namespace) -> None:
                 else state.get("max_model_len") or os.environ.get("MAX_MODEL_LEN", "").strip() or None
             )
     model = str(state.get("model_path") or getattr(args, "model", None) or os.environ.get("MODEL_PATH", ""))
-    validate_server_args(effective, resolve_serving_model_path(model, model_base=pins.get("HL_MODEL_BASE")))
+    validate_explicit_limits(
+        str(getattr(effective, "framework", None) or os.environ.get("FRAMEWORK", "")).strip().lower(),
+        str(getattr(effective, "server_args", None) or ""),
+        resolve_serving_model_path(model, model_base=pins.get("HL_MODEL_BASE")),
+        _context_limit(getattr(effective, "max_model_len", None)),
+    )
+
+
+def _context_limit(max_model_len: object) -> ContextLimit | None:
+    """The session's context limit: ``--max-model-len`` when it is given, else ``$MAX_MODEL_LEN`` when it is set."""
+    if max_model_len is not None:
+        return ContextLimit("--max-model-len", max_model_len)
+    exported = os.environ.get("MAX_MODEL_LEN", "").strip()
+    return ContextLimit("$MAX_MODEL_LEN", exported) if exported else None
 
 
 def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, Any]) -> None:
