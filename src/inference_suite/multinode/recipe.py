@@ -19,14 +19,15 @@ from typing import Any
 
 from inference_suite.argv import argv_flag_occurrences
 from inference_suite.contracts.base_launch import BaseLaunch, Workload
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import framework_facts
 from inference_suite.multinode.inferencex import (
     Candidate,
     Candidates,
     RoleFit,
     master_candidates,
 )
-from inference_suite.multinode.query import DEFAULT_FRONTEND, PdQuery, RoleAsk
+from inference_suite.multinode.engines import compose_pd_table, multinode_facts
+from inference_suite.multinode.query import PdQuery, RoleAsk
 from inference_suite.multinode.record import (
     PD_ROLES,
     Frontend,
@@ -46,14 +47,12 @@ from inference_suite.multinode.render import (
     group_flag,
     render_role,
 )
-from inference_suite.multinode.table import TABLE_COMMIT, TABLE_REPO, RoleShape, TableError, TableQuery, compose
+from inference_suite.multinode.table import TABLE_COMMIT, TABLE_REPO, RoleShape, TableError, TableQuery
 from inference_suite.recipe.inferencex import MASTER, RUNNERS, srtctl_cli_args
 from inference_suite.recipe.model import RecipeSourceError
 from inference_suite.recipe.resolve import Miss
 from inference_suite.recipe.sources import Checkout, SourceFetchError
 
-#: The KV transfer backend of a launch no source names one for, by framework.
-_DEFAULT_TRANSFER_BACKEND = {Framework.SGLANG: "mori", Framework.ATOM: "mooncake"}
 #: The router flags the PD launcher sets, in canonical spelling.
 _ROUTER_OWNED = frozenset({"host", "port", "pd-disaggregation", "prefill", "decode", "worker-urls"})
 
@@ -135,7 +134,7 @@ def _assemble(query: PdQuery, bound: _Bound) -> PdLaunch:
     aggregated launch transfers no KV cache and names no backend."""
     asks = query.roles
     named = (bound.rendered[role].transfer_backend for role in asks)
-    fallback = _DEFAULT_TRANSFER_BACKEND[query.framework]
+    fallback = multinode_facts(query.framework).transfer_backend
     backend = query.transfer_backend or bound.transfer_backend or next((b for b in named if b), fallback)
     roles = {role: _role_launch(ask, bound.fits[role], bound.rendered[role]) for role, ask in asks.items()}
     return PdLaunch(
@@ -233,7 +232,7 @@ def _candidate(query: PdQuery, checkout: Checkout, found: Sequence[Candidate]) -
     rendered = {
         role: render_role(
             query.framework,
-            srtctl_cli_args(query.framework.value, dict(roles[role.value].get("args") or {})),
+            srtctl_cli_args(framework_facts(query.framework).srtctl, dict(roles[role.value].get("args") or {})),
             roles[role.value].get("env") or {},
         )
         for role in PD_ROLES
@@ -250,7 +249,7 @@ def _candidate(query: PdQuery, checkout: Checkout, found: Sequence[Candidate]) -
         alternatives=tuple(other.entry for other in others),
         warnings=chosen.warnings,
     )
-    router = srtctl_cli_args("sglang", dict(frontend.get("args") or {}))
+    router = srtctl_cli_args(None, dict(frontend.get("args") or {}))
     return _assemble(query, _Bound(rendered, chosen.fits, router, chosen.transfer_backend, source))
 
 
@@ -261,7 +260,7 @@ def _table_shape(fit: RoleFit) -> RoleShape:
 def _table(query: PdQuery, warnings: Sequence[str]) -> PdLaunch:
     """The PD default table's row for the model, composed for the query's topology."""
     fits = {role: _operator_fit(role, ask, (), query) for role, ask in query.roles.items()}
-    hit = compose(
+    hit = compose_pd_table(
         query.framework,
         TableQuery(
             model_name=query.model_name,
@@ -288,7 +287,7 @@ def _table(query: PdQuery, warnings: Sequence[str]) -> PdLaunch:
             f"no InferenceX recipe serves {query.model_id}; the PD default table's {hit.key} row runs",
         ),
     )
-    router = hit.router_args if query.served_frontend is DEFAULT_FRONTEND[query.framework] else ()
+    router = hit.router_args if query.served_frontend is multinode_facts(query.framework).default_frontend else ()
     return _assemble(query, _Bound(rendered, fits, router, "", source))
 
 

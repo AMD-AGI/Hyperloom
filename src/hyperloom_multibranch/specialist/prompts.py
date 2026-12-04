@@ -45,7 +45,7 @@ from hyperloom_multibranch.contracts.branch_log import BranchLogType
 from hyperloom_multibranch.contracts.fork import RepairRequest
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.sources import NativeTree
-from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.rulegate.fix_case import CASE_SCRIPT
 from hyperloom_multibranch.specialist.directions import (
     CHECKOUT_DIRECTIONS,
@@ -551,10 +551,16 @@ def _agentx_grading(objective: AgentXObjective) -> _Grading:
     guards = objective.guards
     held = " and ".join(f"{guard.name} ({guard.metric})" for guard in guards)
     refusals = ", ".join(f"{guard.name} as {guard.refusal}" for guard in guards)
+    root = (
+        f", and its P50 decode speed within {DECODE_SPEED_FLOOR_PCT:g}% of the root's baseline, a bound on the whole "
+        f"chain of commits ({DECODE_SPEED_BELOW_ROOT})"
+        if objective.holds_decode_speed
+        else ""
+    )
     bar = (
         f"The session is graded on {objective.title} ({objective.metric}): {objective.description} A gain must clear "
         f"the session's bar of +{objective.bar_pct:g}% on it while {held} each hold within "
-        f"{objective.guard_band_pct:g}% of the parent; that one measurement is final unless a guard, more failed "
+        f"{objective.guard_band_pct:g}% of the parent{root}; that one measurement is final unless a guard, more failed "
         "requests or the request error rate holds the gain back for a retest;"
     )
     return _Grading(

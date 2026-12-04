@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import AccuracyValue, AttachmentRef
-from hyperloom.measure import signing
+from hyperloom.measure import hosted_copy, signing
 from hyperloom.measure.bundle import RejectReason, ResultRejected
 from hyperloom.measure.failures import RESULT_DOWNLOAD_INCOMPLETE, SANDBOX_ACQUIRE_TIMEOUT
 from hyperloom.measure.hosted import STOPPED_RETURNCODE, HostedMeasurementBackend, HostedStartError
@@ -29,6 +29,7 @@ from hyperloom.measure.returncodes import (
     HOSTED_RUNNER_UNAVAILABLE_RC,
     HOSTED_SPEC_REJECTED_RC,
 )
+from hyperloom.measure.sandboxes import DEFAULT_TIMEOUT_SLACK_SEC
 from hyperloom.measure.spec import MeasurementSpec
 from hyperloom.measure.tests.bundle_factory import DEFAULT_FILES, manifest_document, spec_document
 from hyperloom.measure.tests.fake_runner import REPORT_PATH, ROUND_DIR, ROUND_LINK, ROUND_TREE
@@ -43,7 +44,7 @@ from hyperloom.measure.tests.hosted_fixtures import (
     runner_template,
 )
 from hyperloom.sandbox.e2b import E2BSandboxProvider
-from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, SandboxCreateFailed, SandboxGone
+from hyperloom.sandbox.socket import IDEMPOTENCY_KEY, SandboxCreateFailed, SandboxGone, SandboxUnavailable
 from hyperloom.sandbox.tests.test_sandbox_e2b import (
     FAST,
     GATEWAY_CUTS,
@@ -61,6 +62,14 @@ REPORT_DIR = REPORT_PATH.split("/")[0]
 @pytest.fixture
 def rig(tmp_path: Path):
     yield from rigs(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch) -> list[float]:
+    """The re-copy backoff waits, recorded instead of slept."""
+    slept: list[float] = []
+    monkeypatch.setattr(hosted_copy, "_sleep", slept.append)
+    return slept
 
 
 @pytest.fixture
@@ -315,7 +324,7 @@ def _report_copies(copied: list[tuple[str, int]]) -> list[int]:
     return [received for path, received in copied if path.endswith(REPORT_PATH)]
 
 
-def test_a_file_whose_copy_comes_back_short_is_copied_again_and_the_result_lands(tmp_path, caplog, r) -> None:
+def test_a_file_whose_copy_comes_back_short_is_copied_again_and_the_result_lands(tmp_path, caplog, r, waits) -> None:
     copied = _copying(r, short_copies=1)
     with caplog.at_level(logging.WARNING, logger="hyperloom.measure.hosted_copy"):
         call, outcome = _run(r, tmp_path, fake_throughput=4321.5)
@@ -324,22 +333,28 @@ def test_a_file_whose_copy_comes_back_short_is_copied_again_and_the_result_lands
     assert short == whole - 3
     assert json.loads((call.output_dir / REPORT_PATH).read_text())["fixed"]["output_throughput"] == 4321.5
     said = [x.getMessage() for x in caplog.records if REPORT_PATH in x.getMessage()]
-    assert said == [f"{REPORT_PATH}: copy 1 received {short} bytes, the manifest lists {whole}; copying it again"]
+    assert len(said) == 1 and said[0].startswith(
+        f"{REPORT_PATH}: copy 1 received {short} bytes, the manifest lists {whole}"
+    )
+    assert said[0].endswith("(it came back short); copying it again in 2 s")
+    assert waits == [hosted_copy.BACKOFF_FIRST_SEC]
     assert r.backend.journal.latest("req-1").extra["verified"] is True
 
 
 def test_a_file_whose_every_copy_comes_back_short_is_an_incomplete_download_with_its_logs_kept(tmp_path, r) -> None:
-    copied = _copying(r, short_copies=3)
+    copies = hosted_copy.RECOPIES + 1
+    copied = _copying(r, short_copies=copies)
     call, outcome = _run(r, tmp_path)
     assert outcome.returncode == HOSTED_INFRA_FAILURE_RC, outcome.stderr
     assert (outcome.failure_class.value, outcome.failure_reason) == ("infra", RESULT_DOWNLOAD_INCOMPLETE)
     received = _report_copies(copied)
-    assert len(received) == 3 and len(set(received)) == 1, "the first copy and two more, then the download gives up"
-    detail = f"{REPORT_PATH}: {received[0]} bytes received, the manifest lists {received[0] + 3}"
-    assert outcome.stderr == f"{RESULT_DOWNLOAD_INCOMPLETE}: {detail}"
+    assert len(received) == copies and len(set(received)) == 1, "the first copy and every re-copy, then it gives up"
+    detail = f"{REPORT_PATH}: {received[0]} bytes received, the manifest lists {received[0] + 3} ({copies} copies in"
+    assert outcome.stderr.startswith(f"{RESULT_DOWNLOAD_INCOMPLETE}: {detail}"), outcome.stderr
+    assert outcome.stderr.endswith("the last: it came back short)"), outcome.stderr
     assert outcome.sandbox.node_name is None, "no node is named, so none is held to blame"
     record = r.backend.journal.latest("req-1")
-    assert record.extra["verdict"] == RESULT_DOWNLOAD_INCOMPLETE and record.extra["detail"] == detail
+    assert record.extra["verdict"] == RESULT_DOWNLOAD_INCOMPLETE and outcome.stderr.endswith(record.extra["detail"])
     assert "verified" not in record.extra, "verification never ran on an incomplete download"
     assert _landed(call.output_dir) == [], "nothing of the result lands"
     assert not (tmp_path / "archive").exists() or not any((tmp_path / "archive").iterdir()), "nothing was archived"
@@ -403,6 +418,55 @@ def test_a_file_whose_copy_comes_back_whole_is_copied_once(tmp_path, r) -> None:
     paths = [path for path, _ in copied]
     assert len(_report_copies(copied)) == 1
     assert len(paths) == len(set(paths)), "no file is copied twice"
+
+
+LIFETIME, COPY = "lifetime", "copy"
+
+
+def _spying_lifetime(rig_: Rig, refuse: bool = False) -> list[tuple[str, object]]:
+    """Make the sandboxes the rig creates list their lifetime extensions and result copies, in order; ``refuse``: every
+    extension raises, the way a control plane that cannot be reached does."""
+    events: list[tuple[str, object]] = []
+    real_create = rig_.provider.create
+
+    def create(*args, **kwargs):
+        sandbox = real_create(*args, **kwargs)
+        copy_out, set_timeout = sandbox.copy_out, sandbox.set_timeout
+
+        def spying_copy_out(path: str, dest: Path) -> int:
+            if not _saved_log(dest):
+                events.append((COPY, path))
+            return copy_out(path, dest)
+
+        def spying_set_timeout(timeout_sec: int) -> None:
+            events.append((LIFETIME, timeout_sec))
+            if refuse:
+                raise SandboxUnavailable("the control plane did not answer")
+            set_timeout(timeout_sec)
+
+        sandbox.copy_out, sandbox.set_timeout = spying_copy_out, spying_set_timeout
+        return sandbox
+
+    rig_.provider.create = create
+    return events
+
+
+def test_the_sandbox_lifetime_covers_the_download_before_any_file_is_copied(tmp_path, r) -> None:
+    events = _spying_lifetime(r)
+    call, outcome = _run(r, tmp_path)
+    assert outcome.returncode == 0, outcome.stderr
+    assert events[0][0] == LIFETIME and [kind for kind, _ in events[1:]] == [COPY] * (len(events) - 1)
+    assert events[0][1] >= hosted_copy.DOWNLOAD_BUDGET_SEC + DEFAULT_TIMEOUT_SLACK_SEC
+    assert events[0][1] >= call.timeout_sec, "a sandbox that may still have its test's time left is not shortened"
+
+
+def test_a_lifetime_that_cannot_be_extended_does_not_stop_the_download(tmp_path, caplog, r) -> None:
+    events = _spying_lifetime(r, refuse=True)
+    with caplog.at_level(logging.WARNING, logger="hyperloom.measure.hosted"):
+        _, outcome = _run(r, tmp_path)
+    assert outcome.returncode == 0, outcome.stderr
+    assert events[0][0] == LIFETIME and len(events) > 1
+    assert any("lifetime was not extended" in x.getMessage() for x in caplog.records)
 
 
 def test_a_file_the_manifest_does_not_list_is_never_fetched_or_landed(tmp_path, r) -> None:
@@ -664,27 +728,24 @@ def test_a_restart_closes_the_runs_sandboxes_that_no_unfinished_attempt_names(tm
     assert [info.sandbox_id for info in r.provider.find({}, role="measurement")] == [unfinished]
 
 
-@pytest.mark.parametrize("when", ["before it runs", "while it measures"])
-def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_its_sandbox(tmp_path, when, r) -> None:
+def test_a_restarted_application_that_withdraws_the_test_a_dead_one_left_ends_its_sandbox(tmp_path, r) -> None:
     """A session taken up again after its process died withdraws the tests it left: the sandbox still measuring is
-    closed and gives its slot back, whether the withdrawal reaches the test before or after it re-attached."""
+    closed and gives its slot back when the withdrawal reaches the test after it re-attached (before it, in
+    ``test_hosted_withdraw``)."""
     call = make_call(tmp_path, point=point_yaml(tmp_path, fake_mode="hang"))
     _crash_mid_wait(r, call)
     left = r.backend.journal.latest("req-1")
     assert left.sandbox_id in {info.sandbox_id for info in r.provider.find({}, role="measurement")}
     backend = r.another_backend()
     result: list = []
-    if when == "before it runs":
-        backend.withdraw("req-1")
     worker = threading.Thread(target=lambda: result.append(backend.run_test(call)))
     worker.start()
     try:
-        if when == "while it measures":
-            deadline = time.monotonic() + 20
-            while backend.pool.active == 0 and time.monotonic() < deadline:
-                time.sleep(0.02)
-            assert backend.pool.active == 1, "the restarted application re-attached to the sandbox"
-            backend.withdraw("req-1")
+        deadline = time.monotonic() + 20
+        while backend.pool.active == 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert backend.pool.active == 1, "the restarted application re-attached to the sandbox"
+        backend.withdraw("req-1")
     finally:
         worker.join(30)
     assert not worker.is_alive() and result[0].returncode == STOPPED_RETURNCODE
@@ -902,25 +963,27 @@ def test_a_sandbox_gone_error_from_the_provider_surfaces_as_lost(tmp_path, r) ->
     assert isinstance(SandboxGone("x"), Exception)
 
 
-def test_the_scores_of_an_accuracy_round_reach_the_outcome_from_the_signed_rounds_file(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_accuracy="0.64")
+def test_the_scores_their_version_and_the_warnings_of_the_rounds_reach_the_outcome_from_the_signed_rounds_file(
+    tmp_path, r
+) -> None:
+    _, outcome = _run(
+        r,
+        tmp_path,
+        fake_accuracy="0.64",
+        fake_accuracy_version="lm_eval=0.4.13;gsm8k=3",
+        fake_warnings='["warmup_round_seed:1", "other", "warmup_round_seed:1"]',
+    )
     assert [x.phase for x in outcome.rounds] == ["measure", "accuracy"]
     assert outcome.rounds[0].accuracy == ()
-    assert outcome.rounds[1].accuracy == (AccuracyValue("gsm8k", "exact_match,flexible-extract", 0.64),)
-
-
-def test_the_version_of_a_score_reaches_the_outcome_from_the_signed_rounds_file(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_accuracy="0.64", fake_accuracy_version="lm_eval=0.4.13;gsm8k=3")
     assert outcome.rounds[1].accuracy == (
         AccuracyValue("gsm8k", "exact_match,flexible-extract", 0.64, "lm_eval=0.4.13;gsm8k=3"),
     )
+    assert [x.nonfatal_warnings for x in outcome.rounds] == [
+        ("warmup_round_seed:1", "other", "warmup_round_seed:1"),
+        (),
+    ]
 
 
 def test_an_accuracy_round_without_scores_reaches_the_outcome_without_scores(tmp_path, r) -> None:
     _, outcome = _run(r, tmp_path, fake_accuracy="null")
     assert [(x.phase, x.accuracy) for x in outcome.rounds] == [("measure", ()), ("accuracy", ())]
-
-
-def test_the_warnings_of_a_round_reach_the_outcome_from_the_signed_rounds_file(tmp_path, r) -> None:
-    _, outcome = _run(r, tmp_path, fake_warnings='["warmup_round_seed:1", "other", "warmup_round_seed:1"]')
-    assert [x.nonfatal_warnings for x in outcome.rounds] == [("warmup_round_seed:1", "other", "warmup_round_seed:1")]

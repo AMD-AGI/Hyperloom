@@ -19,14 +19,9 @@ unwinding of the cancelled phases and CLOSE share it. An unhandled error brings 
 starts, and so does a first signal that arrives during CLOSE; CLOSE is cut short if it still runs then. A second signal,
 whenever it arrives, cuts the unwinding and CLOSE short at once. A CLOSE cut short releases what the session holds,
 closing the toolbox within its own short bound and killing every registered process, and writes the report.
-A session that ended before FINAL, killed with its machine before CLOSE included, is read back by
-:func:`~hyperloom_multibranch.scheduling.resumption.persisted_run` and taken up again by :meth:`Session.finish`, which
-runs FINAL and CLOSE alone on a budget that is already spent, carrying the stop reason that session ended with: the
-roster and the branches are the ones that session persisted, and only its report, dashboard, breakdown and manifest
-are written again. One that ended before PRELUDE recorded its baseline
-(:func:`recorded_baseline`) has no candidate: the finish withdraws its unfinished tests and CLOSE reports why nothing was
-chosen. One whose PRELUDE recorded its baseline can be continued instead, without PRELUDE, by :meth:`Session.resume`
-(:mod:`~hyperloom_multibranch.scheduling.resumption`).
+A session that ended before FINAL, killed with its machine before CLOSE included, is taken up again by
+:meth:`Session.finish` (FINAL and CLOSE alone) or, once PRELUDE recorded its baseline, continued by
+:meth:`Session.resume` (:mod:`~hyperloom_multibranch.scheduling.resumption`).
 """
 
 from __future__ import annotations
@@ -45,7 +40,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.measure.runner.native.server_options import inventory_path, read_inventory
-from hyperloom.measure.versions import socket_versions
 from hyperloom_multibranch.contracts.fork import ShareRequest
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import LineageEvent, ManifestFingerprint
@@ -287,8 +281,6 @@ class Session:
         self._reviewing = False
 
     def _open_records(self) -> None:
-        """The scheduler's blackboard handle, the roster, the decision log and the blob store, on the session's layout."""
-
         layout, clock = self._layout, self._clock
         self._blackboard = LocalBlackboard(layout.blackboard, Writer(Role.SCHEDULER, SCHEDULER_WRITER), clock=clock.now)
         self._roster = Roster(self._settings.caps, layout.roster, clock)
@@ -323,8 +315,6 @@ class Session:
         )
 
     def _map_calls(self) -> MapCalls:
-        """What a mapping branch's map session calls back: :meth:`_map_start` and :meth:`_map_split`."""
-
         from hyperloom_multibranch.specialist.map_session import MapCalls
 
         return MapCalls(self._map_start, self._map_split)
@@ -655,15 +645,13 @@ class Session:
 
     async def _record_versions(self) -> None:
         """The policy versions the session runs, once PRELUDE settled its playbook: in the manifest, and with the
-        sockets' and the prompts' versions in the session's fingerprint on the blackboard."""
+        prompts' versions in the session's fingerprint on the blackboard."""
 
         manifest = read_manifest(self._layout.manifest)
         replace(manifest, policy_versions=self._policy_versions()).write(self._layout.manifest)
-        sockets = await asyncio.to_thread(socket_versions)
         await self._blackboard.write_manifest_fingerprint(
             ManifestFingerprint(
                 activity=self._layout.session_id,
-                sockets=sockets,
                 prompt_versions=prompt_versions(),
                 policy_versions=self._policy_versions(),
             )
@@ -911,10 +899,8 @@ class Session:
         self, candidates: FinalCandidates, ended: SessionStopReason, restart: bool
     ) -> SessionOutcome:
         """FINAL alone over ``candidates``, inside the phases coroutine, so a failure still goes through CLOSE and
-        leaves a report; for ``restart`` see :meth:`finish`.
-
-        The toolbox takes the dead session's unfinished tests up again from its submit log when it starts, and they
-        belong to branches that are over: they are withdrawn, and the quota then admits FINAL's validation alone.
+        leaves a report; for ``restart`` see :meth:`finish`. The dead session's unfinished tests belong to branches that
+        are over: they are withdrawn (:meth:`_take_up`), so the quota admits FINAL's validation alone.
         """
 
         await self._take_up(ended)
@@ -926,9 +912,9 @@ class Session:
         return outcome
 
     async def _no_final(self, ended: SessionStopReason) -> SessionOutcome:
-        """No FINAL over a session that recorded no baseline: the toolbox takes the dead session's unfinished tests up
-        again from its submit log, which re-attaches a measurement still running, and withdraws them (:meth:`_take_up`),
-        so CLOSE ends their sandboxes instead of leaving them to hold the grant's slots until they time out."""
+        """No FINAL over a session that recorded no baseline: its unfinished tests, a measurement still running
+        included, are withdrawn (:meth:`_take_up`), so CLOSE ends their sandboxes instead of leaving them to hold the
+        grant's slots until they time out."""
 
         await self._take_up(ended)
         self._decisions.record(Decision(DecisionKind.FINAL, NO_BASELINE, detail={"chosen": None}))
@@ -1031,8 +1017,6 @@ class Session:
         await self._branches.push_quota()
 
     def _reference_dirs(self) -> dict[str, Path]:
-        """Where the session keeps each reference the run was given, by name."""
-
         return {source.name: self._layout.reference / source.name for source in self._settings.references}
 
     def _reference_leads(self, profile: SessionProfile) -> tuple[ReferenceLead, ...]:

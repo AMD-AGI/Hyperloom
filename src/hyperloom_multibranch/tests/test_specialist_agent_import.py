@@ -528,7 +528,7 @@ async def test_a_keep_carries_an_earlier_unmerged_keep_that_clashes_with_integra
     assert source.config(merged) == _expected(line_2="2000", line_10="1000", line_25="250")
 
 
-#: A framework variable and the server flag it needs off (agent_import.FLAG_CONFLICTS).
+#: A framework variable and the server flag it needs off (frameworks.flag_conflicts).
 MONOKERNEL, REPLAYSSM = "SGLANG_ENABLE_QWEN4_MONOKERNEL", "--enable-linear-replayssm-spec"
 SPEC_LAUNCH = LaunchConfig(f"--tp 1 {REPLAYSSM} --mem-fraction-static 0.8", {})
 

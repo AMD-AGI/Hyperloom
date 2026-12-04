@@ -43,7 +43,7 @@ Before installing Hyperloom, ensure the following requirements are met.
 From the agent terminal in that workspace, install the published release wheel:
 
 ```bash
-pip install hyperloom-inference-optimizer==1.2.0 --target .
+pip install hyperloom-inference-optimizer==1.2.1 --target .
 ```
 
 It is normal for the current directory to contain many Python package directories
@@ -417,14 +417,16 @@ set of accepted shapes, including split entrypoints and self-hosted gateways.
 ### Use the DeepSeek Harness
 
 The DeepSeek Harness (`dsh`) is a third agent backend beside Claude and Codex.
-The 1.2.0 wheel has the `deepseek` extra, but its harness route rejects the
+It needs 1.2.1 or later: the 1.2.0 harness route rejects the
 `redacted_thinking` blocks a gateway such as the AMD one returns, so a turn that
-receives one fails; the route that keeps them is on `main` and not yet in a
-release, so use a source checkout. Hyperloom never picks the harness
-automatically, and the setup skill does not configure it. To run on it:
+receives one fails, while 1.2.1 routes through `llm-pi-ai`, which keeps them.
+Hyperloom never picks the harness automatically, and the setup skill does not
+configure it. To run on it:
 
-1. From the repository root, install the `deepseek` extra:
-   `pip install -e '.[deepseek]'`.
+1. Install the `deepseek` extra:
+   `pip install 'hyperloom-inference-optimizer[deepseek]==1.2.1' --target .`
+   in the workspace, or `pip install -e '.[deepseek]'` from the root of a
+   source checkout.
 2. Set `OPENAI_BASE_URL` and `OPENAI_API_KEY` to the gateway that serves the
    model. The harness speaks the Anthropic Messages protocol to it: it drops a
    trailing `/v1` from `OPENAI_BASE_URL` and posts to `<root>/v1/messages`, so

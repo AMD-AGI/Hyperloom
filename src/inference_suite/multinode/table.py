@@ -3,9 +3,9 @@
 
 """The PD default table: InferenceX's multi-node model tables at :data:`TABLE_COMMIT`, composed per role.
 
-:func:`compose` turns one row into the prefill and decode launches ``server_sglang.sh`` / ``server_atom.sh`` build for
-the same topology, in their order: the args a script puts on the engine command after its runner-set flags, and the
-env it sets for that engine. Host and fabric env (``IBDEVICES``, library paths), MTP and benchmark-only branches
+:func:`compose_sglang` and :func:`compose_atom` turn one row into the prefill and decode launches ``server_sglang.sh``
+/ ``server_atom.sh`` build for the same topology, in their order: the args a script puts on the engine command after
+its runner-set flags, and the env it sets for that engine. Host and fabric env (``IBDEVICES``, library paths), MTP and benchmark-only branches
 (HiCache, eval mode) are not part of a launch.
 """
 
@@ -23,7 +23,6 @@ from typing import Any
 import yaml
 
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, last_alias_value
-from inference_suite.frameworks import Framework
 
 #: The InferenceX commit whose ``amd_utils`` tables ``pd_table`` holds byte copies of.
 TABLE_REPO = "https://github.com/SemiAnalysisAI/InferenceX"
@@ -390,7 +389,14 @@ def _sglang_env(query: TableQuery, prefill_mode: Sequence[str]) -> tuple[dict[st
     return roles[0], roles[1]
 
 
-def _compose_sglang(rows: Mapping[str, Any], query: TableQuery) -> TableHit:
+def compose_sglang(query: TableQuery) -> TableHit:
+    """The ``models.yaml`` row for ``query.model_name`` composed for ``query``'s topology, as
+    ``server_sglang.sh`` builds it.
+
+    Raises:
+        TableError: the table has no row for the model, or a row cannot be composed.
+    """
+    rows = _rows(SGLANG_TABLE)
     key = _select(rows, query.model_name, query.agentic)
     row = rows[key]
     if not isinstance(row, Mapping):
@@ -483,9 +489,15 @@ def _atom_quant(row: Mapping[str, Any], prefill_dp: bool) -> list[str]:
     return ["--online_quant_config", str(text)] if text else []
 
 
-def _compose_atom(rows: Mapping[str, Any], query: TableQuery) -> TableHit:
+def compose_atom(query: TableQuery) -> TableHit:
+    """The ``models_atom.yaml`` row for ``query.model_name`` composed for ``query``'s topology, as
+    ``server_atom.sh`` builds it.
+
+    Raises:
+        TableError: the table has no row for the model, or a row cannot be composed.
+    """
     key = query.model_name
-    row = rows.get(key)
+    row = _rows(ATOM_TABLE).get(key)
     if not isinstance(row, Mapping):
         raise TableError(f"the PD table has no atom row {key}")
     prefill_parallel, prefill_env = _atom_parallel(row, "prefill", query.prefill)
@@ -504,19 +516,6 @@ def _compose_atom(rows: Mapping[str, Any], query: TableQuery) -> TableHit:
     )
 
 
-def compose(framework: Framework, query: TableQuery) -> TableHit:
-    """The table row for ``query.model_name`` composed for ``query``'s topology, as the framework's script builds it.
-
-    Raises:
-        TableError: the table has no row for the model, or a row cannot be composed.
-    """
-    if framework is Framework.SGLANG:
-        return _compose_sglang(_rows(SGLANG_TABLE), query)
-    if framework is Framework.ATOM:
-        return _compose_atom(_rows(ATOM_TABLE), query)
-    raise TableError(f"the PD table has no {framework.value} rows")
-
-
 __all__ = [
     "ATOM_TABLE",
     "SGLANG_TABLE",
@@ -528,6 +527,7 @@ __all__ = [
     "TableFile",
     "TableHit",
     "TableQuery",
-    "compose",
+    "compose_atom",
+    "compose_sglang",
     "table_text",
 ]
