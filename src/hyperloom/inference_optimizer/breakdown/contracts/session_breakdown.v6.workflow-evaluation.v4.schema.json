@@ -36,7 +36,7 @@
               "const": "hyperloom.workflow_evaluation.v4"
             },
             "contract_digest": {
-              "const": "85d2c5564e1dc82e62ab2cec6979ae0c9503f61bd2b3cab45e2f14b32f08da05"
+              "const": "77eac2fc0ae8aa9e52205bfd25019e5e9b2c3f3c53162eb7412853f2ee2b4676"
             },
             "run_flags": {
               "type": "object",
@@ -723,6 +723,7 @@
             "cycle_end_done",
             "emergency",
             "enablement_attempts_exhausted",
+            "enablement_blocked_by_no_source_changes",
             "environment_fault",
             "framework_agent_phase_done",
             "global_converged",
