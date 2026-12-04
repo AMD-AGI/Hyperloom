@@ -22,7 +22,7 @@ from typing import Any
 import yaml
 
 from inference_suite.argv import argv_flag_occurrences, speculative_config
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import Framework, SrtctlRules, framework_facts, framework_named
 from inference_suite.contracts.base_launch import (
     AGENTX_FRAMEWORKS,
     GoldenCurve,
@@ -312,10 +312,10 @@ def _arm_points(arm: _Arm, runners: Mapping[str, Any]) -> Iterator[InferencexPoi
         )
 
 
-def srtctl_cli_args(engine: str, config: Mapping[str, Any]) -> tuple[str, ...]:
-    """srtctl's ``_config_to_cli_args`` for ``engine``: keys sorted, ``True`` a bare flag, ``False`` and ``None``
-    left out, a list one flag with several values, each key with ``_`` as ``-`` unless the engine keeps its spelling."""
-    rules = _ENGINES.get(engine)
+def srtctl_cli_args(rules: SrtctlRules | None, config: Mapping[str, Any]) -> tuple[str, ...]:
+    """srtctl's ``_config_to_cli_args`` for an engine of ``rules``: keys sorted, ``True`` a bare flag, ``False`` and
+    ``None`` left out, a list one flag with several values, each key with ``_`` as ``-`` unless the engine keeps its
+    spelling. ``rules`` is ``None`` for the args of no engine srtctl starts, a frontend's."""
     verbatim = rules is not None and rules.verbatim_keys
     args: list[str] = []
     for key, value in sorted(config.items()):
@@ -364,35 +364,10 @@ def _with_overrides(recipe: Mapping[str, Any], overrides: Sequence[str]) -> dict
     return result
 
 
-@dataclass(frozen=True)
-class _EngineRules:
-    """How srtctl starts one engine's aggregated single-node worker.
-
-    ``unported`` are arguments whose rendering needs the srtctl job topology (compared in srtctl's spelling with
-    ``_`` read as ``-``). ``verbatim_keys`` keeps a config key's spelling in its flag, for an engine whose options mix
-    ``_`` and ``-``; ``json_args`` are the arguments whose mapping is written as JSON text; ``sizes_tp`` writes the
-    TP size from the worker's GPUs over its pipeline and prefill-context stages.
-    """
-
-    frontend: str
-    unported: frozenset[str] = frozenset()
-    verbatim_keys: bool = False
-    json_args: frozenset[str] = frozenset()
-    sizes_tp: bool = False
-
-
-_ENGINES = {
-    Framework.SGLANG: _EngineRules(frontend="sglang"),
-    Framework.VLLM: _EngineRules(
-        frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
-    ),
-    Framework.ATOM: _EngineRules(
-        frontend="atomesh",
-        unported=frozenset({"tp", "tensor-parallel-size", "kv-transfer-config", "extra-kv-connectors"}),
-        verbatim_keys=True,
-        sizes_tp=True,
-    ),
-}
+def _srtctl_rules(engine: str) -> SrtctlRules | None:
+    """How srtctl starts ``engine``, ``None`` when it is no engine srtctl starts."""
+    framework = framework_named(engine)
+    return None if framework is None else framework_facts(framework).srtctl
 
 
 def engine_type(recipe: Mapping[str, Any]) -> str:
@@ -403,13 +378,14 @@ def engine_type(recipe: Mapping[str, Any]) -> str:
 
 def _unported(recipe: Mapping[str, Any], engine: str) -> str | None:
     """What of the recipe's deployment this source cannot reproduce outside srtctl, or ``None``."""
-    if engine not in _ENGINES:
+    rules = _srtctl_rules(engine)
+    if rules is None:
         return f"it runs engine {engine}"
     block = recipe.get("engine")
     if isinstance(block, Mapping) and (set(block) - {"type", "connector"} or block.get("connector") is not None):
         return f"its engine block {dict(block)} configures more than the engine type"
     frontend = recipe.get("frontend") or {}
-    if frontend.get("type", _ENGINES[engine].frontend) != _ENGINES[engine].frontend:
+    if frontend.get("type", rules.frontend) != rules.frontend:
         return f"it serves through the {frontend['type']} frontend"
     if frontend.get("enable_multiple_frontends"):
         return "it runs several frontends"
@@ -419,7 +395,7 @@ def _unported(recipe: Mapping[str, Any], engine: str) -> str | None:
         if recipe.get(extra):
             return f"it needs {extra} {recipe[extra]!r}"
     args = recipe["roles"]["agg"].get("args") or {}
-    topology_args = sorted(key for key in args if key.replace("_", "-") in _ENGINES[engine].unported)
+    topology_args = sorted(key for key in args if key.replace("_", "-") in rules.unported)
     if topology_args:
         return f"srtctl renders {', '.join(topology_args)} from its job topology"
     return None
@@ -434,8 +410,10 @@ class _ServerCommand:
 
 
 def _server_command(engine: str, role: Mapping[str, Any]) -> _ServerCommand:
-    rules = _ENGINES[Framework(engine)]
-    owned = runner_owned(Framework(engine))
+    framework = Framework(engine)
+    facts = framework_facts(framework)
+    rules = facts.srtctl
+    owned = runner_owned(framework)
     config = dict(role.get("args") or {})
     stripped = tuple(f"--{key}" for key in sorted(config) if key.replace("_", "-") in owned)
     config = {key: value for key, value in config.items() if key.replace("_", "-") not in owned}
@@ -444,9 +422,8 @@ def _server_command(engine: str, role: Mapping[str, Any]) -> _ServerCommand:
     }
     prefix: tuple[str, ...] = ()
     if rules.sizes_tp:
-        tp_flag = framework_facts(Framework(engine)).tensor_parallel[0]
-        prefix = (tp_flag, str(_tensor_parallel_size(role["gpus"], config)))
-    return _ServerCommand((*prefix, *srtctl_cli_args(engine, config)), stripped)
+        prefix = (facts.tensor_parallel[0], str(_tensor_parallel_size(role["gpus"], config)))
+    return _ServerCommand((*prefix, *srtctl_cli_args(rules, config)), stripped)
 
 
 def _json_text(value: Any) -> Any:

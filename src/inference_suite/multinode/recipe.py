@@ -19,6 +19,7 @@ from typing import Any
 
 from inference_suite.argv import argv_flag_occurrences
 from inference_suite.contracts.base_launch import BaseLaunch, Workload
+from inference_suite.frameworks import framework_facts
 from inference_suite.multinode.inferencex import (
     Candidate,
     Candidates,
@@ -231,7 +232,7 @@ def _candidate(query: PdQuery, checkout: Checkout, found: Sequence[Candidate]) -
     rendered = {
         role: render_role(
             query.framework,
-            srtctl_cli_args(query.framework.value, dict(roles[role.value].get("args") or {})),
+            srtctl_cli_args(framework_facts(query.framework).srtctl, dict(roles[role.value].get("args") or {})),
             roles[role.value].get("env") or {},
         )
         for role in PD_ROLES
@@ -248,7 +249,7 @@ def _candidate(query: PdQuery, checkout: Checkout, found: Sequence[Candidate]) -
         alternatives=tuple(other.entry for other in others),
         warnings=chosen.warnings,
     )
-    router = srtctl_cli_args("sglang", dict(frontend.get("args") or {}))
+    router = srtctl_cli_args(None, dict(frontend.get("args") or {}))
     return _assemble(query, _Bound(rendered, chosen.fits, router, chosen.transfer_backend, source))
 
 

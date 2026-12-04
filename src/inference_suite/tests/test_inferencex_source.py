@@ -25,7 +25,7 @@ import pytest
 import yaml
 
 from inference_suite.contracts import LaunchQuery, SourceKind, Workload
-from inference_suite.frameworks import Framework
+from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.pins import INFERENCEX_CLIENT_COMMIT, INFERENCEX_REPO_URL
 from inference_suite.recipe import inferencex
 from inference_suite.recipe.inferencex import (
@@ -154,7 +154,9 @@ def test_argv_renders_role_args_as_srtctl_does():
         engine = selection.recipe["engine"]
         engine = engine["type"] if isinstance(engine, dict) else engine
 
-        assert list(srtctl_cli_args(engine, selection.recipe["roles"]["agg"]["args"])) == recorded[key], key
+        rules = framework_facts(Framework(engine)).srtctl
+
+        assert list(srtctl_cli_args(rules, selection.recipe["roles"]["agg"]["args"])) == recorded[key], key
 
 
 @pytest.mark.parametrize(

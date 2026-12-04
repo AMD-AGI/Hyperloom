@@ -184,6 +184,24 @@ class ServerProfiler:
     script_dir_env: str | None = None
 
 
+@dataclass(frozen=True)
+class SrtctlRules:
+    """How srtctl starts the framework's aggregated single-node worker.
+
+    ``frontend`` is the frontend it serves through. ``unported`` are arguments whose rendering needs the srtctl job
+    topology (compared in srtctl's spelling with ``_`` read as ``-``). ``verbatim_keys`` keeps a config key's spelling
+    in its flag, for an engine whose options mix ``_`` and ``-``; ``json_args`` are the arguments whose mapping is
+    written as JSON text; ``sizes_tp`` writes the TP size from the worker's GPUs over its pipeline and
+    prefill-context stages.
+    """
+
+    frontend: str
+    unported: frozenset[str] = frozenset()
+    verbatim_keys: bool = False
+    json_args: frozenset[str] = frozenset()
+    sizes_tp: bool = False
+
+
 class ModelFileError(ValueError):
     """A model directory does not hold exactly one model file the server loads."""
 
@@ -212,7 +230,8 @@ class FrameworkFacts:
     verification, under which InferenceX simulates no acceptance.
     ``repo`` is the repository its releases are tagged in, ``None`` when none is read. ``cookbook`` is where its
     project publishes launches, ``None`` when it publishes none. ``draft_spelling`` is how its argv names a
-    speculative draft, ``None`` when it drafts none InferenceX reads.
+    speculative draft, ``None`` when it drafts none InferenceX reads. ``srtctl`` is how srtctl starts it, ``None``
+    when srtctl starts no worker of it.
     """
 
     kind: FrameworkKind
@@ -234,6 +253,7 @@ class FrameworkFacts:
     repo: str | None = None
     cookbook: Cookbook | None = None
     draft_spelling: DraftSpelling | None = None
+    srtctl: SrtctlRules | None = None
 
     def served_model(self, model_path: str) -> str:
         """What the server's model flag names for the model at ``model_path``: the path itself, or the one
@@ -369,6 +389,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         repo="https://github.com/sgl-project/sglang",
         cookbook=Cookbook.SGLANG_COOKBOOK,
         draft_spelling=DraftSpelling.ALGORITHM_FLAGS,
+        srtctl=SrtctlRules(frontend="sglang"),
     ),
     Framework.VLLM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -391,6 +412,9 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         repo="https://github.com/vllm-project/vllm",
         cookbook=Cookbook.VLLM_RECIPES,
         draft_spelling=DraftSpelling.SPECULATIVE_CONFIG,
+        srtctl=SrtctlRules(
+            frontend="vllm", unported=frozenset({"connector"}), json_args=frozenset({"kv-transfer-config"})
+        ),
     ),
     Framework.ATOM: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -409,6 +433,12 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         repo="https://github.com/ROCm/ATOM",
         cookbook=Cookbook.ATOM_CATALOG,
         draft_spelling=DraftSpelling.METHOD_FLAGS,
+        srtctl=SrtctlRules(
+            frontend="atomesh",
+            unported=frozenset({"tp", "tensor-parallel-size", "kv-transfer-config", "extra-kv-connectors"}),
+            verbatim_keys=True,
+            sizes_tp=True,
+        ),
     ),
     Framework.LLAMACPP: FrameworkFacts(
         kind=FrameworkKind.SERVING,
@@ -455,6 +485,7 @@ __all__ = [
     "ServerCommand",
     "ServerFlags",
     "ServerProfiler",
+    "SrtctlRules",
     "framework_facts",
     "framework_named",
 ]
