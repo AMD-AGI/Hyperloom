@@ -30,7 +30,7 @@ from inference_suite.argv import (
     without_speculative_config,
 )
 from inference_suite.contracts.base_launch import DEFAULT_THINKING_MODE, GoldenCurve, LaunchQuery
-from inference_suite.golden import SIMULATED_FLAG_PREFIXES
+from inference_suite.golden import SGLANG_ALGORITHM_FLAGS, SIMULATED_FLAG_PREFIXES
 from inference_suite.recipe.inferencex import GOLDEN_DIR, model_prefixes
 from inference_suite.recipe.model import (
     RecipeSourceError,
@@ -44,7 +44,6 @@ _FIELDS = ContractFields(RecipeSourceError)
 
 # The values below are InferenceX's infx/srt_slurm/synthetic_acceptance.py: how it reads a draft from a launch
 # (spec_parameters, verifier) and how it forces the golden length on one (build_overrides).
-_SGLANG_ALGORITHM = frozenset({"speculative-algorithm", "speculative-algo"})
 _SGLANG_SIMULATION = ("SGLANG_SIMULATE_ACC_LEN", "SGLANG_SIMULATE_ACC_METHOD", "SGLANG_SIMULATE_ACC_TOKEN_MODE")
 _SIMULATION_METHOD = "match-expected"
 _SIMULATION_TOKEN_MODE = "real-draft-token"
@@ -163,7 +162,7 @@ class LaunchDraft:
 
 def _sglang_draft(occurrences: list[tuple[str, str]], env: Mapping[str, str]) -> LaunchDraft:
     values = dict(occurrences)
-    algorithm = (last_alias_value(occurrences, _SGLANG_ALGORITHM) or "").lower()
+    algorithm = (last_alias_value(occurrences, SGLANG_ALGORITHM_FLAGS) or "").lower()
     if not algorithm:
         return LaunchDraft({}, "")
     model = values.get("speculative-draft-model-path", "")
