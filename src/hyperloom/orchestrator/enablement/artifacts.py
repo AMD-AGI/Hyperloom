@@ -57,13 +57,27 @@ def _archive_copy(archive: RoundArchive, role: str, src: Path, dest: Path, *, ch
     archive.record(role, dest)
 
 
-def _artifact_archive_name(idx: int, target: str) -> str:
-    """Archive filename for the ``idx``-th artifact a round installed.
+_ARTIFACTS_DIR = "artifacts"
+_PREIMAGE_SUFFIX = ".orig"
 
-    Derived from the round-local index so a reader addresses a copy by name
-    rather than by position in the archive directory.
+
+def archived_patch(session_dir: str | Path, task_id: str, patch: str | Path) -> Path:
+    """Where round ``task_id`` archives the patch it applied from ``patch``."""
+    return enablement_round_dir(Path(session_dir), task_id) / _PATCHES_DIR / Path(patch).name
+
+
+def archived_artifact(session_dir: str | Path, task_id: str, idx: int, target: str) -> Path:
+    """Where round ``task_id`` archives the ``idx``-th artifact it installed, at ``target``.
+
+    Named by the round-local index so a reader addresses a copy by name rather
+    than by position in the archive directory.
     """
-    return f"{idx:03d}_{Path(target).name}"
+    return enablement_round_dir(Path(session_dir), task_id) / _ARTIFACTS_DIR / f"{idx:03d}_{Path(target).name}"
+
+
+def archived_preimage(artifact: Path) -> Path:
+    """Where the file an archived ``artifact`` replaced is kept, beside it."""
+    return artifact.with_name(artifact.name + _PREIMAGE_SUFFIX)
 
 
 def _copy_log_tail(src: Path, dest: Path, limit: int = _SERVER_LOG_TAIL_LIMIT) -> bool:
@@ -111,7 +125,7 @@ def snapshot_round(session_dir: str | Path, res: dict[str, Any]) -> RoundArchive
     copied: set[str] = set()
     for applied in res.get("patches_applied") or []:
         src = Path(str(applied))
-        _archive_copy(archive, ROLE_PATCH, src, round_dir / _PATCHES_DIR / src.name, child_written=True)
+        _archive_copy(archive, ROLE_PATCH, src, archived_patch(root, task_id, src), child_written=True)
         # Marked seen even when refused, so the sweep below does not retry it.
         copied.add(src.name)
 
@@ -131,15 +145,14 @@ def snapshot_round(session_dir: str | Path, res: dict[str, Any]) -> RoundArchive
                 )
                 copied.add(src.name)
 
-    artifacts_dir = round_dir / "artifacts"
     for idx, art in enumerate(res.get("artifacts_applied") or []):
-        name = _artifact_archive_name(idx, str(art.get("target") or ""))
+        copy = archived_artifact(root, task_id, idx, str(art.get("target") or ""))
         source = first_text(art.get("source"))
         backup = first_text(art.get("backup"))
         if source:
-            _archive_copy(archive, ROLE_ARTIFACT_SOURCE, Path(source), artifacts_dir / name)
+            _archive_copy(archive, ROLE_ARTIFACT_SOURCE, Path(source), copy)
         if backup:
-            _archive_copy(archive, ROLE_ARTIFACT_PREIMAGE, Path(backup), artifacts_dir / f"{name}.orig")
+            _archive_copy(archive, ROLE_ARTIFACT_PREIMAGE, Path(backup), archived_preimage(copy))
 
     accepted_config = first_text(res.get("enablement_accepted_config_path"))
     if accepted_config:
@@ -155,4 +168,4 @@ def snapshot_round(session_dir: str | Path, res: dict[str, Any]) -> RoundArchive
     return archive
 
 
-__all__ = ["snapshot_round"]
+__all__ = ["archived_artifact", "archived_patch", "archived_preimage", "snapshot_round"]
