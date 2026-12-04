@@ -115,11 +115,11 @@ async def test_an_agentx_candidate_may_enable_a_draft_the_parent_does_not_run(tm
     assert await _refused_with(tmp_path, _repo(), WorkloadKind.AGENTX, SIMULATING) is None
 
 
-async def test_an_inferencex_campaign_does_not_pin_a_simulated_draft(tmp_path: Path) -> None:
+async def test_an_inferencex_campaign_pins_a_simulated_draft_as_main_does(tmp_path: Path) -> None:
     code = await _refused_with(
         tmp_path, _repo(SIMULATING, SIM_ENV), WorkloadKind.INFERENCEX, "--speculative-num-steps 5"
     )
-    assert code is None
+    assert code == PINNED_CODE
 
 
 # --- InferenceX: a draft the parent verifies keeps its measured acceptance ---
@@ -157,6 +157,17 @@ async def test_an_inferencex_candidate_that_turns_a_draft_on_off_its_golden_acce
 
 async def test_an_inferencex_candidate_that_forces_its_golden_acceptance_is_accepted(tmp_path: Path) -> None:
     assert await _refused_with(tmp_path, _repo(), WorkloadKind.INFERENCEX, FORCED_MTP % "2.32", golden_lookup()) is None
+
+
+@pytest.mark.parametrize("server_args", [MTP, FORCED_MTP % "3.9"], ids=["drops-the-forcing", "another-value"])
+async def test_a_candidate_of_a_parent_forced_to_its_golden_acceptance_keeps_that_forcing(
+    tmp_path: Path, server_args: str
+) -> None:
+    parent = _repo(FORCED_MTP % "2.32")
+
+    code = await _refused_with(tmp_path, parent, WorkloadKind.INFERENCEX, server_args, golden_lookup())
+
+    assert code == PINNED_CODE
 
 
 async def test_a_parent_that_already_drafts_leaves_its_candidates_to_the_other_checks(tmp_path: Path) -> None:
