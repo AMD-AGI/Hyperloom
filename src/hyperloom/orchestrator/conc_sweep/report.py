@@ -283,10 +283,10 @@ def write_report(payload: dict[str, Any], reports: Path, *, breakdown: Path) -> 
     reports.mkdir(parents=True, exist_ok=True)
     _common_io.atomic_write_text(reports / SUMMARY_FILE, json.dumps(payload, indent=2, ensure_ascii=False, default=str))
     _write_csv(reports / RAW_FILE, [*payload["baseline"]["points"], *payload["optimized"]["points"]])
-    _carry_in_breakdown(payload, breakdown)
+    carry_in_breakdown(payload, breakdown)
 
 
-def _carry_in_breakdown(payload: dict[str, Any], breakdown: Path) -> None:
+def carry_in_breakdown(payload: dict[str, Any], breakdown: Path) -> None:
     """Copy the report into ``breakdown``, best effort: a breakdown that is missing or cannot be read or replaced costs
     the copy, not the sweep, as it costs the breakdown's other post-write patches only their own section."""
     if not breakdown.is_file():
