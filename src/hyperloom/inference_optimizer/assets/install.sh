@@ -506,52 +506,6 @@ preflight_load_dotenv() {
   fi
 }
 
-# Translate a retired DEEPSEEK_* configuration into the standard variables.
-# DeepSeek is a dual-protocol gateway, not a third provider: /anthropic speaks
-# the Anthropic API and /v1 speaks OpenAI chat-completions, both with the same
-# key. Endpoint and model derivation matches
-# hyperloom_common.llm.llm_config.deepseek_compat_env.
-normalize_legacy_deepseek_env() {
-  [ -n "${DEEPSEEK_API_KEY:-}" ] || [ -n "${DEEPSEEK_BASE_URL:-}" ] || return 0
-  # Adopt the gateway whole or not at all. Anything already on the Anthropic
-  # side means the retired variables are stale leftovers: half-adopting them
-  # would send an explicit Anthropic credential to DeepSeek's host.
-  if [ -n "${ANTHROPIC_BASE_URL:-}" ] || [ -n "${ANTHROPIC_API_KEY:-}" ] \
-     || [ -n "${ANTHROPIC_AUTH_TOKEN:-}" ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
-    warn "DEEPSEEK_* is retired and ignored here: the Anthropic side is already configured"
-    return 0
-  fi
-  local base lowered anthropic_url openai_url model
-  base="${DEEPSEEK_BASE_URL:-}"
-  base="${base%/}"
-  # Case-insensitive match (AMD spells it /Anthropic); ${base%/*} drops the
-  # final segment whatever its casing.
-  lowered="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
-  case "$lowered" in
-    "")           anthropic_url="https://api.deepseek.com/anthropic"; openai_url="https://api.deepseek.com/v1" ;;
-    */anthropic)  anthropic_url="$base"; openai_url="${base%/*}/v1" ;;
-    */v1)         anthropic_url="${base%/*}/anthropic"; openai_url="$base" ;;
-    https://api.deepseek.com|http://api.deepseek.com)
-                  anthropic_url="${base}/anthropic"; openai_url="${base}/v1" ;;
-    *)            anthropic_url="$base"; openai_url="${base}/v1" ;;
-  esac
-  model="${DEEPSEEK_MODEL:-deepseek-v4-pro}"
-  export ANTHROPIC_BASE_URL="$anthropic_url"
-  [ -n "${DEEPSEEK_API_KEY:-}" ] && export ANTHROPIC_API_KEY="$DEEPSEEK_API_KEY"
-  [ -n "${CLAUDE_MODEL:-}" ] || export CLAUDE_MODEL="$model"
-  # GEAKv4 follows whichever Claude model is actually in effect.
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] || export GEAK_CLAUDE_MODEL="${CLAUDE_MODEL:-$model}"
-  # The OpenAI side is adopted only when it is entirely free; otherwise some
-  # other gateway already runs there and keeps its own key and model.
-  if [ -z "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-    export OPENAI_BASE_URL="$openai_url"
-    [ -n "${DEEPSEEK_API_KEY:-}" ] && export OPENAI_API_KEY="$DEEPSEEK_API_KEY"
-    [ -n "${CODEX_MODEL:-}" ] || export CODEX_MODEL="$model"
-  fi
-  unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL
-  warn "DEEPSEEK_* is retired; normalized to ANTHROPIC_*/OPENAI_*"
-}
-
 # Reject one provider's base URL paired with only the other provider's key.
 preflight_reject_cross_provider() {
   local a_key a_endpoint conflict=""
@@ -589,7 +543,6 @@ EOF
 
 preflight_validate_credentials() {
   preflight_load_dotenv
-  normalize_legacy_deepseek_env
   local missing=()
   local has_anthropic=0 has_openai=0
   # Each side needs its own base URL and key; an unset side is fine.

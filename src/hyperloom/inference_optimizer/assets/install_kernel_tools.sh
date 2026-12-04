@@ -120,16 +120,6 @@ TRACELENS_MIRROR_DIR="${TRACELENS_MIRROR_DIR:-${_open_source_root}/TraceLens-int
 
 DOTENV="${REPO_ROOT}/.env"
 
-# kernel-agent consumes ANTHROPIC_* and nothing else. Translating a retired
-# DEEPSEEK_* config into the standard variables belongs to whoever owns the
-# entrypoint -- assets/install.sh for a chained install, llm_config for the
-# Python side -- and both do it before this script is reached. Repeating it
-# here bought nothing: the chained caller unsets the retired keys and exports
-# the Anthropic side first, so a second translation could never fire. It only
-# added a copy of the endpoint derivation that no test covered and that would
-# drift out of step with deepseek_compat_env. A retired variable reaching this
-# far is a stale leftover; the .env writer below purges it rather than acting
-# on it.
 # e2e whole-pipeline optimizer — Hyperloom calls it simply "geak" (formerly the
 # standalone PerfSkills repo / GEAK_v4). Its code lives IN GEAK (interface/run_e2e.py
 # + e2e_workflow/), tracked on the ``main`` branch. Hyperloom calls
@@ -756,9 +746,6 @@ write_env_file() {
   # shared .env are owned elsewhere and left untouched -- which is also what
   # keeps the OpenAI half of a dual-protocol gateway alive across a re-install.
   # Retired provider vars never survive one.
-  remove_dotenv_var DEEPSEEK_BASE_URL
-  remove_dotenv_var DEEPSEEK_API_KEY
-  remove_dotenv_var DEEPSEEK_MODEL
   remove_dotenv_var ANTHROPIC_AUTH_TOKEN
   # Legacy gateway key: not read, purged if present.
   remove_dotenv_var SAFE_API_KEY

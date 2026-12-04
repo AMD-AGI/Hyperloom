@@ -56,10 +56,10 @@ from .ir3_probe import run_ir3_probe_script
 from .preflight_env import (
     _ANTHROPIC_FALLBACK_KEYS,
     _PROVIDER_FALLBACK_KEYS,
+    _apply_gateway_model_defaults,
     _derive_runtime_paths,
     _load_dotenv_fallback,
     _load_kernel_agent_env_fallback,
-    _normalize_legacy_deepseek_env,
     _provider_only_mode,
     _restore_provider_only_mode,
 )
@@ -790,11 +790,10 @@ def _normalize_preflight_env(args: argparse.Namespace, install_event: dict[str, 
     _restore_provider_only_mode(provider_mode, provider_snapshot)
     _run_install_step(
         install_event,
-        step_id="normalize_legacy_deepseek_env",
+        step_id="apply_gateway_model_defaults",
         category="normalize",
-        action=_normalize_legacy_deepseek_env,
+        action=_apply_gateway_model_defaults,
     )
-    # After the legacy normalization, which can create the credentials a header references.
     expand_custom_header_env_refs()
 
     # Fail fast on missing credentials after the fallback loaders.

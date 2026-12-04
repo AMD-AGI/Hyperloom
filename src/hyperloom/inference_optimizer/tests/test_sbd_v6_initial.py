@@ -740,7 +740,7 @@ def _stub_preflight_steps(tmp_path, monkeypatch):
     monkeypatch.setattr(preflight, "_load_kernel_agent_env_fallback", lambda: None)
     monkeypatch.setattr(preflight, "_derive_runtime_paths", lambda: None)
     monkeypatch.setattr(preflight, "_restore_provider_only_mode", lambda *_args: None)
-    monkeypatch.setattr(preflight, "_normalize_legacy_deepseek_env", lambda: None)
+    monkeypatch.setattr(preflight, "_apply_gateway_model_defaults", lambda: None)
     monkeypatch.setattr(preflight, "_validate_credentials", lambda: None)
     monkeypatch.setattr(preflight, "_ensure_python_sdks", lambda *_args: None)
     monkeypatch.setattr(preflight, "_export_llm_endpoints", lambda: ("", ""))
@@ -785,7 +785,7 @@ def test_preflight_records_install_steps_in_execution_order(tmp_path, monkeypatc
         "load_dotenv",
         "load_kernel_agent_env",
         "validate_server_args",
-        "normalize_legacy_deepseek_env",
+        "apply_gateway_model_defaults",
         "validate_credentials",
         "ensure_python_sdks",
         "check_gpu_visibility",

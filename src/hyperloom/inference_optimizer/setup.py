@@ -15,9 +15,7 @@ _ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _INSTALL_BAREMETAL_SH = _ASSETS_DIR / "install_baremetal.sh"
 _PACKAGE_SKILL = Path(__file__).resolve().parent / "SKILL.md"
 
-# ``DEEPSEEK_`` is retired as a provider but still scrubbed so an ambient legacy export cannot override the .env the
-# operator just confirmed.
-_AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_", "DEEPSEEK_")
+_AMBIENT_LLM_ENV_PREFIXES = ("ANTHROPIC_", "OPENAI_")
 _AMBIENT_LLM_ENV_KEYS = {
     "LLM_GATEWAY_KEY",
     "CLAUDE_MODEL",

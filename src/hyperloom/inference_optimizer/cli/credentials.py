@@ -257,7 +257,7 @@ def _warn_on_oauth_widened_provider_shape() -> None:
     """Warn when a subscription token turns an OpenAI-only deploy dual-sided."""
     if not _has_claude_oauth_token():
         return
-    if anthropic_synthesizable_key() or os.environ.get("DEEPSEEK_API_KEY", "").strip():
+    if anthropic_synthesizable_key():
         return
     if os.environ.get("ANTHROPIC_BASE_URL", "").strip():
         return

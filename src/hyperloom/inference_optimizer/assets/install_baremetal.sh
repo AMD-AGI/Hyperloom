@@ -145,8 +145,7 @@ prompt (TTY + not --yes). Configure Anthropic
 (ANTHROPIC_BASE_URL+ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN) or a Claude
 subscription token (CLAUDE_CODE_OAUTH_TOKEN, from "claude setup-token"),
 matching runtime credential rules. A dual-protocol gateway such as DeepSeek
-additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host; retired
-DEEPSEEK_* values are migrated automatically.
+additionally sets OPENAI_BASE_URL+OPENAI_API_KEY on the same host.
 Env overrides honored: REPO_ROOT,
 USER_DATA_PATH, HYPERLOOM_DEPS_ROOT / HYPERLOOM_CACHE_DIR,
 PYTHON, INFERENCE_OPTIMIZER_FORCE_PYTHON,
@@ -2397,78 +2396,13 @@ remove_dotenv_var() {
 
 # 1 when the Anthropic and OpenAI sides are two protocols of ONE gateway, so
 # the OpenAI side must survive the otherwise "Anthropic-only" .env cleanup.
-# Decided in resolve_credentials from the resolved URLs, NOT from whether a
-# legacy migration happened, so a hand-written two-sided config counts too.
+# Decided in resolve_credentials from the resolved URLs.
 DUAL_PROTOCOL_GATEWAY=0
-# 1 once a retired DEEPSEEK_* configuration has been translated, so the legacy
-# keys are dropped from .env only after credential validation passes.
-LEGACY_DEEPSEEK_MIGRATED=0
 
 # Return the authority (host[:port]) of a URL, or the empty string.
 url_authority() {
   local rest="${1#*://}"
   printf '%s' "${rest%%/*}"
-}
-
-# Translate a retired DEEPSEEK_* configuration into the standard variables.
-# DeepSeek is a dual-protocol gateway, not a third provider: /anthropic speaks
-# the Anthropic API and /v1 speaks OpenAI chat-completions, both authenticated
-# with the same key. Endpoint and model derivation matches
-# hyperloom_common.llm.llm_config.deepseek_compat_env; ANTHROPIC_AUTH_TOKEN is
-# deliberately not written here because .env only ever persists the API-key
-# spelling (see remove_dotenv_var ANTHROPIC_AUTH_TOKEN below).
-migrate_legacy_deepseek_env() {
-  local key url model base lowered anthropic_url openai_url
-  key="${DEEPSEEK_API_KEY:-$(read_dotenv_var DEEPSEEK_API_KEY || true)}"
-  url="${DEEPSEEK_BASE_URL:-$(read_dotenv_var DEEPSEEK_BASE_URL || true)}"
-  model="${DEEPSEEK_MODEL:-$(read_dotenv_var DEEPSEEK_MODEL || true)}"
-  if [ -z "$key" ] && [ -z "$url" ]; then
-    return 0
-  fi
-  # Adopt the gateway whole or not at all. Anything already on the Anthropic
-  # side means the retired variables are stale leftovers: half-adopting them
-  # would send an explicit Anthropic credential to DeepSeek's host.
-  if [ -n "${ANTHROPIC_BASE_URL:-$(read_dotenv_var ANTHROPIC_BASE_URL || true)}" ] \
-     || [ -n "${ANTHROPIC_API_KEY:-$(read_dotenv_var ANTHROPIC_API_KEY || true)}" ] \
-     || [ -n "${ANTHROPIC_AUTH_TOKEN:-$(read_dotenv_var ANTHROPIC_AUTH_TOKEN || true)}" ] \
-     || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-$(read_dotenv_var CLAUDE_CODE_OAUTH_TOKEN || true)}" ]; then
-    warn "DEEPSEEK_* is retired and ignored here: the Anthropic side is already configured"
-    return 0
-  fi
-
-  # Match the trailing segment case-insensitively (AMD spells it /Anthropic)
-  # and swap it with ${base%/*}, which drops the final segment whatever its
-  # casing. Same algorithm as dual_protocol_endpoint_pair().
-  base="${url%/}"
-  lowered="$(printf '%s' "$base" | tr '[:upper:]' '[:lower:]')"
-  case "$lowered" in
-    "")           anthropic_url="https://api.deepseek.com/anthropic"; openai_url="https://api.deepseek.com/v1" ;;
-    */anthropic)  anthropic_url="$base"; openai_url="${base%/*}/v1" ;;
-    */v1)         anthropic_url="${base%/*}/anthropic"; openai_url="$base" ;;
-    https://api.deepseek.com|http://api.deepseek.com)
-                  anthropic_url="${base}/anthropic"; openai_url="${base}/v1" ;;
-    *)            anthropic_url="$base"; openai_url="${base}/v1" ;;
-  esac
-  model="${model:-deepseek-v4-pro}"
-
-  # The guard above already proved the Anthropic side is free, so these are
-  # unconditional. ANTHROPIC_AUTH_TOKEN is not written: .env only ever persists
-  # the API-key spelling (see remove_dotenv_var ANTHROPIC_AUTH_TOKEN below).
-  export ANTHROPIC_BASE_URL="$anthropic_url"
-  [ -n "$key" ] && export ANTHROPIC_API_KEY="$key"
-  [ -n "${CLAUDE_MODEL:-}" ] || export CLAUDE_MODEL="$model"
-  # GEAKv4 follows whichever Claude model is actually in effect.
-  [ -n "${GEAK_CLAUDE_MODEL:-}" ] || export GEAK_CLAUDE_MODEL="${CLAUDE_MODEL:-$model}"
-  # The OpenAI side is adopted only when it is entirely free; otherwise some
-  # other gateway already runs there and keeps its own key and model.
-  if [ -z "${OPENAI_BASE_URL:-}" ] && [ -z "${OPENAI_API_KEY:-}" ]; then
-    export OPENAI_BASE_URL="$openai_url"
-    [ -n "$key" ] && export OPENAI_API_KEY="$key"
-    [ -n "${CODEX_MODEL:-}" ] || export CODEX_MODEL="$model"
-  fi
-  unset DEEPSEEK_API_KEY DEEPSEEK_BASE_URL DEEPSEEK_MODEL
-  LEGACY_DEEPSEEK_MIGRATED=1
-  warn "DEEPSEEK_* is retired; migrated to ANTHROPIC_BASE_URL=${anthropic_url} + OPENAI_BASE_URL=${openai_url}"
 }
 
 # Resolve the Anthropic entrypoint (plus the OpenAI side of a dual-protocol
@@ -2498,10 +2432,6 @@ resolve_credentials() {
       log "loaded ${RUNTIME_ENV_CREDENTIALS_LOADED} missing credential(s) from ${KERNEL_AGENT_ENV_FILE} (env wins): ${DOTENV} keeps none, as ${DOTENV_CREDENTIALS_ELSEWHERE}"
     fi
   fi
-
-  # Retire DEEPSEEK_* before anything else reads credentials, so the rest of
-  # this function only ever sees the two protocol sides.
-  migrate_legacy_deepseek_env
 
   # .env fallbacks (used only for values missing from process env).
   dv_anthropic_key="$(read_dotenv_var ANTHROPIC_API_KEY || true)"
@@ -2536,7 +2466,7 @@ resolve_credentials() {
   # A gateway with two routes can share a host, while two providers can use
   # separate hosts. Either complete OpenAI route survives the write-back.
   local dual_url dual_secret
-  if [ "$LEGACY_DEEPSEEK_MIGRATED" -eq 1 ] || [ "$setup_env_authoritative" -eq 0 ]; then
+  if [ "$setup_env_authoritative" -eq 0 ]; then
     dual_url="${OPENAI_BASE_URL:-$(read_dotenv_var OPENAI_BASE_URL || true)}"
     dual_secret="${OPENAI_API_KEY:-$(read_dotenv_var OPENAI_API_KEY || true)}"
   else
@@ -2662,13 +2592,6 @@ resolve_credentials() {
       remove_dotenv_var OPENAI_API_KEY
       remove_dotenv_var OPENAI_BASE_URL
       remove_dotenv_var OPENAI_CUSTOM_HEADERS
-    fi
-    # Drop the retired keys only now: dropping them inside the migration would
-    # discard the operator's only copy if validation above had bailed out.
-    if [ "$LEGACY_DEEPSEEK_MIGRATED" -eq 1 ]; then
-      remove_dotenv_var DEEPSEEK_API_KEY
-      remove_dotenv_var DEEPSEEK_BASE_URL
-      remove_dotenv_var DEEPSEEK_MODEL
     fi
     remove_dotenv_var LLM_GATEWAY_KEY
     remove_dotenv_var ANTHROPIC_AUTH_TOKEN

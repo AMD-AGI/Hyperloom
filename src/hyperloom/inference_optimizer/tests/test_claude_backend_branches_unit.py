@@ -211,7 +211,7 @@ def test_gateway_endpoint_drops_url_userinfo(claude_sdk, monkeypatch):
 
 
 def test_gateway_endpoint_is_none_without_a_base_url(claude_sdk, monkeypatch):
-    for var in ("ANTHROPIC_BASE_URL", "DEEPSEEK_BASE_URL", "OPENAI_BASE_URL"):
+    for var in ("ANTHROPIC_BASE_URL", "OPENAI_BASE_URL"):
         monkeypatch.delenv(var, raising=False)
     assert _backend(claude_sdk)._gateway_endpoint_identifier() is None
 

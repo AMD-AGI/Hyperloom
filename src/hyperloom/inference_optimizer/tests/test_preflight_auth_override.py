@@ -24,7 +24,6 @@ from hyperloom_common.llm import claude_oneshot
 from hyperloom_common.env import EnvValueError
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CHOICES,
-    deepseek_compat_env,
     expand_custom_header_env_refs,
     resolve_forge_llm_model,
 )
@@ -96,8 +95,6 @@ def clean_url_env(monkeypatch):
         "LLM_API_BASE",
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
-        "DEEPSEEK_BASE_URL",
         "_".join(("OPENAI", "API", "KEY")),
         "_".join(("GEAK", "API", "KEY")),
         "_".join(("LLM", "API", "KEY")),
@@ -533,23 +530,6 @@ def test_custom_header_ref_to_the_other_anthropic_credential_is_filled_in(monkey
     assert referenced_var not in os.environ
 
 
-def test_preflight_expands_header_refs_to_credentials_from_legacy_deepseek_env(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A header may reference a key that only the legacy ``DEEPSEEK_*`` normalization creates."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "ds-legacy-token")
-    anthropic_key_var = "_".join(("ANTHROPIC", "API", "KEY"))
-    monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", f"Ocp-Apim-Subscription-Key: ${{{anthropic_key_var}}}")
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_CUSTOM_HEADERS"] == "Ocp-Apim-Subscription-Key: ds-legacy-token"
-
-
 def test_preflight_does_not_export_a_derived_url_for_a_subscription_token(
     monkeypatch,
     tmp_path,
@@ -922,35 +902,6 @@ def test_preflight_rewrites_stale_proxy_even_when_operator_set(
     assert "127.0.0.1:4002" not in cli.os.environ["LLM_API_BASE"]
 
 
-def test_preflight_keeps_official_anthropic_endpoint_despite_leftover_deepseek_key(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """Regression: a forgotten DEEPSEEK_API_KEY must not hijack a real Anthropic key."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-real-anthropic")
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "sk-legacy-deepseek")
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-
-    cli_preflight._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.anthropic.com"
-    assert cli.os.environ.get("OPENAI_BASE_URL", "") == ""
-    assert cli.os.environ.get("_".join(("OPENAI", "API", "KEY")), "") == ""
-
-
-def test_provider_fallback_keys_strip_retired_deepseek_vars_in_either_mode():
-    """A stale .env must not hand a single-provider run the other side."""
-    for key in ("DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL"):
-        assert key in cli_preflight_env._PROVIDER_FALLBACK_KEYS, key
-        assert key in cli_preflight_env._ANTHROPIC_FALLBACK_KEYS, key
-
-
 def test_is_stale_proxy_url_matches_legacy_only():
     assert cli_credentials._is_stale_proxy_url("http://127.0.0.1:4002/api/v1/llm-proxy/v1")
     assert not cli_credentials._is_stale_proxy_url("https://127.0.0.1:18444/api/v1/llm-proxy/v1")
@@ -1031,53 +982,6 @@ def test_preflight_anthropic_only_sets_geak_v4_claude_model(
     cli._preflight(argparse.Namespace())
 
     assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "claude-opus-4-6"
-
-
-def test_preflight_migrates_retired_deepseek_env_to_both_sides(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    """A retired DEEPSEEK_* config resolves to both protocol sides plus its model."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-    monkeypatch.delenv("CLAUDE_MODEL", raising=False)
-    monkeypatch.delenv("GEAK_CLAUDE_MODEL", raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert cli.os.environ["OPENAI_BASE_URL"] == "https://api.deepseek.com/v1"
-    assert cli.os.environ["GEAK_CLAUDE_MODEL"] == "deepseek-v4-pro"
-
-
-def test_preflight_retired_deepseek_env_exports_claude_cli_auth_aliases(
-    monkeypatch,
-    tmp_path,
-    clean_url_env,
-    stub_install_steps,
-):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "API", "KEY")), raising=False)
-    monkeypatch.delenv("_".join(("ANTHROPIC", "AUTH", "TOKEN")), raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("_".join(("OPENAI", "API", "KEY")), raising=False)
-
-    cli._preflight(argparse.Namespace())
-
-    assert cli.os.environ["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
-    assert cli.os.environ["_".join(("ANTHROPIC", "API", "KEY"))] == "deepseek-token"
-    assert cli.os.environ["_".join(("ANTHROPIC", "AUTH", "TOKEN"))] == "deepseek-token"
 
 
 def test_sync_geak_config_empty_args_are_safe(tmp_path):
@@ -1490,7 +1394,6 @@ def test_validate_claude_model_skips_probe_for_oauth_only(monkeypatch, capsys):
     for var in (
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
         "_".join(("OPENAI", "API", "KEY")),
     ):
         monkeypatch.delenv(var, raising=False)
@@ -1512,7 +1415,6 @@ def _oauth_only_env(monkeypatch, *, base_url: str) -> None:
     for var in (
         "_".join(("ANTHROPIC", "API", "KEY")),
         "_".join(("ANTHROPIC", "AUTH", "TOKEN")),
-        "_".join(("DEEPSEEK", "API", "KEY")),
         "_".join(("OPENAI", "API", "KEY")),
         "OPENAI_BASE_URL",
         "LLM_GATEWAY_KEY",
@@ -2033,8 +1935,6 @@ def test_openai_only_deploy_walks_the_codex_ladder_before_deriving_claude(monkey
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_API_KEY",
     ):
         monkeypatch.delenv(var, raising=False)
     # A gateway that has not picked up the new default yet.
@@ -2075,65 +1975,13 @@ def test_parser_anthropic_only_empty_codex_model_uses_claude_model(monkeypatch):
     assert cli.llm_config.is_anthropic_only() is True
 
 
-def test_parser_dual_protocol_gateway_empty_codex_model_uses_gateway_model(monkeypatch):
-    """An empty CODEX_MODEL is filled by the shim, not left to the GPT default."""
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
-    monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
-    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
-    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setenv("CLAUDE_MODEL", "deepseek-v4-pro")
-    monkeypatch.setenv("CODEX_MODEL", "")
-
-    for key, value in deepseek_compat_env().items():
-        monkeypatch.setenv(key, value)
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
-    # Both protocol sides now resolve, so Codex no longer has to follow Claude.
-    assert cli.llm_config.is_anthropic_only() is False
-
-
-def test_parser_retired_deepseek_key_only_defaults_to_gateway_model(monkeypatch):
-    """A key-only legacy config must not inherit the Claude Opus / GPT defaults."""
-    monkeypatch.setenv("_".join(("DEEPSEEK", "API", "KEY")), "deepseek-token")
-    for name in (
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_MODEL",
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "OPENAI_BASE_URL",
-        "OPENAI_API_KEY",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-    ):
-        monkeypatch.delenv(name, raising=False)
-
-    args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])
-
-    assert args.claude_model == "deepseek-v4-pro"
-    assert args.codex_model == "deepseek-v4-pro"
-
-
 def test_parser_standard_dual_protocol_config_defaults_to_gateway_model(monkeypatch):
     """The configuration the docs recommend resolves its own models."""
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/anthropic")
     monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
     monkeypatch.setenv("_".join(("ANTHROPIC", "API", "KEY")), "sk-deepseek")
     monkeypatch.setenv("_".join(("OPENAI", "API", "KEY")), "sk-deepseek")
-    for name in (
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "CLAUDE_MODEL",
-        "CODEX_MODEL",
-    ):
+    for name in ("CLAUDE_MODEL", "CODEX_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
     args = cli._build_parser().parse_args(["optimize", "--model", "/m", "--framework", "vllm"])

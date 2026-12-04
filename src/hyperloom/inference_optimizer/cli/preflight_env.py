@@ -24,12 +24,7 @@ from hyperloom.common.env_safety import (
     is_lent_not_private_dotenv_assignment,
     is_python_package_root,
 )
-from hyperloom_common.llm.llm_config import (
-    LEGACY_DEEPSEEK_ENV_KEYS,
-    deepseek_compat_env,
-    has_anthropic_credential,
-    provider_model_defaults,
-)
+from hyperloom_common.llm.llm_config import has_anthropic_credential, provider_model_defaults
 
 
 _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
@@ -41,9 +36,6 @@ _PROVIDER_FALLBACK_KEYS: tuple[str, ...] = (
     # Legacy: nothing reads these, but they are stripped if present.
     "LLM_GATEWAY_KEY",
     "SAFE_API_KEY",
-    # A retired DeepSeek config normalizes to BOTH protocol sides, so it is stripped in either single-provider mode:
-    # neither an Anthropic-only nor an OpenAI-only shell may acquire the other side from a stale .env.
-    *LEGACY_DEEPSEEK_ENV_KEYS,
 )
 
 _ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
@@ -51,7 +43,6 @@ _ANTHROPIC_FALLBACK_KEYS: tuple[str, ...] = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_CUSTOM_HEADERS",
-    *LEGACY_DEEPSEEK_ENV_KEYS,
 )
 
 
@@ -77,12 +68,7 @@ def _resolve_dotenv_file() -> Path | None:
 
 def _provider_only_mode() -> str:
     """Detect explicit single-provider intent from the current environment."""
-    has_anthropic = bool(
-        os.environ.get("ANTHROPIC_BASE_URL")
-        or has_anthropic_credential()
-        or os.environ.get("DEEPSEEK_API_KEY")
-        or os.environ.get("DEEPSEEK_BASE_URL")
-    )
+    has_anthropic = bool(os.environ.get("ANTHROPIC_BASE_URL") or has_anthropic_credential())
     has_openai = bool(os.environ.get("OPENAI_BASE_URL") or os.environ.get("OPENAI_API_KEY"))
     if has_anthropic and not has_openai:
         return "anthropic"
@@ -91,37 +77,16 @@ def _provider_only_mode() -> str:
     return ""
 
 
-def _normalize_legacy_deepseek_env() -> dict[str, Any]:
-    """Rewrite a retired ``DEEPSEEK_*`` configuration into the standard variables."""
-    before = dict(os.environ)
-    had_legacy_config = any(os.environ.get(key) for key in LEGACY_DEEPSEEK_ENV_KEYS)
-    updates = deepseek_compat_env()
-    if updates:
-        for key, value in updates.items():
-            os.environ[key] = value
-        print(
-            "Preflight: DEEPSEEK_* is deprecated; normalized to "
-            f"{', '.join(sorted(updates))}. Re-run setup to migrate your .env."
-        )
-    # A gateway that serves only its own models supplies the model ids too.
+def _apply_gateway_model_defaults() -> dict[str, Any]:
+    """Set the model ids a gateway that serves only its own models implies, where none is configured."""
     model_defaults = provider_model_defaults()
     for key, value in model_defaults.items():
         os.environ[key] = value
         print(f"Preflight: {key} <unset> -> {value} (implied by the configured gateway)")
-    changed = sorted(key for key in {*updates, *model_defaults} if before.get(key) != os.environ.get(key))
-    if changed:
-        status = "applied"
-        skip_reason = None
-    elif had_legacy_config or updates or model_defaults:
-        status = "already_present"
-        skip_reason = None
-    else:
-        status = "skipped"
-        skip_reason = "legacy_env_absent"
     return {
-        "status": status,
-        "skip_reason": skip_reason,
-        "detail": {"keys_set": changed},
+        "status": "applied" if model_defaults else "skipped",
+        "skip_reason": None if model_defaults else "no_gateway_model_default",
+        "detail": {"keys_set": sorted(model_defaults)},
     }
 
 
@@ -170,12 +135,11 @@ _DOTENV_CREDENTIAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_CUSTOM_HEADERS",
     "CLAUDE_CODE_OAUTH_TOKEN",
 )
-# Their retired spellings, with the DeepSeek configuration that normalizes into them: a .env that keeps no credentials
-# lends none of these either (_load_dotenv_fallback). RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in
-# assets/runtime_env.sh, which load_dotenv_no_clobber skips and write_env_file removes.
+# Their retired spellings: a .env that keeps no credentials lends none of these either (_load_dotenv_fallback).
+# RUNTIME_ENV_DOTENV_RETIRED_CREDENTIAL_KEYS in assets/runtime_env.sh, which load_dotenv_no_clobber skips and
+# write_env_file removes.
 _DOTENV_RETIRED_CREDENTIAL_KEYS: tuple[str, ...] = (
     "ANTHROPIC_AUTH_TOKEN",
-    *LEGACY_DEEPSEEK_ENV_KEYS,
     "SAFE_API_KEY",
     "AMD_LLM_API_KEY",
     "LLM_GATEWAY_KEY",

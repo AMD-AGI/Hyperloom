@@ -1,7 +1,7 @@
 ---
 myst:
     html_meta:
-        "description": "LLM gateway credential variables for Hyperloom: Anthropic, OpenAI, DeepSeek and GEAK endpoint and API key pairs, model ids, and reasoning effort settings."
+        "description": "LLM gateway credential variables for Hyperloom: Anthropic, OpenAI and GEAK endpoint and API key pairs, model ids (the DeepSeek Harness included), and reasoning effort settings."
         "keywords": "Hyperloom, environment variables, credentials, ANTHROPIC_API_KEY, OPENAI_API_KEY, CLAUDE_MODEL, LANGFUSE, authentication"
 ---
 # Hyperloom Credentials

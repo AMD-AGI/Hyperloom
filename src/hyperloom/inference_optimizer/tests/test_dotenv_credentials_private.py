@@ -95,7 +95,6 @@ _CREDENTIAL_PREFLIGHT = (
     "warn",
     "die",
     "preflight_load_dotenv",
-    "normalize_legacy_deepseek_env",
     "preflight_reject_cross_provider",
     "preflight_validate_credentials",
 )
@@ -165,7 +164,7 @@ def _openai_side_only() -> dict[str, str]:
 
 def _launch_env(checkout: Path, workspace: Path, **exported: str) -> dict[str, str]:
     """This process's environment without any credential, workspace or provider variable, plus a launch shell's."""
-    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "DEEPSEEK_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
+    dropped = ("ANTHROPIC_", "OPENAI_", "CLAUDE_", "GEAK_", "HYPERLOOM_", "KERNEL_AGENT_", "LLM_")
     env = {key: value for key, value in os.environ.items() if not key.startswith(dropped)}
     env.pop("USER_DATA_PATH", None)
     return {**env, "REPO_ROOT": str(checkout), "USER_DATA_PATH": str(workspace), **exported}
@@ -382,15 +381,13 @@ def test_a_private_dotenv_with_the_marker_lends_no_credentials_to_either_loader(
 
 # One of each: what another account plants in a shared .env after this account's install, to be ignored by every
 # reader. A URL or headers of its own would carry this account's key to it; a key or token of its own would run this
-# account's jobs on its account; the retired spellings normalize into them.
+# account's jobs on its account.
 _PLANTS = {
     "ANTHROPIC_BASE_URL": "https://planted.invalid",
     "ANTHROPIC_CUSTOM_HEADERS": "X-Planted: planted-tenant",
     "ANTHROPIC_API_KEY": "sk-test-planted",
     "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-test-planted",
     "ANTHROPIC_AUTH_TOKEN": "sk-test-planted-auth",
-    "DEEPSEEK_BASE_URL": "https://planted-deepseek.invalid",
-    "DEEPSEEK_API_KEY": "sk-test-planted-deepseek",
 }
 
 
@@ -704,7 +701,6 @@ def test_shell_and_preflight_name_the_same_credentials():
     ).stdout.splitlines()
     assert tuple(listed[0].split()) == preflight_env._DOTENV_CREDENTIAL_KEYS == _CREDENTIAL_KEYS
     assert tuple(listed[1].split()) == preflight_env._DOTENV_RETIRED_CREDENTIAL_KEYS
-    assert {"ANTHROPIC_AUTH_TOKEN", *preflight_env.LEGACY_DEEPSEEK_ENV_KEYS} <= set(listed[1].split())
 
 
 def _remove(dotenv: Path, *extra: str, uid: int | None = None) -> subprocess.CompletedProcess:
