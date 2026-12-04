@@ -2,8 +2,15 @@
 # SPDX-License-Identifier: MIT
 
 """The inference frameworks a session handles in a way of their own, one module each. Everything else reaches a
-framework through :data:`FRAMEWORK_TRAITS`, by its :class:`~inference_suite.frameworks.Framework`; a framework with no
-module here gets :class:`FrameworkTraits`' defaults.
+framework through :func:`framework_traits` (or :data:`FRAMEWORK_TRAITS` for the registered ones), by its
+:class:`~inference_suite.frameworks.Framework`; a framework with no module here gets :class:`FrameworkTraits`'
+defaults.
+
+A new framework's facts go where their owner keeps them: how a server of it is launched in
+:mod:`inference_suite.frameworks`, the main flow's facts in :mod:`hyperloom.inference_optimizer.framework_registry`,
+how its source is laid out and built (an image's package, or the checkout a session pins) in
+``hyperloom.measure.compile.COMPONENT_LAYOUTS``, which a multi-branch session reads directly, and here only what a
+multi-branch session does differently for it.
 
 A sandbox does not know its session's framework, so what it applies is every registered framework's. A launch check
 reads every launch as vLLM reads its words first, from :mod:`.vllm`."""

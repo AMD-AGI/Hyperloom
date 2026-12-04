@@ -6,10 +6,18 @@ to."""
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
+
 import pytest
 
 from hyperloom.measure.compile import COMPONENT_LAYOUTS
-from hyperloom_multibranch.frameworks import read_only_components, weight_precision_flags
+from hyperloom_multibranch.frameworks import (
+    FrameworkTraits,
+    framework_traits,
+    read_only_components,
+    weight_precision_flags,
+)
+from inference_suite.frameworks import Framework
 
 #: Every weight-precision setting the launch check reports, with each spelling a framework's parser reads as it.
 SPELLINGS = {
@@ -45,3 +53,11 @@ def test_the_frameworks_spell_every_weight_precision_setting_the_launch_check_re
     assert set(flags) == set(SPELLINGS)
     assert set(flags[setting]) == SPELLINGS[setting]
     assert len(flags[setting]) == len(SPELLINGS[setting]), "each spelling once"
+
+
+@pytest.mark.parametrize("framework", [Framework.LLAMACPP, Framework.CUSTOM, "tensorrt-llm"])
+def test_a_framework_with_no_module_gets_the_defaults(framework: str) -> None:
+    traits = framework_traits(framework)
+    assert type(traits) is FrameworkTraits
+    assert (traits.read_only_components, traits.inferencex_script_infix, traits.image_component) == ((), "", None)
+    assert dict(traits.sandbox_env(PurePosixPath("/tmp"))) == {}
