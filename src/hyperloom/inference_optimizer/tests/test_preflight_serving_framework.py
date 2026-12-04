@@ -178,6 +178,17 @@ def test_escape_hatch_is_exempt(monkeypatch, capsys):
     assert _SKIP_ENV in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("value", ["0", "false"])
+def test_falsy_escape_hatch_still_runs_the_check(monkeypatch, value):
+    """``=0``/``=false`` mean off, so the importability gate still runs."""
+    monkeypatch.setenv(_SKIP_ENV, value)
+    _probe_result(monkeypatch, importable=False)
+    monkeypatch.setattr(framework_probe, "_in_container", lambda: False)
+
+    with pytest.raises(SystemExit):
+        preflight._check_serving_framework(_args("vllm"), "/usr/bin/python3")
+
+
 def test_isolated_vllm_venv_is_probed(isolated_vllm, monkeypatch):
     """vLLM installs into $VLLM_VENV_ROOT, invisible to the benchmark python."""
     calls = _probe_result(monkeypatch, importable=False)

@@ -19,6 +19,8 @@ from hyperloom_common.llm.llm_config import (
     has_anthropic_credential,
 )
 
+from .preflight_env import _resolve_dotenv_file
+
 _OFFICIAL_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 _OFFICIAL_OPENAI_BASE_URL = "https://api.openai.com/v1"
 
@@ -280,15 +282,14 @@ def _validate_credentials() -> None:
     if (anthropic_url and has_anthropic_credential()) or (openai_url and os.environ.get("OPENAI_API_KEY")):
         return
 
-    repo_root = os.environ.get("REPO_ROOT") or os.getcwd()
-    env_file = Path(repo_root) / ".env"
-    env_status = "present" if env_file.exists() else "not found"
+    env_file = _resolve_dotenv_file()
+    env_status = f"present: {env_file}" if env_file else "not found"
     print(
         "\nERROR: Missing required credential(s): a usable endpoint/key pair "
         "(OPENAI_API_KEY / ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN / CLAUDE_CODE_OAUTH_TOKEN)\n\n"
         "Tried loading from:\n"
         "  - shell environment\n"
-        f"  - $REPO_ROOT/.env  ({env_status}: {env_file})\n\n"
+        f"  - $REPO_ROOT/.env, else the checkout's .env  ({env_status})\n\n"
         "Each provider side needs BOTH its own base URL and its own key; a side\n"
         "you leave unset just disables the features that speak its protocol.\n"
         "Configure ONE of:\n"

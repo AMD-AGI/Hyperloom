@@ -28,7 +28,7 @@ from hyperloom_common.llm.llm_config import (
     expand_custom_header_env_refs,
     preferred_agent_backend,
 )
-from hyperloom_common.env import forge_explicitly_enabled
+from hyperloom_common.env import env_bool, forge_explicitly_enabled
 from hyperloom.common.platform_probe import probe_cpu_platform
 from hyperloom_common.pr_monitor_urls import kb_store_url
 from hyperloom.common.provenance import (
@@ -185,7 +185,7 @@ def _check_serving_framework(args, benchmark_python: str) -> dict[str, Any]:
     framework = _selected_framework(args)
     if framework_registry.is_scriptable(framework):
         return {"status": "skipped", "skip_reason": "scriptable_framework", "target": framework}
-    if os.environ.get(SKIP_FRAMEWORK_CHECK_ENV, "").strip():
+    if env_bool(SKIP_FRAMEWORK_CHECK_ENV):
         print(f"Preflight: {SKIP_FRAMEWORK_CHECK_ENV} set; skipping the {framework} importability check")
         return {"status": "skipped", "skip_reason": "skip_framework_check_env", "target": framework}
     remote_base_url = os.environ.get("BENCHMARK_BASE_URL", "").strip()

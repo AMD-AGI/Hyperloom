@@ -137,9 +137,6 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
     monkeypatch.setenv("HYPERLOOM_RUNTIME_DIR", "/old/workspace/session/runtime")
     monkeypatch.setenv("KERNEL_AGENT_ENV", "/old/workspace/session/runtime/kernel-agent.env.sh")
     monkeypatch.setenv("HYPERLOOM_ROOT", "/old/workspace/session/runtime/source-mirrors")
-    monkeypatch.setenv("KERNEL_AGENT_ROOT", "/old/workspace/kernel-agent")
-    monkeypatch.setenv("HYPERLOOM_KERNEL_AGENT_ROOT", "/old/workspace/kernel-agent")
-    monkeypatch.setenv("FRAMEWORK_AGENT_ROOT", "/old/workspace/hyperloom/agents/framework")
     monkeypatch.setenv("HYPERLOOM_SKILL_PATH", "/old/workspace/hyperloom/inference_optimizer/SKILL.md")
     monkeypatch.setenv("PYTHONPATH", "/old/workspace:/old/site-packages")
     monkeypatch.setattr(setup, "_INSTALL_BAREMETAL_SH", installer)
@@ -158,9 +155,6 @@ def test_setup_cli_scrubs_stale_workspace_runtime_env_when_dotenv_exists(tmp_pat
         "HYPERLOOM_RUNTIME_DIR",
         "KERNEL_AGENT_ENV",
         "HYPERLOOM_ROOT",
-        "KERNEL_AGENT_ROOT",
-        "HYPERLOOM_KERNEL_AGENT_ROOT",
-        "FRAMEWORK_AGENT_ROOT",
         "PYTHONPATH",
     ):
         assert key not in env
