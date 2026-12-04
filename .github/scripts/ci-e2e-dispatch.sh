@@ -33,7 +33,7 @@
 #                       the CLI lifts it out rather than putting it in `params`
 #   BASE_REPO_URL       base repo clone url
 #   MODEL_BASE          local model base dir (optional)
-#   POLL_INTERVAL_S     seconds between polls             (default 30)
+#   POLL_INTERVAL_S     seconds between polls             (default 30; ci-e2e.yml passes 60)
 #   QUEUE_TIMEOUT_S     seconds to wait for a GPU before giving up (default 14400).
 #                       Counted until the run starts, so a busy cluster cannot spend
 #                       the run's own time.

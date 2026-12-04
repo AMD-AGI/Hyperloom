@@ -96,7 +96,8 @@ container started without `--user` on your bind-mounted checkout, as in
 owns the checkout as its own: a checkout only you can write keeps the
 credentials in `.env` for root too. In a checkout another account can write,
 `install.sh` also removes those an earlier install, you or another account left
-in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, `DEEPSEEK_*`,
+in `.env`, with their retired spellings (`ANTHROPIC_AUTH_TOKEN`, retired only
+as a `.env` line and still read from the shell, `DEEPSEEK_*`,
 `SAFE_API_KEY`, `AMD_LLM_API_KEY`, `LLM_GATEWAY_KEY`, `GEAK_API_KEY`), and every
 other line such a `.env` does not lend (below): it rebuilds `.env` from the
 assignments it lends alone, each written afresh as `NAME=VALUE`, and keeps no

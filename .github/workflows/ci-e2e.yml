@@ -195,8 +195,8 @@ jobs:
           CI_E2E_USER_NAME: ${{ secrets.CI_E2E_USER_NAME }}
           # Per-PR checkout base dir.
           CI_E2E_PR_CHECK_BASE: ${{ secrets.CI_E2E_PR_CHECK_BASE }}
-          # The API endpoint may use a private CA; skip TLS verify unless a CA bundle is
-          # provided. Set the CI_E2E_INSECURE secret to 0 once the runner trusts the CA.
+          # The API endpoint may use a private CA, so TLS verification is skipped by
+          # default. Set the CI_E2E_INSECURE secret to 0 once the runner trusts the CA.
           CI_E2E_INSECURE: ${{ secrets.CI_E2E_INSECURE || '1' }}
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           HEAD_REF: ${{ needs.resolve.outputs.head_ref }}
