@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.multinode.infera_engine import EngineHost, sglang_argv
 from inference_suite.multinode.record import PD_ROLES, FrontendType, PdLaunch, Role
-from inference_suite.multinode.table import TableHit, TableQuery, compose_atom, compose_sglang
+from inference_suite.multinode.table import TableError, TableHit, TableQuery, compose_atom, compose_sglang
 
 #: The multi-host rendezvous port and PD bootstrap port of an Infera engine.
 INFERA_DIST_INIT_PORT = 5000
@@ -221,10 +221,29 @@ def multinode_facts(framework: Framework) -> MultinodeFacts:
     return _FACTS[framework]
 
 
+def _member_facts(framework: Framework) -> MultinodeFacts | None:
+    """The multi-node facts of ``framework`` when it is a :class:`Framework` member that has them; a plain string
+    spelling one is not that member here, although it hashes and compares as one."""
+    return _FACTS.get(framework) if isinstance(framework, Framework) else None
+
+
 def engine_facts(framework: Framework) -> MultinodeFacts:
-    """The facts a launch's engines and router run with: ``framework``'s, else ATOM's, since a launch of a framework
-    with no multi-node facts has always been laid out as an ATOM one."""
-    return _FACTS.get(framework, _FACTS[Framework.ATOM])
+    """The facts a launch's engines and router run with: ``framework``'s, else ATOM's, under which a launch of a
+    framework with no multi-node facts is laid out."""
+    facts = _member_facts(framework)
+    return _FACTS[Framework.ATOM] if facts is None else facts
+
+
+def compose_pd_table(framework: Framework, query: TableQuery) -> TableHit:
+    """``framework``'s row of the PD default table for ``query.model_name``, composed for ``query``'s topology.
+
+    Raises:
+        TableError: the table has no rows of ``framework``, no row for the model, or a row cannot be composed.
+    """
+    facts = _member_facts(framework)
+    if facts is None:
+        raise TableError(f"the PD table has no {framework.value} rows")
+    return facts.pd_table(query)
 
 
 __all__ = [
@@ -234,6 +253,7 @@ __all__ = [
     "CommandError",
     "EngineSeat",
     "MultinodeFacts",
+    "compose_pd_table",
     "engine_facts",
     "infera_command",
     "multinode_facts",

@@ -26,7 +26,7 @@ from inference_suite.multinode.inferencex import (
     RoleFit,
     master_candidates,
 )
-from inference_suite.multinode.engines import multinode_facts
+from inference_suite.multinode.engines import compose_pd_table, multinode_facts
 from inference_suite.multinode.query import PdQuery, RoleAsk
 from inference_suite.multinode.record import (
     PD_ROLES,
@@ -260,15 +260,15 @@ def _table_shape(fit: RoleFit) -> RoleShape:
 def _table(query: PdQuery, warnings: Sequence[str]) -> PdLaunch:
     """The PD default table's row for the model, composed for the query's topology."""
     fits = {role: _operator_fit(role, ask, (), query) for role, ask in query.roles.items()}
-    facts = multinode_facts(query.framework)
-    hit = facts.pd_table(
+    hit = compose_pd_table(
+        query.framework,
         TableQuery(
             model_name=query.model_name,
             prefill=_table_shape(fits[Role.PREFILL]),
             decode=_table_shape(fits[Role.DECODE]),
             max_concurrency=query.target_concurrency,
             agentic=query.workload is Workload.AGENTX,
-        )
+        ),
     )
     composed = {Role.PREFILL: hit.prefill, Role.DECODE: hit.decode}
     rendered = {
@@ -287,7 +287,7 @@ def _table(query: PdQuery, warnings: Sequence[str]) -> PdLaunch:
             f"no InferenceX recipe serves {query.model_id}; the PD default table's {hit.key} row runs",
         ),
     )
-    router = hit.router_args if query.served_frontend is facts.default_frontend else ()
+    router = hit.router_args if query.served_frontend is multinode_facts(query.framework).default_frontend else ()
     return _assemble(query, _Bound(rendered, fits, router, "", source))
 
 
