@@ -65,6 +65,7 @@ def backoff(recopy: int) -> float:
 
 def _copy_once(handle: Sandbox, source: str, target: Path) -> tuple[int, str | None]:
     """The bytes one copy received, and ``None`` or why it broke off (a transport error, the bytes on disk counted)."""
+    target.unlink(missing_ok=True)  # a copy that breaks off before it opens the target counts none of an earlier one's
     try:
         return handle.copy_out(source, target), None
     except SandboxUnavailable as exc:

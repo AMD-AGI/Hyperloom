@@ -20,6 +20,7 @@ ENTRY = ManifestFile(path="report/report.json", size=len(DATA), sha256="0" * 64)
 SHORT = "short"
 CUT = "cut"
 GONE = "gone"
+REFUSED = "refused"
 
 
 class _Clock:
@@ -51,6 +52,8 @@ class _Handle:
         how = self.script.pop(0) if self.script else None
         if how == GONE:
             raise SandboxGone("the sandbox ended")
+        if how == REFUSED:
+            raise SandboxUnavailable("ConnectError: the stream never opened")
         data = DATA[:40] if how in (SHORT, CUT) else DATA
         dest.write_bytes(data)
         if how == CUT:
@@ -133,3 +136,11 @@ def test_a_file_that_is_not_there_is_not_copied_again(tmp_path, clock) -> None:
     with pytest.raises(FileNotFoundError):
         _copy(handle, tmp_path)
     assert len(handle.sources) == 1 and clock.waits == []
+
+
+def test_a_copy_that_breaks_off_before_any_byte_counts_none_of_the_copy_before_it(tmp_path, clock) -> None:
+    handle = _Handle(clock, [SHORT] + [REFUSED] * hosted_copy.RECOPIES)
+    with pytest.raises(DownloadIncomplete) as raised:
+        _copy(handle, tmp_path)
+    assert raised.value.received == 0 and "the transfer broke off" in raised.value.why
+    assert not (tmp_path / ENTRY.path).exists(), "no part of an earlier copy is left behind"
