@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_config_path
+from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
+from hyperloom.common.session_files import SERVER_ARGS_ENV
 from hyperloom_common.env import EnvValueError
 from hyperloom_common.llm.llm_config import resolve_agent_backend
 from hyperloom_common.shared_storage import setgid_warnings, writable_problems
@@ -50,6 +52,20 @@ def require_workload_switch(workload: Workload, env: Mapping[str, str]) -> None:
         raise ValueError(str(exc)) from exc
     if agentx != (workload.kind is WorkloadKind.AGENTX):
         raise ValueError(f"{AGENTX_ENV}={env[AGENTX_ENV]!r} contradicts --workload {workload.kind.value}")
+
+
+def refuse_exported_launch(env: Mapping[str, str]) -> None:
+    """Raise ValueError when ``env`` exports the variables ``hyperloom optimize`` carries its ``--server-args`` and
+    ``--extra-env`` in: the renderer of every test point would add them to its launch, unrecorded by the frozen base
+    and its digest."""
+
+    exported = [name for name in (SERVER_ARGS_ENV, OPERATOR_EXTRA_ENV_VAR) if env.get(name, "").strip()]
+    if exported:
+        raise ValueError(
+            f"{' and '.join(exported)} set in the environment would change every test's launch outside the session's"
+            " frozen base; unset them, and give a new session's flags as --server-args and its variables as"
+            " --extra-env"
+        )
 
 
 def single_call(env: Mapping[str, str]) -> SingleCall:
@@ -118,12 +134,14 @@ def require_writable_storage(env: Mapping[str, str], dirs: Mapping[str, Path]) -
 
 
 def require_session_environment(settings: RunSettings, env: Mapping[str, str]) -> None:
-    """Raise ValueError when ``env`` contradicts the workload of ``settings``, names in
+    """Raise ValueError when ``env`` contradicts the workload of ``settings``, exports a launch beside the session's
+    frozen base (:func:`refuse_exported_launch`), names in
     ``INFERENCE_OPTIMIZER_AGENT_BACKEND`` an agent backend the specialists cannot run (none there is, or the DeepSeek
     Harness without its SDK installed), or cannot price its dollar cap, and :class:`EnvironmentIncomplete` when the
     backend cannot reach the model its roles run on."""
 
     require_workload_switch(settings.workload, env)
+    refuse_exported_launch(env)
     single_call(env)
     require_priced_models(settings.max_llm_usd, env)
 
@@ -146,6 +164,7 @@ __all__ = [
     "EnvironmentIncomplete",
     "hosted_runner_cache",
     "recipe_kb_from_env",
+    "refuse_exported_launch",
     "require_priced_models",
     "require_session_environment",
     "require_workload_switch",

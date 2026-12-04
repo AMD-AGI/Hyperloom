@@ -27,7 +27,7 @@ from hyperloom_multibranch.rulegate.critic import FixReviewer
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.processes import ProcessRegistry
 from hyperloom.common.agentx_early_stop import EarlyStopMode
-from hyperloom_multibranch.scheduling.settings import AGENT_PORT, SHARE_MINUTES, Workload
+from hyperloom_multibranch.scheduling.settings import AGENT_PORT, SHARE_MINUTES, OperatorLaunch, Workload
 
 if TYPE_CHECKING:
     from hyperloom.hosted.mcp_server import McpServer
@@ -91,6 +91,7 @@ class PeerSetup:
     ``agent_share_minutes`` the least an agent must have left to run for its branch to wait for cards its lease was
     refused. ``inferencex_commit`` is the commit a fresh session's base launch reads InferenceX at (``""`` for the
     head of its ``main``). ``agentx_early_stop`` is the session's AgentX checkpoint mode (``RunSettings``).
+    ``operator_launch`` is what the operator lays over a fresh session's base launch before it is frozen.
     ``test_points`` is how many points one test measures one after the other; one attempt of a test may run that many
     times as long.
     """
@@ -115,6 +116,7 @@ class PeerSetup:
     inferencex_commit: str = ""
     agentx_early_stop: EarlyStopMode = EarlyStopMode.SHADOW
     test_points: int = 1
+    operator_launch: OperatorLaunch = OperatorLaunch()
 
 
 PeerFactory = Callable[[PeerSetup], Peers]

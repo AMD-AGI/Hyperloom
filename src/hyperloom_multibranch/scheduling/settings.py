@@ -7,7 +7,7 @@ hard limits."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
@@ -174,6 +174,18 @@ class Workload:
 
 
 @dataclass(frozen=True)
+class OperatorLaunch:
+    """What the operator lays over the session's resolved base launch before it is frozen
+    (:mod:`hyperloom.inference_optimizer.operator_layer`): ``server_args``, the server flags, and ``env``, the
+    variables. ``credentials`` are the operator's variables that name a credential, by name alone: the manifest holds no
+    value of one, and the base freezes the value the session's own environment holds as its sha256."""
+
+    server_args: str = ""
+    env: dict[str, str] = field(default_factory=dict)
+    credentials: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class RunSettings:
     """``max_hours`` is the whole session's wall-clock budget, PRELUDE included, ``max_gpu_hours`` the GPU hours
     the session may use, tests' GPU time plus card time any lease holds, and ``max_llm_usd`` the dollars the session's
@@ -200,7 +212,8 @@ class RunSettings:
     ``references`` are the
     directories of reference material the run copies in before its first phase, each with the commit it was taken at.
     ``reference_script`` is the operator's launch file the session freezes as its base (``""`` to resolve it from the
-    recipe sources; :mod:`~hyperloom_multibranch.scheduling.session_base`).
+    recipe sources; :mod:`~hyperloom_multibranch.scheduling.session_base`), and ``operator_launch`` what
+    ``--server-args`` and ``--extra-env`` lay over that base before it is frozen.
     ``dev_leases`` is how many dev sandboxes the session lends its specialists at once; 0 lends none. ``playbook`` says
     which scheduling playbook the session plays. ``inferencex_commit`` is the commit a fresh session's base launch reads
     InferenceX at (``""`` for the head of its ``main``). ``agentx_early_stop`` is how the AgentX checkpoint treats an
@@ -236,6 +249,7 @@ class RunSettings:
     conc_sweep: bool = False
     conc_sweep_concs: tuple[int, ...] = ()
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
+    operator_launch: OperatorLaunch = OperatorLaunch()
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:
@@ -254,6 +268,7 @@ __all__ = [
     "SWEEP_FACTORS",
     "InferenceXShape",
     "KernelOptimizer",
+    "OperatorLaunch",
     "PlaybookMode",
     "RunSettings",
     "ScriptableShape",

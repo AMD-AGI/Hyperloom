@@ -14,12 +14,11 @@ the legacy entry validated, a multi-branch session needs ``multibranch.workload`
 ``--conc-sweep-parallel``, ``multibranch.agentx_duration_sec`` ``--agentx-duration-sec`` and
 ``multibranch.agentx_objective`` ``--agentx-objective`` (an ``agentx`` workload only), ``multibranch.xdit_model_name``
 ``--xdit-model-name`` (a ``scriptable`` workload only), ``multibranch.boot_budget_sec``
-``--boot-budget-sec``, and ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once
+``--boot-budget-sec``, ``launch.server_args`` ``--server-args``, each entry of ``launch.extra_env`` one
+``--extra-env``, and ``placement.max_parallel_tests`` is ``--max-parallel-tests``, at most what runs at once
 where the session measures. ``multibranch.make_before_break`` is accepted and ignored with a warning, so a spec
 written for a build that read it still starts. The fields ``run`` has no option for --
-``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read. A spec that
-sets ``launch.server_args`` or ``launch.extra_env`` is refused rather than run without them: a multi-branch session's
-base launch, its flags and its environment, is the shell script ``multibranch.reference_script`` names.
+``objective``, ``options``, ``placement.profile`` and ``placement.specialist_capacity`` -- are not read.
 
 With ``placement.measurement`` ``hosted`` (the default), every test, PRELUDE's included, runs in a measurement sandbox
 of the grant, so the application's container needs no card: ``hosted-cpu`` serves as ``hosted-gpu`` does. Dev
@@ -172,12 +171,10 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
     tests at once; every value is written ``--option=value`` so that one starting with ``-`` is no option.
 
     Raises:
-        HostedRefused: When the spec lacks what a multi-branch session needs, naming each missing field, or sets a
-            launch field the session would not read.
+        HostedRefused: When the spec lacks what a multi-branch session needs, naming each missing field.
     """
 
     section = _multibranch_section(spec.multibranch)
-    _refuse_launch_fields(spec)
     if "make_before_break" in section:
         log.warning("multibranch.make_before_break is ignored: a test's sandbox is closed when the test ends")
     values: dict[str, Any] = {
@@ -210,13 +207,16 @@ def run_argv(spec: CampaignSpec, max_hours: float, parallel_tests: int) -> list[
         "boot-budget-sec": _whole_seconds(section, "boot_budget_sec"),
         "conc-sweep-concs": _conc_sweep_concs(section.get("conc_sweep_concs")),
         "conc-sweep-parallel": section.get("conc_sweep_parallel"),
+        "server-args": spec.server_args,
     }
+    pins = [f"--extra-env={name}={value}" for name, value in (spec.extra_env or {}).items()]
     agents = [f"--autonomous-agent={source}" for source in _agent_sources(section.get("autonomous_agents"))]
     switches = _switches(section)
     return [
         "run",
         *(f"--{option}={value}" for option, value in values.items() if value is not None),
         *agents,
+        *pins,
         *switches,
     ]
 
@@ -289,20 +289,6 @@ def _reference_script(path: object) -> str | None:
     if path is not None and (not isinstance(path, str) or not path.strip()):
         raise HostedRefused("multibranch.reference_script must be the path of a launch script")
     return path
-
-
-def _refuse_launch_fields(spec: CampaignSpec) -> None:
-    given = [
-        field
-        for field, value in (("launch.server_args", spec.server_args), ("launch.extra_env", spec.extra_env))
-        if value is not None
-    ]
-    if given:
-        raise HostedRefused(
-            f"a multibranch run does not read {' or '.join(given)}: give the base launch as"
-            " multibranch.reference_script, a shell launch script whose 'export NAME=value' lines set its environment"
-            " and whose server command carries its flags"
-        )
 
 
 def _agent_sources(sources: object) -> list[str]:
