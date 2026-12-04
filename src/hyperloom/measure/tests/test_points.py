@@ -18,6 +18,7 @@ from hyperloom.common.outside_facts import (
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import ConfigDelta, KernelArtifact, KernelKind, RecipeDelta
 from hyperloom.inference_optimizer.cli.benchmark_config import AgentXWorkload, write_agentx_benchmark
+from hyperloom.inference_optimizer.operator_layer import with_operator_layer
 from hyperloom.measure.compile import (
     BaseImageMismatchError,
     EnvironmentCompiler,
@@ -478,6 +479,35 @@ def test_each_point_is_seeded_with_the_source_launch_at_its_own_concurrency(tmp_
         args = load(point)["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"].split()
         assert [args[i + 1] for i, token in enumerate(args) if token == "--cuda-graph-max-bs"] == [graphs]
         assert "--enable-torch-compile" in args
+
+
+def test_a_point_at_each_concurrency_carries_the_operators_layer_over_the_source_launch_there(tmp_path, model, blobs):
+    """The operator's flag wins over the source's at every concurrency, and what it does not name stays per level."""
+    by_conc = {
+        4: ("--tp", "2", "--cuda-graph-max-bs", "4", "--max-running-requests", "8"),
+        32: ("--tp", "2", "--cuda-graph-max-bs", "32", "--max-running-requests", "64"),
+    }
+    launches = tuple(SourcePointLaunch(conc, args, {}) for conc, args in by_conc.items())
+    base = _agentx_base()
+    base = replace(base, args=by_conc[32], point=replace(base.point, source_concs=(4, 32), source_launches=launches))
+    base = with_operator_layer(base, "--cuda-graph-max-bs 16 --enable-torch-compile", {"NCCL_IB_GID_INDEX": "3"})
+    canonical = default_canonical(
+        tmp_path / "canonical",
+        primary_concurrency=32,
+        config_path=default_baseline_config(),
+        model_path=str(model),
+        frozen_base=base,
+    )
+
+    points = generate_points(environment(blobs, tmp_path), canonical, tmp_path / "points", concurrency=(4, 32))
+
+    for point, requests in zip(points, ("8", "64"), strict=True):
+        envs = load(point)["benchmark"]["envs"]
+        args = envs["EXTRA_SGLANG_ARGS"].split()
+        assert [args[i + 1] for i, token in enumerate(args) if token == "--cuda-graph-max-bs"] == ["16"]
+        assert [args[i + 1] for i, token in enumerate(args) if token == "--max-running-requests"] == [requests]
+        assert "--enable-torch-compile" in args
+        assert envs["NCCL_IB_GID_INDEX"] == "3"
 
 
 def test_an_agentx_point_runs_on_the_sessions_frozen_base_as_the_main_flow_composes_it(
