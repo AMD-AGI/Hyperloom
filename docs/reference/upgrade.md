@@ -814,6 +814,17 @@ uses any of them any more.
 - `hyperloom.hosted.mcp_server.McpServerConfig(host_token=)`: there is no host
   token any more; issue a token per specialist with
   `McpServer.issue_token(specialist, branch)`.
+- `python -m hyperloom_multibranch.toolbox.phase_report <session_dir>
+  [--json]`: the command now fails with `No module named
+  hyperloom_multibranch.toolbox.phase_report`. Each measured test's `phases`
+  and `unaccounted_seconds` stay in the session's
+  `toolbox/submissions.jsonl`; sum them from there.
+- `hyperloom.measure.phases.PHASE_ORDER`: no replacement; the phase names are
+  the ones each test's `phases` carries.
+- `hyperloom.measure.versions.socket_versions`: no replacement. A new
+  multi-branch session no longer hashes the measurement and sandbox sources,
+  and its manifest fingerprint's `sockets` (in `session_breakdown.json`) is
+  always empty.
 
 ### Required: the sandbox socket's `Role` drops `subrun`
 

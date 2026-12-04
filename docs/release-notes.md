@@ -198,6 +198,15 @@ it.
   from `HYPERLOOM_SOURCE_SHA`), remove `HYPERLOOM_JIT_CACHE`, and any directory
   of the store, from the `measurement` template. See [Upgrade](reference/upgrade.md).
 
+- **`phase_report`, `PHASE_ORDER` and `socket_versions` are removed.**
+  `python -m hyperloom_multibranch.toolbox.phase_report` is gone with
+  `hyperloom.measure.phases.PHASE_ORDER`, which only it read; each test's
+  `phases` and `unaccounted_seconds` stay in `toolbox/submissions.jsonl`.
+  `hyperloom.measure.versions.socket_versions` is gone too, so a new
+  multi-branch session's manifest fingerprint keeps `sockets` empty and the
+  blackboard's manifest summary no longer counts it. See
+  [Upgrade](reference/upgrade.md).
+
 - **The `hosted` extra allows `e2b` up to `<3` again.** e2b 2.67 and later
   read `pausedRetentionSeconds` and `expiresAt` from every sandbox detail with
   no default; the sandbox service now sends both, so the `<2.67` bound added
