@@ -102,3 +102,62 @@ def test_inference_optimizer_cli_package_is_not_runnable_with_dash_m() -> None:
     )
     assert proc.returncode != 0
     assert "__main__" in proc.stderr.lower()
+
+
+@pytest.fixture
+def multibranch(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The ``hyperloom-multibranch`` command, installed: the command lines it was run with, each exiting 3."""
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], *, check: bool) -> subprocess.CompletedProcess[str]:
+        ran.append(list(argv))
+        return subprocess.CompletedProcess(argv, 3)
+
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    return ran
+
+
+def test_session_breakdown_hands_a_directory_with_no_optimize_session_to_the_multibranch_command(
+    calls: list[tuple[str, list[str]]], multibranch: list[list[str]], tmp_path: Path
+) -> None:
+    (tmp_path / "MB-manifest.json").write_text("{}", encoding="utf-8")
+    options = ["--session-dir", str(tmp_path), "--output", "out.json", "--dry-run", "--print", "-v"]
+
+    assert cli.main(["session", "breakdown", *options]) == 3
+
+    assert multibranch == [["hyperloom-multibranch", "rebuild-reports", *options]] and calls == []
+
+
+@pytest.mark.parametrize("record", ["state.json", "manifest.json"])
+def test_session_breakdown_keeps_an_optimize_session_directory(
+    calls: list[tuple[str, list[str]]], multibranch: list[list[str]], tmp_path: Path, record: str
+) -> None:
+    (tmp_path / record).write_text("{}", encoding="utf-8")
+    options = ["--session-dir", str(tmp_path)]
+
+    assert cli.main(["session", "breakdown", *options]) == 0
+
+    assert calls == [("hyperloom.inference_optimizer.tools.dump_session_breakdown", options)] and multibranch == []
+
+
+def test_session_breakdown_with_no_session_dir_keeps_the_optimize_default(
+    calls: list[tuple[str, list[str]]], multibranch: list[list[str]]
+) -> None:
+    assert cli.main(["session", "breakdown", "--dry-run"]) == 0
+
+    assert calls == [("hyperloom.inference_optimizer.tools.dump_session_breakdown", ["--dry-run"])]
+    assert multibranch == []
+
+
+def test_session_breakdown_of_a_multibranch_session_without_the_multibranch_command_is_refused(
+    calls: list[tuple[str, list[str]]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+
+    assert cli.main(["session", "breakdown", "--session-dir", str(tmp_path)]) == 2
+
+    assert "hyperloom-multibranch command, which is not installed" in capsys.readouterr().err and calls == []
