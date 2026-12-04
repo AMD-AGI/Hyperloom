@@ -20,6 +20,12 @@ This section covers all changes shipped in version 1.2.0.
 
 ### Release highlights
 
+```{important}
+Magpie, AgentKernelArena, and IntelliKit are no longer part of Hyperloom as of
+1.2.0. Nothing needs to be uninstalled when upgrading; see the
+[upgrade guide](reference/upgrade.md#upgrading-from-115) for details.
+```
+
 The [1.2.0 release](https://github.com/AMD-AGI/Hyperloom/releases/tag/v1.2.0) makes
 the optimization loop faster, more transparent, and more secure. All benchmark
 measurements now run through InferenceSuite, a consistent layer that makes results
@@ -803,6 +809,11 @@ The following behaviors, formats, and defaults changed in 1.2.0.
 ### Removed
 
 The following options, modules, and behaviors are removed in 1.2.0.
+
+- **Magpie, AgentKernelArena, and IntelliKit are removed.** Hyperloom no longer
+  installs or imports any of them. If you are upgrading, nothing needs to be
+  uninstalled; see the [upgrade guide](reference/upgrade.md#upgrading-from-115)
+  for details.
 
 - **Environment variables nothing honors any more.**
   `HYPERLOOM_SPECIALIST_PERMISSION_MODE`,

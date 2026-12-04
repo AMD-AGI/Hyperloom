@@ -217,6 +217,19 @@ The same command behaves differently with these defaults and gates:
   adds `pydantic>=2.0`. No console script is removed; `hyperloom-multibranch`
   is new.
 
+### Recommended: clean up what earlier releases installed for Magpie
+
+Nothing has to be uninstalled before upgrading. Releases 1.0.0 through 1.1.5
+pip-installed `magpie-eval` into `$PYTHON` and wrote `MAGPIE_PATH` into
+`.env`; Hyperloom no longer imports Magpie or reads any `MAGPIE_*` variable,
+so what is left is unused and harmless. To clean up, delete the `MAGPIE_*`
+lines from `.env` and, optionally, run
+`"$PYTHON" -m pip uninstall magpie-eval`.
+
+When upgrading from 1.0.x or 1.1.x, install into a new workspace and follow
+this page's sections for each release in between; sessions started by an
+earlier release cannot be resumed.
+
 ### Session and report consumer changes
 
 - Each round directory is an InferenceSuite run directory with `report.json`,
