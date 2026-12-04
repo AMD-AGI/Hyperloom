@@ -380,7 +380,6 @@ class _AiterBuild(_TargetedRecipe):
         }
         if gpu_arch:
             env["PYTORCH_ROCM_ARCH"] = gpu_arch
-            env["AITER_ROCM_ARCH"] = gpu_arch
         pip = [
             self.attempt_py,
             "-m",

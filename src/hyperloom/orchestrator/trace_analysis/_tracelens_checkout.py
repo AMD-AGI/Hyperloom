@@ -21,9 +21,8 @@ from ._io_utils import append_log
 log = logging.getLogger(__name__)
 
 
-ARCH_BENCHMARK_TIMEOUT_ENV = "TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC"
-
-ARCH_BENCHMARK_TIMEOUT_FLOOR_S = 600
+#: Timeout in seconds of the GPU arch microbenchmark.
+ARCH_BENCHMARK_TIMEOUT_S = 600
 
 
 def _is_safe_litellm_gateway() -> bool:
@@ -90,26 +89,6 @@ def _resolve_tracelens_model() -> str:
     return raw
 
 
-def _resolve_arch_benchmark_timeout_s() -> int:
-    """Return the GPU arch microbenchmark timeout in seconds (floor 600s).
-
-    Configured via ``TRACELENS_ARCH_BENCHMARK_TIMEOUT_SEC``. Empty, non-numeric,
-    or out-of-range values fall back to the 600s floor rather than crashing the
-    pipeline with a ``ValueError`` before the microbenchmark runs.
-
-    Returns:
-        The arch microbenchmark timeout in seconds (at least the 600s floor).
-    """
-    raw = os.environ.get(ARCH_BENCHMARK_TIMEOUT_ENV, "").strip()
-    if not raw:
-        return ARCH_BENCHMARK_TIMEOUT_FLOOR_S
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        return ARCH_BENCHMARK_TIMEOUT_FLOOR_S
-    return max(ARCH_BENCHMARK_TIMEOUT_FLOOR_S, value)
-
-
 def run_command(
     cmd: list[str],
     *,
@@ -145,7 +124,7 @@ def run_command(
     return proc.returncode
 
 
-# Kept in sync with install.sh (TRACELENS_REPO / TRACELENS_REF). Overridable via env.
+# Kept in sync with install_kernel_tools.sh (TRACELENS_REPO / TRACELENS_REF).
 _TRACELENS_REPO_DEFAULT = "https://github.com/AMD-AGI/TraceLens.git"
 
 _TRACELENS_REF_DEFAULT = "a601b9d0530fb5b5e53b99bcb29ab26a6acf8d65"
@@ -187,8 +166,7 @@ def _ensure_tracelens_checkout(tl_root: Path, *, log_path: Path) -> None:
     tl_root = Path(tl_root)
     if _tracelens_checkout_complete(tl_root):
         return
-    repo = os.environ.get("TRACELENS_REPO") or _TRACELENS_REPO_DEFAULT
-    ref = os.environ.get("TRACELENS_REF") or _TRACELENS_REF_DEFAULT
+    repo, ref = _TRACELENS_REPO_DEFAULT, _TRACELENS_REF_DEFAULT
     # .install.lock lives at the open-source root, the same path both installers lock.
     lock_dir = tl_root.parent
     lock_dir.mkdir(parents=True, exist_ok=True)

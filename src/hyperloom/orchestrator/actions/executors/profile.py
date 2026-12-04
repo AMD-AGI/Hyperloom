@@ -18,6 +18,7 @@ import yaml
 
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment
+from hyperloom_common.env import env_float
 from hyperloom_common.io import atomic_write_json, safe_mtime, safe_size
 from hyperloom.common.profile_args import sanitize_profile_server_args as _sanitize_profile_server_args
 from hyperloom_common.timeutil import now_iso
@@ -716,17 +717,8 @@ async def _trigger_engine_profiles(action: str, body: dict[str, Any] | None = No
 
 
 def _profile_start_body(round_trace_root: str) -> dict[str, Any]:
-    """The ``/start_profile`` body of a multi-node round: ``PROFILE_EXTRA_BODY``'s ``output_dir``, else the round's."""
-    prof_body: dict[str, Any] = {}
-    try:
-        parsed = json.loads(os.environ.get("PROFILE_EXTRA_BODY") or "{}")
-    except (ValueError, TypeError):
-        parsed = {}
-    if isinstance(parsed, dict):
-        prof_body = {k: v for (k, v) in parsed.items() if k in ("output_dir",)}
-    if round_trace_root:
-        prof_body.setdefault("output_dir", round_trace_root)
-    return prof_body
+    """The ``/start_profile`` body of a multi-node round: the round's trace root as ``output_dir``."""
+    return {"output_dir": round_trace_root} if round_trace_root else {}
 
 
 @contextlib.asynccontextmanager
@@ -748,8 +740,8 @@ async def _engine_profile_window(round_trace_root: str, since_unix: float):
         async with pd_step_profile_window(prof_body, since_unix):
             yield
         return
-    warmup_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WARMUP_S", "60") or 60)
-    window_s = float(os.environ.get("HYPERLOOM_MN_PROFILE_WINDOW_S", "8") or 8)
+    warmup_s = env_float("HYPERLOOM_MN_PROFILE_WARMUP_S", 60.0)
+    window_s = env_float("HYPERLOOM_MN_PROFILE_WINDOW_S", 8.0)
     started = {"v": False}
 
     async def _bounded_profile_window() -> None:

@@ -238,9 +238,7 @@ def _build_trace_analyze_cmd(
     if scriptable:
         steady_state_mode = "generic"
     else:
-        steady_state_mode = str(
-            payload.get("steady_state_mode") or os.environ.get("INFERENCE_OPTIMIZER_STEADY_STATE_MODE", "")
-        ).strip()
+        steady_state_mode = str(payload.get("steady_state_mode") or "").strip()
         if not pd_role_trace:
             cmd += _split_llm_flags(payload, workload)
     roofline_output_name = str(payload.get("roofline_output_name") or "").strip()

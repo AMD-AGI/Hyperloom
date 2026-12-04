@@ -26,7 +26,6 @@ from pathlib import Path
 import yaml
 
 from hyperloom_common.cpu_list import cpu_list
-from hyperloom_common.env import env_flag
 from hyperloom.common.env_safety import scrub_benchmark_process_env
 from hyperloom.common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.ports import pick_server_port
@@ -72,10 +71,6 @@ from .config import (
     agentx_client_config,
     suite_config,
 )
-
-#: Escape hatch for a round that must not pay even the cost of one HTTP GET every couple of seconds.
-_KV_METRICS_ENV = "INFERENCE_OPTIMIZER_KV_METRICS"
-
 
 TOOL_CACHE_DIR = "inference-suite-tools"
 TOOL_CACHE_ENV = "INFERENCE_SUITE_TOOL_CACHE"
@@ -263,7 +258,7 @@ def _settings(
         paths=RunPaths(str(run_dir), str(route.tool_cache), route.manifest_sha256),
         framework_python=route.framework_python,
         lifecycle=lifecycle,
-        telemetry=Telemetry(round_gpu_telemetry(), kv=env_flag(_KV_METRICS_ENV, default=True)),
+        telemetry=Telemetry(round_gpu_telemetry(), kv=True),
         silence_sec=resolve_benchmark_timeouts()[0],
         env_inherit=inherited_env_names({k: v for k, v in os.environ.items() if k not in env_drop}),
         deadline_unix=deadline,

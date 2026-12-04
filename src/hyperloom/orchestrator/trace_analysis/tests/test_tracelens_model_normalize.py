@@ -245,3 +245,22 @@ def test_a_missing_credential_is_logged_and_gives_no_ids(monkeypatch, caplog):
     with caplog.at_level("WARNING"):
         assert _tracelens_checkout._fetch_gateway_model_ids() == set()
     assert "model list" in caplog.text
+
+
+@pytest.mark.parametrize(("backend", "expected"), [("codex", None), ("claude", "claude-opus-4-7")])
+def test_only_the_claude_backend_is_handed_the_claude_model(tl_module, monkeypatch, tmp_path, backend, expected):
+    """A Codex TraceLens run picks its own model (``CODEX_MODEL``); a ``CLAUDE_MODEL`` set beside it is not it."""
+    import argparse
+
+    monkeypatch.setenv("CLAUDE_MODEL", "claude-opus-4-7")
+    monkeypatch.setattr(tl_module.llm_config, "resolve_agent_backend", lambda: backend)
+    seen = {}
+
+    async def _fake_skill(request, *, budget_minutes, model, log):
+        seen["model"] = model
+
+    monkeypatch.setattr(tl_module, "run_tracelens_skill", _fake_skill)
+    tl_module._run_agent_skill(
+        object(), argparse.Namespace(budget_minutes=1.0, trajectory_session_dir=""), tmp_path / "log"
+    )
+    assert seen["model"] == expected

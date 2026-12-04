@@ -34,7 +34,6 @@ _DRIVER_OVERWRITTEN_ENV: dict[str, frozenset[str]] = {
             "AITER_ROOT_DIR",
             "INFERENCE_OPTIMIZER_AITER_JIT_DIR",
             "AITER_REBUILD",
-            "AITER_ROCM_ARCH",
             "PYTORCH_ROCM_ARCH",
             "MAX_JOBS",
         }

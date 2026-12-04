@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from hyperloom_common.coerce import optional_positive_float, to_float
-from hyperloom_common.env import is_truthy
 from hyperloom.common.benchmark_config import BenchmarkPointError, read_benchmark_point
 from hyperloom.common.gain_math import accuracy_meets_floor
 from hyperloom.common.perf_metric import constraint_fields, graded_axes_of, stamp_output_per_gpu
@@ -83,11 +82,6 @@ def _parse_baseline_workload_extra(yaml_path: str) -> dict[str, Any]:
             out[count_field] = int(tokens[index + 1])
         except ValueError:
             continue
-    # Torch compile may also be a separate env var.
-    if "enable_torch_compile" not in out:
-        tc_env = envs.get("ENABLE_TORCH_COMPILE")
-        if isinstance(tc_env, str):
-            out["enable_torch_compile"] = is_truthy(tc_env)
     return out
 
 

@@ -520,8 +520,7 @@ def test_preflight_blocks_amd_unsupported_arch_on_a_session_with_a_card(
     assert final["stop_reason"] == "model_config_incompatible"
 
 
-def test_preflight_persists_under_strict_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("INFERENCE_OPTIMIZER_STRICT_STOP_REASON", "1")
+def test_preflight_persists_the_canonical_stop_reason(tmp_path, monkeypatch):
     model = tmp_path / "bad_strict"
     _write_corrupt_config(model)
     sd = tmp_path / "session_strict"

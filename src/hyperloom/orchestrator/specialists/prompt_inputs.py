@@ -29,9 +29,6 @@ class SpecialistPromptInputs:
     target_gap_notes: str = ""
     # Already-proven warm-recipe optimizations the research scout should skip.
     already_proven: list[dict[str, str]] = field(default_factory=list)
-    # Curated recipe-site URL templates the research scout may mine for
-    # verified serve flags / envs; empty falls back to the built-in defaults.
-    recipe_sites: tuple[str, ...] = ()
     # Advisory research-hint block.
     research_hints: str = ""
     # Workload context mirrored from SharedState; renders in section 2.

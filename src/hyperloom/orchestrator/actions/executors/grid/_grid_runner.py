@@ -216,9 +216,9 @@ def _multi_node_warmup_rounds(variant_expected_sec: Any) -> int:
     """The extra warmup pass a multi-node variant costs, counted only where rounds are budgeted at all."""
     if variant_expected_sec is None:
         return 0
-    from .._multi_node_env import is_multi_node, mn_bench_warmup_enabled
+    from .._multi_node_env import is_multi_node
 
-    return 1 if (is_multi_node() and mn_bench_warmup_enabled()) else 0
+    return 1 if is_multi_node() else 0
 
 
 class _GridRun(NamedTuple):
@@ -585,9 +585,9 @@ async def _restart_multi_node_server(run: _GridRun, at: _VariantSlot, rounds: _V
 
 async def _run_multi_node_warmup(run: _GridRun, at: _VariantSlot, rounds: _VariantRounds) -> None:
     """Run and discard one client pass against the just-restarted, persistent remote server."""
-    from .._multi_node_env import is_multi_node, mn_bench_warmup_enabled
+    from .._multi_node_env import is_multi_node
 
-    if not is_multi_node() or not mn_bench_warmup_enabled():
+    if not is_multi_node():
         return
     warm_slot = at.path / MN_WARMUP_DIR
     started_unix = time.time()

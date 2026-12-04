@@ -73,7 +73,6 @@ from .sandbox_network import SANDBOX_DROPPED, SOCKET_DIR, NetworkBridge, Reach, 
 
 log = logging.getLogger(__name__)
 
-_GPU_IDS_ENV = "INFERENCE_OPTIMIZER_SPECIALIST_GPU_IDS"
 _AITER_JIT_ENV = "INFERENCE_OPTIMIZER_AITER_JIT_DIR"
 _MCP_FLAG = "--mcp-config"
 _CACHE_DIR = ".cache"
@@ -210,7 +209,6 @@ def apply_gpu_env(env: dict[str, str], workspace: Path, gpu_ids: Sequence[int]) 
         env["HIP_VISIBLE_DEVICES"] = visible
         env["CUDA_VISIBLE_DEVICES"] = visible
         env["ROCR_VISIBLE_DEVICES"] = visible
-        env[_GPU_IDS_ENV] = visible
     else:
         # CPU specialists: hide all GPUs and use workspace-local compiler caches.
         for var in GPU_MASK_ENV_NAMES:

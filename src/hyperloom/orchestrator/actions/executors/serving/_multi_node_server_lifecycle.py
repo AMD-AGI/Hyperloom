@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterator, Mapping
 
 from hyperloom_common.timeutil import format_exc_brief
-from hyperloom_common.env import EnvValueError, env_flag
+from hyperloom_common.env import EnvValueError, env_flag, is_truthy
 from hyperloom.inference_optimizer import multi_node
 from hyperloom.inference_optimizer.multi_node._internal.env_safety import filter_forward_env
 from hyperloom.inference_optimizer.multi_node._internal.server_args_safety import (
@@ -267,9 +267,7 @@ def _uses_aiter(
         parts.append(str(pd.get("pd_decode_extra_args") or ""))
     if "aiter" in " ".join(parts).lower():
         return True
-    if extra_env and str(extra_env.get("SGLANG_USE_AITER", "")).strip() in {"1", "true", "True"}:
-        return True
-    return False
+    return bool(extra_env) and is_truthy(extra_env.get("SGLANG_USE_AITER"))
 
 
 # Per-variant env overrides -> forwarded to the SSH-launched sglang via
@@ -789,7 +787,8 @@ async def _wait_for_workers_ready_async(settings: RestartSettings, timeout_s: in
 
     import httpx as _httpx
 
-    port = settings.worker_port
+    # Every pod engine serves on launch_infera_node.py's fixed port.
+    port = 30000
     targets = _worker_health_targets(_read_state())
     if not targets:
         return
@@ -900,7 +899,7 @@ def _collect_worker_server_logs(state: dict, reason: str) -> None:
         return
     key_path = state.get("ssh_key_path")
     known_hosts = state.get("ssh_known_hosts")
-    remote = os.environ.get("HYPERLOOM_MN_SERVER_LOG_PATH", INFERA_POD_LOG_FILE)
+    remote = INFERA_POD_LOG_FILE
     default_port = int(state.get("ssh_port") or 2233)
     for role in ("prefill", "decode", "worker"):
         for pod in state.get(role + "_pods") or []:

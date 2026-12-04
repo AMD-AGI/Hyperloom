@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping, NamedTuple
 
 from hyperloom.common.ports import pick_server_port
-from hyperloom_common.env import env_bool
+from hyperloom_common.env import env_bool, env_int
 from hyperloom.orchestrator.trace_analysis._capture_shapes import is_capture_fragment as _shared_is_capture_fragment
 
 from ..actions.executors._kernel_agent_tool import HandlerResult
@@ -105,10 +105,7 @@ async def _capture_tunableop_recording(run: _ShapeCaptureRun, state: Any) -> Han
             run.capture_dir,
         )
     capture_port = pick_server_port()
-    try:
-        timeout_sec = int(os.environ.get("HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC") or _DEFAULT_CAPTURE_TIMEOUT_SEC)
-    except (TypeError, ValueError):
-        timeout_sec = _DEFAULT_CAPTURE_TIMEOUT_SEC
+    timeout_sec = env_int("HYPERLOOM_GEMM_SHAPE_CAPTURE_TIMEOUT_SEC", _DEFAULT_CAPTURE_TIMEOUT_SEC)
 
     # unset_envs is applied after extra_envs, so any PYTORCH_TUNABLEOP_* name left here strips the recording.
     kept_unset = [name for name in run.unset_envs if not name.startswith("PYTORCH_TUNABLEOP_")]

@@ -426,17 +426,6 @@ def test_profile_negative_delay_clamped(monkeypatch, tmp_path):
     assert json.loads(bench["envs"]["PROFILE_EXTRA_BODY"])["start_step"] == 0
 
 
-def test_a_synthetic_run_still_honors_the_delay_override(monkeypatch, tmp_path):
-    clear_env(monkeypatch)
-    monkeypatch.delenv("HYPERLOOM_AGENTX", raising=False)
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "128")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_DELAY_ITERS", "64")
-    src = write_config(tmp_path / "cfg.yaml", framework="vllm", envs={"PROFILE": "1"})
-    bench = materialize(src, tmp_path / "out")
-    args = str(bench["envs"]["EXTRA_VLLM_ARGS"])
-    assert "--profiler-config.delay_iterations 64" in args
-
-
 def test_profile_atom_num_prompts_equals_conc(monkeypatch, tmp_path):
     clear_env(monkeypatch)
     monkeypatch.setenv("CONC", "16")
@@ -563,19 +552,6 @@ def test_profile_high_osl_low_conc_auto_lowers_osl(monkeypatch, tmp_path, caplog
     assert any("lowering profile OSL" in r.message for r in caplog.records)
 
 
-def test_profile_manual_max_iters_below_floor_warns(monkeypatch, tmp_path, caplog):
-    # An explicit too-small capture is honored but warned about.
-    clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "1024")
-    monkeypatch.setenv("CONC", "8")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "8")
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out")
-    assert _profile_num_steps(bench) == 8  # honored verbatim
-    assert any("below the steady-state floor" in r.message for r in caplog.records)
-
-
 def test_profile_explicit_osl_over_cap_warns_not_lowered(monkeypatch, tmp_path, caplog):
     # Explicit PROFILE_OSL whose steady floor exceeds the cap is honored as-is, but a warning is emitted.
     clear_env(monkeypatch)
@@ -588,19 +564,6 @@ def test_profile_explicit_osl_over_cap_warns_not_lowered(monkeypatch, tmp_path, 
     assert bench["envs"]["OSL"] == 8192  # not auto-lowered
     assert _profile_num_steps(bench) == 128
     assert any("above the profile cap" in r.message for r in caplog.records)
-
-
-def test_profile_manual_max_iters_above_cap_warns(monkeypatch, tmp_path, caplog):
-    # An explicit too-large capture is honored but warned about.
-    clear_env(monkeypatch)
-    monkeypatch.setenv("OSL", "256")
-    monkeypatch.setenv("CONC", "64")
-    monkeypatch.setenv("HYPERLOOM_PROFILE_MAX_ITERS", "2000")
-    src = write_config(tmp_path / "cfg.yaml", envs={"PROFILE": "1"})
-    with caplog.at_level("WARNING"):
-        bench = materialize(src, tmp_path / "out")
-    assert _profile_num_steps(bench) == 2000  # honored verbatim
-    assert any("exceeds the serialization-safe cap" in r.message for r in caplog.records)
 
 
 def test_quality_ref_variant_compares(monkeypatch, tmp_path):

@@ -2183,7 +2183,6 @@ def test_the_failed_status_keeps_the_skill_artifacts_when_a_later_step_raises(tm
 )
 @pytest.mark.parametrize("idle_pct", [5.0, 95.0], ids=["kept", "idle_gated"])
 def test_the_agent_route_records_poor_trace_quality(tmp_path, monkeypatch, report_info, messages, idle_pct):
-    monkeypatch.delenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, raising=False)
     monkeypatch.setattr(trace_gates, "_graph_coverage_from_raw_trace", lambda _tp: {})
     report = tmp_path / "analysis.md"
     report.write_text(f"| Compute % | 90.00% |\n| Idle % | {idle_pct:.2f}% |\n", encoding="utf-8")
@@ -2523,7 +2522,7 @@ def test_194_3_splitter_omits_R_when_unset(tmp_path):
     captured, _ = _drive_main_capturing_subprocess(
         tmp_path,
         extra_argv=["--split-conc", "32", "--split-osl", "1024"],
-        env_overrides={"RANDOM_RANGE_RATIO": None, "TRACELENS_SPLIT_R": None},
+        env_overrides={"RANDOM_RANGE_RATIO": None},
     )
     splitter_cmd = _find_splitter_cmd(captured)
     assert splitter_cmd is not None, f"splitter never invoked; cmds={captured}"
@@ -3410,26 +3409,6 @@ def test_extract_idle_pct_against_llama70b_fixture():
     assert tlr.extract_idle_pct_from_analysis_md(fixture) == pytest.approx(0.25)
 
 
-def test_resolve_idle_pct_threshold_uses_default_when_env_unset(monkeypatch):
-    monkeypatch.delenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, raising=False)
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-
-
-def test_resolve_idle_pct_threshold_honours_env_override(monkeypatch):
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "35.5")
-    assert idle_gate.resolve_idle_pct_threshold() == pytest.approx(35.5)
-
-
-def test_resolve_idle_pct_threshold_rejects_nonsense_env_value(monkeypatch):
-    """Garbage / negative / empty env values fall back to the default, not a crash."""
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "not-a-float")
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "-5")
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-    monkeypatch.setenv(idle_gate.HIGH_IDLE_PCT_THRESHOLD_ENV, "")
-    assert idle_gate.resolve_idle_pct_threshold() == idle_gate.HIGH_IDLE_PCT_THRESHOLD_DEFAULT
-
-
 def test_build_high_idle_warning_shape(tmp_path):
     """Pin the high-idle warning shape: code/severity/idle_pct/threshold_pct (rounded)/source/message."""
     report = tmp_path / "analysis.md"
@@ -3508,7 +3487,6 @@ def test_analysis_mode_unknown_framework_returns_inference():
 
 def test_low_compute_gate_fires_on_spin_wait_window(monkeypatch, tmp_path):
     """GLM-5.2 regression: 3.99% compute / 0.02% idle must not pass as healthy."""
-    monkeypatch.delenv(idle_gate.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
     threshold, warning = trace_gates._evaluate_low_compute_gate(3.99, 95.99, tmp_path / "analysis.md")
     assert threshold == 10.0
     assert warning is not None
@@ -3518,14 +3496,12 @@ def test_low_compute_gate_fires_on_spin_wait_window(monkeypatch, tmp_path):
 
 
 def test_low_compute_gate_passes_healthy_window(monkeypatch, tmp_path):
-    monkeypatch.delenv(idle_gate.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
     _, warning = trace_gates._evaluate_low_compute_gate(99.3, 0.42, tmp_path / "analysis.md")
     assert warning is None
 
 
 def test_low_compute_gate_skipped_when_pct_unknown(monkeypatch, tmp_path):
     """No compute row in the report: fail open rather than suppress candidates."""
-    monkeypatch.delenv(idle_gate.LOW_COMPUTE_PCT_THRESHOLD_ENV, raising=False)
     _, warning = trace_gates._evaluate_low_compute_gate(None, None, tmp_path / "analysis.md")
     assert warning is None
 
