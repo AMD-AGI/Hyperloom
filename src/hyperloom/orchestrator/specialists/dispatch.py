@@ -70,6 +70,7 @@ _STATE_PARAMS: tuple[tuple[str, str, Callable[[Any], Any]], ...] = (
     ("cumulative_gain_validated", "cumulative_gain_validated", float),
     ("current_best_launch_args", "current_launch_args", lambda launched: launched or ""),
     ("operator_pinned_args", "operator_pinned_args", str),
+    ("operator_pinned_unset", "operator_pinned_unset", str),
 )
 
 #: Optional round-row fields, taken from the done payload or else the dispatch params; an empty value is not carried.

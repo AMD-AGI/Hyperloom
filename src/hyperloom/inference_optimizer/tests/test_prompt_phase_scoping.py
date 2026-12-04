@@ -67,7 +67,7 @@ def test_session_context_names_the_pinned_server_flags_only_when_set():
     from hyperloom.inference_optimizer.cli import OrchestrationPromptContext, _build_orchestration_prompt
     from hyperloom.orchestrator.state.objective import build_objective
 
-    def prompt(pinned: str) -> str:
+    def prompt(pinned: str, unset: str = "") -> str:
         return _build_orchestration_prompt(
             OrchestrationPromptContext(
                 no_kernel=False,
@@ -75,6 +75,7 @@ def test_session_context_names_the_pinned_server_flags_only_when_set():
                 objective=build_objective({"MAX_HOURS": 1}),
                 max_minutes=60,
                 operator_pinned_args=pinned,
+                operator_pinned_unset=unset,
             ),
             phase="FRAMEWORK_AGENT",
         )
@@ -87,6 +88,11 @@ def test_session_context_names_the_pinned_server_flags_only_when_set():
     unpinned = _session_context_section(prompt(""))
     assert "pinned" not in unpinned
     assert unpinned == "\n".join(line for line in pinned.split("\n") if "pinned" not in line)
+
+    unset = _session_context_section(prompt("", "--max-num-seqs"))
+    assert "- operator_pinned_unset: --max-num-seqs" in unset
+    assert "a variant must not set them" in unset
+    assert "operator_pinned_args" not in unset
 
 
 # Phase-scoped modules render only where the behaviour exists

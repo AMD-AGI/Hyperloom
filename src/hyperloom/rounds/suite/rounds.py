@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import re
-import shlex
 import shutil
 import time
 from collections.abc import Callable, Mapping
@@ -32,7 +31,7 @@ from hyperloom_common.visible_devices import GPU_MASK_ENV_NAMES
 from hyperloom.common.outside_facts import ENV_RUN_EVAL
 from hyperloom.common.ports import pick_server_port
 from hyperloom.common.dep_checkouts import resolve_dep_dir
-from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV
+from hyperloom.inference_optimizer.pinned_change import ServerPins
 from hyperloom.orchestrator.state.base_launch import frozen_base
 from inference_suite import RoundResult, manifest_sha256, run_round
 from inference_suite.contracts import (
@@ -288,7 +287,7 @@ def _settings(
         server_url=route.server_url,
         server_cpus=_server_cpus(),
         boot_budget_sec=boot_budget,
-        pinned_args=tuple(shlex.split(os.environ.get(PINNED_SERVER_ARGS_ENV, ""))),
+        pins=ServerPins.exported(),
     )
 
 

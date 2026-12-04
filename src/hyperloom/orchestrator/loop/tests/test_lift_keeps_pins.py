@@ -99,3 +99,19 @@ def test_the_lift_refuses_a_keep_whose_launch_drops_a_pin(tmp_path, monkeypatch)
 
     assert coord.shared_state.current_best == before
     assert coord.shared_state.optimization_stack == []
+
+
+@pytest.mark.parametrize(
+    ("variant", "kept"),
+    [("--max-num-seqs 64", False), ("--max-num-se 64", False), ("--max-num-batched-tokens 8192", True)],
+    ids=["sets-it", "abbreviates-it", "leaves-it"],
+)
+def test_the_lift_refuses_a_keep_that_sets_a_flag_pinned_unset(tmp_path, monkeypatch, variant, kept):
+    monkeypatch.delenv("MAX_MODEL_LEN", raising=False)
+    coord = _coord(tmp_path)
+    coord.shared_state.operator_pinned_args = ""
+    coord.shared_state.operator_pinned_unset = "--max-num-seqs"
+    winner = {"name": "v1", "candidate_extra_server_args": variant, "extra_server_args": variant}
+
+    assert coord.writeback.lift_to_current_best("explore", 1200.0, winner) is kept
+    assert bool(coord.shared_state.optimization_stack) is kept

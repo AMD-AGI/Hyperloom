@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV
+from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV, PINNED_UNSET_SERVER_ARGS_ENV
 from hyperloom.inference_optimizer.session.manifest import manifest_path
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR
 from hyperloom.rounds.grid.grid_inputs import _resolve_session_dir
@@ -131,19 +131,25 @@ def test_the_command_serves_the_framework_its_session_recorded(
 
 @pytest.mark.parametrize(
     ("recorded", "inherited", "seen"),
-    [("--max-model-len 4096", "", "--max-model-len 4096"), ("", "--max-model-len 8192", None)],
+    [
+        (("--max-model-len 4096", "--max-num-seqs"), "", ("--max-model-len 4096", "--max-num-seqs")),
+        (("", ""), "--max-model-len 8192", (None, None)),
+    ],
     ids=["recorded-pins-reach-the-rounds", "stale-shell-pins-are-cleared"],
 )
 def test_a_standalone_sweep_runs_its_rounds_under_the_pins_the_session_recorded(
-    session_dir: Path, monkeypatch: pytest.MonkeyPatch, recorded: str, inherited: str, seen: str | None
+    session_dir: Path, monkeypatch: pytest.MonkeyPatch, recorded: tuple[str, str], inherited: str, seen: tuple
 ) -> None:
     """The process is new, so the pins its rounds check come from the session, never from the shell it started in."""
-    SharedState(session_id="abcd1234", operator_pinned_args=recorded).save(session_dir)
+    SharedState(session_id="abcd1234", operator_pinned_args=recorded[0], operator_pinned_unset=recorded[1]).save(
+        session_dir
+    )
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, inherited)
-    pins_seen: list[str | None] = []
+    monkeypatch.setenv(PINNED_UNSET_SERVER_ARGS_ENV, inherited)
+    pins_seen: list[tuple[str | None, str | None]] = []
 
     async def run_conc_sweep(path: Path, **_: Any) -> dict[str, Any]:
-        pins_seen.append(os.environ.get(PINNED_SERVER_ARGS_ENV))
+        pins_seen.append((os.environ.get(PINNED_SERVER_ARGS_ENV), os.environ.get(PINNED_UNSET_SERVER_ARGS_ENV)))
         return {"status": "succeeded"}
 
     monkeypatch.setattr(cli, "run_conc_sweep", run_conc_sweep)

@@ -122,12 +122,14 @@ async def test_a_dispatch_warmed_with_pinned_args_tells_the_specialist_in_its_ma
             "gap_canonical_id": "gap.x",
             "framework": "sglang",
             "operator_pinned_args": "--max-model-len 131072 --enable-prefix-caching",
+            "operator_pinned_unset": "--max-num-seqs",
         },
         idempotency_key="t1",
         requires_lanes=tuple(),
     )
     prep = await _runner(session_dir=tmp_path)._prepare(RunnerContext(task=task, lease=None, extra={}))
     assert "- operator_pinned_args: --max-model-len 131072 --enable-prefix-caching" in prep.user_prompt
+    assert "- operator_pinned_unset: --max-num-seqs" in prep.user_prompt
 
 
 def test_classify_succeeded():

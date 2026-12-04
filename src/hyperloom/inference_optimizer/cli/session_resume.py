@@ -29,6 +29,7 @@ from .custom_specialist import _apply_custom_specialist_resume
 from .geak_target import check_geak_target
 from .install_event import _persist_install_event
 from .model_gate import _record_resumed_model_gate
+from ..pinned_change import ServerPins
 from .pinned_server_args import PinSources, recorded_context_pin, refuse_pin_breaking_keeps, settle_pins
 from .session_setup import (
     _SessionStart,
@@ -200,7 +201,7 @@ def _reexport_recorded_workload(state) -> None:
 
 def _settle_resumed_pins(
     args: argparse.Namespace, state: SharedState, session: _SessionStart, launch_shape: _OperatorLaunchShape
-) -> str:
+) -> ServerPins:
     """This leg's pinned server flags, read against its server args, the context it launches with and the session's
     frozen base, which no step the session kept may break.
 
@@ -209,8 +210,9 @@ def _settle_resumed_pins(
     with exit code 2, the session lock released.
     """
     names = getattr(args, "pin_server_args", None)
+    recorded = ServerPins.read(state.operator_pinned_args, state.operator_pinned_unset)
     base = None
-    if names is not None or state.operator_pinned_args:
+    if names is not None or recorded:
         try:
             base = verified_base_launch(session.session_dir, state.base_launch_digest)
         except BaseLaunchMismatch as exc:
@@ -220,7 +222,7 @@ def _settle_resumed_pins(
     pins = settle_pins(
         names,
         PinSources(state.framework, launch_shape.server_args, base, context),
-        recorded=state.operator_pinned_args,
+        recorded=recorded,
     )
     if pins:
         refuse_pin_breaking_keeps(
@@ -289,7 +291,8 @@ def _reexport_session_environment(
     # Operator launch shape: already exported above, ahead of the staleness guard that reads the pins.
     state.operator_server_args = launch_shape.server_args
     state.operator_extra_env = launch_shape.extra_env
-    state.operator_pinned_args = _settle_resumed_pins(args, state, session, launch_shape)
+    pins = _settle_resumed_pins(args, state, session, launch_shape)
+    state.operator_pinned_args, state.operator_pinned_unset = pins.served_text, pins.unset_text
     if launch_shape.server_args:
         print(f"  re-exported server_args   : {launch_shape.server_args}")
     if launch_shape.extra_env:

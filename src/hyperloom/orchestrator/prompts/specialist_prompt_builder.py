@@ -477,9 +477,10 @@ def _mandate_pr_lead(inp: SpecialistPromptInputs) -> list[str]:
 
 def _mandate_pinned_args(inp: SpecialistPromptInputs) -> list[str]:
     """Render §0's operator-pinned server flags; empty when none are pinned or the agent proposes no server args."""
-    if not (inp.operator_pinned_args and _proposes_explore_variants(inp)):
+    lines = operator_pinned_args_lines(inp.operator_pinned_args, inp.operator_pinned_unset)
+    if not (lines and _proposes_explore_variants(inp)):
         return []
-    return ["", *operator_pinned_args_lines(inp.operator_pinned_args)]
+    return ["", *lines]
 
 
 def _mandate_run_status(inp: SpecialistPromptInputs) -> list[str]:

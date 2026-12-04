@@ -122,6 +122,7 @@ class SessionContext:
         agentx_grading: The session's recorded ``grading``, naming the axis the grading block describes.
         agentx_backend: The session's recorded ``agentx_backend``.
         operator_pinned_args: The session's ``operator_pinned_args``; the SESSION CONTEXT names them only when set.
+        operator_pinned_unset: The session's ``operator_pinned_unset``; named only when set, likewise.
     """
 
     framework: str = "sglang"
@@ -138,6 +139,7 @@ class SessionContext:
     agentx_grading: Mapping[str, Any] | None = None
     agentx_backend: str = ""
     operator_pinned_args: str = ""
+    operator_pinned_unset: str = ""
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,7 @@ def _section_session_context(session: SessionContext, *, kernel_enabled: bool) -
         f"- graded_axis      : {_graded_axis(session)}",
         f"- max_minutes      : {session.max_minutes}",
         *tree_lines,
-        *operator_pinned_args_lines(session.operator_pinned_args),
+        *operator_pinned_args_lines(session.operator_pinned_args, session.operator_pinned_unset),
         f"- framework_source_roots: {roots_line}  (source roots to search)",
     ]
     if is_agentx_mode(session.benchmark_mode):

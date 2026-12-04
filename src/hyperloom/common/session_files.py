@@ -24,6 +24,8 @@ OPERATOR_PINS = ("operator_extra_env", "operator_server_args", "operator_pinned_
 SERVER_ARGS_ENV = "INFERENCE_OPTIMIZER_SERVER_ARGS"
 #: Where a run exports the server flags ``--pin-server-args`` pinned, with the operator's values, as one argv string.
 PINNED_SERVER_ARGS_ENV = "INFERENCE_OPTIMIZER_PINNED_SERVER_ARGS"
+#: Where a run exports the long server flags ``--pin-server-args`` pinned unset, separated by spaces.
+PINNED_UNSET_SERVER_ARGS_ENV = "INFERENCE_OPTIMIZER_PINNED_UNSET_SERVER_ARGS"
 
 
 def shared_options(document: object) -> WriteOptions:

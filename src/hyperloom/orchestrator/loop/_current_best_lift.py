@@ -18,7 +18,7 @@ from hyperloom.inference_optimizer.grid_server_args import (
     merge_cumulative_extra_server_args,
     strip_benchmark_harness_flags,
 )
-from hyperloom.inference_optimizer.pinned_change import LaunchChange, pin_break, round_context_length
+from hyperloom.inference_optimizer.pinned_change import LaunchChange, ServerPins, pin_break, round_context_length
 from hyperloom.inference_optimizer.session.optimization_journal import classify_change_kind, operation_kind_for
 from hyperloom.orchestrator.lever import lever_kind_for_task
 from inference_suite.contracts import FailedStep
@@ -321,11 +321,11 @@ class CurrentBestLiftMixin:
 
     def _kept_pin_break(self, bv: Mapping[str, Any], launch: _ResolvedLaunch) -> str | None:
         """:meth:`kept_pin_break` of ``bv`` resolved as ``launch``, read as the stack entry the lift writes for it."""
-        pinned = shlex.split(self.shared_state.operator_pinned_args)
-        if not pinned:
+        pins = ServerPins.read(self.shared_state.operator_pinned_args, self.shared_state.operator_pinned_unset)
+        if not pins:
             return None
         change = LaunchChange.of_kept({**bv, **_kept_args(launch)})
-        return pin_break(pinned, Framework(self.shared_state.framework), change, round_context_length())
+        return pin_break(pins, Framework(self.shared_state.framework), change, round_context_length())
 
     def _refuses_graded_winner(self, task_kind: str, bv: Mapping[str, Any], graded: "GradedComparison") -> bool:
         from hyperloom.common.perf_metric import VERDICT_KEEP

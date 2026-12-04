@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``--pin-server-args``: the server flags every launch of a session must serve at the operator's own value.
+"""``--pin-server-args``: the server flags every launch of a session must serve at the operator's own value, or leave
+unset.
 
 A pin names a flag; its value is the one the operator gave it, read when a leg pins: that leg's ``--server-args``,
 else the session's ``--reference-script`` base, else, for the context flag a round passes ``$MAX_MODEL_LEN`` to
@@ -9,30 +10,39 @@ else the session's ``--reference-script`` base, else, for the context flag a rou
 context length the leg launches with when the operator gave it). ``max-model-len``
 names the framework's context flag, so it pins sglang's ``--context-length``; that flag, named either way, takes the
 operator's value under any of its spellings and is pinned as the first (llama.cpp's ``-c`` as ``--ctx-size``). A flag
-the operator did not set has no value of theirs to hold and is refused, and so is one their launch gives more than
-once. The pins leave as
-:data:`~hyperloom.common.session_files.PINNED_SERVER_ARGS_ENV` and ``state.operator_pinned_args``; inference_suite
-refuses a round whose composed launch serves them otherwise (``pinned_arg_changed``), so a resume whose session kept a
-step that breaks one of its pins is refused before anything is measured.
+their launch gives more than once is refused. A flag the operator did not set is pinned unset, so the server keeps
+choosing it, unless no round could leave it unset: a flag the run adds to every round that does not set it (vLLM's
+and ATOM's context flag, sglang's context length and watchdog timeout), a key of a flag's JSON object, and a flag the
+operator's launch or the session's base sets under another name. The pins
+leave as :class:`~hyperloom.inference_optimizer.pinned_change.ServerPins`, exported to the rounds and recorded in
+``state.operator_pinned_args`` and ``state.operator_pinned_unset``; inference_suite refuses a round whose composed
+launch serves them otherwise (``pinned_arg_changed``), so a resume whose session kept a step that breaks one of its
+pins is refused before anything is measured.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV
-from inference_suite.argv import canonical_flag_name, compact_json_server_args, flag_groups, normalize_argv, pin_key
+from inference_suite.argv import (
+    canonical_flag_name,
+    compact_json_server_args,
+    flag_groups,
+    normalize_argv,
+    pin_key,
+    unset_pin_setter,
+)
 from inference_suite.contracts import BaseLaunch, SourceKind
 from inference_suite.frameworks import Framework, framework_facts
 
 from ..framework_registry import launcher_context_flag
-from ..pinned_change import LaunchChange, pin_break, pinned_context
+from ..grid_server_args import INJECTED_LAUNCH_FLAGS
+from ..pinned_change import LaunchChange, ServerPins, pin_break, pinned_context
 from .base_launch import _refuse
 
 #: The pin that names the framework's context flag, whatever the framework spells it.
@@ -41,7 +51,7 @@ _PIN_NAME = re.compile(r"[a-z0-9][a-z0-9.-]*")
 
 
 class PinError(ValueError):
-    """A pin the operator's launch gives no value to."""
+    """A pin no launch of the session could hold."""
 
 
 def pin_names(text: str) -> tuple[str, ...]:
@@ -65,10 +75,10 @@ def pin_names(text: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class PinSources:
-    """What the operator set on a leg, which a pin's value is read from.
+    """What the operator set on a leg, which a pin is read from.
 
-    ``base`` is the session's base launch, read only when the operator's ``--reference-script`` gave it;
-    ``max_model_len`` is the context length the leg launches with when the operator gave it (``--max-model-len`` /
+    ``base`` is the session's base launch: its args give a pin its value only when the operator's
+    ``--reference-script`` gave it, and whatever gave it, a flag they set cannot be pinned unset. ``max_model_len`` is the context length the leg launches with when the operator gave it (``--max-model-len`` /
     ``$MAX_MODEL_LEN``), ``None`` when the run derived it.
     """
 
@@ -78,38 +88,59 @@ class PinSources:
     max_model_len: int | None
 
 
-def resolve_pins(names: Sequence[str], sources: PinSources) -> str:
-    """The pinned flags with the operator's values, as one argv string.
+def resolve_pins(names: Sequence[str], sources: PinSources) -> ServerPins:
+    """The pins of the flags ``names``: each the operator's launch sets, at the operator's values, and each it does not
+    set, unset.
 
     Raises:
-        PinError: When the framework launches no server, or the operator's launch does not set a pinned flag.
-        ValueError: When the operator's launch starts with a value, or sets a pinned flag more than once.
+        PinError: When the framework launches no server, or a flag the operator's launch does not set cannot be left
+            unset by every round.
+        ValueError: When the operator's launch or the session's base starts with a value, or the operator's launch
+            sets a pinned flag more than once.
     """
     framework = Framework(sources.framework)
-    return shlex.join(token for name in names for token in _pin(name, framework, sources))
+    served: list[str] = []
+    unset: list[str] = []
+    for name in names:
+        flag = _pinned_flag(name, framework)
+        group = _operator_group(flag, framework, sources)
+        if group is not None:
+            served.extend(group)
+            continue
+        refusal = _unset_refusal(flag, framework, sources)
+        if refusal is not None:
+            raise PinError(
+                f"cannot pin {flag} unset: {refusal}; set it in {_where_set(flag, framework)} to pin its value"
+            )
+        unset.append(flag)
+    return ServerPins(tuple(served), tuple(unset))
 
 
-def pin_conflicts(pins: str, sources: PinSources) -> list[str]:
-    """The recorded ``pins`` this leg's launch sets to another value or no longer sets, one line each; empty when none.
+def pin_conflicts(pins: ServerPins, sources: PinSources) -> list[str]:
+    """The recorded ``pins`` this leg's launch breaks, one line each; empty when none: a pinned flag it sets to another
+    value or no longer sets, or a flag pinned unset that it sets.
 
     A pinned flag is set when the leg's server args or reference script set it, or, for the context flag a round
-    passes ``$MAX_MODEL_LEN`` to, when the leg launches with an operator-given context length.
+    passes ``$MAX_MODEL_LEN`` to, when the leg launches with an operator-given context length. A flag pinned unset is
+    set when the leg's server args or the session's base name it.
 
     Raises:
-        ValueError: When the recorded pins or the operator's launch start with a value, or the launch sets a pinned
-            flag more than once.
+        ValueError: When the recorded pins, the operator's launch or the session's base start with a value, or the
+            launch sets a pinned flag more than once.
     """
     framework = Framework(sources.framework)
     conflicts = []
-    for flag, values in flag_groups(normalize_argv(shlex.split(pins))):
+    for flag, values in flag_groups(normalize_argv(pins.served)):
         group = shlex.join((flag, *values))
-        try:
-            current = _pin(canonical_flag_name(flag), framework, sources)
-        except PinError:
+        current = _operator_group(flag, framework, sources)
+        if current is None:
             conflicts.append(f"{group} is pinned; this leg's launch no longer sets {flag}")
-            continue
-        if current != (flag, *values):
+        elif current != (flag, *values):
             conflicts.append(f"{group} is pinned; this leg sets {shlex.join(current)}")
+    for flag in pins.unset:
+        refusal = _unset_refusal(flag, framework, sources)
+        if refusal is not None:
+            conflicts.append(f"{flag} is pinned unset; {refusal}")
     return conflicts
 
 
@@ -125,13 +156,12 @@ def recorded_context_pin(pins: str, framework: str) -> int | None:
     return int(values[0]) if len(values) == 1 and values[0].isdigit() else None
 
 
-def settle_pins(names: Sequence[str] | None, sources: PinSources, *, recorded: str = "") -> str:
+def settle_pins(names: Sequence[str] | None, sources: PinSources, *, recorded: ServerPins = ServerPins()) -> ServerPins:
     """This leg's pins, exported to the rounds it composes.
 
     A leg that passes ``--pin-server-args`` (``names``) pins anew against ``sources``; one that does not keeps the
-    session's ``recorded`` pins, which its own launch may not set to another value. Every refusal ends the run with
-    exit code 2 before anything is measured; the session directory, its lock file and ``base_launch.json`` already
-    exist on disk.
+    session's ``recorded`` pins, which its own launch may not break. Every refusal ends the run with exit code 2
+    before anything is measured; the session directory, its lock file and ``base_launch.json`` already exist on disk.
     """
     try:
         pins = resolve_pins(names, sources) if names is not None else recorded
@@ -140,16 +170,16 @@ def settle_pins(names: Sequence[str] | None, sources: PinSources, *, recorded: s
         _refuse(f"--pin-server-args: {exc}")
     if conflicts:
         _refuse(f"{'; '.join(conflicts)}. Pass --pin-server-args again to pin this leg's values.")
-    if pins:
-        os.environ[PINNED_SERVER_ARGS_ENV] = pins
-        print(f"  pinned server args : {pins}")
-    else:
-        os.environ.pop(PINNED_SERVER_ARGS_ENV, None)
+    pins.export()
+    if pins.served:
+        print(f"  pinned server args : {pins.served_text}")
+    if pins.unset:
+        print(f"  pinned unset       : {pins.unset_text}")
     return pins
 
 
 def refuse_pin_breaking_keeps(
-    pins: str, framework: str, stack: Sequence[Mapping[str, Any]], context_length: int | None
+    pins: ServerPins, framework: str, stack: Sequence[Mapping[str, Any]], context_length: int | None
 ) -> None:
     """End a resume with exit code 2 when a step the session kept breaks one of this leg's ``pins``.
 
@@ -157,19 +187,19 @@ def refuse_pin_breaking_keeps(
     on this leg, or recorded by a build that did not hold kept steps to them, so each step's own change is checked;
     ``context_length`` is the one the leg launches with, which a replaced launch naming no context flag gets.
     """
-    refusal = _pin_breaking_step(shlex.split(pins), Framework(framework), stack, context_length)
+    refusal = _pin_breaking_step(pins, Framework(framework), stack, context_length)
     if refusal is not None:
         _refuse(refusal)
 
 
 def _pin_breaking_step(
-    pinned: Sequence[str], framework: Framework, stack: Sequence[Mapping[str, Any]], context_length: int | None
+    pins: ServerPins, framework: Framework, stack: Sequence[Mapping[str, Any]], context_length: int | None
 ) -> str | None:
-    """Why the first kept step in ``stack`` that breaks a pin cannot stay under ``pinned``; ``None`` when none does."""
+    """Why the first kept step in ``stack`` that breaks one of ``pins`` cannot stay; ``None`` when none does."""
     for position, entry in enumerate(stack, start=1):
         step = f"kept step {position} of {len(stack)} ({entry.get('action')} {entry.get('variant_name')!r})"
         try:
-            broken = pin_break(pinned, framework, LaunchChange.of_kept(entry), context_length)
+            broken = pin_break(pins, framework, LaunchChange.of_kept(entry), context_length)
         except ValueError as exc:  # the step's args start with a value, so they cannot be read as flags
             return f"--pin-server-args: {step}: {exc}"
         if broken is not None:
@@ -180,25 +210,59 @@ def _pin_breaking_step(
     return None
 
 
-def _pin(name: str, framework: Framework, sources: PinSources) -> tuple[str, ...]:
+def _pinned_flag(name: str, framework: Framework) -> str:
+    """The flag the pin ``name`` holds: the framework's context flag, spelled as its first alias, for ``max-model-len``
+    or any spelling of it, else ``--<name>``.
+
+    Raises:
+        PinError: When the framework launches no server.
+    """
     server_flags = framework_facts(framework).server_flags
     if server_flags is None:
         raise PinError(f"{framework.value} launches no server, so it has no server flag to pin")
     context = server_flags.context_length
-    is_context = name == CONTEXT_PIN or name in context.names
-    flag = context.aliases[0] if is_context else f"--{name}"
-    set_by_max_model_len = flag == launcher_context_flag(framework)
-    values = _operator_values(flag, context.aliases if is_context else (flag,), sources)
+    return context.aliases[0] if name == CONTEXT_PIN or name in context.names else f"--{name}"
+
+
+def _operator_group(flag: str, framework: Framework, sources: PinSources) -> tuple[str, ...] | None:
+    """``flag`` with the operator's values: those their launch sets it to under any of its spellings, else, for the
+    context flag a round passes ``$MAX_MODEL_LEN`` to, the context length they gave; ``None`` when they gave none."""
+    context = framework_facts(framework).server_flags.context_length
+    values = _operator_values(flag, context.aliases if canonical_flag_name(flag) in context.names else (flag,), sources)
     if values is not None:
         return (flag, *values)
-    if set_by_max_model_len and sources.max_model_len:
+    if flag == launcher_context_flag(framework) and sources.max_model_len:
         return (flag, str(sources.max_model_len))
+    return None
+
+
+def _unset_refusal(flag: str, framework: Framework, sources: PinSources) -> str | None:
+    """Why no round of the session could leave ``flag`` unset; ``None`` when every round can.
+
+    The run adds the context flag its launcher passes ``$MAX_MODEL_LEN`` to, and the flags it sizes for sglang, to
+    every round whose args do not set them, and a key of a JSON object is set by the object it belongs to as much as by
+    its own flag. A flag that the operator's server args or the session's base name, under any name inference_suite
+    reads as able to set it, is set on every round.
+    """
+    if flag == launcher_context_flag(framework) or flag in INJECTED_LAUNCH_FLAGS:
+        return "the run adds it to every round whose args do not set it"
+    if "." in flag:
+        return "a key of a flag's JSON object is set by the object as much as by its own flag"
+    base = sources.base.args if sources.base is not None else ()
+    for where, argv in (("--server-args", _server_argv(sources.server_args)), ("the session's base launch", base)):
+        groups = flag_groups(normalize_argv(argv))
+        index = unset_pin_setter(flag, groups, framework_facts(framework).options())
+        if index is not None:
+            return f"{where} sets it with {shlex.join((groups[index][0], *groups[index][1]))}"
+    return None
+
+
+def _where_set(flag: str, framework: Framework) -> str:
+    """Where the operator sets ``flag`` to pin its value."""
     where = "--server-args or the --reference-script launch"
-    if set_by_max_model_len:
+    if flag == launcher_context_flag(framework):
         where += ", or an explicit --max-model-len / $MAX_MODEL_LEN"
-    elif is_context:
-        where += f" ({framework.value}'s context is otherwise derived by the run, not set by --max-model-len)"
-    raise PinError(f"cannot pin {flag}: the operator's launch does not set it; set it in {where}")
+    return where
 
 
 def _operator_values(flag: str, spellings: Sequence[str], sources: PinSources) -> tuple[str, ...] | None:

@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""``--pin-server-args``: which flags a session pins, the operator's value each keeps, and what a resume does."""
+"""``--pin-server-args``: which flags a session pins, the operator's value each keeps or that it stays unset, and what
+a resume does."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from dataclasses import replace
 
 import pytest
 
-from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV
+from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV, PINNED_UNSET_SERVER_ARGS_ENV
 from hyperloom.inference_optimizer.cli.pinned_server_args import (
     PinError,
     PinSources,
@@ -21,6 +22,7 @@ from hyperloom.inference_optimizer.cli.pinned_server_args import (
 )
 from hyperloom.inference_optimizer.cli.session_resume import _OperatorLaunchShape, _settle_resumed_pins
 from hyperloom.inference_optimizer.cli.session_setup import _SessionStart
+from hyperloom.inference_optimizer.pinned_change import ServerPins
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom.orchestrator.state.shared_state import SharedState
 from inference_suite import INFERENCEX_CLIENT_COMMIT
@@ -30,6 +32,10 @@ from inference_suite.tests.test_user_file import _base as _reference_script_base
 
 def _sources(framework: str = "vllm", server_args: str = "", base=None, max_model_len: int | None = None) -> PinSources:
     return PinSources(framework, server_args, base, max_model_len)
+
+
+def _served(pinned: str) -> ServerPins:
+    return ServerPins.read(pinned, "")
 
 
 def test_pin_names_are_canonical_flag_names_in_order():
@@ -59,7 +65,7 @@ def test_a_pin_list_naming_a_value_an_empty_entry_a_flag_twice_or_a_one_letter_f
 def test_a_pin_takes_the_value_the_operators_server_args_give_it_in_any_spelling():
     sources = _sources(server_args="--max_num_seqs=128 --enforce-eager")
 
-    assert resolve_pins(("max-num-seqs", "enforce-eager"), sources) == "--max-num-seqs 128 --enforce-eager"
+    assert resolve_pins(("max-num-seqs", "enforce-eager"), sources) == _served("--max-num-seqs 128 --enforce-eager")
 
 
 @pytest.mark.parametrize(
@@ -88,50 +94,77 @@ def test_the_server_args_outrank_the_reference_script_which_outranks_an_explicit
     sources = _sources("sglang", "--chunked-prefill-size 8192", script, max_model_len=1024)
 
     assert resolve_pins(("chunked-prefill-size", "max-model-len"), sources) == (
-        "--chunked-prefill-size 8192 --context-length 65536"
+        _served("--chunked-prefill-size 8192 --context-length 65536")
     )
 
 
 @pytest.mark.parametrize("name", ["max-model-len", "ctx-size"])
 def test_the_context_flag_takes_the_operators_value_in_any_spelling_and_pins_the_first(name):
-    assert resolve_pins((name,), _sources("llamacpp", "-ngl 99 -c 8192")) == "--ctx-size 8192"
+    assert resolve_pins((name,), _sources("llamacpp", "-ngl 99 -c 8192")) == _served("--ctx-size 8192")
 
 
 @pytest.mark.parametrize("server_args", ["-C ff -c 8192", "-c 8192 -C ff"])
 def test_a_context_pin_reads_llama_servers_one_letter_flags_by_their_case(server_args):
-    assert resolve_pins(("max-model-len",), _sources("llamacpp", server_args)) == "--ctx-size 8192"
+    assert resolve_pins(("max-model-len",), _sources("llamacpp", server_args)) == _served("--ctx-size 8192")
 
 
-def test_llama_servers_cpu_mask_alone_gives_no_context_to_pin():
-    with pytest.raises(PinError, match=r"cannot pin --ctx-size: the operator's launch does not set it"):
-        resolve_pins(("max-model-len",), _sources("llamacpp", "-C ff"))
+def test_llama_servers_cpu_mask_alone_leaves_its_context_to_pin_unset():
+    assert resolve_pins(("max-model-len",), _sources("llamacpp", "-C ff")) == ServerPins((), ("--ctx-size",))
 
 
-def test_another_flag_is_found_under_its_own_spelling_only():
-    with pytest.raises(PinError, match=r"cannot pin --parallel: the operator's launch does not set it"):
+def test_another_flag_takes_a_value_under_its_own_spelling_only():
+    """llama.cpp's ``-np`` spells ``--parallel``: it gives the pin no value, and sets the flag the pin would hold unset."""
+    with pytest.raises(PinError, match=r"cannot pin --parallel unset: --server-args sets it with -np 4; set it in "):
         resolve_pins(("parallel",), _sources("llamacpp", "-np 4"))
 
 
-def test_a_recipe_base_is_not_the_operators_launch():
-    recipe = replace(_recipe_base(), args=("--context-length", "65536"))
+def test_a_recipe_base_is_not_the_operators_launch_and_its_flag_cannot_be_pinned_unset():
+    recipe = replace(_recipe_base(), args=("--max-running-requests", "64"))
 
-    with pytest.raises(PinError, match="does not set it"):
-        resolve_pins(("max-model-len",), _sources("sglang", base=recipe))
+    with pytest.raises(
+        PinError, match=r"cannot pin --max-running-requests unset: the session's base launch sets it with "
+    ):
+        resolve_pins(("max-running-requests",), _sources("sglang", base=recipe))
 
 
 def test_an_explicit_max_model_len_pins_the_flag_vllm_and_atom_launch_it_as():
-    assert resolve_pins(("max-model-len",), _sources("vllm", max_model_len=131072)) == "--max-model-len 131072"
-    assert resolve_pins(("max-model-len",), _sources("atom", max_model_len=131072)) == "--max-model-len 131072"
+    assert resolve_pins(("max-model-len",), _sources("vllm", max_model_len=131072)) == _served("--max-model-len 131072")
+    assert resolve_pins(("max-model-len",), _sources("atom", max_model_len=131072)) == _served("--max-model-len 131072")
 
 
 def test_sglang_derives_its_context_so_max_model_len_alone_cannot_pin_it():
-    with pytest.raises(PinError, match=r"cannot pin --context-length.*derived by the run"):
+    with pytest.raises(PinError, match=r"cannot pin --context-length unset: the run adds it to every round"):
         resolve_pins(("max-model-len",), _sources("sglang", max_model_len=131072))
 
 
-def test_a_flag_the_operator_did_not_set_cannot_be_pinned():
-    with pytest.raises(PinError, match=r"cannot pin --max-num-seqs: the operator's launch does not set it"):
-        resolve_pins(("max-num-seqs",), _sources(max_model_len=4096))
+def test_a_flag_the_operator_did_not_set_is_pinned_unset():
+    pins = resolve_pins(("max-num-seqs", "max-model-len"), _sources(max_model_len=4096))
+
+    assert pins == ServerPins(("--max-model-len", "4096"), ("--max-num-seqs",))
+
+
+@pytest.mark.parametrize(
+    ("name", "server_args", "message"),
+    [
+        (
+            "max-model-len",
+            "",
+            r"cannot pin --max-model-len unset: the run adds it to every round whose args do not set it; set it in "
+            r"--server-args or the --reference-script launch, or an explicit --max-model-len / \$MAX_MODEL_LEN to pin "
+            r"its value",
+        ),
+        ("compilation-config.mode", "", r"cannot pin --compilation-config.mode unset: a key of a flag's JSON object"),
+        (
+            "max-num-seqs",
+            "--max-num-se 64",
+            r"cannot pin --max-num-seqs unset: --server-args sets it with --max-num-se 64",
+        ),
+    ],
+    ids=["derived-context", "json-key", "abbreviated-in-server-args"],
+)
+def test_a_flag_no_round_could_leave_unset_cannot_be_pinned_unset(name, server_args, message):
+    with pytest.raises(PinError, match=message):
+        resolve_pins((name,), _sources(server_args=server_args))
 
 
 def test_a_framework_without_a_server_has_nothing_to_pin():
@@ -142,43 +175,73 @@ def test_a_framework_without_a_server_has_nothing_to_pin():
 def test_a_leg_that_pins_exports_and_returns_the_operators_values(monkeypatch):
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
 
-    pins = settle_pins(("max-model-len",), _sources(max_model_len=131072), recorded="--max-model-len 4096")
+    pins = settle_pins(("max-model-len",), _sources(max_model_len=131072), recorded=_served("--max-model-len 4096"))
 
-    assert pins == "--max-model-len 131072"
-    assert os.environ[PINNED_SERVER_ARGS_ENV] == pins
+    assert pins == _served("--max-model-len 131072")
+    assert os.environ[PINNED_SERVER_ARGS_ENV] == "--max-model-len 131072"
 
 
 def test_a_resume_that_does_not_pin_keeps_the_recorded_pins(monkeypatch):
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
 
-    pins = settle_pins(None, _sources(server_args="--max-num-seqs 128"), recorded="--max-num-seqs 128")
+    recorded = ServerPins(("--max-num-seqs", "128"), ("--enforce-eager",))
 
-    assert pins == "--max-num-seqs 128"
-    assert os.environ[PINNED_SERVER_ARGS_ENV] == pins
+    pins = settle_pins(None, _sources(server_args="--max-num-seqs 128"), recorded=recorded)
+
+    assert pins == recorded
+    assert (os.environ[PINNED_SERVER_ARGS_ENV], os.environ[PINNED_UNSET_SERVER_ARGS_ENV]) == (
+        "--max-num-seqs 128",
+        "--enforce-eager",
+    )
 
 
 def test_a_resume_whose_server_args_change_a_pinned_flag_is_refused_until_it_pins_again(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_:
-        settle_pins(None, _sources(server_args="--max-num-seqs 64"), recorded="--max-num-seqs 128")
+        settle_pins(None, _sources(server_args="--max-num-seqs 64"), recorded=_served("--max-num-seqs 128"))
     assert exit_.value.code == 2
     assert "ERROR: --max-num-seqs 128 is pinned; this leg sets --max-num-seqs 64" in capsys.readouterr().err
 
 
+def test_a_resume_whose_server_args_set_a_flag_pinned_unset_is_refused_until_it_pins_again(capsys):
+    recorded = ServerPins((), ("--max-num-seqs",))
+    with pytest.raises(SystemExit) as exit_:
+        settle_pins(None, _sources(server_args="--max-num-seqs 64"), recorded=recorded)
+    assert exit_.value.code == 2
+    assert "ERROR: --max-num-seqs is pinned unset; --server-args sets it with --max-num-seqs 64" in (
+        capsys.readouterr().err
+    )
+
+
 def test_an_unpinned_leg_clears_pins_a_shell_carried_over(monkeypatch):
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "--max-model-len 4096")
+    monkeypatch.setenv(PINNED_UNSET_SERVER_ARGS_ENV, "--max-num-seqs")
 
-    assert settle_pins(None, _sources()) == ""
+    assert settle_pins(None, _sources()) == ServerPins()
     assert PINNED_SERVER_ARGS_ENV not in os.environ
+    assert PINNED_UNSET_SERVER_ARGS_ENV not in os.environ
 
 
-def test_pinning_a_flag_the_operator_did_not_set_ends_the_run(monkeypatch, capsys):
+def test_pinning_a_flag_the_operator_did_not_set_exports_it_unset_and_names_it_at_start(monkeypatch, capsys):
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "--max-model-len 4096")
+
+    pins = settle_pins(("max-num-seqs",), _sources())
+
+    assert pins == ServerPins((), ("--max-num-seqs",))
+    assert os.environ[PINNED_UNSET_SERVER_ARGS_ENV] == "--max-num-seqs"
+    assert PINNED_SERVER_ARGS_ENV not in os.environ
+    assert capsys.readouterr().out == "  pinned unset       : --max-num-seqs\n"
+
+
+def test_pinning_a_flag_the_run_sets_on_every_round_unset_ends_the_run(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_:
-        settle_pins(("max-num-seqs",), _sources())
+        settle_pins(("max-model-len",), _sources())
     assert exit_.value.code == 2
-    assert "ERROR: --pin-server-args: cannot pin --max-num-seqs" in capsys.readouterr().err
+    assert "ERROR: --pin-server-args: cannot pin --max-model-len unset" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(("names", "recorded"), [(("max-num-seqs",), ""), (None, "--max-num-seqs 64")])
+@pytest.mark.parametrize(
+    ("names", "recorded"), [(("max-num-seqs",), ServerPins()), (None, _served("--max-num-seqs 64"))]
+)
 def test_server_args_that_start_with_a_value_end_the_run_whether_it_pins_or_resumes(capsys, names, recorded):
     with pytest.raises(SystemExit) as exit_:
         settle_pins(names, _sources(server_args="8 --max-num-seqs 64"), recorded=recorded)
@@ -210,7 +273,7 @@ class _Lock:
 _LAUNCH = _OperatorLaunchShape("--max-model-len 131072", {})
 
 
-def _resume(tmp_path, stack, *, names=None, recorded="", launch=_LAUNCH, lock=None, **state_fields) -> str:
+def _resume(tmp_path, stack, *, names=None, recorded="", launch=_LAUNCH, lock=None, **state_fields) -> ServerPins:
     """Settle a resume's pins as ``--resume-from`` does: a vLLM session's, its server args setting ``--max-model-len
     131072`` unless ``launch`` says otherwise."""
     fields = {"framework": "vllm", **state_fields}
@@ -272,7 +335,7 @@ def test_an_explore_keep_marked_replace_whose_launch_restates_the_pin_resumes(tm
         remove_args=removed,
         recipe_delta={"extra_server_args": "--max-num-seqs 512", "args_mode": "append"},
     )
-    assert _resume(tmp_path, [step], recorded="--max-model-len 131072") == "--max-model-len 131072"
+    assert _resume(tmp_path, [step], recorded="--max-model-len 131072") == _served("--max-model-len 131072")
 
 
 @pytest.mark.parametrize(
@@ -288,7 +351,9 @@ def test_a_replaced_launch_naming_no_context_flag_keeps_the_pin_only_at_the_sess
     step = _kept("mns-512", extra_server_args="--max-num-seqs 512", args_mode="replace")
     state = {} if session_context is None else {"max_model_len": int(session_context)}
     if kept:
-        assert _resume(tmp_path, [step], recorded="--max-model-len 131072", **state) == "--max-model-len 131072"
+        assert _resume(tmp_path, [step], recorded="--max-model-len 131072", **state) == _served(
+            "--max-model-len 131072"
+        )
         return
     with pytest.raises(SystemExit):
         _resume(tmp_path, [step], recorded="--max-model-len 131072", **state)
@@ -325,7 +390,7 @@ def test_a_keep_that_sets_the_args_carrier_is_read_as_the_launch_it_replaces(
     resume = {"recorded": "--context-length 131072", "framework": "sglang"}
     launch = _OperatorLaunchShape("--context-length 131072", {})
     if kept:
-        assert _resume(tmp_path, [step], launch=launch, **resume) == "--context-length 131072"
+        assert _resume(tmp_path, [step], launch=launch, **resume) == _served("--context-length 131072")
         return
     with pytest.raises(SystemExit):
         _resume(tmp_path, [step], launch=launch, **resume)
@@ -334,7 +399,31 @@ def test_a_keep_that_sets_the_args_carrier_is_read_as_the_launch_it_replaces(
 
 def test_an_unpinned_resume_keeps_a_stack_that_touches_the_flag(tmp_path, monkeypatch):
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
-    assert _resume(tmp_path, _STACK_LOWERING_THE_CONTEXT) == ""
+    assert _resume(tmp_path, _STACK_LOWERING_THE_CONTEXT) == ServerPins()
+
+
+def test_a_resume_that_keeps_a_flag_pinned_unset_keeps_a_stack_that_leaves_it_unset(tmp_path, monkeypatch):
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+    stack = [_kept("drop-mns", recipe_delta={"remove_args": ["--max-num-seqs"]})]
+
+    assert _resume(tmp_path, stack, operator_pinned_unset="--max-num-seqs") == ServerPins((), ("--max-num-seqs",))
+
+
+@pytest.mark.parametrize(
+    ("names", "unset"), [(("max-num-seqs",), ""), (None, "--max-num-seqs")], ids=["new-pin", "recorded"]
+)
+def test_a_resume_whose_kept_step_sets_a_flag_pinned_unset_ends_the_run_naming_the_step(
+    tmp_path, monkeypatch, capsys, names, unset
+):
+    monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
+    stack = [_kept("mns-64", candidate_extra_server_args="--max-num-seqs 64")]
+    with pytest.raises(SystemExit) as exit_:
+        _resume(tmp_path, stack, names=names, operator_pinned_unset=unset)
+    assert exit_.value.code == 2
+    assert (
+        "kept step 1 of 1 (explore 'mns-64') breaks a pinned server flag: --max-num-seqs is pinned unset; the change "
+        "sets --max-num-seqs 64." in capsys.readouterr().err
+    )
 
 
 def _off_pin_base(session_dir) -> str:
@@ -348,7 +437,7 @@ def _off_pin_base(session_dir) -> str:
 def test_an_unpinned_resume_leaves_the_frozen_base_to_its_rounds(tmp_path, monkeypatch):
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
 
-    assert _resume(tmp_path, [], base_launch_digest=_off_pin_base(tmp_path)) == ""
+    assert _resume(tmp_path, [], base_launch_digest=_off_pin_base(tmp_path)) == ServerPins()
 
 
 @pytest.mark.parametrize(
@@ -385,15 +474,17 @@ def test_a_resume_repinning_the_context_its_session_pinned_from_max_model_len_ke
         max_model_len=8192,
     )
 
-    assert pins == "--max-model-len 8192"
+    assert pins == _served("--max-model-len 8192")
 
 
 def test_a_resume_pins_the_context_an_extra_env_pin_gives_it(tmp_path, monkeypatch):
+    """A resume can only restate the session's context, so the pin holds the recorded value."""
     monkeypatch.setenv(PINNED_SERVER_ARGS_ENV, "")
-    monkeypatch.setenv("MAX_MODEL_LEN", "16384")
-    launch = _OperatorLaunchShape("--gpu-memory-utilization 0.9", {"MAX_MODEL_LEN": "16384"})
+    launch = _OperatorLaunchShape("--gpu-memory-utilization 0.9", {"MAX_MODEL_LEN": "8192"})
 
-    assert _resume(tmp_path, [], names=("max-model-len",), launch=launch, max_model_len=8192) == "--max-model-len 16384"
+    pins = _resume(tmp_path, [], names=("max-model-len",), launch=launch, max_model_len=8192)
+
+    assert pins == _served("--max-model-len 8192")
 
 
 def test_a_resume_cannot_pin_a_context_the_run_derived(tmp_path, monkeypatch, capsys):
@@ -402,7 +493,7 @@ def test_a_resume_cannot_pin_a_context_the_run_derived(tmp_path, monkeypatch, ca
     with pytest.raises(SystemExit) as exit_:
         _resume(tmp_path, [], names=("max-model-len",), launch=_NO_CONTEXT_ARGS, max_model_len=6144)
     assert exit_.value.code == 2
-    assert "cannot pin --max-model-len: the operator's launch does not set it" in capsys.readouterr().err
+    assert "cannot pin --max-model-len unset: the run adds it to every round" in capsys.readouterr().err
 
 
 def test_a_resume_whose_server_args_no_longer_set_a_pinned_flag_ends_the_run(tmp_path, monkeypatch, capsys):
@@ -419,7 +510,7 @@ def test_a_resume_whose_pinned_context_is_served_from_max_model_len_keeps_it(tmp
 
     pins = _resume(tmp_path, [], recorded="--max-model-len 8192", launch=_NO_CONTEXT_ARGS, max_model_len=8192)
 
-    assert pins == "--max-model-len 8192"
+    assert pins == _served("--max-model-len 8192")
 
 
 def test_a_resume_whose_pinned_flag_is_served_by_the_reference_script_keeps_it(tmp_path, monkeypatch):
@@ -438,4 +529,4 @@ def test_a_resume_whose_pinned_flag_is_served_by_the_reference_script_keeps_it(t
         base_launch_digest=script.digest(),
     )
 
-    assert pins == "--chunked-prefill-size 4096"
+    assert pins == _served("--chunked-prefill-size 4096")

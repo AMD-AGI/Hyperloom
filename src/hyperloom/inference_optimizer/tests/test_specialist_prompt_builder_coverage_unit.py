@@ -143,6 +143,9 @@ def test_the_mandate_names_pinned_server_flags_for_an_agent_that_proposes_server
     assert "must not change, remove, negate or replace them away" in user_p
     assert user_p.index("operator_pinned_args") < user_p.index("Judged by:")
     assert "pinned" not in unpinned
+    _, unset_p = build_specialist_prompts(_rich_inputs(operator_pinned_unset="--max-num-seqs"))
+    assert "- operator_pinned_unset: --max-num-seqs" in unset_p
+    assert "operator_pinned_args" not in unset_p
 
     discovery = _rich_inputs(domain=get_domain("candidate_discovery_specialist"))
     assert build_specialist_prompts(replace(discovery, operator_pinned_args=pins)) == build_specialist_prompts(

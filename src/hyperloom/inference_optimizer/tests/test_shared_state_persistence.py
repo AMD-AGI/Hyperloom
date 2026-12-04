@@ -435,6 +435,15 @@ def test_current_setting_serves_every_pin_whatever_the_kept_launch_recorded(
     assert (tmp_path / "current_setting.sh").read_text().splitlines()[-1] == served
 
 
+def test_the_pins_a_session_records_survive_a_save_and_a_load(tmp_path):
+    pins = {"operator_pinned_args": "--max-model-len 4096", "operator_pinned_unset": "--max-num-seqs"}
+    SharedState(session_id="t", **pins).save(tmp_path)
+
+    loaded = SharedState.load_or_init(tmp_path)
+
+    assert (loaded.operator_pinned_args, loaded.operator_pinned_unset) == tuple(pins.values())
+
+
 def test_save_current_setting_prefers_persisted_framework(tmp_path, monkeypatch):
     """A resumed session must not inherit an unrelated process framework."""
     monkeypatch.setenv("FRAMEWORK", "sglang")

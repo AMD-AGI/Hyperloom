@@ -63,6 +63,7 @@ from hyperloom.common.outside_facts import (
 )
 from hyperloom.inference_optimizer.framework_paths import KERNEL_LIBRARY_PACKAGES
 from hyperloom.inference_optimizer.framework_registry import extra_args_env, launcher_context_flag, shipped_config_name
+from hyperloom.inference_optimizer.pinned_change import ServerPins
 from hyperloom.inference_optimizer.session.paths import asset_root
 from inference_suite.argv import (
     argv_flag_occurrences,
@@ -201,7 +202,8 @@ class RoundSettings:
     ``server_cpus`` are the CPUs the round's server is pinned to (empty: the round's own).
     ``boot_budget_sec`` is the boot budget of the test the round belongs to (``Deadlines.boot_budget_sec``), ``None``
     for none.
-    ``pinned_args`` are the operator's pinned server flags (``--pin-server-args``), which every launch must serve as given.
+    ``pins`` are the operator's pinned server flags (``--pin-server-args``), which every launch must serve as given
+    or leave unset.
     """
 
     base_path: str
@@ -215,7 +217,7 @@ class RoundSettings:
     server_url: str | None = None
     server_cpus: tuple[int, ...] = ()
     boot_budget_sec: float | None = None
-    pinned_args: tuple[str, ...] = ()
+    pins: ServerPins = ServerPins()
 
 
 @dataclass(frozen=True)
@@ -389,7 +391,8 @@ def _server(
         import_packages=KERNEL_LIBRARY_PACKAGES,
         env_inherit=settings.env_inherit,
         cpus=settings.server_cpus,
-        pinned_args=settings.pinned_args,
+        pinned_args=settings.pins.served,
+        pinned_unset=settings.pins.unset,
     )
 
 

@@ -1971,6 +1971,7 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     state.model_name = "llama"
     state.gpu_type = "mi300x"
     state.operator_pinned_args = "--max-model-len 131072"
+    state.operator_pinned_unset = "--max-num-seqs"
     state.last_trace_analyze = {
         "has_analysis_md": True,
         "analysis_md_path": "/tmp/a.md",
@@ -2007,6 +2008,7 @@ async def test_warm_specialist_params_rich_context(coord: Coordinator, monkeypat
     assert params["session_framework_tree"] == "/src/root/vllm/"
     assert params["gap_symptom"] == "mem bound"
     assert params["operator_pinned_args"] == "--max-model-len 131072"
+    assert params["operator_pinned_unset"] == "--max-num-seqs"
     assert "roofline_evidence" in params
 
 

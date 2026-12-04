@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.inference_optimizer.cli import bootstrap as cb
+from hyperloom.inference_optimizer.pinned_change import ServerPins
 from hyperloom.orchestrator.state.shared_state import SharedState
 
 
@@ -242,11 +243,15 @@ def test_seed_records_the_pinned_server_args_a_resume_keeps(tmp_path: Path, monk
         session_id="s-pins",
         framework="vllm",
         settled=cb.SettledLaunch(
-            compute_partition={}, gpu_power_settings={}, base=None, pinned_args="--max-model-len 131072"
+            compute_partition={},
+            gpu_power_settings={},
+            base=None,
+            pins=ServerPins(("--max-model-len", "131072"), ("--max-num-seqs",)),
         ),
     )
 
-    assert SharedState.load_or_init(tmp_path).operator_pinned_args == "--max-model-len 131072"
+    state = SharedState.load_or_init(tmp_path)
+    assert (state.operator_pinned_args, state.operator_pinned_unset) == ("--max-model-len 131072", "--max-num-seqs")
 
 
 def test_seed_records_the_launch_verdict_for_the_partition_shape(

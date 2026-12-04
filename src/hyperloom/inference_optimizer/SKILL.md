@@ -765,7 +765,7 @@ and the operator's stated value is lost:
 | Node power management | `--node-power-management` / `--node-power-limit-w` | Always assertions (MI350 series). Only when the prompt says NPM was enabled or disabled, or a node limit was set, on the BMC; the session refuses to start if `amd-smi node -p` differs. Never set by the session. |
 | Shared NPM node | `--allow-shared-npm-node` | With NPM enabled the session refuses to start unless its visible-device mask covers every GPU on the node. Pass it only when the prompt says to run on part of an NPM node anyway, on every launch and resume; the cards left out are recorded with the session. |
 | Max model len | `--max-model-len` | Optional; auto-derived from ISL+OSL+headroom when omitted. On its own it pins nothing: candidates may still change the served context. |
-| Pinned server flags | `--pin-server-args` | Only when the prompt says a server flag must not change ("keep max-model-len at 128k", "do not touch max-num-seqs"). Comma-separated flag names, e.g. `max-model-len,max-num-seqs`; each keeps the value the operator gave it in `--server-args`, the `--reference-script` launch or (`max-model-len` on vLLM/ATOM) `--max-model-len`, so pass that value too. On SGLang, `max-model-len` pins `--context-length`, which must be in `--server-args`. A round that would change or drop a pinned flag is refused (`pinned_arg_changed`). Pins govern only the servers Hyperloom's rounds start, not a GPU specialist's own servers or its `rebench` helper, the servers GEAK's own search starts (the rebench round that decides GEAK's promotion holds the pins), the forge-fusion serving smoke, or the operator's server in a client-only (`BENCHMARK_BASE_URL`) session. |
+| Pinned server flags | `--pin-server-args` | Only when the prompt says a server flag must not change ("keep max-model-len at 128k", "do not touch max-num-seqs"). Comma-separated flag names, e.g. `max-model-len,max-num-seqs`; each keeps the value the operator gave it in `--server-args`, the `--reference-script` launch or (`max-model-len` on vLLM/ATOM) `--max-model-len`, so pass that value too. A named flag none of them set is pinned unset: no candidate may set it, so the server keeps choosing it ("let vLLM pick max-num-seqs"); the context flag cannot be pinned unset on vLLM, ATOM or SGLang, since the run sets it every round. On SGLang, `max-model-len` pins `--context-length`, which must be in `--server-args`. A round that would change or drop a pinned flag is refused (`pinned_arg_changed`). Pins govern only the servers Hyperloom's rounds start, not a GPU specialist's own servers or its `rebench` helper, the servers GEAK's own search starts (the rebench round that decides GEAK's promotion holds the pins), the forge-fusion serving smoke, or the operator's server in a client-only (`BENCHMARK_BASE_URL`) session. |
 | Quantization prelude | `--quantize` | Optional. Natural-language quantization request. Runs the quantization-agent once before the loop and rewrites `--model` to the quantized model. See Step 2b. Never runs on a resume. |
 | Env pins | `--extra-env NAME=VALUE` | Repeatable; forward **every** one verbatim as its own flag (do not drop any or fold into the `Environment:` block). The CLI persists them in `state.json` and serializes them into `$INFERENCE_OPTIMIZER_EXTRA_ENV`; a dropped pin is lost silently — e.g. a missing `SGLANG_USE_AITER=0` leaves the explore aiter-MoE filter blind. A `--resume-from` re-exports the persisted set, so re-pass them only to change the set. |
 | Session directory | `--session-dir DIR` | Only when a launcher must know the session path before the run starts. An absolute path below `$USER_DATA_PATH`; the new session is created in exactly that directory instead of `<model>/<UTC_ts>-<rand8>`. The CLI refuses it (exit 2) together with `--resume-from`, which names the directory it resumes. Absent, the directory is generated as before. |
@@ -1027,8 +1027,8 @@ for expert parallelism and `--benchmark-config` for advanced workload settings.
 
 Operator server flags are the workload baseline, but they are not sacred,
 except those pinned with `--pin-server-args`: a variant that changes, removes
-or replaces away a pinned flag is refused (`pinned_arg_changed`) and never
-measured, so do not propose one. For any other operator flag, when
+or replaces away a pinned flag, or sets a flag pinned unset, is refused
+(`pinned_arg_changed`) and never measured, so do not propose one. For any other operator flag, when
 the configuration arm has evidence or an operator hint that it may
 be harmful, it
 may test an ablation variant with `remove_args` (or `unset_envs` for inherited
@@ -1448,9 +1448,10 @@ Three exceptions:
 `--pin-server-args` pins are kept by a resume too; re-pass it only to pin again
 from this resume's values. A pinned resume exits 2 when the session's frozen
 base no longer matches this install, or when a step the session already kept
-changes, removes or replaces away a pinned flag (the error names the step);
-one that keeps the recorded pins also exits 2 when its `--server-args` or
-reference script set a pinned flag to another value or no longer set it. Re-pin
+changes, removes or replaces away a pinned flag, or sets one pinned unset (the
+error names the step); one that keeps the recorded pins also exits 2 when its
+`--server-args` or reference script set a pinned flag to another value or no
+longer set it, or set a flag pinned unset. Re-pin
 without that flag, or start a fresh session. An unpinned resume reads none of
 this.
 

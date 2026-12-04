@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Whether a kept launch change breaks a server flag the operator pinned (``--pin-server-args``).
+"""The server flags the operator pinned (``--pin-server-args``), and whether a kept launch change breaks one.
 
-inference_suite refuses every round whose composed launch serves a pin otherwise, and rounds start from the session's
-kept launch, so a kept change that breaks a pin has every later round refused. The lift asks this one rule of every
+inference_suite refuses every round whose composed launch serves a pin otherwise, or sets a flag pinned unset, and
+rounds start from the session's kept launch, so a kept change that breaks a pin has every later round refused. The lift asks this one rule of every
 change before it is kept, and a resume of every change its session kept. A script exported from the session serves
-the pins through :func:`with_pins_served`, whatever args its kept launch recorded.
+the pins through :func:`with_pins_served`, whatever args its kept launch recorded; no kept launch sets a flag pinned
+unset, so it has nothing to add for one.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any
 
 from hyperloom_common.coerce import optional_positive_int, to_str_list
 from hyperloom.common.outside_facts import ENV_MAX_MODEL_LEN
+from hyperloom.common.session_files import PINNED_SERVER_ARGS_ENV, PINNED_UNSET_SERVER_ARGS_ENV
 from inference_suite.argv import (
     PinBreak,
     canonical_flag_name,
@@ -35,6 +37,51 @@ from .framework_registry import launcher_context_flag, server_args_env_name
 from .grid_server_args import removals_absent_from_args
 
 _REPLACE = "replace"
+
+
+@dataclass(frozen=True)
+class ServerPins:
+    """The server flags a session pins: ``served`` is the pinned argv, each flag the operator's launch sets with the
+    operator's values; ``unset`` holds the long flags it does not set, which no launch of the session may set.
+
+    A session records them, and a run exports them to its rounds, as two texts: the pinned argv, and the unset flags
+    separated by spaces.
+    """
+
+    served: tuple[str, ...] = ()
+    unset: tuple[str, ...] = ()
+
+    @classmethod
+    def read(cls, served: str, unset: str) -> ServerPins:
+        return cls(tuple(shlex.split(served)), tuple(unset.split()))
+
+    @classmethod
+    def exported(cls) -> ServerPins:
+        """The pins this process's rounds hold, as :meth:`export` left them."""
+        return cls.read(os.environ.get(PINNED_SERVER_ARGS_ENV, ""), os.environ.get(PINNED_UNSET_SERVER_ARGS_ENV, ""))
+
+    @property
+    def served_text(self) -> str:
+        return shlex.join(self.served)
+
+    @property
+    def unset_text(self) -> str:
+        return " ".join(self.unset)
+
+    def export(self) -> None:
+        """Hand the pins to every round this process composes, clearing what an earlier leg or the shell left."""
+        for name, text in ((PINNED_SERVER_ARGS_ENV, self.served_text), (PINNED_UNSET_SERVER_ARGS_ENV, self.unset_text)):
+            if text:
+                os.environ[name] = text
+            else:
+                os.environ.pop(name, None)
+
+    def __bool__(self) -> bool:
+        return bool(self.served or self.unset)
+
+    def __str__(self) -> str:
+        unset = f"unset {self.unset_text}" if self.unset else ""
+        return "; ".join(text for text in (self.served_text, unset) if text)
 
 
 @dataclass(frozen=True)
@@ -84,10 +131,8 @@ def round_context_length() -> int | None:
     return optional_positive_int(os.environ.get(ENV_MAX_MODEL_LEN))
 
 
-def pin_break(
-    pinned: Sequence[str], framework: Framework, change: LaunchChange, context_length: int | None
-) -> str | None:
-    """Why ``change`` breaks a flag in ``pinned`` (the pinned argv); ``None`` when it keeps every pin.
+def pin_break(pins: ServerPins, framework: Framework, change: LaunchChange, context_length: int | None) -> str | None:
+    """Why ``change`` breaks one of ``pins``; ``None`` when it keeps every pin.
 
     Any spelling of the framework's context flag is that flag. A launch the change replaces keeps only the pins its
     argv restates, but on a framework whose launcher passes the context flag, argv naming none get it at the context
@@ -97,21 +142,21 @@ def pin_break(
     value than the pinned context (or unset) reaches the context pin.
 
     Raises:
-        ValueError: When ``pinned`` or the change's argv starts with a value.
+        ValueError: When the pinned argv or the change's argv starts with a value.
     """
     carrier = server_args_env_name(framework.value)
     context = _launched_context(change, context_length)
     if carrier in change.set_envs or carrier in change.unset_envs:
         args = remove_server_args(compact_json_server_args(change.set_envs.get(carrier, "")), change.removed).split()
-        broken = _replaced_launch_break(pinned, framework, args, context)
+        broken = _replaced_launch_break(pins, framework, args, context)
         return None if broken is None else f"{broken}, as the change sets {carrier}"
-    context_env = _context_env_break(pinned, framework, change)
+    context_env = _context_env_break(pins.served, framework, change)
     if context_env is not None:
         return context_env
     if change.replaces:
-        broken = _replaced_launch_break(pinned, framework, change.added, context)
+        broken = _replaced_launch_break(pins, framework, change.added, context)
     else:
-        broken = pin_touch(pinned, change.added, change.removed, _server_options(framework))
+        broken = pin_touch(pins.served, pins.unset, change.added, change.removed, _server_options(framework))
     return None if broken is None else str(broken)
 
 
@@ -166,7 +211,7 @@ def _launched_context(change: LaunchChange, context_length: int | None) -> int |
 
 
 def _replaced_launch_break(
-    pinned: Sequence[str], framework: Framework, args: Sequence[str], context: int | None
+    pins: ServerPins, framework: Framework, args: Sequence[str], context: int | None
 ) -> PinBreak | None:
     """How a launch replaced by ``args`` breaks a pin: it removes every pinned flag its argv does not restate, and the
     launcher adds the context flag at ``context`` to argv naming none, as a round's user layer does."""
@@ -174,8 +219,8 @@ def _replaced_launch_break(
     launcher_flag = launcher_context_flag(framework)
     if launcher_flag is not None and context is not None and _context_flag(framework).value(added) is None:
         added = (launcher_flag, str(context), *added)
-    removed = tuple(flag for flag, _values in flag_groups(normalize_argv(pinned)))
-    return pin_touch(pinned, added, removed, _server_options(framework))
+    removed = tuple(flag for flag, _values in flag_groups(normalize_argv(pins.served)))
+    return pin_touch(pins.served, pins.unset, added, removed, _server_options(framework))
 
 
 def _context_env_break(pinned: Sequence[str], framework: Framework, change: LaunchChange) -> str | None:
@@ -195,4 +240,4 @@ def _context_env_break(pinned: Sequence[str], framework: Framework, change: Laun
     return None
 
 
-__all__ = ["LaunchChange", "pin_break", "pinned_context", "round_context_length", "with_pins_served"]
+__all__ = ["LaunchChange", "ServerPins", "pin_break", "pinned_context", "round_context_length", "with_pins_served"]

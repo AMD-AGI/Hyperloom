@@ -13,23 +13,32 @@ from typing import Any
 from hyperloom.inference_optimizer import framework_registry
 
 
-def operator_pinned_args_lines(pinned_args: str) -> list[str]:
+def operator_pinned_args_lines(pinned_args: str, pinned_unset: str) -> list[str]:
     """The prompt lines naming the operator's pinned server flags and the rule on them; empty when none are pinned.
 
     Args:
         pinned_args: ``SharedState.operator_pinned_args``, the pinned flags with their values as one argv string.
+        pinned_unset: ``SharedState.operator_pinned_unset``, the flags pinned unset, separated by spaces.
 
     Returns:
-        Two lines, or no line when ``pinned_args`` is empty.
+        Two lines for each of ``pinned_args`` and ``pinned_unset`` that is not empty.
     """
-    if not pinned_args:
-        return []
-    return [
-        f"- operator_pinned_args: {pinned_args}",
-        "  The operator pinned these server flags: a variant must not change, remove, negate or replace them away"
-        " (by remove_args, args_mode='replace' or a conflicting extra_args value). A round that does is refused as"
-        " `pinned_arg_changed` and never measured.",
-    ]
+    lines = []
+    if pinned_args:
+        lines += [
+            f"- operator_pinned_args: {pinned_args}",
+            "  The operator pinned these server flags: a variant must not change, remove, negate or replace them away"
+            " (by remove_args, args_mode='replace' or a conflicting extra_args value). A round that does is refused as"
+            " `pinned_arg_changed` and never measured.",
+        ]
+    if pinned_unset:
+        lines += [
+            f"- operator_pinned_unset: {pinned_unset}",
+            "  The operator pinned these server flags unset, so the server chooses them: a variant must not set them,"
+            " under any spelling, negation or abbreviation, in extra_args or an args_mode='replace' launch. A round"
+            " that does is refused as `pinned_arg_changed` and never measured.",
+        ]
+    return lines
 
 
 EXPLORE_VARIANT_EXAMPLE: dict[str, Any] = {
