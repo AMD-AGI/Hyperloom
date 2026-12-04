@@ -351,7 +351,7 @@ def _request(httpd, method, path, body=None, ctype="application/json", host=None
 
 
 def test_endpoints_narrate_and_answer(served):
-    httpd = served(lambda w: _narrator(w))
+    httpd = served(_narrator)
     status, data = _request(httpd, "GET", "/api/narrator")
     assert status == 200 and data["available"] is True and data["entries"] == []
     status, data = _request(httpd, "POST", "/api/narrate", b"{}")
@@ -373,7 +373,7 @@ def test_endpoints_narrate_and_answer(served):
     ],
 )
 def test_posts_need_a_small_json_body(served, body, ctype, code):
-    httpd = served(lambda w: _narrator(w))
+    httpd = served(_narrator)
     assert _request(httpd, "POST", "/api/ask", body, ctype)[0] == code
 
 
