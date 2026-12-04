@@ -57,7 +57,8 @@ def agentx_env_for_conc(conc: int | None = None) -> "Mapping[str, str]":
 GEAK_METRIC_OUTPUT = ("output", "aggregate_output_tok_s")
 GEAK_METRIC_INTVTY = (GRADED_INTVTY_P50, GRADED_INTVTY_P50)
 # The guards GEAK's bench summary records beside the P50 objective, by Hyperloom metric. GEAK fails a guard it did not
-# record on every candidate, and it records no total token throughput guard yet, so that guard is left to the rebench.
+# record on every candidate, and it records no total token throughput or decode speed guard yet, so those guards are
+# left to the rebench.
 _GEAK_GUARD_BASES = {GRADED_INTVTY: GRADED_INTVTY}
 
 

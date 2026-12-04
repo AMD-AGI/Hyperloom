@@ -63,6 +63,10 @@ async def test_manifest_fingerprints_keep_every_activity_in_order(open_as: Open)
     await scheduler.write_manifest_fingerprint(second)
 
     assert await open_as(Role.OBSERVER).manifest_fingerprints() == (first, second)
+    assert [hit.summary for hit in await open_as(Role.OBSERVER).search("manifest")] == [
+        "manifest of act-2: 0 prompts, 0 policies",
+        "manifest of act-1: 1 prompts, 1 policies",
+    ]
     with pytest.raises(WriterNotAllowed):
         await open_as(Role.GATE).write_manifest_fingerprint(first)
 

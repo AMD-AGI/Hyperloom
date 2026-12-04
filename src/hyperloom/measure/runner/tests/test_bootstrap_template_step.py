@@ -29,7 +29,7 @@ from hyperloom.measure.runner.bootstrap import (
     runner_template_step,
 )
 from hyperloom.measure.runner.cache_layout import MANIFEST_NAME, MANIFEST_PIN_ENV
-from hyperloom.measure.runner.tests.bootstrap_rig import PROBE_FILE, Rig, read_probe
+from hyperloom.measure.runner.tests.bootstrap_rig import PROBE_FILE, Rig, read_probe, wait_for
 
 #: The sh a template's step runs (a key copy as the template's own preparation); the step carries it base64-encoded.
 _PINNED_PAYLOAD = (
@@ -130,13 +130,6 @@ def started() -> Iterator[list[int]]:
             pass
 
 
-def _wait_for(path: Path, seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    return path.exists()
-
-
 def test_the_step_returns_while_the_runner_goes_on_in_the_background(
     rig: Rig, tmp_path: Path, started: list[int]
 ) -> None:
@@ -172,10 +165,10 @@ def test_the_step_returns_while_the_runner_goes_on_in_the_background(
         pytest.fail(f"the step did not return within {_RETURNS_WITHIN_SEC} s: it runs the runner in the foreground")
     assert returned == 0 and time.monotonic() - began < _RETURNS_WITHIN_SEC
     assert all(Path(directory).is_dir() for directory in dirs.values())
-    assert _wait_for(work / "out" / PROBE_FILE, _RUNNER_UP_SEC), (work / "runner-boot.log").read_text()
+    assert wait_for(work / "out" / PROBE_FILE, _RUNNER_UP_SEC), (work / "runner-boot.log").read_text()
     os.killpg(shell.pid, 0)  # the runner, started by the step that has returned, is still alive and waiting
     assert read_probe(work / "out")["argv"][-2:] == ["--spec-wait-sec", str(TEMPLATE_SPEC_WAIT_SEC)]
     (work / "in" / "spec.json").write_bytes(_SPEC)
-    assert _wait_for(work / "out" / "status.json", 30.0)
+    assert wait_for(work / "out" / "status.json", 30.0)
     assert (work / "out" / "status.json").read_bytes() == _SPEC
     assert "bootstrap: cache" in (work / "runner-boot.log").read_text()

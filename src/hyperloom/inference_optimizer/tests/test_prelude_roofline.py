@@ -385,7 +385,7 @@ async def test_a_condemned_stack_enqueues_no_analysis_at_all(coord: Coordinator)
     """
     coord.shared_state.gpu_trace_unsupported_reason = "no GPU kernels on this stack"
 
-    for reason in ("prelude_initial", "cycle_start", "kernel_entry_g1_abc", "close_post_opt"):
+    for reason in ("prelude_initial", "cycle_start", "kernel_entry_g1_abc"):
         assert await coord.phase_prelude.enqueue_internal_analysis_task(reason=reason) is None
 
     assert coord.tasks._tasks == {}
@@ -972,7 +972,7 @@ async def test_a_deterministic_roofline_failure_is_not_re_run_on_the_same_recipe
     state.current_best = {"action": "baseline", "tput": 100.0}
     await _fail_prelude_roofline(coord, *_DETERMINISTIC_FAILURES[failure])
 
-    for reason in ("cycle_start", "close_post_opt", "kernel_entry_g0_abc"):
+    for reason in ("cycle_start", "kernel_entry_g0_abc"):
         assert await coord.phase_prelude.enqueue_internal_analysis_task(reason=reason) is None, reason
     _past_the_watermark(state)
     assert await coord.phase_kernel.maybe_enqueue_watermark_roofline(reason="integrate_keep_watermark") is False

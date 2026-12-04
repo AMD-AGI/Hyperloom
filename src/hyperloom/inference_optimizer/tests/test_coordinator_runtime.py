@@ -2530,32 +2530,7 @@ async def test_target_reached_routes_through_cycle_end_then_close(session_dir):
         assert c.shared_state.crash_count == 0
         assert ("CLOSE", "target_reached") in hops
         assert c.shared_state.close_sequence_done is True
-    finally:
-        await c.stop()
-
-
-@pytest.mark.asyncio
-async def test_target_reached_close_still_runs_the_post_opt_roofline(session_dir):
-    """A met target must not be treated as a wall-clock rescue."""
-    _write_marker_target_baseline(session_dir)
-    c = make_coordinator(session_dir)
-    c.dispatcher.poll_sec = 0.01
-    c.sub.register_executor("report", report_executor)
-    c.shared_state.baseline_tput = 100.0
-    c.shared_state.cumulative_gain_validated = 50.0
-    c.shared_state.optimization_stack = [{"action": "integrate", "kernel_id": "k1", "tput": 150.0}]
-    c.shared_state.save(session_dir)
-
-    ran: list[str] = []
-
-    async def _record_roofline() -> None:
-        ran.append(str(c.shared_state.closing_phase))
-
-    c.phase_close._maybe_run_close_post_opt_roofline = _record_roofline  # type: ignore[method-assign]
-    try:
-        reason = await c.run(objective=TargetGainObjective(target_gain_pct=10.0), options=RunOptions(max_ticks=6))
-        assert reason == "target_reached"
-        assert ran == ["False"], f"post-opt roofline saw closing_phase={ran}"
-        assert c.shared_state.crash_count == 0
+        # A met target is not a wall-clock rescue: CLOSE still revalidates the stack.
+        assert c.shared_state.closing_phase is False
     finally:
         await c.stop()

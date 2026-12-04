@@ -1103,3 +1103,92 @@ def test_a_file_of_the_test_with_no_listed_holder_does_not_count_against_the_car
 
     assert sorted(h.vram for h in reading.holders) == [_CHILD_VRAM, _RANK_LOADING_VRAM]
     assert _keys(reading, own) == []
+
+
+# -- a vLLM TP4 server whose workers keep a small context on each peer card ---------------------------------------------
+
+_VLLM_CARDS = (0, 1, 2, 3)
+_VLLM_WORKERS = (543, 544, 541, 542)  # TP0 to TP3, each on its card
+_VLLM_WORKER_HOSTS = (2420023, 2420024, 2420026, 2420027)
+_VLLM_ENGINE_HOST = 2414990
+_VLLM_WORKER_HOST_VRAM = int(71.5 * _GIB)
+_VLLM_PEER_CONTEXT = 2 << 20  # what the kernel lists for a worker, and for the engine, on a card that is not its own
+_VLLM_WORKER_KIB = (89747708, 88488196, 90950356, 89538796)  # each worker's descriptors say about this on every node
+
+
+def _vllm_round(tree: KernelTree, *, engine_queues: int = 0) -> OwnProcesses:
+    """A MiniMax round on a vLLM TP4 server, as read in production: the engine (pid 259) with 2 MiB and no queue on every
+    card; four workers each listed on its own card with 71.5 GiB and its queues and on the three others with 2 MiB and
+    none; each worker's descriptor of every render node saying 86 to 87 GiB, its whole memory, not its own card's."""
+    tree.process(200, command=("python3", "-m", "hyperloom.measure.runner"))
+    tree.process(259, parent=200, command=("python3", "-m", "vllm.entrypoints.openai.api_server"))
+    for card in _VLLM_CARDS:
+        tree.holds(_VLLM_ENGINE_HOST, card, vram=_VLLM_PEER_CONTEXT, queues=engine_queues if card == 3 else 0)
+        tree.renders(259, card, kib=2108, descriptor=17 + card)
+    for index, (worker, host, kib) in enumerate(zip(_VLLM_WORKERS, _VLLM_WORKER_HOSTS, _VLLM_WORKER_KIB)):
+        tree.process(worker, parent=259, command=(f"VLLM::Worker_TP{index}",))
+        for card in _VLLM_CARDS:
+            own_card = card == index
+            tree.holds(host, card, vram=_VLLM_WORKER_HOST_VRAM if own_card else _VLLM_PEER_CONTEXT, queues=7 * own_card)
+            tree.renders(worker, card, kib=kib, descriptor=9 + card)
+    return OwnProcesses(frozenset({200}), procfs=tree.procfs)
+
+
+def _read_vllm(tree: KernelTree) -> CardReading:
+    return read_holders(list(_VLLM_CARDS), kfd=tree.kfd, procfs=tree.procfs)
+
+
+def test_a_vllm_tp4_servers_workers_with_small_contexts_on_their_peer_cards_leave_every_card_clean(
+    tmp_path: Path,
+) -> None:
+    tree = _pod(tmp_path)
+    own = _vllm_round(tree)
+
+    assert _keys(_read_vllm(tree), own) == []
+
+
+def test_a_worker_that_runs_work_on_a_peer_card_through_its_small_context_is_not_a_second_holder_there(
+    tmp_path: Path,
+) -> None:
+    """The production ending: TP2 (host pid 2420026) listed on card 3 with its 2 MiB context and a queue, beside TP3 (host
+    pid 2420027). It is the holder of card 2, counted there."""
+    tree = _pod(tmp_path)
+    own = _vllm_round(tree)
+    tree.holds(2420026, 3, vram=_VLLM_PEER_CONTEXT, queues=1)
+
+    assert _keys(_read_vllm(tree), own) == []
+
+
+def test_the_engine_running_work_on_a_card_with_its_small_context_still_crowds_it(tmp_path: Path) -> None:
+    """The engine holds no more than 2 MiB on any card, so nothing says it is the holder of another one: with a queue
+    beside TP3 it counts as a second holder, as a foreign process of its size would."""
+    tree = _pod(tmp_path)
+    own = _vllm_round(tree, engine_queues=1)
+
+    assert _keys(_read_vllm(tree), own) == [("crowded", 3)]
+
+
+@pytest.mark.parametrize("elsewhere", [None, 6], ids=["nowhere-else", "on-a-card-not-the-tests"])
+def test_a_foreign_process_with_a_small_context_and_a_queue_still_crowds_the_card(
+    tmp_path: Path, elsewhere: int | None
+) -> None:
+    """Only memory on another of the test's cards makes a small holder the same process as a holder counted there."""
+    tree = _pod(tmp_path)
+    own = _vllm_round(tree)
+    tree.holds(3700001, 3, vram=_VLLM_PEER_CONTEXT, queues=1)
+    if elsewhere is not None:
+        tree.holds(3700001, elsewhere, vram=_VLLM_WORKER_HOST_VRAM, queues=7)
+
+    assert _keys(_read_vllm(tree), own) == [("crowded", 3)]
+
+
+def test_a_foreign_process_holding_one_of_the_tests_cards_does_not_make_its_small_context_crowd_another(
+    tmp_path: Path,
+) -> None:
+    """A foreign holder of card 2 beside TP2 crowds card 2; its small context on card 3 is that same process."""
+    tree = _pod(tmp_path)
+    own = _vllm_round(tree)
+    tree.holds(3700001, 2, vram=_LIVE_FOREIGN_VRAM, queues=2)
+    tree.holds(3700001, 3, vram=_VLLM_PEER_CONTEXT, queues=1)
+
+    assert _keys(_read_vllm(tree), own) == [("crowded", 2)]

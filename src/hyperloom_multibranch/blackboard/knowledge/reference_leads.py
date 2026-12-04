@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from hyperloom_multibranch.contracts.blackboard.records import SessionProfile
+from hyperloom_multibranch.frameworks import framework_traits
 
 log = logging.getLogger(__name__)
 
@@ -208,13 +209,14 @@ def _script(
     checkout: Path, scenario: str, prefix: str, theirs: Mapping[str, str], runs: list[Mapping[str, object]]
 ) -> str:
     """The script InferenceX's single-node runners launch the entry with: ``<base>_<framework>``, else ``<base>`` with
-    ``_atom`` for atom alone, ``_mtp`` added for speculative decoding; ``""`` when neither is in the copy."""
+    the framework's :attr:`~hyperloom_multibranch.frameworks.FrameworkTraits.inferencex_script_infix`, ``_mtp`` added
+    for speculative decoding; ``""`` when neither is in the copy."""
 
     base = f"{prefix}_{theirs['precision']}_{theirs['gpu']}"
     spec = "_mtp" if any(run.get("spec-decoding") == "mtp" for run in runs) else ""
-    atom = "_atom" if theirs["framework"] == "atom" else ""
+    infix = framework_traits(theirs["framework"]).inferencex_script_infix
     directory = f"{SCRIPTS}/{SCENARIO_DIRS.get(scenario, SCENARIO_DIRS[FIXED])}"
-    for name in (f"{base}_{theirs['framework']}{spec}.sh", f"{base}{atom}{spec}.sh"):
+    for name in (f"{base}_{theirs['framework']}{spec}.sh", f"{base}{infix}{spec}.sh"):
         if (checkout / directory / name).is_file():
             return f"{directory}/{name}"
     return ""

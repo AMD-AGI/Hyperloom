@@ -182,17 +182,6 @@ def test_a_file_that_grew_since_its_listing_is_cut_to_what_is_left_of_the_total(
     assert (output / "hosted-b.log").read_bytes() == b"[hyperloom: truncated, kept the last 5 of 10 bytes]\nBBBBB"
 
 
-def test_a_file_too_large_to_fetch_is_listed_not_copied(tmp_path: Path, monkeypatch) -> None:
-    base, output = tmp_path / "sandbox", tmp_path / "attempt"
-    _write(base, "big.log", b"b" * 50)
-    tree = _Tree(base)
-    monkeypatch.setattr(hosted_logs, "FILE_BYTES", 10)
-    monkeypatch.setattr(hosted_logs, "FETCH_BYTES", 40)
-    save_runner_files(tree, ROOT, output)
-    assert tree.copied == [] and not (output / "hosted-big.log").exists()
-    assert _index(output)["skipped"] == [{"path": "big.log", "size": 50, "reason": "larger than fetch_bytes"}]
-
-
 def test_the_walk_stops_at_its_depth_and_entry_bounds(tmp_path: Path, monkeypatch) -> None:
     base, output = tmp_path / "sandbox", tmp_path / "attempt"
     _write(base, "a/b/c/deep.log", b"deep\n")
@@ -249,6 +238,7 @@ def test_a_file_exactly_at_the_fetch_bound_is_fetched_and_one_byte_over_is_not(t
     _write(base, "at.log", b"a" * 40)
     _write(base, "over.log", b"o" * 41)
     tree = _Tree(base)
+    monkeypatch.setattr(hosted_logs, "FILE_BYTES", 10)  # as in production, a file kept whole is smaller than a fetch
     monkeypatch.setattr(hosted_logs, "FETCH_BYTES", 40)
     save_runner_files(tree, ROOT, output)
     assert tree.copied == [f"{ROOT}/at.log"]

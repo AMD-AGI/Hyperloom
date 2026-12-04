@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""CLOSE phase handler: the close sequencer, post-opt roofline, and the closing-grace / report-terminal helpers used by ``Coordinator.run``."""
+"""CLOSE phase handler: the close sequencer and the closing-grace / report-terminal helpers used by ``Coordinator.run``."""
 
 from __future__ import annotations
 import asyncio
@@ -96,85 +96,9 @@ class CloseArtifact(NamedTuple):
 class ClosePhase(CoordinatorCollaborator):
     """CLOSE phase sequencer: runs the fixed 7-step shutdown sequence and marks close_sequence_done."""
 
-    # Floor on the post-opt roofline; the bound scales to the slowest roofline this session already ran.
-    CLOSE_POST_OPT_ROOFLINE_TIMEOUT_SEC: float = 600.0
-    _POST_OPT_ROOFLINE_HEADROOM: float = 1.25
     # Floor on the full-stack revalidation wait; the bound scales to two baseline runtimes and explore's session-deadline
     # check keeps it inside the run's budget.
     CLOSE_STACK_REVALIDATION_TIMEOUT_SEC: float = 600.0
-    # Pure param-search (explore) is excluded from the post-opt roofline.
-    _POST_OPT_ROOFLINE_ACTIONS = frozenset({"integrate", "integrate_patch", "gemm_tuning", "geak_e2e"})
-
-    def _session_integrated_kernel_patch(self) -> bool:
-        """True iff this session landed a kernel-level optimization (optimization_stack has an integrate/gemm_tuning/geak_e2e entry). Gates the CLOSE post-opt roofline so pure param-search sessions skip the extra profile."""
-        stack = self.shared_state.optimization_stack or []
-        if not isinstance(stack, list):
-            return False
-        for entry in stack:
-            if isinstance(entry, dict) and str(entry.get("action") or "") in self._POST_OPT_ROOFLINE_ACTIONS:
-                return True
-        return False
-
-    async def _post_opt_roofline_timeout_sec(self, step: str) -> float | None:
-        """How long to wait: the floor or the slowest roofline run, with headroom, capped by the time left.
-
-        ``None``, recorded as skipped, when the time left cannot fit the slowest roofline this session ran."""
-        needed_sec = float(self.shared_state.roofline_runtime_sec or 0.0) * self._POST_OPT_ROOFLINE_HEADROOM
-        deadline = self.shared_state.session_deadline()
-        if deadline is None:
-            return max(self.CLOSE_POST_OPT_ROOFLINE_TIMEOUT_SEC, needed_sec)
-        remaining_sec = deadline.remaining()
-        if remaining_sec > 0.0 and remaining_sec >= needed_sec:
-            return min(max(self.CLOSE_POST_OPT_ROOFLINE_TIMEOUT_SEC, needed_sec), remaining_sec)
-        detail = f"insufficient_session_time remaining={max(0.0, remaining_sec):.0f}s needed={needed_sec:.0f}s"
-        await self._record_close_step(step, status="skipped", detail=detail)
-        return None
-
-    async def _maybe_run_close_post_opt_roofline(self) -> None:
-        """Best-effort: run one final post-opt roofline at CLOSE when a kernel/source patch was integrated."""
-        step = "post_opt_roofline"
-        if not self._session_integrated_kernel_patch():
-            await self._record_close_step(step, status="skipped", detail="no_integrated_kernel_patch")
-            return
-        if bool(self.shared_state.closing_phase):
-            log.info("CLOSE step 0: skipped post-opt roofline (wall-clock closing grace window)")
-            await self._record_close_step(step, status="skipped", detail="closing_phase")
-            return
-        if str(self.shared_state.stop_reason or "") == PATCH_RECOVERY_INCOMPLETE_STOP_REASON:
-            log.info("CLOSE step 0: skipped post-opt roofline (patch recovery incomplete)")
-            await self._record_close_step(step, status="skipped", detail=PATCH_RECOVERY_INCOMPLETE_STOP_REASON)
-            return
-        if self._coord.phase_prelude.internal_analysis_kind() != "roofline":
-            await self._record_close_step(step, status="skipped", detail="roofline_disabled")
-            return
-        timeout_sec = await self._post_opt_roofline_timeout_sec(step)
-        if timeout_sec is None:
-            return
-        task = await self._coord.phase_prelude.enqueue_internal_analysis_task(reason="close_post_opt")
-        if task is None:
-            await self._record_close_step(step, status="skipped", detail="task_not_enqueued")
-            return
-        log.info("CLOSE step 0: running post-opt roofline task=%s (timeout=%.0fs)", task.task_id, timeout_sec)
-        try:
-            result = await asyncio.wait_for(
-                self._coord.dispatcher.run_task_registered(task),
-                timeout=timeout_sec,
-            )
-        except asyncio.TimeoutError:
-            log.warning(
-                "CLOSE step 0: post-opt roofline timed out after %.0fs; skipping (no post-opt snapshot)",
-                timeout_sec,
-            )
-            await self._abandon_close_task(task, reason="close_post_opt_roofline_timeout")
-            await self._record_close_step(step, status="failed", task_id=task.task_id, detail="timeout")
-            return
-        state = getattr(result, "state", None)
-        log.info("CLOSE step 0: post-opt roofline finished (state=%s)", state)
-        await self._record_close_step(
-            step,
-            status="done" if state not in ("failed", "cancelled") else "failed",
-            task_id=task.task_id,
-        )
 
     def _close_stack_revalidation_timeout_sec(self) -> float:
         """How long CLOSE waits for its full-stack revalidation to settle: twice what one test of the point cost."""
@@ -466,7 +390,7 @@ class ClosePhase(CoordinatorCollaborator):
         return pkg_path
 
     async def on_enter_close(self, tr: Transition) -> None:
-        """CLOSE sequencer (fixed order): stack revalidation → post-opt roofline → fact_finalize → report → session_breakdown → langfuse flush → artifact_package → mark close_sequence_done. Best-effort steps; final done step always runs. The ``CLOSE step N`` log labels are non-contiguous for historical reasons."""
+        """CLOSE sequencer (fixed order): stack revalidation → fact_finalize → report → session_breakdown → langfuse flush → artifact_package → mark close_sequence_done. Best-effort steps; final done step always runs. The ``CLOSE step N`` log labels are non-contiguous for historical reasons."""
         from_phase = tr.from_phase
         log.info("CLOSE entered (from=%s); starting 7-step close sequence", from_phase or "<unknown>")
         # Opened before anything can record a step into it. It stands at
@@ -475,13 +399,9 @@ class ClosePhase(CoordinatorCollaborator):
         _close_out.record_close_opened(self.session_dir)
         await self._record_close_step("sequencer_started", status="running")
 
-        # Ahead of the roofline and every close-section record, so they all
+        # Ahead of every close-section record, so they all
         # describe the stack after its last validation settled.
         await self._run_close_step("stack_revalidation", self._revalidate_stack_for_close())
-
-        # Post-optimization roofline (best-effort): profile the final optimized service once so the before/after
-        # kernel roofline chart has its "after" column.
-        await self._run_close_step("post_opt_roofline", self._maybe_run_close_post_opt_roofline())
 
         # Recorded here rather than derived by the exporter: this is the first
         # moment each of these is final, and the snapshot history the exporter

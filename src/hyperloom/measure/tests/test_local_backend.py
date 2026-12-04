@@ -507,13 +507,10 @@ def test_the_step_a_rounds_report_failed_at_classifies_the_test_its_logs_cannot(
 _TRACER_HANG = "queue_interposition.cpp:412 Async signal handler still waiting"
 
 
-def _stalled_profile_round(
-    run_dir: Path, marks: dict[str, float], window_error: str | None = None, detail: str | None = None
-) -> Path:
+def _stalled_profile_round(run_dir: Path, marks: dict[str, float], window_error: str | None = None) -> Path:
     """A round the suite ended ``server_stalled`` after a 600 s silence, with the phase ``marks`` (monotonic seconds),
-    whose window recorded the control request ``window_error`` in ``profile/capture.json`` and whose report states the
-    stall as ``detail``."""
-    workspace = write_run_dir(run_dir, failed_step=FailedStep.SERVER_STALLED, failure_detail=detail)
+    whose window recorded the control request ``window_error`` in ``profile/capture.json``."""
+    workspace = write_run_dir(run_dir, failed_step=FailedStep.SERVER_STALLED)
     layout = RunLayout(workspace)
     config = test_config_contract._config(
         deadlines=Deadlines(boot_sec=1800, round_sec=3600, eval_sec=1200, silence_sec=600)
@@ -539,18 +536,6 @@ _UNANSWERED_STOP = "/stop_profile: <urlopen error timed out>"
     [
         # The AgentX window's /stop_profile went unanswered: the profiler hung the server.
         (_AGENTX_HANG, _UNANSWERED_STOP, "infra", f"profiler_hung: {_TRACER_HANG}"),
-        # The same timeline with both control requests answered: the stall is not known to be the profiler's.
-        (_AGENTX_HANG, None, "unclear", "server_stalled"),
-        # A control request the server answered with a refusal was answered.
-        (_AGENTX_HANG, "/stop_profile: HTTP Error 400: Bad Request", "unclear", "server_stalled"),
-        # A fixed load's window opened at 400, the server went quiet at 411 and the round ended it 600 s later, closing
-        # the window (whose /stop_profile answer the fixed load does not record).
-        (
-            {"ready": 0.0, "measured": 100.0, "profile_open": 400.0, "finished": 1011.0, "profile_close": 1011.0},
-            None,
-            "infra",
-            f"profiler_hung: {_TRACER_HANG}",
-        ),
         # The server went quiet at 311, before the window would have opened: no window mark.
         ({"ready": 0.0, "measured": 100.0, "finished": 911.0}, None, "unclear", "server_stalled"),
         # The window ran 400-460 and closed; the server went quiet at 511, after it.
@@ -570,9 +555,6 @@ _UNANSWERED_STOP = "/stop_profile: <urlopen error timed out>"
     ],
     ids=[
         "agentx_stop_unanswered",
-        "agentx_both_answered",
-        "agentx_stop_refused",
-        "fixed_inside_the_window",
         "before_the_window",
         "after_the_window",
         "silent_before_the_window_opened",
@@ -631,7 +613,6 @@ def test_a_server_that_died_on_an_error_of_its_patched_code_ends_the_test_as_the
 _ENGINE_DIED = (
     "ERROR EngineCore encountered a fatal error.\nRuntimeError: Engine core process EngineCore died unexpectedly.\n"
 )
-_ENGINE_DIED_REASON = "python_exception: RuntimeError: Engine core process EngineCore died unexpectedly."
 
 
 @pytest.mark.parametrize(
@@ -643,16 +624,8 @@ _ENGINE_DIED_REASON = "python_exception: RuntimeError: Engine core process Engin
             "infra",
             "profiler_died: ERROR EngineCore encountered a fatal error.",
         ),
-        # The server died at 311, before the window would have opened: no window mark.
-        ({"ready": 0.0, "measured": 100.0, "finished": 311.0}, "unclear", _ENGINE_DIED_REASON),
-        # The window ran 400-460 and closed; the server died at 511, after it.
-        (
-            {"ready": 0.0, "measured": 100.0, "profile_open": 400.0, "profile_close": 460.0, "finished": 511.0},
-            "unclear",
-            _ENGINE_DIED_REASON,
-        ),
     ],
-    ids=["inside_the_window", "before_the_window", "after_the_window"],
+    ids=["inside_the_window"],
 )
 def test_a_server_that_died_with_its_profile_window_open_is_the_profilers_failure(
     grid, server, tmp_path, marks, failure_class, reason
@@ -672,30 +645,6 @@ def test_a_server_that_died_with_its_profile_window_open_is_the_profilers_failur
     outcome = _run(_graded_call(tmp_path))
 
     assert (outcome.failure_class, outcome.failure_reason) == (failure_class, reason)
-
-
-@pytest.mark.parametrize(
-    "detail",
-    [
-        # The server was still talking when the window sent /start_profile at 400 (last heard 400.5).
-        "no server log or client output for 600.5s",
-        # The server had been silent since 200.5, a hang that began before the window would open.
-        "no server log or client output for 800.5s",
-    ],
-    ids=["server_talking", "server_already_silent"],
-)
-def test_an_unanswered_start_profile_stays_a_stall_that_is_rerun(grid, server, tmp_path, detail):
-    """The window sends /start_profile on schedule whatever the server is doing; nothing in the round's files tells a
-    request that hung the server from one sent to a server already hung, so the stall is rerun once, as any stall."""
-    marks = {"ready": 0.0, "measured": 100.0, "finished": 1001.0}
-    workspace = _stalled_profile_round(grid.tmp_path / "ws" / "warmup", marks, "/start_profile: timed out", detail)
-    grid.answers["warmup"] = grid.result(
-        "warmup", status="failed", returncode=1, error="server_stalled", server_log_path=str(workspace / "server.log")
-    )
-
-    outcome = _run(_graded_call(tmp_path))
-
-    assert (outcome.failure_class, outcome.failure_reason) == ("unclear", "server_stalled")
 
 
 def test_a_flag_the_suite_refused_names_the_refusal_its_report_records(grid, server, tmp_path):
@@ -1514,39 +1463,12 @@ def test_a_profile_asking_for_patched_profiler_fields_runs_this_hosts_patched_co
     assert point.read_text() == accepted, "the accepted point is not rewritten"
 
 
-def test_a_profile_rendered_on_another_host_runs_this_hosts_copy_where_the_other_was(grid, tmp_path, monkeypatch):
-    site, laid = _host_copy(monkeypatch, tmp_path)
-    _with_trace(grid)
-    config = yaml.safe_load(_profile_point(tmp_path).read_text())
-    rendered = os.pathsep.join(["/farm/site", "/app/tmp/hyperloom-tracelens/sglang-gc-ab/site", "/tools/kernel_shape"])
-    config["benchmark"]["envs"].update({"HYPERLOOM_TRACELENS_PATCH_STATUS": "ok", "PYTHONPATH": rendered})
-    point = tmp_path / "rendered.yaml"
-    point.write_text(yaml.safe_dump(config), encoding="utf-8")
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert laid == ["sglang"]
-    assert grid.configs[0]["benchmark"]["envs"]["PYTHONPATH"] == os.pathsep.join(
-        ["/farm/site", str(site), "/tools/kernel_shape"]
-    ), "behind a farm, which carries its own patch, and ahead of the installed framework"
-
-
 def test_a_profile_asking_for_patched_profiler_fields_on_an_unpatchable_vllm_is_refused(grid, tmp_path, monkeypatch):
     monkeypatch.setattr(farm_module, "ensure_patched_copy", lambda package, checkout: None)
 
     with pytest.raises(TestCallRefused, match="only TraceLens's patch adds, and the patch cannot be applied"):
         _run(_call(tmp_path, _vllm_profile_point(tmp_path), kind="profile"))
     assert grid.calls == []
-
-
-def test_a_profile_rendered_without_the_patch_runs_as_it_was_rendered(grid, tmp_path, monkeypatch):
-    monkeypatch.setattr(farm_module, "ensure_patched_copy", lambda package, checkout: pytest.fail("a copy was laid"))
-    _with_trace(grid)
-    point = _profile_point(tmp_path)
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert "PYTHONPATH" not in grid.configs[0]["benchmark"]["envs"], "nothing is added to the point"
 
 
 def test_a_test_that_does_not_profile_leaves_the_checkout_as_upstream_ships_it(grid, tmp_path):

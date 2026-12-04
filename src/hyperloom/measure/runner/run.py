@@ -89,6 +89,7 @@ from hyperloom.measure.runner.jit_outcome import refine_outcome
 from hyperloom.measure.runner.native.prewarm import preflight_build
 from hyperloom.measure.runner.own_jit import OWN_AITER_JIT_DIR, own_aiter_jit
 from hyperloom.measure.runner.rebuild_watchdog import raise_rebuild_watchdog
+from hyperloom.measure.runner.aiperf_gzip import gzip_aiperf_diagnostics
 from hyperloom.measure.runner.trace_fit import fit_failed_output, fit_traces
 from hyperloom.measure.runner.own_tmp import own_tmpdir
 from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory, write_farm_inventory
@@ -684,8 +685,10 @@ def _run_sheet(ctx: _Context, spec_path: Path, key, progress: Progress) -> None:
 
 
 def _inventory(ctx: _Context, spec: MeasurementSpec, outcome: dict) -> tuple[ManifestFile, ...]:
-    """The output's files, first fitted under the size cap as far as they can be (``trace_fit``): a profile's traces,
-    then, when ``outcome`` says the test failed, its largest files."""
+    """The output's files, after aiperf's diagnostic exports are gzipped (``aiperf_gzip``; the test, and with it the
+    round's KV telemetry that reads one of them, has ended) and the output is fitted under the size cap as far as it can
+    be (``trace_fit``): a profile's traces, then, when ``outcome`` says the test failed, its largest files."""
+    gzip_aiperf_diagnostics(ctx.files)
     cap = spec.outputs.max_total_bytes
     fitted = [fit_traces(ctx.files, cap)]
     if outcome["failure_class"] or outcome["error_class"]:

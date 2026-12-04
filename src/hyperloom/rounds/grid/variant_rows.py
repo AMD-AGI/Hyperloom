@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, NoReturn
 
 from hyperloom.common.env_safety import redact_secret_values
-from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, constraint_fields
+from hyperloom.common.perf_metric import GRADED_INTVTY_P50_CHECKPOINT, TPOT_P50_MS, constraint_fields
 from inference_suite.contracts import RunLayout
 
 from ..stop_attribution import StoppedByTheRun
@@ -263,6 +263,7 @@ def _measured_row(at: _VariantSlot, outcome: _VariantOutcome) -> VariantResult:
         **constraint_fields(measurement),
         tpot_mean_ms=measurement.get("tpot_mean_ms"),
         input_throughput=measurement.get("input_throughput"),
+        tpot_p50_ms=measurement.get(TPOT_P50_MS),
         tpot_p90_ms=measurement.get("tpot_p90_ms"),
         intvty_p90=measurement.get("e2e_norm_intvty_p90"),
         intvty_p50=measurement.get("e2e_norm_intvty_p50"),

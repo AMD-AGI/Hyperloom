@@ -449,10 +449,10 @@ async def test_profile_exception_with_capture_signature_fails_without_escalating
     assert "--disable-cuda-graph" not in str(seen[0].get("base_extra_args", ""))
 
 
-# close_post_opt output-name branch
+# PRELUDE output-name branch
 @pytest.mark.asyncio
-async def test_close_post_opt_reason_uses_opt_output_name(tmp_path):
-    """reason=close_post_opt routes to kernel_roofline_opt.json."""
+async def test_prelude_roofline_keeps_the_baseline_report_name(tmp_path):
+    """The PRELUDE roofline writes the default report; no later roofline may overwrite it."""
     md = tmp_path / "analysis.md"
     md.write_text("# Executive Summary\n", encoding="utf-8")
     captured: dict = {}
@@ -465,7 +465,7 @@ async def test_close_post_opt_reason_uses_opt_output_name(tmp_path):
         return _ta_ok(md)
 
     state = _state()
-    ctx = _ctx(tmp_path, params={"base_extra_args": "", "reason": "close_post_opt"})
+    ctx = _ctx(tmp_path, params={"base_extra_args": "", "reason": "prelude_initial"})
     executor = RooflineExecutor(shared_state=state)
     with (
         patch(
@@ -480,8 +480,8 @@ async def test_close_post_opt_reason_uses_opt_output_name(tmp_path):
         result = await executor(ctx)
 
     assert result["status"] == "succeeded"
-    assert captured["payload"].get("roofline_output_name") == "kernel_roofline_opt.json"
-    assert captured["payload"].get("roofline_arm") == "current_best"
+    assert "roofline_output_name" not in captured["payload"]
+    assert captured["payload"].get("roofline_arm") == "baseline"
 
 
 # Auto-retry returns non-dict
