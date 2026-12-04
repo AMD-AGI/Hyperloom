@@ -546,7 +546,7 @@ def latest_release(repo: str) -> str | None:
 
 def _latest_releases(framework: str) -> dict[str, str]:
     named = framework_named(framework)
-    repo = None if named is None else framework_facts(named).repo
+    repo = None if named is None else framework_facts(named).release_repo
     release = None if repo is None else latest_release(repo)
     return {} if release is None else {framework: release}
 

@@ -232,11 +232,11 @@ class FrameworkFacts:
     the node's rank and rendezvous), which the runner owns as well. ``profiler`` is ``None`` when the server has no
     profiler a round turns on. ``adaptive_verification`` is whether its speculative config can turn on adaptive
     verification, under which InferenceX simulates no acceptance.
-    ``repo`` is the repository its releases are tagged in, ``None`` when none is read. ``cookbook`` is where its
-    project publishes launches, ``None`` when it publishes none. ``draft_spelling`` is how its argv names a
-    speculative draft, ``None`` when it drafts none InferenceX reads. ``srtctl`` is how srtctl starts it, ``None``
-    when srtctl starts no worker of it. ``agentx`` is whether AgentX launches are published for it, by InferenceX
-    or by its cookbook.
+    ``release_repo`` is the repository its releases are tagged in, which a cookbook kept there is read from as well;
+    ``None`` when none is read. ``cookbook`` is where its project publishes launches, ``None`` when it publishes none.
+    ``draft_spelling`` is how its argv names a speculative draft, ``None`` when it drafts none InferenceX reads.
+    ``srtctl`` is how srtctl starts it, ``None`` when srtctl starts no worker of it. ``agentx`` is whether AgentX
+    launches are published for it, by InferenceX or by its cookbook.
     """
 
     kind: FrameworkKind
@@ -255,7 +255,7 @@ class FrameworkFacts:
     allocated_flags: tuple[str, ...] = ()
     profiler: ServerProfiler | None = None
     adaptive_verification: bool = False
-    repo: str | None = None
+    release_repo: str | None = None
     cookbook: Cookbook | None = None
     draft_spelling: DraftSpelling | None = None
     srtctl: SrtctlRules | None = None
@@ -392,7 +392,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
             admin_key=AdminKey("--admin-api-key", "SGLANG_ADMIN_API_KEY", "--grpc-port", "SGLANG_GRPC_PORT"),
             script_dir_env=SGLANG_PROFILER_DIR_ENV,
         ),
-        repo="https://github.com/sgl-project/sglang",
+        release_repo="https://github.com/sgl-project/sglang",
         cookbook=Cookbook.SGLANG_COOKBOOK,
         draft_spelling=DraftSpelling.ALGORITHM_FLAGS,
         srtctl=SrtctlRules(frontend="sglang"),
@@ -416,7 +416,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         allocated_flags=("--headless", "--master-addr", "--nnodes", "--node-rank"),
         profiler=ServerProfiler(config_flag="--profiler-config.", script_dir_env="VLLM_TORCH_PROFILER_DIR"),
         adaptive_verification=True,
-        repo="https://github.com/vllm-project/vllm",
+        release_repo="https://github.com/vllm-project/vllm",
         cookbook=Cookbook.VLLM_RECIPES,
         draft_spelling=DraftSpelling.SPECULATIVE_CONFIG,
         srtctl=SrtctlRules(
@@ -438,7 +438,7 @@ _FACTS: dict[Framework, FrameworkFacts] = {
         tensor_parallel=("-tp", _TENSOR_PARALLEL_SIZE),
         # The server's wait for its engine to write the trace (300 s unset) is set to the round's own.
         profiler=ServerProfiler(dir_flag="--torch-profiler-dir", timeout_env="ATOM_PROFILER_TIMEOUT"),
-        repo="https://github.com/ROCm/ATOM",
+        release_repo="https://github.com/ROCm/ATOM",
         cookbook=Cookbook.ATOM_CATALOG,
         draft_spelling=DraftSpelling.METHOD_FLAGS,
         srtctl=SrtctlRules(

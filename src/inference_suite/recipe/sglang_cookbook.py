@@ -40,7 +40,7 @@ from inference_suite.recipe.model import (
     runner_owned,
 )
 
-SGLANG_REPO = framework_facts(Framework.SGLANG).repo
+SGLANG_REPO = framework_facts(Framework.SGLANG).release_repo
 CONFIG_DIR = "docs/src/snippets/configs/"
 AGENTX_DIR = "docs/src/snippets/agentx/"
 COOKBOOK_DIR = "docs/cookbook/"

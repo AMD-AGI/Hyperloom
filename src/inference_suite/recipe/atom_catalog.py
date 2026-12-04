@@ -37,7 +37,7 @@ from inference_suite.recipe.model import (
 )
 from inference_suite.recipe.shell_launch import _logical_lines
 
-ATOM_REPO = framework_facts(Framework.ATOM).repo
+ATOM_REPO = framework_facts(Framework.ATOM).release_repo
 CATALOG = ".github/benchmark/models.json"
 RECIPES_DIR = "recipes/"
 
