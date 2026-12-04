@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -91,6 +91,13 @@ def step_lines(steps: Mapping[str, CloseStep]) -> list[str]:
     ]
 
 
+def skipped_knowledge(reason: str) -> KnowledgeClose:
+    """The knowledge steps of exports that ran none of them, each skipped for ``reason``."""
+
+    skipped = CloseStep(STEP_SKIPPED, reason)
+    return KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
+
+
 def archived_before(snapshot: BlackboardSnapshot) -> bool:
     """Whether the archive :data:`~hyperloom_multibranch.blackboard.rsi.archive.ARCHIVE_ENV` names already holds the
     search tree of the session ``snapshot`` is of: an earlier CLOSE of the session archived it, whatever became of the
@@ -134,6 +141,32 @@ def _merge_statistics(merge_log: Sequence[Mapping[str, Any]]) -> dict[str, objec
             "lost": {loss.value: lost.count(loss.value) for loss in ConflictLoss},
         },
     }
+
+
+def session_breakdown(
+    layout: SessionLayout,
+    snapshot: BlackboardSnapshot,
+    made: CloseOutcome,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """The breakdown of the session in ``layout`` at ``snapshot``: ``made``, the final choice and what became of the
+    Recipe KB write-back and the knowledge steps, completed with what the session directory records -- how its merges
+    went, and the metric, the source revision and the Claw session of its manifest. ``environ`` is the environment the
+    session ran in, the exporting process's when ``None``. The one builder of the document, whoever exports. Blocks."""
+
+    manifest = read_manifest(layout.manifest)
+    return build_breakdown(
+        snapshot,
+        replace(made, merges=_merge_statistics(read_jsonl(layout.merges)), metric=manifest.metric),
+        SessionPlace(
+            session_dir=layout.root,
+            runner_dir=layout.logs,
+            code_revision=manifest.code_version.git_sha or None,
+            claw_session_id=manifest.claw_session_id,
+            toolbox_dir=layout.toolbox,
+            environ=environ,
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -228,9 +261,8 @@ class SessionExports:
         chosen = await self._final_recipe(final)
         kb_write_back = await self._publish(snapshot, chosen)
         if await asyncio.to_thread(archived_before, snapshot):
-            skipped = CloseStep(STEP_SKIPPED, ARCHIVED_BEFORE)
-            knowledge = KnowledgeClose(**{step.name: skipped for step in fields(KnowledgeClose)})
-            playbook = curation = skipped
+            knowledge = skipped_knowledge(ARCHIVED_BEFORE)
+            playbook = curation = CloseStep(STEP_SKIPPED, ARCHIVED_BEFORE)
         else:
             knowledge = await asyncio.to_thread(self._close_knowledge, snapshot)
             if knowledge.archive.status == ARCHIVED:
@@ -242,28 +274,13 @@ class SessionExports:
         # The playbook author and the curator record their LLM spend after the first snapshot, so the breakdown reads a
         # fresh one, or ``spend.llm_usd`` would miss CLOSE's own calls.
         snapshot = await self._blackboard.snapshot()
-        selection = encode(final) if final is not None else None
-        stepped = knowledge_document(knowledge, playbook, curation)
-        merges = _merge_statistics(read_jsonl(self._layout.merges))
-        manifest = read_manifest(self._layout.manifest)
-        document = build_breakdown(
-            snapshot,
-            CloseOutcome(
-                final=chosen,
-                selection=selection,
-                kb_write_back=kb_write_back,
-                knowledge=stepped,
-                merges=merges,
-                metric=self._metric,
-            ),
-            SessionPlace(
-                session_dir=self._layout.root,
-                runner_dir=self._layout.logs,
-                code_revision=manifest.code_version.git_sha or None,
-                claw_session_id=manifest.claw_session_id,
-                toolbox_dir=self._layout.toolbox,
-            ),
+        made = CloseOutcome(
+            final=chosen,
+            selection=encode(final) if final is not None else None,
+            kb_write_back=kb_write_back,
+            knowledge=knowledge_document(knowledge, playbook, curation),
         )
+        document = await asyncio.to_thread(session_breakdown, self._layout, snapshot, made)
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
         return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint)
@@ -322,5 +339,7 @@ __all__ = [
     "archived_before",
     "knowledge_document",
     "knowledge_steps",
+    "session_breakdown",
+    "skipped_knowledge",
     "step_lines",
 ]
