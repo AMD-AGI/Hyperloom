@@ -237,7 +237,8 @@ optional TraceLens report) beneath it.
   graph-capture traces (SGLang `graph_capture_profile/`, ATOM
   `capture_traces/`). Kernels are split by the phase of the step annotation
   they fall in (SGLang `step[...]`, vLLM `execute_*`, ATOM `prefill[...]` /
-  `decode[...]`); a trace with no step annotations is one `whole` window. Each
+  `decode[...]`); a trace with no step annotations, such as xDiT's, is one
+  `whole` window, and the analysis is marked degraded. Each
   kernel is labelled with the module and host op that launched it: an eager
   kernel from its own launch, a graph replay from the capture. vLLM records no
   capture, so a replayed kernel there gets a label only when every eager launch
