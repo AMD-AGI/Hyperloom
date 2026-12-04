@@ -7,7 +7,9 @@ The stop comes first: from then on no fork is admitted, no test runs and no proc
 and the exports (:mod:`~hyperloom_multibranch.scheduling.exports`) read a blackboard that no longer changes. Stopping
 and exporting are each bounded by the hard stop. ``MB-report.json`` and ``MB-report.md`` record the outcome whatever
 became of the exports, including what outlived the stop, and how the session's agents were isolated; a CLOSE cut short
-by a second stop signal is reported by the session through :meth:`Closer.write_report`.
+by a second stop signal is reported by the session through :meth:`Closer.write_report`. They also say which enablement
+handover the session started from, when it started from one, and whether the chosen commit's recipe rebuilds what was
+measured or names something as unexpressed, which is why its write-back to the Recipe KB was skipped.
 ``MB-report.json`` is read back by one caller, :func:`ended_before_final`, which says how a session ended and
 whether FINAL may still be run over its directory; it lives here so the format has one reader beside its writer.
 Whether FINAL may run is not the report's to answer alone: what the session recorded as its processes says whether
@@ -32,6 +34,7 @@ from hyperloom_multibranch.scheduling.launch_isolation import LaunchIsolation
 from hyperloom_multibranch.scheduling.layout import SessionLayout
 from hyperloom_multibranch.scheduling.processes import live_processes
 from hyperloom_multibranch.scheduling.stops import SessionStopper, SessionStopReason, StopReport
+from hyperloom_multibranch.toolbox.enablement_handover import SessionHandover, kept_handover
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +58,15 @@ class CloseReport:
 
 
 def report_document(
-    report: CloseReport, session_id: str, closed_at: float, agent_isolation: LaunchIsolation | None
+    report: CloseReport,
+    session_id: str,
+    closed_at: float,
+    agent_isolation: LaunchIsolation | None,
+    handover: SessionHandover | None = None,
 ) -> dict[str, object]:
-    """``MB-report.json``: the session's ending, its final choice, the exports, what outlived the stop and how its
-    agents were isolated (``None`` when its manifest did not record it)."""
+    """``MB-report.json``: the session's ending, its final choice, the exports, what outlived the stop, how its
+    agents were isolated (``None`` when its manifest did not record it) and the enablement ``handover`` it started
+    from (``None`` when it started from none)."""
 
     exports = report.exports
     return {
@@ -67,11 +75,13 @@ def report_document(
         "stop_reason": report.stop_reason.value,
         "error": report.error,
         "agent_isolation": None if agent_isolation is None else agent_isolation.to_dict(),
+        "enablement_handover": None if handover is None else handover.summary(),
         "final": encode(report.final),
         "exports": None
         if exports is None
         else {
             "kb_write_back": encode(exports.kb_write_back),
+            "final_recipe_unexpressed": None if exports.unexpressed is None else list(exports.unexpressed),
             "knowledge": exports.knowledge_document(),
             "breakdown": str(exports.breakdown),
             "agentx_checkpoint": None if exports.checkpoint is None else exports.checkpoint.to_document(),
@@ -149,7 +159,12 @@ def _value(value: float | None) -> str:
     return "" if value is None else f"{value:.2f}"
 
 
-def report_markdown(report: CloseReport, session_id: str, agent_isolation: LaunchIsolation | None) -> str:
+def report_markdown(
+    report: CloseReport,
+    session_id: str,
+    agent_isolation: LaunchIsolation | None,
+    handover: SessionHandover | None = None,
+) -> str:
     """``MB-report.md``: the same outcome for people."""
 
     lines = [
@@ -158,6 +173,7 @@ def report_markdown(report: CloseReport, session_id: str, agent_isolation: Launc
         f"Stop reason: {report.stop_reason.value}",
         f"Error: {report.error or 'none'}",
         _isolation_line(agent_isolation),
+        *_handover_lines(handover),
         "",
         "## Final selection",
         "",
@@ -179,11 +195,30 @@ def _isolation_line(agent_isolation: LaunchIsolation | None) -> str:
     return line[:1].upper() + line[1:]
 
 
+def _handover_lines(handover: SessionHandover | None) -> list[str]:
+    if handover is None:
+        return []
+    summary = handover.summary()
+    return [
+        f"Started from the enablement handover of session {summary['session_id']} (handover.json sha256 "
+        f"{summary['sha256']}), kept in {summary['directory']}"
+    ]
+
+
+def _recipe_lines(unexpressed: tuple[str, ...] | None) -> list[str]:
+    if unexpressed is None:
+        return []
+    if not unexpressed:
+        return ["Final recipe: complete, it rebuilds what was measured"]
+    return [f"Final recipe: incomplete, the environment holds what it does not carry: {', '.join(unexpressed)}"]
+
+
 def _export_lines(exports: CloseExports | None) -> list[str]:
     if exports is None:
         return ["Exports: not finished"]
     kb = exports.kb_write_back
     return [
+        *_recipe_lines(exports.unexpressed),
         f"Recipe KB write-back: {kb.status} {kb.reason}".rstrip(),
         *step_lines(exports.knowledge_steps()),
         f"Breakdown: {exports.breakdown}",
@@ -244,9 +279,11 @@ class Closer:
         """Write ``MB-report.json`` and ``MB-report.md``; the session writes a CLOSE it cut short through here."""
 
         session_id, isolation = self._layout.session_id, self._agent_isolation
-        document = report_document(report, session_id, self._clock.now(), isolation)
+        handover = kept_handover(self._layout.handover)
+        document = report_document(report, session_id, self._clock.now(), isolation, handover)
         atomic_write_json(self._layout.report, document, options=SHARED)
-        atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
+        markdown = report_markdown(report, session_id, isolation, handover)
+        atomic_write_text(self._layout.report_markdown, markdown, options=SHARED)
 
 
 __all__ = ["EXPORT_FAILURES", "CloseReport", "Closer", "ended_before_final", "report_document", "report_markdown"]

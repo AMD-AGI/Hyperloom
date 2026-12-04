@@ -139,8 +139,9 @@ def _merge_statistics(merge_log: Sequence[Mapping[str, Any]]) -> dict[str, objec
 @dataclass(frozen=True)
 class CloseExports:
     """What CLOSE handed on: the Recipe KB write-back, the knowledge steps, the proposed change to the scheduling
-    playbook, the breakdown file, the curation of the RSI lesson pool, and what the AgentX
-    checkpoint did (``None`` in an InferenceX session)."""
+    playbook, the breakdown file, the curation of the RSI lesson pool, what the AgentX
+    checkpoint did (``None`` in an InferenceX session), and what the chosen commit's recipe names as unexpressed
+    (``None`` when FINAL chose none): a recipe that names anything does not rebuild what was measured."""
 
     kb_write_back: RemoteWriteResult
     knowledge: KnowledgeClose
@@ -148,6 +149,7 @@ class CloseExports:
     breakdown: Path
     curation: CloseStep
     checkpoint: CheckpointTally | None = None
+    unexpressed: tuple[str, ...] | None = None
 
     def knowledge_steps(self) -> dict[str, CloseStep]:
         """The knowledge steps, the playbook's step and the curation: the steps the CLOSE report lists."""
@@ -266,7 +268,8 @@ class SessionExports:
         )
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
-        return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint)
+        left_out = None if chosen is None else chosen.recipe.unexpressed
+        return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint, left_out)
 
     async def _ask_author(self, system: str, user: str) -> str:
         return (await self._author.completion(system, user)).text

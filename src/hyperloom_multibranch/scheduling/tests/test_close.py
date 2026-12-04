@@ -17,7 +17,7 @@ import json
 import os
 import time
 from collections.abc import Collection
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +26,7 @@ import pytest
 from hyperloom_common.io import append_jsonl, atomic_write_json
 from hyperloom.common.owner_scope import local_owner_scope
 from hyperloom.common.outside_facts.rule_pack import rule_pack_identity
-from hyperloom.contracts.recipe import LaunchConfig, Recipe
+from hyperloom.contracts.recipe import LaunchConfig, Recipe, with_unexpressed
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.orchestrator.knowledge.remote_recipe import KBStoreError
 from hyperloom.orchestrator.knowledge.remote_recipe.client import RemoteRecipeClient
@@ -40,6 +40,8 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import FinalRecipe
 from hyperloom.inference_optimizer.session.base_launch import write_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.fakes import FakeRecipeStore
+from hyperloom_multibranch.tests.handovers import enabled_handover
+from hyperloom_multibranch.toolbox.enablement_handover import keep_handover
 from hyperloom_multibranch.blackboard.knowledge.tests.test_breakdown import frozen_base_launch
 from hyperloom_multibranch.blackboard.knowledge.tests.test_recipe_writeback import final
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV, ARCHIVED, SKIPPED
@@ -719,6 +721,44 @@ def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_an
         "extra_failed_requests |  | 0 |  |  |" in lines
     )
     assert "| other | `c8` | False |  |  | False |  |  |  | 0 |  | a validation test was withdrawn |" in lines
+
+
+async def test_a_session_from_a_handover_reports_it_and_why_its_final_recipe_was_not_written_back(
+    layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe, tmp_path: Path
+) -> None:
+    kept = keep_handover(enabled_handover(tmp_path / "handover"), layout.handover)
+    handed = replace(final, recipe=with_unexpressed(final.recipe, ("patch:vllm/0001-fix.patch", "setup_commands")))
+    store = FakeRecipeStore()
+
+    closer = _closer(layout, blackboard, _clean(), handed, RemoteRecipeClient(store))
+    report = await closer.close(SessionStopReason.TIME_EXHAUSTED, CHOICE, "", HARD_STOP)
+
+    assert report.exports is not None
+    assert (report.exports.kb_write_back.status, report.exports.kb_write_back.reason) == (
+        "skipped",
+        "incomplete_recipe",
+    )
+    assert store.promoted is None
+    written = json.loads(layout.report.read_text())
+    assert written["enablement_handover"] == kept.summary()
+    assert written["enablement_handover"]["session_id"] == "enablement-session-1"
+    assert written["exports"]["final_recipe_unexpressed"] == ["patch:vllm/0001-fix.patch", "setup_commands"]
+    lines = layout.report_markdown.read_text().splitlines()
+    assert any(
+        line.startswith("Started from the enablement handover of session enablement-session-1") for line in lines
+    )
+    assert (
+        "Final recipe: incomplete, the environment holds what it does not carry: patch:vllm/0001-fix.patch, "
+        "setup_commands" in lines
+    )
+    assert "Recipe KB write-back: skipped incomplete_recipe" in lines
+
+
+def test_the_report_of_a_session_that_started_from_no_handover_names_none() -> None:
+    report = CloseReport(SessionStopReason.TIME_EXHAUSTED, None, None, StopReport((), QueueState()), "")
+
+    assert report_document(report, "s", NOW, ISOLATION)["enablement_handover"] is None
+    assert not any("handover" in line for line in report_markdown(report, "s", ISOLATION).splitlines())
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:
