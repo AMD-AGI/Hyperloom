@@ -10,7 +10,6 @@ patches stay applied in the session's environment, and every component says so.
 
 from __future__ import annotations
 
-import importlib.metadata
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -32,6 +31,7 @@ from hyperloom.contracts.enablement_handover import (
     write_handover,
 )
 from hyperloom.contracts.recipe import PATCH_ROOT, PatchRef
+from hyperloom.inference_optimizer import __version__
 from hyperloom.inference_optimizer.session.session_paths import enablement_dir
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
@@ -48,7 +48,6 @@ from .launch import measured_base
 from .patches import NamedPatch, SortedPatches, sort_patches
 
 _HANDOVER_DIR = "handover"
-_DISTRIBUTION = "hyperloom-inference_optimizer"
 _UNEXPRESSED_PATCH = "patch"
 
 
@@ -100,7 +99,7 @@ def _fresh_dir(session_dir: Path) -> Path:
 def _identity(state: Any, base: BaseLaunch) -> HandoverIdentity:
     return HandoverIdentity(
         session_id=str(state.session_id),
-        writer_version=importlib.metadata.version(_DISTRIBUTION),
+        writer_version=__version__,
         model=base.query.model_id,
         framework=base.framework,
         board=base.query.board,
@@ -126,6 +125,16 @@ def _kept_patches(session_dir: Path, enablement: EnablementRound) -> tuple[list[
             else:
                 missing.append(copy.name)
     return found, missing
+
+
+def _package_dir(framework_root: str) -> str:
+    """The name of the directory the kept patches were applied in when that directory is a package.
+
+    A checkout is often named like the package it holds; its patches name files from the top of the repository, so
+    only a directory that is itself importable is read as one.
+    """
+    root = Path(framework_root)
+    return root.name if (root / "__init__.py").is_file() else ""
 
 
 @dataclass(frozen=True)
@@ -210,7 +219,7 @@ def write_enabled_handover(session_dir: Path, state: Any, baseline: MeasuredBase
     closure = _closure(state)
     atomic_write_json(directory / BASE_LAUNCH_FILE, handed_launch.base.to_document())
     kept, missing = _kept_patches(session_dir, enablement)
-    sorted_patches = sort_patches(kept, Path(enablement.framework_root).name)
+    sorted_patches = sort_patches(kept, _package_dir(enablement.framework_root))
     handed_environment = write_environment(directory, session_dir, enablement, closure)
     unexpressed = sorted(
         {

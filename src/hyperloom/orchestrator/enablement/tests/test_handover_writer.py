@@ -138,8 +138,17 @@ def test_an_eval_origin_repair_states_its_floor_and_a_host_that_declares_no_imag
     assert (handover.identity.image_ref, handover.identity.image_digest) == ("", "")
 
 
+def _tree(tmp_path: Path, relative: str, *, package: bool) -> str:
+    """A source tree the kept rounds patched: an importable package, or a checkout that holds one further down."""
+    root = tmp_path / relative
+    root.mkdir(parents=True)
+    if package:
+        (root / "__init__.py").write_text("", encoding="utf-8")
+    return str(root)
+
+
 def test_patches_are_handed_over_by_component_relative_to_upstream(tmp_path: Path) -> None:
-    state, measured = _session(tmp_path, framework_root="/sgl-workspace/sglang/python/sglang")
+    state, measured = _session(tmp_path, framework_root=_tree(tmp_path, "site/python/sglang", package=True))
     _keep(tmp_path, state, "round-1", {"0001-a.patch": SGLANG_PATCH})
     _keep(tmp_path, state, "round-2", {"0002-b.patch": SGLANG_PATCH.replace("a.py", "b.py")})
     write_trees([TreeIdentity("sglang-1", "/sgl-workspace/sglang/python/sglang", "1" * 40)], session_dir=tmp_path)
@@ -156,6 +165,22 @@ def test_patches_are_handed_over_by_component_relative_to_upstream(tmp_path: Pat
     first = (handover_dir(tmp_path) / component.patches[0].path).read_text()
     assert first.startswith("diff --git a/python/sglang/srt/a.py b/python/sglang/srt/a.py\n")
     assert handover.unexpressed == () and handover.verdict.rebuild is Rebuild.FROM_HANDOVER
+
+
+def test_a_checkout_named_like_its_package_is_patched_from_the_top_of_the_repository(tmp_path: Path) -> None:
+    state, measured = _session(tmp_path, framework_root=_tree(tmp_path, "src/sglang", package=False))
+    placed = SGLANG_PATCH.replace("srt/a.py", "python/sglang/srt/a.py")
+    stray = SGLANG_PATCH.replace("srt/a.py", "specialist_done.json")
+    _keep(tmp_path, state, "round-1", {"0001-a.patch": stray + placed})
+    _keep(tmp_path, state, "round-2", {"0002-scripts.patch": SGLANG_PATCH.replace("srt/a.py", "scripts/foo.py")})
+
+    handover = _written(tmp_path, state, measured)
+
+    (component,) = handover.components
+    assert [patch.path for patch in component.patches] == ["patch/sglang/0001-0001-a.patch"]
+    assert (handover_dir(tmp_path) / component.patches[0].path).read_text() == placed
+    assert handover.unexpressed == ("patch:0002-scripts.patch",)
+    assert handover.verdict.rebuild is Rebuild.NO
 
 
 def test_a_patch_outside_every_layout_or_missing_from_the_archive_is_unexpressed(tmp_path: Path) -> None:
