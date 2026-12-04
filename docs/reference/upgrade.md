@@ -267,8 +267,8 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
 
 ### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
 
-`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when the session is still running or
-another of those commands holds its lock file `MB-final-only.lock`. They exited 2, the usage-error code, until now,
+`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when another run holds the session's
+lock file `MB-final-only.lock`, and the first two also when the session is still running. They exited 2, the usage-error code, until now,
 and printed the usage line for a session still running. A launcher that retried on 2 to wait for a session to be
 free must retry on 3 instead, and can now treat 2 as an error to fix. See
 [Launcher contract](../how-to/run-multibranch.md#launcher-contract).
