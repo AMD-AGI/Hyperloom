@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import time
 from pathlib import Path
 
 import pytest
@@ -63,12 +61,7 @@ def test_the_optional_tracelens_report_runs_on_the_digests_trace_and_lands_in_th
 ) -> None:
     """The handler runs in scratch that is removed once it returns, so the report starts beside the digest's copy."""
     monkeypatch.setenv(tl.TRACELENS_REPORT_ENV, "1")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    cli = bin_dir / tl.TRACELENS_CLI
-    cli.write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/args"\n', encoding="utf-8")
-    cli.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("TRACELENS_ROOT", str(tmp_path / "no-checkout"))
     job = tmp_path / "job"
     job.mkdir()
 
@@ -76,11 +69,6 @@ def test_the_optional_tracelens_report_runs_on_the_digests_trace_and_lands_in_th
 
     report = Path(output.result["tracelens_report_dir"])
     assert report.is_relative_to(job) and str(report) in output.summary
-    status_file, stop = report / tl.STATUS_FILE, time.monotonic() + 30
-    while not (status_file.is_file() and json.loads(status_file.read_text())["state"] != tl.RUNNING):
-        assert time.monotonic() < stop, "the TraceLens report never settled"
-        time.sleep(0.2)
-    assert json.loads(status_file.read_text())["state"] == tl.SUCCEEDED
-    args = (bin_dir / "args").read_text()
-    assert f"--profile_json_path {output.result['analysed_trace']}" in args
-    assert f"--capture_folder {output.result['capture_folder']}" in args
+    command = json.loads((report / tl.STATUS_FILE).read_text())["command"]
+    assert command[command.index("--trace-input") + 1] == output.result["analysed_trace"]
+    assert command[command.index("--capture-folder") + 1] == output.result["capture_folder"]

@@ -15,7 +15,7 @@
 #      AgentX harness at the commit inference_suite.pins pins, in
 #      INFERENCE_SUITE_TOOL_CACHE
 #   3. Benchmark client and scriptable quality-gate deps in $PYTHON
-#   4. Kernel-agent tools: GEAK, the
+#   4. Kernel-agent tools: TraceLens (HYPERLOOM_TRACELENS_REPORT=1), GEAK, the
 #      Claude CLI and the LLM gateway env, from the steps in the sibling
 #      install_kernel_tools.sh (sourced, not run on its own).
 
@@ -113,7 +113,7 @@ VLLM_IMAGE_REPO="${VLLM_IMAGE_REPO:-https://github.com/vllm-project/vllm.git}"
 VLLM_IMAGE_SOURCE_ACTIVE=0
 # Writable, repo-local base for auto-cloned deps: $HYPERLOOM_CACHE_DIR else
 # $REPO_ROOT/.cache, cloned per revision (<name>@<sha>). Not /tmp (a reaper can
-# wipe it mid-run, leaving GEAK_ROOT dangling).
+# wipe it mid-run, leaving TRACELENS_ROOT dangling — #722).
 _open_source_root="${HYPERLOOM_CACHE_DIR:-${REPO_ROOT}/.cache}"
 # The kernel tools ship inside the hyperloom package tree.
 # A missing pyproject at REPO_ROOT means setup is running from a pip --target
@@ -181,7 +181,7 @@ Installs:
   - Stages the InferenceSuite tools (InferenceX client, GSM8K task, AgentX
     harness) at the pinned commit into INFERENCE_SUITE_TOOL_CACHE
   - Benchmark client deps and scriptable quality-gate deps (SSIM/LPIPS)
-  - GEAK and LLM gateway env for the kernel agent.
+  - TraceLens (only with HYPERLOOM_TRACELENS_REPORT=1), GEAK, and LLM gateway env for the kernel agent.
   - src/hyperloom/agents/framework/ is part of this editable install (candidate records, pull-request search, isolation helpers).
 
 Options:
@@ -192,7 +192,10 @@ Options:
 Env overrides:
   REPO_ROOT, INFERENCEX_REPO (where the pinned InferenceX commit is fetched
     from), INFERENCE_SUITE_TOOL_CACHE,
-  PYTHON, USER_DATA_PATH,
+  PYTHON, HYPERLOOM_TRACELENS_REPORT, TRACELENS_ROOT,
+  TRACELENS_INTERNAL_ROOT (set to enable the optional internal extension;
+    unset => open-source-only),
+  USER_DATA_PATH,
   HYPERLOOM_RUNTIME_DIR, KERNEL_AGENT_ENV, HYPERLOOM_ROOT
 EOF
 }
@@ -455,7 +458,7 @@ persist_vllm_image_source_env() {
 }
 
 # Serialize concurrent installs that share one open-source checkout root
-# (the InferenceSuite staging fetch, plus GEAK for the kernel agent). With no lock, two installs race and corrupt each
+# (the InferenceSuite staging fetch, plus GEAK / TraceLens for the kernel agent). With no lock, two installs race and corrupt each
 # other's half-cloned checkouts (observed: GEAK src/minisweagent/... missing,
 # repeated install failures). The lock lives in $_open_source_root (pod-local)
 # so it tracks exactly what it guards.
@@ -1760,10 +1763,10 @@ ensure_langfuse_when_enabled() {
 # --- 4. Kernel-agent tools ---
 install_kernel_agent_tools() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    log "would install GEAK + LLM gateway env"
+    log "would install GEAK + LLM gateway env (and TraceLens with HYPERLOOM_TRACELENS_REPORT=1)"
     return 0
   fi
-  log "installing GEAK + LLM gateway env"
+  log "installing TraceLens + GEAK + LLM gateway env"
   local stale_keys_file key
   stale_keys_file="$(mktemp)"
   # A subshell keeps the steps' variables and PATH out of the steps that follow;
@@ -1771,6 +1774,7 @@ install_kernel_agent_tools() {
   (
     export REPO_ROOT HYPERLOOM_ROOT
     [ -n "${INFERENCEX_PATH:-}" ] && export INFERENCEX_PATH
+    [ -n "${TRACELENS_INTERNAL_ROOT:-}" ] && export TRACELENS_INTERNAL_ROOT
     _STALE_KEYS=()
     # shellcheck source=install_kernel_tools.sh
     . "${_script_dir}/install_kernel_tools.sh"
@@ -1791,7 +1795,7 @@ ensure_hosted_extra
 ensure_forge_gemm_tune
 ensure_langfuse_when_enabled
 # Hold the install lock for the whole mirror-mutating region (the
-# InferenceSuite staging fetch + the kernel-agent GEAK clone).
+# InferenceSuite staging fetch + the kernel-agent GEAK/TraceLens clones).
 acquire_install_lock
 ensure_inference_suite_staging
 ensure_bench_serving_deps

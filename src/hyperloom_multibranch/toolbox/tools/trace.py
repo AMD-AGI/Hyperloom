@@ -162,9 +162,8 @@ class _TraceTool(ScratchHandlerTool):
             return output
         result = output.result
         capture = str(result.get("capture_folder") or "")
-        report = start_report(
-            Path(result["analysed_trace"]), Path(capture) if capture else None, Path(result["digest_md_path"]).parent
-        )
+        trace, digest_dir = Path(result["analysed_trace"]), Path(result["digest_md_path"]).parent
+        report = start_report(trace, Path(capture) if capture else None, digest_dir, _workload(request.params)[1])
         note = f"TraceLens's report of the same trace, reference only, is in {report}"
         return replace(
             output, result={**result, "tracelens_report_dir": str(report)}, summary=f"{output.summary} | {note}"
