@@ -69,7 +69,7 @@ raise the GitHub search rate limit.
 
 ## Merged: correctness
 
-Each of these made a model load, run or produce correct output where it did not before.
+Each of these made a model load, run or produce correct output where it did not before, except sglang#51169, which corrects a server status log and changes no model output.
 
 | Upstream PR | Merged | Model / workload | GPU | Measured effect |
 |-------|------|-------|------|-------|
