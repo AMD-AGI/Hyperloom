@@ -24,6 +24,12 @@ _BF16 = ("(64,5120) c10::BFloat16", "(5120,1024) c10::BFloat16")
     [
         ("step[EXTEND bs=4 toks=8192 c_sq=8192 c_sqsq=0 c_sqsk=0 c_sk=0 forward_id=7]", PREFILL, 4, 8192),
         ("step[DECODE bs=64]", DECODE, 64, 0),
+        (
+            "step[MIXED bs=8 c=2 g=6 c_sq=4000 c_sk=4000 c_sqsq=0 c_sqsk=0 g_sq=6 g_sk=6 g_sqsq=6 g_sqsk=6]",
+            MIXED,
+            8,
+            4000,
+        ),
         ("step[VERIFY bs=1 forward_id=28703]", DECODE, 1, 0),
         ("execute_64_context_0(sq0sk0sqsq0sqsk0)_generation_64(sq64sk33598sqsq64sqsk33598)", DECODE, 64, 0),
         ("execute_912_context_2(sq869sk869sqsq378781sqsk378781)_generation_43(sq43sk21681)", MIXED, 45, 869),
@@ -50,6 +56,23 @@ def test_a_draft_step_runs_in_decode_but_only_its_target_step_is_counted() -> No
 
     assert [step.draft for step in steps] == [True, False, False]
     assert windows.steps[DECODE] == 2 and windows.batch_sizes[DECODE] == {2: 2}
+
+
+def test_the_drafters_prefill_after_a_target_extend_runs_in_prefill_and_is_not_counted_as_a_step() -> None:
+    """EAGLE/MTP drafts a prefill after each target EXTEND; SGLang names it DRAFT, with the prompt tokens."""
+    names = ("step[EXTEND bs=2 toks=512]", "step[DRAFT bs=2 toks=512]", "step[DRAFT bs=2 c_sq=512]", "step[DRAFT bs=2]")
+    raw = [{"cat": "user_annotation", "name": name, "ts": 10.0 * i, "dur": 5.0} for i, name in enumerate(names)]
+
+    steps = read_steps(raw)
+    windows = step_windows([], steps, {})
+
+    assert [(step.phase, step.draft) for step in steps] == [
+        (PREFILL, False),
+        (PREFILL, True),
+        (PREFILL, True),
+        (DECODE, True),
+    ]
+    assert (windows.steps[PREFILL], windows.tokens[PREFILL]) == (1, 512)
 
 
 def test_a_replayed_kernel_is_labelled_by_name_only_when_its_eager_launches_ran_under_one_module_and_op() -> None:
