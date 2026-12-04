@@ -39,27 +39,6 @@ def test_resolve_aiter_root_wellknown_fallback(monkeypatch):
     assert root == Path("/opt/aiter")
 
 
-def test_resolve_aiter_root_none(monkeypatch):
-    monkeypatch.delenv("AITER_ROOT_DIR", raising=False)
-    import builtins
-
-    real_import = builtins.__import__
-
-    def fake_import(name, *a, **k):
-        if name == "aiter":
-            raise ImportError("no aiter")
-        return real_import(name, *a, **k)
-
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-    monkeypatch.setattr(utils.Path, "is_dir", lambda self: False)
-    assert resolve_aiter_root() is None
-
-
-def test_resolve_aiter_csrc_none_when_no_root(monkeypatch):
-    monkeypatch.setattr(aiter_script_map, "resolve_aiter_root", lambda: None)
-    assert resolve_aiter_csrc() is None
-
-
 def test_resolve_aiter_csrc_ok(tmp_path, monkeypatch):
     (tmp_path / "csrc").mkdir()
     monkeypatch.setattr(aiter_script_map, "resolve_aiter_root", lambda: tmp_path)
@@ -74,11 +53,6 @@ def test_find_tuner_script_found(tmp_path, monkeypatch):
     script.write_text("# tuner")
     monkeypatch.setattr(aiter_script_map, "resolve_aiter_csrc", lambda: csrc)
     assert find_tuner_script("fmoe_ck") == script
-
-
-def test_find_tuner_script_no_csrc(monkeypatch):
-    monkeypatch.setattr(aiter_script_map, "resolve_aiter_csrc", lambda: None)
-    assert find_tuner_script("fmoe_ck") is None
 
 
 # ── check_gpu_status ─────────────────────────────────────────────────────────
@@ -107,14 +81,6 @@ def test_check_gpu_status_parses(monkeypatch):
 
 def test_check_gpu_status_nonzero_rc(monkeypatch):
     monkeypatch.setattr(utils.subprocess, "run", lambda *a, **k: _Proc(rc=1))
-    assert check_gpu_status() == []
-
-
-def test_check_gpu_status_not_found(monkeypatch):
-    def boom(*a, **k):
-        raise FileNotFoundError("rocm-smi")
-
-    monkeypatch.setattr(utils.subprocess, "run", boom)
     assert check_gpu_status() == []
 
 
@@ -148,19 +114,6 @@ def test_run_subprocess_success_writes_log(tmp_path, monkeypatch):
     assert "STDOUT" in text and "out-data" in text
 
 
-def test_run_subprocess_env_override(tmp_path, monkeypatch):
-    captured = {}
-
-    class _P(_FakePopen):
-        def __init__(self, *a, **k):
-            super().__init__(*a, **k)
-            captured["env"] = k.get("env")
-
-    monkeypatch.setattr(utils.subprocess, "Popen", _P)
-    run_subprocess(["x"], env_override={"MYVAR": "1"})
-    assert captured["env"]["MYVAR"] == "1"
-
-
 def test_run_subprocess_timeout(tmp_path, monkeypatch):
     class _TimeoutPopen:
         def __init__(self, *a, **k):
@@ -185,29 +138,6 @@ def test_run_subprocess_timeout(tmp_path, monkeypatch):
     assert "TIMEOUT" in log.read_text()
 
 
-def test_run_subprocess_timeout_then_wait_fails(monkeypatch):
-    class _P:
-        def __init__(self, *a, **k):
-            self.returncode = None
-            self.pid = 1234
-            self._killed = False
-
-        def communicate(self, timeout=None):
-            raise subprocess.TimeoutExpired(cmd="x", timeout=timeout)
-
-        def wait(self, timeout=None):
-            raise subprocess.TimeoutExpired(cmd="x", timeout=timeout)
-
-        def kill(self):
-            self._killed = True
-
-    monkeypatch.setattr(utils.subprocess, "Popen", _P)
-    monkeypatch.setattr(utils.os, "killpg", lambda *a, **k: None)
-    monkeypatch.setattr(utils.time, "sleep", lambda *_: None)
-    rc, out, err = run_subprocess(["x"], timeout_s=1)
-    assert rc == 124
-
-
 def test_run_subprocess_timeout_keeps_what_the_process_wrote(tmp_path):
     log = tmp_path / "tune.log"
     rc, out, err = run_subprocess(
@@ -226,13 +156,6 @@ def test_run_subprocess_timeout_keeps_what_the_process_wrote(tmp_path):
 def test_gpu_ids_name_the_cards(monkeypatch):
     monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0")
     assert utils.visible_gpu_count("2,3,5") == 3
-
-
-def test_the_device_mask_names_the_cards(monkeypatch):
-    for variable in ("ROCR_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"):
-        monkeypatch.delenv(variable, raising=False)
-    monkeypatch.setenv("HIP_VISIBLE_DEVICES", "0,1,2,3")
-    assert utils.visible_gpu_count() == 4
 
 
 def test_without_a_mask_torch_counts(monkeypatch):

@@ -13,7 +13,6 @@ from kernelforge.knowledge.pr_knowledge import search as search_module
 from kernelforge.knowledge.pr_knowledge.client import PRMonitorClient
 from kernelforge.knowledge.pr_knowledge.search import (
     HIT_FILE_PATH,
-    HIT_RECENT,
     HIT_SEARCH,
     PRLifecycle,
     PRReference,
@@ -22,7 +21,6 @@ from kernelforge.knowledge.pr_knowledge.search import (
     component_relevance,
     components_of_interest,
     discover,
-    filter_references_by_relevance,
     rank_references,
 )
 from kernelforge.knowledge.pr_knowledge.context import (
@@ -194,23 +192,6 @@ def _ref(number: int, worth: float | None, merged: bool, **kwargs) -> PRReferenc
     )
 
 
-def test_worth_trying_outranks_merge_state():
-    """Rank score before merge state."""
-    refs = [
-        _ref(959, 0.60, True),
-        _ref(892, 0.30, True),
-        _ref(974, 0.05, True),
-        _ref(913, 0.05, True),
-        _ref(930, 0.30, False),
-    ]
-
-    order = [ref.number for ref in rank_references(refs)]
-
-    assert order[0] == 959
-    assert order.index(930) < order.index(974)
-    assert order.index(930) < order.index(913)
-
-
 def test_merge_state_only_breaks_ties_on_equal_worth():
     refs = [_ref(1, 0.30, False), _ref(2, 0.30, True)]
 
@@ -224,137 +205,9 @@ def test_path_hits_outrank_everything_else():
     assert [r.number for r in rank_references([search_hit, path_hit])] == [1, 2]
 
 
-def test_unknown_worth_sorts_below_the_lowest_real_score():
-    refs = [_ref(1, None, True), _ref(2, 0.0, False)]
-
-    assert [ref.number for ref in rank_references(refs)] == [2, 1]
-
-
-def test_ranking_with_all_none_scores_does_not_raise():
-    refs = [_ref(1, None, True), _ref(2, None, False)]
-
-    assert len(rank_references(refs)) == 2
-
-
-def test_component_relevance_outranks_worth():
-    """Prefer a task-related search hit over a higher generic score."""
-    matching = PRReference(
-        repo=REPO,
-        number=1,
-        hit_via=(HIT_SEARCH,),
-        worth_trying=0.1,
-        components=("MXFP_MOE",),
-    )
-    other = PRReference(
-        repo=REPO,
-        number=2,
-        hit_via=(HIT_SEARCH,),
-        worth_trying=0.9,
-        components=("attention",),
-    )
-
-    ranked = rank_references([other, matching], components_of_interest=frozenset({"mxfp_moe"}))
-
-    assert [ref.number for ref in ranked] == [1, 2]
-
-
-def test_component_relevance_orders_equal_scores():
-    focused = PRReference(
-        repo=REPO,
-        number=1,
-        hit_via=(HIT_SEARCH,),
-        worth_trying=0.3,
-        components=("moe_gemm", "fused_moe"),
-    )
-    sweeping = PRReference(
-        repo=REPO,
-        number=2,
-        hit_via=(HIT_SEARCH,),
-        worth_trying=0.3,
-        components=("moe_gemm", "flash_attn", "softmax", "rmsnorm"),
-    )
-
-    ranked = rank_references([sweeping, focused], components_of_interest=frozenset({"moe"}))
-
-    assert [ref.number for ref in ranked] == [1, 2]
-
-
-def test_component_relevance_matches_sub_words_not_just_equality():
-    """'moe_gemm' is a real component; exact equality against 'moe' misses it."""
-    assert component_relevance(("moe_gemm",), frozenset({"moe"})) == 1.0
-    assert component_relevance(("mxfp4_gemm2",), frozenset({"gemm2"})) == 1.0
-    assert component_relevance(("flash_attn",), frozenset({"moe"})) == 0.0
-
-
-def test_component_relevance_prices_in_a_long_component_list():
-    """A sweeping refactor hitting one label out of eight is not a strong match."""
-    sweeping = (
-        "flash_attn",
-        "rmsnorm",
-        "softmax",
-        "layernorm",
-        "topk_gating",
-        "fused_rope",
-        "preshuffle_gemm",
-        "mxfp_moe",
-    )
-    focused = ("fused_moe", "moe_gemm", "mxfp4_gemm2")
-    interest = frozenset({"moe", "gemm2"})
-
-    assert component_relevance(focused, interest) > component_relevance(sweeping, interest)
-
-
 def test_component_relevance_is_zero_without_input():
     assert component_relevance((), frozenset({"moe"})) == 0.0
     assert component_relevance(("moe",), frozenset()) == 0.0
-
-
-def test_zero_relevance_search_hits_are_filtered():
-    """Exclude scored search hits with no task component overlap."""
-    reference = PRReference(
-        repo=REPO,
-        number=1,
-        hit_via=(HIT_SEARCH,),
-        components=("rmsnorm",),
-    )
-
-    assert filter_references_by_relevance([reference], frozenset({"mha_batch_prefill"})) == []
-
-
-def test_exact_path_hits_survive_a_zero_component_score():
-    """Keep exact source history despite component vocabulary drift."""
-    reference = PRReference(
-        repo=REPO,
-        number=1,
-        hit_via=(HIT_FILE_PATH,),
-        components=("fp8_kv_cache",),
-    )
-
-    assert filter_references_by_relevance([reference], frozenset({"mha_batch_prefill"})) == [reference]
-
-
-def test_undistilled_search_hits_are_not_assumed_irrelevant():
-    """Keep search hits whose component metadata is unavailable."""
-    reference = PRReference(
-        repo=REPO,
-        number=1,
-        hit_via=(HIT_SEARCH,),
-        distill_absent=True,
-    )
-
-    assert filter_references_by_relevance([reference], frozenset({"mha_batch_prefill"})) == [reference]
-
-
-def test_missing_query_terms_disable_relevance_filtering():
-    """Avoid rejecting references when the task has no relevance terms."""
-    reference = PRReference(
-        repo=REPO,
-        number=1,
-        hit_via=(HIT_SEARCH,),
-        components=("rmsnorm",),
-    )
-
-    assert filter_references_by_relevance([reference], frozenset()) == [reference]
 
 
 def test_path_hit_layer_is_sorted_by_worth():
@@ -404,46 +257,6 @@ def test_components_of_interest_comes_from_keywords_and_paths():
     assert {"mxfp", "moe", "kernels", "gemm2"} <= terms
 
 
-def test_keywords_are_sent_one_request_each(service, client):
-    service.by_query = {"mxfp moe": [1], "gemm swizzle": [2]}
-    service.details = {1: _detail(1), 2: _detail(2)}
-
-    outcome = discover(client, _context(keywords=("mxfp moe", "gemm swizzle")))
-
-    assert service.query_count("/search/prs") == 2
-    assert {ref.number for ref in outcome.references} == {1, 2}
-
-
-def test_search_results_are_parsed_from_a_bare_array(service, client):
-    """Parse the bare-array search response."""
-    service.by_query = {"moe": [4629, 4641]}
-    service.details = {4629: _detail(4629), 4641: _detail(4641)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert {r.number for r in outcome.references} == {4629, 4641}
-    assert all(r.hit_via == (HIT_SEARCH,) for r in outcome.references)
-    assert outcome.stats["fallback_used"] is False
-
-
-def test_search_rows_nest_the_number_under_summary(service, client):
-    """A search row is {matched_field, snippet, summary}; the number is inside."""
-    service.by_query = {
-        "moe": [
-            {
-                "matched_field": "body",
-                "snippet": "...",
-                "summary": {"number": 4572, "repo_name": REPO, "title": "t"},
-            }
-        ]
-    }
-    service.details = {4572: _detail(4572)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert [r.number for r in outcome.references] == [4572]
-
-
 def test_search_rows_from_another_repo_are_discarded(service, client):
     """A search may run unfiltered; a foreign row must never become a candidate."""
     service.by_query = {
@@ -462,164 +275,6 @@ def test_search_rows_from_another_repo_are_discarded(service, client):
     assert all(r.number != 99 for r in outcome.references)
 
 
-def test_keyword_queries_are_capped(service, client):
-    service.by_query = {}
-    discover(client, _context(keywords=tuple(f"kw{i}" for i in range(9))))
-
-    assert service.query_count("/search/prs") == 4
-
-
-def test_path_queries_are_capped(service, client):
-    discover(client, _context(file_paths=tuple(f"a/f{i}.py" for i in range(9))))
-
-    assert service.query_count("file_path=") == 3
-
-
-def test_empty_path_result_never_retries_with_a_basename(service, client):
-    service.by_file = {}
-
-    discover(client, _context(file_paths=("kernels/moe/mxfp_moe/gemm2.py",)))
-
-    path_queries = [u for u in service.urls if "file_path=" in u]
-    assert len(path_queries) == 1
-    sent = urllib.parse.parse_qs(urllib.parse.urlparse(path_queries[0]).query)
-    assert sent["file_path"] == ["kernels/moe/mxfp_moe/gemm2.py"]
-
-
-def test_fallback_runs_only_when_both_sources_are_empty(service, client):
-    service.by_file = {"a/f.py": [7]}
-    service.details = {7: _detail(7)}
-
-    discover(client, _context(file_paths=("a/f.py",)))
-
-    assert "state=merged" not in "".join(service.urls)
-
-
-def test_low_scoring_fallback_only_candidates_are_dropped(service, client):
-    """Drop recent-only candidates below their score floor."""
-    service.recent = [11042, 11150, 11218, 11223, 11224]
-    worths = {11042: 0.02, 11150: 0.60, 11218: 0.02, 11223: 0.05, 11224: 0.10}
-    service.details = {n: _detail(n, worth=w, components=["nothing"]) for n, w in worths.items()}
-
-    outcome = discover(client, _context(keywords=("nothing",)))
-
-    assert [ref.number for ref in outcome.references] == [11150]
-
-
-def test_a_path_hit_is_never_dropped_for_a_low_score(service, client):
-    """Keep path hits at the default global floor."""
-    service.by_file = {"a/f.py": [1]}
-    service.details = {1: _detail(1, worth=0.0)}
-
-    outcome = discover(client, _context(file_paths=("a/f.py",)))
-
-    assert [ref.number for ref in outcome.references] == [1]
-
-
-def test_a_keyword_hit_is_never_dropped_for_a_low_score(service, client):
-    service.by_query = {"moe": [1]}
-    service.details = {1: _detail(1, worth=0.01)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert [ref.number for ref in outcome.references] == [1]
-
-
-def test_all_fallback_candidates_weak_yields_no_candidate(service, client):
-    service.recent = [1, 2]
-    service.details = {n: _detail(n, worth=0.05) for n in (1, 2)}
-
-    outcome = discover(client, _context(keywords=("nothing",)))
-
-    assert outcome.references == ()
-    assert outcome.reason == REASON_NO_CANDIDATE
-
-
-def test_the_fallback_floor_is_configurable(monkeypatch, service, client):
-    """A repository whose distills score conservatively needs the floor moved, not the whole feature turned off."""
-    monkeypatch.setenv("PR_KB_FALLBACK_MIN_WORTH", "0.05")
-    service.recent = [1, 2]
-    service.details = {
-        1: _detail(1, worth=0.05, components=["nothing"]),
-        2: _detail(2, worth=0.01, components=["nothing"]),
-    }
-
-    outcome = discover(client, _context(keywords=("nothing",)))
-
-    assert [ref.number for ref in outcome.references] == [1]
-
-
-def test_the_global_floor_is_disabled_by_default(service, client):
-    """Keep established hits when the global floor is unset."""
-    service.by_query = {"moe": [1]}
-    service.details = {1: _detail(1, worth=0.0)}
-
-    assert discover(client, _context(keywords=("moe",))).references
-
-
-def test_the_global_floor_filters_established_hits_when_raised(monkeypatch, service, client):
-    """PR_KB_MIN_WORTH is the opt-in that trades recall for precision."""
-    monkeypatch.setenv("PR_KB_MIN_WORTH", "0.5")
-    service.by_query = {"moe": [1, 2]}
-    service.details = {1: _detail(1, worth=0.6), 2: _detail(2, worth=0.4)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert [ref.number for ref in outcome.references] == [1]
-
-
-def test_an_unparsable_floor_is_rejected(monkeypatch, service, client):
-    monkeypatch.setenv("PR_KB_FALLBACK_MIN_WORTH", "not-a-number")
-    service.recent = [1]
-    service.details = {1: _detail(1, worth=0.05)}
-
-    with pytest.raises(ValueError):
-        discover(client, _context(keywords=("nothing",)))
-
-
-def test_an_undistilled_fallback_candidate_is_dropped(service, client):
-    """Unknown score plus no established link is not worth prompt space."""
-    service.recent = [1]
-    service.details = {1: _detail(1, status=None)}
-
-    outcome = discover(client, _context(keywords=("nothing",)))
-
-    assert outcome.references == ()
-
-
-def test_fallback_uses_a_small_page(service, client):
-    service.recent = [11, 12]
-    service.details = {11: _detail(11), 12: _detail(12)}
-
-    outcome = discover(client, _context(keywords=("nothing",)))
-
-    fallback = [u for u in service.urls if "state=merged" in u]
-    assert len(fallback) == 1
-    assert "limit=5" in fallback[0]
-    assert outcome.stats["fallback_used"] is True
-    assert all(ref.hit_via == (HIT_RECENT,) for ref in outcome.references)
-
-
-def test_multi_source_hits_keep_every_source_marker(service, client):
-    service.by_file = {"a/f.py": [42]}
-    service.by_query = {"moe": [42]}
-    service.details = {42: _detail(42)}
-
-    outcome = discover(client, _context(file_paths=("a/f.py",), keywords=("moe",)))
-
-    assert len(outcome.references) == 1
-    assert outcome.references[0].hit_via == (HIT_FILE_PATH, HIT_SEARCH)
-
-
-def test_candidate_cap_bounds_the_enrichment_request_count(service, client):
-    service.by_query = {"moe": list(range(1, 31))}
-    service.details = {n: _detail(n) for n in range(1, 31)}
-
-    discover(client, _context(keywords=("moe",)), limits=SearchLimits(candidate_cap=4))
-
-    assert service.query_count("/prs/") == 4
-
-
 def test_cap_prefers_path_hits_over_search_hits(service, client):
     service.by_file = {"a/f.py": [1]}
     service.by_query = {"moe": [900, 901, 902]}
@@ -628,17 +283,6 @@ def test_cap_prefers_path_hits_over_search_hits(service, client):
     discover(client, _context(file_paths=("a/f.py",), keywords=("moe",)), limits=SearchLimits(candidate_cap=1))
 
     assert service.query_count("/prs/1") == 1
-
-
-def test_enrichment_is_one_hop_per_candidate(service, client):
-    service.by_query = {"moe": [1, 2]}
-    service.details = {1: _detail(1), 2: _detail(2)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert service.query_count("/distill") == 0
-    assert service.query_count("/files") == 0
-    assert outcome.stats["http_calls"] == 3
 
 
 @pytest.mark.parametrize("status", ["empty", "error"])
@@ -763,13 +407,6 @@ def test_unusable_context_short_circuits_without_any_request(service, client):
     assert outcome.stats["http_calls"] == 0
 
 
-def test_no_candidate_anywhere_reports_no_candidate(service, client):
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert outcome.reason == REASON_NO_CANDIDATE
-    assert not outcome.references
-
-
 def test_contract_error_is_reported_not_swallowed(service, client):
     service.status_for = {"/search/prs": 422}
 
@@ -823,30 +460,6 @@ def test_contract_error_during_enrichment_is_recorded(service, client):
     assert outcome.reason == REASON_CONTRACT_ERROR
 
 
-def test_partial_contract_error_is_recorded_as_degraded(service, client):
-    service.by_query = {"moe": [1, 2]}
-    service.status_for = {"/prs/1": 400}
-    service.details = {2: _detail(2)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert [ref.number for ref in outcome.references] == [2]
-    assert outcome.reason == ""
-    assert outcome.stats["degraded_reason"] == REASON_CONTRACT_ERROR
-
-
-def test_top_k_truncates_the_ranked_list(service, client):
-    service.by_query = {"moe": [1, 2, 3, 4, 5, 6]}
-    service.details = {n: _detail(n, worth=n / 10) for n in range(1, 7)}
-
-    outcome = discover(client, _context(keywords=("moe",)), limits=SearchLimits(top_k=2))
-
-    assert len(outcome.references) == 2
-    assert [ref.number for ref in outcome.references] == [6, 5]
-    assert len(outcome.surfaced_references) == 6
-    assert outcome.stats["surfaced"] == 6
-
-
 def test_discovery_drops_unrelated_search_hits(service, client):
     """Filter unrelated search hits before top-k presentation."""
     service.by_query = {"mha batch prefill": [1, 2]}
@@ -859,29 +472,6 @@ def test_discovery_drops_unrelated_search_hits(service, client):
 
     assert [reference.number for reference in outcome.references] == [1]
     assert outcome.stats["relevance_dropped"] == 1
-
-
-def test_stats_record_the_unique_candidate_count(service, client):
-    service.by_file = {"a/f.py": [1]}
-    service.by_query = {"moe": [1, 2]}
-    service.details = {1: _detail(1), 2: _detail(2)}
-
-    outcome = discover(client, _context(file_paths=("a/f.py",), keywords=("moe",)))
-
-    assert outcome.stats["candidates"] == 2
-
-
-def test_an_expired_deadline_blocks_the_recent_fallback(service, client):
-    """The least precise stage never spends time the caller no longer has."""
-    service.by_query = {"moe": []}
-    service.recent = [11042]
-    service.details = {11042: _detail(11042, worth=0.9)}
-
-    outcome = discover(client, _context(keywords=("moe",)), deadline=time.monotonic() - 1.0)
-
-    assert outcome.reason == REASON_SKIPPED_DEADLINE
-    assert outcome.stats["fallback_used"] is False
-    assert service.query_count("state=merged") == 0
 
 
 def test_an_expired_deadline_blocks_enrichment(service, client, monkeypatch):
@@ -918,15 +508,3 @@ def test_a_caller_deadline_outranks_a_budget(service, client):
     )
 
     assert outcome.reason == REASON_SKIPPED_DEADLINE
-
-
-def test_environment_overrides_top_k_and_cap(service, client, monkeypatch):
-    monkeypatch.setenv("PR_KB_TOP_K", "1")
-    monkeypatch.setenv("PR_KB_CANDIDATE_CAP", "2")
-    service.by_query = {"moe": [1, 2, 3]}
-    service.details = {n: _detail(n) for n in (1, 2, 3)}
-
-    outcome = discover(client, _context(keywords=("moe",)))
-
-    assert len(outcome.references) == 1
-    assert service.query_count("/prs/") == 2

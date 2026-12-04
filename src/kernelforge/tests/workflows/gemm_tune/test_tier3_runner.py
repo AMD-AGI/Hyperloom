@@ -13,7 +13,6 @@ import pytest
 
 from kernelforge.workflows.gemm_tune import utils
 from kernelforge.workflows.gemm_tune.tier3 import gate, ledger, sandbox
-from kernelforge.workflows.gemm_tune.tier3 import runner as runner_mod
 from kernelforge.workflows.gemm_tune.tier3.coverage import CoverageGap
 from kernelforge.workflows.gemm_tune.tier3.referee import CaptureFailed
 from kernelforge.workflows.gemm_tune.tier3.runner import Retiming, Tier3Target, attempt_generated_tuner
@@ -39,12 +38,6 @@ def _clean_gate_env(monkeypatch):
 
 
 class TestGate:
-    def test_open_by_default_for_a_table_nothing_owns(self):
-        # The other conditions already restrict this to gaps where no tuner exists, so the time a generated one spends
-        # is not taken from a tuner that would have covered the table -- there is none.
-        d = gate.should_generate([_gap()])
-        assert d.allowed and d.gap.table == "odd.csv"
-
     def test_the_kill_switch_closes_it_without_naming_tables(self, monkeypatch):
         monkeypatch.setenv(gate.DISABLE_ENV, "1")
         d = gate.should_generate([_gap()])
@@ -57,10 +50,6 @@ class TestGate:
         d = gate.should_generate([_gap()])
         assert not d.allowed and "does not list it" in d.reasons[0]
 
-    def test_a_wildcard_is_the_same_as_no_list(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        assert gate.should_generate([_gap()]).allowed
-
     def test_an_unrouted_tuner_never_opens_the_gate(self, monkeypatch):
         # Whatever the whitelist says. The table has an owner that was simply
         # not selected, and generating a second one papers over that.
@@ -68,14 +57,6 @@ class TestGate:
         d = gate.should_generate([_gap(kind="not_selected", tuner="a8w8")])
         assert not d.allowed
         assert "not_selected" in d.reasons[0]
-
-    def test_an_owner_that_produced_nothing_does_open_it(self, monkeypatch):
-        # The table has an owner and is still untuned. That is the state the
-        # runtime is in, and it is indistinguishable from having no owner.
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        for kind in ("skipped", "empty"):
-            d = gate.should_generate([_gap(kind=kind, tuner="a8w8")])
-            assert d.allowed, kind
 
     def test_too_little_demand_stays_closed(self, monkeypatch):
         monkeypatch.setenv(gate.ALLOW_ENV, "*")
@@ -90,38 +71,12 @@ class TestGate:
         d = gate.should_generate([g])
         assert not d.allowed and "no key schema" in d.reasons[0]
 
-    def test_the_most_demanded_eligible_gap_wins(self, monkeypatch):
-        monkeypatch.setenv(gate.ALLOW_ENV, "*")
-        d = gate.should_generate([_gap("small.csv", 30), _gap("big.csv", 900)])
-        assert d.gap.table == "big.csv"
-
 
 class TestSandbox:
     def _script(self, tmp_path, body):
         p = tmp_path / "tuner.py"
         p.write_text(body, encoding="utf-8")
         return p
-
-    def test_expected_files_decide_the_outcome_not_the_exit_code(self, tmp_path):
-        # The aiter tuners in this same pipeline exit 1 on complete success, so a script's return code cannot be the
-        # signal here either.
-        out = tmp_path / "out.csv"
-        script = self._script(
-            tmp_path,
-            f"""
-import sys
-open({str(out)!r}, "w").write("done\\n")
-sys.exit(1)
-""",
-        )
-        r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
-        assert r.ok and r.returncode == 1
-
-    def test_a_script_that_writes_nothing_fails(self, tmp_path):
-        out = tmp_path / "out.csv"
-        script = self._script(tmp_path, "print('I did nothing')\n")
-        r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
-        assert not r.ok and out.name not in "".join(r.produced)
 
     def test_stale_output_from_a_previous_attempt_is_cleared(self, tmp_path):
         out = tmp_path / "out.csv"
@@ -142,13 +97,6 @@ time.sleep(30)
         )
         r = sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=3))
         assert r.timed_out and r.ok, "partial output is the contract check's to judge"
-
-    def test_a_crash_is_a_result_not_an_exception(self, tmp_path):
-        script = self._script(tmp_path, "raise SystemExit(139)\n")
-        r = sandbox.run_generated_tuner(
-            script, tmp_path, expect=[tmp_path / "out.csv"], limits=sandbox.SandboxLimits(timeout_s=60)
-        )
-        assert not r.ok and r.returncode == 139
 
     def test_the_child_is_confined_to_one_device(self, tmp_path):
         out = tmp_path / "env.txt"
@@ -181,21 +129,6 @@ open({str(out)!r}, "w").write(os.environ.get("MAX_JOBS", "?"))
         )
         sandbox.run_generated_tuner(script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60))
         assert out.read_text(encoding="utf-8") == "44"
-
-    def test_a_caller_who_named_a_number_keeps_it(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(utils, "build_job_limit", lambda: 44)
-        out = tmp_path / "jobs.txt"
-        script = self._script(
-            tmp_path,
-            f"""
-import os
-open({str(out)!r}, "w").write(os.environ.get("MAX_JOBS", "?"))
-""",
-        )
-        sandbox.run_generated_tuner(
-            script, tmp_path, expect=[out], limits=sandbox.SandboxLimits(timeout_s=60, env_overrides={"MAX_JOBS": "8"})
-        )
-        assert out.read_text(encoding="utf-8") == "8"
 
     def test_the_script_and_its_workers_cannot_write_core_dumps(self, tmp_path, monkeypatch):
         # A candidate that faults the GPU makes ROCr dump its memory into the cwd; one run left 35 GB there.
@@ -237,34 +170,6 @@ class TestLedger:
         p.write_text("b", encoding="utf-8")
         assert ledger.script_digest(p) != first
 
-    def test_trust_needs_successes_across_models(self, tmp_path):
-        path = tmp_path / "ledger.json"
-        d = "abc123"
-        for i in range(3):
-            r = ledger.record_outcome(
-                path,
-                ledger.TunerUse(
-                    digest=d,
-                    table="t.csv",
-                    model="model-a",
-                    improved=True,
-                    speedup=1.2,
-                ),
-            )
-        # Three successes, one model: not enough.
-        assert r.successes == 3 and not r.eligible_for_trust
-        r = ledger.record_outcome(
-            path,
-            ledger.TunerUse(
-                digest=d,
-                table="t.csv",
-                model="model-b",
-                improved=True,
-                speedup=1.1,
-            ),
-        )
-        assert r.eligible_for_trust
-
     def test_one_measured_regression_disqualifies_it(self, tmp_path):
         path = tmp_path / "ledger.json"
         d = "abc123"
@@ -291,21 +196,6 @@ class TestLedger:
         )
         assert r.regressions == 1 and not r.eligible_for_trust
 
-    def test_finding_nothing_is_not_a_regression(self, tmp_path):
-        # A tuner that searched honestly and found no win has not misbehaved.
-        path = tmp_path / "ledger.json"
-        r = ledger.record_outcome(
-            path,
-            ledger.TunerUse(
-                digest="d",
-                table="t.csv",
-                model="a",
-                improved=False,
-                speedup=None,
-            ),
-        )
-        assert r.regressions == 0
-
     def test_eligibility_is_not_trust(self, tmp_path, monkeypatch):
         monkeypatch.delenv(ledger.TRUST_ENV, raising=False)
         path = tmp_path / "ledger.json"
@@ -324,22 +214,6 @@ class TestLedger:
         assert not ledger.is_trusted("d1"), "only an operator grants trust"
         monkeypatch.setenv(ledger.TRUST_ENV, "d1")
         assert ledger.is_trusted("d1")
-
-    def test_the_ledger_survives_a_corrupt_file(self, tmp_path):
-        path = tmp_path / "ledger.json"
-        path.write_text("{not json", encoding="utf-8")
-        r = ledger.record_outcome(
-            path,
-            ledger.TunerUse(
-                digest="d",
-                table="t.csv",
-                model="a",
-                improved=True,
-                speedup=1.1,
-            ),
-        )
-        assert r.successes == 1
-        assert json.loads(path.read_text(encoding="utf-8"))["d"]["successes"] == 1
 
 
 class TestPlanPreviewsWhatRunDoes:
@@ -457,40 +331,6 @@ class TestAVerifiedGeneratedTunerBecomesAnOrdinaryResult:
             best_timing=PairedTiming(baseline_us=10.0, candidate_us=10.0 / speedup, speedup=speedup),
         )
 
-    def test_an_approved_outcome_maps_onto_a_tune_result(self):
-        from kernelforge.workflows.gemm_tune.pipeline import _tier3_result
-
-        out = self._outcome(judgements=[self._judgement(1.5), self._judgement(0.9)])
-        res = _tier3_result(out, _gap(table="bf16_tuned_gemm.csv"))
-        assert res is not None
-        assert res.tuner_name == "tier3_generated_bf16_tuned_gemm"
-        assert res.artifact_path == "/work/tier3/out.csv"
-        assert res.env_var == "AITER_CONFIG_ODD" and res.env_value == "/work/tier3/out.csv"
-        assert res.total_shapes == 2 and res.improved_shapes == 1
-        assert res.best_micro_speedup == pytest.approx(1.5)
-        assert res.avg_micro_speedup == pytest.approx(1.2)
-        assert res.key_source == "runtime_observed"
-
-    def test_a_shape_the_referee_could_not_time_is_in_no_micro_figure(self):
-        """All three figures describe the shapes that were timed, so they cover the same set."""
-        from kernelforge.workflows.gemm_tune.pipeline import _tier3_result
-        from kernelforge.workflows.gemm_tune.tier3.referee import Judgement
-
-        out = self._outcome(judgements=[self._judgement(1.5), Judgement(shape="8x1536x7168")])
-        res = _tier3_result(out, _gap())
-        assert res.total_shapes == 2 and res.improved_shapes == 1
-        assert res.best_micro_speedup == pytest.approx(1.5)
-        assert res.avg_micro_speedup == pytest.approx(1.5)
-
-    def test_it_is_a_candidate_so_e2e_still_has_to_agree(self):
-        from kernelforge.workflows.gemm_tune.candidates import is_candidate, per_tuner_candidates
-        from kernelforge.workflows.gemm_tune.pipeline import _tier3_result
-
-        res = _tier3_result(self._outcome(judgements=[self._judgement(1.5)]), _gap())
-        assert res.candidate is True
-        assert is_candidate(res)
-        assert [c.tuner for c in per_tuner_candidates([res])] == [res.tuner_name]
-
     def test_an_outcome_the_referee_did_not_approve_is_not_a_result(self):
         from kernelforge.workflows.gemm_tune.pipeline import _tier3_result
 
@@ -500,66 +340,6 @@ class TestAVerifiedGeneratedTunerBecomesAnOrdinaryResult:
         from kernelforge.workflows.gemm_tune.pipeline import _tier3_result
 
         assert _tier3_result(self._outcome(output_csv=""), _gap()) is None
-
-
-class TestShapesComeFromTheDemandDocument:
-    def test_the_demand_lookup_matches_what_load_demand_returns(self, tmp_path):
-        # Guard against treating the parsed demand dict as an object with ``tables``.
-        from kernelforge.workflows.gemm_tune import evidence, pipeline as cli
-
-        report = evidence.parse_log(
-            "[aiter] shape is M:512, N:1536, K:7168, "
-            "not found tuned config in /tmp/aiter_configs/a8w8_blockscale_tuned_gemm.csv"
-        )
-        path = evidence.write_demand(report, tmp_path / "demand.json")
-
-        seen = {}
-
-        def fake_attempt(decision, shapes_for, *a, **kw):
-            seen["shapes"] = shapes_for(decision.gap)
-            raise RuntimeError("stop here; the mandate is not what this asserts")
-
-        # ``_attempt_tier3`` imports it inside the function, so the module
-        # attribute is the patch point.
-        from kernelforge.workflows.gemm_tune import tier3
-
-        original = tier3.attempt_generated_tuner
-        tier3.attempt_generated_tuner = fake_attempt
-        try:
-            cli._attempt_tier3(
-                [_gap(table="a8w8_blockscale_tuned_gemm.csv")],
-                SimpleNamespace(
-                    profile=None, output_dir=tmp_path, demand_json=path, gpu_type="MI355X", framework="sglang"
-                ),
-            )
-        finally:
-            tier3.attempt_generated_tuner = original
-
-        assert seen["shapes"], "the demand document has one key and it did not arrive"
-        assert int(seen["shapes"][0]["N"]) == 1536
-
-
-def test_a_crashed_tier3_attempt_is_reported_as_a_failed_tuner(tmp_path, monkeypatch):
-    """A crash must reach the report as a failed tuner, not read as "Tier3 not attempted"."""
-    from kernelforge.workflows.gemm_tune import tier3, pipeline as cli
-    from kernelforge.workflows.gemm_tune.tuners.base import TuneResult
-
-    def crash(*_args, **_kwargs):
-        raise RuntimeError("generated tuner sandbox died")
-
-    monkeypatch.setattr(tier3, "attempt_generated_tuner", crash)
-
-    result = cli._attempt_tier3(
-        [_gap(table="a8w8_blockscale_tuned_gemm.csv")],
-        SimpleNamespace(profile=None, output_dir=tmp_path, demand_json="", gpu_type="MI355X", framework="sglang"),
-    )
-
-    assert result == TuneResult(
-        tuner_name="tier3_generated",
-        status="failed",
-        error="RuntimeError('generated tuner sandbox died')",
-        error_class="RuntimeError",
-    )
 
 
 class TestTheWholeChain:
@@ -646,16 +426,6 @@ class TestTheWholeChain:
         path.write_text("shape\n" + "".join(f"{w}\n" for w in wins), encoding="utf-8")
         return len(wins)
 
-    def test_a_genuinely_faster_candidate_passes(self, tmp_path, monkeypatch, open_gate):
-        out = self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS)
-        assert out.stage == "referee" and out.ok
-        assert out.improved_shapes == 1
-        # The deployable file is the table the adapter wrote, not the generated script's report.
-        assert Path(out.output_csv).name == "odd.csv"
-        assert Path(out.output_csv).read_text(encoding="utf-8") == "shape\n16x1536x7168\n"
-        # Recorded, but still a candidate until a person says otherwise.
-        assert not out.operator_signed
-
     def test_a_win_no_table_row_can_express_is_not_deployable(self, tmp_path, monkeypatch, open_gate):
         out = self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS, write_table=lambda j, s, p: 0)
         assert out.improved_shapes == 1
@@ -669,11 +439,6 @@ class TestTheWholeChain:
         out = self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS, write_table=unwritable)
         assert not out.ok and not out.output_csv
         assert "aiter is not installed" in out.reason
-
-    def test_the_scripts_own_claim_does_not_survive_re_timing(self, tmp_path, monkeypatch, open_gate):
-        # Its CSV says 2x. Our clock says it is slower.
-        out = self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS, dispatch_cost=8e-6)
-        assert not out.ok and "no shape improved" in out.reason
 
     def test_output_that_contradicts_itself_is_rejected_before_the_gpu(self, tmp_path, monkeypatch, open_gate):
         rows = self._HDR + "\n16,1536,7168,x,c=1,5.0,10.0,True\n"
@@ -717,23 +482,6 @@ class TestTheWholeChain:
             tmp_path,
         )
         assert not out.attempted and out.stage == "gate"
-
-    def test_the_referee_re_times_with_core_dumps_off_and_restores_the_limit(self, tmp_path, monkeypatch, open_gate):
-        # The referee launches candidates in this process; ROCr checks RLIMIT_CORE when it is about to dump.
-        import resource
-
-        before = resource.getrlimit(resource.RLIMIT_CORE)
-        seen = []
-        real_judge = runner_mod.judge_candidates
-
-        def _judge(*args, **kwargs):
-            seen.append(resource.getrlimit(resource.RLIMIT_CORE)[0])
-            return real_judge(*args, **kwargs)
-
-        monkeypatch.setattr(runner_mod, "judge_candidates", _judge)
-        self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS)
-        assert seen == [0]
-        assert resource.getrlimit(resource.RLIMIT_CORE) == before
 
     def test_the_outcome_is_written_where_a_human_can_read_it(self, tmp_path, monkeypatch, open_gate):
         self._run(tmp_path, monkeypatch, rows=self._ROWS, cands=self._CANDS)

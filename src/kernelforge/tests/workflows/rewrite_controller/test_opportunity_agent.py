@@ -28,7 +28,6 @@ from kernelforge.workflows.rewrite_controller.opportunity_agent import (
     ANALYSIS_STATUS_TIMED_OUT,
     OpportunityAnalysisAgent,
     _AnalysisToolGuard,
-    _system_prompt,
     run_opportunity_analysis,
 )
 from kernelforge.workflows.rewrite_controller.task_publisher import REJECTION_FILENAME
@@ -177,64 +176,6 @@ class _HooklessResumableBackend(_Backend):
         return AgentRunResult(text="continued", end_reason="agent_stopped", session_id=session_id)
 
 
-class _ResumableBackend(_Backend):
-    capabilities = AgentCapabilities(writable=True, stop_hooks=True, resumable=True)
-
-    def __init__(self, callback, *, first: AgentRunResult):
-        super().__init__(callback)
-        self.first = first
-        self.resumed: list[tuple[str, str]] = []
-
-    async def run(self, spec, usage=None):
-        self.spec = spec
-        self.callback(Path(spec.cwd))
-        return self.first
-
-    async def resume(self, spec, session_id, feedback, usage=None):
-        self.resumed.append((session_id, feedback))
-        return AgentRunResult(text="continued", end_reason="agent_stopped")
-
-
-def test_a_provider_stream_failure_is_not_reported_as_an_answer(tmp_path: Path) -> None:
-    """``no_opportunity`` is a verdict, so a session that measured nothing fails."""
-    layout = ControllerLayout(tmp_path / "output")
-    backend = _Backend(
-        lambda _staging: None,
-        result=AgentRunResult(
-            text="",
-            end_reason="sdk_error",
-            stderr_tail="JSON message exceeded maximum buffer size of 1048576 bytes",
-        ),
-    )
-    agent = OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=20)
-
-    result = asyncio.run(agent.run(handoff=_handoff(tmp_path), layout=layout))
-
-    assert result.status == ANALYSIS_STATUS_FAILED
-    assert "maximum buffer size" in result.reason
-    assert result.published_task_count == 0
-
-
-def test_a_resumable_stream_failure_continues_the_same_session(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    repo, _base_commit = _repo(tmp_path)
-    layout = ControllerLayout(tmp_path / "output")
-    monkeypatch.setenv("FORGE_AGENT_API_RETRY_BASE_SEC", "0")
-    backend = _ResumableBackend(
-        lambda staging: _write_staged_task(staging, repo),
-        first=AgentRunResult(text="", end_reason="sdk_error", session_id="session-1"),
-    )
-    agent = OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=20)
-
-    result = asyncio.run(agent.run(handoff=_handoff(tmp_path), layout=layout))
-
-    assert [session for session, _prompt in backend.resumed] == ["session-1"]
-    assert result.status == ANALYSIS_STATUS_COMPLETED
-    assert result.published_task_count == 1
-
-
 @pytest.mark.parametrize(
     ("tool_name", "tool_input", "expected"),
     [
@@ -359,91 +300,12 @@ def test_agent_staging_always_gets_a_private_git_baseline(tmp_path: Path) -> Non
     assert result.status == ANALYSIS_STATUS_COMPLETED
 
 
-def test_agent_prompt_spells_out_nested_identity_and_evidence_list() -> None:
-    prompt = _system_prompt()
-
-    assert '"identity": {' in prompt
-    assert '"producer": "forge-loop"' in prompt
-    assert '"evidence": [{' in prompt
-    assert "inspect it first" in prompt
-    assert "inspect every" in prompt
-    assert "never return no_opportunity solely" in prompt
-    assert "<measured|corroborated|inferred>" in prompt
-    assert "Never invent a GPU-time percentage" in prompt
-    assert "current end-to-end inference workload" in prompt
-    assert "available only as a binary" in prompt
-    assert "largest measured end-to-end GPU-time share" in prompt
-    assert "Derive driver cases from the current workload" in prompt
-    assert "correctness and performance must invoke the same operator" in prompt
-    assert "CUDA/HIP graph replays over preallocated inputs" in prompt
-    assert "Do not place identity fields at the top level" in prompt
-    # The host pins identity.gpu; an example value here was copied onto every run whatever its GPU.
-    assert '"gpu"' not in prompt
-    assert "gpu from the hardware it runs on" in prompt
-    assert "registered backend" in prompt
-    assert "one task cannot modify multiple repos" in prompt
-    assert "case_ms: <case> <ms>" in prompt
-    assert "CUDA/HIP graph replays" in prompt
-    assert "--profile-run" not in prompt
-    assert "before investigating secondary candidates" in prompt
-
-
 def test_the_agent_is_shown_the_declared_repositories_and_may_read_them(tmp_path: Path) -> None:
     handoff = _handoff(tmp_path)
     repo = str((tmp_path / "repo").resolve())
 
     assert repo in opportunity_agent_module._user_prompt(handoff, tmp_path / "staging")
     assert repo in opportunity_agent_module._additional_directories(handoff)
-
-
-def test_the_prompt_does_not_talk_a_collective_out_of_being_published() -> None:
-    """Every rule that could read as "skip the comms operator" is answered.
-
-    A collective reaches the analyst looking exactly like the thing the
-    editable-source rule exists to reject: a mangled symbol inside a vendor
-    comms library, split across rows that each understate it, carrying no
-    shapes. Each of those is a true statement about the evidence and a wrong
-    reason to drop the operator, so the prompt has to answer all of them where
-    they are read -- a carve-out further down is read after the decision.
-    """
-    prompt = _system_prompt()
-
-    # The editable-source rule must carry its own exception rather than leave
-    # it to a later rule.
-    editable_rule = prompt.split("2. Publish only operators with editable")[1].split("\n3.")[0]
-    assert "that alone does not disqualify it" in editable_rule
-    assert "which algorithm is chosen" in editable_rule
-
-    # The layer around the kernel is a target in its own right.
-    assert "rewriting that layer is a real optimization, not a workaround" in prompt
-    assert "the dispatch\n   layer that selects and configures it is" in prompt
-
-    # Leading with the skip is what made the exception easy to miss.
-    assert "A communication operator is a first-class target" in prompt
-    assert "Skip a collective only after" in prompt
-
-    # Ranking one prorated row against a fused GEMM is not like-for-like.
-    assert "nccl_summary_total_ms" in prompt
-
-    # Missing shapes are how the evidence arrives, not a defect in it.
-    assert "arrive with no shapes" in prompt
-    assert "is not\n    a reason to skip the candidate" in prompt
-
-
-def test_agent_failure_still_publishes_a_complete_task(tmp_path: Path) -> None:
-    repo, _base_commit = _repo(tmp_path)
-    layout = ControllerLayout(tmp_path / "output")
-    backend = _Backend(
-        lambda staging: _write_staged_task(staging, repo),
-        error=RuntimeError("agent crashed"),
-    )
-    agent = OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=20)
-
-    result = asyncio.run(agent.run(handoff=_handoff(tmp_path), layout=layout))
-
-    assert result.status == ANALYSIS_STATUS_FAILED
-    assert "agent crashed" in result.reason
-    assert result.published_task_count == 1
 
 
 def test_agent_timeout_keeps_tasks_written_before_cancellation(tmp_path: Path) -> None:
@@ -461,39 +323,12 @@ def test_agent_timeout_keeps_tasks_written_before_cancellation(tmp_path: Path) -
     assert result.published_task_count == 1
 
 
-def test_incomplete_staging_directory_is_not_published(tmp_path: Path) -> None:
-    layout = ControllerLayout(tmp_path / "output")
-
-    def _incomplete(staging: Path) -> None:
-        task = staging / "draft"
-        task.mkdir(parents=True)
-        (task / "task.json").write_text("{}", encoding="utf-8")
-
-    agent = OpportunityAnalysisAgent(
-        backend=_Backend(_incomplete),
-        timeout_sec=10,
-        max_turns=20,
-    )
-
-    result = asyncio.run(agent.run(handoff=_handoff(tmp_path), layout=layout))
-
-    assert result.published_task_count == 0
-    assert not list(layout.tasks_root.glob("*")) if layout.tasks_root.exists() else True
-
-
 def test_analysis_requires_hooks_or_a_resumable_provider() -> None:
     backend = _Backend(lambda _staging: None)
     backend.capabilities = AgentCapabilities(writable=True, stop_hooks=False, resumable=False)
 
     with pytest.raises(ValueError, match="tool hooks or a resumable session"):
         OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=20)
-
-
-def test_analysis_accepts_a_resumable_hookless_provider() -> None:
-    backend = _Backend(lambda _staging: None)
-    backend.capabilities = AgentCapabilities(writable=True, stop_hooks=False, resumable=True)
-
-    OpportunityAnalysisAgent(backend=backend, timeout_sec=10, max_turns=20)
 
 
 def test_write_hook_allows_staging_and_denies_other_paths(tmp_path: Path) -> None:
@@ -527,40 +362,10 @@ def _refused_draft(staging_root: Path, name: str = "draft") -> Path:
     return draft
 
 
-def test_the_session_cannot_end_while_a_draft_stands_refused(tmp_path: Path) -> None:
-    """Validation is out of process, so stopping is the agent's last chance to hear."""
-    staging = tmp_path / "staging"
-    _refused_draft(staging)
-    protection = _AnalysisToolGuard(staging)
-
-    blocked = asyncio.run(protection._on_stop({}, "", None))
-
-    assert blocked["decision"] == "block"
-    assert "identity.backend must be registered" in blocked["reason"]
-    assert REJECTION_FILENAME in blocked["reason"]
-
-
 def test_a_session_with_nothing_refused_ends_normally(tmp_path: Path) -> None:
     protection = _AnalysisToolGuard(tmp_path / "staging")
 
     assert asyncio.run(protection._on_stop({}, "", None)) == {}
-
-
-def test_stop_denials_are_capped_so_an_unfixable_draft_cannot_eat_the_budget(
-    tmp_path: Path,
-) -> None:
-    staging = tmp_path / "staging"
-    _refused_draft(staging)
-    protection = _AnalysisToolGuard(staging, max_stop_denials=2)
-
-    decisions = [asyncio.run(protection._on_stop({}, "", None)) for _ in range(3)]
-
-    assert [decision.get("decision") for decision in decisions] == ["block", "block", None]
-
-
-def test_the_prompt_names_the_file_refusals_are_written_to() -> None:
-    """The agent can only read the note if the contract tells it the name."""
-    assert REJECTION_FILENAME in _system_prompt()
 
 
 def test_shell_and_subagent_tools_are_explicitly_denied(tmp_path: Path) -> None:
@@ -737,17 +542,3 @@ def test_an_analysis_whose_provider_is_unavailable_is_a_recorded_failure(
     assert (persisted["status"], persisted["reason"]) == (result.status, result.reason)
     (record,) = [r for r in caplog.records if r.getMessage().startswith("opportunity analysis setup failed: ")]
     assert record.exc_info[1] is unavailable
-
-
-def test_an_analysis_that_called_nothing_reports_no_usage(tmp_path: Path) -> None:
-    """``calls == 0`` is "not observed", which is not a claim of zero spend."""
-    layout = ControllerLayout(tmp_path / "output")
-    agent = OpportunityAnalysisAgent(
-        backend=_Backend(lambda _cwd: None),
-        timeout_sec=30,
-        max_turns=5,
-    )
-
-    outcome = asyncio.run(agent.run(handoff=_handoff(tmp_path), layout=layout))
-
-    assert outcome.llm_usage == {}

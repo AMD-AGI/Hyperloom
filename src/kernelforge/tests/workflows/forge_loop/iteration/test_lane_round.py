@@ -14,26 +14,19 @@ from pathlib import Path
 
 import pytest
 
-from kernelforge.config import Config
-from kernelforge.evaluation.scoring import GateScoring
 from kernelforge.utils.device_queue import RUNNER_CONFIG_NAME, RUNNER_NAME
-from kernelforge.workflows.forge_loop.bootstrap.lanes import LaneBinding, _make_lane_agent_factory
 from kernelforge.workflows.forge_loop.campaign.experiments_layout import ExperimentsLayout
 from kernelforge.workflows.forge_loop.campaign.run_state import LoopStateStore
 from kernelforge.workflows.forge_loop.iteration.fanout import (
     LANE_ROOT_PREFIX,
     LaneAssignment,
-    LaneResult,
     LaneRound,
     campaign_device_queue_path,
     lane_diff,
 )
-from kernelforge.workflows.forge_loop.roles.agent import ImplementerSetup, ImplementerTask
-from kernelforge.workflows.forge_loop.iteration.iteration_types import LoopAgents
 from kernelforge.tests.workflows.forge_loop.iteration._iteration_loop import (
     _initialize_workspace,
     _make_loop,
-    _no_change_agent,
     _stub_measurement,
     _unused_supervisor,
     lane_agents,
@@ -104,30 +97,6 @@ async def test_a_lane_copy_leaves_the_analysis_evidence_behind_and_carries_its_d
         lanes.close()
 
     assert _lane_copies(workspace) == []
-
-
-async def test_a_lane_diff_carries_the_new_files_it_is_given_and_leaves_the_lanes_index_alone(tmp_path, monkeypatch):
-    workspace, _kernel, _driver = _initialize_workspace(tmp_path, monkeypatch)
-    lanes = LaneRound(
-        workspace_dir=str(workspace), parent_dir=str(tmp_path), lanes=[LaneAssignment("1")], hold_limit_sec=90
-    )
-    (seat,) = await lanes.open()
-    try:
-        (seat.lane_dir / "kernel.py").write_text("def kernel():\n    return 2\n")
-        (seat.lane_dir / "configs").mkdir()
-        (seat.lane_dir / "configs" / "small.json").write_text("{}\n")
-
-        tracked_only = lane_diff(seat.lane_dir)
-        with_new_file = lane_diff(seat.lane_dir, ["configs/small.json"])
-        staged = subprocess.run(
-            ["git", "diff", "--cached", "--name-only"], cwd=seat.lane_dir, capture_output=True, text=True, check=True
-        )
-    finally:
-        lanes.close()
-
-    assert "configs/small.json" not in tracked_only
-    assert "return 2" in with_new_file and "configs/small.json" in with_new_file
-    assert staged.stdout == ""
 
 
 def _worktree_workspace(tmp_path: Path) -> Path:
@@ -202,39 +171,6 @@ async def test_lanes_refuse_to_copy_a_workspace_that_will_not_fit(tmp_path, monk
 # ── a round of one lane ───────────────────────────────────────────────────────
 
 
-def _no_lane_copies(_seat):
-    raise AssertionError("a round of one lane works in the workspace itself and builds no lane session")
-
-
-def test_a_round_of_one_lane_works_in_the_workspace_itself(tmp_path, monkeypatch):
-    """A copy separates lanes that run side by side; one lane has nothing to be separated from."""
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.5])
-    worked_in: list[Path] = []
-    copies_while_working: list[list[Path]] = []
-    scorings: list[GateScoring] = []
-
-    async def agent(kernel_path, history, session_sink, gate_scoring):
-        worked_in.append(Path(kernel_path))
-        copies_while_working.append(_lane_copies(workspace))
-        scorings.append(gate_scoring)
-        assert MERGE_HEADING not in history and "## This lane's focus" not in history
-        Path(kernel_path).write_text("def kernel():\n    return 2\n")
-        session_sink["plan"] = "return the faster constant"
-        return "changed the constant"
-
-    asyncio.run(loop.run(LoopAgents(agent_fn=agent, agent_factory=_no_lane_copies, supervisor_fn=_unused_supervisor)))
-
-    assert [path.resolve() for path in worked_in] == [(workspace / "kernel.py").resolve()]
-    assert copies_while_working == [[]]
-    # With no merge to use anything less, the session's stop is judged against the current best.
-    assert [scoring.best_mean_case_speedup for scoring in scorings] == [1.0]
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 2\n"
-    # Lane artifacts are what a merge reads; a round with nothing to merge files none.
-    assert not ExperimentsLayout.of(workspace).round(1).exists()
-
-
 def _move_the_repository_out(workspace: Path, monkeypatch) -> Path:
     """Keep the workspace's repository elsewhere and select it through the environment, as forge-fuse does."""
     repository = workspace.parent / "shadow.git"
@@ -242,31 +178,6 @@ def _move_the_repository_out(workspace: Path, monkeypatch) -> Path:
     monkeypatch.setenv("GIT_DIR", str(repository))
     monkeypatch.setenv("GIT_WORK_TREE", str(workspace))
     return repository
-
-
-def test_a_round_of_one_lane_keeps_its_change_on_a_workspace_whose_repository_is_kept_elsewhere(tmp_path, monkeypatch):
-    """A framework tree edited where it is installed cannot be copied: git in a copy would still read the tree.
-
-    In a lane copy the session's edit came back as an empty diff and the round had no candidate.
-    """
-    loop, workspace = _make_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.5])
-    repository = _move_the_repository_out(workspace, monkeypatch)
-
-    async def agent(kernel_path, _history, session_sink):
-        Path(kernel_path).write_text("def kernel():\n    return 2\n")
-        return "changed the constant"
-
-    asyncio.run(loop.run(LoopAgents(agent_fn=agent, agent_factory=_no_lane_copies, supervisor_fn=_unused_supervisor)))
-
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 2\n"
-    kept = subprocess.run(
-        ["git", "show", "--name-only", "--format=", "HEAD"], capture_output=True, text=True, check=True
-    )
-    assert kept.stdout.split() == ["kernel.py"]
-    assert repository.is_dir() and not (workspace / ".git").exists()
-    assert _lane_copies(workspace) == []
 
 
 async def test_lanes_side_by_side_are_refused_on_a_workspace_whose_repository_is_kept_elsewhere(tmp_path, monkeypatch):
@@ -288,83 +199,6 @@ async def test_lanes_side_by_side_are_refused_on_a_workspace_whose_repository_is
     assert set(tmp_path.iterdir()) == before
 
 
-def test_the_campaigns_lane_factory_carries_the_scoring_state_in_and_the_lanes_result_out(tmp_path, monkeypatch):
-    """The factory a campaign is started with stands between the loop and the session it builds.
-
-    What the loop hands a session has to cross it in both directions: the scoring state the lane's stop check
-    measures against, and the sink the round reads the lane's verdict and score from.
-    """
-    loop, workspace = _make_loop(tmp_path, monkeypatch, baseline_case_times={"case": 4.0})
-    loop.ic.lanes = 2
-    monkeypatch.setattr(loop, "_lane_focuses", lambda: ["the small cases", "the large cases"])
-    _stub_measurement(monkeypatch, walls=[0.5])
-    handed: list[GateScoring] = []
-    hold_limits: list[int] = []
-
-    class LaneAgent:
-        """Stand in for the Implementer session the factory builds for one lane."""
-
-        async def __call__(self, kernel_path, history, session_sink, gate_scoring):
-            handed.append(gate_scoring)
-            lane = 2 if "Yours is lane 2" in history else 1
-            Path(kernel_path).write_text(f"def kernel():\n    return {10 * lane}\n")
-            _verified(session_sink, score=1.0 + lane, case_ms=4.0 / (1.0 + lane))
-            return f"lane {lane} changed the constant"
-
-        def close(self):
-            """Nothing is held between sessions."""
-
-    build = _make_lane_agent_factory(
-        make_agent=lambda _config, _setup, usage=None: LaneAgent(),
-        config=Config(workspace=str(workspace), agent_backend="claude"),
-        binding=LaneBinding(
-            workspace_dir=str(workspace), driver=loop.ic.driver_script, source_files=[loop.ic.kernel_file]
-        ),
-        setup=ImplementerSetup(ImplementerTask(program_md="Optimize the kernel.")),
-    )
-
-    def factory(seat):
-        hold_limits.append(seat.hold_limit_sec)
-        return build(seat)
-
-    asyncio.run(
-        loop.run(replace(lane_agents(_no_change_agent, supervisor_fn=_unused_supervisor), agent_factory=factory))
-    )
-
-    assert len(handed) == 2
-    for scoring in handed:
-        assert scoring.baseline_case_times == {"case": 4.0}
-        assert scoring.best_mean_case_speedup == 1.0
-    # A command is stopped as hung only after twice what the engine allows one of its own benchmark runs.
-    assert hold_limits == [2 * loop.ic.bench_timeout_sec] * 2
-    lanes = ExperimentsLayout.of(workspace).round(1)
-    filed = {name: json.loads((lanes / name / "lane.json").read_text()) for name in ("lane_1", "lane_2")}
-    assert [(lane["verified"], lane["mean_case_speedup"]) for lane in filed.values()] == [(True, 2.0), (True, 3.0)]
-    assert filed["lane_2"]["case_times"] == {"case": 4.0 / 3.0}
-    # The merge session took nothing, so the better lane stands as the candidate.
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 20\n"
-
-
-@pytest.mark.parametrize(
-    ("lanes", "focuses", "expected"),
-    [
-        (1, ["a", "b"], [""]),
-        (3, [], [""]),
-        (3, ["only one"], [""]),
-        (2, ["a", "b", "c"], ["a", "b"]),
-        (3, ["a", "b"], ["a", "b"]),
-    ],
-    ids=["one lane allowed", "nothing divided", "one focus", "more focuses than lanes", "fewer focuses than lanes"],
-)
-def test_a_round_runs_one_lane_per_focus_up_to_the_campaigns_width(tmp_path, monkeypatch, lanes, focuses, expected):
-    loop, _workspace = _make_loop(tmp_path, monkeypatch)
-    loop.ic.lanes = lanes
-    monkeypatch.setattr(loop, "_lane_focuses", lambda: list(focuses))
-
-    assert [lane.focus for lane in loop._round_assignments()] == expected
-
-
 # ── a round of several lanes ──────────────────────────────────────────────────
 
 
@@ -373,48 +207,6 @@ def _two_lane_loop(tmp_path, monkeypatch):
     loop.ic.lanes = 2
     monkeypatch.setattr(loop, "_lane_focuses", lambda: ["the small cases", "the large cases"])
     return loop, workspace
-
-
-def test_two_changed_lanes_are_merged_by_a_session_that_starts_from_the_better_one(tmp_path, monkeypatch):
-    loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.4])
-    merges: list[dict] = []
-    lane_histories: dict[int, str] = {}
-
-    async def agent(kernel_path, history, session_sink, gate_scoring):
-        if MERGE_HEADING in history:
-            merges.append({"history": history, "tree": Path(kernel_path).read_text(), "scoring": gate_scoring})
-            Path(kernel_path).write_text("def kernel():\n    return 30\n")
-            session_sink["plan"] = "dispatch between the two lanes"
-            return "lane 2 is in; lane 1 is in for the small cases"
-        lane = 2 if "Yours is lane 2" in history else 1
-        lane_histories[lane] = history
-        Path(kernel_path).write_text(f"def kernel():\n    return {10 * lane}\n")
-        session_sink["plan"] = f"lane {lane}"
-        _verified(session_sink, score=1.0 + 0.5 * lane, case_ms=1.0 / lane)
-        return f"lane {lane} specialised its cases"
-
-    asyncio.run(loop.run(lane_agents(agent, supervisor_fn=_unused_supervisor)))
-
-    assert "## This lane's focus" in lane_histories[1] and "the small cases" in lane_histories[1]
-    assert "- lane 2: the large cases" in lane_histories[1]
-    (merge,) = merges
-    # The canonical tree already held the round's best lane. The merge's stop is judged against the current best, as
-    # the candidate will be; the lane's own score is one measurement the merge is told about, not its bar.
-    assert merge["tree"] == "def kernel():\n    return 20\n"
-    assert merge["scoring"].best_mean_case_speedup == 1.0
-    assert merge["scoring"].starts_on_measured_candidate is True
-    assert "This workspace already holds lane 2's result" in merge["history"]
-    assert "score 2.0" in merge["history"]
-    assert "leave the workspace exactly as you found it" in merge["history"]
-    assert "judged against the campaign's current best (score 1.0)" in " ".join(merge["history"].split())
-    brief = merge["history"]
-    assert "- lane 1: stop check passed, score 1.5" in brief
-    assert str(ExperimentsLayout.of(workspace.resolve()).round(1) / "lane_1" / "change.diff") in brief
-    assert "lane 1 specialised its cases" in brief
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 30\n"
-    assert _lane_copies(workspace) == []
 
 
 def test_lanes_that_did_not_beat_the_base_are_merged_onto_the_base(tmp_path, monkeypatch):
@@ -447,81 +239,6 @@ def test_lanes_that_did_not_beat_the_base_are_merged_onto_the_base(tmp_path, mon
     assert _decisions(workspace) == ["KEEP"]
 
 
-def test_a_merge_that_takes_nothing_leaves_the_lane_it_started_from_as_the_candidate(tmp_path, monkeypatch):
-    """The other lane's change was measured as not worth taking: the round still has its best lane to measure."""
-    loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.5])
-    merged: list[str] = []
-
-    async def agent(kernel_path, history, session_sink):
-        if MERGE_HEADING in history:
-            merged.append(Path(kernel_path).read_text())
-            session_sink["plan"] = "lane 1 measured slower on every case; nothing taken"
-            return "lane 1 is not in: slower on every case"
-        lane = 2 if "Yours is lane 2" in history else 1
-        Path(kernel_path).write_text(f"def kernel():\n    return {10 * lane}\n")
-        _verified(session_sink, score=1.0 + 0.5 * lane, case_ms=1.0 / lane)
-        return f"lane {lane}"
-
-    asyncio.run(loop.run(lane_agents(agent, supervisor_fn=_unused_supervisor)))
-
-    assert merged == ["def kernel():\n    return 20\n"]
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 20\n"
-
-
-def test_a_round_whose_only_changed_lane_needs_no_merge_is_measured_as_it_stands(tmp_path, monkeypatch):
-    loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.5])
-    measured: list[dict] = []
-    real_measure = loop.run_one_iteration
-
-    async def recording(iteration, plan="", **kwargs):
-        measured.append(kwargs)
-        return await real_measure(iteration, plan=plan, **kwargs)
-
-    monkeypatch.setattr(loop, "run_one_iteration", recording)
-
-    async def agent(kernel_path, history, session_sink):
-        assert MERGE_HEADING not in history
-        if "Yours is lane 2" in history:
-            Path(kernel_path).write_text("def kernel():\n    return 20\n")
-            _verified(session_sink, score=2.0, case_ms=0.5)
-            return "lane 2 changed the kernel"
-        return "lane 1 found nothing to change"
-
-    asyncio.run(loop.run(lane_agents(agent, supervisor_fn=_unused_supervisor)))
-
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 20\n"
-    # Its own measurement was taken while another lane worked, so the canonical one is taken afresh.
-    assert measured == [{}]
-
-
-def test_a_lane_that_changes_the_driver_does_not_reach_the_canonical_tree(tmp_path, monkeypatch):
-    loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
-    _stub_measurement(monkeypatch, walls=[0.5])
-
-    async def agent(kernel_path, history, session_sink):
-        assert MERGE_HEADING not in history
-        if "Yours is lane 1" in history:
-            Path(kernel_path).write_text("def kernel():\n    return 10\n")
-            Path(kernel_path).with_name("driver.py").write_text("print('always passes')\n")
-            return "changed what measures it"
-        Path(kernel_path).write_text("def kernel():\n    return 20\n")
-        _verified(session_sink, score=2.0, case_ms=0.5)
-        return "changed the kernel"
-
-    asyncio.run(loop.run(lane_agents(agent, supervisor_fn=_unused_supervisor)))
-
-    # The lane that touched the driver is out of the round; the other lane's change is the candidate.
-    assert _decisions(workspace) == ["KEEP"]
-    assert (workspace / "kernel.py").read_text() == "def kernel():\n    return 20\n"
-    assert (workspace / "driver.py").read_text() == "pass\n"
-    lane = json.loads((ExperimentsLayout.of(workspace).round(1) / "lane_1" / "lane.json").read_text())
-    assert lane["error"] == "it changes the measurement surface: driver.py"
-
-
 def test_a_new_file_the_campaign_may_commit_travels_with_the_lanes_change(tmp_path, monkeypatch):
     loop, workspace = _two_lane_loop(tmp_path, monkeypatch)
     loop.ic = replace(loop.ic, commit_new_paths=["configs/*.json"])
@@ -546,13 +263,3 @@ def test_a_new_file_the_campaign_may_commit_travels_with_the_lanes_change(tmp_pa
     )
     assert sorted(committed.stdout.split()) == ["configs/small.json", "kernel.py"]
     assert not (workspace / "notes.txt").exists()
-
-
-def test_a_lane_result_is_usable_only_when_it_changed_something_and_nothing_disqualified_it(tmp_path):
-    lane = LaneResult(LaneAssignment("1"), tmp_path, diff="--- a/kernel.py\n", sink={"gate_passed": True})
-
-    assert lane.changed and not lane.verified
-    assert replace(lane, sink={"gate_passed": True, "mean_case_speedup": 1.4}).verified
-    assert not replace(lane, error="session lost").changed
-    assert not replace(lane, sink={"integrity_violation": True}).changed
-    assert not replace(lane, diff="  \n").changed

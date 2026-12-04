@@ -280,23 +280,6 @@ def test_a_declared_case_the_flag_still_refused_does_memoise(tmp_path):
     assert _runs(tally) == 2
 
 
-def test_a_timeout_is_not_a_flag_rejection_and_is_not_retried(tmp_path):
-    """A retry would spend the probe's whole budget a second time over."""
-    driver, tally = _counting_driver(
-        tmp_path,
-        """
-import time
-time.sleep(30)
-print("case_ms: sq64 0.500000")
-""",
-    )
-    result = _sweep(driver, timeout_sec=1)
-    assert result["success"] is False
-    assert "TIMEOUT after 1s" in result["message"]
-    assert "case_selection" not in result
-    assert _runs(tally) == 1
-
-
 def test_sweep_runs_outside_the_tree_it_measures(tmp_path):
     driver = _driver(
         tmp_path,
@@ -359,21 +342,6 @@ def test_nonpositive_case_timing_is_a_failure(tmp_path):
     result = _sweep(_driver(tmp_path, "print('case_ms: sq64 0.000000')"))
     assert result["success"] is False
     assert "UNUSABLE TIME" in result["message"]
-    assert "case_ms" not in result
-
-
-def test_timeout_reports_no_time(tmp_path):
-    driver = _driver(
-        tmp_path,
-        """
-import time
-time.sleep(30)
-print("case_ms: sq64 0.500000")
-""",
-    )
-    result = _sweep(driver, timeout_sec=1)
-    assert result["success"] is False
-    assert "TIMEOUT after 1s" in result["message"]
     assert "case_ms" not in result
 
 

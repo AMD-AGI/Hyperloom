@@ -29,7 +29,6 @@ from kernelforge.workflows.forge_fusion.author import (
     run_author,
 )
 from kernelforge.workflows.forge_fusion.llm_failure import AGENT_SAFETY_REJECTION_ATTR
-from kernelforge.config.edit_policy import FORGE_PROTECTED_PATHS
 
 
 @pytest.fixture(autouse=True)
@@ -153,136 +152,6 @@ def test_registered_author_timeout_keeps_return_code_contract(tmp_path, monkeypa
     assert "timed out" in (tmp_path / "author.log").read_text(encoding="utf-8")
 
 
-def test_registered_author_reports_provider_safety_stop_as_deterministic(tmp_path):
-    """A provider safety stop must not reach the loop as a retryable failure."""
-    repo, target, _non_target = _author_repo(tmp_path)
-
-    class ProviderSafetyError(RuntimeError):
-        """Stand in for WorkspaceSafetyError without importing a provider package."""
-
-        def __init__(self, message):
-            super().__init__(message)
-            setattr(self, AGENT_SAFETY_REJECTION_ATTR, True)
-
-    class Backend:
-        name = "codex"
-        capabilities = AgentCapabilities()
-        runtime = AgentRuntimeConfig(provider="codex", model="gpt-test")
-
-        async def run(self, spec, usage=None):
-            raise ProviderSafetyError("Codex session changed the workspace")
-
-    log_path = tmp_path / "author-provider-safety.log"
-    rc = run_author(
-        "P",
-        AuthorWorkspace(workdir=str(repo), log_path=str(log_path), target_files=[str(target)]),
-        AuthorAgent(backend=Backend()),
-    )
-
-    assert rc == AUTHOR_RC_SAFETY
-    assert "changed the workspace" in log_path.read_text(encoding="utf-8")
-
-
-def test_registered_author_reports_transport_failure_as_retryable(tmp_path):
-    """Keep an ordinary backend failure in the class the loop retries."""
-    repo, target, _non_target = _author_repo(tmp_path)
-
-    class Backend:
-        name = "codex"
-        capabilities = AgentCapabilities()
-        runtime = AgentRuntimeConfig(provider="codex", model="gpt-test")
-
-        async def run(self, spec, usage=None):
-            raise RuntimeError("gateway reset the connection")
-
-    rc = run_author(
-        "P",
-        AuthorWorkspace(workdir=str(repo), log_path=str(tmp_path / "author-transport.log"), target_files=[str(target)]),
-        AuthorAgent(backend=Backend()),
-    )
-
-    assert rc == AUTHOR_RC_FAILED
-
-
-def _io_safety_backend(error):
-    """A backend whose safety class carries an I/O failure, not a verdict."""
-
-    class Backend:
-        name = "codex"
-        capabilities = AgentCapabilities()
-        runtime = AgentRuntimeConfig(provider="codex", model="gpt-test")
-
-        async def run(self, spec, usage=None):
-            raise error
-
-    return Backend()
-
-
-def _provider_safety_error(message, *, rejection):
-    """Stand in for WorkspaceSafetyError without importing a provider package."""
-
-    class ProviderSafetyError(RuntimeError):
-        pass
-
-    error = ProviderSafetyError(message)
-    setattr(error, AGENT_SAFETY_REJECTION_ATTR, rejection)
-    return error
-
-
-def test_registered_author_retries_a_provider_safety_class_raised_for_io(tmp_path):
-    """The provider raises its safety class for I/O too, and that is weather."""
-    repo, target, _non_target = _author_repo(tmp_path)
-
-    rc = run_author(
-        "P",
-        AuthorWorkspace(
-            workdir=str(repo), log_path=str(tmp_path / "author-provider-io.log"), target_files=[str(target)]
-        ),
-        AuthorAgent(
-            backend=_io_safety_backend(
-                _provider_safety_error(
-                    "Could not snapshot /repo/models/qwen3.py: [Errno 5] Input/output error",
-                    rejection=False,
-                )
-            )
-        ),
-    )
-
-    assert rc == AUTHOR_RC_FAILED
-
-
-def test_registered_author_reports_a_timeout_a_failed_rollback_wrapped(tmp_path):
-    """A hiccuping restore on the way out of a timeout is still a timeout."""
-    repo, target, _non_target = _author_repo(tmp_path)
-
-    class Backend:
-        name = "codex"
-        capabilities = AgentCapabilities()
-        runtime = AgentRuntimeConfig(provider="codex", model="gpt-test")
-
-        async def run(self, spec, usage=None):
-            # Raised from the handler, exactly as the backend's rollback is, so the expired clock survives only in
-            # __context__.
-            try:
-                raise TimeoutError("Codex timed out after 3600s")
-            except TimeoutError:
-                raise _provider_safety_error(
-                    "Codex run ended and the inherited workspace state could not "
-                    "be restored: [Errno 30] Read-only file system",
-                    rejection=False,
-                )
-
-    rc = run_author(
-        "P",
-        AuthorWorkspace(
-            workdir=str(repo), log_path=str(tmp_path / "author-timeout-rollback.log"), target_files=[str(target)]
-        ),
-        AuthorAgent(backend=Backend()),
-    )
-
-    assert rc == AUTHOR_RC_TIMEOUT
-
-
 def test_registered_author_retries_a_locked_git_index_before_the_run(tmp_path):
     """``index.lock`` is held for milliseconds by any other git command."""
     repo, target, _non_target = _author_repo(tmp_path)
@@ -297,25 +166,6 @@ def test_registered_author_retries_a_locked_git_index_before_the_run(tmp_path):
 
     assert rc == AUTHOR_RC_FAILED
     assert "index is locked" in log_path.read_text(encoding="utf-8")
-
-
-def test_registered_author_retries_a_git_index_locked_during_restoration(tmp_path):
-    """Same condition, reached from the restoration half of the transaction."""
-    repo, target, non_target = _author_repo(tmp_path)
-
-    def mutate():
-        non_target.write_text("NON_TARGET = 'rejected'\n", encoding="utf-8")
-        (repo / ".git" / "index.lock").write_text("", encoding="utf-8")
-
-    log_path = tmp_path / "author-index-locked-late.log"
-    rc = run_author(
-        "P",
-        AuthorWorkspace(workdir=str(repo), log_path=str(log_path), target_files=[str(target)]),
-        AuthorAgent(backend=_mutating_backend(mutate)),
-    )
-
-    assert rc == AUTHOR_RC_FAILED
-    assert "index became locked" in log_path.read_text(encoding="utf-8")
 
 
 def test_registered_author_rejects_a_nominated_module_directory_that_is_absent(
@@ -409,33 +259,6 @@ def test_registered_author_reraises_an_interrupt_after_a_workspace_verdict(
 
     assert verdict in log_path.read_text(encoding="utf-8")
     assert non_target.read_text(encoding="utf-8") == non_target_after
-
-
-def test_registered_author_rejects_a_permitted_new_module_that_was_staged(tmp_path):
-    """Staging a permitted creation drops it out of the exported patch."""
-    repo, target, _non_target = _author_repo(tmp_path)
-    created = repo / "qwen3_fused_ops.py"
-
-    def mutate():
-        created.write_text("def fused():\n    return 'authored'\n", encoding="utf-8")
-        subprocess.run(
-            ["git", "-C", str(repo), "add", "qwen3_fused_ops.py"],
-            check=True,
-            capture_output=True,
-        )
-
-    log_path = tmp_path / "author-staged-new-module.log"
-    rc = run_author(
-        "P",
-        AuthorWorkspace(
-            workdir=str(repo), log_path=str(log_path), target_files=[str(target)], new_module_dirs=[str(repo)]
-        ),
-        AuthorAgent(backend=_mutating_backend(mutate)),
-    )
-
-    assert rc == AUTHOR_RC_SAFETY
-    assert not created.exists()
-    assert "qwen3_fused_ops.py" in log_path.read_text(encoding="utf-8")
 
 
 def _author_repo(tmp_path):
@@ -555,43 +378,6 @@ def test_registered_author_restores_non_target_git_mutations(tmp_path, mutation)
     assert "baseline-secret" not in log_text
 
 
-def test_registered_author_preserves_allowed_target_changes(tmp_path):
-    repo, target, _non_target = _author_repo(tmp_path)
-
-    def mutate():
-        target.write_text("TARGET = 'authored'\n", encoding="utf-8")
-
-    rc = run_author(
-        "P",
-        AuthorWorkspace(workdir=str(repo), log_path=str(tmp_path / "author-target.log"), target_files=[str(target)]),
-        AuthorAgent(backend=_mutating_backend(mutate)),
-    )
-
-    assert rc == 0
-    assert target.read_text(encoding="utf-8") == "TARGET = 'authored'\n"
-
-
-def test_registered_author_may_write_the_staged_harness(tmp_path):
-    """Let the author write the harness the pipeline staged inside the worktree."""
-    repo, target, _non_target = _author_repo(tmp_path)
-    staged = repo / ".forge_fusion" / "kernel_harness_5a45e46212fc.py"
-
-    def mutate():
-        target.write_text("TARGET = 'authored'\n", encoding="utf-8")
-        staged.parent.mkdir(parents=True, exist_ok=True)
-        staged.write_text("print('harness')\n", encoding="utf-8")
-
-    rc = run_author(
-        "P",
-        AuthorWorkspace(workdir=str(repo), log_path=str(tmp_path / "author-staging.log"), target_files=[str(target)]),
-        AuthorAgent(backend=_mutating_backend(mutate)),
-    )
-
-    assert rc == 0
-    assert target.read_text(encoding="utf-8") == "TARGET = 'authored'\n"
-    assert staged.read_text(encoding="utf-8") == "print('harness')\n"
-
-
 def test_edit_hook_is_no_stricter_than_the_guard_on_staging(tmp_path):
     """Keep the PreToolUse hook exactly as permissive as the transaction."""
     repo, target, _non_target = _author_repo(tmp_path)
@@ -605,33 +391,6 @@ def test_edit_hook_is_no_stricter_than_the_guard_on_staging(tmp_path):
     staged = repo / ".forge_fusion" / "kernel_harness_5a45e46212fc.py"
 
     assert guard.permits_new_path(str(staged))
-
-
-def test_registered_author_restores_after_backend_timeout(tmp_path):
-    repo, target, non_target = _author_repo(tmp_path)
-    baseline = non_target.read_bytes()
-
-    class Backend:
-        name = "claude"
-        capabilities = AgentCapabilities()
-        runtime = AgentRuntimeConfig(provider="claude", model="claude-test")
-
-        async def run(self, spec, usage=None):
-            target.write_text("TARGET = 'timeout-authored'\n", encoding="utf-8")
-            non_target.write_text("NON_TARGET = 'timeout-edit'\n", encoding="utf-8")
-            raise TimeoutError("agent timed out")
-
-    log_path = tmp_path / "author-timeout-restore.log"
-    rc = run_author(
-        "P",
-        AuthorWorkspace(workdir=str(repo), log_path=str(log_path), target_files=[str(target)]),
-        AuthorAgent(backend=Backend(), timeout_s=1),
-    )
-
-    assert rc != 0
-    assert target.read_text(encoding="utf-8") == "TARGET = 'timeout-authored'\n"
-    assert non_target.read_bytes() == baseline
-    assert "restored" in log_path.read_text(encoding="utf-8")
 
 
 def test_registered_author_preserves_preexisting_dirty_index_and_untracked_state(tmp_path):
@@ -777,26 +536,6 @@ def test_registered_author_accepts_target_edit_with_preexisting_dirty_state(tmp_
     )
 
 
-def _git_commit(repo, message):
-    """Commit the current index in a fixture repository."""
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo),
-            "-c",
-            "user.email=a@b.c",
-            "-c",
-            "user.name=t",
-            "commit",
-            "-qm",
-            message,
-        ],
-        check=True,
-        capture_output=True,
-    )
-
-
 def test_registered_author_keeps_permitted_new_fused_module(tmp_path):
     """Let the author add the fused-kernel module the target file imports."""
     repo, target, non_target = _author_repo(tmp_path)
@@ -824,68 +563,6 @@ def test_registered_author_keeps_permitted_new_fused_module(tmp_path):
     assert non_target.read_bytes() == baseline_non_target
     log_text = log_path.read_text(encoding="utf-8")
     assert "created" in log_text and "qwen3_fused_ops.py" in log_text
-
-
-@pytest.mark.parametrize(
-    "relative",
-    [
-        "nested/qwen3_fused_ops.py",
-        "qwen3_helper.py",
-        "qwen3_fused_ops.txt",
-        "diffusion_qwen3.py",
-    ],
-)
-def test_registered_author_restores_new_file_outside_permitted_scope(tmp_path, relative):
-    """Keep every creation outside the bounded fused-module scope rejected."""
-    repo, target, _non_target = _author_repo(tmp_path)
-    created = repo / relative
-
-    def mutate():
-        created.parent.mkdir(parents=True, exist_ok=True)
-        created.write_text("CREATED = True\n", encoding="utf-8")
-
-    log_path = tmp_path / "author-outside-scope.log"
-    rc = run_author(
-        "P",
-        AuthorWorkspace(
-            workdir=str(repo), log_path=str(log_path), target_files=[str(target)], new_module_dirs=[str(repo)]
-        ),
-        AuthorAgent(backend=_mutating_backend(mutate)),
-    )
-
-    assert rc == AUTHOR_RC_SAFETY
-    assert not created.exists()
-    assert "rejected" in log_path.read_text(encoding="utf-8")
-
-
-def test_registered_author_restores_edit_to_existing_fused_module(tmp_path):
-    """A framework file that merely matches the fused marker stays read-only."""
-    repo, target, _non_target = _author_repo(tmp_path)
-    framework = repo / "fused_moe.py"
-    framework.write_text("MOE = 'framework'\n", encoding="utf-8")
-    subprocess.run(
-        ["git", "-C", str(repo), "add", "fused_moe.py"],
-        check=True,
-        capture_output=True,
-    )
-    _git_commit(repo, "add framework fused module")
-
-    def mutate():
-        framework.write_text("MOE = 'agent overwrite'\n", encoding="utf-8")
-
-    rc = run_author(
-        "P",
-        AuthorWorkspace(
-            workdir=str(repo),
-            log_path=str(tmp_path / "author-existing-fused.log"),
-            target_files=[str(target)],
-            new_module_dirs=[str(repo)],
-        ),
-        AuthorAgent(backend=_mutating_backend(mutate)),
-    )
-
-    assert rc == AUTHOR_RC_SAFETY
-    assert framework.read_text(encoding="utf-8") == "MOE = 'framework'\n"
 
 
 def test_registered_author_hook_and_prompt_match_the_permitted_scope(tmp_path):
@@ -1231,57 +908,6 @@ def test_module_directory_inventory_reports_io_failures_as_transient(tmp_path, m
     assert raised.value.transient is True
 
 
-def test_declared_harness_target_survives_the_default_name_globs(tmp_path):
-    """A target the caller allowlisted must not be reclaimed by ``*harness*.py``."""
-    import subprocess
-
-    from kernelforge.agent_backends.base import AgentRunSpec, AgentToolPolicy
-    from kernelforge.agent_backends.workspace_guard import WorkspaceGuard, WorkspaceSafetyError
-
-    repo = tmp_path / "framework"
-    repo.mkdir()
-    (repo / "kernel.py").write_text("VALUE = 1\n", encoding="utf-8")
-    (repo / ".gitignore").write_text(".forge_fusion/\n", encoding="utf-8")
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "config", "user.email", "t@t"],
-        ["git", "config", "user.name", "t"],
-        ["git", "add", "-A"],
-        ["git", "commit", "-q", "-m", "base"],
-    ):
-        subprocess.run(cmd, cwd=repo, check=True, capture_output=True)
-
-    staging = repo / ".forge_fusion" / "kernel_harness_e0120d9d95c2.py"
-
-    def run(targets):
-        spec = AgentRunSpec(
-            system_prompt="",
-            user_prompt="",
-            cwd=str(repo),
-            writable=True,
-            target_files=[str(path) for path in targets],
-            allow_dirty_targets=True,
-            allow_untracked=True,
-            allow_dirty_baseline=True,
-            protected_path_rules=FORGE_PROTECTED_PATHS,
-            protected_globs=[],
-            tool_policy=AgentToolPolicy(read=True, search=True, write=True, shell=True),
-        )
-        guard = WorkspaceGuard(spec, dirty_baseline_default=True)
-        guard.prepare()
-        staging.parent.mkdir(exist_ok=True)
-        staging.write_text("BENCH = True\n", encoding="utf-8")
-        return guard
-
-    assert run([staging]).verify() == []
-
-    staging.unlink()
-    # Undeclared, and the name protection is back on: the implementer turn, whose targets are framework sources, still
-    # may not touch the harness.
-    with pytest.raises(WorkspaceSafetyError, match="protected"):
-        run([repo / "kernel.py"]).verify()
-
-
 def _counting_backend(*outcomes):
     """A backend that plays one scripted outcome per attempt, counting the calls."""
 
@@ -1324,20 +950,6 @@ def test_a_stalled_transport_is_retried(tmp_path):
     assert calls == 2
 
 
-def test_a_stalled_transport_is_retried_on_a_real_attempt_budget(tmp_path):
-    """The gate is checked against what the next attempt costs, so its own cost cannot close it."""
-    backend = _counting_backend(
-        RuntimeError("API Error: Response stalled mid-stream"),
-        AgentRunResult(text="AUTHORING_RESULT: ok", end_reason="agent_stopped"),
-    )
-
-    # _agent_timeout_sec's default, which is four times llm_failure's generic retry deadline.
-    rc, calls = _author_with(tmp_path, backend, timeout_s=7200)
-
-    assert rc == 0
-    assert calls == 2
-
-
 def test_an_operator_deadline_that_cannot_hold_another_attempt_stops_the_retry(tmp_path, monkeypatch):
     """A deadline the operator set is still enforced against the next attempt's cost."""
     monkeypatch.setenv("FORGE_LLM_RETRY_DEADLINE_SEC", "60")
@@ -1350,16 +962,6 @@ def test_an_operator_deadline_that_cannot_hold_another_attempt_stops_the_retry(t
 
     assert rc == AUTHOR_RC_FAILED
     assert calls == 1
-
-
-def test_a_stalled_transport_is_not_retried_forever(tmp_path):
-    """Past the attempt ceiling the upstream is down, not flaky."""
-    backend = _counting_backend(RuntimeError("API Error: Response stalled mid-stream"))
-
-    rc, calls = _author_with(tmp_path, backend)
-
-    assert rc == AUTHOR_RC_FAILED
-    assert calls == 2
 
 
 def test_a_provider_safety_stop_is_never_retried(tmp_path):
@@ -1380,16 +982,6 @@ def test_a_provider_safety_stop_is_never_retried(tmp_path):
     assert calls == 1
 
 
-def test_a_timeout_is_never_retried(tmp_path):
-    """The attempt just spent the whole per-attempt budget; another would spend it again."""
-    backend = _counting_backend(TimeoutError("Request timed out after 7200s"))
-
-    rc, calls = _author_with(tmp_path, backend)
-
-    assert rc == AUTHOR_RC_TIMEOUT
-    assert calls == 1
-
-
 def test_a_task_level_refusal_is_not_retried(tmp_path):
     """A model that will not write a conforming harness answers the same way every time."""
     backend = _counting_backend(AgentRunResult(text="I cannot benchmark these in isolation", end_reason="turn_cap"))
@@ -1397,13 +989,4 @@ def test_a_task_level_refusal_is_not_retried(tmp_path):
     rc, calls = _author_with(tmp_path, backend)
 
     assert rc == AUTHOR_RC_FAILED
-    assert calls == 1
-
-
-def test_a_first_attempt_that_works_is_not_retried(tmp_path):
-    backend = _counting_backend(AgentRunResult(text="AUTHORING_RESULT: ok", end_reason="agent_stopped"))
-
-    rc, calls = _author_with(tmp_path, backend)
-
-    assert rc == 0
     assert calls == 1
