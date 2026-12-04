@@ -124,6 +124,8 @@ def _lane(session: Path, tasks: TaskRegistry, rounds: RoundStore, launch_log: st
         (EnablementLane, "_maybe_enqueue_enablement_specialist"),
         (EnablementLane, "enablement_admitted"),
         (EnablementLane, "_check_environment_terminal"),
+        (EnablementLane, "_leave_stopped_handover"),
+        (EnablementLane, "_leave_handover"),
         (EnablementLane, "_environment_verdict"),
         (EnablementLane, "enablement_in_flight"),
         (EnablementLane, "_round_has_live_work"),

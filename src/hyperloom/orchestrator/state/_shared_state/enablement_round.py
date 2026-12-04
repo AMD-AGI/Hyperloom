@@ -96,6 +96,10 @@ class EnablementRound:
     # The same observation, read once before the stack's first setup command.
     # Never replaced.
     environment_closure_baseline: dict = field(default_factory=dict)
+    # Session-relative directory of the handover the lane wrote when it ended; "" while it has written none.
+    handover_dir: str = ""
+    # Why the lane's handover was not written; the lane's own verdict stands either way.
+    handover_error: str = ""
 
     def record_closure_baseline(self, closure: Mapping[str, Any]) -> bool:
         """Record the closure observed before any setup command ran; return whether this call recorded it.
@@ -108,6 +112,14 @@ class EnablementRound:
             return False
         self.environment_closure_baseline = dict(closure)
         return True
+
+    def record_handover(self, directory: str) -> None:
+        """Record the handover directory the lane wrote, which answers for the lane's whole run."""
+        self.handover_dir, self.handover_error = directory, ""
+
+    def record_handover_failure(self, reason: str) -> None:
+        """Record why the lane left no handover; a directory from an earlier end of the lane no longer describes it."""
+        self.handover_dir, self.handover_error = "", reason
 
     def record_accepted_config(self, config: Mapping[str, Any]) -> None:
         """Record the configuration the accepted launch runs with.

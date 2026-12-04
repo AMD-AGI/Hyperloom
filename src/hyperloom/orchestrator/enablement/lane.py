@@ -25,6 +25,7 @@ from ..phases.machine_state import ENABLEMENT_MAX_ATTEMPTS as _ENABLEMENT_MAX_AT
 from ..loop.offload import offload
 from .params import ENABLEMENT_PARAMS_BUDGET_SEC
 from .artifacts import snapshot_round
+from .handover.writer import LaneEnd, MeasuredBaseline, write_enabled_handover, write_stopped_handover
 from ..state.round_store import ADVANCED, BOOTED, FAILED, Round
 from ..state.task_registry import TaskSpec, create_in_cursor, task_dispatch_origin
 
@@ -39,6 +40,9 @@ log = _logging.getLogger(__name__)
 
 #: Shortest lease a renewal may stamp.
 _MIN_LEASE_SEC = 300.0
+
+#: How long the lane waits for its handover; it copies a few small files and may start one interpreter.
+_HANDOVER_BUDGET_SEC = 300.0
 
 #: The outcome a result that moved the lane settles its round with; any other result is a stall.
 _MOVED_ROUND_OUTCOMES = {"kept": BOOTED, "advanced": ADVANCED}
@@ -123,12 +127,16 @@ class EnablementLane(CoordinatorCollaborator):
             return ""
         # The terminal below writes stop_reason, which routes the phase to CLOSE on the
         # next tick; returning keeps a new round from opening in the meantime.
+        stopped = bool(state.stop_reason)
         if self._check_environment_terminal():
+            if not stopped:
+                await self._leave_stopped_handover()
             return ""
         stalled = await self.rounds.consecutive_stalled()
         if stalled >= _ENABLEMENT_MAX_ATTEMPTS:
-            if not state.stop_reason:
+            if not stopped:
                 await _stop_on_exhausted_attempts(state, self.session_dir, self.close_lane_event, stalled)
+                await self._leave_stopped_handover()
             return ""
         launch_log = state.enablement.launch_log
         deadline = self._coord.run_deadline
@@ -365,8 +373,8 @@ class EnablementLane(CoordinatorCollaborator):
         if await self.tasks.cancel_if_queued(holder, kind="specialist", reason="enablement_round_settled"):
             log.info("ENABLEMENT: cancelled specialist %s; its round was settled before it started", holder)
 
-    async def on_baseline_promoted(self) -> None:
-        """Take a baseline promoted outside a pending revalidation: an anchor ends a boot-origin lane.
+    async def on_baseline_promoted(self, baseline: MeasuredBaseline) -> None:
+        """Take ``baseline``, promoted outside a pending revalidation: an anchor ends a boot-origin lane.
 
         A boot-origin lane exists to make the combo boot, so an anchor reached by any route leaves it nothing to
         bring up. An eval-origin lane starts from a combo that already boots; only its revalidation ends it.
@@ -378,19 +386,47 @@ class EnablementLane(CoordinatorCollaborator):
             and state.enablement.accepts_rounds
             and float(state.baseline_tput or 0.0) > 0.0
         ):
-            await self.close_booted(reason="baseline anchored")
+            await self.close_booted(reason="baseline anchored", baseline=baseline)
             return
         state.enablement.origin = ""
 
-    async def close_booted(self, *, reason: str) -> None:
-        """End the lane on a combo that boots: mark it succeeded, settle its open round and close its event."""
-        enablement = self.shared_state.enablement
+    async def close_booted(self, *, reason: str, baseline: MeasuredBaseline) -> None:
+        """End the lane on a combo ``baseline`` showed to boot: mark it succeeded, settle its open round, close its
+        event and leave its handover."""
+        state = self.shared_state
+        enablement = state.enablement
+        end = LaneEnd(origin=enablement.origin or enablement_event.ORIGIN_BOOT)
         enablement.succeeded = True
         enablement.validation_pending = False
         enablement.revalidation_task_id = ""
         enablement.origin = ""
         await self.settle_enablement_round(BOOTED)
         await self.close_lane_event(outcome=enablement_event.OUTCOME_SUCCEEDED, reason=reason)
+        await self._leave_handover(lambda: write_enabled_handover(Path(self.session_dir), state, baseline, end))
+
+    async def _leave_stopped_handover(self) -> None:
+        """Leave the handover of a lane that ended without enabling the combo."""
+        state = self.shared_state
+        end = LaneEnd(origin=state.enablement.origin or enablement_event.ORIGIN_BOOT, stop_reason=state.stop_reason)
+        await self._leave_handover(lambda: write_stopped_handover(Path(self.session_dir), state, end))
+
+    async def _leave_handover(self, write: Callable[[], Path]) -> None:
+        """Run ``write`` off the tick and record on the lane's state the directory it wrote, or why it wrote none.
+
+        The lane has ended by now, so a handover that cannot be written leaves its verdict as it stands.
+        """
+        state = self.shared_state
+        try:
+            directory = await offload(write, deadline=Deadline.after(_HANDOVER_BUDGET_SEC), label="enablement handover")
+        except Exception as exc:  # isolation boundary: the handover of a lane that has already ended
+            log.exception("ENABLEMENT: the handover was not written")
+            state.enablement.record_handover_failure(f"{type(exc).__name__}: {exc}")
+        else:
+            if directory is None:
+                state.enablement.record_handover_failure(f"not written within {_HANDOVER_BUDGET_SEC:.0f}s")
+            else:
+                state.enablement.record_handover(directory.relative_to(self.session_dir).as_posix())
+        state.save(self.session_dir)
 
     async def close_lane_event(self, *, outcome: str, reason: str) -> None:
         """Close the enablement lane's event on the terminal it just reached.
