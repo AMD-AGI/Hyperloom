@@ -5,8 +5,9 @@
 
 A round's ``launch.json`` records every flag and variable with the layer that set it. The session's base with the
 layers the repair laid over it is what a later session reproduces; the golden layer stays the base's own, and the
-guard, runner and profiler layers belong to the round that ran. The result is held to the rules a session freezes its
-base under, so the session that takes it is not the first to refuse it.
+guard, runner and profiler layers belong to the round that ran, a value one of them replaced included: the next
+session's guard and runner set it again. The result is held to the rules a session freezes its base under, so the
+session that takes it is not the first to refuse it.
 """
 
 from __future__ import annotations
