@@ -40,7 +40,7 @@ from inference_suite.contracts.config import LaunchDelta, ProfileConfig, SuiteCo
 from inference_suite.contracts.launch import LaunchError
 from inference_suite.contracts.layout import CAPTURE_TRACE_DIRS, RunLayout, answered_with_status
 from inference_suite.contracts.report import FailedStep
-from inference_suite.frameworks import Framework, framework_facts
+from inference_suite.frameworks import Framework, ServerProfiler, framework_facts
 from inference_suite.runtime.watch import Stop
 
 START_PROFILE_PATH = "/start_profile"
@@ -51,6 +51,12 @@ _CONTROL_TIMEOUT_SEC = 600.0
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 #: What a request the server refused or never answered raises.
 SERVER_REQUEST_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError)
+
+
+def _profiler(framework: Framework) -> ServerProfiler | None:
+    """The profiler of ``framework``'s server; ``None`` as well for a plain string spelling a framework, which is not
+    the member here although it hashes and compares as one."""
+    return framework_facts(framework).profiler if isinstance(framework, Framework) else None
 
 
 def _config_args(prefix: str, profile: ProfileConfig, trace_dir: str) -> tuple[str, ...]:
@@ -69,7 +75,7 @@ def profiler_layer(config: SuiteConfig, framework: Framework) -> LaunchDelta | N
     if not config.profile.enabled:
         return None
     trace_dir = str(RunLayout(Path(config.paths.run_dir)).profile_torch_trace)
-    profiler = framework_facts(framework).profiler
+    profiler = _profiler(framework)
     if profiler is None:
         raise LaunchError(f"{framework.value} runs no server to profile")
     args = (profiler.dir_flag, trace_dir) if profiler.dir_flag is not None else ()
@@ -83,7 +89,7 @@ def start_body(profile: ProfileConfig, framework: Framework) -> dict[str, object
     """The ``/start_profile`` body the client sends: the step window when the server bounds it by the body's keys,
     else the body as given."""
     body = dict(profile.start_body or {})
-    profiler = framework_facts(framework).profiler
+    profiler = _profiler(framework)
     if profiler is not None and profiler.window_keys is not None and profile.delay_iters is not None:
         body.update(zip(profiler.window_keys, (profile.delay_iters, profile.max_iters)))
     return body
@@ -93,7 +99,7 @@ def admin_key(framework: Framework, argv: Sequence[str], env: Mapping[str, str])
     """The admin key of a profile round's server launched with ``argv`` and ``env``: the one its key flag names, else
     a fresh one; ``None`` for a server that takes none: one whose profiler takes no key, or one with the listener on
     that bypasses it, whose profiler then stays refused."""
-    profiler = framework_facts(framework).profiler
+    profiler = _profiler(framework)
     gate = None if profiler is None else profiler.admin_key
     if gate is None:
         return None
