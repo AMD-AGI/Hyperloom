@@ -265,6 +265,22 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
 
+### Required: `hyperloom-multibranch` exits 3, not 2, for a session another process holds
+
+`hyperloom-multibranch run --resume`, `final-only` and `conc-sweep` now exit 3 when the session is still running or
+another of those commands holds its lock file `MB-final-only.lock`. They exited 2, the usage-error code, until now,
+and printed the usage line for a session still running. A launcher that retried on 2 to wait for a session to be
+free must retry on 3 instead, and can now treat 2 as an error to fix. See
+[Launcher contract](../how-to/run-multibranch.md#launcher-contract).
+
+### Optional: `hyperloom-multibranch` prints a launch line and takes `--launch-info-file`
+
+`hyperloom-multibranch run`, `run --resume`, `final-only`, `conc-sweep` and `hosted run` now print a
+`HYPERLOOM_LAUNCH` line with the keys `hyperloom optimize` prints, after the line that carries the session directory,
+and all but `hosted run` take `--launch-info-file PATH`. `conc-sweep` did not print the session directory before. A
+script that reads the whole of stdout as the session directory must read its first line, or `session_dir` of the
+launch line.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading
