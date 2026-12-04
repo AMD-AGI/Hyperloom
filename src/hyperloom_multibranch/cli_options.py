@@ -65,6 +65,8 @@ FINAL_ONLY_COMMAND = "final-only"
 CONC_SWEEP_COMMAND = "conc-sweep"
 #: The command a host runs a session under, with the campaign spec it injects.
 HOSTED_COMMAND = "hosted"
+#: The command that rebuilds a session's breakdown and report from its directory, without a GPU.
+REBUILD_COMMAND = "rebuild-reports"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -94,6 +96,16 @@ def build_parser() -> argparse.ArgumentParser:
     conc_sweep.add_argument("session_dir", type=Path, help="The session directory of a closed run.")
     _add_conc_sweep_options(conc_sweep, concs=None, parallel=None)
     _add_verbose_option(conc_sweep)
+    _add_rebuild_options(
+        commands.add_parser(
+            REBUILD_COMMAND,
+            help=(
+                "Rebuild a session's breakdown and report from what its directory holds, for a session killed before"
+                " CLOSE ended: no GPU, no FINAL, no LLM call and no knowledge-base write. Refused in the session"
+                " directory while the session still runs here, or once its CLOSE wrote a breakdown."
+            ),
+        )
+    )
     hosted = commands.add_parser(HOSTED_COMMAND, help="Run under a host that injects the campaign spec and its inputs.")
     hosted_commands = hosted.add_subparsers(dest="hosted_command", required=True)
     hosted_commands.add_parser(
@@ -101,6 +113,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the injected spec's session, or resume or finish an earlier start's; exit.json says when it is over.",
     )
     return parser
+
+
+def _add_rebuild_options(rebuild: argparse.ArgumentParser) -> None:
+    """The options of ``hyperloom session breakdown``, which hands a multi-branch session directory on as given."""
+
+    rebuild.add_argument("--session-dir", type=Path, required=True, help="The session directory to rebuild from.")
+    rebuild.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help=(
+            "Write the breakdown to this file and nothing into the session directory"
+            " (default: the breakdown, and the report of a session whose CLOSE did not end, into its MB-reports/)."
+        ),
+    )
+    rebuild.add_argument("--dry-run", action=SWITCH, help="Build the documents and print the summary; write nothing.")
+    rebuild.add_argument("--print", dest="print_json", action=SWITCH, help="Also print the breakdown JSON to stdout.")
+    _add_verbose_option(rebuild)
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
@@ -798,6 +828,7 @@ __all__ = [
     "ENCODING",
     "FINAL_ONLY_COMMAND",
     "HOSTED_COMMAND",
+    "REBUILD_COMMAND",
     "HOSTED_MEASUREMENT",
     "PROG",
     "SEQUENCE_LENGTHS",
