@@ -467,8 +467,9 @@ tensor-parallel degree is known. The set is
 `common/perf_metric.py:GRADED_AXIS_KEYS`, which both publishing projections
 read, and it is grouped as:
 
-* the objective and its two guards — `e2e_norm_intvty_p50`,
-  `e2e_norm_intvty_p90`, `output_tput_per_gpu`;
+* the objective and its guards — `e2e_norm_intvty_p50`,
+  `e2e_norm_intvty_p90`, `output_tput_per_gpu`; the decode-speed guard,
+  `1000 / tpot_p50_ms`, is published as the `tpot_p50_ms` below;
 * the comparability inputs a candidate/anchor pair is refused on —
   `duration_seconds`, `request_error_rate`. A pair is graded only when both
   replayed a window of the same length and the candidate's error rate exceeds

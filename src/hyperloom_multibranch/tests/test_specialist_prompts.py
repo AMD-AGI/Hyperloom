@@ -24,7 +24,7 @@ from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Judgement
 from hyperloom_multibranch.contracts.lifecycle import BranchTask
 from hyperloom_multibranch.contracts.blackboard.records import BranchLogRecord, InboxItem
 from hyperloom_multibranch.contracts.blackboard.vocab import InboxKind
-from hyperloom_multibranch.rulegate.agentx import AgentXObjective
+from hyperloom_multibranch.rulegate.agentx import DECODE_SPEED_BELOW_ROOT, DECODE_SPEED_FLOOR_PCT, AgentXObjective
 from hyperloom_multibranch.specialist import prompts
 from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS
 from hyperloom_multibranch.contracts.blackboard.exhausted import EXHAUSTED_PREFIX, ExhaustedWhy
@@ -214,9 +214,26 @@ def test_an_agentx_role_tells_its_objective_bar_and_guards(monkeypatch, objectiv
     assert f"bar of +{objective.bar_pct:g}% on it" in role and "+2%" in role
     assert " and ".join(f"{guard.name} ({guard.metric})" for guard in guards) + " each hold within 4%" in role
     assert all(f"{guard.name} as {guard.refusal}" in role for guard in guards)
-    assert f"a {objective.title} gain bought with {guards[0].name} or {guards[1].name}" in role
+    assert f"a {objective.title} gain bought with {' or '.join(guard.name for guard in guards)}" in role
     assert "output throughput" not in role and "dropped_requests" not in role
     assert "spread of the baseline measurements" not in role
+
+
+def test_a_p50_interactivity_role_names_the_decode_speed_guard():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.P50_INTERACTIVITY)).split())
+
+    assert "P50 decode speed (decode_speed_p50)" in role
+    assert "P50 decode speed as decode_speed_regressed" in role
+    assert (
+        f"its P50 decode speed within {DECODE_SPEED_FLOOR_PCT:g}% of the root's baseline, a bound on the whole chain "
+        f"of commits ({DECODE_SPEED_BELOW_ROOT})"
+    ) in role
+
+
+def test_a_total_token_throughput_role_holds_nothing_to_the_root():
+    role = " ".join(role_prompt(RoleWorkload(NAMED, AgentXObjective.TOTAL_TOKEN_THROUGHPUT)).split())
+
+    assert DECODE_SPEED_BELOW_ROOT not in role
 
 
 def test_a_resumed_cli_hears_why_it_stopped_its_worktree_and_what_arrived_meanwhile():

@@ -4,6 +4,7 @@
 import pytest
 
 from hyperloom.common.perf_metric import (
+    DECODE_SPEED_P50,
     GRADED_DURATION,
     GRADED_ERROR_RATE,
     GRADED_INTVTY,
@@ -13,17 +14,22 @@ from hyperloom.common.perf_metric import (
     GRADED_REQUESTS_TOTAL,
     GRADED_UNSERVED_REQUESTS,
     TOTAL_TOKEN_THROUGHPUT,
+    TPOT_P50_MS,
 )
 from hyperloom_multibranch.contracts.judgement import AccuracyVerdict, Verdict
 from hyperloom_multibranch.rulegate.agentx import (
     BELOW_THRESHOLD,
+    DECODE_SPEED_BELOW_ROOT,
+    DECODE_SPEED_FLOOR_PCT,
     P50_BELOW_THRESHOLD,
     SPEED_GATES,
     TOTAL_BELOW_THRESHOLD,
     AgentXObjective,
     compare,
+    Against,
     confirm,
 )
+from hyperloom_multibranch.rulegate.decision import Action, decide
 from hyperloom_multibranch.rulegate.readings import GRADED_SHORT_REQUESTS
 
 P50, TOTAL = AgentXObjective.P50_INTERACTIVITY, AgentXObjective.TOTAL_TOKEN_THROUGHPUT
@@ -34,6 +40,8 @@ PARENT = {
     GRADED_DURATION: 600.0,
     GRADED_ERROR_RATE: 0.2,
     TOTAL_TOKEN_THROUGHPUT: 5000.0,
+    DECODE_SPEED_P50: 50.0,
+    TPOT_P50_MS: 20.0,
 }
 P90_BROKEN = {GRADED_INTVTY_P50: 106.0, GRADED_INTVTY: 75.2}
 
@@ -53,6 +61,13 @@ def _default_noise_band(monkeypatch):
         ({GRADED_INTVTY_P50: 97.5}, Verdict.REGRESSED, (P50_BELOW_THRESHOLD,)),
         (P90_BROKEN, Verdict.NEEDS_CONFIRM, ("p90_regressed",)),
         ({GRADED_INTVTY_P50: 104.0, TOTAL_TOKEN_THROUGHPUT: 4700.0}, Verdict.NEEDS_CONFIRM, ("total_regressed",)),
+        ({GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}, Verdict.NEEDS_CONFIRM, ("decode_speed_regressed",)),
+        (
+            {GRADED_INTVTY_P50: 101.5, DECODE_SPEED_P50: 47.0},
+            Verdict.REGRESSED,
+            ("decode_speed_regressed", P50_BELOW_THRESHOLD),
+        ),
+        ({GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 48.0}, Verdict.IMPROVED, ()),
         ({GRADED_INTVTY_P50: 104.0, GRADED_OUTPUT: 900.0}, Verdict.IMPROVED, ()),
         ({GRADED_INTVTY_P50: 104.0, GRADED_ERROR_RATE: 1.2}, Verdict.NEEDS_CONFIRM, ("extra_failed_requests",)),
         ({GRADED_INTVTY_P50: 101.5, GRADED_INTVTY: 75.2}, Verdict.REGRESSED, ("p90_regressed", P50_BELOW_THRESHOLD)),
@@ -121,10 +136,11 @@ def test_output_throughput_guards_neither_objective_and_is_still_recorded(object
     assert judgement.recorded_value[GRADED_OUTPUT] == 800.0
 
 
-def test_each_objective_guards_p90_and_the_other_objective_s_axis():
+def test_each_objective_guards_p90_and_the_other_objective_s_axis_and_p50_guards_decode_speed():
     assert [(guard.refusal, guard.metric) for guard in P50.guards] == [
         ("p90_regressed", GRADED_INTVTY),
         ("total_regressed", TOTAL_TOKEN_THROUGHPUT),
+        ("decode_speed_regressed", DECODE_SPEED_P50),
     ]
     assert [(guard.refusal, guard.metric) for guard in TOTAL.guards] == [
         ("p90_regressed", GRADED_INTVTY),
@@ -133,7 +149,14 @@ def test_each_objective_guards_p90_and_the_other_objective_s_axis():
 
 
 def test_the_speed_gates_are_every_objective_s_bar_and_guard_refusals():
-    assert SPEED_GATES == {*BELOW_THRESHOLD, "p90_regressed", "total_regressed", "p50_regressed"}
+    assert SPEED_GATES == {
+        *BELOW_THRESHOLD,
+        "p90_regressed",
+        "total_regressed",
+        "p50_regressed",
+        "decode_speed_regressed",
+        "decode_speed_below_root",
+    }
 
 
 def test_a_run_without_its_objective_metric_is_not_compared():
@@ -167,7 +190,7 @@ def test_the_error_rate_bar_blocks_a_gain_and_fails_the_accuracy_gate():
 )
 def test_a_retest_settles_a_blocked_gain(retest, verdict, refused_by):
     first = compare({**PARENT, **P90_BROKEN}, PARENT, "r1", P50)
-    judgement = confirm(first, {**PARENT, **retest}, PARENT, "r2", P50)
+    judgement = confirm(first, {**PARENT, **retest}, Against(PARENT), "r2", P50)
     assert judgement.verdict is verdict
     assert judgement.refused_by == refused_by
     assert judgement.request_ids == ("r1", "r2")
@@ -176,7 +199,7 @@ def test_a_retest_settles_a_blocked_gain(retest, verdict, refused_by):
 
 def test_only_a_provisional_judgement_is_retested():
     with pytest.raises(ValueError, match="provisional"):
-        confirm(compare({**PARENT, GRADED_INTVTY_P50: 104.0}, PARENT, "r1", P50), PARENT, PARENT, "r2", P50)
+        confirm(compare({**PARENT, GRADED_INTVTY_P50: 104.0}, PARENT, "r1", P50), PARENT, Against(PARENT), "r2", P50)
 
 
 def test_a_pair_missing_a_comparability_input_counts_as_regressed():
@@ -191,6 +214,7 @@ def test_a_pair_missing_a_comparability_input_counts_as_regressed():
     [
         (P50, GRADED_INTVTY, "p90_regressed"),
         (P50, TOTAL_TOKEN_THROUGHPUT, "total_regressed"),
+        (P50, DECODE_SPEED_P50, "decode_speed_regressed"),
         (TOTAL, GRADED_INTVTY, "p90_regressed"),
         (TOTAL, GRADED_INTVTY_P50, "p50_regressed"),
     ],
@@ -205,6 +229,19 @@ def test_a_guard_axis_either_side_did_not_report_counts_as_broken(objective, gua
 
     assert judgement.verdict is Verdict.NEEDS_CONFIRM
     assert judgement.refused_by == (broken,)
+
+
+def test_a_decode_speed_drop_does_not_refuse_a_total_throughput_gain():
+    gain = {TOTAL_TOKEN_THROUGHPUT: 5200.0, DECODE_SPEED_P50: 40.0}
+    judgement = compare({**PARENT, **gain}, PARENT, "r1", TOTAL)
+    assert (judgement.verdict, judgement.refused_by) == (Verdict.IMPROVED, ())
+
+
+def test_a_judgement_records_the_decode_speed_and_the_tpot_it_was_derived_from():
+    candidate = {**PARENT, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 52.0, TPOT_P50_MS: 1000.0 / 52.0}
+    judgement = compare(candidate, PARENT, "r1", P50)
+    assert judgement.recorded_value[DECODE_SPEED_P50] == 52.0
+    assert judgement.recorded_value[TPOT_P50_MS] == pytest.approx(1000.0 / 52.0)
 
 
 def test_a_run_without_a_p50_is_not_compared():
@@ -251,7 +288,7 @@ def test_more_failed_requests_refuse_unless_the_unserved_count_shows_none_more(c
 )
 def test_a_total_throughput_gain_the_p50_guard_held_back_is_retested(retest, verdict):
     first = compare({**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, GRADED_INTVTY_P50: 94.0}, PARENT, "r1", TOTAL)
-    judgement = confirm(first, {**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, **retest}, PARENT, "r2", TOTAL)
+    judgement = confirm(first, {**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, **retest}, Against(PARENT), "r2", TOTAL)
     assert first.verdict is Verdict.NEEDS_CONFIRM
     assert (judgement.verdict, judgement.refused_by) == (verdict, ("p50_regressed",))
     assert judgement.threshold_pct == pytest.approx(2.0)
@@ -267,5 +304,73 @@ def test_the_checkpoint_median_is_recorded_so_a_committed_candidate_is_the_next_
 def test_a_retest_averages_the_checkpoint_median_like_every_recorded_axis():
     first = compare({**PARENT, **P90_BROKEN, GRADED_INTVTY_P50_CHECKPOINT: 50.0}, PARENT, "r1", P50)
     retest = {**PARENT, GRADED_INTVTY_P50: 105.0, GRADED_INTVTY: 74.0, GRADED_INTVTY_P50_CHECKPOINT: 54.0}
-    judgement = confirm(first, retest, PARENT, "r2", P50)
+    judgement = confirm(first, retest, Against(PARENT), "r2", P50)
     assert judgement.recorded_value[GRADED_INTVTY_P50_CHECKPOINT] == pytest.approx(52.0)
+
+
+#: A root whose decode speed the parent has already slipped from by 4%, inside the band of each step.
+ROOT = {**PARENT, DECODE_SPEED_P50: 50.0}
+SLIPPED = {**PARENT, DECODE_SPEED_P50: 48.0}
+
+
+@pytest.mark.parametrize(
+    ("changes", "verdict", "refused_by"),
+    [
+        ({GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}, Verdict.NEEDS_CONFIRM, (DECODE_SPEED_BELOW_ROOT,)),
+        (
+            {GRADED_INTVTY_P50: 101.0, DECODE_SPEED_P50: 47.0},
+            Verdict.REGRESSED,
+            (DECODE_SPEED_BELOW_ROOT, P50_BELOW_THRESHOLD),
+        ),
+        ({GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 48.0}, Verdict.IMPROVED, ()),
+    ],
+    ids=["6pct-below-root-gain", "6pct-below-root-no-gain", "4pct-below-root"],
+)
+def test_decode_speed_is_held_within_a_fixed_floor_of_the_root_though_each_step_holds_the_band(
+    changes, verdict, refused_by
+):
+    judgement = compare({**SLIPPED, **changes}, SLIPPED, "r1", P50, ROOT)
+    assert (judgement.verdict, judgement.refused_by) == (verdict, refused_by)
+
+
+@pytest.mark.parametrize("band", ["3", "8"])
+def test_the_root_floor_does_not_follow_the_noise_band(monkeypatch, band):
+    monkeypatch.setenv("HYPERLOOM_PERF_NOISE_PCT", band)
+    below = compare({**SLIPPED, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}, SLIPPED, "r1", P50, ROOT)
+    within = compare({**SLIPPED, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 48.0}, SLIPPED, "r1", P50, ROOT)
+    assert DECODE_SPEED_FLOOR_PCT == 5.0
+    assert below.refused_by == (DECODE_SPEED_BELOW_ROOT,)
+    assert within.refused_by == ()
+
+
+def test_a_child_of_the_root_is_held_to_the_root_by_the_floor_and_to_its_parent_by_the_band():
+    judgement = compare({**ROOT, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}, ROOT, "r1", P50, ROOT)
+    assert judgement.refused_by == ("decode_speed_regressed", DECODE_SPEED_BELOW_ROOT)
+
+
+def test_a_retest_below_the_root_again_blocks_the_gain():
+    candidate = {**SLIPPED, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}
+    first = compare(candidate, SLIPPED, "r1", P50, ROOT)
+    judgement = confirm(first, {**candidate, GRADED_INTVTY_P50: 105.0}, Against(SLIPPED, ROOT), "r2", P50)
+    assert (judgement.verdict, judgement.refused_by) == (Verdict.BLOCKED, (DECODE_SPEED_BELOW_ROOT,))
+    assert decide(judgement) is Action.DIAGNOSE
+    recovered = confirm(first, {**candidate, DECODE_SPEED_P50: 48.0}, Against(SLIPPED, ROOT), "r2", P50)
+    assert recovered.verdict is Verdict.INCONCLUSIVE
+
+
+def test_a_root_baseline_without_a_decode_speed_sets_no_floor():
+    root = {key: value for key, value in ROOT.items() if key != DECODE_SPEED_P50}
+    judgement = compare({**SLIPPED, GRADED_INTVTY_P50: 104.0, DECODE_SPEED_P50: 47.0}, SLIPPED, "r1", P50, root)
+    assert judgement.verdict is Verdict.IMPROVED
+
+
+def test_a_candidate_without_a_decode_speed_is_below_the_root():
+    candidate = {key: value for key, value in SLIPPED.items() if key != DECODE_SPEED_P50}
+    judgement = compare({**candidate, GRADED_INTVTY_P50: 104.0}, SLIPPED, "r1", P50, ROOT)
+    assert DECODE_SPEED_BELOW_ROOT in judgement.refused_by
+
+
+def test_a_total_token_throughput_session_holds_nothing_to_the_root():
+    candidate = {**PARENT, TOTAL_TOKEN_THROUGHPUT: 5200.0, DECODE_SPEED_P50: 40.0}
+    judgement = compare(candidate, PARENT, "r1", TOTAL, ROOT)
+    assert (judgement.verdict, judgement.refused_by) == (Verdict.IMPROVED, ())

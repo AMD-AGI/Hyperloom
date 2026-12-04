@@ -10,11 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom_common.coerce import first_text, to_str_list
-from hyperloom.common.agentx_objective import AgentXObjective
+from hyperloom.common.agentx_objective import (
+    DECODE_SPEED_BELOW_ROOT,
+    DECODE_SPEED_FLOOR_PCT,
+    AgentXObjective,
+    holds_root_decode_speed,
+)
 from hyperloom.common.perf_metric import (
     VERDICT_KEEP,
     constraint_veto_reason,
-    holds_within_band,
+    guard_holds,
     incomparability_reason,
     perf_snapshot_from_mapping,
     resolve_grading_anchor_perf,
@@ -139,17 +144,23 @@ def _fix_axis(graded: Any) -> str:
 
 
 def _intvty_guard_refusals(shared_state: Any, bench_result: dict[str, Any]) -> list[str]:
-    """The interactivity KEEP guards a correctness fix still owes; only the p50 gain is relaxed."""
+    """The interactivity KEEP guards a correctness fix still owes, the decode speed against the baseline among them;
+    only the p50 gain is relaxed."""
     ref_perf, _ = resolve_grading_anchor_perf(shared_state)
     cand_perf = perf_snapshot_from_mapping(bench_result)
     _, noise_pct = resolved_grading(shared_state)
     band = f"{noise_pct:.1f}% noise band" if noise_pct is not None else "noise band"
-    axes = (snapshot_axis(guard.metric) for guard in AgentXObjective.P50_INTERACTIVITY.guards)
+    objective = AgentXObjective.P50_INTERACTIVITY
+    axes = (snapshot_axis(guard.metric) for guard in objective.guards)
     refusals = [
         f"{key} fell outside the {band}"
         for key in axes
-        if not holds_within_band(cand_perf, ref_perf, key, noise_pct=noise_pct)
+        if not guard_holds(cand_perf, ref_perf, key, noise_pct=noise_pct)
     ]
+    if objective.holds_decode_speed and not holds_root_decode_speed(
+        cand_perf, getattr(shared_state, "baseline_perf", None)
+    ):
+        refusals.append(f"{DECODE_SPEED_BELOW_ROOT}: fell more than {DECODE_SPEED_FLOOR_PCT:.1f}% below the baseline")
     incomparable = incomparability_reason(cand_perf, ref_perf)
     if incomparable:
         refusals.append(f"rounds are not comparable ({incomparable})")

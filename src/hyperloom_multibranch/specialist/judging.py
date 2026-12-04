@@ -48,6 +48,7 @@ from hyperloom_multibranch.rulegate.rules import (
     repeats,
     retest_request,
     retracts,
+    root_values,
     stopped_at_checkpoint,
 )
 from hyperloom_multibranch.specialist.fix_check import FixCheck, FixChecking, check_fix, declares_fix
@@ -138,7 +139,8 @@ class BranchJudge:
         try:
             recorded = await self._blackboard.recorded_value(first.request.parent_commit)
             parent = recorded.values
-            judgement = await self._rule.first(first, parent)
+            root = await root_values(self._blackboard, first)
+            judgement = await self._rule.first(first, parent, root)
             if judgement.verdict is Verdict.NEEDS_CONFIRM and retests:
                 measured = [retest for retest in retests if _succeeded(retest)]
                 if not measured:
@@ -154,7 +156,7 @@ class BranchJudge:
                     await self._gate.settle(first.request, self._flagged(_failed_retest(judgement, last), recorded))
                     return
                 latest = max(measured, key=lambda retest: retest.requested_at)
-                judgement = await self._rule.retest(judgement, latest, parent)
+                judgement = await self._rule.retest(judgement, latest, parent, root)
         except (UnreadableResult, NotRecorded) as error:
             await self._notice(logged, f"{first.request_id} {_CANNOT_BE_JUDGED} {error}", first.request_id)
             return
