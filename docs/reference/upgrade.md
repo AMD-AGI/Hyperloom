@@ -265,6 +265,35 @@ sets `AITER_JIT_DIR` itself, say). To deploy:
    cold and refuses `csrc` patches. See
    [the hosted guide](../how-to/hosted-multibranch-new-cluster.md).
 
+### Recommended: give a multi-branch session's extra flags and variables as `--server-args` and `--extra-env`
+
+`hyperloom-multibranch run` now takes `--server-args "FLAGS"` and a repeatable
+`--extra-env NAME=VALUE`, and a hosted campaign spec's `launch.server_args`
+and `launch.extra_env`, which ended a multi-branch run with exit code 2, are
+now read as those two options. They are folded into the session's frozen base
+launch; see [the run guide](../how-to/run-multibranch.md#options-of-run) for
+what is refused.
+
+- A spec that still sets `launch.*` from the retired `single` flow now runs
+  with those settings instead of ending. Remove them if the session should run
+  on the recipe's launch alone.
+- A session no longer starts with `INFERENCE_OPTIMIZER_SERVER_ARGS` or
+  `INFERENCE_OPTIMIZER_EXTRA_ENV` in its environment (exit code 2). Exported
+  there, they reached every test's launch without being recorded in the frozen
+  base, its digest or the manifest, and were lost on a resume from another
+  shell. If a setup script exports them for `hyperloom optimize`, unset them
+  before `hyperloom-multibranch run`, `run --resume`, `final-only`,
+  `conc-sweep` or `hosted run`, and pass `--server-args` and `--extra-env`
+  when the session is started. A hosted measurement sheet no longer carries
+  the two variables to its sandbox.
+- Moving a launch script from `hyperloom optimize`: both options keep their
+  names. `--extra-env` reaches the server only, where `optimize` also exports
+  each variable to its own process, so a variable Hyperloom itself reads is
+  exported instead. `--enable-metrics` and the model, host and port flags are
+  the runner's and are refused in `--server-args`; so are the topology flags
+  (`--tp` and `--ep` set them), and, on an AgentX base with a golden layer,
+  the speculative-decoding settings that layer owns.
+
 ## Upgrading from 1.2.0
 
 ### Required: finish sessions started by 1.2.0 before upgrading
