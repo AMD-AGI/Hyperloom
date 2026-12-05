@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from hyperloom.contracts.recipe import Recipe, RecipeError
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.orchestrator.conc_sweep.report import SUMMARY_FILE
 from hyperloom_common.io import atomic_write_json
@@ -85,6 +86,13 @@ async def measured(layout: SessionLayout) -> SessionLayout:
 
     await scripted_session(layout.blackboard, FakeClock())
     return layout
+
+
+class UnreadableRecipeRepo:
+    """An experiment repository whose chosen commit holds a recipe that breaks the contract; a failure double."""
+
+    async def read_recipe(self, commit: str) -> Recipe:
+        raise RecipeError("the recipe names no components")
 
 
 def _decide(layout: SessionLayout, *decisions: Decision) -> None:
@@ -320,6 +328,25 @@ def test_a_breakdown_that_cannot_be_written_fails_the_rebuild(
 
     assert done == cli.EXIT_FAILED and "rebuild-reports: " in capsys.readouterr().err
     assert not measured.report.exists()
+
+
+async def test_a_chosen_recipe_that_cannot_be_read_fails_the_rebuild(
+    layout: SessionLayout,
+    final: FinalRecipe,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    await _closed(layout, final)
+    monkeypatch.setattr(offline_reports, "GitExperimentRepo", lambda *_: UnreadableRecipeRepo())
+    elsewhere = tmp_path / "rebuilt.json"
+
+    done = await asyncio.to_thread(
+        cli.main, ["rebuild-reports", "--session-dir", str(layout.root), "--output", str(elsewhere)]
+    )
+
+    assert done == cli.EXIT_FAILED and "RecipeError: the recipe names no components" in capsys.readouterr().err
+    assert not elsewhere.exists()
 
 
 def test_a_directory_that_is_none_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
