@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import shutil
 import subprocess
 import sys
 import types
@@ -73,8 +74,43 @@ def test_unknown_or_missing_subcommand_prints_usage(
 def test_help_lists_commands(calls: list[tuple[str, list[str]]], capsys: pytest.CaptureFixture[str]) -> None:
     assert cli.main(["--help"]) == 0
     out = capsys.readouterr().out
-    for name in ("setup", "check", "optimize", "recover", "quantize", "session", "multi-node", "hosted"):
+    for name in (
+        *("setup", "check", "optimize", "run", "final-only", "recover"),
+        *("quantize", "session", "multi-node", "hosted"),
+    ):
         assert f"  {name}" in out
+
+
+@pytest.fixture
+def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str], str]]:
+    """Stands in for ``os.execvp`` with every command installed: each hand-over and the ``PATH`` it would run with."""
+    handovers: list[tuple[str, list[str], str]] = []
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(os, "execvp", lambda file, argv: handovers.append((file, list(argv), os.environ["PATH"])))
+    return handovers
+
+
+@pytest.mark.parametrize("argv", [["run", "--resume", "s"], ["final-only", "s"]])
+def test_run_and_final_only_replace_the_process_with_the_multibranch_command_of_this_interpreter(
+    handed: list[tuple[str, list[str], str]], argv: list[str]
+) -> None:
+    command = "hyperloom-multibranch-solo"
+
+    assert cli.main(argv) == 0
+
+    assert handed == [(command, [command, *argv], f"{Path(sys.executable).parent}{os.pathsep}/usr/bin")]
+
+
+def test_run_without_the_multibranch_command_exits_two_naming_it(
+    handed: list[tuple[str, list[str], str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    assert cli.main(["run", "--model", "m"]) == 2
+
+    assert "hyperloom-multibranch-solo" in capsys.readouterr().err
+    assert handed == []
 
 
 def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:

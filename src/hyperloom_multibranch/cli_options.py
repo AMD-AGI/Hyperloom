@@ -59,6 +59,8 @@ REPEATABLE = "append"
 SWITCH = "store_true"
 #: Where ``run`` measures: this machine's cards, or the sandboxes of a grant handed to it.
 LOCAL_MEASUREMENT, HOSTED_MEASUREMENT = "local", "hosted"
+#: The command that runs one session.
+_RUN_COMMAND = "run"
 #: The command that runs FINAL and CLOSE alone over a session directory.
 FINAL_ONLY_COMMAND = "final-only"
 #: The command that runs the concurrency sweep of a closed session.
@@ -67,10 +69,12 @@ CONC_SWEEP_COMMAND = "conc-sweep"
 HOSTED_COMMAND = "hosted"
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(max_branches: int = DEFAULT_MAX_BRANCHES) -> argparse.ArgumentParser:
+    """The parser of the command, whose ``run --max-branches`` defaults to ``max_branches``."""
     parser = argparse.ArgumentParser(prog=PROG, description="Run a multi-branch optimization session.")
     commands = parser.add_subparsers(dest="command", required=True)
-    _add_run_options(commands.add_parser("run", help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE."))
+    run = commands.add_parser(_RUN_COMMAND, help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE.")
+    _add_run_options(run, max_branches)
     review.add_parser(commands)
     final_only = commands.add_parser(
         FINAL_ONLY_COMMAND,
@@ -103,11 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _add_run_options(run: argparse.ArgumentParser) -> None:
+def _add_run_options(run: argparse.ArgumentParser, max_branches: int) -> None:
     resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     _add_workload_options(run)
-    _add_budget_options(run)
+    _add_budget_options(run, max_branches)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
     _add_playbook_option(run)
@@ -203,7 +207,7 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
     )
 
 
-def _add_budget_options(run: argparse.ArgumentParser) -> None:
+def _add_budget_options(run: argparse.ArgumentParser, max_branches: int) -> None:
     """What the session may spend: wall-clock time, GPU hours, LLM dollars and live branches."""
 
     run.add_argument(
@@ -228,7 +232,10 @@ def _add_budget_options(run: argparse.ArgumentParser) -> None:
         ),
     )
     run.add_argument(
-        "--max-branches", type=int, default=DEFAULT_MAX_BRANCHES, help="Specialist branches not stopped, at most."
+        "--max-branches",
+        type=int,
+        default=max_branches,
+        help=f"Specialist branches not stopped, at most (default {max_branches}).",
     )
 
 
@@ -782,12 +789,13 @@ def _parallel_tests(args: argparse.Namespace, tests_that_fit: Callable[[int], in
     return parallel
 
 
-def refuse_options_beside_resume(args: argparse.Namespace) -> None:
-    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them."""
+def refuse_options_beside_resume(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them.
 
-    defaults = argparse.ArgumentParser()
-    _add_run_options(defaults)
-    unset = vars(defaults.parse_args([]))
+    An option is given when it differs from its default in ``parser``, the one that parsed ``args``.
+    """
+
+    unset = vars(parser.parse_args([_RUN_COMMAND]))
     if given := [
         name for name, value in unset.items() if name not in ("resume", "verbose") and getattr(args, name) != value
     ]:
@@ -795,6 +803,7 @@ def refuse_options_beside_resume(args: argparse.Namespace) -> None:
 
 
 __all__ = [
+    "DEFAULT_MAX_BRANCHES",
     "ENCODING",
     "FINAL_ONLY_COMMAND",
     "HOSTED_COMMAND",
