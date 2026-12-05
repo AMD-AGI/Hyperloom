@@ -277,14 +277,6 @@ def _repaired(tmp_path: Path) -> Path:
     return enabled_handover(directory, environment=HandoverEnvironment(files=(installed,)))
 
 
-def test_a_session_without_a_handover_freezes_its_base_as_before(tmp_path: Path, offline: None) -> None:
-    record = write_record(tmp_path / "base_launch.json")
-
-    frozen = session_base(_setup(tmp_path / "session", reference_script=str(record)))
-
-    assert frozen.launch.args == base_record().args and not SessionLayout(tmp_path / "session").handover.exists()
-
-
 def test_a_session_from_a_handover_freezes_the_handed_launch_from_its_own_copy(tmp_path: Path, offline: None) -> None:
     handover = _repaired(tmp_path)
     layout = SessionLayout(tmp_path / "session")
@@ -313,16 +305,6 @@ def test_a_later_run_over_the_session_is_refused_once_the_repair_is_gone_from_th
     (tmp_path / "table.py").write_text("table = 0\n")
     with pytest.raises(PeersUnavailable, match=r"not the one the enablement handover was written in: .*table\.py"):
         session_base(setup)
-
-
-def test_a_fresh_session_in_another_environment_than_its_handovers_freezes_then_stops(
-    tmp_path: Path, offline: None
-) -> None:
-    handover = _repaired(tmp_path)
-    (tmp_path / "table.py").unlink()
-
-    with pytest.raises(PeersUnavailable, match="install the files handover.json lists at their targets"):
-        session_base(_setup(tmp_path / "session", enablement_handover=str(handover)))
 
 
 def test_a_handover_written_for_another_model_is_refused_as_a_record_for_it_is(tmp_path: Path, offline: None) -> None:

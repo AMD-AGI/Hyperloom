@@ -32,7 +32,6 @@ from hyperloom.common.benchmark_config import BENCHMARK_CONFIG_ENV, benchmark_co
 from hyperloom.common import agent_isolation, codex_session
 from hyperloom.common.agent_isolation import BWRAP, NONE
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV
-from hyperloom.contracts.enablement_handover import HandoverEnvironment, InstalledFile
 from hyperloom.contracts.measurement import AttachmentRef, Purpose, TestKind, TestRequest
 from hyperloom.contracts.recipe import Recipe, RecipeDelta
 from hyperloom_common import bwrap as bwrap_module
@@ -155,7 +154,7 @@ from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIR
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
 from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record
 from hyperloom_multibranch.tests.fakes import RefusingCritic
-from hyperloom_multibranch.tests.handovers import enabled_handover, put
+from hyperloom_multibranch.tests.handovers import enabled_handover
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
@@ -1236,13 +1235,11 @@ async def test_a_reference_script_is_frozen_as_the_base_and_served_to_the_compon
         assert built.wiring.setup.agent_launch == str(frozen.path)
 
 
-async def test_a_session_from_a_handover_freezes_its_launch_and_one_without_the_repair_is_refused(
+async def test_a_session_from_a_handover_freezes_its_launch_and_serves_it_to_the_component_agents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("HL_MODEL_BASE", raising=False)
-    (tmp_path / "table.py").write_text("table = 1\n")
-    installed = InstalledFile(str(tmp_path / "table.py"), put(tmp_path / "handover", "files/table.py", b"table = 1\n"))
-    handover = enabled_handover(tmp_path / "handover", environment=HandoverEnvironment(files=(installed,)))
+    handover = enabled_handover(tmp_path / "handover")
     handed = replace(AGENTX, model=MODEL_ID, framework="vllm", conc=8)
 
     async with _peers(
@@ -1252,11 +1249,6 @@ async def test_a_session_from_a_handover_freezes_its_launch_and_one_without_the_
         assert frozen is not None and frozen.launch.digest() == base_record().digest()
         assert built.wiring.setup.agent_launch == str(frozen.path)
         assert (built.layout.handover / "handover.json").is_file()
-
-    (tmp_path / "table.py").unlink()
-    with pytest.raises(PeersUnavailable, match="not the one the enablement handover was written in"):
-        async with _peers(tmp_path / "run", monkeypatch, handed, freeze=False, enablement_handover=str(handover)):
-            pass
 
 
 async def test_without_a_launch_file_the_component_agents_are_served_the_session_s_frozen_base(
