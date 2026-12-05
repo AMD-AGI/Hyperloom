@@ -22,6 +22,24 @@ Merged to `main` and not yet carried by a tagged release. Each entry moves
 into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
+- **A multi-branch session leaves the launch of its final choice as a script.**
+  When FINAL chose a commit, CLOSE writes `MB-final/launch.sh`: the frozen
+  base's entrypoint on the session's model with the flags and exports of the
+  chosen commit at the session's `--conc`, the base's launch there under what
+  the commit's recipe changes. Before, a closed session held the frozen base,
+  the recipe's changes and each run's `launch.json`, and the operator composed
+  the final launch by hand; `MB-final/` was always empty. Run the script with
+  `bash` in the session's environment, or pass it as `--reference-script` to
+  the next session of the same model, framework and TP, which freezes it as
+  its base. It carries no patch or kernel artifact (its head lists the
+  recipe's), no golden acceptance layer, none of the flags and variables a
+  round or a measurement sets itself, and no credential value.
+  `MB-report.json` gains `exports.launch_script` (`status` `finished`,
+  `skipped` or `failed`, `reason`, `path`, and `reference_caveat`, which says
+  when a launch file would not read the script back as written) and
+  `MB-report.md` a `Launch script:` line. A session whose FINAL chose nothing
+  has no script. See [Running a multi-branch
+  session](how-to/run-multibranch.md#the-launch-script-of-the-final-choice).
 - **A multi-branch session killed while CLOSE exports leaves its report.**
   CLOSE now writes `MB-reports/MB-report.json` and `MB-report.md` as soon as
   the orderly stop ended, before the exports, and replaces them when the
