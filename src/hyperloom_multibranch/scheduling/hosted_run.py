@@ -626,8 +626,8 @@ class EarlierSession:
     """The session an earlier start of the run began: ``finish``, which a restart resumes or finishes
     (:func:`hosted_restart_leg`), when it got through PRELUDE; ``left``, which a restart closes before it starts the
     spec's session again, when it committed its root and ended before its baseline was recorded without closing, or was
-    closed by such a restart; ``closed``, the directory of one that closed on its own before its baseline was
-    recorded, which ended the run; ``sweep``, one that got through PRELUDE and CLOSE and whose conc sweep did not run
+    closed by such a restart; ``closed``, the directory of one that reported its stop on its own before its
+    baseline was recorded, which ended the run; ``sweep``, one that got through PRELUDE and CLOSE and whose conc sweep did not run
     its course, which a restart sweeps again; none of them when there was none or it committed no root, and so started
     no test."""
 
@@ -793,8 +793,7 @@ def prelude_landed(root: Path) -> bool:
 
 
 def reported_stop_reason(root: Path) -> str | None:
-    """The stop reason the CLOSE of the session in ``root`` reported, ``None`` when it wrote no report. A session
-    killed while CLOSE exported reported one too: its report is written once its stop ended."""
+    """The stop reason the CLOSE of the session in ``root`` reported, ``None`` when it wrote no report."""
 
     try:
         text = SessionLayout(root).report.read_text(encoding=_ENCODING)
