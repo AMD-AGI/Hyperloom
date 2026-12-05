@@ -17,9 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-#: What the stdout line starts with.
-LAUNCH_SENTINEL = "HYPERLOOM_LAUNCH"
-
 
 @dataclass(frozen=True)
 class LaunchInfo:
@@ -49,7 +46,7 @@ def emit_launch_info(info: LaunchInfo, *, launch_info_file: str | Path | None) -
         "model": info.model,
     }
     kv_body = " ".join(f"{k}={shlex.quote(str(v))}" for k, v in launch_info.items())
-    print(f"{LAUNCH_SENTINEL} {kv_body}", flush=True)
+    print(f"HYPERLOOM_LAUNCH {kv_body}", flush=True)
     if launch_info_file:
         path = Path(launch_info_file)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,4 +54,4 @@ def emit_launch_info(info: LaunchInfo, *, launch_info_file: str | Path | None) -
         print(f"Launch info file: {path}", flush=True)
 
 
-__all__ = ["LAUNCH_SENTINEL", "LaunchInfo", "emit_launch_info"]
+__all__ = ["LaunchInfo", "emit_launch_info"]
