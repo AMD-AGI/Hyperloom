@@ -36,7 +36,10 @@ it.
   first report. A `pending` report is a session that has not closed:
   `run --resume`, `final-only` and a restart of a hosted run carry it on for
   the stop reason it records instead of `killed`, and run FINAL again even
-  where it records a choice; the concurrency sweep of a hosted restart waits
+  where it records a choice. Where that recorded reason is `signal`, the
+  concurrency sweep that follows FINAL is skipped, as it is after any session
+  a signal stopped; carried on as `killed`, the same session used to be
+  swept. The concurrency sweep of a hosted restart waits
   until the session is finished, and `conc-sweep SESSION_DIR`, hosted or by
   hand, refuses it with exit code 2 (by hand it now also refuses a session
   with no report, which used to end in a traceback). A hosted session stopped
