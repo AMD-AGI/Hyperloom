@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from hyperloom.orchestrator.state.base_launch import FrozenBase
 
 #: The interpreter a test's server starts with unless its launch names one (:func:`hyperloom.measure.farm.server_python`).
-SERVER_PYTHON = "python3"
+_SERVER_PYTHON = "python3"
 
 
 def session_base(setup: PeerSetup) -> FrozenBase:
@@ -60,8 +60,7 @@ def session_base(setup: PeerSetup) -> FrozenBase:
 def _server_python(launch: BaseLaunch) -> str:
     from hyperloom.measure.runner.jit import FRAMEWORK_PYTHON_ENV
 
-    named = launch.env.get(FRAMEWORK_PYTHON_ENV)
-    return named if isinstance(named, str) and named else SERVER_PYTHON
+    return str(launch.env.get(FRAMEWORK_PYTHON_ENV) or _SERVER_PYTHON)
 
 
 def freeze_session_base(

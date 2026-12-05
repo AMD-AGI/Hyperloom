@@ -206,12 +206,10 @@ def _add_base_launch_options(run: argparse.ArgumentParser) -> None:
         metavar="DIR",
         help=(
             "Start from the handover directory `hyperloom enablement` left for a combo whose baseline could not serve:"
-            " its launch is frozen as the session's base, in place of --reference-script and --inferencex-commit, and"
-            " the root recipe names the repairs the enablement left in the environment as unexpressed, so the final"
-            " recipe is not written back to the Recipe KB. Every run over the session, a resume included, is refused"
-            " unless the environment still holds those repairs. A handover of a combo that was not enabled, of one"
-            " repaired with a runtime or a native build beside the image's, or written on another image is a usage"
-            " error; so is --measurement hosted, whose sandboxes do not hold the repaired environment."
+            " its launch is frozen as the session's base, and the root recipe names the repairs the enablement left"
+            " in the environment as unexpressed, so the final recipe is not written back to the Recipe KB. Every run"
+            " over the session, a resume included, is refused unless the environment still holds those repairs. Not"
+            " taken with --reference-script, --inferencex-commit, --agent-launch or --measurement hosted."
         ),
     )
     run.add_argument(
@@ -613,9 +611,8 @@ def _reference_script(path: Path | None, framework: str) -> str:
 
 def _enablement_handover(args: argparse.Namespace) -> str:
     """The absolute path of the enablement handover the session starts from, ``""`` without one; refused beside
-    another source of the base launch or a launch file for the agents, which are served the frozen base, where the
-    session measures in hosted sandboxes, or when no session can start from it
-    (:func:`~hyperloom_multibranch.toolbox.enablement_handover.accept_handover`)."""
+    another source of the base launch, a launch file for the agents or hosted measurement, or when no session can
+    start from it (:func:`~hyperloom_multibranch.toolbox.enablement_handover.accept_handover`)."""
 
     directory = args.enablement_handover
     if directory is None:
