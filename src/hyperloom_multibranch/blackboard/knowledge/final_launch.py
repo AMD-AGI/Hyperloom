@@ -6,10 +6,11 @@
 The script states the chosen commit's launch at the session's primary concurrency: the frozen base's own launch
 there, with what the commit's recipe changes of it. That is the launch a test of the commit runs, less what a shell
 launch file cannot carry into another session or a round sets for itself: the base's golden layer, the engine seed a
-measurement pins, the flags and variables a test's harness and compiled environment add, and the runner's own. The recipe's patches, kernel artifacts and unexpressed changes are named at its head, since a script
-starts a server and rebuilds nothing. It runs as it stands and is an operator's launch file (``--reference-script``)
-for a session of the same model, framework and TP; a launch such a file does not read back as written is still
-written, and the report says why.
+measurement pins, the flags and variables a test's harness and compiled environment add, and the runner's own. The
+recipe's patches, kernel artifacts and unexpressed changes are named at its head, since a script starts a server and
+rebuilds nothing. It runs as it stands and is an operator's launch file (``--reference-script``) for a session of
+the same model, framework and TP; a launch such a session does not freeze as written (a flag its file does not read
+back, a variable its freeze refuses) is still written, and the report says why.
 
 :func:`final_launch_script` reads nothing but its arguments, so a report rebuilt from a session's files renders the
 same script. :func:`write_launch_script` is CLOSE's step: it removes the script an earlier CLOSE left before it
@@ -79,6 +80,7 @@ def final_launch_script(base: BaseLaunch, chosen: ChosenLaunch) -> LaunchScript:
     Raises:
         LaunchScriptError: The launch cannot be stated as a script of the base's framework.
     """
+    from hyperloom.inference_optimizer.cli.base_launch import refused_base_env
     from hyperloom.orchestrator.state.base_launch import launch_change, server_base_at
 
     launch = chosen.recipe.launch
@@ -93,7 +95,8 @@ def final_launch_script(base: BaseLaunch, chosen: ChosenLaunch) -> LaunchScript:
     if args is None:
         raise LaunchScriptError(f"the launch arguments do not split into words: {composed}")
     credentials = {name: value for name, value in base.env.items() if isinstance(value, Redacted)}
-    return render_launch_script(base, args, {**credentials, **seed.env, **change.env}, _notes(base, chosen))
+    env = {**credentials, **seed.env, **change.env}
+    return render_launch_script(base, args, env, _notes(base, chosen), refused_base_env(env))
 
 
 def _notes(base: BaseLaunch, chosen: ChosenLaunch) -> list[str]:
@@ -102,8 +105,7 @@ def _notes(base: BaseLaunch, chosen: ChosenLaunch) -> list[str]:
         f"The launch of commit {chosen.commit}, which FINAL chose in multi-branch session {chosen.session_id}, at "
         f"concurrency {chosen.conc}.",
         f"Base launch {base.digest()}; recipe {recipe.digest()}; image {recipe.base_image_digest}.",
-        "Run it in the session's environment, or pass it as --reference-script to a session of the same model, "
-        "framework and TP.",
+        "Run it in the session's environment.",
         "It sets nothing a round sets itself (address, port, served model name, GPU mask), so the server listens on "
         "its framework's default port, and nothing a measurement adds (its engine seed, the flags and variables of "
         "its harness).",
@@ -111,7 +113,8 @@ def _notes(base: BaseLaunch, chosen: ChosenLaunch) -> list[str]:
     if base.golden_al is not None:
         notes.append(
             "The session measured under its golden acceptance layer, which a launch script does not carry: "
-            f"{' '.join(base.golden_al.args)} {' '.join(sorted(base.golden_al.env))}"
+            f"{' '.join(base.golden_al.args)} {' '.join(sorted(base.golden_al.env))}. A session started from this "
+            "script measures without it."
         )
     beyond = [
         *(

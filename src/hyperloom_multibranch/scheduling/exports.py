@@ -5,8 +5,8 @@
 the session breakdown.
 
 They read a blackboard that no longer changes. The launch script of the chosen commit
-(:mod:`~hyperloom_multibranch.blackboard.knowledge.final_launch`) goes first, as it reads only the session's own files and
-never stops CLOSE; then the write-back, reading the patch and kernel files of the
+(:mod:`~hyperloom_multibranch.blackboard.knowledge.final_launch`) goes first, as it reads only the session's own
+files and never stops CLOSE; then the write-back, reading the patch and kernel files of the
 chosen commit's recipe from the session's blob store, then the blackboard's knowledge steps (the Experiences and the
 specialists' learnings to the Experience KB ``HYPERLOOM_KB_URL`` names, none without it
 (:func:`~hyperloom_multibranch.scheduling.experience_kb.close_targets`), and the search tree to the
@@ -274,8 +274,9 @@ class SessionExports:
             if final is None or chosen is None
             else ChosenLaunch(self._layout.session_id, chosen.commit_id, chosen.recipe, final.primary_conc)
         )
-        layout = self._layout
-        launch_script = await asyncio.to_thread(write_launch_script, layout.launch_script, layout.toolbox, launch)
+        launch_script = await asyncio.to_thread(
+            write_launch_script, self._layout.launch_script, self._layout.toolbox, launch
+        )
         kb_write_back = await self._publish(snapshot, chosen)
         if await asyncio.to_thread(archived_before, snapshot):
             knowledge = skipped_knowledge(ARCHIVED_BEFORE)
