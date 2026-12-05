@@ -152,7 +152,7 @@ def session_breakdown(
     """The breakdown of the session in ``layout`` at ``snapshot``: ``made``, the final choice and what became of the
     Recipe KB write-back and the knowledge steps, completed with what the session directory records -- how its merges
     went, and the metric, the source revision and the Claw session of its manifest. ``environ`` is the environment the
-    session ran in, the exporting process's when ``None``. The one builder of the document, whoever exports. Blocks."""
+    session ran in, the exporting process's when ``None``. Blocks."""
 
     manifest = read_manifest(layout.manifest)
     return build_breakdown(
