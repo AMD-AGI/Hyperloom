@@ -204,8 +204,7 @@ def _isolation_line(agent_isolation: LaunchIsolation | None) -> str:
 def _export_lines(report: CloseReport) -> list[str]:
     exports = report.exports
     if exports is None:
-        pending = report.exports_status is ExportsStatus.PENDING
-        return ["Exports: pending" if pending else "Exports: not finished"]
+        return ["Exports: pending" if report.exports_pending else "Exports: not finished"]
     kb = exports.kb_write_back
     return [
         f"Recipe KB write-back: {kb.status} {kb.reason}".rstrip(),
