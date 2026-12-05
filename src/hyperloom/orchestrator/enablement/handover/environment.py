@@ -25,8 +25,8 @@ from hyperloom.contracts.enablement_handover import (
     InstalledFile,
     Inventory,
     SetupScript,
-    file_sha256,
 )
+from hyperloom_common.fs_utils import file_sha256
 
 from ...state._shared_state.enablement_round import EnablementRound
 from ..artifacts import archived_artifact, archived_preimage
@@ -65,8 +65,7 @@ def _archived_installs(session_dir: Path, kept_rounds: Sequence[Mapping[str, Any
     """Where the archive keeps the file last installed at each target; a later round supersedes an earlier one."""
     archived: dict[str, Path] = {}
     for kept in kept_rounds:
-        # A round the phase synthesised has no task id, no archive and no deliverables.
-        for idx, artifact in enumerate(kept["artifacts"] if kept["task_id"] else ()):
+        for idx, artifact in enumerate(kept["artifacts"]):
             target = str(artifact["target"])
             archived[target] = archived_artifact(session_dir, str(kept["task_id"]), idx, target)
     return archived
@@ -123,14 +122,8 @@ def _provisioned(enablement: EnablementRound) -> list[str]:
 def write_environment(
     directory: Path, session_dir: Path, enablement: EnablementRound, closure: Mapping[str, Any]
 ) -> HandedEnvironment:
-    """Write the environment part of the handover in ``directory``.
-
-    Args:
-        directory: The handover directory, which exists.
-        session_dir: The session whose round archives hold the installed files.
-        enablement: The session's enablement state.
-        closure: The interpreter and distributions of the repaired server, ``{}`` when they could not be read.
-    """
+    """Write the environment part of the handover in the existing ``directory``; ``closure`` is the interpreter and
+    distributions of the repaired server, ``{}`` when they could not be read."""
     setup, no_setup = _setup_script(directory, enablement.setup_commands)
     files, no_files = _installed_files(directory, session_dir, enablement.kept_rounds)
     inventory, no_inventory = _inventory(enablement, closure)

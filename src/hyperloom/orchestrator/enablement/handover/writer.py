@@ -27,12 +27,12 @@ from hyperloom.contracts.enablement_handover import (
     HandoverIdentity,
     Rebuild,
     Verdict,
-    file_sha256,
     write_handover,
 )
 from hyperloom.contracts.recipe import PATCH_ROOT, PatchRef
 from hyperloom.inference_optimizer import __version__
 from hyperloom.inference_optimizer.session.session_paths import enablement_dir
+from hyperloom_common.fs_utils import file_sha256
 from hyperloom_common.io import atomic_write_json
 from hyperloom_common.jsonio import read_json_strict
 from inference_suite.contracts import BaseLaunch, RunLayout
@@ -48,7 +48,6 @@ from .launch import measured_base
 from .patches import NamedPatch, SortedPatches, sort_patches
 
 _HANDOVER_DIR = "handover"
-_UNEXPRESSED_PATCH = "patch"
 
 
 class HandoverNotWritten(ValueError):
@@ -91,7 +90,8 @@ def _fresh_dir(session_dir: Path) -> Path:
     """The handover directory, emptied first: a lane that ends again leaves no file of its earlier handover, and one
     whose handover cannot be written leaves a directory without ``handover.json``."""
     directory = handover_dir(session_dir)
-    shutil.rmtree(directory, ignore_errors=True)
+    if directory.exists():
+        shutil.rmtree(directory)
     directory.mkdir(parents=True)
     return directory
 
@@ -117,8 +117,7 @@ def _kept_patches(session_dir: Path, enablement: EnablementRound) -> tuple[list[
     found: list[NamedPatch] = []
     missing: list[str] = []
     for kept in enablement.kept_rounds:
-        # A round the phase synthesised has no task id, no archive and no deliverables.
-        for applied in kept["patches"] if kept["task_id"] else ():
+        for applied in kept["patches"]:
             copy = archived_patch(session_dir, str(kept["task_id"]), applied)
             if copy.is_file():
                 found.append(NamedPatch(copy.name, copy.read_text(encoding="utf-8", errors="replace")))
@@ -224,7 +223,7 @@ def write_enabled_handover(session_dir: Path, state: Any, baseline: MeasuredBase
         {
             *handed_launch.unexpressed,
             *handed_environment.unexpressed,
-            *(f"{_UNEXPRESSED_PATCH}:{'_'.join(name.split())}" for name in (*missing, *sorted_patches.unsorted)),
+            *(f"patch:{'_'.join(name.split())}" for name in (*missing, *sorted_patches.unsorted)),
         }
     )
     rebuild, reason = _rebuild(handed_environment.environment, unexpressed)
