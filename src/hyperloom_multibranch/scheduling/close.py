@@ -87,6 +87,7 @@ def report_document(
             "kb_write_back": encode(exports.kb_write_back),
             "knowledge": exports.knowledge_document(),
             "breakdown": str(exports.breakdown),
+            "launch_script": exports.launch_script.to_document(),
             "agentx_checkpoint": None if exports.checkpoint is None else exports.checkpoint.to_document(),
         },
         "stop": {
@@ -210,6 +211,7 @@ def _export_lines(report: CloseReport) -> list[str]:
         f"Recipe KB write-back: {kb.status} {kb.reason}".rstrip(),
         *step_lines(exports.knowledge_steps()),
         f"Breakdown: {exports.breakdown}",
+        exports.launch_script.line(),
     ]
 
 

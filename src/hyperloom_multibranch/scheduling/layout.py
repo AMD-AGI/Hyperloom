@@ -54,6 +54,7 @@ JUDGE_FILE = "MB-judge.jsonl"
 ROOT_RECIPE_FILE = "MB-root-recipe.json"
 WARM_START_DIR = "MB-warm-start"
 MERGES_FILE = "MB-merges.jsonl"
+LAUNCH_SCRIPT_FILE = "launch.sh"
 REPORT_FILE = "MB-report.json"
 REPORT_MARKDOWN_FILE = "MB-report.md"
 SCHEDULER_LOG_FILE = "MB-scheduler.log"
@@ -198,6 +199,11 @@ class SessionLayout:
     def merges(self) -> Path:
         """One line per merge attempt: the candidate, the integration head, the outcome and overridden values."""
         return self.integration / MERGES_FILE
+
+    @property
+    def launch_script(self) -> Path:
+        """The launch of the commit FINAL chose as a shell launch script, which CLOSE writes."""
+        return self.final / LAUNCH_SCRIPT_FILE
 
     @property
     def report(self) -> Path:
