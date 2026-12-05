@@ -4,17 +4,13 @@
 """The launch script CLOSE leaves of the commit FINAL chose: ``MB-final/launch.sh``.
 
 The script states the chosen commit's launch at the session's primary concurrency: the frozen base's own launch
-there, with what the commit's recipe changes of it. That is the launch a test of the commit runs, less what a shell
-launch file cannot carry into another session or a round sets for itself: the base's golden layer, the engine seed a
-measurement pins, the flags and variables a test's harness and compiled environment add, and the runner's own. The
-recipe's patches, kernel artifacts and unexpressed changes are named at its head, since a script starts a server and
-rebuilds nothing. It runs as it stands and is an operator's launch file (``--reference-script``) for a session of
-the same model, framework and TP; a launch such a session does not freeze as written (a flag its file does not read
-back, a variable its freeze refuses) is still written, and the report says why.
+there, with what the commit's recipe changes of it. That is the launch a test of the commit runs, less the base's
+golden layer, the engine seed a measurement pins, what a test's harness and compiled environment add, and the
+runner's own. It runs as it stands and is a launch file (``--reference-script``) for a session of the same model,
+framework and TP; a launch such a session does not freeze as written is still written, and the report says why.
 
-:func:`final_launch_script` reads nothing but its arguments, so a report rebuilt from a session's files renders the
-same script. :func:`write_launch_script` is CLOSE's step: it removes the script an earlier CLOSE left before it
-writes, so a session without a final choice, or one whose script cannot be written, keeps none.
+:func:`final_launch_script` reads nothing but its arguments. :func:`write_launch_script` is CLOSE's step: a session
+without a final choice, or one whose script cannot be written, keeps none.
 """
 
 from __future__ import annotations
@@ -32,8 +28,6 @@ from inference_suite.argv import split_args_preserving_json
 from inference_suite.contracts import BaseLaunch, BaseLaunchError, Redacted
 
 NO_FINAL_CHOICE = "no final choice"
-NO_BASE = "the session froze no base launch"
-_GROUP_READABLE = WriteOptions(make_parents=True, group_read=True)
 
 
 @dataclass(frozen=True)
@@ -142,9 +136,9 @@ def write_launch_script(path: Path, toolbox: Path, chosen: ChosenLaunch | None) 
             return LaunchScriptExport(SKIPPED, NO_FINAL_CHOICE)
         frozen = frozen_base(toolbox)
         if frozen is None:
-            return LaunchScriptExport(ExportsStatus.FAILED.value, NO_BASE)
+            return LaunchScriptExport(ExportsStatus.FAILED.value, "the session froze no base launch")
         script = final_launch_script(frozen.launch, chosen)
-        atomic_write_text(path, script.text, options=_GROUP_READABLE)
+        atomic_write_text(path, script.text, options=WriteOptions(group_read=True))
     except (BaseLaunchMismatch, BaseLaunchError, LaunchScriptError, OSError) as exc:
         return LaunchScriptExport(ExportsStatus.FAILED.value, f"{type(exc).__name__}: {exc}")
     return LaunchScriptExport(ExportsStatus.FINISHED.value, path=path, reference_caveat=script.unread)

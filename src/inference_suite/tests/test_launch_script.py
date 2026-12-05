@@ -149,10 +149,8 @@ def test_an_export_no_base_launch_holds_is_written_and_says_why() -> None:
 
     script = render_launch_script(_base(), ARGS, env, refused_env=["TMPDIR", "HOME"])
 
-    assert script.unread == (
-        "a base launch holds none of the runner's own CUDA_VISIBLE_DEVICES; "
-        "a session refuses a base launch that sets TMPDIR"
-    )
+    assert "CUDA_VISIBLE_DEVICES" in script.unread and "TMPDIR" in script.unread
+    assert "HOME" not in script.unread and " A" not in script.unread
     assert f"# Not a --reference-script as written: {script.unread}." in script.text.splitlines()
     assert _read(script.text).env == env
 

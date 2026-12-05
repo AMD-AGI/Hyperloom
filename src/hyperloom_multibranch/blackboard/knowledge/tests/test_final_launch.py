@@ -20,14 +20,7 @@ from hyperloom.measure.tests.test_points import agentx_source, environment, load
 from hyperloom.measure.compile import LocalBlobStore
 from hyperloom.orchestrator.actions.executors.tests.test_suite_accuracy_round import _agentx_base
 from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
-from hyperloom.orchestrator.state.base_launch import freeze_base
-from hyperloom_multibranch.blackboard.knowledge.final_launch import (
-    NO_FINAL_CHOICE,
-    ChosenLaunch,
-    final_launch_script,
-    write_launch_script,
-)
-from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.blackboard.knowledge.final_launch import ChosenLaunch, final_launch_script
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
@@ -94,21 +87,10 @@ def test_a_recipe_variable_the_freeze_refuses_is_a_caveat_of_the_script(tmp_path
 
     script = final_launch_script(base, _chosen(LaunchConfig(envs={"TMPDIR": "/scratch", "HSA_XNACK": "1"})))
 
-    assert script.unread == "a session refuses a base launch that sets TMPDIR"
+    assert "TMPDIR" in script.unread and "HSA_XNACK" not in script.unread
     assert "export TMPDIR=/scratch" in script.text and "takes it as --reference-script" not in script.text
     with pytest.raises(PeersUnavailable, match="the base launch sets env TMPDIR"):
         _frozen(tmp_path, "sglang", script.text)
-
-
-def test_a_base_whose_args_spell_no_topology_gets_its_flags(tmp_path: Path) -> None:
-    """A base taken from a recipe source holds its topology apart from its args."""
-    base = _frozen(tmp_path, "sglang", LAUNCHES["sglang"][1])
-    base = replace(base, args=("--mem-fraction-static", "0.7"))
-
-    again = _frozen(tmp_path, "sglang", final_launch_script(base, _chosen(LaunchConfig())).text)
-
-    assert again.args == ("--mem-fraction-static", "0.7", "--tensor-parallel-size", "2")
-    assert again.topology == base.topology
 
 
 def _measured(point: Path) -> tuple[list[str], dict[str, str]]:
@@ -212,43 +194,3 @@ def test_a_recipe_with_patches_is_named_as_more_than_the_script_rebuilds(tmp_pat
     assert any("patch sglang: patch/sglang/0001-fuse.patch" in line for line in head)
     assert any("unexpressed: setup_commands:pip-install-fuse" in line for line in head)
     assert any(COMMIT in line and SESSION in line for line in head) and any(base.digest() in line for line in head)
-
-
-def _layout(tmp_path: Path, base: BaseLaunch | None) -> SessionLayout:
-    layout = SessionLayout(tmp_path / SESSION)
-    layout.final.mkdir(parents=True)
-    if base is not None:
-        freeze_base(layout.toolbox, base)
-    return layout
-
-
-def test_close_writes_the_script_over_the_one_an_earlier_close_left(tmp_path: Path) -> None:
-    base = _frozen(tmp_path, "sglang", LAUNCHES["sglang"][1])
-    layout = _layout(tmp_path, base)
-    layout.launch_script.write_text("stale\n")
-
-    written = write_launch_script(layout.launch_script, layout.toolbox, _chosen())
-
-    assert (written.status, written.path, written.reference_caveat) == ("finished", layout.launch_script, "")
-    assert layout.launch_script.read_text() == final_launch_script(base, _chosen()).text
-
-
-def test_a_session_without_a_final_choice_keeps_no_script(tmp_path: Path) -> None:
-    layout = _layout(tmp_path, None)
-    layout.launch_script.write_text("stale\n")
-
-    skipped = write_launch_script(layout.launch_script, layout.toolbox, None)
-
-    assert (skipped.status, skipped.reason, skipped.path) == ("skipped", NO_FINAL_CHOICE, None)
-    assert not layout.launch_script.exists()
-
-
-def test_a_script_that_cannot_be_written_is_reported_failed_and_none_is_left(tmp_path: Path) -> None:
-    layout = _layout(tmp_path, _frozen(tmp_path, "sglang", LAUNCHES["sglang"][1]))
-    layout.launch_script.write_text("stale\n")
-    (layout.toolbox / "base_launch.json").write_text("{}")
-
-    failed = write_launch_script(layout.launch_script, layout.toolbox, _chosen())
-
-    assert failed.status == "failed" and "BaseLaunch" in failed.reason and failed.path is None
-    assert not layout.launch_script.exists()

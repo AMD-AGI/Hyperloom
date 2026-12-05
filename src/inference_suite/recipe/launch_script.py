@@ -5,10 +5,9 @@
 
 The script runs the base's entrypoint on the model with every flag and export a literal, so a shell starts the
 server it states and the operator's launch file (``--reference-script``) lifts the same launch from its text. It
-exports no name a session fixes itself, states the base's topology as flags, and names a credential without its
-value. Whether a session freezes the launch as written is decided by reading the script and by the keys the base
-records as the runner's own, not by a second copy of either rule; a launch it does not freeze is still written,
-with the reason at its head.
+states the base's topology as flags and names a credential without its value. Whether a session freezes the launch
+as written is decided by reading the script back and by the keys the base records as the runner's own; a launch it
+does not freeze is still written, with the reason at its head.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ class LaunchScript:
     runs, ``""`` when it does."""
 
     text: str
-    unread: str = ""
+    unread: str
 
 
 def render_launch_script(
@@ -64,7 +63,7 @@ def render_launch_script(
     withheld = [
         f"# export {name}=<a credential: set it in the environment>" for name in sorted(set(env) - set(exports))
     ]
-    unread = _unread("\n".join([*body, command]), base, argv, exports, refused_env)
+    unread = _unread("\n".join([*body, command]), base, argv, set(exports) & set(refused_env))
     reference = (
         f"Not a --reference-script as written: {unread}."
         if unread
@@ -97,11 +96,9 @@ def _command(entrypoint: Sequence[str], argv: Sequence[str]) -> str:
     return " \\\n  ".join(lines)
 
 
-def _unread(
-    script: str, base: BaseLaunch, args: Sequence[str], exports: Mapping[str, str], refused_env: Collection[str]
-) -> str:
-    """Why a session given ``script`` as its launch file does not freeze ``args`` and ``exports`` as its base launch,
-    ``""`` when it does."""
+def _unread(script: str, base: BaseLaunch, args: Sequence[str], refused_env: Collection[str]) -> str:
+    """Why a session given ``script``, which runs ``args`` and exports ``refused_env`` among others, does not freeze
+    its launch, ``""`` when it does."""
     try:
         read = parse_shell_launch(script, framework=base.framework)
     except ShellLaunchError as error:
@@ -109,19 +106,18 @@ def _unread(
     flags = base.runner_owned.flags()
     runner = [
         *sorted({f"--{name}" for name, _ in argv_flag_occurrences(read.args) if name in flags}),
-        *sorted(set(exports) & set(base.runner_owned.env)),
+        *sorted(set(read.env) & set(base.runner_owned.env)),
     ]
-    refused = sorted(set(exports) & set(refused_env))
     reasons = [
-        _misread(read, args, exports),
+        _misread(read, args),
         f"a base launch holds none of the runner's own {', '.join(runner)}" if runner else "",
-        f"a session refuses a base launch that sets {', '.join(refused)}" if refused else "",
+        f"a session refuses a base launch that sets {', '.join(sorted(refused_env))}" if refused_env else "",
     ]
     return "; ".join(reason for reason in reasons if reason)
 
 
-def _misread(read: ShellLaunch, args: Sequence[str], exports: Mapping[str, str]) -> str:
-    """Why ``read``, a launch file's reading of a script, is not the ``args`` and ``exports`` the script runs."""
+def _misread(read: ShellLaunch, args: Sequence[str]) -> str:
+    """Why ``read``, a launch file's reading of a script, is not the ``args`` the script runs."""
     if read.unresolved_flags:
         return f"a launch file takes the '$' in {', '.join(read.unresolved_flags)} for a shell variable"
     if read.args != tuple(args):
@@ -137,9 +133,6 @@ def _misread(read: ShellLaunch, args: Sequence[str], exports: Mapping[str, str])
             "a launch file reads one value after a flag and none of the runner's own flags, so it drops "
             + shlex.join(dropped)
         )
-    if read.env != exports:
-        changed = sorted(name for name in exports if read.env.get(name) != exports[name])
-        return f"a launch file does not read the value of {', '.join(changed)} as written"
     return ""
 
 
