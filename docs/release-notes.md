@@ -27,7 +27,7 @@ it.
   accuracy floor, the enablement lane, then stops: no optimization phase,
   warm replay, research scout, static recon, Recipe KB or concurrency sweep.
   It takes a subset of the `hyperloom optimize` flags (any other exits 2) and
-  is refused on a multi-node cluster. Every run that reaches its end leaves
+  is refused on a multi-node cluster. Every run that froze its base launch leaves
   `reports/enablement/handover/` and prints its path and verdict, including a
   baseline that needed no repair (`verdict.origin` is then `none`) and a
   session that stopped without a baseline. Exit codes: 0 enabled, 1 not

@@ -236,14 +236,15 @@ The session directory is the one `hyperloom optimize` writes. The part of it
 this command guarantees is the handover directory,
 `reports/enablement/handover/` (see
 [The handover](../conceptual/optimization-loop.md#the-handover)): every run
-that reaches its end writes it, and the last lines of stdout name its absolute
-path, its verdict, its `unexpressed` entries and the next step. The exit code
-is read from that handover:
+that froze its base launch writes it, and the last lines of stdout name its
+absolute path, its verdict, its `unexpressed` entries and the next step. A run
+that stopped earlier (the model gate, a preflight stop) writes none and exits
+1. The exit code is read from that handover:
 
 | Code | Meaning |
 |---|---|
 | 0 | The handover says the combo is enabled: the baseline measured a throughput and met its accuracy floor, repaired or as it was |
-| 1 | The combo was not enabled (attempts exhausted, an environment fault, arguments the server refuses, no idle GPUs, the budget spent), the run was stopped by a signal, or no handover could be written. The handover of a session that stopped holds its stop reason alone |
+| 1 | The combo was not enabled (attempts exhausted, an environment fault, arguments the server refuses, no idle GPUs, the budget spent), the run was stopped by a signal before a handover said enabled, or no handover could be written. The handover of a session that stopped holds its stop reason alone |
 | 2 | Invalid arguments, a multi-node cluster (the lane does not open on one), or a startup check failed |
 | 3 | The session lock is held by another session |
 | 5 | The combo is enabled in this environment, but the repair provisioned a framework runtime or a native build the handover does not carry (`unexpressed` holds `active_runtime`); continue with `hyperloom optimize` in the same environment |
