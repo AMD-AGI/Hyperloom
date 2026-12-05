@@ -319,7 +319,8 @@ class SandboxFacts:
 
     ``card_occupancy`` is what the runner's signed result says of who else used the attempt's cards: ``clean`` when every
     look at them found no process outside the test, ``foreign`` (with ``card_occupancy_reason`` naming the process, the card
-    and when) when one was seen and the card guard only observes, ``unknown`` (with its reason) when it could not look,
+    and when) when one was seen and the result kept (the guard observes, or enforcing did not refuse it: gone when read
+    again, or first seen after a test that completed), ``unknown`` (with its reason) when it could not look,
     ``unobservable`` (with its reason) when its view of the machine refused it the look, and empty when the attempt did not say (an attempt that failed before a result, a sandbox with no card, a runner that
     predates it). It is never ``clean`` for a result nobody looked at. ``card_occupancy_method`` says how the runner told a
     process outside the test from the test's own (empty when it did not say).

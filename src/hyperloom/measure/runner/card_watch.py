@@ -6,9 +6,12 @@
 A throughput measured on a card another process was using is not the candidate's number, and nothing in the result would
 say so. The runner therefore reads who holds its cards (:mod:`hyperloom.sandbox.card_occupancy`) before the test starts,
 at a fixed interval while it runs, and once more when it has ended. A holder that is not a process of this sandbox is
-remembered with the time it was first seen. At every look, a holder is read again for up to ``EXCESS_SETTLE_SEC`` and
-counts only if it is still there: the previous test's server, as it exits, stays listed for a few seconds, and so does a
-short-lived process that opened a card for a moment.
+remembered with the time it was first seen. Before the test, a holder is read again for up to ``EXCESS_SETTLE_SEC`` and
+counts only if it is still there: the previous test's server, as it exits, stays listed for a few seconds. While the test
+runs and after it, what the first read of a look finds is always remembered; an enforcing guard reads the cards again for
+up to ``EXCESS_SETTLE_SEC`` from that read, and a holder gone by then (a short-lived process that opened a card for a
+moment, the test's own process as it exits) is remembered as gone when read again and refuses nothing. That is the one
+re-read: :func:`card_occupancy.read_holders` reads once.
 
 While the test runs and after it, the test's own server stops: its descriptors close and the kernel still lists its memory
 for as long as the driver takes to free it, which can be longer for hundreds of GiB. In a pod
@@ -19,10 +22,11 @@ takes to go.
 
 What is done about it is the card guard's say. Enforcing, which is the default, the result is refused as
 ``foreign_process_on_card``: an infrastructure failure, whatever the test itself did, because a failure it showed may be the
-intruder's doing as much as a number may. A holder first seen by the look after the test has ended, its measured work done
-and its server stopped, refuses nothing: it was on no card the test measured on, and the kept result says it was seen
-(the signed result says ``foreign`` and the runner leaves a note). The first look during the test that finds such a
-process, and still finds it when it reads again, ends the test then, as
+intruder's doing as much as a number may. A holder first seen by the look after a test that completed, its measured work
+done and its server stopped, refuses nothing: no look found it while the test measured, and the kept result says it was
+seen (the signed result says ``foreign`` and the runner leaves a note); after a test that failed it refuses as before, as
+it may be the failure's cause. The first look during the test that finds such a process, and still finds it when it reads
+again, ends the test then, as
 a boot limit does, rather than at its end: a test that runs beside another process's matrix multiply is slowed many times
 over, and would otherwise run its whole course before it could be refused. Observing, nothing is refused and the test runs
 to its end: the signed result says ``foreign`` with the process, the card and when, and the runner leaves a note.
@@ -64,6 +68,7 @@ peer card): the result says so in its ``method``.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import logging
 import threading
 import time
@@ -93,6 +98,7 @@ __all__ = [
     "CARD_POLL_SEC",
     "DURING_TEST",
     "ENDED_AT_SIGHTING",
+    "GONE_ON_REREAD",
     "REFUSE_UNOBSERVABLE",
     "CardStatement",
     "CardWatch",
@@ -109,6 +115,8 @@ DURING_TEST = "during the test"
 AFTER_TEST = "after the test"
 #: What a refusal adds when the enforcing watch ended the test at the look that found the intruder.
 ENDED_AT_SIGHTING = "the test was ended at that look"
+#: What the record of a holder adds when an enforcing look no longer found it when it read the cards again.
+GONE_ON_REREAD = "gone when read again"
 #: Whether an enforcing guard refuses a result whose cards it could not look at because the runner's view of the machine
 #: refused it the kernel's list (``unobservable``). Refused, nothing is signed that the guard could not check; kept, the
 #: result says ``unobservable`` and why, and carries a warning. The one switch for it.
@@ -132,11 +140,15 @@ class Sighting:
     intrusion: Intrusion
     first_seen_unix: float
     when: str
+    #: Whether it counts against an enforcing guard: it was still there when the look read the cards again (or the look
+    #: does not read again: before the test, where the look settled, and under an observing guard).
+    confirmed: bool = True
 
     def describe(self) -> str:
         seen = datetime.fromtimestamp(self.first_seen_unix, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        gone = "" if self.confirmed else f", {GONE_ON_REREAD}"
         command = f": {self.intrusion.command[:_COMMAND_CHARS]}" if self.intrusion.command else ""
-        return f"{self.intrusion.what}, first seen {seen} {self.when}{command}"
+        return f"{self.intrusion.what}, first seen {seen} {self.when}{gone}{command}"
 
 
 @dataclass(frozen=True)
@@ -191,7 +203,10 @@ class CardWatch:
         first_seen = self._clock()
         with self._lock:
             accounted = self._accounted
-        reading, found = self._settled(when, *self._look(when, accounted), accounted)
+        reading, found = self._look(when, accounted)
+        if when == BEFORE_TEST:
+            reading, found = self._settled(when, reading, found, accounted)
+        confirmed = self._confirmed(when, reading, found, accounted)
         with self._lock:
             if reading.unavailable is not None and reading.denied:
                 self._unobservable = self._unobservable or reading.unavailable
@@ -204,7 +219,30 @@ class CardWatch:
             self._checks += 1
             self._method = _weaker(self._method, reading.method)
             for intrusion in found:
-                self._sightings.setdefault(intrusion.key, Sighting(intrusion, first_seen, when))
+                self._remember(Sighting(intrusion, first_seen, when, intrusion.key in confirmed))
+
+    def _remember(self, sighting: Sighting) -> None:
+        """Keep ``sighting`` unless its holder is known; a known one gone when read again counts once a look confirms it."""
+        key = sighting.intrusion.key
+        known = self._sightings.get(key)
+        if known is None:
+            self._sightings[key] = sighting
+        elif sighting.confirmed and not known.confirmed:
+            self._sightings[key] = dataclasses.replace(known, confirmed=True)
+
+    def _confirmed(
+        self, when: str, reading: CardReading, found: tuple[Intrusion, ...], accounted: frozenset[tuple[int, int]]
+    ) -> frozenset[tuple[str | int, ...]]:
+        """The keys of ``found`` that count against the guard. During and after the test an enforcing guard reads the cards
+        again (:meth:`_settled`, from this look's ``reading``) and only what it still finds counts, or everything when the
+        last read could not say; before the test (which settled already) and observing, all of ``found`` counts."""
+        keys = frozenset(intrusion.key for intrusion in found)
+        if when == BEFORE_TEST or self._guard is not CardGuard.ENFORCE or not found:
+            return keys
+        last, still = self._settled(when, reading, found, accounted)
+        if last.unavailable is not None:
+            return keys
+        return keys & frozenset(intrusion.key for intrusion in still)
 
     def _look(
         self, when: str, accounted: frozenset[tuple[int, int]] = frozenset()
@@ -244,7 +282,7 @@ class CardWatch:
             try:
                 while not stop.wait(self._poll_sec):
                     self.check(DURING_TEST)
-                    if end_test is not None and self._guard is CardGuard.ENFORCE and self._seen():
+                    if end_test is not None and self._guard is CardGuard.ENFORCE and self._refusing():
                         self._ended_early = True
                         end_test()
                         return
@@ -263,13 +301,14 @@ class CardWatch:
         if failure is not None:
             raise failure
 
-    def enforce_guard(self) -> None:
+    def enforce_guard(self, *, test_failed: bool = False) -> None:
         """Raise the failure that refuses the result when the guard enforces and a process outside the test held a card
-        at any look before the test had ended, or (while :data:`REFUSE_UNOBSERVABLE` is set) a look was refused the list;
-        observing, do nothing (:meth:`observation` and :meth:`statement` carry what was seen)."""
+        and was still there when the look read again, at a look before the test had ended or, for a test that failed, at
+        any look; or (while :data:`REFUSE_UNOBSERVABLE` is set) a look was refused the list. Observing, do nothing
+        (:meth:`observation` and :meth:`statement` carry what was seen)."""
         if self._guard is not CardGuard.ENFORCE:
             return
-        found = self._refusing()
+        found = self._refusing(test_failed)
         if found:
             ended = f"; {ENDED_AT_SIGHTING}" if self._ended_early else ""
             raise RunnerFailure(FOREIGN_PROCESS_ON_CARD, _describe(found) + ended)
@@ -279,15 +318,15 @@ class CardWatch:
 
     def observation(self) -> str | None:
         """The note a runner leaves when it keeps a result the guard did not refuse although a process outside the test
-        held a card (observing) or was first seen once the test had ended (enforcing) or no look could see the cards
-        (``unobservable``, kept), else ``None``."""
+        held a card (observing), or one the enforcing guard did not refuse (gone when read again, or first seen once a
+        test that completed had ended), or no look could see the cards (``unobservable``, kept), else ``None``."""
         found = self._seen()
         if self._guard is CardGuard.OBSERVE and found:
             return (
                 f"CARD GUARD OBSERVES ONLY ({CARD_GUARD_ENV}=observe): this result was kept although {_describe(found)}"
             )
         if found and not self._refusing():
-            return f"CARD GUARD SAW A HOLDER {AFTER_TEST.upper()}: this result was kept although {_describe(found)}"
+            return f"CARD GUARD DID NOT REFUSE: this result was kept although {_describe(found)}"
         unobservable = self._unobservable_reason()
         if unobservable and not found:
             return (
@@ -299,9 +338,10 @@ class CardWatch:
         with self._lock:
             return self._unobservable
 
-    def _refusing(self) -> list[Sighting]:
-        """The sightings that refuse an enforcing guard's result: all but those first seen once the test had ended."""
-        return [sighting for sighting in self._seen() if sighting.when != AFTER_TEST]
+    def _refusing(self, test_failed: bool = False) -> list[Sighting]:
+        """The sightings that refuse an enforcing guard's result: those still there when the look read again, but for
+        one first seen once a test that completed had ended."""
+        return [s for s in self._seen() if s.confirmed and (test_failed or s.when != AFTER_TEST)]
 
     def _seen(self) -> list[Sighting]:
         with self._lock:

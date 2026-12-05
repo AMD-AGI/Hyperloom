@@ -46,28 +46,6 @@ def pod(tmp_path: Path) -> KernelTree:
     return tree
 
 
-class _Clock:
-    """Stands in for ``time`` in the probe: a sleep moves the clock on at once, and the sleeps are kept."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.sleeps.append(seconds)
-        self.now += seconds
-
-
-@pytest.fixture(autouse=True)
-def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
-    fake = _Clock()
-    monkeypatch.setattr(card_occupancy, "time", fake)
-    return fake
-
-
 def _serve(
     tree: KernelTree, *, host_pid: int = 3001, pod_pid: int = 101, kib: int | None = None, card: int = _CARD
 ) -> None:
@@ -219,9 +197,10 @@ def test_a_memory_size_with_a_unit_the_reader_does_not_know_is_not_taken_for_zer
     assert reading.accounting_gap is not None and "not a size it knows" in reading.accounting_gap
 
 
-def test_an_excess_that_is_gone_at_the_next_read_was_a_process_that_ended_between_the_two(
+def test_an_excess_of_a_process_that_ended_between_the_two_reads_is_in_one_look_and_gone_at_the_next(
     pod: KernelTree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The census reads once; reading the card again until such an excess is gone is the card watch's settle."""
     _serve(pod)
     real = drm_fdinfo.clients_by_render_minor
     answers = iter(
@@ -233,48 +212,43 @@ def test_an_excess_that_is_gone_at_the_next_read_was_a_process_that_ended_betwee
 
     monkeypatch.setattr(card_occupancy.drm_fdinfo, "clients_by_render_minor", reads)
 
-    reading = _read(pod)
+    first, second = _read(pod), _read(pod)
 
-    assert reading.unaccounted == {_CARD: 0}
-    assert _whats(reading, before_test=False) == []
+    assert first.unaccounted == {_CARD: _SERVER_VRAM}
+    assert second.unaccounted == {_CARD: 0} and _whats(second, before_test=False) == []
 
 
 TREE_MINOR = KernelTree.render_minor(_CARD)
 
 
-def test_a_server_that_exited_keeps_its_memory_listed_for_seconds_and_is_not_foreign_once_the_kernel_frees_it(
-    pod: KernelTree, monkeypatch: pytest.MonkeyPatch, clock: _Clock
+def test_one_read_is_one_look_and_an_exited_servers_memory_still_listed_is_an_excess_at_it(
+    pod: KernelTree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A server that exited is gone from ``/proc`` while the kernel still lists its memory, with no queue, for seconds;
-    an immediate second read would still see it and call the test's own server foreign."""
+    """A server that exited is gone from ``/proc`` while the kernel still lists its memory, with no queue, for seconds.
+    The census reads once: reading it again until it is freed is its reader's (the card watch's settle), so one budget
+    holds for the whole look."""
     pod.holds(3001, _CARD, vram=_SERVER_VRAM, queues=0)  # the server is gone from the pod; the kernel still lists it
     real = card_occupancy._census_once
-    reads: list[float] = []
+    reads: list[int] = []
 
     def census_once(kfd: Path, procfs: Path, selected):
-        reads.append(clock.now)
-        if clock.now >= 3.0:  # the driver has freed the memory and dropped the entry
-            pod.holds(3001, _CARD, vram=0, queues=0)
+        reads.append(len(reads))
         return real(kfd, procfs, selected)
 
     monkeypatch.setattr(card_occupancy, "_census_once", census_once)
 
     reading = _read(pod)
 
-    assert _whats(reading, before_test=False) == []
-    assert reading.unaccounted == {_CARD: 0}
-    assert reads == [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+    assert _whats(reading, before_test=False) != []
+    assert reads == [0]
 
 
-def test_an_excess_that_outlasts_the_settle_time_is_foreign_and_is_read_no_longer_than_that(
-    pod: KernelTree, clock: _Clock
-) -> None:
+def test_an_excess_is_reported_at_once(pod: KernelTree) -> None:
     pod.holds(3002, _CARD, vram=_FOREIGN_VRAM, queues=2)
 
     reading = _read(pod)
 
     assert _whats(reading, before_test=False) == ["3.0 GiB on card 5 that no process this container sees accounts for"]
-    assert sum(clock.sleeps) == pytest.approx(card_occupancy.EXCESS_SETTLE_SEC)
 
 
 def test_the_holders_of_a_card_whose_memory_the_pod_accounts_for_are_remembered_and_not_those_of_one_with_an_excess(

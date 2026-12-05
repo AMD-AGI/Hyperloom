@@ -88,5 +88,4 @@ def settle_clock(monkeypatch: pytest.MonkeyPatch) -> SettleClock:
     fake = SettleClock()
     monkeypatch.setattr(card_watch, "time", fake)
     monkeypatch.setattr(hardware, "time", fake)
-    monkeypatch.setattr(card_occupancy, "time", fake)
     return fake

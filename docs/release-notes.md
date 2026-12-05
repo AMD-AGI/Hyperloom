@@ -23,16 +23,21 @@ into the [release](https://github.com/AMD-AGI/Hyperloom/releases) that ships
 it.
 
 - **A card holder seen for a moment no longer throws away a finished test.**
-  Enforcing, the card watch reads a card again for up to 6 s before it ends a
-  test on a holder found while the test runs, as it already did before the
-  test starts, and ends the test only if the holder is still there; a
-  process that opened the cards for a moment (such as one seen in the second
-  the server shut down) refuses nothing. A holder first seen by the look after
-  the test has ended, its measured work done and its server stopped, no longer
-  refuses the result as `foreign_process_on_card`: the result is kept, its
-  card statement says `foreign` with the holder, and `status.json` carries the
-  note `CARD GUARD SAW A HOLDER AFTER THE TEST`. A holder that is still on the
-  card while the test runs is refused as before.
+  Enforcing, when a look during or after the test finds a holder outside the
+  test, the card watch reads the cards again every 0.5 s for up to 6 s from
+  that first read, and ends the test and refuses the result only if the
+  holder is still there. The census now reads once per look, so 6 s is the
+  whole spare: a holder listed longer is refused. A holder gone by then (such
+  as a process that opened the cards in the second the server shut down) is
+  still recorded: the card statement says `foreign` with the holder and
+  "gone when read again", and `status.json` carries the note
+  `CARD GUARD DID NOT REFUSE`. A holder first seen by the look after a test
+  that completed (its measured work done, its server stopped) is kept the
+  same way; after a test that failed it is refused as `foreign_process_on_card`
+  as before. Observe mode is unchanged: it does not read again and records
+  every holder the first read finds. The toolbox warning of a `foreign` result
+  now reads `foreign_process_on_card, a process outside the test was seen on
+  its cards and the result kept: <reason>`.
 - **A hosted result carries aiperf's diagnostic exports gzipped.** The
   runner replaces `server_metrics_export.json` and
   `profile_export_aiperf_timeslices.csv` / `.json` in each round's

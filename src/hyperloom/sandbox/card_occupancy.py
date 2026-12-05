@@ -79,7 +79,6 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -156,11 +155,11 @@ NEGLIGIBLE_VRAM = 32 << 20
 #: on the card where its launcher holds memory: a server's launcher that initialised its first card, which the kernel lists
 #: with about 0.7 GiB there once that card's rank has its memory. A holder with more is a second resident.
 LAUNCHER_VRAM = 1 << 30
-#: How long an excess of memory is read again before it counts. A process that ended stays in the kernel's list, its
-#: queues gone and its memory still there, while the driver frees that memory: a server that has exited can keep its
-#: whole allocation listed for seconds, which an immediate second read still sees. The settle time leaves a margin.
+#: How long a holder found on a card is read again before it counts (the reader of a reading reads again, here one read is
+#: one look). A process that ended stays in the kernel's list, its queues gone and its memory still there, while the
+#: driver frees that memory: a server that has exited can keep its whole allocation listed for seconds, which an
+#: immediate second read still sees. The settle time leaves a margin.
 EXCESS_SETTLE_SEC = 6.0
-_SETTLE_STEP_SEC = 0.5
 _GIB = 1 << 30
 #: A command line is kept to this many characters: it names the process, it is not a record of its arguments.
 COMMAND_CHARS = 160
@@ -930,7 +929,7 @@ def read_holders(cards: Sequence[int], *, kfd: Path | None = None, procfs: Path 
     try:
         selected = _selected(kfd, cards)
         if view is _PidView.OWN_NAMESPACE:
-            return _census(kfd, procfs, selected)
+            return _census_once(kfd, procfs, selected)
         return CardReading(
             holders=_holders(kfd, procfs, {gpu.gpu_id: card for card, gpu in selected.items()}, named=True)
         )
@@ -998,27 +997,10 @@ def _holders(kfd: Path, procfs: Path, card_of: dict[int, int], *, named: bool) -
     return tuple(found)
 
 
-def _census(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardReading:
-    """The holders of ``selected`` (card to GPU) counted, with the memory the kernel lists on each card set against what the
-    processes this reader sees hold. A card found to hold more that nothing accounts for than its holders' figures may
-    drift (:meth:`CardReading._excess_on`) is read again until the excess is gone or ``EXCESS_SETTLE_SEC`` has passed, and
-    the last reading decides: a process that ended (the test's own server, as it stops) keeps its memory listed for a few
-    seconds after it is gone from ``/proc``, and is not an intruder."""
-    reading = _census_once(kfd, procfs, selected)
-    deadline = time.monotonic() + EXCESS_SETTLE_SEC
-    while _has_excess(reading) and time.monotonic() < deadline:
-        time.sleep(_SETTLE_STEP_SEC)
-        reading = _census_once(kfd, procfs, selected)
-    return reading
-
-
-def _has_excess(reading: CardReading) -> bool:
-    return any(reading._excess_on(card) for card in reading.unaccounted)
-
-
 def _census_once(kfd: Path, procfs: Path, selected: Mapping[int, _GpuNode]) -> CardReading:
-    """One look. The kernel's list is read before the processes' descriptors, so memory a process takes in between shows
-    in the descriptors and not as an excess."""
+    """One look of the census. The kernel's list is read before the processes' descriptors, so memory a process takes in
+    between shows in the descriptors and not as an excess. A look is not read again here: an excess that a process which
+    ended still leaves listed is the reader's to read again (the card watch, for up to ``EXCESS_SETTLE_SEC``)."""
     holders = _holders(kfd, procfs, {gpu.gpu_id: card for card, gpu in selected.items()}, named=False)
     minors = {card: _render_minor(kfd, gpu.node) for card, gpu in selected.items()}
     if any(minor is None for minor in minors.values()):
