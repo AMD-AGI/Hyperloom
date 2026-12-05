@@ -17,7 +17,9 @@ from hyperloom.inference_optimizer.breakdown.recorder.assembler import event_par
 from hyperloom.inference_optimizer.breakdown.recorder.sections import STACK_EVENT_SECTIONS
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.session_binding import session_scope
-from hyperloom.orchestrator.actions.executors.patching._patch_snapshot import _git_commit_kept
+from hyperloom.orchestrator.delivery import change
+from hyperloom.orchestrator.delivery.change import open_windows
+from hyperloom.orchestrator.delivery.checkout import PreparedCommit
 from hyperloom.orchestrator.kernel import controller_patch_integration as integration
 from hyperloom.orchestrator.kernel.campaign_baseline import RepoBaseline
 from hyperloom.orchestrator.kernel.controller_patch_integration import (
@@ -392,6 +394,55 @@ async def test_conflicting_patch_is_skipped_without_reverting_prior_keep(tmp_pat
     ]
     assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
     assert int(_git(repo, "rev-list", "--count", "HEAD")) == 2
+    assert "three-way left conflicts in first.py" in summary.results[1].reason
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+async def test_a_patch_that_cannot_be_written_is_reverted_and_never_validated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="a_first",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n"),
+    )
+    placed = change.place_file
+
+    def _place_then_fail(source, target, temp):
+        placed(source, target, temp)
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(change, "place_file", _place_then_fail)
+
+    async def _validate(_publication):
+        pytest.fail("a patch that did not land was validated")
+
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches, session_dir=session_dir, shared_state=_state(session_dir, repo), validator=_validate
+    )
+
+    assert [result.status for result in summary.results] == ["reverted_apply_failed"]
+    assert "No space left on device" in summary.results[0].reason
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "status", "--porcelain") == ""
+    assert open_windows(session_dir) == ()
+
+
+_NEW_FILE_DIFF = """diff --git a/{path} b/{path}
+new file mode 100644
+--- /dev/null
++++ b/{path}
+@@ -0,0 +1 @@
++HELPER = True
+"""
 
 
 # No blank line lands in a hunk's trailing context: ``_git`` strips them, which
@@ -529,8 +580,7 @@ async def test_a_revert_leaves_the_operators_untracked_files_alone(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Path) -> None:
-    """Reverting the working tree is not enough once a commit attempt staged it."""
+async def test_a_commit_that_never_lands_leaves_the_index_clean_for_the_next_patch(tmp_path: Path, monkeypatch) -> None:
     repo, base = _repo(tmp_path)
     patches = tmp_path / "cycle" / "result" / "patches"
     _publish(
@@ -550,9 +600,7 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
         patch=_patch(repo, "second.py", "VALUE = 3\n"),
     )
 
-    def _commit_nothing(_repo: Path, _message: str, _paths: list[str]) -> tuple[bool, str]:
-        return True, "nothing to commit"
-
+    monkeypatch.setattr(change, "prepare_commit", lambda _checkout, _files, _message: PreparedCommit("", ()))
     calls: list[str] = []
 
     async def _validate(publication):
@@ -561,17 +609,12 @@ async def test_a_revert_unstages_a_patch_whose_commit_never_landed(tmp_path: Pat
 
     session_dir = tmp_path / "session"
     session_dir.mkdir()
-    original = integration._git_commit_kept
-    integration._git_commit_kept = _commit_nothing  # type: ignore[assignment]
-    try:
-        summary = await _integrate(
-            patches_root=patches,
-            session_dir=session_dir,
-            shared_state=_state(session_dir, repo),
-            validator=_validate,
-        )
-    finally:
-        integration._git_commit_kept = original  # type: ignore[assignment]
+    summary = await _integrate(
+        patches_root=patches,
+        session_dir=session_dir,
+        shared_state=_state(session_dir, repo),
+        validator=_validate,
+    )
 
     assert [result.status for result in summary.results] == [
         "reverted_commit_failed",
@@ -646,13 +689,14 @@ async def test_a_dirty_patch_path_is_skipped_without_cleaning_the_repository(tmp
 
 
 @pytest.mark.asyncio
-async def test_a_note_alongside_a_real_commit_does_not_revert_the_keep(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    # _git_commit_kept documents its note as carrying "any detail", so a caller that reads any note as failure would
-    # revert a KEEP that did commit and had already passed the serving gate.
-    repo, base = _repo(tmp_path)
+async def test_a_file_left_out_of_a_real_commit_does_not_revert_the_keep(tmp_path: Path) -> None:
+    # A file git would not take stays in the tree uncommitted; the commit landed, and the KEEP had already passed the
+    # serving gate.
+    repo, _ = _repo(tmp_path)
+    (repo / ".gitignore").write_text("*.so\n", encoding="utf-8")
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-m", "ignore built modules")
+    base = _git(repo, "rev-parse", "HEAD")
     patches = tmp_path / "cycle" / "result" / "patches"
     _publish(
         patches,
@@ -660,14 +704,8 @@ async def test_a_note_alongside_a_real_commit_does_not_revert_the_keep(
         base,
         kernel_name="noted",
         kernel_path="first.py",
-        patch=_patch(repo, "first.py", "VALUE = 2\n"),
+        patch=_patch(repo, "first.py", "VALUE = 2\n") + _NEW_FILE_DIFF.format(path="first.so"),
     )
-
-    def _commit_with_advisory_note(repo_root, message, paths):
-        committed, _note = _git_commit_kept(repo_root, message, paths)
-        return committed, "staged 1 path"
-
-    monkeypatch.setattr(integration, "_git_commit_kept", _commit_with_advisory_note)
 
     async def _keep(_publication):
         return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
@@ -683,7 +721,47 @@ async def test_a_note_alongside_a_real_commit_does_not_revert_the_keep(
 
     assert [result.status for result in summary.results] == ["kept"]
     assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
-    assert int(_git(repo, "rev-list", "--count", "HEAD")) == 2
+    assert (repo / "first.so").read_text(encoding="utf-8") == "HELPER = True\n"
+    assert _git(repo, "show", "--name-only", "--format=", "HEAD") == "first.py"
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
+async def test_a_commit_git_refuses_reverts_the_patch_and_says_why(tmp_path: Path, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="first",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n"),
+    )
+
+    def _refused(_checkout, _prepared):
+        raise OSError("git update-ref: cannot lock ref 'HEAD'")
+
+    monkeypatch.setattr(change, "advance_head", _refused)
+
+    async def _keep(_publication):
+        return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
+
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches,
+        session_dir=session_dir,
+        shared_state=_state(session_dir, repo),
+        validator=_keep,
+    )
+
+    assert [result.status for result in summary.results] == ["reverted_commit_failed"]
+    assert "cannot lock ref" in summary.results[0].reason
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "rev-parse", "HEAD") == base
+    assert _git(repo, "status", "--porcelain") == ""
+    assert open_windows(session_dir) == ()
 
 
 @pytest.mark.asyncio
@@ -711,12 +789,12 @@ async def test_a_commit_that_never_lands_reverts_without_poisoning_the_next_patc
         patch=_patch(repo, "second.py", "VALUE = 3\n"),
     )
 
-    def _no_op_for_first(repo_root, message, paths):
-        if "first" in message:
-            return True, "nothing to commit"
-        return _git_commit_kept(repo_root, message, paths)
+    prepare = change.prepare_commit
 
-    monkeypatch.setattr(integration, "_git_commit_kept", _no_op_for_first)
+    def _no_op_for_first(checkout, files, message):
+        return PreparedCommit("", ()) if "first" in message else prepare(checkout, files, message)
+
+    monkeypatch.setattr(change, "prepare_commit", _no_op_for_first)
 
     async def _keep(_publication):
         return {"decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0}
@@ -911,6 +989,42 @@ async def test_a_patch_that_does_not_apply_is_reverted_not_left_half_staged(tmp_
 
 
 @pytest.mark.asyncio
+async def test_a_patch_that_is_not_one_to_apply_is_refused_without_a_merge(tmp_path: Path, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="linked",
+        kernel_path="first.py",
+        patch="diff --git a/link.py b/link.py\nnew file mode 120000\n--- /dev/null\n+++ b/link.py\n"
+        "@@ -0,0 +1 @@\n+first.py\n\\ No newline at end of file\n",
+    )
+
+    async def _no_merge(*_args, **_kwargs):
+        pytest.fail("a patch that is refused for what it is has nothing to merge")
+
+    async def _no_validation(_publication):
+        pytest.fail("a patch that never landed must not reach the benchmark")
+
+    monkeypatch.setattr(integration, "merge_onto", _no_merge)
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    summary = await _integrate(
+        patches_root=patches,
+        session_dir=session_dir,
+        shared_state=_state(session_dir, repo),
+        validator=_no_validation,
+    )
+
+    (result,) = summary.results
+    assert result.status == "reverted_apply_conflict"
+    assert "symbolic link" in result.reason
+    assert _git(repo, "status", "--porcelain") == ""
+
+
+@pytest.mark.asyncio
 async def test_a_validator_that_raises_reverts_its_patch_and_continues(tmp_path: Path) -> None:
     """An E2E that dies is a failed patch, not a failed integration run."""
     repo, base = _repo(tmp_path)
@@ -1048,8 +1162,8 @@ def _patch_adding_a_file(repo: Path, modified: str, created: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_a_revert_the_diff_cannot_undo_restores_what_head_knows(tmp_path: Path) -> None:
-    """A validation that edits the source leaves a patch reverse-apply refuses."""
+async def test_a_file_the_validation_rewrote_is_restored_and_a_created_one_removed(tmp_path: Path) -> None:
+    """Undoing does not depend on the tree still holding what the patch wrote."""
     repo, base = _repo(tmp_path)
     patches = tmp_path / "cycle" / "result" / "patches"
     _publish(
@@ -1078,12 +1192,10 @@ async def test_a_revert_the_diff_cannot_undo_restores_what_head_knows(tmp_path: 
     assert summary.kept_count == 0
     result = summary.results[0]
     assert result.status == "reverted_e2e_failed"
-    assert "left files the patch created in place: helper.py" in (result.reason or "")
-    # The tracked file is back at its committed content...
+    assert "undo" not in (result.reason or "")
     assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
-    # ...and the file the patch created is still on disk, unstaged.
-    assert (repo / "helper.py").exists()
-    assert _git(repo, "status", "--porcelain", "--untracked-files=no") == ""
+    assert not (repo / "helper.py").exists()
+    assert _git(repo, "status", "--porcelain") == ""
 
 
 @pytest.mark.asyncio
@@ -1304,19 +1416,8 @@ async def test_a_snapshot_worktree_patch_is_validated_and_kept_against_the_tree_
     assert entry["framework_root"] == str(served)
 
 
-def _patch_only_adding_a_file(repo: Path, created: str) -> str:
-    """A diff that introduces a new file and touches nothing HEAD already has."""
-    (repo / created).write_text("HELPER = True\n", encoding="utf-8")
-    _git(repo, "add", "-N", created)
-    patch = _git(repo, "diff", "--binary", "--", created)
-    _git(repo, "rm", "--quiet", "--cached", "--force", created)
-    (repo / created).unlink()
-    return patch + "\n"
-
-
 @pytest.mark.asyncio
-async def test_a_revert_that_cannot_run_is_named_in_the_reason(tmp_path: Path) -> None:
-    """When the patch only adds files, HEAD holds no version to restore them to."""
+async def test_an_undo_that_cannot_finish_is_named_in_the_reason_and_stays_owed(tmp_path: Path) -> None:
     repo, base = _repo(tmp_path)
     patches = tmp_path / "cycle" / "result" / "patches"
     _publish(
@@ -1325,17 +1426,16 @@ async def test_a_revert_that_cannot_run_is_named_in_the_reason(tmp_path: Path) -
         base,
         kernel_name="target",
         kernel_path="first.py",
-        patch=_patch_only_adding_a_file(repo, "helper.py"),
+        patch=_patch(repo, "first.py", "VALUE = 2\n"),
     )
-
-    async def _validate(_publication):
-        # Stand-in for anything that rewrites the tree during validation: the added file no longer matches the diff,
-        # so it cannot be reverse applied.
-        (repo / "helper.py").write_text("HELPER = False\n", encoding="utf-8")
-        return {"decision": "REJECT", "new_tput": 90.0, "gain_pct": -10.0}
-
     session_dir = tmp_path / "session"
     session_dir.mkdir()
+
+    async def _validate(_publication):
+        (window,) = open_windows(session_dir)
+        (session_dir / "runtime" / "change_windows" / window.id / "pre" / "0000").unlink()
+        return {"decision": "REJECT", "new_tput": 90.0, "gain_pct": -10.0}
+
     summary = await _integrate(
         patches_root=patches,
         session_dir=session_dir,
@@ -1345,8 +1445,9 @@ async def test_a_revert_that_cannot_run_is_named_in_the_reason(tmp_path: Path) -
 
     assert summary.kept_count == 0
     assert summary.results[0].status == "reverted_e2e_failed"
-    assert "revert failed" in summary.results[0].reason
+    assert "undo incomplete" in summary.results[0].reason
     assert _git(repo, "rev-parse", "HEAD").lower() == base
+    assert [window.owner for window in open_windows(session_dir)] == ["kernel_rewrite_controller"]
 
 
 @pytest.mark.asyncio
@@ -1384,7 +1485,7 @@ async def test_controller_entry_uses_session_writeback_for_every_mode(tmp_path, 
 @pytest.mark.asyncio
 async def test_a_controller_the_orchestrator_cancelled_is_not_this_cycles_result(tmp_path, monkeypatch):
     """A stop mid-Controller leaves the cycle unsettled, so the resumed entry runs a fresh Controller."""
-    from hyperloom.orchestrator.actions.executors._subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
+    from hyperloom.rounds.subprocess_kill import ORCHESTRATOR_CANCELLED_RETURNCODE
     from hyperloom.orchestrator.kernel import controller_submit
     from hyperloom.orchestrator.phases.controller_settlement import kernel_controller_settled
 
@@ -1762,44 +1863,6 @@ async def test_a_keep_measured_below_the_anchor_does_not_lower_current_best(
     assert state.optimization_stack == []
 
 
-def _git_failing_with(exc: BaseException):
-    def _fail(_repo: Path, *_args: str) -> str:
-        raise exc
-
-    return _fail
-
-
-# probe -> result when git cannot answer
-_GIT_PROBES = {
-    "head_commit": (lambda: integration._head_commit(Path("repo")), ""),
-    "tracked_at_head": (lambda: integration._tracked_at_head(Path("repo"), "first.py"), False),
-}
-
-
-@pytest.mark.parametrize("probe", list(_GIT_PROBES))
-@pytest.mark.parametrize(
-    "failure",
-    [
-        OSError("git not installed"),
-        subprocess.TimeoutExpired(cmd="git", timeout=60),
-        subprocess.CalledProcessError(128, ["git"]),
-    ],
-    ids=["oserror", "timeout", "called-process"],
-)
-def test_a_git_probe_reads_a_git_failure_as_no_answer(monkeypatch: pytest.MonkeyPatch, probe, failure) -> None:
-    monkeypatch.setattr(integration, "_git_output", _git_failing_with(failure))
-    call, expected = _GIT_PROBES[probe]
-    outcome = call()
-    assert outcome == expected
-
-
-@pytest.mark.parametrize("probe", list(_GIT_PROBES))
-def test_a_git_probe_propagates_an_unexpected_failure(monkeypatch: pytest.MonkeyPatch, probe) -> None:
-    monkeypatch.setattr(integration, "_git_output", _git_failing_with(TypeError("bad repo")))
-    with pytest.raises(TypeError, match="bad repo"):
-        _GIT_PROBES[probe][0]()
-
-
 @pytest.mark.asyncio
 async def test_a_controller_keep_is_reinstalled_on_a_fresh_tree(tmp_path: Path) -> None:
     """A KEEP the Controller committed is part of current_best, so a resume onto a stock tree has to put it back."""
@@ -1850,3 +1913,279 @@ async def test_a_controller_keep_is_reinstalled_on_a_fresh_tree(tmp_path: Path) 
     assert installed.failed == []
     assert installed.unreproducible == []
     assert source.read_text(encoding="utf-8") == "VALUE = 2\n"
+
+
+def _campaign_worktree(tmp_path: Path) -> tuple[Path, str]:
+    """The repository a campaign over an installed package rewrites: a linked worktree of a bare snapshot."""
+    seed, base = _repo(tmp_path)
+    bare = tmp_path / "snapshot.git"
+    _git(seed, "clone", "--quiet", "--bare", str(seed), str(bare))
+    worktree = tmp_path / "snapshot.campaign"
+    _git(bare, "worktree", "add", "--quiet", "-B", "campaign", str(worktree), base)
+    return worktree, base
+
+
+async def _keep(_publication):
+    return {"status": "ok", "decision": "KEEP", "base_tput": 100.0, "new_tput": 130.0, "gain_pct": 30.0}
+
+
+@pytest.mark.asyncio
+async def test_a_patch_that_adds_a_file_is_committed_with_it_in_a_campaign_worktree(tmp_path: Path) -> None:
+    worktree, base = _campaign_worktree(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        worktree,
+        base,
+        kernel_name="adds",
+        kernel_path="first.py",
+        patch=_patch(worktree, "first.py", "VALUE = 2\n") + _NEW_FILE_DIFF.format(path="pkg/helper.py"),
+    )
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    state = _state(session_dir, worktree)
+
+    summary = await _integrate(patches_root=patches, session_dir=session_dir, shared_state=state, validator=_keep)
+
+    (result,) = summary.results
+    assert result.status == "kept" and result.merge_strategy == "strict"
+    assert _git(worktree, "rev-parse", "HEAD") == result.keep_commit
+    assert _git(worktree, "rev-parse", "HEAD^") == base
+    assert _git(worktree, "show", "--name-status", "--format=", "HEAD").split() == [
+        "M",
+        "first.py",
+        "A",
+        "pkg/helper.py",
+    ]
+    assert _git(worktree, "status", "--porcelain") == ""
+    assert sorted(state.optimization_stack[-1]["target_files"]) == ["first.py", "pkg/helper.py"]
+    assert open_windows(session_dir) == ()
+
+
+@pytest.mark.asyncio
+async def test_a_patch_head_already_holds_is_neither_written_nor_validated_nor_a_failure(tmp_path: Path) -> None:
+    repo, base = _repo(tmp_path)
+    patch = _patch(repo, "first.py", "VALUE = 2\n")
+    (repo / "first.py").write_text("VALUE = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-am", "the rewrite, landed some other way")
+    head = _git(repo, "rev-parse", "HEAD")
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(patches, repo, head, kernel_name="present", kernel_path="first.py", patch=patch)
+
+    async def _validate(_publication):
+        pytest.fail("a patch the repository already holds was validated")
+
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    coordinator = _coordinator(session_dir, repo)
+    summary = await integrate_controller_patches(
+        patches_root=patches,
+        session=KeepSession(session_dir, coordinator.shared_state, coordinator.writeback.record_integrate_keep),
+        repositories=_sealed(patches),
+        validator=_validate,
+    )
+
+    (result,) = summary.results
+    assert result.status == "skipped_already_present" and "already holds" in result.reason
+    assert (summary.status, summary.kept_count, summary.reverted_count, summary.skipped_count) == ("completed", 0, 0, 1)
+    assert _git(repo, "rev-parse", "HEAD") == head and _git(repo, "status", "--porcelain") == ""
+    assert not (session_dir / "runtime" / "change_windows").exists()
+    coordinator.phase_kernel._file_controller_integration_failure({"integration": summary.to_dict()})
+    assert not coordinator.shared_state.last_action_failures
+
+
+@pytest.mark.asyncio
+async def test_a_refused_patch_beside_a_present_one_is_still_filed(tmp_path: Path) -> None:
+    repo, base = _repo(tmp_path)
+    present = _patch(repo, "first.py", "VALUE = 2\n")
+    (repo / "first.py").write_text("VALUE = 2\n", encoding="utf-8")
+    _git(repo, "commit", "-am", "landed")
+    head = _git(repo, "rev-parse", "HEAD")
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(patches, repo, head, kernel_name="a_present", kernel_path="first.py", patch=present)
+    _publish(
+        patches,
+        repo,
+        head,
+        kernel_name="b_dirty",
+        kernel_path="second.py",
+        patch=_patch(repo, "second.py", "VALUE = 3\n"),
+    )
+    (repo / "second.py").write_text("VALUE = 41\n", encoding="utf-8")
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    coordinator = _coordinator(session_dir, repo)
+
+    summary = await integrate_controller_patches(
+        patches_root=patches,
+        session=KeepSession(session_dir, coordinator.shared_state, coordinator.writeback.record_integrate_keep),
+        repositories=_sealed(patches),
+        validator=_keep,
+    )
+
+    assert [result.status for result in summary.results] == ["skipped_already_present", "skipped_dirty_worktree"]
+    assert summary.status == "no_patch_admitted"
+    coordinator.phase_kernel._file_controller_integration_failure({"integration": summary.to_dict()})
+    (failure,) = coordinator.shared_state.last_action_failures
+    assert failure["error_class"] == "no_patch_admitted"
+    assert "second.py" in str(failure) and "already holds" not in str(failure)
+
+
+@pytest.mark.asyncio
+async def test_an_untracked_file_where_the_patch_edits_one_is_uncommitted_work(tmp_path: Path) -> None:
+    repo, base = _repo(tmp_path)
+    (repo / "third.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _git(repo, "add", "-N", "third.py")
+    patch = _patch(repo, "third.py", "VALUE = 2\n")
+    _git(repo, "rm", "--quiet", "--cached", "third.py")
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(patches, repo, base, kernel_name="untracked", kernel_path="third.py", patch=patch)
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+
+    async def _validate(_publication):
+        pytest.fail("a patch over the operator's untracked file was validated")
+
+    summary = await _integrate(
+        patches_root=patches, session_dir=session_dir, shared_state=_state(session_dir, repo), validator=_validate
+    )
+
+    (result,) = summary.results
+    assert result.status == "skipped_dirty_worktree" and "third.py" in result.reason
+    assert (repo / "third.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "rev-parse", "HEAD") == base
+
+
+@pytest.mark.asyncio
+async def test_a_validation_the_run_cancels_takes_its_patch_back(tmp_path: Path) -> None:
+    import asyncio
+
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="cancelled",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n") + _NEW_FILE_DIFF.format(path="helper.py"),
+    )
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+
+    async def _validate(_publication):
+        assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await _integrate(
+            patches_root=patches, session_dir=session_dir, shared_state=_state(session_dir, repo), validator=_validate
+        )
+
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "status", "--porcelain") == ""
+    assert open_windows(session_dir) == ()
+
+
+class _Killed(BaseException):
+    """The process dying during a validation."""
+
+
+async def _killed_during_validation(tmp_path: Path, monkeypatch) -> tuple[Coordinator, Path]:
+    """A session whose Controller pass died with one patch written into its repository and undecided."""
+    repo, base = _repo(tmp_path)
+    patches = tmp_path / "cycle" / "result" / "patches"
+    _publish(
+        patches,
+        repo,
+        base,
+        kernel_name="killed",
+        kernel_path="first.py",
+        patch=_patch(repo, "first.py", "VALUE = 2\n") + _NEW_FILE_DIFF.format(path="helper.py"),
+    )
+    session_dir = tmp_path / "session"
+    session_dir.mkdir()
+    coordinator = _coordinator(session_dir, repo)
+
+    async def _validate(_publication):
+        raise _Killed
+
+    def _dies_too(_window):
+        raise _Killed
+
+    with monkeypatch.context() as dying:
+        dying.setattr(change.ChangeWindow, "undo", _dies_too)
+        with pytest.raises(_Killed):
+            await integrate_controller_patches(
+                patches_root=patches,
+                session=KeepSession(session_dir, coordinator.shared_state, coordinator.writeback.record_integrate_keep),
+                repositories=_sealed(patches),
+                validator=_validate,
+            )
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    assert (repo / "helper.py").exists()
+    return coordinator, repo
+
+
+@pytest.mark.asyncio
+async def test_a_pass_killed_during_validation_is_undone_by_the_resume(tmp_path: Path, monkeypatch) -> None:
+    coordinator, repo = await _killed_during_validation(tmp_path, monkeypatch)
+    windows = open_windows(coordinator.session_dir)
+    assert len(windows) == 1
+    window = windows[0]
+    coordinator.writeback._resumed_from["is_resume"] = True
+
+    report = await coordinator.writeback._resume_consistency_pass()
+
+    (fix,) = [fix for fix in report["fixes"] if fix.get("kind") == "undid_open_change_window"]
+    assert fix["window"] == window.id and fix["owner"] == "kernel_rewrite_controller"
+    assert sorted(fix["restored"]) == [str(repo / "first.py"), str(repo / "helper.py")]
+    assert "tree_replaced" not in fix
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert _git(repo, "status", "--porcelain") == ""
+    assert open_windows(coordinator.session_dir) == ()
+    assert not coordinator.shared_state.stop_reason
+
+
+@pytest.mark.asyncio
+async def test_a_resume_that_cannot_undo_a_killed_pass_stops_before_measuring(tmp_path: Path, monkeypatch) -> None:
+    from hyperloom.orchestrator.loop._promote_outcome import IntegrateRecoveryIncomplete
+
+    coordinator, repo = await _killed_during_validation(tmp_path, monkeypatch)
+    windows = open_windows(coordinator.session_dir)
+    assert len(windows) == 1
+    window = windows[0]
+    (coordinator.session_dir / "runtime" / "change_windows" / window.id / "pre" / "0000").unlink()
+    coordinator.writeback._resumed_from["is_resume"] = True
+
+    with pytest.raises(IntegrateRecoveryIncomplete, match="could not be undone"):
+        await coordinator.writeback._resume_consistency_pass()
+
+    assert coordinator.shared_state.stop_reason == "patch_recovery_incomplete"
+    assert SharedState.load_or_init(coordinator.session_dir).stop_reason == "patch_recovery_incomplete"
+    assert [record.id for record in open_windows(coordinator.session_dir)] == [window.id]
+
+
+@pytest.mark.asyncio
+async def test_a_patch_left_undecided_holds_new_integrations_and_specialist_snapshots(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
+    from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
+    from hyperloom.orchestrator.specialists.runner import SpecialistRunner, SpecialistSubprocessConfig
+    from hyperloom.orchestrator.tests._helpers import integrate_extra
+    from hyperloom.orchestrator.state.task_registry import Task
+
+    coordinator, repo = await _killed_during_validation(tmp_path, monkeypatch)
+    session_dir = coordinator.session_dir
+    params = {"specialist_task_id": "spec-1", "patches": ["candidate.patch"]}
+    task = Task(task_id="ti-1", kind="integrate_patch", state="queued", params=params, idempotency_key="ti-1")
+    ctx = RunnerContext(task=task, lease=None, extra=integrate_extra(params))
+    ctx.extra["shared_state"] = coordinator.shared_state
+
+    result = await IntegratePatchExecutor(session_dir=session_dir)(ctx)
+
+    assert (result["status"], result["error_class"]) == ("failed", "integrate_restore_incomplete")
+    assert (repo / "first.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+    runner = SpecialistRunner(subprocess_config=SpecialistSubprocessConfig(), session_dir=session_dir)
+    assert runner._integrate_in_flight() is True

@@ -17,22 +17,22 @@ from hyperloom.common.perf_metric import (
     perf_snapshot_from_mapping,
 )
 from hyperloom.common.agentx_early_stop import EARLY_STOP_ENV
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint import (
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
     AgentxCheckpoint,
     CheckpointJudge,
     round_checkpoint,
     workspace_checkpoint_p50,
 )
-from hyperloom.orchestrator.actions.executors.grid._grid_base import SuiteRoundExit
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridRecipe, GridStop, GridVariant, run_grid
-from hyperloom.orchestrator.actions.executors._subprocess_kill import (
+from hyperloom.rounds.grid.grid_base import SuiteRoundExit
+from hyperloom.rounds.grid.grid_runner import GridRecipe, GridStop, GridVariant, run_grid
+from hyperloom.rounds.subprocess_kill import (
     AGENTX_EARLY_STOP_ERROR_CLASS,
     AGENTX_EARLY_STOP_RETURNCODE,
     AgentxCheckpointMissed,
 )
-from hyperloom.orchestrator.actions.executors.benchmark_result import extract_benchmark_measurement
+from hyperloom.rounds.benchmark_result import extract_benchmark_measurement
 
 from .conftest import write_benchmark_yaml
 
@@ -211,6 +211,8 @@ async def test_grid_records_a_stopped_round_and_moves_on(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gr, "suite_route", lambda session_dir: object())
     monkeypatch.setattr(gr, "run_grid_suite_round", _stopped_at_checkpoint)
+    # A checkpoint judges an AgentX round, and an AgentX point is measured once: no discarded bench precedes it.
+    monkeypatch.setattr(gr, "warms_up", lambda config_path: False)
     results = await run_grid(
         grid=[GridVariant("vA"), GridVariant("vB")],
         output_root=tmp_path / "out",

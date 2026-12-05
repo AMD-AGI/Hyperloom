@@ -13,10 +13,10 @@ from types import MappingProxyType, SimpleNamespace
 import pytest
 
 from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner
+from hyperloom.rounds.grid import grid_runner
 from hyperloom.orchestrator.actions.executors import _multi_node_env, profile
 from hyperloom.orchestrator.actions.executors.serving import _multi_node_server_lifecycle as lifecycle
-from hyperloom.orchestrator.actions.executors.grid._grid_base import GridVariant
+from hyperloom.rounds.grid.grid_base import GridVariant
 from hyperloom.orchestrator.actions.executors.baseline import BaselineExecutor
 from hyperloom.orchestrator.kernel import _integrate_rebaseline
 from hyperloom.orchestrator.state import base_launch
@@ -60,7 +60,7 @@ async def _restart_baseline(tmp_path: Path) -> None:
 async def _restart_grid(tmp_path: Path, variant: GridVariant | None = None) -> None:
     run = SimpleNamespace(recipe=SimpleNamespace(target=SimpleNamespace(model_path="/models/m")))
     at = SimpleNamespace(variant=variant or GridVariant(name="args-only"))
-    await _grid_runner._restart_multi_node_server(run, at, SimpleNamespace(mn_effective_args=""))
+    await grid_runner._restart_multi_node_server(run, at, SimpleNamespace(mn_effective_args=""))
 
 
 async def _restart_profile(tmp_path: Path, extra_envs=None, unset_envs=()) -> None:

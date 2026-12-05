@@ -6,7 +6,7 @@
 #   - The round passes --torch-profiler-dir to the server and opens the capture with /start_profile and
 #     /stop_profile; atom writes *.pt.trace.json.gz under <torch_profiler_dir>/rank_<N>/.
 #   - ATOM cannot bound the capture by step count (no --profiler-config.* or start_step/num_steps body),
-#     so _workload_envs sets NUM_PROMPTS=CONC on a profile round; extra prompts only grow the trace.
+#     so workload_envs sets NUM_PROMPTS=CONC on a profile round; extra prompts only grow the trace.
 #   - --mark-trace, ATOM_ENABLE_DETAILED_ANNOTATION=1 and ATOM_PROFILER_MORE=1 are added at materialize
 #     time only when a probe of the installed atom reports them: an older argparse rejects --mark-trace.
 

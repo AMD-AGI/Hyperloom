@@ -12,7 +12,7 @@ import sys
 
 import yaml
 
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 
 _AGENTX_ENV_KEYS = (
     "HYPERLOOM_AGENTX",
@@ -101,7 +101,7 @@ def test_switch_off_omits_workload_spec(tmp_path, monkeypatch):
 
 def test_runtime_overrides_off_keeps_the_point_script(monkeypatch):
     _clear_env(monkeypatch)  # HYPERLOOM_AGENTX cleared => OFF
-    from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import (
+    from hyperloom.rounds.workload.benchmark_runtime import (
         apply_runtime_benchmark_overrides,
     )
 
@@ -114,9 +114,9 @@ def test_runtime_overrides_off_keeps_the_point_script(monkeypatch):
 _PROBE_OFF = """
 import sys
 from pathlib import Path
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner  # noqa: F401
+from hyperloom.rounds.grid import grid_runner  # noqa: F401
 from hyperloom.common.perf_metric import agentx_enabled
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 
 assert not agentx_enabled()
 we.materialize_config_with_envs(
@@ -156,7 +156,7 @@ print("CONTRAST_OK")
 
 
 def test_agentx_package_importable_contrast():
-    """Contrast: the agentx package is real and importable (the ON _grid_runner branch does exactly this lazy import), so the OFF assertion is not vacuous."""
+    """Contrast: the agentx package is real and importable (the ON grid_runner branch does exactly this lazy import), so the OFF assertion is not vacuous."""
     r = subprocess.run(
         [sys.executable, "-c", _PROBE_CONTRAST],
         env=dict(os.environ),

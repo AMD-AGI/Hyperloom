@@ -27,7 +27,7 @@ from hyperloom.measure.farm import (
     record_unpatched,
 )
 from hyperloom.measure.spec import EnvEntry, EnvRoot
-from hyperloom.orchestrator.actions.executors import PatchedServer
+from hyperloom.rounds.patch_laying import PatchedServer
 
 _RUNNER = "sglang/srt/model_executor/runner/decode_cuda_graph_runner.py"
 _SOURCE = "def replay(batch):\n    return batch\n"

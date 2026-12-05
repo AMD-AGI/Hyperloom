@@ -10,7 +10,7 @@ import yaml
 from pathlib import Path
 
 
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import GridVariant, _build_variant_yaml, GridRecipe
+from hyperloom.rounds.grid.grid_runner import GridVariant, build_variant_yaml, GridRecipe
 from hyperloom.inference_optimizer.runtime_environment import apply_runtime_override
 
 
@@ -111,7 +111,7 @@ def test_runtime_override_in_yaml_not_process_env(tmp_path):
 
     env_before = dict(os.environ)
 
-    out_yaml = _build_variant_yaml(
+    out_yaml = build_variant_yaml(
         GridRecipe(base_yaml_path=base_yaml),
         variant,
         output_subdir=tmp_path / "out",
@@ -132,7 +132,7 @@ def test_no_runtime_override_field_is_noop(tmp_path):
     """A variant with no runtime_override attribute must not raise."""
     base_yaml = _base_yaml(tmp_path)
     variant = GridVariant(name="plain")
-    out_yaml = _build_variant_yaml(
+    out_yaml = build_variant_yaml(
         GridRecipe(base_yaml_path=base_yaml),
         variant,
         output_subdir=tmp_path / "out2",
@@ -255,7 +255,7 @@ def test_extended_framework_runtime_lands_in_yaml(tmp_path):
     variant = GridVariant(name="rt5")
     variant.runtime_override = rt.to_runtime_override()
 
-    out_yaml = _build_variant_yaml(
+    out_yaml = build_variant_yaml(
         GridRecipe(base_yaml_path=base_yaml),
         variant,
         output_subdir=tmp_path / "out5",

@@ -40,7 +40,7 @@ from .serving._profile_evidence import (
     trace_dir_inventory,
     write_capture_failure_diagnosis,
 )
-from ..stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.inference_optimizer.breakdown.recorder.event_ids import INLINE_EVENT_PARAM
 from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
     ANALYSIS_ATTEMPT_COMPUTE_BOUND,
@@ -239,9 +239,9 @@ def _profile_server_log_tail(profile_result: Any, max_bytes: int = 16384) -> str
     if not base:
         return ""
     try:
-        from .benchmark_result import _find_server_logs
+        from hyperloom.rounds.benchmark_result import find_server_logs
 
-        logs = _find_server_logs(Path(str(base)))
+        logs = find_server_logs(Path(str(base)))
         if not logs:
             return ""
         return logs[0].read_bytes()[-max_bytes:].decode("utf-8", "replace")

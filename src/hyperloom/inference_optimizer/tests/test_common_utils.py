@@ -1212,12 +1212,12 @@ def test_coerce_bool_and_infer_scope() -> None:
     assert profile.scope == sp.SCOPE_FREEFORM
 
 
-# orchestrator.actions.executors._accuracy_gate
+# hyperloom.rounds.accuracy_gate
 
 
 def test_parse_quality_gate_paths(tmp_path: Path) -> None:
     from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-    from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
+    from hyperloom.rounds import accuracy_gate as ag
 
     assert ag.parse_quality_gate(tmp_path)["quality_gate"] is None
 

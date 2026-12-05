@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors import _accuracy_gate
-from hyperloom.orchestrator.actions.executors._accuracy_gate import (
+from hyperloom.rounds import accuracy_gate
+from hyperloom.rounds.accuracy_gate import (
     materialized_run_eval_disabled,
 )
 
@@ -77,7 +77,7 @@ def test_the_shared_reader_lives_in_a_module_every_arm_can_import():
     import ast
     from pathlib import Path as _Path
 
-    executors = _Path(_accuracy_gate.__file__).parent
+    executors = _Path(accuracy_gate.__file__).parent
 
     def siblings(module: str) -> set[str]:
         tree = ast.parse((executors / f"{module.replace('.', '/')}.py").read_text(encoding="utf-8"))
@@ -93,11 +93,11 @@ def test_the_shared_reader_lives_in_a_module_every_arm_can_import():
                 found.add(target)
         return found
 
-    reached, frontier = set(), siblings("_accuracy_gate")
+    reached, frontier = set(), siblings("accuracy_gate")
     while frontier:
         reached |= frontier
         frontier = {module for name in frontier for module in siblings(name)} - reached
-    assert "_accuracy_gate" not in reached, f"_accuracy_gate is imported back through {sorted(reached)}"
+    assert "accuracy_gate" not in reached, f"accuracy_gate is imported back through {sorted(reached)}"
 
     from hyperloom.orchestrator.actions.executors import baseline
 

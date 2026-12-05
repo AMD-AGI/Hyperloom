@@ -24,6 +24,16 @@ from hyperloom.orchestrator.roles.mcp_context_tools import ContextProvider, _mak
 from hyperloom.orchestrator.tests.mock_backend import MockBackend, ScriptedPlan
 from hyperloom.inference_optimizer.session.optimization_journal import Verdict
 from hyperloom.orchestrator.actions.executors.explore import STACK_REVALIDATE_SOURCE
+from hyperloom.orchestrator.delivery.change import (
+    ChangeWindow,
+    Phase,
+    Undone,
+    Written,
+    open_window,
+    reopen_window,
+    window_record,
+)
+from hyperloom.orchestrator.delivery.checkout import checkout_of
 from hyperloom.orchestrator.loop.coordinator import Coordinator
 from hyperloom.orchestrator.loop.reactor_turn import trace_mcp_setup
 from hyperloom.inference_optimizer.breakdown.stop_reasons import PATCH_RECOVERY_INCOMPLETE_STOP_REASON
@@ -51,21 +61,32 @@ def _build_backends() -> dict[str, Backend]:
     return {"orchestration": MockBackend(_silent_plan(), name="orchestration")}
 
 
+_OVERLAY = "--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1 +1 @@\n-stock\n+replayed\n"
+
+
+def _pending_replay_window(coord: Coordinator, tmp_path: Path) -> tuple[Path, str]:
+    """An install tree a replay's overlay was landed in before the process died; the patched file and the window id."""
+    from hyperloom.orchestrator.delivery.change import Written, open_window
+
+    target = tmp_path / "dist-packages" / "pkg" / "mod.py"
+    target.parent.mkdir(parents=True)
+    target.write_text("stock\n", encoding="utf-8")
+    window = open_window(coord.session_dir, "replay_warm_recipe", "warm")
+    assert isinstance(window.land(tmp_path / "dist-packages", _OVERLAY, "000_overlay.diff"), Written)
+    assert target.read_text(encoding="utf-8") == "replayed\n"
+    return target, window.id
+
+
 @pytest.mark.asyncio
 async def test_resume_rolls_back_recipe_checkout_and_kernel(
     coord: Coordinator,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    restores: list[tuple[str, str]] = []
     kernel_restores: list[dict] = []
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
     import hyperloom.orchestrator.actions.executors._kernel_agent_tool as kernel_agent_tool
+    from hyperloom.orchestrator.delivery.change import Phase, window_record
 
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda target, sha, manifest=None: restores.append((target, sha)) or {"ok": True, "errors": []},
-    )
     monkeypatch.setattr(
         kernel_agent_tool,
         "_maybe_revert_kernel_patch",
@@ -78,18 +99,20 @@ async def test_resume_rolls_back_recipe_checkout_and_kernel(
             idempotency_key="resume-warm",
         ),
     )
+    target, window_id = _pending_replay_window(coord, tmp_path)
     coord.shared_state.warm_replay_pending = {
         "task_id": task.task_id,
-        "recipe_patch_target": "/mirror",
-        "recipe_patch_pre_sha": "mirror-sha",
-        "recipe_patch_snapshot_manifest": {"manifest_path": "/mirror.json"},
+        "recipe_window": window_id,
         "kernel_apply_results": [{"manifest_path": "/tmp/m"}],
     }
     report = {"fixes": [], "warnings": []}
 
+    assert coord.writeback._resume_undo_open_change_windows(report) is True
+    assert report["fixes"] == [], "the replay's window is its own recovery's to settle"
     await coord.writeback._resume_recover_pending_warm_replay(report)
 
-    assert restores == [("/mirror", "mirror-sha")]
+    assert target.read_text(encoding="utf-8") == "stock\n"
+    assert window_record(coord.session_dir, window_id).phase is Phase.RESTORED
     assert kernel_restores == [{"manifest_path": "/tmp/m"}]
     assert coord.shared_state.warm_replay_pending == {}
     assert report["fixes"][0]["kind"] == "recovered_pending_warm_replay"
@@ -98,7 +121,7 @@ async def test_resume_rolls_back_recipe_checkout_and_kernel(
 
 
 @pytest.mark.asyncio
-async def test_resume_retains_pending_recipe_target_without_manifest(
+async def test_resume_retains_a_pending_replay_whose_window_cannot_be_read(
     coord: Coordinator,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -112,8 +135,7 @@ async def test_resume_retains_pending_recipe_target_without_manifest(
     )
     coord.shared_state.warm_replay_pending = {
         "task_id": "warm-recipe-unarmed",
-        "recipe_patch_target": "/mirror",
-        "recipe_patch_pre_sha": "sha",
+        "recipe_window": "replay_warm_recipe-gone-00000000",
         "kernel_apply_results": [{"manifest_path": "/tmp/kernel"}],
     }
     report = {"fixes": [], "warnings": []}
@@ -121,7 +143,8 @@ async def test_resume_retains_pending_recipe_target_without_manifest(
     await coord.writeback._resume_recover_pending_warm_replay(report)
 
     assert coord.shared_state.warm_replay_pending["status"] == "rollback_failed"
-    assert coord.shared_state.warm_replay_pending["rollback_errors"] == ["recipe:/mirror:missing_snapshot_manifest"]
+    [error] = coord.shared_state.warm_replay_pending["rollback_errors"]
+    assert error.startswith("recipe:replay_warm_recipe-gone-00000000:")
     assert report["warnings"][0]["kind"] == "resume_warm_rollback_failed"
     assert report["fixes"] == []
     assert kernel_restores == [{"manifest_path": "/tmp/kernel"}]
@@ -132,19 +155,19 @@ async def test_resume_retains_pending_recipe_target_without_manifest(
 async def test_resume_retains_pending_when_any_restore_fails(
     coord: Coordinator,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    import hyperloom.orchestrator.actions.executors.benchmark_run.warm_patches as warm_patches_module
+    from hyperloom.orchestrator.delivery import change
 
-    monkeypatch.setattr(
-        warm_patches_module,
-        "_revert_patches",
-        lambda *_args: {"ok": False, "errors": ["restore failed"]},
-    )
+    target, window_id = _pending_replay_window(coord, tmp_path)
+
+    def _refuse(*_args: object) -> bool:
+        raise OSError("restore failed")
+
+    monkeypatch.setattr(change, "restore_file", _refuse)
     coord.shared_state.warm_replay_pending = {
         "task_id": "warm-failed",
-        "recipe_patch_target": "/mirror",
-        "recipe_patch_pre_sha": "sha",
-        "recipe_patch_snapshot_manifest": {"manifest_path": "/mirror.json"},
+        "recipe_window": window_id,
         "kernel_apply_results": [],
     }
     report = {"fixes": [], "warnings": []}
@@ -152,7 +175,8 @@ async def test_resume_retains_pending_when_any_restore_fails(
     await coord.writeback._resume_recover_pending_warm_replay(report)
 
     assert coord.shared_state.warm_replay_pending["status"] == "rollback_failed"
-    assert coord.shared_state.warm_replay_pending["rollback_errors"] == ["restore failed"]
+    assert coord.shared_state.warm_replay_pending["rollback_errors"] == [f"recipe:{target}: restore failed"]
+    assert target.read_text(encoding="utf-8") == "replayed\n"
     assert report["warnings"][0]["kind"] == "resume_warm_rollback_failed"
     assert report["fixes"] == []
 
@@ -490,21 +514,19 @@ async def test_resume_commits_the_reinstalled_source_layer_on_a_git_tree(coord: 
 
 @pytest.mark.asyncio
 async def test_a_candidate_after_resume_still_sees_the_kept_source_layer(coord: Coordinator, tmp_path: Path) -> None:
-    from hyperloom.orchestrator.actions.executors._git import _git_head_sha
-    from hyperloom.orchestrator.actions.executors.patching._patch_git import _git_reset_clean, _git_stash_if_dirty
-
     tree = _git_framework_tree(tmp_path)
     _resume_with_stack(coord, [_source_layer_entry(tmp_path, "kv_window", tree, {"envs.py": "patched envs\n"})])
 
     await coord.writeback._resume_consistency_pass()
-    accepted_head = _git_head_sha(tree)
-    stash_state, _ = _git_stash_if_dirty(tree)
-    (tree / "v1" / "mla.py").write_text("candidate mla\n", encoding="utf-8")
-    reverted, _ = _git_reset_clean(tree, accepted_head)
+    window = open_window(coord.session_dir, "integrate_patch", "after-resume")
+    aside = window.set_aside_uncommitted(checkout_of(tree))
+    candidate = "--- a/v1/mla.py\n+++ b/v1/mla.py\n@@ -1 +1 @@\n-stock mla\n+candidate mla\n"
+    assert isinstance(window.land(tree, candidate, "candidate"), Written)
+    assert (tree / "envs.py").read_text(encoding="utf-8") == "patched envs\n"
+    window.undo()
 
-    assert stash_state == "clean"
-    assert _git(tree, "stash", "list") == ""
-    assert reverted
+    assert aside.files == ()
+    assert _git(tree, "status", "--porcelain") == ""
     assert (tree / "envs.py").read_text(encoding="utf-8") == "patched envs\n"
     assert (tree / "v1" / "mla.py").read_text(encoding="utf-8") == "stock mla\n"
 
@@ -618,9 +640,7 @@ async def test_resume_halts_when_the_reinstalled_source_layer_cannot_be_committe
     coord: Coordinator, tmp_path: Path
 ) -> None:
     tree = _git_framework_tree(tmp_path)
-    hook = tree / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    hook.chmod(0o755)
+    (tree / ".git" / "index.lock").write_text("", encoding="utf-8")
     _resume_with_stack(coord, [_source_layer_entry(tmp_path, "kv_window", tree, {"envs.py": "patched envs\n"})])
 
     with pytest.raises(IntegrateRecoveryIncomplete, match="cannot be committed"):
@@ -639,7 +659,7 @@ async def test_resume_reinstalls_on_a_root_that_is_not_a_git_tree_and_commits_no
     tree.mkdir()
     (tree / "envs.py").write_text("stock envs\n", encoding="utf-8")
     monkeypatch.setattr(
-        resume_layers, "_git_commit_kept", lambda *args, **kwargs: pytest.fail("a non-git root has nothing to commit")
+        resume_layers, "commit_paths", lambda *args, **kwargs: pytest.fail("a plain root has nothing to commit")
     )
     _resume_with_stack(coord, [_source_layer_entry(tmp_path, "kv_window", tree, {"envs.py": "patched envs\n"})])
 
@@ -667,9 +687,30 @@ async def test_resume_warns_about_a_kept_patch_with_no_snapshot_to_install(coord
     assert coord.shared_state.stop_reason != PATCH_RECOVERY_INCOMPLETE_STOP_REASON
 
 
+class _Killed(BaseException):
+    """The coordinator process dying under an integrate attempt: nothing after the raise runs."""
+
+
+async def _integrate_killed_at_the_bench(executor, ctx, monkeypatch):
+    """Run ``executor`` up to its bench and stop it dead there; the attempt as the kill found it."""
+    attempts = []
+
+    async def killed(attempt, _params):
+        attempts.append(attempt)
+        raise _Killed
+
+    monkeypatch.setattr(executor, "_stage_gate", killed)
+    # A killed process runs no handler, so the attempt's own restore does not run either.
+    monkeypatch.setattr(executor, "_finish_attempt", lambda _attempt, result: result)
+    with pytest.raises(_Killed):
+        await executor(ctx)
+    (attempt,) = attempts
+    return attempt
+
+
 @pytest.fixture
 def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
-    """Apply real local files, then discard the live state before resume."""
+    """Apply real local files, kill the attempt at its bench, then discard the live state before resume."""
     from hyperloom.inference_optimizer.session.session_paths import runs_dir
     from hyperloom.orchestrator.actions.executors import _multi_node_env, integrate_patch as ip
     from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
@@ -691,7 +732,6 @@ def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
             "specialist_task_id": "spec-restore",
             "framework_source_root": str(root),
             "output_dir": str(output),
-            "apply_only": True,
         }
         if patches:
             params["patches"] = []
@@ -712,14 +752,21 @@ def pending_candidate(coord: Coordinator, tmp_path: Path, monkeypatch):
         task, _ = await coord.tasks.create_or_return_existing(
             TaskSpec(kind="integrate_patch", params=params, idempotency_key="pending-restore")
         )
-        result = await ip.IntegratePatchExecutor(session_dir=coord.session_dir)(
-            RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state})
+        attempt = await _integrate_killed_at_the_bench(
+            ip.IntegratePatchExecutor(session_dir=coord.session_dir),
+            RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state}),
+            monkeypatch,
         )
-        assert result["status"] == "applied_no_bench", result
         assert (root / "cfg.json").read_text(encoding="utf-8") == ("C\n" if patches else "B\n")
         coord.shared_state = SharedState.load_or_init(coord.session_dir)
         assert coord.shared_state.pending_integrate["task_id"] == task.task_id
-        return SimpleNamespace(root=root, output=output, task=task, result=result)
+        return SimpleNamespace(
+            root=root,
+            output=output,
+            task=task,
+            patches_applied=[str(patch) for patch in attempt.applied],
+            artifacts_applied=attempt.applied_artifacts,
+        )
 
     return apply
 
@@ -740,7 +787,7 @@ async def test_pending_restore_unwinds_dependent_patches_to_original(coord: Coor
 async def test_pending_restore_artifact_only_survives_lost_memory_and_repeats(coord: Coordinator, pending_candidate):
     candidate = await pending_candidate(two_artifacts=True)
     report = {"fixes": [], "warnings": []}
-    candidate.result.clear()
+    candidate.artifacts_applied.clear()
 
     await coord.writeback._resume_recover_pending_integrate(report)
 
@@ -757,7 +804,7 @@ async def test_pending_restore_artifact_only_survives_lost_memory_and_repeats(co
 @pytest.mark.asyncio
 async def test_pending_restore_failure_keeps_sentinel_backup_and_runtime(coord: Coordinator, pending_candidate):
     candidate = await pending_candidate(two_artifacts=True)
-    backup = Path(candidate.result["artifacts_applied"][0]["backup"])
+    backup = Path(candidate.artifacts_applied[0]["backup"])
     backup_content = backup.read_bytes()
     evidence = backup.parent / "retained-evidence.bak"
     evidence.write_bytes(backup_content)
@@ -829,6 +876,10 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
     monkeypatch.setattr(patch_sources, "resolve_session_framework_root", lambda: str(root))
     monkeypatch.setattr(_multi_node_env, "is_multi_node", lambda: False)
     executor = ip.IntegratePatchExecutor(session_dir=coord.session_dir)
+
+    async def kept(_attempt, _params):
+        return {"status": "kept"}
+
     for index, content in enumerate(("KEPT", "CANDIDATE")):
         sid = f"reuse-{index}"
         workspace = runs_dir(coord.session_dir, "specialist", sid)
@@ -844,14 +895,17 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
                     "framework_source_root": str(root),
                     "output_dir": str(output),
                     "artifacts": [{"source": str(source), "target": str(target)}],
-                    "apply_only": True,
                 },
             ),
         )
-        result = await executor(RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state}))
-        assert result["status"] == "applied_no_bench", result
+        ctx = RunnerContext(task=task, lease=None, extra={"shared_state": coord.shared_state})
         if index == 0:
+            monkeypatch.setattr(executor, "_stage_gate", kept)
+            result = await executor(ctx)
+            assert result["status"] == "kept", result
             coord.shared_state.pending_integrate = {}
+        else:
+            await _integrate_killed_at_the_bench(executor, ctx, monkeypatch)
     assert target.read_text() == "CANDIDATE"
     report = {"fixes": [], "warnings": []}
     await coord.writeback._resume_recover_pending_integrate(report)
@@ -862,7 +916,7 @@ async def test_reused_output_directory_never_reuses_prior_attempt_preimages(coor
 @pytest.mark.asyncio
 async def test_failed_pending_restore_blocks_resume_before_followup_actions(coord, pending_candidate, monkeypatch):
     candidate = await pending_candidate(two_artifacts=True)
-    Path(candidate.result["artifacts_applied"][0]["backup"]).unlink()
+    Path(candidate.artifacts_applied[0]["backup"]).unlink()
     coord.writeback._resumed_from["is_resume"] = True
 
     async def forbidden(*_args, **_kwargs):
@@ -874,6 +928,25 @@ async def test_failed_pending_restore_blocks_resume_before_followup_actions(coor
     assert coord.shared_state.pending_integrate["task_id"] == candidate.task.task_id
 
 
+def _pending_window(coord: Coordinator) -> ChangeWindow:
+    """The change window the session's pending integration names, as a process that did not open it holds it."""
+    return reopen_window(coord.session_dir, coord.shared_state.pending_integrate["recovery"]["window"])
+
+
+def _pending_naming_a_window(coord: Coordinator, phase: str) -> dict:
+    """The ``recovery`` of a pending integration whose change window stands at ``phase``."""
+    window = open_window(coord.session_dir, "integrate_patch", "marker")
+    if phase == "accepted":
+        window.accept()
+    elif phase == "restored":
+        assert isinstance(window.undo(), Undone)
+    elif phase == "committing":
+        record = window.directory / "record.json"
+        record.write_text(record.read_text(encoding="utf-8").replace('"open"', '"committing"'), encoding="utf-8")
+    assert window_record(coord.session_dir, window.id).phase.value == phase
+    return {"window": window.id}
+
+
 @pytest.fixture
 def crashed_integrate_window(coord: Coordinator, pending_candidate):
     """Crash a real integration at a chosen point between verdict and publish.
@@ -883,15 +956,16 @@ def crashed_integrate_window(coord: Coordinator, pending_candidate):
     writes before the bus sees anything. ``outcome_status=None`` is the crash
     that happened first: the phase is on disk, the runner never finished.
     """
-    from hyperloom.orchestrator.actions.executors.patching._patch_git import restore_pending_integrate
     from hyperloom.orchestrator.state.shared_state import SharedState
 
     async def crash(*, keep: bool, outcome_status: str | None = None, cleanup_confirmed: bool = True):
         candidate = await pending_candidate(patches=True)
-        summary = restore_pending_integrate(coord.shared_state.pending_integrate, keep=keep)
-        assert summary["failed"] == [], summary
-        assert coord.shared_state.pending_integrate["recovery"]["phase"] == ("accepted" if keep else "restored")
-        coord.shared_state.save(coord.session_dir)
+        window = _pending_window(coord)
+        if keep:
+            window.accept()
+        else:
+            assert isinstance(window.undo(), Undone)
+        assert window.record.phase is (Phase.ACCEPTED if keep else Phase.RESTORED)
         await coord.tasks.transition(candidate.task.task_id, "running")
         if outcome_status is not None:
             await coord.tasks.transition(
@@ -1090,36 +1164,25 @@ async def test_resume_rolls_back_an_integrate_that_died_between_apply_and_bench(
 
 
 @pytest.fixture
-def lost_execution_integrate(coord: Coordinator, pending_candidate, tmp_path: Path, monkeypatch):
-    """An integrate whose execution environment died with the candidate applied over the operator's stash.
+def lost_execution_integrate(coord: Coordinator, pending_candidate, tmp_path: Path):
+    """An integrate whose execution environment died with the candidate applied and the operator's work set aside.
 
-    The executor runs for real up to the durable ``ready`` phase and is then
-    stopped dead: no restore, no result. The operator then confirms the task
-    stopped, recorded the way ``hyperloom recover`` records it. ``replace_tree`` stands in
-    for the new execution environment cloning the source again.
+    The executor runs for real up to its bench and is then stopped dead: no restore, no result. The operator then
+    confirms the task stopped, recorded the way ``hyperloom recover`` records it. ``new_tree`` stands in for the
+    new execution environment cloning the source again, at the version it names.
     """
     import shutil
-    import subprocess
 
-    from hyperloom.orchestrator.actions.executors import integrate_patch as ip
     from hyperloom.orchestrator.state.shared_state import SharedState
     from hyperloom.orchestrator.tests._helpers import init_git_repo
 
     root = tmp_path / "candidate-framework"
-    monkeypatch.setattr(ip.IntegratePatchExecutor, "_finish_attempt", lambda _self, _attempt, result: result)
 
-    async def lose(*, owner_scope: str, replace_tree: bool, legacy: bool = False, phase: str = "ready"):
+    async def lose(*, owner_scope: str, new_tree: str | None):
         (root / "operator-notes.txt").write_text("uncommitted operator work\n", encoding="utf-8")
         candidate = await pending_candidate(patches=True)
-        recovery = coord.shared_state.pending_integrate["recovery"]
-        assert recovery["phase"] == "ready" and recovery["stash_oid"], recovery
-        if legacy:
-            recovery.pop("tree_instance", None)
-            coord.shared_state.save(coord.session_dir)
-        else:
-            assert recovery["tree_instance"], recovery
-        recovery["phase"] = phase
-        coord.shared_state.save(coord.session_dir)
+        assert _pending_window(coord).record.phase is Phase.OPEN
+        assert not (root / "operator-notes.txt").exists()
         await coord.tasks.transition(candidate.task.task_id, "running")
         # The evidence ``hyperloom recover`` records when an operator confirms the task (or its whole
         # owner scope) stopped; older releases write the same shape without ``confirmed_scope_gone``.
@@ -1140,15 +1203,12 @@ def lost_execution_integrate(coord: Coordinator, pending_candidate, tmp_path: Pa
             },
         }
         await coord.tasks.transition(candidate.task.task_id, "cancelled", evidence=evidence)
-        if replace_tree:
+        if new_tree is not None:
             shutil.rmtree(root)
-            init_git_repo(root, seed_file="cfg.json", seed_text="A\n")
-        else:
-            subprocess.run(["git", "-C", str(root), "stash", "drop"], check=True, capture_output=True)
-            subprocess.run(["git", "-C", str(root), "gc", "--prune=now"], check=True, capture_output=True)
+            init_git_repo(root, seed_file="cfg.json", seed_text=new_tree)
         coord.shared_state = SharedState.load_or_init(coord.session_dir)
         coord.writeback._resumed_from["is_resume"] = True
-        return SimpleNamespace(root=root, task=candidate.task, stash_oid=recovery["stash_oid"])
+        return SimpleNamespace(root=root, task=candidate.task, window=_pending_window(coord))
 
     return lose
 
@@ -1161,88 +1221,94 @@ def _git_status(root: Path) -> str:
     ).stdout
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("legacy", "owner_scope"), [(False, "lost-container"), (True, "lost-container"), (True, "")])
-async def test_resume_discharges_an_integrate_whose_tree_went_with_its_execution(
-    coord, lost_execution_integrate, legacy, owner_scope
-):
-    """A task confirmed stopped and a re-cloned tree leave nothing to roll back, so resume proceeds.
+def _rolled_back(report: dict) -> dict:
+    return next(f for f in report["fixes"] if isinstance(f, dict) and f.get("kind") == "rolled_back_pending_integrate")
 
-    The new checkout is not touched: the candidate and the operator's stash were
-    in the old one. A sentinel from before tree identities existed reaches the
-    same answer from the confirmation, the absent stash object and the absent
-    candidate, whether the confirmation named the whole scope or only the task.
-    """
-    lost = await lost_execution_integrate(owner_scope=owner_scope, replace_tree=True, legacy=legacy)
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner_scope", ["lost-container", ""])
+async def test_resume_leaves_alone_a_tree_that_replaced_the_one_the_integrate_wrote(
+    coord, lost_execution_integrate, owner_scope
+):
+    """The source was cloned again at another version: nothing of the candidate is in it, so nothing is taken out
+    of it, and the operator's uncommitted work, set aside in the tree that is gone, is not written into this one.
+    It stays under the session and the resume says where."""
+    lost = await lost_execution_integrate(owner_scope=owner_scope, new_tree="another version\n")
 
     report = await coord.writeback._resume_consistency_pass()
 
     assert coord.shared_state.pending_integrate == {}
     assert not coord.shared_state.stop_reason
     assert coord.shared_state.optimization_stack == []
-    fix = next(f for f in report["fixes"] if isinstance(f, dict) and f.get("kind") == "rolled_back_pending_integrate")
+    fix = _rolled_back(report)
     assert fix["task_id"] == lost.task.task_id
-    assert fix["tree_replaced"] is True
-    assert fix["unrestored_stash_oid"] == lost.stash_oid
-    assert fix["reversed"] == []
-    assert (lost.root / "cfg.json").read_text(encoding="utf-8") == "A\n"
+    assert fix["tree_replaced"] == [str(lost.root)]
+    assert fix["unrestored_operator_files"] == {
+        "window": str(lost.window.directory),
+        "files": [str(lost.root / "operator-notes.txt")],
+    }
+    assert (fix["reversed"], fix["restored"]) == ([], [])
+    kept = min(lost.window.directory.glob("pre/*"))
+    assert kept.read_text(encoding="utf-8") == "uncommitted operator work\n"
+    assert (lost.root / "cfg.json").read_text(encoding="utf-8") == "another version\n"
     assert _git_status(lost.root) == ""
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["before_stash", "applied_with_restored_stash"])
-async def test_resume_discharges_a_replaced_tree_in_any_undischarged_phase(coord, lost_execution_integrate, phase):
-    """The phases the ordinary restore refuses outright still have nothing left to undo in a new checkout."""
-    lost = await lost_execution_integrate(owner_scope="lost-container", replace_tree=True, phase=phase)
+async def test_resume_gives_the_operators_work_back_to_a_tree_that_holds_what_the_integrate_found(
+    coord, lost_execution_integrate
+):
+    """A tree whose every candidate file holds what the attempt found is not told apart from the tree itself with
+    the candidate already out, so it is not reported replaced and the work set aside goes back into it."""
+    lost = await lost_execution_integrate(owner_scope="lost-container", new_tree="A\n")
 
     report = await coord.writeback._resume_consistency_pass()
 
     assert coord.shared_state.pending_integrate == {}
     assert not coord.shared_state.stop_reason
-    assert any(f.get("kind") == "rolled_back_pending_integrate" and f["tree_replaced"] for f in report["fixes"])
-    assert _git_status(lost.root) == ""
+    fix = _rolled_back(report)
+    assert "tree_replaced" not in fix and "unrestored_operator_files" not in fix
+    assert (fix["reversed"], fix["restored"]) == ([], [str(lost.root / "operator-notes.txt")])
+    assert (lost.root / "operator-notes.txt").read_text(encoding="utf-8") == "uncommitted operator work\n"
+    assert _git_status(lost.root) == "?? operator-notes.txt\n"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("legacy", "owner_scope"), [(False, "lost-container"), (True, "lost-container"), (True, "")])
-async def test_resume_still_refuses_a_missing_stash_in_the_same_tree(
-    coord, lost_execution_integrate, legacy, owner_scope
+@pytest.mark.parametrize("owner_scope", ["lost-container", ""])
+async def test_resume_rolls_back_the_tree_the_integrate_wrote_when_it_is_still_there(
+    coord, lost_execution_integrate, owner_scope
 ):
-    """A stash dropped and pruned from the tree the attempt mutated is not a replaced tree.
+    """Whatever the operator confirmed gone, a tree that still holds the candidate is the tree to take it out of."""
+    lost = await lost_execution_integrate(owner_scope=owner_scope, new_tree=None)
 
-    The candidate is still applied here and the operator's work cannot be
-    handed back, so resume refuses rather than drop either: the recorded tree
-    identity says it is the same checkout even though the whole environment was
-    confirmed gone, and for an older sentinel without one the candidate patch
-    still applied in this tree rules out the inference.
-    """
-    lost = await lost_execution_integrate(owner_scope=owner_scope, replace_tree=False, legacy=legacy)
+    report = await coord.writeback._resume_consistency_pass()
 
-    with pytest.raises(RuntimeError, match="refusing resume before measurement"):
-        await coord.writeback._resume_consistency_pass()
-
-    assert coord.shared_state.pending_integrate["task_id"] == lost.task.task_id
-    assert coord.shared_state.stop_reason == PATCH_RECOVERY_INCOMPLETE_STOP_REASON
-    assert (lost.root / "cfg.json").read_text(encoding="utf-8") == "C\n"
+    assert coord.shared_state.pending_integrate == {}
+    assert not coord.shared_state.stop_reason
+    fix = _rolled_back(report)
+    assert "tree_replaced" not in fix
+    assert [Path(patch).name for patch in fix["reversed"]] == ["p2.diff", "p1.diff"]
+    assert (lost.root / "cfg.json").read_text(encoding="utf-8") == "A\n"
+    assert (lost.root / "operator-notes.txt").read_text(encoding="utf-8") == "uncommitted operator work\n"
+    assert _git_status(lost.root) == "?? operator-notes.txt\n"
 
 
 @pytest.mark.asyncio
-async def test_resume_still_refuses_an_edited_candidate_in_the_same_tree(coord, lost_execution_integrate):
-    """An older sentinel's candidate edited over by hand neither applies nor reverses, and is not a replaced tree.
-
-    The edit leaves the patch unable to reverse-apply, but the tree does not
-    hold the candidate's pre-image either, so the inference does not fire and
-    resume refuses with the operator's edit left in place.
-    """
-    lost = await lost_execution_integrate(owner_scope="", replace_tree=False, legacy=True)
+async def test_resume_leaves_a_candidate_edited_over_by_hand_as_it_is(coord, lost_execution_integrate):
+    """A candidate file that holds neither what the attempt found nor what it wrote, in a tree the candidate's
+    patches no longer reverse in, is not this attempt's to restore: the edit stays, and the resume reports the tree
+    and the operator's work it kept aside."""
+    lost = await lost_execution_integrate(owner_scope="", new_tree=None)
     (lost.root / "cfg.json").write_text("C-edited\n", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="refusing resume before measurement"):
-        await coord.writeback._resume_consistency_pass()
+    report = await coord.writeback._resume_consistency_pass()
 
-    assert coord.shared_state.pending_integrate["task_id"] == lost.task.task_id
-    assert coord.shared_state.stop_reason == PATCH_RECOVERY_INCOMPLETE_STOP_REASON
+    fix = _rolled_back(report)
+    assert fix["tree_replaced"] == [str(lost.root)]
+    assert fix["unrestored_operator_files"]["files"] == [str(lost.root / "operator-notes.txt")]
+    assert coord.shared_state.pending_integrate == {}
     assert (lost.root / "cfg.json").read_text(encoding="utf-8") == "C-edited\n"
+    assert not (lost.root / "operator-notes.txt").exists()
 
 
 @pytest.fixture
@@ -1257,14 +1323,14 @@ def ordinary_integrate_completion(coord: Coordinator, tmp_path: Path):
     coord.shared_state.current_best = {"action": "baseline", "tput": 100.0, "extra_envs": {}, "extra_server_args": ""}
     anchor = deepcopy(coord.shared_state.current_best)
 
-    async def prepare(*, phase="ready", status="kept", error_class="", recovery_errors=None, marker_task_id=None):
+    async def prepare(*, phase="open", status="kept", error_class="", recovery_errors=None, marker_task_id=None):
         task, _ = await coord.tasks.create_or_return_existing(
             TaskSpec(kind="integrate_patch", params={}, idempotency_key="ordinary-integrate")
         )
         pending = {
             "task_id": task.task_id if marker_task_id is None else marker_task_id,
             "workspace": str(backup.parent),
-            "recovery": {"phase": phase},
+            "recovery": _pending_naming_a_window(coord, phase),
         }
         coord.shared_state.pending_integrate = pending
         coord.shared_state.save(coord.session_dir)
@@ -1286,12 +1352,11 @@ def ordinary_integrate_completion(coord: Coordinator, tmp_path: Path):
 @pytest.mark.parametrize(
     "phase,status,error_class",
     [
-        ("ready", "kept", ""),
-        ("files_restored", "kept", ""),
-        ("files_restored", "failed", "integrate_restore_incomplete"),
-        ("ready", "reverted", ""),
+        ("open", "kept", ""),
+        ("committing", "kept", ""),
+        ("committing", "failed", "integrate_restore_incomplete"),
+        ("open", "reverted", ""),
         ("accepted", "reverted", ""),
-        ("accepted", "applied_no_bench", ""),
         ("restored", "kept", ""),
         ("accepted", "kept", "integrate_restore_incomplete"),
     ],
@@ -1323,7 +1388,7 @@ async def test_ordinary_integrate_completion_rejects_recovery_errors_even_with_t
     coord, ordinary_integrate_completion, phase
 ):
     candidate = await ordinary_integrate_completion(
-        phase=phase, status="kept" if phase == "accepted" else "reverted", recovery_errors=["stash restore failed"]
+        phase=phase, status="kept" if phase == "accepted" else "reverted", recovery_errors=["give-back failed"]
     )
     with pytest.raises(RuntimeError, match="integrate.*recovery"):
         await coord.writeback.promote_to_shared_state("integrate_patch", candidate.result, task=candidate.task)
@@ -1370,23 +1435,6 @@ async def test_ordinary_integrate_completion_clears_only_confirmed_matching_mark
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["applied", "applied_with_restored_stash"])
-async def test_ordinary_integrate_completion_apply_only_retains_ungraded_recovery(
-    coord, ordinary_integrate_completion, phase
-):
-    candidate = await ordinary_integrate_completion(phase=phase, status="applied_no_bench")
-    await coord.writeback.promote_to_shared_state("integrate_patch", candidate.result, task=candidate.task)
-
-    assert coord.shared_state.pending_integrate == candidate.pending
-    assert coord.shared_state.current_best == candidate.anchor
-    assert coord.shared_state.optimization_stack == []
-    assert not coord.shared_state.stop_reason
-    persisted = json.loads((coord.session_dir / "state.json").read_text(encoding="utf-8"))
-    assert persisted["pending_integrate"] == candidate.pending
-    assert candidate.backup.read_bytes() == b"accepted source before candidate"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("marker_task_id,missing_task", [("other-task", False), ("", False), ("", True)])
 async def test_ordinary_integrate_completion_does_not_clear_unidentified_or_other_marker(
     coord, ordinary_integrate_completion, marker_task_id, missing_task
@@ -1409,7 +1457,7 @@ async def _accepted_integrate(coord: Coordinator, key: str, result: dict) -> Tas
     coord.shared_state.pending_integrate = {
         "task_id": task.task_id,
         "specialist_task_id": result["specialist_task_id"],
-        "recovery": {"phase": "accepted"},
+        "recovery": _pending_naming_a_window(coord, "accepted"),
     }
     coord.writeback._resumed_from["is_resume"] = True
     return task
@@ -1477,12 +1525,12 @@ async def test_resume_consistency_rolls_back_pending_integrate(coord: Coordinato
         "task_id": "ti-roll",
         "framework_source_root": "/tmp/framework",
         "patches": ["/tmp/p.diff"],
-        "recovery": {"phase": "ready"},
+        "recovery": _pending_naming_a_window(coord, "open"),
     }
     monkeypatch.setattr(
         coord.writeback,
         "_resume_rollback_pending_integrate",
-        lambda pending, _gone_scope=None: {"reversed": list(pending["patches"]), "failed": []},
+        lambda pending: {"reversed": list(pending["patches"]), "failed": []},
     )
 
     report = await coord.writeback._resume_consistency_pass()
@@ -1496,7 +1544,10 @@ async def test_resume_consistency_rolls_back_pending_integrate(coord: Coordinato
 @pytest.mark.asyncio
 async def test_resume_consistency_clears_stale_pending_integrate(coord: Coordinator) -> None:
     coord.writeback._resumed_from["is_resume"] = True
-    coord.shared_state.pending_integrate = {"task_id": "ti-stale", "recovery": {"phase": "restored"}}
+    coord.shared_state.pending_integrate = {
+        "task_id": "ti-stale",
+        "recovery": _pending_naming_a_window(coord, "restored"),
+    }
 
     report = await coord.writeback._resume_consistency_pass()
 
@@ -1532,12 +1583,12 @@ async def test_resume_requeues_an_integrate_the_lost_environment_stopped(coord: 
     coord.shared_state.pending_integrate = {
         "task_id": task.task_id,
         "patches": ["/tmp/p.diff"],
-        "recovery": {"phase": "ready"},
+        "recovery": _pending_naming_a_window(coord, "open"),
     }
     monkeypatch.setattr(
         coord.writeback,
         "_resume_rollback_pending_integrate",
-        lambda pending, _gone_scope=None: {"reversed": list(pending["patches"]), "failed": []},
+        lambda pending: {"reversed": list(pending["patches"]), "failed": []},
     )
     report = {"fixes": [], "warnings": []}
 
@@ -1598,7 +1649,7 @@ async def test_resume_settles_an_env_only_integrate_from_its_task_row(
         "artifacts": [],
         "config_changes": {},
         "extra_envs": {"ATTN_IMPL": "candidate"},
-        "recovery": {"phase": phase, "root": str(tmp_path / "recover"), "stash_oid": ""},
+        "recovery": _pending_naming_a_window(coord, phase),
     }
 
     report = await coord.writeback._resume_consistency_pass()
@@ -1637,7 +1688,7 @@ async def test_resume_consistency_keeps_sentinel_when_the_task_row_cannot_be_rea
     monkeypatch.setattr(
         coord.writeback,
         "_resume_rollback_pending_integrate",
-        lambda pending, _gone_scope=None: rolled_back.append(pending) or {"reversed": [], "failed": []},
+        lambda pending: rolled_back.append(pending) or {"reversed": [], "failed": []},
     )
 
     with pytest.raises(sqlite3.DatabaseError, match="malformed"):
@@ -1653,7 +1704,7 @@ async def test_resume_consistency_clears_stale_pending_integrate_with_specialist
     coord.shared_state.pending_integrate = {
         "task_id": "ti-stale",
         "specialist_task_id": "spec-stale",
-        "recovery": {"phase": "restored"},
+        "recovery": _pending_naming_a_window(coord, "restored"),
     }
 
     report = await coord.writeback._resume_consistency_pass()
@@ -1734,7 +1785,7 @@ async def test_resume_revalidate_failed_rebench_keeps_flag_set(coord: Coordinato
 @pytest.mark.asyncio
 async def test_integrate_patch_keep_promotes_stack_and_clears_pending(coord: Coordinator) -> None:
     coord.shared_state.baseline_tput = 100.0
-    coord.shared_state.pending_integrate = {"task_id": "ti-1", "recovery": {"phase": "accepted"}}
+    coord.shared_state.pending_integrate = {"task_id": "ti-1", "recovery": _pending_naming_a_window(coord, "accepted")}
     task = SimpleNamespace(task_id="ti-1", params={})
     await coord.writeback.promote_to_shared_state(
         "integrate_patch",
@@ -3133,11 +3184,7 @@ async def test_a_restored_tree_settles_even_when_the_task_carried_no_result(coor
     empty one, so the sentinel used to be held until someone edited state.json.
     """
     candidate = await pending_candidate(patches=True)
-    pending = coord.shared_state.pending_integrate
-    coord.shared_state.pending_integrate = {
-        **pending,
-        "recovery": {**(pending.get("recovery") or {}), "phase": "restored"},
-    }
+    assert isinstance(_pending_window(coord).undo(), Undone)
     await coord.tasks.transition(candidate.task.task_id, "running")
     await coord.tasks.transition(candidate.task.task_id, "failed")
     await coord.tasks.append_completion_evidence(

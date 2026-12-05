@@ -23,15 +23,12 @@ from typing import Any
 
 from hyperloom.common.launch_log_evidence import observed_server_config_from_log
 from hyperloom.contracts.recipe import LaunchConfig
-from hyperloom.orchestrator.actions.executors import (
-    PREFIX_CACHE_OFF_ERROR_CLASS,
-    CONTEXT_COPY_REFUSAL,
-    RoundFolder,
+from hyperloom.rounds.workload.agentx_prefix_cache import PREFIX_CACHE_OFF_ERROR_CLASS, refuse_cacheless_agentx_baseline
+from hyperloom.rounds.spec_decode_context_copy import CONTEXT_COPY_REFUSAL, context_copy_refusal
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
+from hyperloom.rounds.spec_decode_pin import (
     SpeculativeDecodingPinnedError,
-    context_copy_refusal,
     declared_acceptance_reason,
-    is_round_folder,
-    refuse_cacheless_agentx_baseline,
     refuse_unpinned_speculative_change,
 )
 

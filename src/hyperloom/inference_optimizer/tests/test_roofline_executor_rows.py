@@ -21,7 +21,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.roofline_event import (
 from hyperloom.inference_optimizer.session.sbd_v6 import read_timeline_events
 from hyperloom.orchestrator.actions.executors import roofline as roofline_mod
 from hyperloom.orchestrator.actions.executors.roofline import RooflineExecutor
-from hyperloom.orchestrator.actions.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
+from hyperloom.rounds.stop_attribution import ORCHESTRATOR_CANCELLED_CLASS
 from hyperloom.orchestrator.loop.sub_agent_runner import RunnerContext
 from hyperloom.orchestrator.state.shared_state import SharedState
 from hyperloom.orchestrator.state.task_registry import Task

@@ -114,7 +114,12 @@ PRELUDE establishes the session baseline:
    `--no-target-advisory` disables prompt hints, not the final comparison.
    External references never change Objective, scoring, or KEEP/REVERT.
 2. `baseline` measures the starting throughput and records the benchmark
-   invocation needed to reproduce it.
+   invocation needed to reproduce it. On a single node a served fixed
+   workload is tested in two rounds on one server: a bench that boots the
+   server and is discarded, then the measured bench, which the accuracy eval
+   follows. Every later test of a candidate runs in the same order, so a
+   candidate and the anchor it is graded against are measured on a server no
+   eval has loaded.
 3. `roofline` or `profile` captures the first performance analysis.
    `roofline` is the preferred composite path when enabled; it wraps
    profiling, trace analysis, and `analysis.md` snapshot publication.
@@ -536,19 +541,32 @@ One phase, two levers worked in parallel:
 
 A patch whose context an earlier KEEP moved is merged rather than dropped. On
 a git tree, a patch the strict `git apply` refuses, and that the tree does not
-already hold, is merged onto HEAD, which carries every KEEP so far: first with
-`git apply -3` (strategy `three_way`), then by keeping both sides of every
-conflict region whose merge base is empty (strategy `union_disjoint`). A union
-must keep every line the patch adds and, in a `.py` file, must parse and define
-no module-level name twice unless HEAD already does. A merged patch is
+already hold, is merged onto the tree, which carries every KEEP so far. The
+merge is computed on copies: each file's base is the blob the patch's `index`
+line names, and the patch applied to it is merged with the file as it stands
+(strategy `three_way`), then by keeping both sides of every conflict region
+whose merge base is empty (strategy `union_disjoint`). A union must keep every
+line the patch adds and, in a `.py` file, must parse and define no module-level
+name twice unless the file already does. A merged patch is written to the tree,
 benchmarked like any other and listed under `patches_merged` in the result,
 with its strategy and merge steps. A region where both sides changed the same
-lines is declined, never resolved: the files the merge touched are restored to
-HEAD and the round ends `apply_failed`, its `error` carrying the strict apply
-error plus the merge steps. A `perf_framework` or `perf_explore` patch is then
-re-authored on the kept stack, within the authored-lane retry cap. A tree that
-is not a git checkout has no merge step: a patch that does not apply ends the
-round `apply_failed`.
+lines is declined, never resolved: nothing is written and the round ends
+`apply_failed`, its `error` carrying the strict apply error plus the merge
+steps. A `perf_framework` or `perf_explore` patch is then
+re-authored on the kept stack, within the authored-lane retry cap. A tree no
+checkout tracks has no merge step: a patch that does not apply exactly there
+is tried once more with GNU `patch` and its default fuzz, and ends the round
+`apply_failed` when that is refused too.
+
+A candidate is measured on the checkout's `HEAD` plus its own files:
+uncommitted work in the checkout is set aside first. A REVERT, a cancelled
+round and a resume after a kill restore every file the candidate wrote: files
+it created are removed whether or not git ignores them, and the uncommitted
+work is back as it was, the index untouched. A KEEP commits exactly the
+candidate's files and puts the uncommitted work back on top; work that does
+not merge stops the session with `patch_recovery_incomplete`, and the resume
+takes the KEEP back and returns the file. No stash entry is made, and the tree
+is never reset or cleaned.
 
 `specialist` serves both levers — investigation, patch authoring, and
 candidate discovery are all dispatches of the one specialist action. An

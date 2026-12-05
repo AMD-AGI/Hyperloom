@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..actions.stop_attribution import PHASE_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN, StoppedByTheRun
+from hyperloom.rounds.stop_attribution import PHASE_TIME_EXHAUSTED_CLASS, STOPPED_BY_THE_RUN, StoppedByTheRun
 from . import machine_state as _phase_state
 
 
@@ -19,7 +19,7 @@ def measurement_round_sec(state: Any) -> float:
     )
     if measured is not None:
         return measured
-    from ..actions.executors._subprocess_kill import resolve_benchmark_timeouts
+    from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
     return resolve_benchmark_timeouts()[1]
 
@@ -39,7 +39,7 @@ def rebench_round_sec(state: Any) -> float:
     """
     first_pass_sec = _phase_state.measured_seconds(state, "baseline_runtime_sec")
     if first_pass_sec is None:
-        from ..actions.executors._subprocess_kill import resolve_benchmark_timeouts
+        from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 
         return resolve_benchmark_timeouts()[1]
     warm_pass_sec = _phase_state.measured_seconds(state, "baseline_warm_runtime_sec") or 0.0

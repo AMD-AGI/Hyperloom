@@ -241,6 +241,44 @@ it.
   arch without a tuned row still runs the fallback with a warning (`the default
   table has no sglang launch tuned for gfx1100, so its fallback launch runs
   it`).
+- **The EXPLORE measurement store and InferaSim projection are removed.** The
+  opt-in pre-filters behind `HYPERLOOM_MEASUREMENT_STORE` and
+  `HYPERLOOM_EXPLORE_PROJECTION=1` are gone, with the anchor store and
+  harvest and the `inferasim` extra. Their 21 `HYPERLOOM_MEASUREMENT_*`,
+  `HYPERLOOM_EXPLORE_PROJECTION*` and `HYPERLOOM_INFERASIM_*` settings are no
+  longer read, and every variant of a round is benchmarked. See
+  [Upgrade](reference/upgrade.md).
+- **The accuracy eval runs after the measured bench.** On a single node a
+  served fixed workload is tested by a discarded bench that boots the server,
+  then the measured bench and its eval; the eval ran in the discarded round.
+  **Breaking:** every throughput such a session measures shifts once, so a
+  session started on an earlier build must not be resumed, and results from
+  before and after are not comparable. An eval that fails after a baseline's
+  measured bench leaves the throughput standing with `accuracy_stage`
+  (`status: failed`); a candidate whose eval fails is a failed variant
+  (`eval_failed`). `hyperloom optimize` no longer reads
+  `INFERENCE_OPTIMIZER_RUN_GRID_WARMUP`. See [Upgrade](reference/upgrade.md).
+- **A baseline takes its accuracy from its own attempt.** A genuine baseline
+  without a usable score of its own no longer continues on a score found under
+  another attempt: it is recorded as an eval failure under `--enablement eval`
+  or `all`, else the run stops with `baseline_accuracy_failed`. The warning
+  `baseline_accuracy_salvaged_from_sibling_attempt` is gone. See
+  [Upgrade](reference/upgrade.md).
+- **A candidate change is written, kept and reverted without a stash or a
+  reset.** `integrate_patch`, a warm replay's recipe patches and the kernel
+  Controller's integration revert by restoring the files they recorded under
+  `runtime/change_windows/<id>/` in the session. A REVERT now removes the
+  files a candidate created that git ignores, uncommitted work in the checkout
+  is given back on every exit, a kill at any point is rolled back by the
+  resume, and a KEEP commit holds exactly the kept files and runs no hook.
+  `git` is required on every host, a session an earlier build stopped with a
+  pending integration or warm replay does not resume, and `apply_only` is
+  ignored. See [Upgrade](reference/upgrade.md).
+- **The round library is `hyperloom.rounds`.** Its log lines name the logger
+  `hyperloom.rounds.<module>` instead of
+  `hyperloom.orchestrator.actions.executors._<module>`, and out-of-tree Python
+  must import its modules from `hyperloom.rounds`. See
+  [Upgrade](reference/upgrade.md).
 
 ## Hyperloom 1.2.1 release
 

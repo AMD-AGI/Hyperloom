@@ -294,7 +294,7 @@ _DECISIVE_REASONS = frozenset(
 )
 _PORT_IN_USE = re.compile(r"address already in use|\[Errno 98\]", re.IGNORECASE)
 
-# Sentinel return codes of the local flow (``orchestrator/actions/executors/_subprocess_kill.py``). The names stay
+# Sentinel return codes of the local flow (``rounds/subprocess_kill.py``). The names stay
 # literal here because ``measure`` must not import another package's private module; ``test_failures`` pins every
 # value to its definition.
 _SESSION_TIME_EXHAUSTED_RC = -915

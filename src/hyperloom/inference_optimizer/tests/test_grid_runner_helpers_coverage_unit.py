@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Supplemental coverage for _grid_runner pure helpers: runtime override env branches, report parsing, and per-variant yaml env injection."""
+"""Supplemental coverage for grid_runner pure helpers: runtime override env branches, report parsing, and per-variant yaml env injection."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from hyperloom.inference_optimizer.grid_server_args import (
     compose_server_args,
     removals_absent_from_args,
 )
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
-from hyperloom.orchestrator.actions.executors.grid import _capability_probe as cp
-from hyperloom.orchestrator.actions.executors import _benchmark_interpreter as bi
-from hyperloom.orchestrator.actions.executors.workload._benchmark_runtime import apply_runtime_benchmark_overrides
+from hyperloom.rounds.grid import grid_runner as gr
+from hyperloom.rounds.grid import capability_probe as cp
+from hyperloom.rounds import benchmark_interpreter as bi
+from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 
 
 def _variant(name: str, args: str = "", envs: dict | None = None) -> gr.GridVariant:
@@ -165,7 +165,7 @@ def test_probe_swallows_subprocess_error(monkeypatch) -> None:
     assert cp._probe_vllm_aiter_shared_expert_unsupported() is None
 
 
-# -- _resolve_probe_python / probe interpreter selection ------------------
+# -- resolve_probe_python / probe interpreter selection ------------------
 @pytest.mark.parametrize(("image", "expected"), [(True, "/opt/venv/bin/python"), (False, "/usr/bin/python3")])
 def test_resolve_probe_python_without_vllm_takes_the_images_interpreter_else_python3(
     monkeypatch, image, expected
@@ -173,7 +173,7 @@ def test_resolve_probe_python_without_vllm_takes_the_images_interpreter_else_pyt
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
     monkeypatch.setattr(bi.shutil, "which", lambda name, **_k: "/usr/bin/python3" if name == "python3" else None)
     monkeypatch.setattr(bi.Path, "is_file", lambda self: image and str(self) == "/opt/venv/bin/python")
-    assert bi._resolve_probe_python("sglang") == expected
+    assert bi.resolve_probe_python("sglang") == expected
 
 
 def test_the_build_probe_runs_under_the_vllm_venv_interpreter(monkeypatch, tmp_path) -> None:
@@ -217,7 +217,7 @@ def test_runtime_overrides_env_ints_and_rocr_autofill(monkeypatch) -> None:
     assert envs["ROCR_VISIBLE_DEVICES"] == "0,1"
 
 
-# -- _build_variant_yaml ---------------------------------------------------
+# -- build_variant_yaml ---------------------------------------------------
 def test_build_variant_yaml_dedupes_repeated_flags(tmp_path: Path) -> None:
     """When base YAML + base_extra_args + variant all set the same flag, the materialized YAML must contain each flag
     only once (last wins).
@@ -235,7 +235,7 @@ def test_build_variant_yaml_dedupes_repeated_flags(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     variant = _variant("v1", "--attention-backend ROCM_AITER_FA")
-    out = gr._build_variant_yaml(
+    out = gr.build_variant_yaml(
         gr.GridRecipe(base_yaml_path=base),
         variant,
         output_subdir=tmp_path / "v1",
@@ -252,7 +252,7 @@ def test_build_variant_yaml_repeated_multi_value_flag_keeps_last(tmp_path: Path)
         yaml.safe_dump({"benchmark": {"framework": "sglang", "envs": {"EXTRA_SGLANG_ARGS": "--cuda-graph-bs 1 2 4"}}}),
         encoding="utf-8",
     )
-    out = gr._build_variant_yaml(
+    out = gr.build_variant_yaml(
         gr.GridRecipe(base_yaml_path=base), _variant("v1", "--cuda-graph-bs 8 16"), output_subdir=tmp_path / "v1"
     )
     assert yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]["EXTRA_SGLANG_ARGS"] == (
@@ -271,7 +271,7 @@ def test_build_variant_yaml_prepends_legit_overlay(tmp_path: Path) -> None:
     overlay.mkdir()
     variant = _variant("v1")
     variant.overlay_pythonpath = str(overlay)  # type: ignore[attr-defined]
-    out = gr._build_variant_yaml(gr.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v1")
+    out = gr.build_variant_yaml(gr.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v1")
     envs = yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
     assert envs.get("PYTHONPATH", "").startswith(str(overlay))
 
@@ -293,7 +293,7 @@ def test_build_variant_yaml_overlay_builds_on_the_launch_pythonpath(tmp_path, mo
     base.write_text(yaml.safe_dump({"benchmark": {"framework": "sglang", "envs": config_envs}}), encoding="utf-8")
     variant = _variant("v1")
     variant.overlay_pythonpath = "overlay"  # type: ignore[attr-defined]
-    out = gr._build_variant_yaml(gr.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v1")
+    out = gr.build_variant_yaml(gr.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v1")
     envs = yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
     assert envs["PYTHONPATH"] == os.pathsep.join(["overlay", *tail])
 
@@ -311,7 +311,7 @@ def test_build_variant_yaml_drops_unsafe_overlay(tmp_path: Path) -> None:
     for bad in (f"{overlay}:/etc", f"{overlay}/../evil", str(tmp_path / "missing")):
         variant = _variant("v1")
         variant.overlay_pythonpath = bad  # type: ignore[attr-defined]
-        out = gr._build_variant_yaml(gr.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v1")
+        out = gr.build_variant_yaml(gr.GridRecipe(base_yaml_path=base), variant, output_subdir=tmp_path / "v1")
         envs = yaml.safe_load(out.read_text(encoding="utf-8"))["benchmark"]["envs"]
         assert "PYTHONPATH" not in envs or bad not in envs.get("PYTHONPATH", ""), bad
 

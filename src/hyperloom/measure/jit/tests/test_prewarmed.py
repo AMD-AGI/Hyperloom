@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.measure.jit.prewarmed import build_record, unlike_prewarmed
-from hyperloom.orchestrator.actions.executors._aiter_jit import AITER_PREWARM_MANIFEST, AITER_PREWARM_SCHEMA
+from hyperloom.rounds.aiter_jit import AITER_PREWARM_MANIFEST, AITER_PREWARM_SCHEMA
 
 GFX, CU = "gfx950", 256
 MODULE = "module_gemm_a8w8_bpreshuffle_cktile"

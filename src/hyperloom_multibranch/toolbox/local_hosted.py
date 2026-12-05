@@ -76,7 +76,7 @@ from hyperloom.measure.long_context.staging import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.long_context.staging import cache_root
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
-from hyperloom.orchestrator.actions.executors import SERVER_CPUS_ENV
+from hyperloom.rounds.suite.rounds import SERVER_CPUS_ENV
 from hyperloom.sandbox.card_occupancy import (
     CARD_GUARD_ENV,
     CardGuard,

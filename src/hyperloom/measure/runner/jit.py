@@ -74,7 +74,8 @@ from hyperloom.measure.jit.store import DirJitStore
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.service import RunnerFailure
 from hyperloom.measure.spec import EnvRoot, MeasurementSpec
-from hyperloom.orchestrator.actions.executors import is_kernel_shape_tool, is_patched_copy
+from hyperloom.rounds.server_patcher import is_kernel_shape_tool
+from hyperloom.rounds.patch_laying import is_patched_copy
 
 __all__ = [
     "FRAMEWORK_PYTHON_ENV",

@@ -6,7 +6,7 @@
 # (SGLANG_PROFILE_*) and a steady-state window (the start_step / num_steps of the /start_profile body).
 #
 # --enable-shape-discovery-for-cuda-graph-profile is not in upstream SGLang: it comes from the TraceLens patch
-# set, which _server_patcher applies to the installed SGLang at the start of every profile when its version is
+# set, which server_patcher applies to the installed SGLang at the start of every profile when its version is
 # allowed (HYPERLOOM_ENABLE_PATCH=1, the default). On success the flag is appended to EXTRA_SGLANG_ARGS; on
 # failure the round keeps --enable-profile-cuda-graph and drops the annotations the unpatched server rejects.
 
@@ -48,7 +48,7 @@ benchmark:
     DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING: "0"
     DEBUG_HIP_GRAPH_CLASSIC_PATH: "1"
     # --- Profiler: steady-state window (#194) ---
-    # The /start_profile body the client sends. _profile_setup replaces start_step and num_steps with the window
+    # The /start_profile body the client sends. profile_setup replaces start_step and num_steps with the window
     # it computes from OSL, CONC and HYPERLOOM_PROFILE_MAX_STEPS_CAP (lowering the profile OSL until it fits).
     PROFILE_EXTRA_BODY: '{"shape_discovery": true, "detailed_annotations": true, "start_step": 40, "num_steps": 16, "merge_profiles": false, "profile_by_stage": false}'
     PROFILE: "1"

@@ -19,7 +19,7 @@ from typing import Any
 
 from hyperloom_common.timeutil import now_iso
 
-from .failure_evidence import ENGINE_EXECUTE_TIMEOUT
+from hyperloom.rounds.failure_evidence import ENGINE_EXECUTE_TIMEOUT
 
 log = logging.getLogger(__name__)
 

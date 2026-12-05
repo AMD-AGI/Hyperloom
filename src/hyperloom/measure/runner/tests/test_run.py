@@ -49,7 +49,7 @@ from hyperloom.measure.tests.bundle_factory import (
 )
 from hyperloom.measure.tests.test_spec import _long_context
 from hyperloom.contracts.measurement import SandboxFacts
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import default_baseline_config
+from hyperloom.rounds.workload.workload_envs import default_baseline_config
 from hyperloom.orchestrator.tests._fixtures import MI325X_CARD, MI355X_CARD
 from inference_suite import staging_key
 from inference_suite.telemetry.kv_poll import server_metrics_exports

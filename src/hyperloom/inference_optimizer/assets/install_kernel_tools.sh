@@ -270,7 +270,7 @@ ensure_python() {
 # PR-D §3: pin `git` and `patch` so the TraceLens server patcher has the
 # binaries it expects on every deployment.
 #
-# Background: `src/hyperloom/orchestrator/actions/executors/_server_patcher.py`
+# Background: `src/hyperloom/rounds/server_patcher.py`
 # uses two binaries to apply TraceLens patches to vLLM/SGLang installs:
 #   * `git apply` — strict path, default; bails immediately on context drift.
 #   * `patch -p<N> --fuzz=2` — PR-C fuzzy fallback (tightened from
@@ -283,14 +283,14 @@ ensure_python() {
 # Stripped upstream runtime images (minimal SGLang/vLLM serving images, as
 # opposed to the `rocm/hyperloom` ones) sometimes ship without one or both
 # binaries.
-# `_server_patcher` fail-softs in that case → `--enable-shape-discovery-
+# `server_patcher` fail-softs in that case → `--enable-shape-discovery-
 # for-cuda-graph-profile` is silently never injected → graph-replayed
 # kernels stay opaque, exactly what #194 §5 was trying to fix.
 #
 # Apt-installing here is the cheap, framework-agnostic safety net for the
 # TraceLens server patcher, so it carries no new failure modes.
 ensure_patch_tools() {
-  log "ensuring git + patch (required by src/hyperloom/orchestrator/actions/executors/_server_patcher.py fuzzy-fallback path)"
+  log "ensuring git + patch (required by src/hyperloom/rounds/server_patcher.py fuzzy-fallback path)"
   local need_git=0 need_patch=0
   command -v git >/dev/null 2>&1   || need_git=1
   command -v patch >/dev/null 2>&1 || need_patch=1

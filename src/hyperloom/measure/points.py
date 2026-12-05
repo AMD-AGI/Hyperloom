@@ -53,7 +53,7 @@ from hyperloom.measure.surface import (
     extract_surface,
     point_values,
 )
-from hyperloom.orchestrator.actions.executors import (
+from hyperloom.rounds.workload.workload_envs import (
     BenchmarkTarget,
     LaunchLayer,
     MaterializeOptions,
@@ -61,7 +61,7 @@ from hyperloom.orchestrator.actions.executors import (
     default_baseline_config,
     materialize_benchmark_config,
 )
-from hyperloom.orchestrator.actions.executors.agentx_point import enable_profile, native_config
+from hyperloom.rounds.agentx_point import enable_profile, native_config
 from hyperloom.orchestrator.state.base_launch import launch_change, server_base, server_base_at
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, flag_occurrences
 from inference_suite.contracts import BaseLaunch

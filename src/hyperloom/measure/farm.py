@@ -33,7 +33,7 @@ Which copy each process of the server really imported is checked by the runner
 
 TraceLens's profiling patch goes where a candidate's patches go, never into the image either. The render of a profile
 point lays it in a copy of the framework on its own host and names that copy on the server's ``PYTHONPATH``
-(``hyperloom.orchestrator.actions.executors._server_patcher``). Where the test is measured, a farm that rebuilt the
+(``hyperloom.rounds.server_patcher``). Where the test is measured, a farm that rebuilt the
 framework gets the patch laid in its own files (:func:`lay_profile_patch`), and the copy the point names becomes this
 host's (:func:`place_host_copy`): a hosted run renders its points on another container, whose copy is not here.
 """
@@ -60,14 +60,10 @@ from hyperloom.measure.jit.native.laying import NativeLayError, SheetBuilds
 from hyperloom.measure.jit.native.needs import EXECUTABLE_ROOT, RUNTIME_ROOT
 from hyperloom.measure.jit.native.record import BuildRecord
 from hyperloom.measure.spec import EnvEntry, EnvRoot
-from hyperloom.orchestrator.actions.executors import (
-    SGLANG_PATCH_SERVER_FLAG,
-    VLLM_PATCH_PROFILER_FIELDS,
-    ensure_patched_copy,
-    is_patched_copy,
-    lay_tracelens_patch,
-)
-from hyperloom.orchestrator.actions.executors.agentx_point import apply_native_runtime
+from hyperloom.rounds.profile_setup import SGLANG_PATCH_SERVER_FLAG, VLLM_PATCH_PROFILER_FIELDS
+from hyperloom.rounds.server_patcher import ensure_patched_copy, lay_tracelens_patch
+from hyperloom.rounds.patch_laying import is_patched_copy
+from hyperloom.rounds.agentx_point import apply_native_runtime
 
 __all__ = [
     "BASE_BINS_ENV",
@@ -736,7 +732,7 @@ def _verify_aiter_meta(farm: Farm, envs: Mapping[str, Any]) -> None:
 
 # --- TraceLens's patch for a profile -----------------------------------------------------------------------------
 
-#: What the render of a profile point says of TraceLens's patch (``_profile_setup.write_tracelens_patch_status``): the
+#: What the render of a profile point says of TraceLens's patch (``profile_setup.write_tracelens_patch_status``): the
 #: value it has when the point's server was rendered to run the patched framework, and the one a render writes when the
 #: patch cannot be laid.
 _PATCH_STATUS_ENV = "HYPERLOOM_TRACELENS_PATCH_STATUS"
@@ -828,7 +824,7 @@ def _place_host_copy(config: dict[str, Any]) -> bool:
     """Name this host's patched copy of the framework on the server's ``PYTHONPATH`` in the profile ``config``: where its
     render named its own copy, which is behind a farm and ahead of the installed framework, or last when it named none;
     whether ``config`` changed. A point that needs no patch is left as it is. The copy of a vLLM whose render put the
-    image's checkout on the path (``_framework_runtime._apply_vllm_source_runtime``) mirrors that checkout, which it goes
+    image's checkout on the path (``framework_runtime._apply_vllm_source_runtime``) mirrors that checkout, which it goes
     ahead of."""
     package = _profiled_package(config)
     if package is None:

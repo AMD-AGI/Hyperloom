@@ -20,7 +20,6 @@ from hyperloom.inference_optimizer.framework_paths import (
 )
 
 from ....specialists.patch_safety import resolve_patch_apply_root
-from ._nogit_patch import _is_within
 
 log = logging.getLogger(__name__)
 
@@ -302,7 +301,7 @@ def _resolve_patch_paths(
             )
             continue
         resolved = p.resolve()
-        if not any(_is_within(resolved, root) for root in allowed_roots):
+        if not any(resolved.is_relative_to(root) for root in allowed_roots):
             log.warning(
                 "integrate_patch: patch %r resolves outside the specialist workspace (%s); dropping for safety",
                 c,

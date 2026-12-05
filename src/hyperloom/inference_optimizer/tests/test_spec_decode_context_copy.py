@@ -19,11 +19,11 @@ import pytest
 import yaml
 
 from hyperloom.orchestrator.actions.executors.integrate import _integrate_bench as integrate_bench
-from hyperloom.orchestrator.actions.executors.grid._grid_runner import VariantResult, _build_variant_yaml
-from hyperloom.orchestrator.actions.executors.workload._launch_evidence import RequestedLaunch, build_launch_evidence
+from hyperloom.rounds.grid.grid_runner import VariantResult, build_variant_yaml
+from hyperloom.rounds.workload.launch_evidence import RequestedLaunch, build_launch_evidence
 from hyperloom.orchestrator.actions.executors.explore import ExploreExecutor
 from hyperloom.orchestrator.actions.executors.integrate_patch import IntegratePatchExecutor
-from hyperloom.orchestrator.actions.executors.framework_change._spec_decode_context_copy import (
+from hyperloom.rounds.spec_decode_context_copy import (
     CONTEXT_COPY_REFUSAL,
     context_copy_method,
     context_copy_refusal,
@@ -161,7 +161,7 @@ def _isolate(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_PERF_METRIC", raising=False)
     monkeypatch.delenv("HYPERLOOM_PERF_NOISE_PCT", raising=False)
     monkeypatch.setattr(
-        "hyperloom.orchestrator.actions.executors.explore.resolve_lifecycle_params",
+        "hyperloom.rounds.serving.server_lifecycle.resolve_lifecycle_params",
         lambda _config_path: {"eligible": False, "framework": "vllm", "port": 30000, "reason": "test"},
     )
 
@@ -258,7 +258,7 @@ async def _explore(sub_agent_runner, tmp_path, names: list[str], *, entry: dict 
     )
     sub.register_executor("explore", ExploreExecutor(session_dir=tmp_path))
     with patch(
-        "hyperloom.orchestrator.actions.executors.grid._grid_runner.run_with_session_kill",
+        "hyperloom.rounds.grid.grid_runner.run_with_session_kill",
         side_effect=_fake_run,
     ):
         res = await sub.run_task(task)
@@ -300,7 +300,7 @@ async def _integrate(
     async def fake_run_grid(*, grid, recipe, output_root, **_kwargs):
         benched.extend(variant.name for variant in grid)
         slot = output_root / grid[0].name
-        launched = _build_variant_yaml(recipe, grid[0], output_subdir=slot)
+        launched = build_variant_yaml(recipe, grid[0], output_subdir=slot)
         evidence = build_launch_evidence(RequestedLaunch(launched, "vllm"), actual_server_log=None, slot=slot)
         return [
             VariantResult(

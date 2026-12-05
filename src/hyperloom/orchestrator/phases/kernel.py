@@ -34,7 +34,7 @@ from hyperloom.inference_optimizer.breakdown.recorder.kernel_records import (
     KernelRewriteRun,
     LaneRunFields,
 )
-from ..actions.stop_attribution import stopped_by_the_run_class
+from hyperloom.rounds.stop_attribution import stopped_by_the_run_class
 from ..state.analysis_failures import analysis_skip_reason, no_gpu_trace_reason
 from ..state.task_registry import TERMINAL_STATES, TaskNotFound, TaskSpec
 from ..bus.message_bus import Message
@@ -857,12 +857,10 @@ class KernelPhase(_GeakDispatchMixin, _GeakPromotionMixin, _GemmTuningMixin, Coo
             result["integration"] = {"status": "failed", "reason": str(error), "kept_count": 0}
 
     def _file_controller_integration_failure(self, result: dict[str, Any]) -> None:
+        from ..kernel.controller_patch_integration import refusal_reasons
+
         integration = result["integration"]
-        skipped = [
-            str(row.get("reason") or "")
-            for row in integration.get("results") or []
-            if isinstance(row, dict) and str(row.get("status") or "").startswith("skipped")
-        ]
+        skipped = refusal_reasons(integration.get("results") or [])
         status = str(integration.get("status") or "")
         if status not in {"failed", "no_patch_admitted"} and not skipped:
             return

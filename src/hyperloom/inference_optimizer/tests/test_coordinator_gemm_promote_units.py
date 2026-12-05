@@ -18,7 +18,7 @@ import pytest
 import hyperloom.orchestrator.kernel.request_handlers as krh_mod
 import hyperloom.orchestrator.phases.kernel_gemm_tuning as kernel_gemm_tuning_mod
 from hyperloom_common.env import EnvValueError
-from hyperloom.orchestrator.actions.executors import _aiter_serving_once as serving_once
+from hyperloom.rounds import aiter_serving_once as serving_once
 from hyperloom.orchestrator.knowledge.knowledge_plane import KnowledgePlane
 from hyperloom.inference_optimizer.protocol.intent import Intent, IntentType
 from hyperloom.inference_optimizer.session.paths import make_session_dir
@@ -1210,12 +1210,7 @@ class TestKernelE2EMeasurementPromotion:
 
         async def measure(payload, *, session_dir):
             payloads.append(deepcopy(payload))
-            attempt = integrate_rebaseline._integrate_rebaseline(
-                payload,
-                state,
-                session_dir=session_dir,
-                performance_policy={"base_tput": 100.0, "keep_threshold_pct": 1.0},
-            )
+            attempt = integrate_rebaseline._integrate_rebaseline(payload, state, session_dir=session_dir)
             native_params.append(attempt.ctx.task.params)
             return {"status": "ok", "decision": "KEEP", "new_tput": 110.0, "gain_pct": 10.0, "bench_result": bench}
 
@@ -1697,7 +1692,7 @@ class TestKernelE2EMeasurementPromotion:
         assert params["extra_server_args"] == ""
         assert params["extra_envs"] == {}
         assert "disable_run_eval" not in params
-        assert params["defer_accuracy_until_after_measure"] is True
+        assert not [name for name in params if "accuracy" in name]
         assert params["quality_ref_exempt"] is True
         assert anchor == coord.shared_state.current_best
         assert result["status"] == "ok"
@@ -2186,11 +2181,11 @@ class TestValidateForgeGemmTuningE2E:
             return {"action": "invalidate"}
 
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.prepare_serving_so_for_csvs",
+            "hyperloom.rounds.aiter_jit.prepare_serving_so_for_csvs",
             _prepare,
         )
         monkeypatch.setattr(
-            "hyperloom.orchestrator.actions.executors._aiter_jit.drop_serving_so_for_envs",
+            "hyperloom.rounds.aiter_jit.drop_serving_so_for_envs",
             _drop,
         )
         monkeypatch.setattr(

@@ -14,9 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors import PatchedServer, _server_patcher
-from hyperloom.orchestrator.actions.executors.patching import _patch_laying
-from hyperloom.orchestrator.actions.executors._server_patcher import (
+from hyperloom.rounds.patch_laying import PatchedServer
+from hyperloom.rounds import server_patcher
+from hyperloom.rounds import patch_laying
+from hyperloom.rounds.server_patcher import (
     ensure_sglang_patched_for_tracelens,
 )
 
@@ -106,7 +107,7 @@ def test_gc_patch_uses_the_cached_tracelens_checkout_without_tracelens_root(tmp_
     ],
 )
 def test_gc_patch_is_needed_only_from_0_5_18_through_0_5_21(version, expected):
-    assert _server_patcher.sglang_gc_patch_needed(version) is expected
+    assert server_patcher.sglang_gc_patch_needed(version) is expected
 
 
 def test_newer_sglang_without_exact_gc_set_is_left_alone(tmp_path: Path, monkeypatch):
@@ -133,7 +134,7 @@ def test_drifted_source_is_not_fuzzy_patched(tmp_path: Path, monkeypatch):
     patch_bin = shutil.which("patch")
     if patch_bin:
         patch_file = next((tmp_path / "TraceLens").rglob("*.patch"))
-        assert _patch_laying._patch_dry_run(patch_bin, patch_file, repo, 1), "fixture must be fuzz-applicable"
+        assert patch_laying._patch_dry_run(patch_bin, patch_file, repo, 1), "fixture must be fuzz-applicable"
 
     assert ensure_sglang_patched_for_tracelens() is None
     assert target.read_text(encoding="utf-8") == drifted
@@ -162,16 +163,16 @@ def test_missing_gc_tree_fails_soft(tmp_path: Path, monkeypatch):
 
 def test_multi_node_controller_without_sglang_defers(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_SGLANG_VERSION_PIN", "0.5.21")
-    monkeypatch.setattr(_server_patcher, "_detect_installed_sglang_version", lambda: None)
-    monkeypatch.setattr(_server_patcher, "_gc_patch_deferred_to_pods", lambda: True)
+    monkeypatch.setattr(server_patcher, "_detect_installed_sglang_version", lambda: None)
+    monkeypatch.setattr(server_patcher, "_gc_patch_deferred_to_pods", lambda: True)
 
     assert ensure_sglang_patched_for_tracelens() == PatchedServer(None)
 
 
 def test_local_process_without_sglang_reports_failure(monkeypatch):
     monkeypatch.setenv("HYPERLOOM_SGLANG_VERSION_PIN", "0.5.21")
-    monkeypatch.setattr(_server_patcher, "_detect_installed_sglang_version", lambda: None)
-    monkeypatch.setattr(_server_patcher, "_gc_patch_deferred_to_pods", lambda: False)
+    monkeypatch.setattr(server_patcher, "_detect_installed_sglang_version", lambda: None)
+    monkeypatch.setattr(server_patcher, "_gc_patch_deferred_to_pods", lambda: False)
 
     assert ensure_sglang_patched_for_tracelens() is None
 
@@ -185,4 +186,4 @@ def test_node_scope_failure_propagates_instead_of_patching_the_controller(monkey
     monkeypatch.setattr("hyperloom.orchestrator.actions.executors._multi_node_env.is_multi_node", _boom)
 
     with pytest.raises(RuntimeError, match="node scope unreadable"):
-        _server_patcher._gc_patch_deferred_to_pods()
+        server_patcher._gc_patch_deferred_to_pods()

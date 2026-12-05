@@ -12,12 +12,12 @@ import pytest
 from hyperloom.inference_optimizer import framework_registry as fr
 from hyperloom.inference_optimizer.roofline_ceiling import RooflineBreakdown
 from hyperloom.measure.tests.run_dirs import write_scriptable_run_dir
-from hyperloom.orchestrator.actions.executors import _accuracy_gate as ag
-from hyperloom.orchestrator.actions.executors import benchmark_result as br
-from hyperloom.orchestrator.actions.executors.grid import _grid_runner as gr
+from hyperloom.rounds import accuracy_gate as ag
+from hyperloom.rounds import benchmark_result as br
+from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.orchestrator.actions.executors.grid._grid_variant_filter import ServingStack
 from hyperloom.orchestrator.actions.executors.grid import _grid_variant_filter as vf
-from hyperloom.orchestrator.actions.executors.grid import _grid_base as ex
+from hyperloom.rounds.grid import grid_base as ex
 
 
 class TestFrameworkRegistry:
@@ -247,7 +247,7 @@ class TestExploreGrid:
             ("xdit_no_compile", {"XDIT_USE_TORCH_COMPILE": "0"}),
             ("xdit_attn_aiter", {"XDIT_ATTENTION_BACKEND": "aiter"}),
         ]
-        grid = ex._default_grid_for_framework(framework, model_class=model_class, **hints)
+        grid = ex.default_grid_for_framework(framework, model_class=model_class, **hints)
         assert [(v.name, v.extra_envs) for v in grid] == expected
         for v in grid:
             assert v.extra_server_args == ""
@@ -258,7 +258,7 @@ class TestExploreGrid:
 
     @pytest.mark.parametrize("framework", ["sglang", "vllm", "custom", "unknown", ""])
     def test_other_frameworks_have_no_default_grid(self, framework):
-        assert ex._default_grid_for_framework(framework, model_class="moe_mla", conc=32) == []
+        assert ex.default_grid_for_framework(framework, model_class="moe_mla", conc=32) == []
 
     @pytest.mark.parametrize(
         "model_class,conc,model_variants",
@@ -281,7 +281,7 @@ class TestExploreGrid:
         expected = [("atom_level_2", "--level 2"), ("atom_prefix_cache", "--enable_prefix_caching"), *model_variants]
         if conc:
             expected.append(("atom_cudagraph_bracket", "--cudagraph-capture-sizes [1,2,4,8,16,32]"))
-        grid = ex._default_grid_for_framework(" ATOM ", model_class=model_class, conc=conc)
+        grid = ex.default_grid_for_framework(" ATOM ", model_class=model_class, conc=conc)
         assert [(v.name, v.extra_server_args) for v in grid] == expected
         for v in grid:
             assert v.extra_envs == {}
@@ -289,7 +289,7 @@ class TestExploreGrid:
 
 
 def _default_config(kind: str):
-    from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+    from hyperloom.rounds.workload import workload_envs as we
     from hyperloom.orchestrator.actions.executors import profile as pf
 
     return {"baseline": we.default_baseline_config, "profile": pf._default_profile_config}[kind]()
@@ -368,7 +368,7 @@ class TestLifecycleScriptableSkip:
         }
         cfg_file = tmp_path / "config.yaml"
         cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import (
+        from hyperloom.rounds.serving.server_lifecycle import (
             resolve_lifecycle_params,
         )
 
@@ -387,7 +387,7 @@ class TestLifecycleScriptableSkip:
         }
         cfg_file = tmp_path / "config.yaml"
         cfg_file.write_text(yaml.safe_dump(cfg), encoding="utf-8")
-        from hyperloom.orchestrator.actions.executors.serving._server_lifecycle import (
+        from hyperloom.rounds.serving.server_lifecycle import (
             resolve_lifecycle_params,
         )
 

@@ -9,7 +9,7 @@ import pytest
 
 from hyperloom.common.failure_signature import is_engine_capacity_error
 from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
-from hyperloom.orchestrator.state.failure_evidence import (
+from hyperloom.rounds.failure_evidence import (
     FAILURE_ATTRIBUTION_CANDIDATE,
     FAILURE_ATTRIBUTION_ENVIRONMENT,
     FAILURE_ATTRIBUTION_HARNESS,
@@ -305,25 +305,25 @@ class TestFailedStepClasses:
     def test_every_failed_step_has_a_class(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         classes = {step: failed_step_error_class(step) for step in FailedStep}
         assert all(classes.values())
         assert len(set(classes.values())) == len(FailedStep)
 
     def test_action_owned_steps_are_not_mapped_twice(self):
-        from hyperloom.orchestrator.actions.executors import _failed_step
-        from hyperloom.orchestrator.state.failure_evidence import FAILED_STEP_ERROR_CLASSES
+        from hyperloom.rounds import failed_step
+        from hyperloom.rounds.failure_evidence import FAILED_STEP_ERROR_CLASSES
 
-        assert not set(_failed_step._ACTION_OWNED_STEP_CLASSES) & set(FAILED_STEP_ERROR_CLASSES)
+        assert not set(failed_step._ACTION_OWNED_STEP_CLASSES) & set(FAILED_STEP_ERROR_CLASSES)
 
     def test_replaced_failures_keep_their_class(self):
         from inference_suite.contracts import FailedStep
 
         from hyperloom.inference_optimizer.breakdown.stop_reasons import ARGV_INVALID
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
         from hyperloom.common.failure_signature import SERVE_FLAG
-        from hyperloom.orchestrator.actions.stop_attribution import STOPPED_BY_THE_RUN
+        from hyperloom.rounds.stop_attribution import STOPPED_BY_THE_RUN
 
         assert failed_step_error_class(FailedStep.FLAG_UNKNOWN) == ARGV_INVALID
         assert failed_step_error_class(FailedStep.GOLDEN_OWNED_TOUCHED) == SERVE_FLAG
@@ -338,7 +338,7 @@ class TestFailedStepClasses:
     def test_a_capacity_error_in_the_detail_of_a_server_that_exited_before_ready_is_engine_capacity(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         detail = "ValueError: max_num_seqs (256) exceeds available Mamba cache blocks (237)."
 
@@ -352,7 +352,7 @@ class TestFailedStepClasses:
     def test_new_step_classes_carry_their_attribution(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         environment = {
             FailedStep.GPUS_UNAVAILABLE,
@@ -384,7 +384,7 @@ class TestFailedStepClasses:
     def test_a_golden_owned_touch_is_a_candidate_failure(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         error_class = failed_step_error_class(FailedStep.GOLDEN_OWNED_TOUCHED)
         assert (
@@ -397,7 +397,7 @@ class TestTheSuitePathClasses:
     def test_a_client_or_timeout_step_is_its_own_class(self):
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         for step in (FailedStep.CLIENT_FAILED, FailedStep.ROUND_TIMEOUT):
             assert failed_step_error_class(step) == step.value
@@ -451,7 +451,7 @@ class TestAnUnknownFrameworkVersion:
     def _attributed(detail: str, framework_changed: bool) -> str:
         from inference_suite.contracts import FailedStep
 
-        from hyperloom.orchestrator.actions.executors._failed_step import failed_step_error_class
+        from hyperloom.rounds.failed_step import failed_step_error_class
 
         return classify_failure_attribution(
             error_class=failed_step_error_class(FailedStep.FRAMEWORK_VERSION_UNKNOWN),

@@ -30,6 +30,7 @@ from typing import Any
 
 from hyperloom_common.fs_utils import read_bytes_nofollow
 from hyperloom_common.git_safety import repo_root, safe_directory_args
+from hyperloom_common.patch_apply import STRIP_LEVELS
 from hyperloom.common.env_safety import ungrounded_env_file_reason
 from hyperloom_common.unified_diff import strip_diff_path, strip_path_components
 
@@ -38,11 +39,6 @@ _UNIFIED_DIFF_HUNK_RE: re.Pattern[str] = re.compile(
     r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@",
     re.M,
 )
-
-# Candidate ``-p`` strip levels for resolving a diff header path to a real file.
-# Specialists author patches with heterogeneous path prefixes, so target
-# existence is probed across levels rather than assuming ``-p1``.
-_P_STRIP_LEVELS: tuple[int, ...] = (1, 0, 2, 3, 4, 5, 6, 7, 8)
 
 # Sentinel the post-/pre-image path takes for a created/deleted file: the one
 # absolute header a legitimate diff carries, never treated as an escape.
@@ -182,7 +178,7 @@ def patch_targets_missing(
     patch_text: str,
     root: Path,
     *,
-    strip_levels: tuple[int, ...] = _P_STRIP_LEVELS,
+    strip_levels: tuple[int, ...] = STRIP_LEVELS,
 ) -> list[str]:
     """Return modify/delete target paths absent from ``root`` at every ``-p`` level.
 

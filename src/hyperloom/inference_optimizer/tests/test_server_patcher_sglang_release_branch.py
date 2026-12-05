@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.orchestrator.actions.executors._server_patcher import (
+from hyperloom.rounds.server_patcher import (
     _is_release_branch_build,
     _resolve_versioned_patches_dir,
     _versioned_patches_subdir_names,

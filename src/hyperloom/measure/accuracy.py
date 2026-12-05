@@ -13,7 +13,7 @@ from pathlib import Path
 
 from hyperloom.common.gain_math import ACCURACY_METRICS
 from hyperloom.contracts.measurement import AccuracyValue
-from hyperloom.orchestrator.actions.executors import RoundFolder, is_round_folder
+from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
 from inference_suite.contracts import EvalResult
 
 __all__ = ["RESULT_METRICS", "read_accuracy"]

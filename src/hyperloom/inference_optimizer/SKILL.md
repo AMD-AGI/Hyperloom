@@ -114,7 +114,7 @@ it to their own existing checkout to opt in,
 otherwise open-source-only; rehydration module — Hyperloom keeps no internal
 URL/path). The per-version
 `sglang_roofline_patches/sglang_<minor>_<patch>/` layout under
-TraceLens is required by `_server_patcher`),
+TraceLens is required by `rounds/server_patcher.py`),
 `/sgl-workspace/{aiter,sglang,vllm}/`,
 `~/.cache/amd-ai-devtool/semantic-index/`
 (GEAK RAG embedding cache), `/shared/hyperloom/geak-memory/memory.db`
@@ -447,8 +447,11 @@ like a reverted patch; once that streak marks the arm dry, the
 local-exploration arm stops dispatching for the cycle.
 
 Every diff lands through `integrate_patch`, with `patch_source` naming where
-it came from. KEEP commits to the live tree so the next candidate stacks on
-top; REVERT does `git reset --hard`. A candidate the tree already holds is not
+it came from. Uncommitted work in the checkout is set aside first, so the
+candidate is measured on `HEAD` plus its own files. KEEP commits exactly those
+files so the next candidate stacks on top, and the uncommitted work goes back
+on top of them; REVERT restores every file the candidate wrote, files it
+created included, and gives the uncommitted work back as it was. A candidate the tree already holds is not
 benchmarked: when every patch in the set reverse-applies cleanly and the round
 changes nothing else, it ends `already_present`, with that evidence on the
 result. Resume skips completed candidates by idempotency key.
@@ -475,7 +478,7 @@ under **Framework Selection** below.
 ## Retired modules and rules (do not re-introduce)
 
 The live runtime uses `protocol/action_surfaces.ACTION_CATALOGUE`,
-`_grid_runner.py`, and the unified specialist-informed `explore` flow. Do not
+`rounds/grid/grid_runner.py`, and the unified specialist-informed `explore` flow. Do not
 recreate the retired `backends` / `params` / `validate_stack` / scoring
 modules, nor the `actions/_meta/*.yaml` catalogue and its ActionRegistry
 loader, nor the `vendor_kernel_config` / `operator_tuning` /
@@ -1102,8 +1105,8 @@ What this controls:
 - Which framework-specific seed grid the `explore` action falls
   back to when no `params.grid` is supplied. atom and xdit are the
   frameworks with programmatic seeds today
-  (`_default_grid_for_framework` in
-  `src/hyperloom/orchestrator/actions/executors/grid/_grid_base.py` dispatches to
+  (`default_grid_for_framework` in
+  `src/hyperloom/rounds/grid/grid_base.py` dispatches to
   `_atom_default_grid()` / `_xdit_default_grid()`); sglang and vllm continue to rely on
   the orchestration LLM emitting `provenance='default_grid'`
   variants. On those two an `explore` that carries no usable
@@ -1115,7 +1118,7 @@ What this controls:
   rows that are not dicts, or dicts without a `name`, build no
   variant, and a grid that was sent is never replaced by the
   seed grid.
-- Which extra-args env name `_grid_runner` writes
+- Which extra-args env name `rounds/grid/grid_runner.py` writes
   (`EXTRA_VLLM_ARGS` / `EXTRA_SGLANG_ARGS` / `EXTRA_ATOM_ARGS`)
 - Which KB partition orchestration reads for hints
 
@@ -1232,7 +1235,7 @@ CLI flag; `asset_root()` raises `AssetRootNotFound` if the dir is missing).
 `mkdir -p "$ASSET_ROOT/assets/configs"`, `ln -sfn` `orchestrator/` from
 `$REPO_ROOT/src/hyperloom/`, then
 copy + edit the relevant `baseline_*.yaml` / `profile_*.yaml`. Reach for this
-only when `_workload_envs.materialize_config_with_envs` defaults don't fit
+only when `rounds.workload.workload_envs.materialize_config_with_envs` defaults don't fit
 (e.g. per-yaml `profiler.torch_profiler.enabled`); otherwise `--model` /
 `--gpu-type` overrides are enough.
 

@@ -12,7 +12,7 @@ from typing import Any
 
 from hyperloom_common.coerce import to_int
 from ..framework_change import _framework_switch_manifest as _switch_manifest
-from ..grid._grid_base import GridVariant, _default_grid_for_framework
+from hyperloom.rounds.grid.grid_base import GridVariant, default_grid_for_framework
 from .._proposal_identity import normalize_proposal
 from ._remeasure import is_stack_revalidation
 from .declared_levers import declared_lever_payload
@@ -134,7 +134,7 @@ def _lever_seeded_payload(payload: list[Any], levers: list[dict[str, Any]]) -> l
 def _seed_grid_payload(params: dict[str, Any], framework: str, yaml_envs: dict[str, Any]) -> list[Any]:
     model_class = str(params.get("model_class") or "").strip() or os.environ.get("MODEL_CLASS", "").strip()
     conc = to_int(params.get("conc") or yaml_envs.get("CONC") or os.environ.get("CONC") or 0, 0) or 0
-    seed = _default_grid_for_framework(framework, model_class=model_class, conc=conc)
+    seed = default_grid_for_framework(framework, model_class=model_class, conc=conc)
     if not seed:
         return []
     log.info(

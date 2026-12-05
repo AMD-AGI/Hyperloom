@@ -24,12 +24,12 @@ from hyperloom.orchestrator.kernel import request_handlers as krh
 from .conftest import seed_kernel_keep
 from hyperloom.inference_optimizer.session import paths as session_paths
 from hyperloom.orchestrator.actions.executors import trace_analyze as ta
-from hyperloom.orchestrator.actions.executors import VLLM_PATCH_PROFILER_FIELDS
+from hyperloom.rounds.profile_setup import VLLM_PATCH_PROFILER_FIELDS
 from hyperloom.orchestrator.actions.executors.baseline import (
     BaselineExecutor,
     BenchmarkRunExecutor,
 )
-from hyperloom.orchestrator.actions.executors.workload._workload_envs import (
+from hyperloom.rounds.workload.workload_envs import (
     default_baseline_config,
     materialize_benchmark_config,
     BenchmarkTarget,
@@ -937,7 +937,8 @@ def test_materialize_non_profile_keeps_legacy_seq_cost_factor(
 
 def _mock_patchers(monkeypatch, *, vllm: bool, sglang: bool) -> dict[str, int]:
     """Replace the two patchers with stubs that record which framework a profile tried to patch."""
-    from hyperloom.orchestrator.actions.executors import PatchedServer, _server_patcher
+    from hyperloom.rounds.patch_laying import PatchedServer
+    from hyperloom.rounds import server_patcher
 
     counts = {"vllm": 0, "sglang": 0}
 
@@ -949,8 +950,8 @@ def _mock_patchers(monkeypatch, *, vllm: bool, sglang: bool) -> dict[str, int]:
         counts["sglang"] += 1
         return PatchedServer(None) if sglang else None
 
-    monkeypatch.setattr(_server_patcher, "ensure_vllm_patched_for_tracelens", _vllm_stub)
-    monkeypatch.setattr(_server_patcher, "ensure_sglang_patched_for_tracelens", _sglang_stub)
+    monkeypatch.setattr(server_patcher, "ensure_vllm_patched_for_tracelens", _vllm_stub)
+    monkeypatch.setattr(server_patcher, "ensure_sglang_patched_for_tracelens", _sglang_stub)
     return counts
 
 
@@ -1021,10 +1022,10 @@ def test_tracelens_patch_status_separates_fine_from_never_tried(tmp_path, monkey
 
 
 def _force_sitecustomize_shape_mode(monkeypatch):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_gc_patch_needed", lambda: True)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "resolve_sglang_gc_patch_needed", lambda: True)
 
 
 def test_sitecustomize_profile_records_successful_gc_patch(tmp_path, monkeypatch):

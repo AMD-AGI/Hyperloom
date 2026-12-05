@@ -13,7 +13,7 @@ from inference_suite.server_log import cause_line
 from hyperloom.common.perf_metric import GRADED_OUTPUT
 from hyperloom.common.prompt_safety import flatten_for_prompt as _flatten_for_prompt
 
-from ..failure_evidence import failure_text
+from hyperloom.rounds.failure_evidence import failure_text
 
 # Width budget for artifact anchors.
 _ANCHOR_MAX_CHARS = 100

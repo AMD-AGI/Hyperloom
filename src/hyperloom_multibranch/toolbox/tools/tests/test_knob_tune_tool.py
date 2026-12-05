@@ -24,7 +24,7 @@ from hyperloom.measure.runner.native.isolated import Isolation
 from hyperloom.measure.runner.native.session import open_session
 from hyperloom.measure.tests import _native_llamacpp as stand_in
 from hyperloom.measure.tests._recipes import write_tree
-from hyperloom.orchestrator.actions.cancel_channel import CancelScope, use_cancel_scope
+from hyperloom.rounds.cancel_channel import CancelScope, use_cancel_scope
 from hyperloom_multibranch.contracts.toolbox import BranchLease, LeaseCharge
 from hyperloom_multibranch.toolbox.analysis import AnalysisAsk, analysis_request
 from hyperloom_multibranch.contracts.toolbox import RequestRejected
@@ -33,7 +33,7 @@ from hyperloom_multibranch.toolbox import mcp_tools
 from hyperloom_multibranch.toolbox.tests.test_analysis_route import _stack, _text, read_pages
 from hyperloom_multibranch.toolbox.tools import knob_tune
 from hyperloom_multibranch.toolbox.tools.base import InvalidRequest, ToolFailure, ToolRequest
-from hyperloom.orchestrator.actions.executors.candidate_builds import TreeBuild, TreeBuildStatus
+from hyperloom.rounds.candidate_builds import TreeBuild, TreeBuildStatus
 
 _MMVQ = "int f() {\n    if (table_id == MMVQ_PARAMETERS_RDNA3_0) {\n        return 1;\n    }\n}\n"
 _HEADER = (

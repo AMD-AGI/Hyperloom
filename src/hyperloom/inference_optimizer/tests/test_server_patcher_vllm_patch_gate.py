@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors import PatchedServer
-from hyperloom.orchestrator.actions.executors.patching import _patch_laying as laying
-from hyperloom.orchestrator.actions.executors import _server_patcher as sp
+from hyperloom.rounds.patch_laying import PatchedServer
+from hyperloom.rounds import patch_laying as laying
+from hyperloom.rounds import server_patcher as sp
 
 
 def _fake_install(monkeypatch, tmp_path, version, *, markers=sp._VLLM_PROFILER_SENTINELS):

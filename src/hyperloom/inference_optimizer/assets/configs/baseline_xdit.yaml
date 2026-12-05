@@ -33,7 +33,7 @@ benchmark:
     XDIT_USE_FP4_GEMMS: 0          # LOCKED (precision = BF16)
     XDIT_USE_FP8_GEMMS: 0          # LOCKED (precision = BF16)
     # Image-quality gate: the script writes quality_gate.{lpips,ssim,mse} raw
-    # against a fixed BF16 reference, and _accuracy_gate judges them against
+    # against a fixed BF16 reference, and accuracy_gate judges them against
     # SCRIPTABLE_QUALITY_LIMITS (D2: no threshold reaches the script).
     # Reference image path — informational only: the materializer reads
     # $XDIT_QUALITY_REF from the process env, not this key, and overwrites

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.workload import _workload_envs as we
+from hyperloom.rounds.workload import workload_envs as we
 from hyperloom.orchestrator.state.tests._session_base import freeze_session_base
 
 from ._workload_envs_helpers import clear_env, materialize, write_config
@@ -184,15 +184,15 @@ def test_sparse_model_respects_operator_pinned_block_size(monkeypatch, tmp_path)
 
 def _arm_sglang_shape_tool(monkeypatch, tmp_path) -> Path:
     """Route the SGLang profile through the kernel_shape_tool path and return the tool dir."""
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     tool_dir = tmp_path / "kernel_shape_tool"
     tool_dir.mkdir()
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
     monkeypatch.delenv("HYPERLOOM_PROFILE_SHAPE_DISCOVERY", raising=False)
-    monkeypatch.setattr(_server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
-    monkeypatch.setattr(_server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
+    monkeypatch.setattr(server_patcher, "resolve_sglang_shape_mode", lambda: "sitecustomize")
+    monkeypatch.setattr(server_patcher, "kernel_shape_tool_dir", lambda: tool_dir)
     return tool_dir
 
 
@@ -264,11 +264,11 @@ def test_the_cli_and_the_orchestrator_read_one_set_of_workload_defaults():
 
 
 def _xdit_profile_bench(tmp_path, monkeypatch, *, patch_ok, workload_args=None):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: patch_ok)
+    monkeypatch.setattr(server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: patch_ok)
     envs = {"PROFILE": "1"}
     if workload_args is not None:
         envs["EXTRA_XDIT_ARGS"] = workload_args
@@ -319,12 +319,12 @@ def test_xdit_profile_append_is_idempotent_on_rematerialization(monkeypatch, tmp
 
 
 def test_xdit_profile_kill_switch_skips_patcher(monkeypatch, tmp_path):
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "0")
     called = []
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: called.append(1) or True)
+    monkeypatch.setattr(server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: called.append(1) or True)
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump({"benchmark": {"framework": "xdit", "model": "/m", "envs": {"PROFILE": "1"}}}),
@@ -342,11 +342,11 @@ def test_xdit_profile_flags_survive_replace_mode(monkeypatch, tmp_path):
     The base YAML carries --num_inference_steps 4 so the test can verify
     that only the profiler flags are restored, not the entire pre-replace string.
     """
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: True)
+    monkeypatch.setattr(server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: True)
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump(
@@ -374,11 +374,11 @@ def test_xdit_profile_flags_survive_replace_mode(monkeypatch, tmp_path):
 
 def test_xdit_profile_replace_with_existing_profile_wait(monkeypatch, tmp_path):
     """Source already carries --profile_wait; replace must still restore all flags."""
-    from hyperloom.orchestrator.actions.executors import _server_patcher
+    from hyperloom.rounds import server_patcher
 
     clear_env(monkeypatch)
     monkeypatch.setenv("HYPERLOOM_ENABLE_PATCH", "1")
-    monkeypatch.setattr(_server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: True)
+    monkeypatch.setattr(server_patcher, "ensure_xdit_patched_for_tracelens", lambda *a, **kw: True)
     src = tmp_path / "cfg.yaml"
     src.write_text(
         yaml.safe_dump(

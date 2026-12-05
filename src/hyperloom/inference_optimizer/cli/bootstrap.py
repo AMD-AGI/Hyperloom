@@ -46,7 +46,7 @@ from ..native_builds import NativeBuildsRefused, record_server_options, start_ca
 from inference_suite import FrameworkProbeError
 
 if TYPE_CHECKING:
-    from hyperloom.orchestrator.actions.executors.candidate_builds import CandidateBuilds
+    from hyperloom.rounds.candidate_builds import CandidateBuilds
     from hyperloom.orchestrator.loop.coordinator import Coordinator
     from inference_suite.contracts import BaseLaunch
 

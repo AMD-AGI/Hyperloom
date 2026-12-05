@@ -12,9 +12,11 @@
 #
 # Two contracts carry a baseline of existing violations as exact
 # `importer -> imported` lines under ignore_imports (hl-top-layers and
-# acyclic). Both set unmatched_ignore_imports_alerting = error, so the
-# baselines only shrink: an import that is removed must also be deleted from
-# its list here, or the check fails with "No matches for ignored import".
+# acyclic). Both set unmatched_ignore_imports_alerting = error: an import
+# that is removed must also be deleted from its list here, or the check fails
+# with "No matches for ignored import". Both lists also carry the imports the
+# round library (hyperloom.rounds) makes upward into the Coordinator's
+# package, in two commented groups that each name what retires them.
 # Never add a line to a baseline to get a new import through; fix the
 # direction instead (move the code down a layer, or invert the dependency).
 #
@@ -37,11 +39,12 @@ exclude_type_checking_imports = True
 
 
 [importlinter:contract:hl-top-layers]
-name = hyperloom top-level layers (cli > orchestrator > agents > contracts > inference_optimizer > common)
+name = hyperloom top-level layers (cli > orchestrator > rounds > agents > contracts > inference_optimizer > common)
 type = layers
 layers =
     hyperloom.cli
     hyperloom.orchestrator
+    hyperloom.rounds
     hyperloom.agents
     hyperloom.contracts
     hyperloom.inference_optimizer
@@ -50,11 +53,12 @@ layers =
 # inside the inference_optimizer layer, so its imports of orchestrator/agents
 # point upward. These are its exact current upward imports; the list may only
 # shrink (moving inference_optimizer.cli up to an entry package removes it).
+# The round library's upward imports follow them, under their own comments.
 ignore_imports =
     hyperloom.**.tests.** -> **
     kernelforge.tests.** -> **
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._aiter_jit
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
@@ -86,17 +90,48 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.state.shared_state
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._aiter_jit
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._benchmark_interpreter
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_request_handlers
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.workload._framework_runtime
+    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
+    # The multi-node facts and cluster restart a round asks for when it runs; those modules are the multi-node owner's.
+    hyperloom.rounds.benchmark_result -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors.serving._multi_node_server_lifecycle
+    hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.actions.executors._multi_node_env
+    # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
+    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
 unmatched_ignore_imports_alerting = error
+
+
+[importlinter:contract:rounds-below-measure]
+name = the round library does not import the packages that drive it beside the Coordinator
+type = forbidden
+# hyperloom.measure, the sandbox and the hosted runner build on hyperloom.rounds;
+# none of them is a layer of hl-top-layers, so that contract cannot state it.
+source_modules = hyperloom.rounds
+forbidden_modules =
+    hyperloom.measure
+    hyperloom.sandbox
+    hyperloom.hosted
+ignore_imports =
+    hyperloom.**.tests.** -> **
 
 
 [importlinter:contract:kf-no-hyperloom]
@@ -377,7 +412,7 @@ ignore_imports =
     hyperloom_multibranch.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     # The AgentX checkpoint reads aiperf's per-request export with the parser the suite's timeline owns.
-    hyperloom.orchestrator.actions.executors.workload._agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
+    hyperloom.rounds.workload.agentx_checkpoint -> inference_suite.telemetry.agentx_timeline
 unmatched_ignore_imports_alerting = none
 
 
@@ -418,8 +453,8 @@ ignore_imports =
     kernelforge.tests.** -> **
     hyperloom_multibranch.**.tests.** -> **
     hyperloom_common.llm.llm_config -> hyperloom_common.llm.claude_oneshot
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._aiter_jit
-    hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.aiter_jit
+    hyperloom.inference_optimizer.cli -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.collaborator
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.conc_sweep.cli
     hyperloom.inference_optimizer.cli -> hyperloom.orchestrator.loop.coordinator
@@ -451,15 +486,15 @@ ignore_imports =
     hyperloom.inference_optimizer.cli.model_gate -> hyperloom.orchestrator.state.shared_state
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.parser -> hyperloom.orchestrator.policy.gate
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._aiter_jit
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._benchmark_interpreter
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.aiter_jit
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.benchmark_interpreter
     hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.inference_optimizer.cli.preflight -> hyperloom.orchestrator.actions.executors._subprocess_kill
+    hyperloom.inference_optimizer.cli.preflight -> hyperloom.rounds.subprocess_kill
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_request_handlers
     hyperloom.inference_optimizer.cli.quantization -> hyperloom.orchestrator.phases.quantization_schemes
     hyperloom.inference_optimizer.cli.session_resume -> hyperloom.orchestrator.bus.resource_lock
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.gpu._partition_shape
-    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.workload._framework_runtime
+    hyperloom.inference_optimizer.cli.session_setup -> hyperloom.rounds.workload.framework_runtime
     hyperloom.inference_optimizer.cli.session_setup -> hyperloom.orchestrator.actions.executors.explore_prefilter.declared_levers
     hyperloom.inference_optimizer.multi_node.state_paths -> hyperloom.inference_optimizer.multi_node._internal.log
     hyperloom.inference_optimizer.session.manifest -> hyperloom.inference_optimizer.breakdown.recorder
@@ -468,7 +503,6 @@ ignore_imports =
     hyperloom.inference_optimizer.trace.decision_trace -> hyperloom.inference_optimizer.breakdown.recorder.phase_event
     hyperloom.inference_optimizer.trace.langfuse_emitter -> hyperloom.inference_optimizer.breakdown.recorder
     hyperloom.inference_optimizer.trace.llm_trace -> hyperloom.inference_optimizer.trace.langfuse_emitter
-    hyperloom.orchestrator.actions.executors.grid._grid_inputs -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.actions.executors._kernel_agent_tool -> hyperloom.orchestrator.kernel.apply_kernel_patch
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.actions.executors.baseline -> hyperloom.orchestrator.phases.machine_state
@@ -481,14 +515,10 @@ ignore_imports =
     hyperloom.orchestrator.actions.executors.targeted_build_executor -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.bus.resource_lock -> hyperloom.orchestrator.state.task_states
     hyperloom.orchestrator.enablement.build -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.actions.executors._accuracy_gate
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.actions.executors._multi_node_env
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.loop.offload
     hyperloom.orchestrator.enablement.lane -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.enablement.params -> hyperloom.orchestrator.actions.executors.patching._apply_feedback
-    hyperloom.orchestrator.enablement.recipe.keep_probe -> hyperloom.orchestrator.actions.executors._benchmark_interpreter
-    hyperloom.orchestrator.enablement.recipe.keep_probe -> hyperloom.orchestrator.actions.executors.serving._server_argv
-    hyperloom.orchestrator.enablement.revalidation -> hyperloom.orchestrator.actions.executors._accuracy_gate
     hyperloom.orchestrator.gpu_lanes -> hyperloom.orchestrator.specialists.profile
     hyperloom.orchestrator.kernel._forge_lane_budget -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.kernel._integrate_rebaseline -> hyperloom.orchestrator.loop.sub_agent_runner
@@ -512,12 +542,9 @@ ignore_imports =
     hyperloom.orchestrator.specialists.dispatch -> hyperloom.orchestrator.phases.machine_state
     hyperloom.orchestrator.specialists.leaf -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.profile -> hyperloom.orchestrator.actions.executors._multi_node_env
-    hyperloom.orchestrator.specialists.rebench -> hyperloom.orchestrator.actions.executors.grid._grid_runner
-    hyperloom.orchestrator.specialists.rebench -> hyperloom.orchestrator.actions.executors.workload._workload_envs
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.specialists.runner -> hyperloom.orchestrator.prompts.specialist_prompt_builder
     hyperloom.orchestrator.specialists.selfcheck -> hyperloom.orchestrator.enablement.runtime.build_utils
-    hyperloom.orchestrator.specialists.subprocess_ -> hyperloom.orchestrator.actions.cancel_channel
     hyperloom.orchestrator.specialists.subprocess_ -> hyperloom.orchestrator.loop.sub_agent_runner
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.actions.executors._proposal_identity
     hyperloom.orchestrator.state._shared_state.render -> hyperloom.orchestrator.kernel.kernel_decisions
@@ -527,4 +554,21 @@ ignore_imports =
     kernelforge.workflows.gemm_tune.dense_shapes -> kernelforge.workflows.gemm_tune.tuners._aiter_dense_inputs
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.harness_contract
     kernelforge.kernel_backends.fusion.prompts -> kernelforge.workflows.forge_fusion.validate
+    # The multi-node facts and cluster restart a round asks for when it runs; those modules are the multi-node owner's.
+    hyperloom.rounds.benchmark_result -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.grid.grid_runner -> hyperloom.orchestrator.actions.executors.serving._multi_node_server_lifecycle
+    hyperloom.rounds.server_patcher -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.serving.server_argv -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.serving.server_lifecycle -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.actions.executors._multi_node_env
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.actions.executors._multi_node_env
+    # Session state the round library still reads for itself; a pair goes when a round's inputs are explicit.
+    hyperloom.rounds.agentx_point -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.benchmark_config -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.grid.grid_inputs -> hyperloom.orchestrator.phases.machine_state
+    hyperloom.rounds.suite.rounds -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.benchmark_runtime -> hyperloom.orchestrator.state.base_launch
+    hyperloom.rounds.workload.launch_evidence -> hyperloom.orchestrator.measurement.runtime_findings
+    hyperloom.rounds.workload.workload_envs -> hyperloom.orchestrator.state.base_launch
 unmatched_ignore_imports_alerting = error

@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from hyperloom.orchestrator.actions.executors import _server_patcher as sp
+from hyperloom.rounds import server_patcher as sp
 
 
 def _make_tracelens_root(tmp_path: Path, monkeypatch, version: str = "0.21.0") -> None:

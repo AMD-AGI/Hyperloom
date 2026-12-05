@@ -28,7 +28,7 @@ _PREFLIGHT_STALE_TRACE_LIMIT = 20
 
 async def reap_session_orphans(session_dir: Path | str) -> list[int]:
     """Reap this session's own orphaned serving processes."""
-    from ._server_lifecycle import reap_orphaned_servers
+    from hyperloom.rounds.serving.server_lifecycle import reap_orphaned_servers
 
     return await asyncio.to_thread(reap_orphaned_servers, Path(session_dir))
 

@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom.orchestrator.actions.executors.serving._server_argv import ConfigUnreadable
+from hyperloom.rounds.serving.server_argv import ConfigUnreadable
 from hyperloom.orchestrator.enablement.recipe.keep_probe import (
     KeepEvidence,
     graded_framework,
@@ -172,10 +172,10 @@ def test_an_override_naming_no_interpreter_observes_under_the_server_python(tmp_
     Reporting nothing here left the KEEP unobserved, and the override's own path
     entries -- which the graded server did run under -- went unrecorded with it.
     """
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     params = {"runtime_override": {"pythonpath_prefixes": [_installed_dist(tmp_path, "demo", "2.0")]}}
     closure, assertions = probe_keep_environment(
@@ -194,10 +194,10 @@ def test_an_in_place_enablement_with_no_override_still_observes(tmp_path: Path, 
     No provisioning result and no ``runtime_override`` is not an absent
     environment -- it is the ambient one the server was graded in.
     """
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     closure, assertions = probe_keep_environment(
         {},
@@ -218,10 +218,10 @@ def test_the_closure_follows_the_framework_interpreter_not_the_clients(tmp_path:
     therefore the serving framework's interpreter, resolved the same way the
     accuracy probes resolve it.
     """
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     closure, assertions = probe_keep_environment(
         {},
@@ -243,7 +243,7 @@ def test_an_override_rewriting_path_selects_that_pythons_closure(tmp_path: Path,
     launch did *not* use, and records its closure against the KEEP. The resolver
     therefore runs under the environment ``graded_launch_env`` builds.
     """
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
     ambient_bin = tmp_path / "ambient" / "bin"
     graded_bin = tmp_path / "graded" / "bin"
@@ -257,14 +257,14 @@ def test_an_override_rewriting_path_selects_that_pythons_closure(tmp_path: Path,
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
 
     seen: dict[str, str] = {}
-    real_probe = _benchmark_interpreter._resolve_probe_python
+    real_probe = benchmark_interpreter.resolve_probe_python
 
     def _record(framework="vllm", *, env=None):
         resolved = real_probe(framework, env=env)
         seen["resolved"] = resolved
         return resolved
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", _record)
+    monkeypatch.setattr(benchmark_interpreter, "resolve_probe_python", _record)
     params = {"runtime_override": {"path_prefix": str(graded_bin)}, "framework": "vllm"}
     probe_keep_environment(
         params, KeepEvidence(build_manifest=[], specialist_task_id=PROBE_TASK, provision_result=None), framework="vllm"
@@ -280,7 +280,7 @@ def test_the_materialized_configs_envs_decide_the_probed_interpreter(tmp_path: P
     ambient environment then names an interpreter the graded server never ran
     under, and records its closure against that KEEP.
     """
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
     ambient_bin = tmp_path / "ambient" / "bin"
     config_bin = tmp_path / "from_config" / "bin"
@@ -301,14 +301,14 @@ def test_the_materialized_configs_envs_decide_the_probed_interpreter(tmp_path: P
     monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
 
     seen: dict[str, Any] = {}
-    real_probe = _benchmark_interpreter._resolve_probe_python
+    real_probe = benchmark_interpreter.resolve_probe_python
 
     def _record(framework="vllm", *, env=None):
         seen["framework"] = framework
         seen["resolved"] = real_probe(framework, env=env)
         return seen["resolved"]
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", _record)
+    monkeypatch.setattr(benchmark_interpreter, "resolve_probe_python", _record)
     probe_keep_environment(
         {},
         KeepEvidence(build_manifest=[], specialist_task_id=PROBE_TASK, provision_result=None),
@@ -326,7 +326,7 @@ def test_a_dist_reachable_only_through_the_configs_pythonpath_is_in_the_closure(
     contributes is part of what the graded server imported from, and a closure
     observed without it is missing distributions the KEEP depended on.
     """
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
     config_only = _installed_dist(tmp_path, "configonly", "3.1")
     config = tmp_path / "materialized.yaml"
@@ -335,7 +335,7 @@ def test_a_dist_reachable_only_through_the_configs_pythonpath_is_in_the_closure(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        _benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
+        benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: sys.executable
     )
     closure, assertions = probe_keep_environment(
         {},
@@ -351,9 +351,9 @@ def test_a_dist_reachable_only_through_the_configs_pythonpath_is_in_the_closure(
 
 def test_a_keep_with_no_usable_runtime_observes_nothing(tmp_path: Path, monkeypatch):
     """No override and no resolvable server interpreter is still absent."""
-    from hyperloom.orchestrator.actions.executors import _benchmark_interpreter
+    from hyperloom.rounds import benchmark_interpreter
 
-    monkeypatch.setattr(_benchmark_interpreter, "_resolve_probe_python", lambda _framework="vllm", *, env=None: "")
+    monkeypatch.setattr(benchmark_interpreter, "resolve_probe_python", lambda _framework="vllm", *, env=None: "")
     assert probe_keep_environment(
         {}, KeepEvidence(build_manifest=[], specialist_task_id=PROBE_TASK, provision_result=None), framework="vllm"
     ) == (

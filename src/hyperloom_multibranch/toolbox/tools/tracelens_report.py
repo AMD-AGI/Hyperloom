@@ -58,7 +58,7 @@ from hyperloom.inference_optimizer.session import paths as session_paths
 from hyperloom.measure.profile_traces import PROFILE_DIR
 from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, UNATTRIBUTED
 from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
-from hyperloom.orchestrator.actions.executors import RoundWatch, run_with_session_kill
+from hyperloom.rounds.subprocess_kill import RoundWatch, run_with_session_kill
 from hyperloom.orchestrator.trace_analysis import count_gpu_kernel_events, discover_trace_inputs, is_capture_fragment
 from hyperloom.orchestrator.trace_analysis.tracelens_arch_benchmark import resolve_arch_json_path
 from hyperloom.orchestrator.trace_analysis.tracelens_skill_runner import discover_capture_folder

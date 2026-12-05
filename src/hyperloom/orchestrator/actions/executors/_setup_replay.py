@@ -19,7 +19,7 @@ from hyperloom.inference_optimizer.session.session_paths import runs_dir
 from ...enablement.recipe.credentials import sanitize_command_text
 from ...enablement.recipe.setup_allowlist import is_allowlisted_setup_command
 from ...enablement.recipe.setup_ledger import CMD_SANITIZED_CHARS, SetupExecution, build_execution_row
-from ..cancel_channel import cancel_scope_listener, stop_was_asked_for
+from hyperloom.rounds.cancel_channel import cancel_scope_listener, stop_was_asked_for
 
 if TYPE_CHECKING:
     from ._integrate_attempt import IntegrateAttempt
