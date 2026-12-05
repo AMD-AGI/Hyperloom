@@ -23,6 +23,32 @@ hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type
 The session directory is created under `USER_DATA_PATH` and its path is printed when it starts, followed by the
 launch line a launcher reads (see [Launcher contract](#launcher-contract)).
 
+## Starting a session with `hyperloom run`
+
+`hyperloom run` starts the same session with the same options, with one default changed: **it opens one branch, where
+`hyperloom-multibranch run` opens four.** The same command line therefore gives a different session under each
+name; pass `--max-branches N` to either for the same one.
+
+```bash
+hyperloom run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 --max-hours 6
+```
+
+- **One branch:** the only branch runs as many tests at once as fit at TP. A new branch opens only after it is
+  stopped, so there is rarely a second branch to fork from or to repair. `--specialist-prompt` and
+  `--autonomous-agent` each take a branch: more than one of them in total is a usage error unless `--max-branches`
+  makes room.
+- **Resume and finish:** `hyperloom run --resume SESSION_DIR` and `hyperloom final-only SESSION_DIR` are
+  `hyperloom-multibranch run --resume` and `final-only`. Either name continues or finishes a session the other
+  started, on the branch count its manifest holds.
+- **The command behind it:** `hyperloom run` and `hyperloom final-only` replace themselves with the
+  `hyperloom-multibranch-solo` command installed beside the running interpreter, so the process an operator started
+  is the session's. They exit 2, naming the command, when it is not installed; an editable install made before the
+  command existed gets it from `pip install -e .`. Help and error messages are that command's and say
+  `hyperloom-multibranch`.
+
+`hyperloom optimize` is unchanged and is not a multi-branch session.
+
 ## Environment
 
 Every variable below is checked before anything is created: a missing or malformed one fails the command with no
@@ -230,7 +256,7 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
   gives a launch file.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
-  `--max-branches` (default 4). A negative or non-finite limit is a usage error.
+  `--max-branches` (default 4; 1 under `hyperloom run`). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
   `--max-parallel-tests`; the tests a specialist's branch runs at once when it opens, which the judge then lowers and
   raises branch by branch; the integration branch's K is bounded by `--max-parallel-tests`),
