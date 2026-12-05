@@ -372,14 +372,17 @@ class HostedMeasurementBackend:
 
     def _archived_jit_facts(self) -> list[JitCacheFacts]:
         """The cache block of every result the session's journal accepted, read from its archived manifest: the results
-        of every process of the session, not only this one's. A result whose manifest cannot be read, or that states no
-        cache block, is left out."""
-        if self._journal is None:
-            return []
+        of every process of the session, not only this one's, whatever store each process served (a manifest does not
+        name the store). A result whose manifest cannot be read, or that states no cache block, is left out; a journal
+        that cannot be read judges nothing, so the close goes on. Called only after this process published, which a
+        started backend did."""
         try:
-            records = self._journal.records()
-        except JournalCorrupt:
-            log.warning("jit cache: the journal cannot be read; the session's archived results are not judged")
+            records = self.journal.records()
+        except (JournalCorrupt, OSError) as exc:
+            log.warning(
+                "jit cache: the journal cannot be read (%s); the session's archived results are not judged",
+                type(exc).__name__,
+            )
             return []
         accepted = {(record.request_id, record.extra["manifest_sha256"]) for record in records if _accepts(record)}
         found = []

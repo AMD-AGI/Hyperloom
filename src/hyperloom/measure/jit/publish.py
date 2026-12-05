@@ -48,9 +48,10 @@ class PublishTally:
     """How many contributions this process published, so that a session that published and none of whose archived
     results found the cache warm says, as it closes, that its runners may not have been given what it publishes.
 
-    Whether a test found the cache warm is judged over every result the session archived, read when the session closes,
-    not over the results this process accepted: a session's process may have been restarted, and the one that closes it
-    may have accepted only a few results, all of them cold."""
+    Whether a test found the cache warm is judged over the whole session, every result it archived, read when the
+    session closes, not over the results this process accepted: a session's process may have been restarted, and the one
+    that closes it may have accepted only a few results, all of them cold. A result does not name the store its runner
+    was served from, so a hit of an earlier process counts even when the store changed at a restart."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -74,7 +75,8 @@ class PublishTally:
             return
         log.warning(
             "jit cache: this process published %d contribution(s) to %s and none of the session's %d archived test "
-            "result(s) found the cache warm; its runners may not have been given this store (a runner on this host "
+            "result(s) found the cache warm (judged over the whole session, every process and store of it); its "
+            "runners may not have been given this store (a runner on this host "
             "reads it only where HYPERLOOM_JIT_CACHE names it, a runner in a sandbox only what this host serves it, "
             "and a measurement template must not set HYPERLOOM_JIT_CACHE; each test's notes say what it found)",
             published,
