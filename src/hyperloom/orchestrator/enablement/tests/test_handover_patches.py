@@ -64,12 +64,16 @@ def test_a_new_file_and_a_rename_keep_their_git_headers():
     assert "rename from python/sglang/srt/a.py\nrename to python/sglang/srt/b.py\n" in text
 
 
+BINARY = "diff --git a/{0} b/{0}\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\n"
+
+
 def test_files_of_the_specialist_workspace_are_left_out_of_a_component_patch():
     text = (
         "From 1234 Mon Sep 17 00:00:00 2001\nSubject: fix\n\n"
         + _section("specialist_done.json")
         + _section("python/sglang/srt/a.py")
         + _section("scratch/test_repro.py")
+        + BINARY.format("scratch/plot.png")
     )
 
     found = _sorted(text)
@@ -83,21 +87,16 @@ def test_files_of_the_specialist_workspace_are_left_out_of_a_component_patch():
     [
         _section("docs/index.md"),
         _section("python/sglang/srt/a.py") + _section("vllm/engine.py"),
-        _section("vllm/_C.so"),
-        "diff --git a/python/sglang/logo.png b/python/sglang/logo.png\nGIT binary patch\nliteral 0\n",
         _section("../outside/python/sglang/a.py"),
         "not a patch\n",
     ],
-    ids=["outside-every-layout", "two-components", "compiled-file", "binary", "escapes-the-tree", "no-diff"],
+    ids=["outside-every-layout", "two-components", "escapes-the-tree", "no-diff"],
 )
 def test_a_patch_no_single_component_holds_is_not_sorted(text):
     found = _sorted(text)
 
     assert found.stacks == {}
     assert found.unsorted == ("fix.patch",)
-
-
-BINARY = "diff --git a/{0} b/{0}\nindex 1111111..2222222 100644\nGIT binary patch\nliteral 0\n"
 
 
 @pytest.mark.parametrize(
@@ -116,13 +115,6 @@ def test_a_patch_with_a_change_to_its_component_it_cannot_carry_is_not_sorted(ca
 
     assert found.stacks == {}
     assert found.unsorted == ("fix.patch",)
-
-
-def test_a_binary_file_of_the_specialist_workspace_is_left_out_like_any_other():
-    found = _sorted(_section("python/sglang/srt/a.py") + BINARY.format("scratch/plot.png"))
-
-    assert found.unsorted == ()
-    assert found.stacks["sglang"][0].text == _section("python/sglang/srt/a.py")
 
 
 def test_each_component_keeps_its_patches_in_the_order_they_were_applied():

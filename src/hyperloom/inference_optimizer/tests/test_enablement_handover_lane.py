@@ -169,23 +169,16 @@ async def test_a_host_fault_leaves_a_handover_of_the_verdict_alone(_bound_sessio
     assert (writer.handover_dir(_bound_session) / "handover.json").stat().st_mtime_ns == written
 
 
-async def test_a_stopped_lane_whose_handover_cannot_be_written_keeps_its_stop_reason(_bound_session):
-    coord = _coordinator(_bound_session, frozen=False)
-
-    await _exhaust(coord)
-
-    saved = _saved(_bound_session)
-    assert coord.shared_state.stop_reason == "enablement_attempts_exhausted"
-    assert saved.handover_dir == "" and "froze no base launch" in saved.handover_error
-
-
-async def test_a_stopped_lane_whose_base_launch_changed_keeps_its_stop_reason(_bound_session):
-    coord = _coordinator(_bound_session)
-    base_launch_path(_bound_session).unlink()
+@pytest.mark.parametrize(
+    ("frozen", "why"), [(False, "froze no base launch"), (True, "changed after it was frozen")], ids=["none", "changed"]
+)
+async def test_a_stopped_lane_whose_handover_cannot_be_written_keeps_its_stop_reason(_bound_session, frozen, why):
+    coord = _coordinator(_bound_session, frozen=frozen)
+    base_launch_path(_bound_session).unlink(missing_ok=True)
 
     await _exhaust(coord)
 
     saved = _saved(_bound_session)
     assert coord.shared_state.stop_reason == "enablement_attempts_exhausted"
     assert saved.handover_dir == "" and saved.handover_error.startswith("HandoverNotWritten: ")
-    assert "changed after it was frozen" in saved.handover_error
+    assert why in saved.handover_error
