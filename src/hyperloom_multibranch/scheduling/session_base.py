@@ -17,7 +17,6 @@ workload fixes the topology every test is sized by, so a base on another one is 
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -32,8 +31,6 @@ from inference_suite.contracts import Workload as LaunchWorkload
 if TYPE_CHECKING:
     from hyperloom.inference_optimizer.cli.base_launch import SessionLaunch
     from hyperloom.orchestrator.state.base_launch import FrozenBase
-
-log = logging.getLogger(__name__)
 
 
 def freeze_session_base(
@@ -67,8 +64,6 @@ def freeze_session_base(
         base = resolve_server_base(launch)
     except BaseLaunchUnresolved as exc:
         raise PeersUnavailable(str(exc)) from exc
-    for warning in base.warnings:
-        log.info("base launch: %s", warning)
     return freeze_base(toolbox, base)
 
 

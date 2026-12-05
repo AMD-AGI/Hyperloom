@@ -10,8 +10,8 @@ take the same layer, since a point at a concurrency is seeded from the one there
 credential-named variable stays out of them, as only the base's own env has a redacted form the runner fills.
 
 What the operator's words alone decide is checked where they are read (:func:`operator_server_args`,
-:func:`operator_env`); what only the resolved base decides, its runner-owned and golden-owned settings, when the layer
-is folded.
+:func:`operator_env`); what only the resolved base decides when the layer is folded: its runner-owned settings here,
+its golden-owned ones by the base launch itself.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from inference_suite import runner_owned
 from inference_suite.argv import argv_flag_occurrences, canonical_flag_name, is_flag
 from inference_suite.contracts import BaseLaunch
 from inference_suite.frameworks import framework_facts, framework_named
-from inference_suite.golden import golden_owned_settings
 
 from .grid_server_args import server_arg_groups, validate_server_args_shell_safe
 
@@ -39,7 +38,7 @@ EXTRA_ENV_OPTION = "--extra-env"
 
 
 class OperatorLayerRefused(ValueError):
-    """The operator's layer sets what the resolved base leaves to the runner or to its golden layer."""
+    """The operator's layer sets what the resolved base leaves to the runner."""
 
 
 def operator_server_args(framework: str, server_args: str) -> str:
@@ -100,14 +99,14 @@ def with_operator_layer(base: BaseLaunch, server_args: str, env: Mapping[str, st
     the layer; ``base`` itself when both are empty.
 
     Raises:
-        OperatorLayerRefused: The layer sets a flag or variable ``base``'s runner owns or, under a golden layer, one
-            that layer owns.
+        OperatorLayerRefused: The layer sets a flag or variable ``base``'s runner owns.
+        BaseLaunchError: Under a golden layer, it sets one that layer owns.
     """
     tokens = _tokens(server_args)
     if not tokens and not env:
         return base
-    _refuse_owned(base, tokens, env)
     names = _flag_names(tokens)
+    _refuse_runner_owned(base, names, env)
     plain = {name: value for name, value in env.items() if not is_credential_name(name)}
     launches = tuple(
         dataclasses.replace(launch, args=(*_without(launch.args, names), *tokens), env={**launch.env, **plain})
@@ -122,23 +121,13 @@ def with_operator_layer(base: BaseLaunch, server_args: str, env: Mapping[str, st
     )
 
 
-def _refuse_owned(base: BaseLaunch, tokens: Sequence[str], env: Mapping[str, str]) -> None:
+def _refuse_runner_owned(base: BaseLaunch, names: set[str], env: Mapping[str, str]) -> None:
     owned = runner_owned(base)
-    _refuse(
-        sorted(f"--{name}" for name in _flag_names(tokens) & owned.flags()),
-        sorted(set(env) & set(owned.env)),
-        "the runner sets on every round",
-    )
-    if base.golden_al is not None:
-        golden = golden_owned_settings(argv_flag_occurrences(tokens), env)
-        _refuse(sorted(golden.keys() - env.keys()), sorted(golden.keys() & env.keys()), "the base's golden layer owns")
-
-
-def _refuse(flags: Sequence[str], variables: Sequence[str], owner: str) -> None:
-    given = ((SERVER_ARGS_OPTION, flags), (EXTRA_ENV_OPTION, variables))
-    set_by = [f"{option} sets {', '.join(names)}" for option, names in given if names]
+    flags = sorted(f"--{name}" for name in names & owned.flags())
+    given = ((SERVER_ARGS_OPTION, flags), (EXTRA_ENV_OPTION, sorted(set(env) & set(owned.env))))
+    set_by = [f"{option} sets {', '.join(set_)}" for option, set_ in given if set_]
     if set_by:
-        raise OperatorLayerRefused(f"{' and '.join(set_by)}, which {owner}")
+        raise OperatorLayerRefused(f"{' and '.join(set_by)}, which the runner sets on every round")
 
 
 def _described(tokens: Sequence[str], env: Mapping[str, str]) -> str:
@@ -191,8 +180,6 @@ def _topology_flags(framework: str) -> frozenset[str]:
 
 
 __all__ = [
-    "EXTRA_ENV_OPTION",
-    "SERVER_ARGS_OPTION",
     "OperatorLayerRefused",
     "operator_env",
     "operator_server_args",
