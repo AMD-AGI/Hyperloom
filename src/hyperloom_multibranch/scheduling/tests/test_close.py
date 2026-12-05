@@ -492,9 +492,10 @@ async def test_close_leaves_the_launch_script_of_the_final_choice_and_a_close_wi
 async def test_a_launch_script_that_cannot_be_written_is_reported_and_close_carries_on(
     layout: SessionLayout, blackboard: LocalBlackboard, final: FinalRecipe
 ) -> None:
-    """The base in the toolbox is not the one the session recorded."""
+    """The base in the toolbox is not the one the session recorded; the script an earlier CLOSE left goes."""
     layout.toolbox.mkdir(parents=True, exist_ok=True)
     write_base_launch(layout.toolbox, frozen_base_launch())
+    layout.launch_script.write_text("stale\n")
 
     await _closer(layout, blackboard, _clean(), final, None).close(SessionStopReason.SIGNAL, CHOICE, "", HARD_STOP)
 
