@@ -44,6 +44,12 @@ it.
   `profile_export_aiperf.json` and `logs/aiperf.log` are unchanged, and
   results signed before this change verify as before. Read a gzipped export
   with `gzip -dc` or `zcat`.
+- **Radeon vLLM launches from the default table turn AITER on.** The gfx1201,
+  gfx1100 and gfx1151 vLLM rows now set `VLLM_ROCM_USE_AITER=1` with
+  `VLLM_ROCM_USE_AITER_RMSNORM=0`, `FLASH_ATTENTION_TRITON_AMD_ENABLE=TRUE` and
+  `--attention-backend ROCM_AITER_UNIFIED_ATTN`, in place of AITER off. The rows
+  target vLLM 0.34 (`vllm/vllm-openai-rocm:v0.34.0-rocm100`); with an older vLLM
+  image, pass the launch you want with `--reference-script`.
 - **A multi-branch session can run on the DeepSeek Harness.**
   `hyperloom-multibranch` now reads `INFERENCE_OPTIMIZER_AGENT_BACKEND`, which
   it ignored: `claude` or `codex` pins the specialists' CLI instead of the
