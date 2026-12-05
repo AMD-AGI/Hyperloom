@@ -71,6 +71,7 @@ UNEXPRESSED_KINDS = frozenset(
         "kept_artifacts",
         "active_runtime",
         "environment_closure",
+        "launch_env",
         _REMOVE_ARGS,
         _UNSET_ENVS,
         "args_mode",
@@ -149,7 +150,8 @@ def _option_names(names: Sequence[str], what: str) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _unexpressed(entries: tuple[str, ...]) -> None:
+def check_unexpressed(entries: tuple[str, ...]) -> None:
+    """Refuse ``entries`` that are not sorted, unique ``<kind>`` or ``<kind>:<detail>`` of :data:`UNEXPRESSED_KINDS`."""
     for entry in entries:
         match = _UNEXPRESSED.fullmatch(entry) if isinstance(entry, str) else None
         if match is None or match["kind"] not in UNEXPRESSED_KINDS:
@@ -373,7 +375,7 @@ class Recipe:
         _unique([component.component for component in self.components], "component names")
         _unique([artifact.slot for artifact in self.kernels], "kernel targets")
         _unique([artifact.ref for artifact in self.kernels], "kernel artifacts")
-        _unexpressed(self.unexpressed)
+        check_unexpressed(self.unexpressed)
 
     @property
     def complete(self) -> bool:
@@ -865,6 +867,7 @@ __all__ = [
     "RefChange",
     "ValueChange",
     "apply",
+    "check_unexpressed",
     "delta_between",
     "diff",
     "with_unexpressed",

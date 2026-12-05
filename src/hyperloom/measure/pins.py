@@ -10,6 +10,7 @@ import os
 from dataclasses import dataclass
 from typing import Mapping
 
+from hyperloom.common.active_image_env import IMAGE_DIGEST_VAR, IMAGE_REF_VAR
 from hyperloom.measure.docs import PREFIXED_SHA256_RE
 
 __all__ = [
@@ -17,9 +18,6 @@ __all__ = [
     "ImagePinError",
     "active_image",
 ]
-
-IMAGE_REF_VAR = "HYPERLOOM_ACTIVE_IMAGE_REF"
-IMAGE_DIGEST_VAR = "HYPERLOOM_ACTIVE_IMAGE_DIGEST"
 
 _ZERO_DIGEST = "sha256:" + "0" * 64
 

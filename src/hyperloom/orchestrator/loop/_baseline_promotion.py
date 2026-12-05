@@ -28,6 +28,7 @@ from ..actions.executors._accuracy_gate import (
     ENABLEMENT_REVALIDATION_REASON,
     EVAL_KIND_ACCURACY_UNAVAILABLE,
 )
+from ..enablement.handover.writer import MeasuredBaseline
 from ..state.round_store import FAILED
 from ._promote_outcome import _PromoteOutcome
 from ..state.shared_state import BaselineAttempt
@@ -267,8 +268,9 @@ class BaselinePromotionMixin:
     ) -> None:
         enablement = self.shared_state.enablement
         tracked_tid = str(getattr(enablement, "revalidation_task_id", "") or "").strip()
+        baseline = MeasuredBaseline.from_result(result)
         if not bool(getattr(enablement, "validation_pending", False)):
-            await self._coord.enablement_lane.on_baseline_promoted()
+            await self._coord.enablement_lane.on_baseline_promoted(baseline)
             return
         if not is_revalidation:
             log.info(
@@ -283,14 +285,14 @@ class BaselinePromotionMixin:
         floor = float(getattr(enablement, "accuracy_floor", 0.0) or 0.0)
         generation = int(getattr(enablement, "revalidation_generation", 0) or 0)
         if accuracy_meets_floor(accuracy, floor):
-            await self._close_enablement_lane(generation, accuracy, floor, promoting_tid)
+            await self._close_enablement_lane(generation, baseline, floor, promoting_tid)
             return
         await self._rearm_enablement_after_subfloor(generation, accuracy, floor, promoting_tid)
 
     async def _close_enablement_lane(
         self,
         generation: int,
-        accuracy: Any,
+        baseline: MeasuredBaseline,
         floor: float,
         promoting_tid: str,
     ) -> None:
@@ -299,13 +301,13 @@ class BaselinePromotionMixin:
                 generation=generation,
                 promoted=True,
                 task_id=str(promoting_tid or ""),
-                accuracy=accuracy,
+                accuracy=baseline.accuracy,
                 accuracy_floor=floor,
             ),
         )
         # This promote is the lane's terminal: the KEEP that preceded it was
         # provisional, so the round that landed it did not close the lane.
-        await self._coord.enablement_lane.close_booted(reason="revalidation promoted")
+        await self._coord.enablement_lane.close_booted(reason="revalidation promoted", baseline=baseline)
 
     async def _rearm_enablement_after_subfloor(
         self,
