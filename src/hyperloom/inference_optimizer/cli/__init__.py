@@ -972,7 +972,7 @@ async def _run_session(args: argparse.Namespace) -> SessionEnd:
         await _close_optimize_run(coordinator, session_lock, session_dir, stop_reason)
 
     _reconcile_crash_count(coordinator.shared_state, session_dir)
-    return SessionEnd(session_dir, coordinator.shared_state, stop_reason or coordinator.stop_classification)
+    return SessionEnd(session_dir, coordinator.shared_state, stop_reason)
 
 
 async def _run_optimize(args: argparse.Namespace) -> int:

@@ -3,15 +3,10 @@
 
 """``hyperloom enablement``: establish a model's baseline, repair it when it cannot be established, and stop.
 
-The command runs the session ``hyperloom optimize`` runs, with both optimization phases, the warm replay, the
-research scout, the static recon, the recipe KB and the closing concurrency sweep switched off, so the session is a
-baseline and, when that fails to boot or misses its accuracy floor, the enablement lane. It takes a subset of the
-``optimize`` flags under their ``optimize`` meaning and refuses the rest. Every run that reaches its end leaves the
-handover directory (:mod:`hyperloom.contracts.enablement_handover`), and the exit code is read from that handover's
-verdict.
-
-The Coordinator still drives the session: ``hyperloom optimize --enablement`` stays the same lane inside an
-optimization session, and this command retires its use of the Coordinator when the lane gets a driver of its own.
+The command runs the session ``hyperloom optimize`` runs with its optimization switched off
+(:data:`FIXED_OPTIMIZE_ARGV`), and takes a subset of the ``optimize`` flags under their ``optimize`` meaning. A
+session that froze its base launch leaves the handover directory
+(:mod:`hyperloom.contracts.enablement_handover`), and the exit code is read from that handover's verdict.
 """
 
 from __future__ import annotations
@@ -22,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
-from hyperloom.contracts.enablement_handover import ORIGIN_NONE, Handover, HandoverError, read_handover
+from hyperloom.contracts.enablement_handover import ORIGIN_NONE, Handover, read_handover
 from hyperloom.inference_optimizer.breakdown.stop_reasons import SUPERVISOR_RESTART_REASON
 from hyperloom.inference_optimizer.cli import SessionEnd, optimize_args, run_session, settle_process_environment
 from hyperloom.inference_optimizer.cli.parser import (
@@ -31,7 +26,7 @@ from hyperloom.inference_optimizer.cli.parser import (
     add_verbose_argument,
 )
 
-from .handover.writer import HandoverNotWritten, write_session_handover
+from .handover.writer import write_session_handover
 from .lane import host_admits_enablement
 
 #: The handover says the combo is enabled.
@@ -140,7 +135,7 @@ def _handover_of(end: SessionEnd) -> tuple[Path, Handover]:
     """The handover the session left, written now when its lane wrote none.
 
     Raises:
-        HandoverNotWritten, HandoverError, OSError, ValueError: The session has no handover and none can be written.
+        OSError, ValueError: The session has no handover and none can be written, or the one it has cannot be read.
     """
     recorded = end.state.enablement.handover_dir
     directory = end.session_dir / recorded if recorded else write_session_handover(end.session_dir, end.state)
@@ -176,7 +171,7 @@ def conclude(end: SessionEnd) -> int:
         return EXIT_NOT_ENABLED
     try:
         directory, handover = _handover_of(end)
-    except (HandoverNotWritten, HandoverError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: the session left no handover: {exc}", file=sys.stderr)
         print(f"Session           : {end.session_dir} (stop_reason={end.stop_reason})", file=sys.stderr)
         return EXIT_NOT_ENABLED

@@ -295,14 +295,13 @@ def write_session_handover(session_dir: Path, state: Any) -> Path:
     enablement: EnablementRound = state.enablement
     if enablement.handover_error:
         raise HandoverNotWritten(f"the lane ended and wrote no handover: {enablement.handover_error}")
-    throughput = float(state.baseline_tput or 0.0)
-    if enablement.origin or outcome_status(str(state.stop_reason or ""), throughput) != "completed":
+    if enablement.origin or outcome_status(state.stop_reason, state.baseline_tput) != "completed":
         origin = (enablement.origin or enablement_event.ORIGIN_BOOT) if enablement.triggered else ORIGIN_NONE
-        return write_stopped_handover(session_dir, state, LaneEnd(origin, str(state.stop_reason or "")))
+        return write_stopped_handover(session_dir, state, LaneEnd(origin, state.stop_reason))
     baseline = MeasuredBaseline(
-        run_dir=str(state.last_baseline.get("workspace") or ""),
-        throughput=throughput,
-        accuracy=float(state.baseline_accuracy) if state.baseline_accuracy else None,
+        run_dir=state.last_baseline.get("workspace") or "",
+        throughput=state.baseline_tput,
+        accuracy=state.baseline_accuracy or None,
     )
     # A lane that repaired this baseline closed on it and left its own handover, so nothing was repaired here.
     return write_enabled_handover(session_dir, state, baseline, LaneEnd(origin=ORIGIN_NONE))
