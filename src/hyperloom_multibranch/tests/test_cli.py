@@ -3526,6 +3526,26 @@ def test_a_sweep_spec_naming_no_closed_multibranch_session_is_refused(
         cli._hosted_sweep(host, _sweep_spec(tmp_path / "nothing"))  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "left",
+    [lambda layout: layout.report.unlink(), lambda layout: _report(layout, exports_status="pending")],
+    ids=["no report", "killed while CLOSE exported"],
+)
+def test_conc_sweep_refuses_a_session_whose_close_did_not_end(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], left: Callable[[SessionLayout], None]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    left(layout)
+    before = _tree(layout.root)
+
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["conc-sweep", str(layout.root)])
+
+    assert refused.value.code == cli.EXIT_USAGE
+    assert "holds no closed multi-branch session; finish it with final-only first" in capsys.readouterr().err
+    assert _tree(layout.root) == before
+
+
 def test_a_sweep_spec_whose_tp_is_not_the_sessions_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout = _ended_before_final(tmp_path / "session")
     host = _sweep_host(tmp_path, monkeypatch)

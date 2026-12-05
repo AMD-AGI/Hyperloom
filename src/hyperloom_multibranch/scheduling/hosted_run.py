@@ -93,6 +93,7 @@ from hyperloom_multibranch.scheduling.budget import (
     MB_SECONDS_PER_HOUR,
     FinalWork,
 )
+from hyperloom_multibranch.scheduling.close import session_closed
 from hyperloom_multibranch.scheduling.final import sweep_unfinished
 from hyperloom.orchestrator.conc_sweep.report import read_summary
 from hyperloom_multibranch.scheduling.launch_isolation import launch_isolation
@@ -625,8 +626,8 @@ class EarlierSession:
     """The session an earlier start of the run began: ``finish``, which a restart resumes or finishes
     (:func:`hosted_restart_leg`), when it got through PRELUDE; ``left``, which a restart closes before it starts the
     spec's session again, when it committed its root and ended before its baseline was recorded without closing, or was
-    closed by such a restart; ``closed``, the directory of one that closed on its own before its baseline was
-    recorded, which ended the run; ``sweep``, one that got through PRELUDE and CLOSE and whose conc sweep did not run
+    closed by such a restart; ``closed``, the directory of one that reported its stop on its own before its
+    baseline was recorded, which ended the run; ``sweep``, one that got through PRELUDE and CLOSE and whose conc sweep did not run
     its course, which a restart sweeps again; none of them when there was none or it committed no root, and so started
     no test."""
 
@@ -823,7 +824,7 @@ def swept_session(spec: CampaignSpec) -> SessionLayout:
     if not resolved.is_relative_to(root) or resolved == root:
         raise HostedRefused(f"conc_sweep.session_dir {named} is not below the run's workspace {root}")
     layout = SessionLayout(resolved)
-    if not (layout.manifest.is_file() and layout.report.is_file()):
+    if not (layout.manifest.is_file() and session_closed(layout)):
         raise HostedRefused(f"conc_sweep.session_dir {named} holds no closed multi-branch session")
     return layout
 
