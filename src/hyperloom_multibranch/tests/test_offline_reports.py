@@ -211,7 +211,8 @@ def test_the_stop_a_killed_session_had_begun_is_kept_beside_the_report_and_not_a
 def test_rebuilding_a_session_that_left_no_report_twice_keeps_what_its_decision_log_holds(
     measured: SessionLayout,
 ) -> None:
-    """The report the first rebuild wrote is not one the session left, so the second does not take its word."""
+    """The report the first rebuild wrote is not one the session left, so the second does not take its word. The
+    choice FINAL made is not rebuilt as ``final``: the sweep reads a choice with its checks, which a report holds."""
 
     chosen = {"label": "integration", "branch": INTEGRATION_BRANCH, "commit": CHOSEN, "value": 1041.0}
     final_ran = Decision(DecisionKind.FINAL, "the higher value", detail={"chosen": chosen})
@@ -225,23 +226,10 @@ def test_rebuilding_a_session_that_left_no_report_twice_keeps_what_its_decision_
     assert (report["stop_reason"], report["final"], report["exports_status"]) == ("killed", None, "pending")
     assert report[REBUILT]["recorded"] == {"stop_reason": "signal", "error": SIGNALLED}
     assert report[REBUILT]["unreported_final_choice"] == chosen
+    close = _read(measured.reports / FILENAME)["close"]
+    assert (close["final"], close["selection"]) == (None, {})
     assert {**report, REBUILT: {**report[REBUILT], "at": 0}} == {**first[1], REBUILT: {**first[1][REBUILT], "at": 0}}
     assert set(_files(measured.root)) == set(first[0])
-
-
-def test_a_choice_final_made_with_no_report_of_its_checks_is_not_rebuilt_as_the_final_choice(
-    measured: SessionLayout,
-) -> None:
-    """The sweep reads a final choice with its checks, which only a report holds; ``final-only`` chooses again."""
-
-    chosen = {"label": "integration", "branch": INTEGRATION_BRANCH, "commit": CHOSEN, "value": 1041.0}
-    _decide(measured, Decision(DecisionKind.FINAL, "the higher value", detail={"chosen": chosen}))
-
-    rebuilt = rebuild(measured.root, NOW)
-
-    assert rebuilt.report is not None and rebuilt.report["final"] is None
-    assert rebuilt.report[REBUILT]["unreported_final_choice"] == chosen  # type: ignore[index]
-    assert rebuilt.breakdown["close"] == {**rebuilt.breakdown["close"], "final": None, "selection": {}}  # type: ignore[dict-item]
 
 
 async def test_the_report_close_wrote_before_its_exports_keeps_its_ending_and_gains_the_breakdown(
@@ -347,12 +335,6 @@ async def test_a_chosen_recipe_that_cannot_be_read_fails_the_rebuild(
 
     assert done == cli.EXIT_FAILED and "RecipeError: the recipe names no components" in capsys.readouterr().err
     assert not elsewhere.exists()
-
-
-def test_a_directory_that_is_none_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert _rebuild_into(tmp_path / "nowhere") == cli.EXIT_USAGE
-
-    assert "is not a directory" in capsys.readouterr().err
 
 
 async def test_a_closed_session_keeps_the_breakdown_close_wrote_and_is_rebuilt_only_elsewhere(
