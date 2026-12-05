@@ -61,9 +61,9 @@ from hyperloom_multibranch.scheduling.tests.test_close import (
     _this_process,
     layout,
 )
-from hyperloom_multibranch.tests.test_cli import _ended_before_final
+from hyperloom_multibranch.tests.test_cli import _ended_before_final, eight_cards
 
-__all__ = ["final", "layout"]
+__all__ = ["eight_cards", "final", "layout"]
 
 SIGNALLED = "stopped by signal 15"
 #: When the scheduler of these sessions recorded its decisions.
@@ -131,10 +131,12 @@ async def test_close_and_the_rebuild_build_the_same_breakdown_but_for_the_export
 
     rebuilt = (await asyncio.to_thread(rebuild, layout.root, NOW)).breakdown
 
-    assert rebuilt.pop("exported_at_utc") and by_close.pop("exported_at_utc")
+    exported, exported_by_close = rebuilt.pop("exported_at_utc"), by_close.pop("exported_at_utc")
+    assert exported and exported_by_close
     close, closed = rebuilt.pop("close"), by_close.pop("close")
     assert json.loads(json.dumps(rebuilt)) == by_close
-    assert close.pop("kb_write_back") == {**closed.pop("kb_write_back"), "status": SKIPPED, "reason": NOT_MADE}
+    write_back, written_back = close.pop("kb_write_back"), closed.pop("kb_write_back")
+    assert write_back == {**written_back, "status": SKIPPED, "reason": NOT_MADE}
     steps, made = close.pop("knowledge"), closed.pop("knowledge")
     assert steps.keys() == made.keys()
     assert {(step["status"], step["reason"]) for step in steps.values()} == {(SKIPPED, NOT_MADE)}
