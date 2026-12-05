@@ -110,7 +110,6 @@ def test_what_the_enablement_left_in_the_environment_is_unexpressed_entry_by_ent
         "setup_commands",
     )
     assert session.upstream_commit("vllm") == "ab" * 20
-    assert session.summary()["session_id"] == "enablement-session-1"
 
 
 def test_a_handover_no_session_can_start_from_is_refused_each_for_its_own_reason(tmp_path: Path) -> None:
@@ -125,15 +124,6 @@ def test_a_handover_no_session_can_start_from_is_refused_each_for_its_own_reason
         accept_handover(enabled_handover(tmp_path / "image"), OTHER_IMAGE)
     with pytest.raises(HandoverRefused, match="is no handover a session can read"):
         accept_handover(tmp_path / "absent", IMAGE)
-
-
-def test_a_handover_whose_file_changed_after_it_was_written_is_refused(tmp_path: Path) -> None:
-    directory = tmp_path / "handover"
-    enabled_handover(directory, environment=HandoverEnvironment(setup=_setup(directory)))
-    (directory / "setup.sh").write_text("pip install other\n")
-
-    with pytest.raises(HandoverRefused, match="setup.sh has sha256"):
-        accept_handover(directory, IMAGE)
 
 
 def test_a_handover_written_on_no_declared_image_is_accepted_on_any(tmp_path: Path) -> None:

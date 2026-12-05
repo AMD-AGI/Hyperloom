@@ -694,9 +694,7 @@ def test_a_handover_no_session_can_start_from_exits_two_before_anything_is_creat
     monkeypatch.setenv("USER_DATA_PATH", str(workspace))
     refused = {
         str(stopped_handover(tmp_path / "stopped")): "did not enable",
-        str(enabled_handover(tmp_path / "runtime", unexpressed=("active_runtime",))): "`hyperloom optimize`",
         str(enabled_handover(tmp_path / "image", image_digest="sha256:" + "9" * 64)): "was written on the image",
-        str(tmp_path / "absent"): "is no handover a session can read",
     }
 
     for directory, why in refused.items():

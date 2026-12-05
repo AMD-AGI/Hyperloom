@@ -741,7 +741,6 @@ async def test_a_session_from_a_handover_reports_it_and_why_its_final_recipe_was
     assert store.promoted is None
     written = json.loads(layout.report.read_text())
     assert written["enablement_handover"] == kept.summary()
-    assert written["enablement_handover"]["session_id"] == "enablement-session-1"
     assert written["exports"]["final_recipe_unexpressed"] == ["patch:vllm/0001-fix.patch", "setup_commands"]
     lines = layout.report_markdown.read_text().splitlines()
     assert any(

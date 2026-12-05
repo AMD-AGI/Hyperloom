@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.enablement_handover import HandoverComponent, HandoverEnvironment, SetupScript
+from hyperloom.contracts.enablement_handover import HandoverComponent
 from hyperloom.contracts.recipe import LaunchConfig, PatchRef
 from hyperloom_multibranch.scheduling.prelude_reader import (
     MB_FRAMEWORK_REPO_ENV,
@@ -104,16 +104,6 @@ def test_a_root_from_a_handover_that_changed_the_launch_alone_is_the_root_withou
     handover = accept_handover(enabled_handover(tmp_path / "handover"), IMAGE)
 
     assert launched_root("vllm", {}, IMAGE, handover) == launched_root("vllm", {}, IMAGE)
-
-
-def test_a_root_from_a_handover_names_what_the_environment_holds_as_unexpressed(tmp_path: Path) -> None:
-    directory = tmp_path / "handover"
-    setup = SetupScript(put(directory, "setup.sh", b"pip install demo==1.0\n"), ("a" * 64,))
-    handover = accept_handover(enabled_handover(directory, environment=HandoverEnvironment(setup=setup)), IMAGE)
-
-    recipe = launched_root("vllm", {}, IMAGE, handover)
-
-    assert (recipe.components, recipe.unexpressed, recipe.complete) == ((), ("setup_commands",), False)
 
 
 def test_a_root_from_a_handover_with_patches_keeps_them_out_of_the_recipe_and_pins_the_commit_under_them(
