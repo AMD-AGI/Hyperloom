@@ -173,7 +173,7 @@ not carry, in the vocabulary a recipe's `unexpressed` uses:
 
 | Entry | Meaning |
 |-------|---------|
-| `patch:<file>` | A kept patch that no component's layout places, that spans two components, or that the round archive does not hold. |
+| `patch:<file>` | A kept patch that no component's layout places, that spans two components, that changes a file of its component the handover cannot carry as text (a binary change, a compiled file, a rename that leaves the component), or that the round archive does not hold. |
 | `setup_commands:<sha256>` | A setup command that is no plain package installation, or that holds a credential; the command is not written anywhere in the handover. |
 | `kept_artifacts:<target>` | An installed file the round archive holds no copy of (over the 2 MB archive limit). |
 | `active_runtime` | The repair provisioned another framework runtime beside the image's, or a targeted native build succeeded. |
@@ -188,9 +188,10 @@ enable the combo leaves `handover.json` alone, with its identity and verdict.
 
 The lane's verdict does not depend on the handover. `enablement.handover_dir`
 in `state.json` names the directory once it is written; when it cannot be
-written (the baseline round left no `launch.json`, or the measured launch
-holds a credential outside its environment), `enablement.handover_error` says
-why and the session carries on.
+written (the baseline round left no `launch.json`, the measured launch
+holds a credential outside its environment, or `base_launch.json` is no longer
+the one the session froze), `enablement.handover_error` says why and the
+session carries on.
 
 Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
