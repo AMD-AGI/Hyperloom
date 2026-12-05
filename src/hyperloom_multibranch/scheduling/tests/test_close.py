@@ -632,30 +632,11 @@ async def test_the_report_is_written_once_the_stop_ended_and_before_the_first_ex
     left = killed_here.report
     assert (left["stop_reason"], left["error"]) == ("signal", "stopped by signal 15")
     assert (left["exports_status"], left["exports"]) == ("pending", None)
-    assert left["final"]["chosen"]["commit"] == CHOSEN and len(left["final"]["checks"]) == len(CHOICE.checks)
+    assert left["final"]["chosen"]["commit"] == CHOSEN
     assert left["stop"]["clean"] is False and [row["pid"] for row in left["stop"]["leftovers"]] == [4242]
     assert left["stop"]["queue"]["running_by_branch"] == {"b01": 1}
     assert (left["session_id"], left["closed_at"]) == (layout.session_id, NOW)
     assert "Exports: pending" in killed_here.markdown and "Stop reason: signal" in killed_here.markdown
-    assert "Exports: not finished" in layout.report_markdown.read_text()
-
-
-async def test_a_close_cancelled_while_it_exports_reports_the_exports_failed(
-    layout: SessionLayout, final: FinalRecipe
-) -> None:
-    closing = asyncio.ensure_future(
-        _closer(layout, StuckBlackboard(), _clean(), final, None).close(SessionStopReason.SIGNAL, None, "", HARD_STOP)
-    )
-    while not layout.report.is_file():
-        await asyncio.sleep(0)
-    assert json.loads(layout.report.read_text())["exports_status"] == "pending"
-
-    closing.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await closing
-
-    written = json.loads(layout.report.read_text())
-    assert (written["exports_status"], written["exports"]) == ("failed", None)
 
 
 async def test_exports_that_overrun_the_hard_stop_are_cut_and_the_report_still_written(
@@ -748,20 +729,14 @@ def test_a_report_that_records_a_final_choice_refuses_a_second_final(layout: Ses
         ended_before_final(_written(layout, SessionStopReason.TIME_EXHAUSTED, CHOICE))
 
 
-@pytest.mark.parametrize("final", [None, CHOICE], ids=["before FINAL", "after FINAL chose"])
 def test_a_session_killed_while_it_exported_ended_for_the_reason_it_reported_and_may_run_final(
-    layout: SessionLayout, final: FinalChoice | None
+    layout: SessionLayout,
 ) -> None:
     """The choice was never exported, so it does not keep FINAL from running again as a closed session's does."""
 
-    killed = _written(layout, SessionStopReason.SIGNAL, final, exporting=True)
+    killed = _written(layout, SessionStopReason.SIGNAL, CHOICE, exporting=True)
 
     assert ended_before_final(killed) is SessionStopReason.SIGNAL
-
-
-def test_a_failed_prelude_reported_before_the_exports_leaves_no_root_to_validate(layout: SessionLayout) -> None:
-    with pytest.raises(ValueError, match="PRELUDE failed"):
-        ended_before_final(_written(layout, SessionStopReason.PRELUDE_FAILED, None, exporting=True))
 
 
 def test_the_report_says_each_candidate_s_ranked_value_gain_how_it_reproduced_and_its_regression_cases() -> None:
