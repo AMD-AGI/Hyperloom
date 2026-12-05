@@ -35,6 +35,9 @@ _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "hosted": ("hyperloom.hosted.entry", (), "Run a campaign that a hosting platform handed over ('hosted run')"),
 }
 
+#: The console script of the multi-branch package, which this module runs and never imports: hosted code is not
+#: importable from here.
+_MULTIBRANCH_COMMAND = "hyperloom-multibranch"
 #: The ``hyperloom-multibranch`` command that rebuilds a multi-branch session's breakdown from its directory.
 _MULTIBRANCH_REBUILD = "rebuild-reports"
 
@@ -111,16 +114,15 @@ def _names_no_optimize_session(argv: list[str]) -> bool:
 
 def _run_multibranch(argv: list[str]) -> int:
     """Run ``hyperloom-multibranch`` with ``argv`` and return its exit code; 2 when it is not installed."""
-    from hyperloom.hosted.entry import MULTIBRANCH_COMMAND
 
-    if shutil.which(MULTIBRANCH_COMMAND) is None:
+    if shutil.which(_MULTIBRANCH_COMMAND) is None:
         print(
             f"ERROR: the directory holds no hyperloom optimize session, and a multi-branch session's breakdown needs"
-            f" the {MULTIBRANCH_COMMAND} command, which is not installed",
+            f" the {_MULTIBRANCH_COMMAND} command, which is not installed",
             file=sys.stderr,
         )
         return 2
-    return subprocess.run([MULTIBRANCH_COMMAND, *argv], check=False).returncode
+    return subprocess.run([_MULTIBRANCH_COMMAND, *argv], check=False).returncode
 
 
 def _dispatch(command: str, rest: list[str]) -> int:
