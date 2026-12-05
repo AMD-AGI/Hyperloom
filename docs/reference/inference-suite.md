@@ -77,6 +77,19 @@ lacks. To run on such a commit, resolve the base where its code was run and hand
 the session the frozen `base_launch.json` as `--reference-script`
 (`hyperloom-multibranch run` takes it the same way).
 
+`hyperloom-multibranch run` also takes an operator's layer on the base, `--server-args` and `--extra-env` (a hosted
+run's `launch.server_args` and `launch.extra_env`), and folds it in before the base is frozen, so it is part of the
+frozen base and not the round's operator layer of [Launch layers](#launch-layers): a flag of it replaces the resolved
+launch's flag of the same name, kept once, and the rest are appended; a variable replaces the launch's. Each of the
+`source_launches` takes the same flags and the variables that name no credential, so a point seeded at any
+concurrency carries them. `source` still names where the launch came from, `warnings` gains a line that names the
+layer (a credential by name only), and the digest is that of the launch with the layer. A credential-named variable is
+recorded as its sha256, as a script's export is. The layer may not set the topology, what the runner owns or, under a
+golden layer, what golden owns; [the run guide](../how-to/run-multibranch.md#options-of-run) lists each refusal and its
+exit code. Given with a `base_launch.json` as `--reference-script`, the layer is folded over that record too, and the
+session's base then has another digest than the record. `hyperloom optimize` keeps its own `--server-args` and
+`--extra-env` out of the base: its rounds add them as the operator's layer.
+
 A launch script is read, never run. It must start one server of the session's
 framework, on a line that is not a comment, and fix every flag in its own text: a
 second server, a flag whose value names a shell variable, or a

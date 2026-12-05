@@ -8,19 +8,23 @@ Every inference_suite round refuses a session that froze no base launch
 ``hyperloom optimize`` does (:func:`~hyperloom.inference_optimizer.cli.base_launch.resolve_server_base`) for its
 workload, on the cards one test runs on, InferenceX read at the operator's commit when one is given; a session that
 froze one, a resumed one, keeps it. The operator's ``--reference-script`` is the base as it is for ``hyperloom
-optimize``: a base launch record is frozen without reading any recipe source. The session's component agents are served
+optimize``: a base launch record is frozen without reading any recipe source. What the operator's ``--server-args`` and
+``--extra-env`` add is laid over the resolved base, whichever source gave it, before it is frozen, so the frozen record
+and its digest carry it and a resumed session needs neither again. The session's component agents are served
 the frozen base, the one the gate measures on, unless the operator gave them a launch file (:func:`served_launch`). The
 workload fixes the topology every test is sized by, so a base on another one is refused.
 """
 
 from __future__ import annotations
 
+import os
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom_multibranch.scheduling.peers import PeersUnavailable
-from hyperloom_multibranch.scheduling.settings import Workload
+from hyperloom_multibranch.scheduling.settings import OperatorLaunch, Workload
 from inference_suite.contracts import BaseLaunchError
 from inference_suite.contracts import Workload as LaunchWorkload
 
@@ -30,12 +34,17 @@ if TYPE_CHECKING:
 
 
 def freeze_session_base(
-    toolbox: Path, workload: Workload, reference_script: str, inferencex_commit: str = ""
+    toolbox: Path,
+    workload: Workload,
+    reference_script: str,
+    inferencex_commit: str = "",
+    operator_launch: OperatorLaunch = OperatorLaunch(),
 ) -> FrozenBase:
     """Freeze the base launch of a session of ``workload`` in ``toolbox`` unless it froze one, resolved from the
     operator's ``reference_script`` when one is given (``""`` for none), else from InferenceX at ``inferencex_commit``
-    (``""`` for the head of its ``main``), and return the frozen one; raises :class:`PeersUnavailable` when the frozen
-    one is not what the session recorded, or none can be resolved."""
+    (``""`` for the head of its ``main``), under ``operator_launch``, and return the frozen one; raises
+    :class:`PeersUnavailable` when the frozen one is not what the session recorded, none can be resolved, or
+    ``operator_launch`` sets what the resolved base's runner or golden layer owns."""
 
     from hyperloom.inference_optimizer.cli.base_launch import BaseLaunchUnresolved, resolve_server_base
     from hyperloom.orchestrator.state.base_launch import BaseLaunchMismatch, freeze_base, frozen_base
@@ -47,7 +56,12 @@ def freeze_session_base(
     except (BaseLaunchMismatch, BaseLaunchError) as exc:
         raise PeersUnavailable(f"the session's frozen base launch cannot be read: {exc}") from exc
     try:
-        base = resolve_server_base(_session_launch(workload, reference_script, inferencex_commit))
+        launch = replace(
+            _session_launch(workload, reference_script, inferencex_commit),
+            server_args=operator_launch.server_args,
+            extra_env={**operator_launch.env, **{name: os.environ[name] for name in operator_launch.credentials}},
+        )
+        base = resolve_server_base(launch)
     except BaseLaunchUnresolved as exc:
         raise PeersUnavailable(str(exc)) from exc
     return freeze_base(toolbox, base)

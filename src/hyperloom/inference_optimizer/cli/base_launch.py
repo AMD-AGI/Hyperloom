@@ -19,14 +19,14 @@ import argparse
 import dataclasses
 import os
 import sys
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
 
 from hyperloom_common import gpu_card
 from hyperloom.common.agentx_workload import is_mlperf_backend
-from hyperloom.common.env_safety import BLOCKED_EXTERNAL_ENV_NAMES, is_credential_name
+from hyperloom.common.env_safety import is_blocked_launch_env
 from hyperloom.common.launch_credentials import credentials_in_the_clear, redact_credential_env
 from hyperloom.common.model_paths import hf_repo_id
 from hyperloom.common.perf_metric import is_agentx_mode
@@ -49,6 +49,7 @@ from inference_suite.contracts import BaseLaunch, BaseLaunchError, LaunchModel, 
 from ..framework_paths import operator_benchmark_script
 from ..framework_registry import is_scriptable
 from ..model_config_utils import load_model_config_dict
+from ..operator_layer import OperatorLayerRefused, with_operator_layer
 from ..session.base_launch import write_base_launch
 from .multi_node import _resolve_gpus_per_node
 
@@ -77,8 +78,10 @@ class SessionLaunch:
     """What a session's base launch is resolved for: the model it serves (a path or a hub id) and the name recipes are
     asked for it by when it was given one, the framework, the target board, the workload and its concurrencies, the
     GPUs the launch may span, the TP and EP the operator fixed (``None`` leaves them to the source), a fixed workload's
-    sequence shape, the operator's launch file (``""`` for none), and the commit InferenceX is read at (``""`` for the
-    head of its ``main``)."""
+    sequence shape, the operator's launch file (``""`` for none), the commit InferenceX is read at (``""`` for the
+    head of its ``main``), and the server flags and environment the operator lays over the resolved launch
+    (:mod:`~hyperloom.inference_optimizer.operator_layer`; nothing for ``hyperloom optimize``, whose rounds add its
+    own)."""
 
     model: str
     framework: str
@@ -93,6 +96,8 @@ class SessionLaunch:
     model_display_name: str = ""
     reference: str = ""
     inferencex_commit: str = ""
+    server_args: str = ""
+    extra_env: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def model_path(self) -> str | None:
@@ -181,7 +186,7 @@ def _refused_env(base: BaseLaunch) -> list[str]:
     """The env names of ``base`` no launch may take from a source: a loader, a path, a traffic route or a workload key.
     A credential among them is frozen as its sha256 and filled by the runner, so it is not one."""
     layers = {**base.env, **(base.golden_al.env if base.golden_al is not None else {})}
-    return [f"env {name}" for name in layers if name in BLOCKED_EXTERNAL_ENV_NAMES and not is_credential_name(name)]
+    return [f"env {name}" for name in layers if is_blocked_launch_env(name)]
 
 
 def _frozen_form(base: BaseLaunch) -> BaseLaunch:
@@ -236,14 +241,14 @@ def _apply_qwen35_rocm_model_default(base: BaseLaunch) -> BaseLaunch:
 
 def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
     """The base launch of a server session: the operator's launch file when it names one, else the first recipe source
-    that serves it, else, for a fixed workload with InferenceX unpinned, the default table; its credential-named env
-    frozen as sha256s.
+    that serves it, else, for a fixed workload with InferenceX unpinned, the default table; under the operator's
+    layer when the session has one, its credential-named env frozen as sha256s.
 
     Raises:
         BaseLaunchUnresolved: The launch file cannot serve as the base, the query is malformed, the InferenceX commit
             is refused, no source and no default serves the session (an AgentX session, or one under a pinned
-            InferenceX, has no default), or the base holds a credential outside its env or an env no launch may take
-            from a source.
+            InferenceX, has no default), the operator's layer sets what the base's runner or golden layer owns, or
+            the base holds a credential outside its env or an env no launch may take from a source.
     """
     try:
         query = launch.query()
@@ -257,6 +262,10 @@ def resolve_server_base(launch: SessionLaunch) -> BaseLaunch:
     base = dataclasses.replace(found, model=dataclasses.replace(found.model, path=launch.model_path))
     if user_file is None:
         base = _apply_qwen35_rocm_model_default(base)
+    try:
+        base = with_operator_layer(base, launch.server_args, launch.extra_env)
+    except (OperatorLayerRefused, BaseLaunchError) as exc:
+        raise BaseLaunchUnresolved(f"the operator's layer cannot be laid over the base launch: {exc}") from exc
     return _frozen_form(base)
 
 

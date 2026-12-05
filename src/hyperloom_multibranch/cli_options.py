@@ -17,6 +17,9 @@ from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_EP
 from hyperloom.common.concurrencies import parse_concurrencies
+from hyperloom.common.env_safety import is_credential_name
+from hyperloom.inference_optimizer.server_limits import validate_explicit_limits
+from hyperloom.inference_optimizer.operator_layer import operator_env, operator_server_args
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
 from hyperloom_multibranch.rulegate.agentx import AgentXObjective
@@ -34,6 +37,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorLaunch,
     PlaybookMode,
     RunSettings,
     Workload,
@@ -107,6 +111,7 @@ def _add_run_options(run: argparse.ArgumentParser) -> None:
     resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     _add_workload_options(run)
+    _add_base_launch_options(run)
     _add_budget_options(run)
     _add_specialist_input_options(run)
     _add_concurrency_options(run)
@@ -175,6 +180,11 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
         default=KernelOptimizer.FORGE.value,
         help="Kernel optimizer the session's recipes are scoped to.",
     )
+
+
+def _add_base_launch_options(run: argparse.ArgumentParser) -> None:
+    """Where the session's base launch comes from, and what the operator lays over it."""
+
     run.add_argument(
         "--reference-script",
         dest="reference_script",
@@ -187,6 +197,32 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
             " (examples/multibranch-agent-launch). It wins over every recipe source; omitted, the base comes from"
             " InferenceX, then the framework's cookbook, then the default table. Every component agent is"
             " served the frozen base. Not the --reference directories the specialists read."
+        ),
+    )
+    run.add_argument(
+        "--server-args",
+        dest="server_args",
+        default="",
+        metavar="FLAGS",
+        help=(
+            "Server flags laid over the session's base launch, whichever source or --reference-script gave it, before"
+            " it is frozen: a flag the base already sets takes this value, the rest are appended. Refused: shell"
+            " syntax, a credential's value, a topology flag (--tp and --ep set it), a flag the runner or the base's"
+            " golden layer owns, and for vLLM a --max-model-len above the model's context or a"
+            " --gpu-memory-utilization outside (0, 1]. A single flag is written --server-args=--flag. A resumed"
+            " session keeps its frozen base."
+        ),
+    )
+    run.add_argument(
+        "--extra-env",
+        dest="extra_env",
+        action=REPEATABLE,
+        metavar="NAME=VALUE",
+        help=(
+            "A variable of the server's environment laid over the session's base launch before it is frozen, in place"
+            " of the base's value of that name; repeatable. It reaches the server only, not this process. A"
+            " credential-named one must be exported to this process with the same value: the base and the manifest"
+            " record its sha256 and its name, never the value."
         ),
     )
     run.add_argument(
@@ -586,6 +622,28 @@ def _reference_script(path: Path | None, framework: str) -> str:
     return str(path.absolute())
 
 
+def _operator_launch(args: argparse.Namespace, model: str) -> OperatorLaunch:
+    """What ``--server-args`` and ``--extra-env`` lay over the base of a session serving ``model``; refused for what
+    their words alone show no base may take, a vLLM limit the model does not allow, or a credential this process's
+    environment does not hold with the value given."""
+
+    server_args = operator_server_args(args.framework, args.server_args)
+    try:
+        validate_explicit_limits(args.framework, server_args, resolve_serving_model_path(model))
+    except ValueError as exc:
+        raise ValueError(f"--server-args: {exc}") from exc
+    env = operator_env(args.extra_env or [])
+    credentials = tuple(sorted(name for name in env if is_credential_name(name)))
+    unheld = [name for name in credentials if os.environ.get(name) != env[name]]
+    if unheld:
+        raise ValueError(
+            f"--extra-env {', '.join(unheld)} names a credential, which every round reads from the session's"
+            " environment: export it there with the same value"
+        )
+    plain = {name: value for name, value in env.items() if name not in credentials}
+    return OperatorLaunch(server_args, plain, credentials)
+
+
 def _stop_after_map(stop: bool, agents: list[str], directions: Path | None) -> bool:
     """Whether the session stops after its map; refused with no agent to map for, or a map already given."""
 
@@ -704,6 +762,7 @@ def settings_from(
         conc_sweep=args.enable_conc_sweep,
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
+        operator_launch=_operator_launch(args, workload.model),
     )
 
 

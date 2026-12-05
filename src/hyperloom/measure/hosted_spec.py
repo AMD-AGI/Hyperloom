@@ -61,8 +61,6 @@ PROCESS_ENV_WHITELIST = (
     "HYPERLOOM_PERF_METRIC",
     "HYPERLOOM_PERF_NOISE_PCT",
     "INFERENCE_OPTIMIZER_RUN_GRID_WARMUP",
-    "INFERENCE_OPTIMIZER_SERVER_ARGS",
-    "INFERENCE_OPTIMIZER_EXTRA_ENV",
 )
 #: What a request's attachments may hold in all, as blobs, and what one directory attachment may expand to.
 _MIB = 1024 * 1024

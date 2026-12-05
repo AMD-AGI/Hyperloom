@@ -50,7 +50,8 @@ from hyperloom_common.gpu_card import SESSION_CARD_ENV
 from hyperloom_common.bwrap import BwrapProbe
 from hyperloom_common.shared_storage import current_umask
 from hyperloom.common import agent_isolation, codex_session, visible_devices
-from hyperloom.common.env_safety import RunAs
+from hyperloom.common.env_safety import OPERATOR_EXTRA_ENV_VAR, RunAs
+from hyperloom.common.session_files import SERVER_ARGS_ENV
 from hyperloom_common.llm import llm_config
 from hyperloom_common.llm.llm_config import (
     AGENT_BACKEND_CLAUDE,
@@ -79,7 +80,7 @@ from hyperloom_multibranch.blackboard import LocalBlackboard
 from hyperloom_multibranch.contracts.blackboard import INTEGRATION_BRANCH, Role, Writer
 from hyperloom_multibranch.contracts.blackboard.records import BaselineRecord
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
-from hyperloom_multibranch.blackboard.codec import encode
+from hyperloom_multibranch.blackboard.codec import decode, encode
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.blackboard.rsi.archive import ARCHIVE_ENV
 from hyperloom_multibranch.scheduling.budget import (
@@ -125,6 +126,7 @@ from hyperloom_multibranch.scheduling.settings import (
     SHARE_MINUTES,
     InferenceXShape,
     KernelOptimizer,
+    OperatorLaunch,
     PlaybookMode,
     RunSettings,
     Workload,
@@ -658,6 +660,77 @@ def test_an_agent_launch_beside_a_reference_script_is_a_usage_error(tmp_path: Pa
         _settings(
             "--autonomous-agent", "/agents/component", "--reference-script", str(record), "--agent-launch", str(launch)
         )
+
+
+def test_server_args_and_extra_env_are_recorded_in_the_settings_the_manifest_holds() -> None:
+    settings = _settings(
+        "--server-args", "--kv-cache-dtype fp8_e4m3 --max-num-seqs=64",
+        "--extra-env", "SGLANG_USE_AITER=1", "--extra-env", "OPTS=a=b",
+    )  # fmt: skip
+
+    assert settings.operator_launch == OperatorLaunch(
+        "--kv-cache-dtype fp8_e4m3 --max-num-seqs=64", {"SGLANG_USE_AITER": "1", "OPTS": "a=b"}
+    )
+    assert decode(RunSettings, json.loads(json.dumps(encode(settings)))) == settings
+    assert _settings().operator_launch == OperatorLaunch()
+
+
+def test_a_credential_named_extra_env_is_recorded_by_name_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HF_TOKEN", "hf_operator_value")
+
+    settings = _settings("--extra-env", "HF_TOKEN=hf_operator_value", "--extra-env", "SGLANG_USE_AITER=1")
+
+    assert settings.operator_launch == OperatorLaunch("", {"SGLANG_USE_AITER": "1"}, ("HF_TOKEN",))
+    assert "hf_operator_value" not in json.dumps(encode(settings))
+
+
+@pytest.mark.parametrize(
+    ("options", "named"),
+    [
+        (["--server-args", "--tensor-parallel-size 4"], "--server-args sets --tensor-parallel-size, the topology"),
+        (["--server-args", "--max-model-len 8193"], "--server-args: vllm --max-model-len must satisfy 0 < value <= 8192"),
+        (["--extra-env", "LD_PRELOAD=/lib/hook.so"], "--extra-env sets LD_PRELOAD, which the session or the runner owns"),
+        (["--extra-env", "HF_TOKEN=hf_not_exported"], "--extra-env HF_TOKEN names a credential"),
+    ],
+    ids=["topology", "model-limit", "blocked-env", "unheld-credential"],
+)  # fmt: skip
+def test_a_server_arg_or_extra_env_no_base_may_take_exits_two_before_anything_is_created(
+    options: list[str],
+    named: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    workspace, model = tmp_path / "workspace", tmp_path / "model"
+    workspace.mkdir()
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"max_position_embeddings": 8192}))
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--model", str(model), *WORKLOAD_ARGS[2:], *options])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    error = capsys.readouterr().err
+    assert named in error and "hf_not_exported" not in error
+    assert not any(workspace.iterdir())
+
+
+@pytest.mark.parametrize("exported", [SERVER_ARGS_ENV, OPERATOR_EXTRA_ENV_VAR])
+def test_a_launch_exported_beside_the_frozen_base_exits_two_naming_the_options(
+    exported: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
+    monkeypatch.setenv(exported, "--enforce-eager")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", *WORKLOAD_ARGS])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    error = capsys.readouterr().err
+    assert exported in error and "--server-args" in error and "--extra-env" in error
+    assert not any(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(
@@ -1776,6 +1849,20 @@ def test_a_resume_takes_no_other_run_option(
     assert agent_cli == []
 
 
+@pytest.mark.usefixtures("ready_environment")
+def test_a_resume_under_an_exported_launch_exits_two_and_runs_nothing(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    layout = _ended_before_final(tmp_path / "session")
+    monkeypatch.setenv(SERVER_ARGS_ENV, "--enforce-eager")
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["run", "--resume", str(layout.root)])
+
+    assert exc.value.code == cli.EXIT_USAGE
+    assert SERVER_ARGS_ENV in capsys.readouterr().err and agent_cli == []
+
+
 def test_run_without_resume_still_requires_the_workload(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         cli.main(["run", "--model", "m"])
@@ -2209,18 +2296,20 @@ def test_a_hosted_spec_freezes_the_reference_script_it_names_with_its_environmen
 
 
 @pytest.mark.usefixtures("ready_environment")
-def test_a_hosted_spec_with_a_launch_section_ends_for_good_pointing_at_the_reference_script(
+def test_a_hosted_spec_with_a_launch_section_runs_the_session_run_would_with_those_options(
     host: Host, agent_cli: list[RunSettings]
 ) -> None:
-    host.spec(launch={"extra_env": {"AITER_BF16_FP8_MOE_BOUND": "0"}})
+    server_args = "--max-num-seqs=64 --kv-cache-dtype fp8_e4m3"
+    host.spec(launch={"server_args": server_args, "extra_env": {"AITER_BF16_FP8_MOE_BOUND": "0", "OPTS": "-a=b c"}})
+    on_the_command_line = _settings(
+        *SPEC_RUN_ARGS, "--server-args", server_args,
+        "--extra-env", "AITER_BF16_FP8_MOE_BOUND=0", "--extra-env", "OPTS=-a=b c",
+    )  # fmt: skip
 
-    assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
+    assert cli.main(["hosted", "run"]) == 0
 
-    document = host.exit_document()
-    assert "does not read launch.extra_env: give the base launch as multibranch.reference_script" in str(
-        document["error"]
-    )
-    assert agent_cli == [] and not any(host.workspace.iterdir())
+    assert agent_cli == [on_the_command_line]
+    assert on_the_command_line.operator_launch.env == {"AITER_BF16_FP8_MOE_BOUND": "0", "OPTS": "-a=b c"}
 
 
 def _no_recipe_source(*_: object) -> NoReturn:

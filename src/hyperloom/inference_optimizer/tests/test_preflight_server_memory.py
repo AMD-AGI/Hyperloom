@@ -187,20 +187,20 @@ def test_resume_limit_inputs_match_restoration(tmp_path, monkeypatch, recorded_a
     (session_dir / "state.json").write_text(json.dumps(state))
     args = cli._build_parser().parse_args(["optimize", "--resume-from", str(session_dir), *argv])
     captured = Mock()
-    monkeypatch.setattr(preflight, "validate_server_args", captured)
+    monkeypatch.setattr(preflight, "validate_explicit_limits", captured)
     with patch.dict(os.environ, MAX_MODEL_LEN="8193", HL_MODEL_BASE=str(tmp_path / "shell")):
         original_env = dict(os.environ)
         original_args = vars(args).copy()
         preflight._validate_explicit_server_limits(args)
         assert dict(os.environ) == original_env
         assert vars(args) == original_args
-        effective = captured.call_args.args[0]
+        _, server_args, model_path, context = captured.call_args.args
         pins = parse_operator_extra_env(args) or recorded_pins
         launch_shape._export_operator_launch_shape(server_args=args.server_args or recorded_args, extra_env=pins)
         launch_shape._seed_env_from_resumed_state(SimpleNamespace(**state), pins)
-        assert str(effective.max_model_len) == os.environ["MAX_MODEL_LEN"]
-        assert effective.server_args == os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "")
-        assert captured.call_args.args[1] == resolve_serving_model_path(state["model_path"])
+        assert str(context.value) == os.environ["MAX_MODEL_LEN"]
+        assert server_args == os.environ.get("INFERENCE_OPTIMIZER_SERVER_ARGS", "")
+        assert model_path == resolve_serving_model_path(state["model_path"])
 
 
 def test_context_limit_uses_serving_model_base(tmp_path, monkeypatch, isolated_preflight):

@@ -5,14 +5,15 @@
 
 from __future__ import annotations
 
-import argparse
-import os
 import re
 import shlex
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from inference_suite.argv import compact_json_server_args
 
-from ..model_config_utils import _load_model_max_position_embeddings
+from .model_config_utils import _load_model_max_position_embeddings
 
 
 def _explicit_limits(server_args: str) -> dict[str, str]:
@@ -40,15 +41,31 @@ def _vllm_context_length(raw: str) -> int | None:
     return int(value)
 
 
-def validate_server_args(args: argparse.Namespace | None, model_path: str) -> None:
-    """Validate explicit limits against locally available model context."""
+@dataclass(frozen=True)
+class ContextLimit:
+    """The context length a session was given outside its server args, as written, and the option or variable that
+    gave it."""
+
+    source: str
+    value: object
+
+
+def validate_explicit_limits(
+    framework: str, server_args: str, model_path: str, context: ContextLimit | None = None
+) -> None:
+    """Hold the limits a session states to what its model allows: ``context`` and, for vLLM, the
+    ``--gpu-memory-utilization`` and ``--max-model-len`` of ``server_args``, against the context the model at
+    ``model_path`` records when it is locally available.
+
+    Raises:
+        ValueError: A limit is not a number of its kind, not positive, or above its bound.
+    """
     native = _load_model_max_position_embeddings(model_path)
-    explicit = getattr(args, "max_model_len", None)
-    context = explicit if explicit is not None else os.environ.get("MAX_MODEL_LEN", "").strip() or None
-    checks = [("--max-model-len" if explicit is not None else "$MAX_MODEL_LEN", context, int, native)]
-    framework = str(getattr(args, "framework", None) or os.environ.get("FRAMEWORK", "")).strip().lower()
+    checks: list[tuple[str, object, Callable[[Any], float | None], int | None]] = []
+    if context is not None:
+        checks.append((context.source, context.value, int, native))
     if framework == "vllm":
-        values = _explicit_limits(str(getattr(args, "server_args", None) or ""))
+        values = _explicit_limits(server_args)
         checks.extend(
             [
                 ("vllm --gpu-memory-utilization", values.get("--gpu-memory-utilization"), float, 1),
