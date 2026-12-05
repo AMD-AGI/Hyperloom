@@ -152,7 +152,9 @@ from hyperloom_multibranch.specialist.backends.claude import PROMPT_CACHE_TTL_EN
 from hyperloom_multibranch.specialist.dev_sandbox import DEV_DIR, DevLeases
 from hyperloom_multibranch.specialist.directions import CHECKOUT_DIRECTIONS, DIRECTIONS, direction_name
 from hyperloom_multibranch.specialist.remote_sandbox import RemoteAgentSandbox
+from hyperloom_multibranch.tests.base_records import MODEL_ID, base_record
 from hyperloom_multibranch.tests.fakes import RefusingCritic
+from hyperloom_multibranch.tests.handovers import enabled_handover
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from hyperloom.inference_optimizer.cli import base_launch as cli_base_launch
 from hyperloom.inference_optimizer.session.paths import ENV_CURRENT_SESSION_DIR, ENV_USER_DATA_PATH
@@ -793,12 +795,14 @@ async def _peers(
     base: BaseLaunch | None = None,
     agent_launch: str = "/launches/agent.json",
     kb_url: str = "",
+    enablement_handover: str = "",
 ) -> AsyncIterator[_Built]:
     """The real peers of a session of ``workload`` on ``host`` in ``tmp_path`` lending ``dev_leases`` dev sandboxes,
     with the wiring their specialist sessions were built on; a branch's worktree, holding no component, is served
     only when the session lends dev sandboxes. The session froze ``base`` (a fixed one by default) unless ``freeze``
-    is false, from the operator's ``reference_script`` when one is given. The Experience KB is ``kb_url``'s, none
-    by default. Every variable the build exports is restored afterwards."""
+    is false, from the operator's ``reference_script`` or the ``enablement_handover`` it starts from when one is
+    given. The Experience KB is ``kb_url``'s, none by default. Every variable the build exports is restored
+    afterwards."""
 
     for name in (*workload_environment(workload), BENCHMARK_CONFIG_ENV):
         monkeypatch.setenv(name, "")
@@ -827,6 +831,7 @@ async def _peers(
         reference_script,
         agent_launch=agent_launch,
         inferencex_commit=inferencex_commit,
+        enablement_handover=enablement_handover,
     )
     wired: list[SessionWiring] = []
 
@@ -1228,6 +1233,22 @@ async def test_a_reference_script_is_frozen_as_the_base_and_served_to_the_compon
         frozen = frozen_base(built.layout.toolbox)
         assert frozen is not None and frozen.launch.source.path == str(script)
         assert built.wiring.setup.agent_launch == str(frozen.path)
+
+
+async def test_a_session_from_a_handover_freezes_its_launch_and_serves_it_to_the_component_agents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HL_MODEL_BASE", raising=False)
+    handover = enabled_handover(tmp_path / "handover")
+    handed = replace(AGENTX, model=MODEL_ID, framework="vllm", conc=8)
+
+    async with _peers(
+        tmp_path / "run", monkeypatch, handed, freeze=False, enablement_handover=str(handover), agent_launch=""
+    ) as built:
+        frozen = frozen_base(built.layout.toolbox)
+        assert frozen is not None and frozen.launch.digest() == base_record().digest()
+        assert built.wiring.setup.agent_launch == str(frozen.path)
+        assert (built.layout.handover / "handover.json").is_file()
 
 
 async def test_without_a_launch_file_the_component_agents_are_served_the_session_s_frozen_base(

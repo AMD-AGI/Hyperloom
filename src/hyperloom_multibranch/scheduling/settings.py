@@ -182,7 +182,10 @@ class RunSettings:
     ``references`` are the
     directories of reference material the run copies in before its first phase, each with the commit it was taken at.
     ``reference_script`` is the operator's launch file the session freezes as its base (``""`` to resolve it from the
-    recipe sources; :mod:`~hyperloom_multibranch.scheduling.session_base`).
+    recipe sources; :mod:`~hyperloom_multibranch.scheduling.session_base`). ``enablement_handover`` is the enablement
+    handover the session starts from (``""`` for none): its launch is the base, in place of a ``reference_script``, and
+    the session runs only in the environment it was written in
+    (:mod:`~hyperloom_multibranch.toolbox.enablement_handover`).
     ``dev_leases`` is how many dev sandboxes the session lends its specialists at once; 0 lends none. ``playbook`` says
     which scheduling playbook the session plays. ``inferencex_commit`` is the commit a fresh session's base launch reads
     InferenceX at (``""`` for the head of its ``main``). ``agentx_early_stop`` is how the AgentX checkpoint treats an
@@ -218,6 +221,7 @@ class RunSettings:
     conc_sweep: bool = False
     conc_sweep_concs: tuple[int, ...] = ()
     conc_sweep_parallel: int = DEFAULT_CONC_SWEEP_PARALLEL
+    enablement_handover: str = ""
 
 
 def session_early_stop(environ: Mapping[str, str]) -> EarlyStopMode:

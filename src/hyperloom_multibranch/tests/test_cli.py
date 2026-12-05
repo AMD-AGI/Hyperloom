@@ -136,6 +136,8 @@ from hyperloom_multibranch.scheduling import specialist_reach
 from hyperloom_multibranch.scheduling.specialist_reach import ProbeResult
 from hyperloom_multibranch.tests.agent_rig import install_stand_in
 from hyperloom_multibranch.tests.base_records import write_record
+from hyperloom_multibranch.tests.handovers import IMAGE as HANDED_IMAGE
+from hyperloom_multibranch.tests.handovers import enabled_handover, stopped_handover
 from hyperloom_multibranch.tests.staging_rig import verified_tool_cache
 from inference_suite.recipe import sources
 
@@ -645,6 +647,62 @@ def test_a_reference_script_that_cannot_serve_as_the_base_is_a_usage_error(
 
     with pytest.raises(ValueError, match=f"--reference-script {path} cannot serve as the base launch: .*({match})"):
         _settings("--reference-script", str(path))
+
+
+@pytest.fixture
+def handover(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An enablement handover written on the image this host declares."""
+
+    monkeypatch.setenv(IMAGE_VARS[1], HANDED_IMAGE)
+    return enabled_handover(tmp_path / "handover")
+
+
+def test_an_enablement_handover_is_what_the_session_starts_from_and_its_manifest_keeps(
+    handover: Path, tmp_path: Path
+) -> None:
+    settings = _settings("--enablement-handover", str(handover))
+    manifest = SessionManifest(code_version(), dict(rule_pack_identity()), "MB-x", 0.0, 3600.0, settings, "m", {})
+    manifest.write(tmp_path / "MB-manifest.json")
+
+    assert (settings.enablement_handover, settings.reference_script) == (str(handover), "")
+    assert read_manifest(tmp_path / "MB-manifest.json").settings == settings
+    assert _settings().enablement_handover == ""
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        (["--reference-script", "launch.sh"], "is not taken with --reference-script: the handover carries"),
+        (["--inferencex-commit", "8a76a78e41"], "is not taken with --inferencex-commit"),
+        (["--autonomous-agent", "/agents/a", "--agent-launch", "launch.json"], "is not taken with --agent-launch"),
+        (["--measurement", "hosted"], "is not taken with --measurement hosted: .* a measurement sandbox does not hold"),
+    ],
+    ids=["reference-script", "inferencex-commit", "agent-launch", "hosted"],
+)
+def test_an_enablement_handover_beside_another_base_or_hosted_measurement_is_a_usage_error(
+    handover: Path, extra: list[str], match: str
+) -> None:
+    with pytest.raises(ValueError, match=f"--enablement-handover {match}"):
+        _settings("--enablement-handover", str(handover), *extra)
+
+
+def test_a_handover_no_session_can_start_from_exits_two_before_anything_is_created(
+    handover: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setenv("USER_DATA_PATH", str(workspace))
+    refused = {
+        str(stopped_handover(tmp_path / "stopped")): "did not enable",
+        str(enabled_handover(tmp_path / "image", image_digest="sha256:" + "9" * 64)): "was written on the image",
+    }
+
+    for directory, why in refused.items():
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["run", *WORKLOAD_ARGS, "--enablement-handover", directory])
+        assert exc.value.code == cli.EXIT_USAGE
+        assert why in capsys.readouterr().err
+    assert not any(workspace.iterdir())
 
 
 def test_an_agent_launch_beside_a_reference_script_is_a_usage_error(tmp_path: Path) -> None:
@@ -2220,6 +2278,17 @@ def test_a_hosted_spec_with_a_launch_section_ends_for_good_pointing_at_the_refer
     assert "does not read launch.extra_env: give the base launch as multibranch.reference_script" in str(
         document["error"]
     )
+    assert agent_cli == [] and not any(host.workspace.iterdir())
+
+
+def test_a_hosted_spec_that_names_an_enablement_handover_ends_for_good_saying_it_is_not_supported(
+    host: Host, agent_cli: list[RunSettings]
+) -> None:
+    host.spec(multibranch={**SPEC["multibranch"], "enablement_handover": "/handover"})
+
+    assert cli.main(["hosted", "run"]) == cli.EXIT_USAGE
+
+    assert "multibranch.enablement_handover is not supported" in str(host.exit_document()["error"])
     assert agent_cli == [] and not any(host.workspace.iterdir())
 
 

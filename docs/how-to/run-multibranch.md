@@ -223,7 +223,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
 - **Base launch:** `--reference-script FILE`, a shell launch script or a base launch record frozen elsewhere, as for
   `hyperloom optimize`; the session freezes it as its base, a record without reading any recipe source. Without it
   the base comes from the recipe sources. Every component agent is served the frozen base unless `--agent-launch`
-  gives a launch file.
+  gives a launch file. `--enablement-handover DIR` takes the base from the handover `hyperloom enablement` left
+  instead (see [Starting from an enablement handover](#starting-from-an-enablement-handover)); it is not taken with
+  `--reference-script`, `--inferencex-commit`, `--agent-launch` or `--measurement hosted`.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:
@@ -243,6 +245,70 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   none. With none installed, every source is onboarded by a model, and the map, pack, launch and dossier options have
   no agent to act on.
 - **Scheduling playbook:** `--playbook auto|champion|challenger` (default `auto`).
+
+## Starting from an enablement handover
+
+A multi-branch session does not repair a baseline. When PRELUDE's baseline cannot boot, or serves below its accuracy
+floor, the session ends with `prelude_baseline_failed`, and its report says what to do next: repair the combo with
+`hyperloom enablement`, then start the session from the handover directory it leaves
+(`<session>/reports/enablement/handover/`, described under
+[The handover](../conceptual/optimization-loop.md#the-handover)).
+
+```bash
+hyperloom-multibranch run --model /models/Llama-3-8B --framework vllm --gpu-type mi355x \
+  --workload inferencex --tp 2 --conc 16 --isl 1024 --osl 512 --precision fp8 \
+  --enablement-handover /data/Llama-3-8B/20300102_030405/reports/enablement/handover
+```
+
+- **Base launch:** the session freezes the handover's `base_launch.json`, the launch the repaired baseline was
+  measured with, exactly as it freezes a base launch record given as `--reference-script`. A handover written for
+  another model, framework, GPU label, workload, TP or EP is refused when the session freezes it, as such a record
+  is (exit code 1, before PRELUDE). PRELUDE measures the baseline again; the throughput in the handover's verdict is
+  not the session's anchor.
+- **The repairs stay in the environment.** The source patches, setup commands and installed files of the enablement
+  are where it left them, in the container it ran in. Every test of the session is compiled over the installed
+  packages, patches included, and the specialists write their changes on top of them. No recipe of the session
+  carries the repairs: the root recipe names each one under `unexpressed` (`patch:<component>/<file>` for a source
+  patch, `setup_commands`, `kept_artifacts:<target>` for an installed file, `environment_closure` when the setup
+  changed a distribution's version, beside what the handover itself lists), and every branch head, the integration
+  head and the final recipe inherit the entries. A framework checkout (`FRAMEWORK_REPO_PATH`) the enablement patched
+  is pinned in the root recipe to the commit it sat at before the patches.
+- **The final recipe is incomplete.** A recipe that names anything as unexpressed does not rebuild what was
+  measured on the image alone, so CLOSE does not write it back to the Recipe KB (`skipped incomplete_recipe`).
+  `MB-report.md` says so, and `MB-report.json` carries the entries as `exports.final_recipe_unexpressed` and the
+  handover as `enablement_handover` (the enablement session, the sha256 of `handover.json`, the session's copy). The
+  `PRELUDE` decision `started from an enablement handover` in `MB-decisions.jsonl` records the same. A handover that
+  changed flags and environment variables only leaves nothing unexpressed, and its session writes back as any other.
+  The regression cases such a session registers are still pooled under its image and model, and the Recipe KB's
+  champion for the image is still replayed in PRELUDE: both are read back only by sessions that root the same model
+  on the same image, and a replay is a measurement in the session's own environment.
+- **The environment is checked before every run.** The session keeps a copy of the handover in `MB-handover/` and,
+  before PRELUDE and again before a `run --resume`, a `final-only` and a `conc-sweep` over the session, compares the
+  environment with it: each installed file has the content the handover names, each source patch is still applied to
+  the installed package, and the interpreter the server runs with (`python3`, or the one the launch names in
+  `HYPERLOOM_FRAMEWORK_PYTHON`) has the interpreter version and the versions of the distributions the setup changed.
+  A difference stops the command with exit code 1 before any test is submitted, listing each difference and what the
+  handover carries to rebuild from. The session never runs `setup.sh` or applies a patch itself.
+- **Refused handovers (exit 2, nothing created):** the directory holds no readable handover, or a file of it changed
+  after it was written; the enablement did not enable the combo; the handover lists `active_runtime` under
+  `unexpressed`; it was written on another image than `HYPERLOOM_ACTIVE_IMAGE_DIGEST` names (a handover written
+  without a declared image is accepted on any); or it names patches that are not applied in place.
+
+Three limits follow from repairing in place:
+
+1. A combo that only serves on another framework version or with packages installed into a separate environment, or
+   that needs a native build, cannot be handed over: its handover lists `active_runtime` and is refused. Keep
+   optimizing such a combo with `hyperloom optimize`.
+2. Repairing in place leaves the image digest unchanged, so a session that started from patches, setup commands or
+   installed files never contributes its recipe to the Recipe KB.
+3. A container restart discards the repairs. Rebuild them before running the session again: run the handover's
+   `setup.sh`, apply the patches under `patch/<component>/` to the installed packages in order, and put the files
+   `handover.json` lists back at their targets. The check above stops a session in an environment that was not
+   rebuilt.
+
+A session measured in a grant's sandboxes cannot start from a handover: the sandboxes do not hold the repaired
+environment. `--measurement hosted` with `--enablement-handover` is a usage error, and a hosted spec that sets
+`multibranch.enablement_handover` ends its run with exit code 2.
 
 ## Resuming a stopped session
 
@@ -274,6 +340,11 @@ the profile and the root commit are the ones the first PRELUDE recorded.
   are not compared: a reschedule changes them by design, and the tests run in the grant. The restart ends the
   measurement sandboxes the earlier start left running in the grant before it measures anything, and EXPLORE ends by
   the grant's cap as in a started session. A session file this account may not read finishes the session too.
+- **Enablement handover:** a session that started from one is resumed only where the environment still holds the
+  enablement's repairs. The resume, like `final-only` and `conc-sweep`, reads the session's own copy in
+  `MB-handover/`, not the directory the session was started with, and ends with exit code 1, naming each difference,
+  before it withdraws or submits anything (see
+  [Starting from an enablement handover](#starting-from-an-enablement-handover)).
 - **Knowledge steps:** a CLOSE of a session whose search tree the RSI archive already holds runs none of the knowledge
   steps: no RSI archive, playbook proposal or lesson curation. Each is reported `skipped` with the reason
   `an earlier CLOSE of this session archived its search tree`. This holds for every later CLOSE of that session, a
@@ -328,4 +399,6 @@ same run takes over the lock its earlier start left in the session. The runner s
 ## Exit codes
 
 0 when the session ran its course, a spent budget included; 1 when it failed or was stopped, or the environment kept
-it from starting; 2 on a usage error.
+it from starting; 2 on a usage error. For a session given `--enablement-handover`: 2 when no session can start from
+the handover, 1 when the handover was written for another workload than the session's or the environment no longer
+holds the enablement's repairs.

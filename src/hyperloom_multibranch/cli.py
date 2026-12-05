@@ -54,7 +54,11 @@ agent or with ``--reference-script``, is a usage error. ``--reference-script FIL
 which the session freezes without reading any recipe source. A file that cannot serve as a base of the session's
 framework is a usage error, and one on another topology than the workload's is refused when the session freezes it. ``--inferencex-commit SHA`` resolves a fresh
 session's base launch from InferenceX at that commit instead of the head of its ``main``; one that is not 7 to 40 hex
-digits is a usage error. Each ``--specialist-prompt`` file holds a direction the user
+digits is a usage error. ``--enablement-handover DIR`` starts the session from the handover an enablement left
+(:mod:`~hyperloom_multibranch.toolbox.enablement_handover`): its launch is the base, the repairs the enablement left
+in the environment are named as unexpressed in the root recipe, and every run over the session fails (exit 1) where
+the environment no longer holds them. A handover no session can start from, or one given with ``--reference-script``,
+``--inferencex-commit``, ``--agent-launch`` or ``--measurement hosted``, is a usage error. Each ``--specialist-prompt`` file holds a direction the user
 wrote for one specialist: its branch opens at PRELUDE's root ahead of the opening batch, counted within
 ``--max-branches``, its specialist sees the text in every launch prompt, and the judge neither stops it nor lowers its K
 for its first judged tests; an empty or unreadable file, or more files than ``--max-branches``, is a usage error.

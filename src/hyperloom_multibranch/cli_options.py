@@ -16,6 +16,7 @@ from hyperloom.common.model_paths import resolve_serving_model_path
 from hyperloom.common.perf_metric import DATASET_PATH_ENV
 from hyperloom.common.url_userinfo import CREDENTIALED_URL_RE
 from hyperloom.common.workload_defaults import DEFAULT_EP
+from hyperloom.common.active_image_env import IMAGE_DIGEST_VAR
 from hyperloom.common.concurrencies import parse_concurrencies
 from hyperloom_multibranch.blackboard.knowledge.reference_leads import INFERENCEX_REFERENCE
 from hyperloom_multibranch.contracts.toolbox import WorkloadKind
@@ -40,6 +41,7 @@ from hyperloom_multibranch.scheduling.settings import (
     session_early_stop,
 )
 from hyperloom_multibranch.specialist.component_agent import AgentRefused, dossier_lacks, read_launch
+from hyperloom_multibranch.toolbox.enablement_handover import HANDOVER_OPTION, accept_handover
 from inference_suite import UserFileError, parse_inferencex_commit, parse_user_file
 from inference_suite.contracts import BaseLaunchError
 
@@ -175,6 +177,13 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
         default=KernelOptimizer.FORGE.value,
         help="Kernel optimizer the session's recipes are scoped to.",
     )
+    _add_base_launch_options(run)
+
+
+def _add_base_launch_options(run: argparse.ArgumentParser) -> None:
+    """Where the session's base launch comes from when not from the head of the recipe sources: the operator's launch
+    file, an enablement's handover, or InferenceX at a commit."""
+
     run.add_argument(
         "--reference-script",
         dest="reference_script",
@@ -187,6 +196,20 @@ def _add_workload_options(run: argparse.ArgumentParser) -> None:
             " (examples/multibranch-agent-launch). It wins over every recipe source; omitted, the base comes from"
             " InferenceX, then the framework's cookbook, then the default table. Every component agent is"
             " served the frozen base. Not the --reference directories the specialists read."
+        ),
+    )
+    run.add_argument(
+        HANDOVER_OPTION,
+        dest="enablement_handover",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "Start from the handover directory `hyperloom enablement` left for a combo whose baseline could not serve:"
+            " its launch is frozen as the session's base, and the root recipe names the repairs the enablement left"
+            " in the environment as unexpressed, so the final recipe is not written back to the Recipe KB. Every run"
+            " over the session, a resume included, is refused unless the environment still holds those repairs. Not"
+            " taken with --reference-script, --inferencex-commit, --agent-launch or --measurement hosted."
         ),
     )
     run.add_argument(
@@ -586,6 +609,33 @@ def _reference_script(path: Path | None, framework: str) -> str:
     return str(path.absolute())
 
 
+def _enablement_handover(args: argparse.Namespace) -> str:
+    """The absolute path of the enablement handover the session starts from, ``""`` without one; refused beside
+    another source of the base launch, a launch file for the agents or hosted measurement, or when no session can
+    start from it (:func:`~hyperloom_multibranch.toolbox.enablement_handover.accept_handover`)."""
+
+    directory = args.enablement_handover
+    if directory is None:
+        return ""
+    beside = {
+        "--reference-script": args.reference_script is not None,
+        "--inferencex-commit": bool(args.inferencex_commit),
+        "--agent-launch": args.agent_launch is not None,
+    }
+    if given := [option for option, is_given in beside.items() if is_given]:
+        raise ValueError(
+            f"{HANDOVER_OPTION} is not taken with {' or '.join(given)}: the handover carries the session's base"
+            " launch, which its agents are served"
+        )
+    if args.measurement == HOSTED_MEASUREMENT:
+        raise ValueError(
+            f"{HANDOVER_OPTION} is not taken with --measurement hosted: the repairs an enablement leaves are in this"
+            " environment, which a measurement sandbox does not hold"
+        )
+    accept_handover(directory, os.environ.get(IMAGE_DIGEST_VAR, "").strip())
+    return str(directory.absolute())
+
+
 def _stop_after_map(stop: bool, agents: list[str], directions: Path | None) -> bool:
     """Whether the session stops after its map; refused with no agent to map for, or a map already given."""
 
@@ -677,6 +727,7 @@ def settings_from(
     )
     caps = RosterCaps(args.max_branches, parallel if args.max_k_per_branch is None else args.max_k_per_branch, parallel)
     prompts, agents = args.specialist_prompts or [], args.agents or []
+    handover = _enablement_handover(args)
     return RunSettings(
         workload,
         args.max_hours,
@@ -704,6 +755,7 @@ def settings_from(
         conc_sweep=args.enable_conc_sweep,
         conc_sweep_concs=args.conc_sweep_concs,
         conc_sweep_parallel=args.conc_sweep_parallel,
+        enablement_handover=handover,
     )
 
 
