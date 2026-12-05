@@ -38,12 +38,10 @@ def _launch_line(out: str) -> dict[str, str]:
 def test_the_launch_line_carries_the_keys_in_their_order(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     emit_launch_info(_info(tmp_path), launch_info_file=None)
 
-    out = capsys.readouterr().out
-    assert out == (
+    assert capsys.readouterr().out == (
         f"HYPERLOOM_LAUNCH event=launch pid=12345 session_dir={tmp_path} session_id=sess-xyz run_log=/tmp/run.log"
         f" manifest={tmp_path}/manifest.json gpu_type=mi355x framework=sglang model=/models/qwen3\n"
     )
-    assert list(_launch_line(out)) == KEYS
 
 
 def test_a_shell_restores_values_with_spaces_and_quotes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

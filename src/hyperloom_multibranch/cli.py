@@ -70,8 +70,8 @@ the session ran its course, its wall-clock, GPU-hour or LLM budget spent include
 ``no_measurement_cards`` included, 2 on a usage error, 3 when another process holds the session a command was to run
 over. Once the session directory is in place, and for a command over an existing session once it holds the session's
 lock, stdout carries the directory on one line and the ``HYPERLOOM_LAUNCH`` line a launcher harvests
-(:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and
-``conc-sweep`` take, writes the line's keys to PATH as JSON. The environment and the peers a session needs are checked before
+(:func:`announce_session`); ``--launch-info-file PATH``, which ``run``, ``final-only`` and ``conc-sweep`` take, writes
+the line's keys to PATH as JSON. The environment and the peers a session needs are checked before
 anything is created, so a missing one fails the command without leaving a session directory behind: the Recipe KB that
 PRELUDE reads warm-start leads from and CLOSE writes the final recipe back to is configured by ``KB_STORE_URL`` and
 ``KB_STORE_TOKEN``, both or neither, and is not used without them; the RSI archive ``HYPERLOOM_RSI_ARCHIVE``
@@ -103,8 +103,8 @@ It tells the host the run is over -- ``final: true`` in ``exit.json`` -- once CL
 environment, agents it cannot isolate, a missing ``hosted`` package, the runner cache or an unreadable file keeps a
 session from running (exit 2 for a refused spec or session, else 1); a crash leaves no ``exit.json`` and is restarted.
 ``final-only SESSION_DIR`` is the emergency recovery of a session that ended before FINAL ran, and takes nothing but
-that directory, ``-v`` and ``--launch-info-file``: it runs FINAL and CLOSE over what the session persisted -- the settings and the frontier policy its
-manifest holds, the branches its roster and blackboard hold -- and rewrites its report, dashboard, breakdown and
+that directory, ``-v`` and ``--launch-info-file``: it runs FINAL and CLOSE over what the session persisted -- the
+settings and the frontier policy its manifest holds, the branches its roster and blackboard hold -- and rewrites its report, dashboard, breakdown and
 manifest. It
 creates no session directory, so it cannot start one. It carries the stop reason that session ended with, which is
 also what its exit code says: a session that did not run its course stays a failed session however FINAL goes. A
@@ -290,12 +290,12 @@ def run_session(
     settings: RunSettings,
     peer_factory: PeerFactory,
     services: SessionServices,
-    announce: SessionAnnouncer = announce_session,
+    announce: SessionAnnouncer,
     grant: GrantEnd | None = None,
 ) -> int:
-    """Create the session directory, ``announce`` it -- by default on stdout, as :func:`announce_session` does --
-    before anything else is built in it, run the session (:meth:`Session.run`, given ``grant``'s explore cap) and, when
-    the settings ask for one and no signal stopped the session, its conc sweep under the session's lock file
+    """Create the session directory, ``announce`` it before anything else is built in it, run the session
+    (:meth:`Session.run`, given ``grant``'s explore cap) and, when the settings ask for one and no signal stopped the
+    session, its conc sweep under the session's lock file
     (:func:`sweep_closed`, which starts no test that would end past ``grant``'s tests end), and return the session's
     exit code.
     A session whose specialists run as an account that cannot reach its directory is refused before it runs
