@@ -88,6 +88,7 @@ def report_document(
             "knowledge": exports.knowledge_document(),
             "breakdown": str(exports.breakdown),
             "dashboard": {"json": str(exports.dashboard.json), "html": str(exports.dashboard.html)},
+            "launch_script": exports.launch_script.to_document(),
             "agentx_checkpoint": None if exports.checkpoint is None else exports.checkpoint.to_document(),
         },
         "stop": {
@@ -213,6 +214,7 @@ def _export_lines(report: CloseReport) -> list[str]:
         *step_lines(exports.knowledge_steps()),
         f"Breakdown: {exports.breakdown}",
         f"Dashboard: {exports.dashboard.html}",
+        exports.launch_script.line(),
     ]
 
 
