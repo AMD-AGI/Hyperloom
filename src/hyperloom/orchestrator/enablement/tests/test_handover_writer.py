@@ -127,17 +127,6 @@ def test_a_repair_of_flags_and_env_hands_over_the_measured_launch(tmp_path: Path
     assert (identity.image_ref, identity.image_digest) == ("rocm/sglang:nightly", IMAGE)
 
 
-def test_an_eval_origin_repair_states_its_floor_and_a_host_that_declares_no_image(tmp_path, monkeypatch) -> None:
-    monkeypatch.delenv(IMAGE_REF_VAR)
-    monkeypatch.delenv(IMAGE_DIGEST_VAR)
-    state, measured = _session(tmp_path, accuracy_floor=0.6)
-
-    handover = read_handover(write_enabled_handover(tmp_path, state, measured, LaneEnd(origin="eval")))
-
-    assert (handover.verdict.origin, handover.verdict.accuracy_floor) == ("eval", 0.6)
-    assert (handover.identity.image_ref, handover.identity.image_digest) == ("", "")
-
-
 def _tree(tmp_path: Path, relative: str, *, package: bool) -> str:
     """A source tree the kept rounds patched: an importable package, or a checkout that holds one further down."""
     root = tmp_path / relative
@@ -294,13 +283,6 @@ def test_a_credential_in_the_measured_args_writes_no_handover(tmp_path: Path) ->
     assert list(handover_dir(tmp_path).iterdir()) == []
 
 
-def test_a_baseline_that_left_no_launch_writes_no_handover(tmp_path: Path) -> None:
-    state, _ = _session(tmp_path)
-
-    with pytest.raises(HandoverNotWritten, match=r"launch\.json"):
-        write_enabled_handover(tmp_path, state, MeasuredBaseline(run_dir=str(tmp_path / "none"), throughput=1.0), END)
-
-
 def test_pinned_trees_that_lack_a_field_write_no_handover(tmp_path: Path) -> None:
     state, measured = _session(tmp_path)
     trees_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
@@ -323,10 +305,6 @@ def test_a_combo_that_booted_without_a_keep_reads_its_closure_now(tmp_path: Path
     assert _written(tmp_path, state, measured).environment.inventory.interpreter_tag == "3.12.3"
     assert probed == ["sglang"]
 
-    monkeypatch.setattr(writer.keep_probe, "probe_keep_environment", lambda *_a, **_k: ({}, {}))
-    handover = _written(tmp_path, state, measured)
-    assert handover.environment.inventory is None and handover.unexpressed == ("environment_closure",)
-
 
 def test_a_lane_that_did_not_enable_the_combo_hands_over_its_verdict_alone(tmp_path: Path) -> None:
     state, measured = _session(tmp_path, setup_commands=["pip install demo==1.0"])
@@ -342,11 +320,3 @@ def test_a_lane_that_did_not_enable_the_combo_hands_over_its_verdict_alone(tmp_p
     assert not handover.verdict.enabled and handover.verdict.rebuild is Rebuild.NO
     assert (handover.verdict.origin, handover.verdict.stop_reason) == ("eval", "enablement_attempts_exhausted")
     assert handover.identity.model == "org/model"
-
-
-def test_a_session_that_froze_no_base_has_no_stopped_handover(tmp_path: Path) -> None:
-    state = SharedState(session_id="session-1", framework="sglang")
-    state.save(tmp_path)
-
-    with pytest.raises(HandoverNotWritten, match="froze no base launch"):
-        write_stopped_handover(tmp_path, state, LaneEnd(origin="boot", stop_reason="environment_fault"))

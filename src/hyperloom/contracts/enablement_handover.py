@@ -20,7 +20,6 @@ are. A handover of an enablement that did not succeed carries its verdict alone.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -30,6 +29,7 @@ from pathlib import Path, PurePosixPath
 from typing import TypeVar
 
 from hyperloom_common.contract_fields import ContractFields, field_names
+from hyperloom_common.fs_utils import file_sha256
 from hyperloom_common.io import atomic_write_json
 from inference_suite.contracts import BaseLaunch
 
@@ -41,7 +41,7 @@ BASE_LAUNCH_FILE = "base_launch.json"
 SETUP_SCRIPT_FILE = "setup.sh"
 FILES_ROOT = "files"
 #: The parts every handover document holds, the failed one's empty.
-HANDOVER_PARTS = ("identity", "launch", "components", "environment", "unexpressed", "verdict")
+_PARTS = ("identity", "launch", "components", "environment", "unexpressed", "verdict")
 
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -398,12 +398,12 @@ class Handover:
     @classmethod
     def from_document(cls, document: object) -> Handover:
         """The handover a document records; refuses another schema and a document that lacks one of its parts."""
-        fields = _FIELDS.known(document, ("schema", *HANDOVER_PARTS), "a handover")
+        fields = _FIELDS.known(document, ("schema", *_PARTS), "a handover")
         if fields.get("schema") != HANDOVER_SCHEMA:
             raise HandoverError(f"handover schema {fields.get('schema')!r} is not {HANDOVER_SCHEMA}")
-        missing = [part for part in HANDOVER_PARTS if part not in fields]
+        missing = [part for part in _PARTS if part not in fields]
         if missing:
-            raise HandoverError(f"a handover holds {', '.join(HANDOVER_PARTS)}; this one lacks {', '.join(missing)}")
+            raise HandoverError(f"a handover holds {', '.join(_PARTS)}; this one lacks {', '.join(missing)}")
         return cls(
             identity=HandoverIdentity.from_document(fields["identity"]),
             verdict=Verdict.from_document(fields["verdict"]),
@@ -414,11 +414,6 @@ class Handover:
             environment=HandoverEnvironment.from_document(fields["environment"]),
             unexpressed=_FIELDS.strings(fields["unexpressed"], "the unexpressed entries"),
         )
-
-
-def file_sha256(path: Path) -> str:
-    """The sha256 of the file at ``path``."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def write_handover(directory: Path, handover: Handover) -> Path:
@@ -488,7 +483,6 @@ __all__ = [
     "BASE_LAUNCH_FILE",
     "FILES_ROOT",
     "HANDOVER_FILE",
-    "HANDOVER_PARTS",
     "HANDOVER_SCHEMA",
     "SETUP_SCRIPT_FILE",
     "FileRef",
@@ -502,7 +496,6 @@ __all__ = [
     "Rebuild",
     "SetupScript",
     "Verdict",
-    "file_sha256",
     "read_base_launch",
     "read_handover",
     "write_handover",

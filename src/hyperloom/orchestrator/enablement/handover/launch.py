@@ -25,7 +25,6 @@ _MEASURED_WARNING = (
     "the args and env are the ones an enablement's baseline was measured with; "
     "source names the launch before the enablement changed it"
 )
-UNEXPRESSED_LAUNCH_ENV = "launch_env"
 
 
 class LaunchNotHandedOver(ValueError):
@@ -60,7 +59,7 @@ def measured_base(launch: Launch) -> HandoverLaunch:
     found = credentials_in_the_clear(base)
     if found:
         raise LaunchNotHandedOver(f"the measured launch holds a credential in {', '.join(found)}")
-    return HandoverLaunch(base, tuple(f"{UNEXPRESSED_LAUNCH_ENV}:{name}" for name in refused))
+    return HandoverLaunch(base, tuple(f"launch_env:{name}" for name in refused))
 
 
-__all__ = ["UNEXPRESSED_LAUNCH_ENV", "HandoverLaunch", "LaunchNotHandedOver", "measured_base"]
+__all__ = ["HandoverLaunch", "LaunchNotHandedOver", "measured_base"]
