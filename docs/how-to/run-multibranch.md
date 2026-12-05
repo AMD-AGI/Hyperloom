@@ -246,8 +246,8 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
     `TP` or `MAX_MODEL_LEN`), whose value reads as a credential under a name that is not one, or that names a
     credential the session's process does not hold with that value.
   - Refused when the base is frozen, before PRELUDE (exit 1), since only the resolved base says so: a flag or
-    variable its runner sets on every round (the model, host and port flags, the served model name,
-    `--enable-metrics`, the GPU masks), and, on a base with a golden layer (an AgentX base with a golden acceptance
+    variable its runner sets on every round (the model, host and port flags, the served model name, the GPU masks,
+    and `--enable-metrics` on SGLang, whose runner sets it), and, on a base with a golden layer (an AgentX base with a golden acceptance
     length), a setting that layer owns (the speculative-decoding flags, the keys of `--speculative-config` it sets,
     the acceptance-simulation variables).
   - The settings become part of the base and are not pinned beyond it: a specialist's recipe may override or remove
@@ -257,8 +257,9 @@ host has no token. The session logs one WARNING when its toolbox is built. Every
   - `run --resume` takes neither option: the session keeps its frozen base.
   - `INFERENCE_OPTIMIZER_SERVER_ARGS` and `INFERENCE_OPTIMIZER_EXTRA_ENV`, which `hyperloom optimize` exports for its
     own `--server-args` and `--extra-env`, are refused in the environment of `run`, `run --resume`, `final-only`,
-    `conc-sweep` and `hosted run` (exit 2): they would change every test's launch without entering the frozen base.
-    Unset them and give the two options instead.
+    `conc-sweep` and a `hosted run` that starts, resumes or finishes a session (exit 2): they would change every
+    test's launch without entering the frozen base. Unset them and give the two options instead. A hosted
+    `flow: conc_sweep` run, and a hosted restart into a session's own conc sweep, do not check for them.
 - **Limits:** `--max-hours` (default 2, 0 for none), `--max-gpu-hours` and `--max-llm-usd` (0 for none),
   `--max-branches` (default 4). A negative or non-finite limit is a usage error.
 - **Concurrency:** `--max-parallel-tests` (default: as many as fit at TP), `--max-k-per-branch` (default:

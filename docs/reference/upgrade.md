@@ -289,10 +289,10 @@ what is refused.
 - Moving a launch script from `hyperloom optimize`: both options keep their
   names. `--extra-env` reaches the server only, where `optimize` also exports
   each variable to its own process, so a variable Hyperloom itself reads is
-  exported instead. `--enable-metrics` and the model, host and port flags are
-  the runner's and are refused in `--server-args`; so are the topology flags
-  (`--tp` and `--ep` set them), and, on an AgentX base with a golden layer,
-  the speculative-decoding settings that layer owns.
+  exported instead. The model, host and port flags (and `--enable-metrics` on
+  SGLang) are the runner's and are refused in `--server-args`; so are the
+  topology flags (`--tp` and `--ep` set them), and, on an AgentX base with a
+  golden layer, the speculative-decoding settings that layer owns.
 
 ## Upgrading from 1.2.0
 
