@@ -413,14 +413,6 @@ def _assert_all_gone(pids: list[int]) -> None:
     assert not alive, f"processes survived: {alive}"
 
 
-def test_kill_reaps_children_grandchildren_and_a_detached_daemon(sb) -> None:
-    _start_family(sb)
-    pids = _family_pids(sb)
-    assert len(pids) == 4 and all(proctree.running(p) for p in pids)  # leader, child, grandchild, daemon
-    sb.kill()
-    _assert_all_gone(pids)
-
-
 def test_kill_reaps_the_sealed_runners_whole_tree(make) -> None:
     code = _FAMILY.replace(
         "os.environ.get('FAMILY_OUT','pids.json')", "os.environ['HYPERLOOM_SANDBOX_ROOT']+'/out/pids.json'"
@@ -447,6 +439,7 @@ def test_killing_one_sandbox_leaves_its_neighbour_running(provider) -> None:
     for sb in (victim, bystander):
         _start_family(sb)
     mine, theirs = _family_pids(victim), _family_pids(bystander)
+    assert len(mine) == 4 and all(proctree.running(p) for p in mine)  # leader, child, grandchild, daemon
     victim.kill()
     _assert_all_gone(mine)
     assert all(proctree.running(p) for p in theirs)
