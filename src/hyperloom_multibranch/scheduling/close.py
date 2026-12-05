@@ -86,9 +86,13 @@ def report_document(
     }
 
 
+class SessionBusy(ValueError):
+    """A process the session recorded still runs here, so nothing else may run over its directory until it ends."""
+
+
 def ended_before_final(layout: SessionLayout) -> SessionStopReason:
     """How the session in ``layout`` ended, for FINAL and CLOSE to carry forward; raises ValueError naming what keeps
-    FINAL from running over it.
+    FINAL from running over it, :class:`SessionBusy` when that is a process of it that still runs.
 
     Nothing the session recorded may still run, whatever its report says: a process of it that is alive would race
     the FINAL run, and a report says how CLOSE went, not that the kill it ordered reached everything.
@@ -100,7 +104,7 @@ def ended_before_final(layout: SessionLayout) -> SessionStopReason:
 
     alive = live_processes(layout.pids)
     if alive:
-        raise ValueError(
+        raise SessionBusy(
             f"the session in {layout.root} is still running as {[record.pid for record in alive]}; "
             "stop it before finishing it"
         )
@@ -253,4 +257,12 @@ class Closer:
         atomic_write_text(self._layout.report_markdown, report_markdown(report, session_id, isolation), options=SHARED)
 
 
-__all__ = ["EXPORT_FAILURES", "CloseReport", "Closer", "ended_before_final", "report_document", "report_markdown"]
+__all__ = [
+    "EXPORT_FAILURES",
+    "CloseReport",
+    "Closer",
+    "SessionBusy",
+    "ended_before_final",
+    "report_document",
+    "report_markdown",
+]

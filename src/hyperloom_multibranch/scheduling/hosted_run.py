@@ -595,10 +595,9 @@ def share_with_the_group(root: Path) -> None:
 
 def started_session(state_dir: Path, root: Path) -> None:
     """Take the session just created in ``root`` as the run's, before anything is built in it: shared with the group
-    (:func:`share_with_the_group`), printed on one stdout line and named in ``session.json`` (:func:`record_session`)."""
+    (:func:`share_with_the_group`) and named in ``session.json`` (:func:`record_session`)."""
 
     share_with_the_group(root)
-    print(root, flush=True)
     record_session(state_dir, root)
 
 
