@@ -163,8 +163,9 @@ KEEP, or the baseline that anchored a boot-origin lane), and when the lane
 stops the run on `environment_fault` or `enablement_attempts_exhausted`. A
 `hyperloom optimize` session whose baseline booted on the first attempt never
 opens the lane and writes none. `hyperloom enablement` writes one for every
-session that reaches its end: where the lane left none, the baseline as it was
-measured when the session closed on one, and the stop reason alone otherwise.
+session that froze its base launch: where the lane left none, the baseline as
+it was measured when the session closed on one, and the stop reason alone
+otherwise.
 
 `handover.json` (schema `hyperloom-enablement-handover/1`) names every other
 file of the directory by its sha256 and has four parts:
