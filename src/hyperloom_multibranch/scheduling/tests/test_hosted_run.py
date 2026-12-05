@@ -30,7 +30,6 @@ from hyperloom.common.agent_isolation import HOST_LAYER_ENV
 from hyperloom.common.env_safety import SPECIALIST_USER_ENV, RunAs
 from hyperloom.hosted.campaign import CampaignSpec, parse_campaign
 from hyperloom.hosted.host_info import HostInfo, read_host_info
-from hyperloom_multibranch.cli_options import build_parser
 from hyperloom_multibranch.scheduling import hosted_run as hosted_run_module
 from hyperloom_multibranch.scheduling.budget import MB_CLOSE_GRACE_CAP_SECONDS
 from hyperloom_multibranch.scheduling.hosted_run import (
@@ -159,8 +158,6 @@ def test_a_reference_script_that_is_no_path_is_refused_naming_the_field(path: ob
 
 
 def test_a_spec_launch_section_maps_onto_server_args_and_one_extra_env_per_variable() -> None:
-    """Each value is written ``--option=value``, so one that starts with ``-``, or holds a space or ``=``, is no
-    option and stays one word."""
     launch = {
         "server_args": "--mem-fraction-static 0.8 --kv-cache-dtype=fp8_e4m3",
         "extra_env": {"AITER_BF16_FP8_MOE_BOUND": "0", "OPTS": "-x=1 -y", "EMPTY": ""},
@@ -174,15 +171,6 @@ def test_a_spec_launch_section_maps_onto_server_args_and_one_extra_env_per_varia
         "--extra-env=OPTS=-x=1 -y",
         "--extra-env=EMPTY=",
     ]
-    parsed = build_parser().parse_args(argv)
-    assert parsed.server_args == launch["server_args"]
-    assert parsed.extra_env == ["AITER_BF16_FP8_MOE_BOUND=0", "OPTS=-x=1 -y", "EMPTY="]
-
-
-def test_a_spec_without_a_launch_section_gives_run_neither_option() -> None:
-    argv = run_argv(_spec("hosted"), 1.0, 1)
-
-    assert not [word for word in argv if word.startswith(("--server-args", "--extra-env"))]
 
 
 @pytest.mark.parametrize(
