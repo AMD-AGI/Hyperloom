@@ -316,8 +316,9 @@ class Verdict:
     """How the enablement ended.
 
     ``origin`` is what opened the lane: a baseline that could not boot (``boot``) or one below its accuracy floor
-    (``eval``); ``none`` says the lane never opened, so nothing was repaired. An enabled combo names the throughput its baseline measured, and its accuracy and floor when the
-    baseline was graded; one that was not enabled names the reason the session stopped.
+    (``eval``); ``none`` says the lane never opened, so nothing was repaired. An enabled combo names the throughput
+    its baseline measured, and its accuracy and floor when the baseline was graded; one that was not enabled names
+    the reason the session stopped.
     """
 
     enabled: bool
