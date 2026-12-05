@@ -35,6 +35,7 @@ from hyperloom.inference_optimizer.grid_server_args import (
     moe_runner_requires_aiter,
     remove_moe_runner_backend_arg,
 )
+from hyperloom.inference_optimizer.session.session_paths import variant_slug
 
 from inference_suite import stop
 from inference_suite.contracts import FailedStep
@@ -75,14 +76,9 @@ def variant_config_of(workspace: str) -> Path:
     return Path(workspace).parent / VARIANT_CONFIG_FILE
 
 
-def _safe(name: str) -> str:
-    """Filesystem-safe slug for variant directory names."""
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60]
-
-
 def variant_slot(output_root: Path, index: int, name: str) -> Path:
     """The directory below ``output_root`` that the variant at ``index`` of a grid, named ``name``, runs its rounds in."""
-    return output_root / f"{_SLOT_PREFIX}{index:02d}_{_safe(name)}"
+    return output_root / f"{_SLOT_PREFIX}{index:02d}_{variant_slug(name)}"
 
 
 def grid_run_dirs(output_root: Path) -> list[Path]:
