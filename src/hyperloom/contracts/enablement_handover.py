@@ -45,7 +45,7 @@ _PARTS = ("identity", "launch", "components", "environment", "unexpressed", "ver
 
 #: What a verdict may name as its origin; the last is a session whose lane never opened.
 ORIGIN_NONE = "none"
-ORIGINS = ("boot", "eval", ORIGIN_NONE)
+_ORIGINS = ("boot", "eval", ORIGIN_NONE)
 
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _COMMIT = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -332,8 +332,8 @@ class Verdict:
 
     def __post_init__(self) -> None:
         _FIELDS.boolean(self.enabled, "the verdict's enabled")
-        if self.origin not in ORIGINS:
-            raise HandoverError(f"the verdict's origin is one of {', '.join(ORIGINS)}, got {self.origin!r}")
+        if self.origin not in _ORIGINS:
+            raise HandoverError(f"the verdict's origin is one of {', '.join(_ORIGINS)}, got {self.origin!r}")
         object.__setattr__(self, "rebuild", _FIELDS.enum(Rebuild, self.rebuild, "the verdict's rebuild"))
         _FIELDS.text(self.rebuild_reason, "the verdict's rebuild reason")
         for name in ("baseline_throughput", "accuracy", "accuracy_floor"):
@@ -498,7 +498,6 @@ __all__ = [
     "HandoverIdentity",
     "InstalledFile",
     "Inventory",
-    "ORIGINS",
     "ORIGIN_NONE",
     "Rebuild",
     "SetupScript",
