@@ -81,7 +81,10 @@ A launch script is read, never run. It must start one server of the session's
 framework, on a line that is not a comment, and fix every flag in its own text: a
 second server, a flag whose value names a shell variable, or a
 `# hyperloom-launch-controls:` line, is refused. Options are read with one dash or
-two (`-tp 8`, `--tp 8`).
+two (`-tp 8`, `--tp 8`). One value is read after a flag: further words are dropped.
+`render_launch_script` writes a launch on a base as such a script and says
+whether the file reads it back as written; the launch script a multi-branch
+session's CLOSE leaves (`MB-final/launch.sh`) is written by it.
 
 A launch script, frozen base or default row that needs more GPUs than `--gpus` is
 refused, naming both counts.

@@ -311,6 +311,42 @@ the profile and the root commit are the ones the first PRELUDE recorded.
 A session that cannot be resumed but stopped before FINAL can still be finished with `final-only SESSION_DIR`, by the
 tree that wrote it.
 
+## The launch script of the final choice
+
+When FINAL chose a commit, CLOSE writes its launch as a shell script, `MB-final/launch.sh`, before the Recipe KB
+write-back and the exports after it. `MB-report.json` records it as `exports.launch_script` (`status`, `reason`, `path`,
+`reference_caveat`) and `MB-report.md` as the `Launch script:` line. The step never stops CLOSE: `status` is
+`finished` with the `path`, `skipped` when FINAL chose nothing or never ran, or `failed` with the `reason` (the frozen
+base cannot be read, the launch cannot be stated as a script, the file cannot be written). A CLOSE that writes no
+script removes the one an earlier CLOSE of the session left, and a later CLOSE that writes one replaces it. The script
+is written before the other exports, so a report whose `exports_status` is `failed` or `pending` may stand beside a
+script it does not name.
+
+The script runs the frozen base's entrypoint on the session's model, as a literal path, with the flags and exports of
+the chosen commit at the session's `--conc`. The layers, lowest first: the base's own launch at that concurrency
+(the source's launch there when it publishes one per concurrency), which holds whatever the session folded into its
+base before it froze it; then what the commit's recipe changes of it, an option the recipe removes left out. FINAL
+choosing the root gives the base's own launch. Its head names the session, the commit, the base, recipe and image
+digests, and what the recipe holds that a script cannot: its patches, kernel artifacts and unexpressed changes, with
+the line that the script alone does not rebuild the measured environment.
+
+- **Run it** in the environment the session measured in: `bash MB-final/launch.sh`. It sets no address, port, served
+  model name or GPU mask, which every round sets itself, so the server listens on its framework's default port on the
+  GPUs the shell sees.
+- **Start the next session from it:** pass it as `--reference-script` to `hyperloom-multibranch run` (or
+  `hyperloom optimize`) for the same model, framework and TP; the session freezes the script's flags and exports as
+  its base. The script states the base's TP and EP as flags, since a launch file is read for its topology, and exports
+  none of the names a session fixes itself.
+- **What it leaves out:** the recipe's patches and kernel artifacts; the base's golden acceptance layer, which only a
+  `base_launch.json` carries, so the script of an AgentX session starts a server without the simulated acceptance the
+  session measured under, and names that layer at its head; the engine seed a measurement pins and the flags and
+  variables a test's harness adds; the value of a credential, written as a commented `# export NAME=` line to set in
+  the environment; and the launches of the other concurrencies of a base whose source publishes one per concurrency.
+- **`reference_caveat`:** a launch file reads one value after a flag and refuses a `$` in a flag's value. A launch
+  with a flag of several values, or such a value, is still written and still runs as it stands; `reference_caveat`
+  and a `Not a --reference-script as written` line at the script's head say what the file would not read back.
+  Otherwise `reference_caveat` is empty.
+
 ## Rebuilding the reports of a killed session
 
 A session killed before CLOSE ended leaves no `session_breakdown.json`, and one killed before its stop ended no
