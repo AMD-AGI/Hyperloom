@@ -282,7 +282,7 @@ class SessionPlace:
     the Claw session the manifest records, which the breakdown names when the exporting process is given none.
     ``toolbox_dir`` is the directory the session froze its base launch in. ``environ`` is the environment
     ``metadata.session`` reads the framework image and the node from (:data:`SESSION_VARIABLES`): the exporting
-    process's when ``None``, and an export made where the session did not run gives its own, an empty one for none.
+    process's when ``None``, an empty one for an export made where the session did not run.
     """
 
     session_dir: Path | None = None
