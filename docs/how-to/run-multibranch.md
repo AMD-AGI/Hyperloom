@@ -342,9 +342,10 @@ stdout carries the session directory on a line of its own, then one line
 HYPERLOOM_LAUNCH event=launch pid=... session_dir=... session_id=... run_log=... manifest=... gpu_type=... framework=... model=...
 ```
 
-with shell-quoted values. `--launch-info-file PATH` writes the same keys to `PATH` as JSON and creates its parent
-directory; `hosted run` takes no options, so it prints the line only and names the session in `session.json` as
-before.
+with shell-quoted values. `--launch-info-file PATH` writes the same keys to `PATH` as JSON, creates its parent
+directory and adds a stdout line `Launch info file: PATH`. `hosted run` takes no options, so it prints the launch
+line only, once for each session it runs: a restart that closes an earlier session before starting a new one prints
+two.
 
 | Key | Value |
 |---|---|
