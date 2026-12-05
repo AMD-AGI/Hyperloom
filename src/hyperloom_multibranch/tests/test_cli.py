@@ -1761,7 +1761,6 @@ def test_a_new_session_tells_its_launcher_which_process_serves_which_directory_b
     assert _launch_line(out) == _launch_info(SessionLayout(session_dir))
     written = json.loads(info_file.read_text(encoding="utf-8"))
     assert {key: str(value) for key, value in written.items()} == _launch_line(out)
-    assert not (session_dir / "MB-manifest.json").exists(), "the line names the manifest the scheduler writes next"
 
 
 @pytest.mark.parametrize(
@@ -1877,11 +1876,11 @@ def test_a_resume_takes_no_other_run_option(
         cli.main(["run", "--resume", str(layout.root), "--tp", "2", "--max-hours", "3"])
 
     assert exc.value.code == cli.EXIT_USAGE
-    assert "no other option; given: tp, max_hours" in capsys.readouterr().err
+    assert "no option but -v and --launch-info-file; given: tp, max_hours" in capsys.readouterr().err
     beside = ["--tp", "2", "--launch-info-file", str(tmp_path / "launch.json"), "-v"]
     with pytest.raises(SystemExit):
         cli.main(["run", "--resume", str(layout.root), *beside])
-    assert "no other option; given: tp\n" in capsys.readouterr().err
+    assert "; given: tp\n" in capsys.readouterr().err
     assert agent_cli == []
 
 

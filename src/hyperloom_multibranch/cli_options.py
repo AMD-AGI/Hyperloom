@@ -104,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _add_run_options(run: argparse.ArgumentParser) -> None:
-    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no other option."
+    resume = "Continue the session in SESSION_DIR, which ended before FINAL, on its own settings; no option but -v and --launch-info-file."
     run.add_argument("--resume", type=Path, metavar="SESSION_DIR", help=resume)
     _add_workload_options(run)
     _add_budget_options(run)
@@ -119,18 +119,12 @@ LAUNCHER_OPTIONS = ("verbose", "launch_info_file")
 
 
 def _add_launcher_options(parser: argparse.ArgumentParser) -> None:
-    """The options of :data:`LAUNCHER_OPTIONS`, which every command that runs over a session directory takes."""
-
     parser.add_argument("-v", "--verbose", action=SWITCH, help="Log at debug level.")
     parser.add_argument(
         "--launch-info-file",
         type=Path,
         metavar="PATH",
-        help=(
-            "Write the keys of the HYPERLOOM_LAUNCH stdout line to PATH as JSON: this process's pid, the session"
-            " directory and id, the scheduler's log, the manifest path, and the workload's gpu_type, framework and"
-            " model. Its parent directory is created."
-        ),
+        help="Write the keys of the HYPERLOOM_LAUNCH stdout line to PATH as JSON, creating its parent directory.",
     )
 
 
@@ -806,7 +800,7 @@ def refuse_options_beside_resume(args: argparse.Namespace) -> None:
     unset = vars(defaults.parse_args([]))
     beside = ("resume", *LAUNCHER_OPTIONS)
     if given := [name for name, value in unset.items() if name not in beside and getattr(args, name) != value]:
-        raise ValueError(f"--resume takes the session's own settings and no other option; given: {', '.join(given)}")
+        raise ValueError(f"--resume takes no option but -v and --launch-info-file; given: {', '.join(given)}")
 
 
 __all__ = [
