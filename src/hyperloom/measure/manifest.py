@@ -74,8 +74,8 @@ class RulePackFacts:
 
 @dataclass(frozen=True)
 class CardOccupancyFacts:
-    """What the runner says of who else used its cards: ``clean``, ``foreign`` with the process it saw (the guard only
-    observed it) or ``unknown`` with the reason it could not look, how many looks read the list, and ``method``, how a
+    """What the runner says of who else used its cards: ``clean``, ``foreign`` with the process it saw (the guard observed
+    it, or, enforcing, first saw it after a test that completed) or ``unknown`` with the reason it could not look, how many looks read the list, and ``method``, how a
     look told a holder from the test's own (``None`` when the runner states none)."""
 
     state: str

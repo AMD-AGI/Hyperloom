@@ -327,13 +327,11 @@ FOREIGN_REASON = (
 KEPT_BESIDE_A_PROCESS = {"state": "foreign", "reason": FOREIGN_REASON, "checks": 5}
 
 
-async def test_a_result_kept_beside_a_process_by_a_guard_that_observes_reverifies_with_its_warning(
-    tmp_path: Path, rig
-) -> None:
+async def test_a_result_kept_beside_a_process_reverifies_with_its_warning(tmp_path: Path, rig) -> None:
     executor, result = await _accepted(tmp_path, rig, fake_card_occupancy=json.dumps(KEPT_BESIDE_A_PROCESS))
 
     assert result.nonfatal_warnings == (
-        f"foreign_process_on_card, kept because the card guard only observes: {FOREIGN_REASON}",
+        f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {FOREIGN_REASON}",
     )
     assert executor.difference(result) is None
 
@@ -352,7 +350,9 @@ async def test_a_clean_result_that_claims_the_warning_of_a_process_is_named(tmp_
 
     forged = replace(
         result,
-        nonfatal_warnings=(f"foreign_process_on_card, kept because the card guard only observes: {FOREIGN_REASON}",),
+        nonfatal_warnings=(
+            f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {FOREIGN_REASON}",
+        ),
     )
 
     difference = executor.difference(forged)
