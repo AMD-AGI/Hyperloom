@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """Contract of the rendered launch script: a shell starts the server it states, the operator's launch file reads the
-same launch from it, and a launch that file does not read back is written with the reason."""
+same launch from it, and a launch a session does not freeze from that file is written with the reason."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from inference_suite.contracts import (
     LaunchQuery,
     LaunchSource,
     Redacted,
+    RunnerOwned,
     SourceKind,
     Topology,
     VersionBasis,
@@ -53,6 +54,7 @@ def _base(
         env={},
         client=ClientLaunch(tool="aiperf", commit="d" * 40),
         resolved_unix=1_700_000_000,
+        runner_owned=RunnerOwned(args=("--enable-metrics",), env=("CUDA_VISIBLE_DEVICES",)),
     )
 
 
@@ -80,7 +82,7 @@ def test_a_launch_file_reads_the_launch_back_as_written() -> None:
 
     read = _read(script.text)
 
-    assert script.unread == ""
+    assert script.unread == "" and "takes it as --reference-script" in script.text
     assert (read.args, read.env, read.model) == (ARGS, ENV, "/models/a model")
     assert (read.unresolved_flags, read.unresolved_env, read.stripped) == ((), (), ())
 
@@ -127,8 +129,9 @@ def test_a_credential_is_named_without_its_value_and_is_not_read_back() -> None:
         (("--tp", "2", "--cuda-graph-bs", "1", "2", "4"), "reads one value after a flag .* so it drops 2 4"),
         (("--tp", "2", "--chat-template", "a$b"), r"takes the '\$' in --chat-template for a shell variable"),
         (("--tp", "2", "--port", "8000"), "none of the runner's own flags, so it drops --port 8000"),
+        (("--tp", "2", "--enable-metrics"), "a base launch holds none of the runner's own --enable-metrics"),
     ],
-    ids=["a flag of several values", "a value with a dollar", "a runner-owned flag"],
+    ids=["a flag of several values", "a value with a dollar", "a runner flag the file strips", "one it keeps"],
 )
 def test_a_launch_the_file_does_not_read_back_is_written_whole_and_says_why(args: tuple[str, ...], why: str) -> None:
     script = render_launch_script(_base(), args, {})
@@ -138,6 +141,20 @@ def test_a_launch_the_file_does_not_read_back_is_written_whole_and_says_why(args
     assert head == [f"# Not a --reference-script as written: {script.unread}."]
     command = script.text.split("\n\n", 1)[1].replace("\\\n", " ")
     assert shlex.split(command)[-len(args) :] == list(args)
+
+
+def test_an_export_no_base_launch_holds_is_written_and_says_why() -> None:
+    """A GPU mask is the runner's; ``TMPDIR`` is one the session taking the script names as refused."""
+    env = {"CUDA_VISIBLE_DEVICES": "0,1", "TMPDIR": "/scratch", "A": "1"}
+
+    script = render_launch_script(_base(), ARGS, env, refused_env=["TMPDIR", "HOME"])
+
+    assert script.unread == (
+        "a base launch holds none of the runner's own CUDA_VISIBLE_DEVICES; "
+        "a session refuses a base launch that sets TMPDIR"
+    )
+    assert f"# Not a --reference-script as written: {script.unread}." in script.text.splitlines()
+    assert _read(script.text).env == env
 
 
 def test_each_note_is_one_comment_line() -> None:

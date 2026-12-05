@@ -6,22 +6,23 @@
 The script runs the base's entrypoint on the model with every flag and export a literal, so a shell starts the
 server it states and the operator's launch file (``--reference-script``) lifts the same launch from its text. It
 exports no name a session fixes itself, states the base's topology as flags, and names a credential without its
-value. Whether the launch file reads the launch back as written is decided by reading the script, not by a second
-copy of the reader's rules; a launch it does not read back is still written, with the reason at its head.
+value. Whether a session freezes the launch as written is decided by reading the script and by the keys the base
+records as the runner's own, not by a second copy of either rule; a launch it does not freeze is still written,
+with the reason at its head.
 """
 
 from __future__ import annotations
 
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from hyperloom_common.credential_names import is_credential_env_name
-from inference_suite.argv import is_flag
+from inference_suite.argv import argv_flag_occurrences, is_flag
 from inference_suite.contracts.base_launch import BaseLaunch, EnvValue
 from inference_suite.frameworks import Framework, framework_facts
 from inference_suite.recipe.model import TopologySpelling
-from inference_suite.recipe.shell_launch import ShellLaunchError, parse_shell_launch
+from inference_suite.recipe.shell_launch import ShellLaunch, ShellLaunchError, parse_shell_launch
 
 
 class LaunchScriptError(ValueError):
@@ -30,18 +31,23 @@ class LaunchScriptError(ValueError):
 
 @dataclass(frozen=True)
 class LaunchScript:
-    """A rendered script and ``unread``: why a launch file does not read back the launch it runs, ``""`` when it
-    does."""
+    """A rendered script and ``unread``: why a session given it as its launch file does not freeze the launch it
+    runs, ``""`` when it does."""
 
     text: str
     unread: str = ""
 
 
 def render_launch_script(
-    base: BaseLaunch, args: Sequence[str], env: Mapping[str, EnvValue], notes: Sequence[str] = ()
+    base: BaseLaunch,
+    args: Sequence[str],
+    env: Mapping[str, EnvValue],
+    notes: Sequence[str] = (),
+    refused_env: Collection[str] = (),
 ) -> LaunchScript:
     """The script that serves ``base``'s model through its entrypoint with ``args`` and ``env``, at ``base``'s
-    topology, under ``notes``, one comment line each.
+    topology, under ``notes``, one comment line each. ``refused_env`` names the variables of ``env`` the session
+    taking the script refuses in a base launch, a rule that session owns.
 
     Raises:
         LaunchScriptError: ``base`` runs no server, or its framework has no flags for its topology.
@@ -58,8 +64,13 @@ def render_launch_script(
     withheld = [
         f"# export {name}=<a credential: set it in the environment>" for name in sorted(set(env) - set(exports))
     ]
-    unread = _unread("\n".join([*body, command]), base.framework, argv, exports)
-    head = [*notes, *([f"Not a --reference-script as written: {unread}."] if unread else [])]
+    unread = _unread("\n".join([*body, command]), base, argv, exports, refused_env)
+    reference = (
+        f"Not a --reference-script as written: {unread}."
+        if unread
+        else "A session of the same model, framework and topology takes it as --reference-script."
+    )
+    head = [*notes, reference]
     lines = ["#!/usr/bin/env bash", *(f"# {' '.join(note.split())}" for note in head), *withheld, *body, "", command]
     return LaunchScript("\n".join(lines) + "\n", unread)
 
@@ -86,12 +97,31 @@ def _command(entrypoint: Sequence[str], argv: Sequence[str]) -> str:
     return " \\\n  ".join(lines)
 
 
-def _unread(script: str, framework: str, args: Sequence[str], exports: Mapping[str, str]) -> str:
-    """Why a launch file does not read ``args`` and ``exports`` back from ``script``, ``""`` when it does."""
+def _unread(
+    script: str, base: BaseLaunch, args: Sequence[str], exports: Mapping[str, str], refused_env: Collection[str]
+) -> str:
+    """Why a session given ``script`` as its launch file does not freeze ``args`` and ``exports`` as its base launch,
+    ``""`` when it does."""
     try:
-        read = parse_shell_launch(script, framework=framework)
+        read = parse_shell_launch(script, framework=base.framework)
     except ShellLaunchError as error:
         return str(error)
+    flags = base.runner_owned.flags()
+    runner = [
+        *sorted({f"--{name}" for name, _ in argv_flag_occurrences(read.args) if name in flags}),
+        *sorted(set(exports) & set(base.runner_owned.env)),
+    ]
+    refused = sorted(set(exports) & set(refused_env))
+    reasons = [
+        _misread(read, args, exports),
+        f"a base launch holds none of the runner's own {', '.join(runner)}" if runner else "",
+        f"a session refuses a base launch that sets {', '.join(refused)}" if refused else "",
+    ]
+    return "; ".join(reason for reason in reasons if reason)
+
+
+def _misread(read: ShellLaunch, args: Sequence[str], exports: Mapping[str, str]) -> str:
+    """Why ``read``, a launch file's reading of a script, is not the ``args`` and ``exports`` the script runs."""
     if read.unresolved_flags:
         return f"a launch file takes the '$' in {', '.join(read.unresolved_flags)} for a shell variable"
     if read.args != tuple(args):

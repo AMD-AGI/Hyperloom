@@ -28,6 +28,7 @@ from hyperloom_multibranch.blackboard.knowledge.final_launch import (
     write_launch_script,
 )
 from hyperloom_multibranch.scheduling.layout import SessionLayout
+from hyperloom_multibranch.scheduling.peers import PeersUnavailable
 from hyperloom_multibranch.scheduling.session_base import freeze_session_base
 from hyperloom_multibranch.scheduling.settings import InferenceXShape, KernelOptimizer, Workload
 from inference_suite.argv import split_args_preserving_json
@@ -86,6 +87,17 @@ def test_a_session_given_the_script_freezes_the_launch_it_states(tmp_path: Path,
     assert again.args == (*base.args, "--chat-template-kwargs", '{"enable_thinking":false}')
     assert again.env == {"AITER_LOG_LEVEL": "WARNING", "HSA_XNACK": "1"}
     assert (again.topology, again.model.path) == (base.topology, base.model.path)
+
+
+def test_a_recipe_variable_the_freeze_refuses_is_a_caveat_of_the_script(tmp_path: Path) -> None:
+    base = _frozen(tmp_path, "sglang", LAUNCHES["sglang"][1])
+
+    script = final_launch_script(base, _chosen(LaunchConfig(envs={"TMPDIR": "/scratch", "HSA_XNACK": "1"})))
+
+    assert script.unread == "a session refuses a base launch that sets TMPDIR"
+    assert "export TMPDIR=/scratch" in script.text and "takes it as --reference-script" not in script.text
+    with pytest.raises(PeersUnavailable, match="the base launch sets env TMPDIR"):
+        _frozen(tmp_path, "sglang", script.text)
 
 
 def test_a_base_whose_args_spell_no_topology_gets_its_flags(tmp_path: Path) -> None:
