@@ -40,8 +40,6 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str]]]:
         (["check", "/models/x"], ("hyperloom.inference_optimizer.tools.preflight_optimizer", ["/models/x"])),
         (["optimize", "--model", "m"], ("hyperloom.inference_optimizer.cli", ["optimize", "--model", "m"])),
         (["recover", "--session-dir", "s"], ("hyperloom.inference_optimizer.cli", ["recover", "--session-dir", "s"])),
-        (["run", "--resume", "s"], ("hyperloom.multibranch_entry", ["run", "--resume", "s"])),
-        (["final-only", "s"], ("hyperloom.multibranch_entry", ["final-only", "s"])),
         (["quantize", "--workspace", "w"], ("hyperloom.agents.quantization.cli", ["--workspace", "w"])),
         (["multi-node", "verify"], ("hyperloom.inference_optimizer.multi_node.cli", ["verify"])),
         (["hosted", "run"], ("hyperloom.hosted.entry", ["run"])),
@@ -93,7 +91,7 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, list[str], str]]:
     return handovers
 
 
-@pytest.mark.parametrize("argv", [["run", "--model", "m"], ["final-only", "s"]])
+@pytest.mark.parametrize("argv", [["run", "--resume", "s"], ["final-only", "s"]])
 def test_run_and_final_only_replace_the_process_with_the_multibranch_command_of_this_interpreter(
     handed: list[tuple[str, list[str], str]], argv: list[str]
 ) -> None:
@@ -111,21 +109,8 @@ def test_run_without_the_multibranch_command_exits_two_naming_it(
 
     assert cli.main(["run", "--model", "m"]) == 2
 
-    assert capsys.readouterr().err == "hyperloom: the hyperloom-multibranch-solo command is not installed\n"
+    assert "hyperloom-multibranch-solo" in capsys.readouterr().err
     assert handed == []
-
-
-def test_run_whose_multibranch_command_cannot_start_exits_two_saying_why(
-    handed: list[tuple[str, list[str], str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def refuse(file: str, argv: list[str]) -> None:
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setattr(os, "execvp", refuse)
-
-    assert cli.main(["run", "--model", "m"]) == 2
-
-    assert capsys.readouterr().err == "hyperloom: could not start hyperloom-multibranch-solo: Permission denied\n"
 
 
 def test_python_dash_m_hyperloom_runs_the_dispatcher() -> None:

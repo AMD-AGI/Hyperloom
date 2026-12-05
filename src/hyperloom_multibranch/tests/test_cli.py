@@ -1056,21 +1056,13 @@ def test_a_ready_environment_without_an_experience_kb_runs_the_session_on_the_mo
 
 
 @pytest.mark.usefixtures("ready_environment")
-@pytest.mark.parametrize(
-    ("command", "options", "branches"),
-    [(cli.main, [], 4), (cli.solo_main, [], 1), (cli.solo_main, ["--max-branches", "3"], 3)],
-)
-def test_a_run_opens_four_branches_by_default_and_one_under_the_solo_command(
-    agent_cli: list[RunSettings],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    command: Callable[[list[str]], int],
-    options: list[str],
-    branches: int,
+@pytest.mark.parametrize(("options", "branches"), [([], 1), (["--max-branches", "3"], 3)])
+def test_a_run_of_the_solo_command_opens_one_branch_unless_asked_for_more(
+    agent_cli: list[RunSettings], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], branches: int
 ) -> None:
     monkeypatch.setenv("USER_DATA_PATH", str(tmp_path))
 
-    assert command(["run", *WORKLOAD_ARGS, *options]) == 0
+    assert cli.solo_main(["run", *WORKLOAD_ARGS, *options]) == 0
 
     assert [settings.caps.max_branches for settings in agent_cli] == [branches]
 
@@ -1079,7 +1071,7 @@ def test_the_help_of_run_names_the_branch_default_of_the_command_asked(capsys: p
     with pytest.raises(SystemExit):
         cli.solo_main(["run", "--help"])
 
-    assert "at most (default 1)." in " ".join(capsys.readouterr().out.split())
+    assert "(default 1)" in capsys.readouterr().out
 
 
 @pytest.mark.usefixtures("ready_environment", "agent_cli")

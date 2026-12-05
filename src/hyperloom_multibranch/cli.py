@@ -149,7 +149,6 @@ from hyperloom_multibranch.cli_options import (
     HOSTED_COMMAND,
     HOSTED_MEASUREMENT,
     PROG,
-    SOLO_MAX_BRANCHES,
     build_parser,
     refuse_options_beside_resume,
     settings_from,
@@ -662,9 +661,8 @@ def _start(settings: RunSettings, grant: HandedGrant | None) -> int:
 
 
 def solo_main(argv: list[str] | None = None) -> int:
-    """``hyperloom-multibranch-solo``, what ``hyperloom run`` and ``hyperloom final-only`` hand over to: the same
-    command, whose ``run`` opens one branch unless ``--max-branches`` says otherwise."""
-    return main(argv, max_branches=SOLO_MAX_BRANCHES)
+    """``hyperloom-multibranch-solo``: this command, whose ``run`` defaults to one branch."""
+    return main(argv, max_branches=1)
 
 
 def main(argv: list[str] | None = None, *, max_branches: int = DEFAULT_MAX_BRANCHES) -> int:

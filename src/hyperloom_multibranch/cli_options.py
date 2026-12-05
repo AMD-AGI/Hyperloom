@@ -46,8 +46,6 @@ from inference_suite.contracts import BaseLaunchError
 PROG = "hyperloom-multibranch"
 MAX_PORT = 65535
 DEFAULT_MAX_BRANCHES = 4
-#: What ``--max-branches`` defaults to under ``hyperloom run``, the ``hyperloom-multibranch-solo`` command.
-SOLO_MAX_BRANCHES = 1
 DEFAULT_JUDGE_INTERVAL_SECONDS = 600.0
 ENCODING = "utf-8"
 FILE_METAVAR = "FILE"
@@ -70,7 +68,7 @@ HOSTED_COMMAND = "hosted"
 
 
 def build_parser(max_branches: int = DEFAULT_MAX_BRANCHES) -> argparse.ArgumentParser:
-    """The parser of the command; ``max_branches`` is what ``run --max-branches`` defaults to under the entry it serves."""
+    """The parser of the command, whose ``run --max-branches`` defaults to ``max_branches``."""
     parser = argparse.ArgumentParser(prog=PROG, description="Run a multi-branch optimization session.")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE.")
@@ -792,7 +790,7 @@ def _parallel_tests(args: argparse.Namespace, tests_that_fit: Callable[[int], in
 def refuse_options_beside_resume(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Raise ValueError naming the options of ``run`` given beside ``--resume``, whose session's manifest sets them.
 
-    ``parser`` is the one that parsed ``args``: an option is given when it differs from that parser's own default.
+    An option is given when it differs from its default in ``parser``, the one that parsed ``args``.
     """
 
     unset = vars(parser.parse_args(["run"]))
@@ -810,7 +808,6 @@ __all__ = [
     "HOSTED_MEASUREMENT",
     "PROG",
     "SEQUENCE_LENGTHS",
-    "SOLO_MAX_BRANCHES",
     "build_parser",
     "refuse_options_beside_resume",
     "settings_from",
