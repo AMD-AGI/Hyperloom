@@ -334,10 +334,12 @@ the line that the script alone does not rebuild the measured environment.
   session measured under, and names that layer at its head; the engine seed a measurement pins and the flags and
   variables a test's harness adds; the value of a credential, written as a commented `# export NAME=` line to set in
   the environment; and the launches of the other concurrencies of a base whose source publishes one per concurrency.
-- **`reference_caveat`:** a launch file reads one value after a flag and refuses a `$` in a flag's value. A launch
-  with a flag of several values, or such a value, is still written and still runs as it stands; `reference_caveat`
-  and a `Not a --reference-script as written` line at the script's head say what the file would not read back.
-  Otherwise `reference_caveat` is empty.
+- **`reference_caveat`:** a launch file reads one value after a flag and refuses a `$` in a flag's value, and a
+  session freezes no base launch that sets a variable it or the runner owns (`TMPDIR`, `HOME`, a proxy or CA
+  variable, a GPU mask) or one of the runner's own flags. A launch that holds any of these is still written and
+  still runs as it stands; `reference_caveat` and a `Not a --reference-script as written` line at the script's head
+  say what the next session would not freeze. Otherwise `reference_caveat` is empty and the head says a session of
+  the same model, framework and topology takes the script.
 
 ## Concurrency sweep after CLOSE
 

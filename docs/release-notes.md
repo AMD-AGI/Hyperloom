@@ -36,7 +36,7 @@ it.
   round or a measurement sets itself, and no credential value.
   `MB-report.json` gains `exports.launch_script` (`status` `finished`,
   `skipped` or `failed`, `reason`, `path`, and `reference_caveat`, which says
-  when a launch file would not read the script back as written) and
+  when a session would not freeze the script as written) and
   `MB-report.md` a `Launch script:` line. A session whose FINAL chose nothing
   has no script. See [Running a multi-branch
   session](how-to/run-multibranch.md#the-launch-script-of-the-final-choice).
