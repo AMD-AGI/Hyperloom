@@ -464,16 +464,8 @@ def _add_specialist_arguments(opt: argparse.ArgumentParser) -> None:
     )
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    """Build the top-level CLI argument parser and subcommands."""
-    p = RedactingArgumentParser(
-        prog="hyperloom",
-        description="Inference Optimizer — multi-agent inference optimization (SGLang/vLLM/Atom/xDiT)",
-    )
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
-    sub = p.add_subparsers(dest="command", required=True)
-    opt = sub.add_parser("optimize", parents=[common], help="Drive a multi-agent optimization run on a model")
+def add_optimize_arguments(opt: argparse.ArgumentParser) -> None:
+    """Add every flag of ``optimize``; a command that runs the same session with fewer flags filters what it takes."""
     _add_model_arguments(opt)
     add_gpu_partition_arguments(opt)
     add_framework_arguments(opt)
@@ -502,8 +494,25 @@ def _build_parser() -> argparse.ArgumentParser:
     add_conc_sweep_arguments(opt)
     add_plateau_arguments(opt)
     add_phase_budget_arguments(opt)
-
     add_session_dir_argument(opt)
+
+
+def add_verbose_argument(parser: argparse.ArgumentParser) -> None:
+    """Add ``-v`` / ``--verbose``, counted: once for INFO, twice for DEBUG."""
+    parser.add_argument("--verbose", "-v", action="count", default=0, help="Verbose logging (-v INFO, -vv DEBUG)")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the top-level CLI argument parser and subcommands."""
+    p = RedactingArgumentParser(
+        prog="hyperloom",
+        description="Inference Optimizer — multi-agent inference optimization (SGLang/vLLM/Atom/xDiT)",
+    )
+    common = argparse.ArgumentParser(add_help=False)
+    add_verbose_argument(common)
+    sub = p.add_subparsers(dest="command", required=True)
+    opt = sub.add_parser("optimize", parents=[common], help="Drive a multi-agent optimization run on a model")
+    add_optimize_arguments(opt)
     add_recover_subparser(sub, common)
 
     return p
