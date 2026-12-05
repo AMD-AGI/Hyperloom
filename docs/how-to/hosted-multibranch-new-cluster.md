@@ -185,7 +185,9 @@ app's own environment with the same value.
 ```
 
 The app must not run with `INFERENCE_OPTIMIZER_SERVER_ARGS` or `INFERENCE_OPTIMIZER_EXTRA_ENV` in its environment: a
-run under either ends with exit code 2, and a measurement sheet no longer passes them to the sandbox.
+run that starts, resumes or finishes a session under either ends with exit code 2 (a `flow: conc_sweep` run, and a
+restart into a session's own conc sweep, do not check for them), and a measurement sheet no longer passes them to the
+sandbox.
 
 ## Dev sandbox template
 
