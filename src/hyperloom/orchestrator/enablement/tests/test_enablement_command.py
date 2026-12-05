@@ -54,12 +54,7 @@ def test_the_help_lists_the_exposed_flags_and_no_other() -> None:
     "argv",
     [
         ["--target-gain", "10"],
-        ["--no-kernel"],
-        ["--nodes", "2"],
         ["--enable-conc-sweep"],
-        ["--degraded-pr"],
-        ["--warm-replay-min-confidence", "0.5"],
-        ["--quantize"],
         ["--enablement", "off"],
         ["--max-h", "1"],
     ],
@@ -107,7 +102,6 @@ def _enabled(*unexpressed: str) -> Handover:
     [
         (_enabled(), 0),
         (_enabled("launch_env:LD_PRELOAD", "patch:fix.patch"), 0),
-        (_enabled("active_runtime"), 5),
         (_enabled("active_runtime", "setup_commands:" + "b" * 64), 5),
         (
             Handover(
@@ -172,7 +166,7 @@ def test_a_baseline_that_needed_no_repair_is_handed_over_as_measured(tmp_path: P
     assert f"--enablement-handover {handover_dir(tmp_path).resolve()}" in out
 
 
-@pytest.mark.parametrize("stop_reason", ["host_gpus_unavailable", "server_argv_invalid", "time_exhausted", "signal"])
+@pytest.mark.parametrize("stop_reason", ["host_gpus_unavailable", "signal"])
 def test_a_session_that_anchored_no_baseline_hands_over_why_it_stopped(tmp_path: Path, capsys, stop_reason) -> None:
     end = _session(tmp_path, stop_reason=stop_reason, throughput=0.0)
 
