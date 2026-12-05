@@ -40,7 +40,7 @@ from inference_suite.contracts.launch import Launch
 
 from ...bringup.trees import read_trees
 from ...state._shared_state.enablement_round import EnablementRound
-from ...state.base_launch import frozen_base
+from ...state.base_launch import BaseLaunchMismatch, frozen_base
 from ..artifacts import archived_patch
 from ..recipe import keep_probe
 from .environment import write_environment
@@ -147,9 +147,13 @@ class _SourceFacts:
 
 
 def _source_facts(session_dir: Path, closure: Mapping[str, Any]) -> _SourceFacts:
+    try:
+        trees = read_trees(session_dir)
+    except KeyError as exc:
+        raise HandoverNotWritten(f"the session's pinned trees lack the field {exc}") from exc
     distributions = closure.get("distributions") or {}
     return _SourceFacts(
-        commits={Path(tree.root).name: tree.head_commit for tree in read_trees(session_dir)},
+        commits={Path(tree.root).name: tree.head_commit for tree in trees},
         versions={name.lower().replace("-", "_"): version for name, version in distributions.items()},
     )
 
@@ -189,24 +193,19 @@ def _rebuild(environment: HandoverEnvironment, unexpressed: Sequence[str]) -> tu
     return Rebuild.FROM_HANDOVER, "the image, the patches and the launch are everything the environment holds"
 
 
-def _closure(state: Any) -> Mapping[str, Any]:
+def _closure(enablement: EnablementRound, framework: str) -> Mapping[str, Any]:
     """The closure read at the KEEP, else one read now: a combo that booted without a KEEP has none on record."""
-    enablement: EnablementRound = state.enablement
     if enablement.environment_closure:
         return enablement.environment_closure
     config = enablement.accepted_config_path or enablement.probe_config_path
-    framework = keep_probe.graded_framework({"framework": state.framework}, config)
-    closure, _ = keep_probe.probe_keep_environment(
-        {}, keep_probe.KeepEvidence((), "", None), framework=framework, materialized_config=config
-    )
-    return closure
+    return keep_probe.probe_closure_without_keep(framework, config)
 
 
 def write_enabled_handover(session_dir: Path, state: Any, baseline: MeasuredBaseline, end: LaneEnd) -> Path:
     """Write the handover of the combo ``baseline`` showed enabled; returns its directory.
 
     Raises:
-        HandoverNotWritten: The baseline round left no ``launch.json``.
+        HandoverNotWritten: The baseline round left no ``launch.json``, or the session's pinned trees cannot be read.
         OSError: The archives cannot be read or the directory written.
         ValueError: The measured launch cannot be frozen as a base, or a part breaks the handover contract.
     """
@@ -216,7 +215,7 @@ def write_enabled_handover(session_dir: Path, state: Any, baseline: MeasuredBase
     if not baseline.run_dir or not launch_file.is_file():
         raise HandoverNotWritten(f"the baseline round {baseline.run_dir!r} left no launch.json to hand over")
     handed_launch = measured_base(Launch.from_document(read_json_strict(launch_file)))
-    closure = _closure(state)
+    closure = _closure(enablement, handed_launch.base.framework)
     atomic_write_json(directory / BASE_LAUNCH_FILE, handed_launch.base.to_document())
     kept, missing = _kept_patches(session_dir, enablement)
     sorted_patches = sort_patches(kept, _package_dir(enablement.framework_root))
@@ -253,11 +252,14 @@ def write_stopped_handover(session_dir: Path, state: Any, end: LaneEnd) -> Path:
     """Write the handover of a combo the enablement did not enable, its verdict alone; returns its directory.
 
     Raises:
-        HandoverNotWritten: The session froze no base launch to take its identity from.
+        HandoverNotWritten: The session holds no base launch to take its identity from, or not the one it froze.
         OSError: The directory cannot be written.
     """
     directory = _fresh_dir(session_dir)
-    frozen = frozen_base(Path(session_dir))
+    try:
+        frozen = frozen_base(Path(session_dir))
+    except BaseLaunchMismatch as exc:
+        raise HandoverNotWritten(str(exc)) from exc
     if frozen is None:
         raise HandoverNotWritten("the session froze no base launch, so its handover has no identity")
     handover = Handover(

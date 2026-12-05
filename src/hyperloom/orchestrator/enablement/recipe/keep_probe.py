@@ -19,12 +19,15 @@ defect this closes in a new place.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from hyperloom.common.provenance import probe_environment_closure
+
+log = logging.getLogger(__name__)
 
 
 def _linked_build_row(build_manifest: Sequence[Any], round_task_id: str) -> dict[str, Any]:
@@ -230,3 +233,21 @@ def probe_keep_environment(
     # package at all, while its patches hold only against the version graded.
     packages = tuple(dict.fromkeys((*packages, framework))) if framework else packages
     return probe_environment_closure(interpreter, env=graded_env, packages=packages)
+
+
+def probe_closure_without_keep(framework: str, materialized_config: str) -> dict[str, Any]:
+    """Observe the closure ``framework`` serves from when no round declared a KEEP: no override, no evidence.
+
+    Returns:
+        The closure; empty when ``materialized_config`` can no longer be read, as when no interpreter resolves.
+    """
+    from ...actions.executors.serving._server_argv import ConfigUnreadable
+
+    try:
+        closure, _ = probe_keep_environment(
+            {}, KeepEvidence((), "", None), framework=framework, materialized_config=materialized_config
+        )
+    except ConfigUnreadable:
+        log.warning("ENABLEMENT: no closure read, the launch's config is unreadable", exc_info=True)
+        return {}
+    return closure

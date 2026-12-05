@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.enablement_handover import read_base_launch, read_handover
+from hyperloom.inference_optimizer.session.base_launch import base_launch_path
 from hyperloom.inference_optimizer.session.session_binding import session_scope
 from hyperloom.orchestrator.actions.executors._accuracy_gate import ENABLEMENT_REVALIDATION_REASON
 from hyperloom.orchestrator.enablement.handover import writer
@@ -129,6 +130,19 @@ async def test_a_handover_that_cannot_be_written_leaves_the_lane_succeeded_and_s
     assert not (writer.handover_dir(_bound_session) / "handover.json").exists()
 
 
+async def test_a_combo_without_a_keep_whose_config_is_gone_is_handed_over_without_an_inventory(_bound_session):
+    coord = _coordinator(_bound_session, environment_closure={}, accepted_config_path=str(_bound_session / "gone.yaml"))
+    task = Task(task_id="t-base", kind="baseline", state="running", params={}, idempotency_key="idem-base")
+
+    await coord.writeback.promote_to_shared_state("baseline", _revalidation_result(_bound_session), task=task)
+
+    saved = _saved(_bound_session)
+    assert saved.succeeded and coord.shared_state.baseline_tput == 1500.0
+    assert saved.handover_error == ""
+    handover = read_handover(_bound_session / saved.handover_dir)
+    assert handover.environment.inventory is None and handover.unexpressed == ("environment_closure",)
+
+
 async def test_the_attempt_cap_leaves_a_handover_of_the_verdict_alone(_bound_session):
     coord = _coordinator(_bound_session)
 
@@ -163,3 +177,15 @@ async def test_a_stopped_lane_whose_handover_cannot_be_written_keeps_its_stop_re
     saved = _saved(_bound_session)
     assert coord.shared_state.stop_reason == "enablement_attempts_exhausted"
     assert saved.handover_dir == "" and "froze no base launch" in saved.handover_error
+
+
+async def test_a_stopped_lane_whose_base_launch_changed_keeps_its_stop_reason(_bound_session):
+    coord = _coordinator(_bound_session)
+    base_launch_path(_bound_session).unlink()
+
+    await _exhaust(coord)
+
+    saved = _saved(_bound_session)
+    assert coord.shared_state.stop_reason == "enablement_attempts_exhausted"
+    assert saved.handover_dir == "" and saved.handover_error.startswith("HandoverNotWritten: ")
+    assert "changed after it was frozen" in saved.handover_error

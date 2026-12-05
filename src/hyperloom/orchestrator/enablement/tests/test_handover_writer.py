@@ -19,7 +19,7 @@ from hyperloom.contracts.enablement_handover import (
     read_base_launch,
     read_handover,
 )
-from hyperloom.orchestrator.bringup.trees import TreeIdentity, write_trees
+from hyperloom.orchestrator.bringup.trees import TreeIdentity, trees_path, write_trees
 from hyperloom.orchestrator.enablement.artifacts import archived_artifact, archived_patch, archived_preimage
 from hyperloom.orchestrator.enablement.handover import writer
 from hyperloom.orchestrator.enablement.handover.launch import LaunchNotHandedOver
@@ -299,6 +299,16 @@ def test_a_baseline_that_left_no_launch_writes_no_handover(tmp_path: Path) -> No
 
     with pytest.raises(HandoverNotWritten, match=r"launch\.json"):
         write_enabled_handover(tmp_path, state, MeasuredBaseline(run_dir=str(tmp_path / "none"), throughput=1.0), END)
+
+
+def test_pinned_trees_that_lack_a_field_write_no_handover(tmp_path: Path) -> None:
+    state, measured = _session(tmp_path)
+    trees_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
+    trees_path(tmp_path).write_text('{"trees": [{"tree_id": "sglang-1"}]}', encoding="utf-8")
+
+    with pytest.raises(HandoverNotWritten, match="pinned trees"):
+        write_enabled_handover(tmp_path, state, measured, END)
+    assert not (handover_dir(tmp_path) / HANDOVER_FILE).exists()
 
 
 def test_a_combo_that_booted_without_a_keep_reads_its_closure_now(tmp_path: Path, monkeypatch) -> None:
