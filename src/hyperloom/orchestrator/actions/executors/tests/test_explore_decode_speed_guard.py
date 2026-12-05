@@ -97,8 +97,8 @@ def _settled(tmp_path: Path, *, intvty_gain_pct: float, slower_decode_pct: float
         ),
     )
     rnd = _explore_round()
-    settled = asyncio.run(rnd._settle(variant, variant, row, tmp_path))
-    return {**settled, "winners": rnd.winners, "running_perf": rnd.running_perf}
+    asyncio.run(rnd._settle(variant, variant, row, tmp_path, None))
+    return {**rnd.recorded[-1], "winners": rnd.winners, "running_perf": rnd.running_perf}
 
 
 def test_the_grid_row_carries_the_round_s_p50_tpot(tmp_path):
