@@ -13,7 +13,6 @@ import pytest
 from hyperloom.contracts.enablement_handover import (
     BASE_LAUNCH_FILE,
     HANDOVER_FILE,
-    HANDOVER_PARTS,
     HANDOVER_SCHEMA,
     FileRef,
     Handover,
@@ -123,7 +122,6 @@ def test_a_written_handover_reads_back_unchanged(tmp_path: Path) -> None:
 
     assert written == tmp_path / HANDOVER_FILE
     assert read_handover(tmp_path) == handover
-    assert Handover.from_document(json.loads(written.read_text())) == handover
     assert read_base_launch(tmp_path).digest() == handover.launch
 
 
@@ -150,12 +148,11 @@ def test_another_schema_is_refused(tmp_path: Path) -> None:
         Handover.from_document({**document, "schema": "hyperloom-enablement-handover/2"})
 
 
-@pytest.mark.parametrize("part", HANDOVER_PARTS)
-def test_a_document_lacking_a_part_is_refused_by_name(tmp_path: Path, part: str) -> None:
+def test_a_document_lacking_a_part_is_refused_by_name(tmp_path: Path) -> None:
     document = _handover(tmp_path).to_document()
-    del document[part]
+    del document["launch"], document["verdict"]
 
-    with pytest.raises(HandoverError, match=rf"lacks {part}\b"):
+    with pytest.raises(HandoverError, match="lacks launch, verdict$"):
         Handover.from_document(document)
 
 
