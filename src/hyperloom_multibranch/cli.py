@@ -398,12 +398,12 @@ def rebuild_reports(args: argparse.Namespace) -> int:
                 if not held:
                     return EXIT_USAGE
                 target = rebuilt.write_into_session()
-    except ValueError as exc:
-        print(f"{PROG}: {REBUILD_COMMAND}: {exc}", file=sys.stderr)
-        return EXIT_USAGE
     except (OSError, BlackboardError, RecipeError, GitError) as exc:
         print(f"{PROG}: {REBUILD_COMMAND}: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILED
+    except ValueError as exc:
+        print(f"{PROG}: {REBUILD_COMMAND}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
     if target is not None:
         print(f"Wrote {target}")
     print(rebuilt.summary())
