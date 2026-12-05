@@ -18,7 +18,6 @@ is the script its framework ships; it takes no launch file, and no operator's sc
 
 from __future__ import annotations
 
-import logging
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -42,8 +41,6 @@ _LAUNCH_WORKLOADS = {
     WorkloadKind.AGENTX: LaunchWorkload.AGENTX,
     WorkloadKind.SCRIPTABLE: LaunchWorkload.SCRIPTABLE,
 }
-
-log = logging.getLogger(__name__)
 
 
 def freeze_session_base(
@@ -77,8 +74,6 @@ def freeze_session_base(
         base = _scriptable_base(launch, workload) if workload.scriptable else resolve_server_base(launch)
     except (BaseLaunchUnresolved, BaseLaunchError) as exc:
         raise PeersUnavailable(str(exc)) from exc
-    for warning in base.warnings:
-        log.info("base launch: %s", warning)
     return freeze_base(toolbox, base)
 
 

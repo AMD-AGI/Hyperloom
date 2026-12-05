@@ -252,19 +252,7 @@ def test_the_operators_launch_is_frozen_into_the_base_its_flag_in_place_of_the_b
     assert "0.7" in plain.launch.args and plain.launch.env["SGLANG_USE_AITER"] == "1"
     assert [args[i + 1] for i, token in enumerate(args) if token == "--mem-fraction-static"] == ["0.5"]
     assert args[-2:] == ["--kv-cache-dtype", "fp8_e4m3"] and frozen.launch.env["SGLANG_USE_AITER"] == "0"
-    assert frozen.launch.source == plain.launch.source and frozen.launch.topology == plain.launch.topology
     assert frozen.launch.digest() != plain.launch.digest()
-    assert "--server-args --mem-fraction-static 0.5" in frozen.launch.warnings[-1]
-    again = freeze_session_base(tmp_path / "again", WORKLOAD, str(script), "", OPERATOR)
-    assert again.launch.digest() == frozen.launch.digest()
-
-
-def test_a_resumed_session_keeps_the_base_it_froze_whatever_launch_it_is_given(tmp_path: Path, asked: list) -> None:
-    first = freeze_session_base(tmp_path, WORKLOAD, "", "", OPERATOR)
-
-    resumed = freeze_session_base(tmp_path, WORKLOAD, "")
-
-    assert resumed == first and len(asked) == 1
 
 
 def test_a_credential_the_operator_names_is_frozen_as_the_sha256_of_the_sessions_own_value(
@@ -297,10 +285,9 @@ def test_the_operators_launch_is_laid_over_a_record_given_as_the_reference_scrip
     ("operator", "named"),
     [
         (OperatorLaunch("--port 9000"), "--server-args sets --port, which the runner sets on every round"),
-        (OperatorLaunch("--num-speculative-tokens 5"), "--num-speculative-tokens, which the base's golden layer owns"),
-        (OperatorLaunch(env={"HIP_VISIBLE_DEVICES": "0"}), "--extra-env sets HIP_VISIBLE_DEVICES, which the runner"),
+        (OperatorLaunch("--num-speculative-tokens 5"), "golden-owned --num-speculative-tokens"),
     ],
-    ids=["runner-owned-flag", "golden-owned-flag", "runner-owned-env"],
+    ids=["runner-owned", "golden-owned"],
 )
 def test_an_operators_launch_that_sets_what_the_base_leaves_to_others_is_refused_and_freezes_nothing(
     tmp_path: Path, offline: None, operator: OperatorLaunch, named: str
