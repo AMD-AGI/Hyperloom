@@ -41,7 +41,13 @@ from hyperloom.contracts.enablement_handover import (
     read_handover,
 )
 from hyperloom.contracts.recipe import PATCH_ROOT
-from hyperloom.measure.compile import COMPONENT_LAYOUTS, CompileError, PackageBase, component_bases
+from hyperloom.measure.compile import (
+    COMPONENT_LAYOUTS,
+    CompileError,
+    ComponentLayout,
+    PackageBase,
+    component_bases,
+)
 from hyperloom_common.shared_storage import make_shared_dirs
 
 HANDOVER_OPTION = "--enablement-handover"
@@ -205,45 +211,41 @@ def _reverts(tree: Path, patch: Path) -> bool:
 
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(tree.parent), "LC_ALL": "C"}
     command = ["git", "apply", "--reverse", "-p1", "--whitespace=nowarn", str(patch)]
-    try:
-        done = subprocess.run(
-            command, cwd=tree, env=env, capture_output=True, timeout=_GIT_TIMEOUT_SECONDS, check=False
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
+    done = subprocess.run(command, cwd=tree, env=env, capture_output=True, timeout=_GIT_TIMEOUT_SECONDS, check=False)
     return done.returncode == 0
 
 
-def _stage(tree: Path, text: str, component: HandoverComponent, bases: dict[str, PackageBase]) -> None:
+def _stage(tree: Path, text: str, layout: ComponentLayout, bases: dict[str, PackageBase]) -> None:
     """Copy the installed files the patch ``text`` names into ``tree``, at their upstream paths, each the first time."""
 
-    layout = COMPONENT_LAYOUTS[component.component]
     for header in _DIFF_HEADER.finditer(text):
         for upstream in {header["old"], header["new"]}:
             placed = layout.spec.place(upstream)
-            base = None if placed is None else bases.get(placed[0].base)
             staged = tree / upstream
-            if base is None or staged.exists() or not (base.path / placed[1]).is_file():
+            if placed is None or staged.exists():
                 continue
-            staged.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(base.path / placed[1], staged)
+            installed = bases[placed[0].base].path / placed[1]
+            if installed.is_file():
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(installed, staged)
 
 
 def _unapplied(directory: Path, component: HandoverComponent) -> str | None:
     """The first patch of ``component``, from the last one back, that the installed source does not hold; ``None``
     when its whole stack reverts from the files as they are installed."""
 
-    if component.component not in COMPONENT_LAYOUTS:
+    layout = COMPONENT_LAYOUTS.get(component.component)
+    if layout is None:
         return f"{component.component} has no package layout to find its patched files by"
     try:
-        bases = component_bases(COMPONENT_LAYOUTS[component.component])
+        bases = component_bases(layout)
     except CompileError as exc:
         return f"the source of {component.component} cannot be found: {exc}"
     with tempfile.TemporaryDirectory(prefix="hl-handover-") as scratch:
         tree = Path(scratch) / "tree"
         tree.mkdir()
         for ref in reversed(component.patches):
-            _stage(tree, (directory / ref.path).read_text(encoding="utf-8", errors="replace"), component, bases)
+            _stage(tree, (directory / ref.path).read_text(encoding="utf-8", errors="replace"), layout, bases)
             if not _reverts(tree, directory / ref.path):
                 return f"{ref.path} is not applied to the installed {component.component}"
     return None
