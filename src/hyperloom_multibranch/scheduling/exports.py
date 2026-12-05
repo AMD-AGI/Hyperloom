@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The CLOSE exports: the Recipe KB write-back of the final choice, the session's knowledge and the session breakdown.
+"""The CLOSE exports: the launch script and the Recipe KB write-back of the final choice, the session's knowledge and
+the session breakdown.
 
-They read a blackboard that no longer changes. The write-back goes first, reading the patch and kernel files of the
+They read a blackboard that no longer changes. The launch script of the chosen commit
+(:mod:`~hyperloom_multibranch.blackboard.knowledge.final_launch`) goes first, as it reads only the session's own files and
+never stops CLOSE; then the write-back, reading the patch and kernel files of the
 chosen commit's recipe from the session's blob store, then the blackboard's knowledge steps (the Experiences and the
 specialists' learnings to the Experience KB ``HYPERLOOM_KB_URL`` names, none without it
 (:func:`~hyperloom_multibranch.scheduling.experience_kb.close_targets`), and the search tree to the
@@ -41,6 +44,12 @@ from hyperloom_multibranch.blackboard.knowledge.breakdown import (
     SessionPlace,
     build_breakdown,
     write_breakdown,
+)
+from hyperloom_multibranch.blackboard.knowledge.final_launch import (
+    NO_FINAL_CHOICE,
+    ChosenLaunch,
+    LaunchScriptExport,
+    write_launch_script,
 )
 from hyperloom_multibranch.blackboard.knowledge.recipe_writeback import SKIPPED, FinalRecipe, publish_final_recipe
 from hyperloom_multibranch.blackboard.knowledge.warm_start import WarmLead
@@ -172,14 +181,15 @@ def session_breakdown(
 @dataclass(frozen=True)
 class CloseExports:
     """What CLOSE handed on: the Recipe KB write-back, the knowledge steps, the proposed change to the scheduling
-    playbook, the breakdown file, the curation of the RSI lesson pool, and what the AgentX
-    checkpoint did (``None`` in an InferenceX session)."""
+    playbook, the breakdown file, the curation of the RSI lesson pool, the launch script of the final choice, and what
+    the AgentX checkpoint did (``None`` in an InferenceX session)."""
 
     kb_write_back: RemoteWriteResult
     knowledge: KnowledgeClose
     playbook: CloseStep
     breakdown: Path
     curation: CloseStep
+    launch_script: LaunchScriptExport
     checkpoint: CheckpointTally | None = None
 
     def knowledge_steps(self) -> dict[str, CloseStep]:
@@ -259,6 +269,13 @@ class SessionExports:
 
         snapshot = await self._blackboard.snapshot()
         chosen = await self._final_recipe(final)
+        launch = (
+            None
+            if final is None or chosen is None
+            else ChosenLaunch(self._layout.session_id, chosen.commit_id, chosen.recipe, final.primary_conc)
+        )
+        layout = self._layout
+        launch_script = await asyncio.to_thread(write_launch_script, layout.launch_script, layout.toolbox, launch)
         kb_write_back = await self._publish(snapshot, chosen)
         if await asyncio.to_thread(archived_before, snapshot):
             knowledge = skipped_knowledge(ARCHIVED_BEFORE)
@@ -283,7 +300,7 @@ class SessionExports:
         document = await asyncio.to_thread(session_breakdown, self._layout, snapshot, made)
         breakdown = write_breakdown(self._layout.reports, document)
         checkpoint = None if self._checkpoint is None else checkpoint_tally(snapshot, self._checkpoint)
-        return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, checkpoint)
+        return CloseExports(kb_write_back, knowledge, playbook, breakdown, curation, launch_script, checkpoint)
 
     async def _ask_author(self, system: str, user: str) -> str:
         return (await self._author.completion(system, user)).text
@@ -310,7 +327,7 @@ class SessionExports:
         if self._kb_client is None:
             return RemoteWriteResult(KB_DISABLED, "no Recipe KB client is configured")
         if final_recipe is None:
-            return RemoteWriteResult(SKIPPED, "no final choice")
+            return RemoteWriteResult(SKIPPED, NO_FINAL_CHOICE)
         rule_pack = read_manifest(self._layout.manifest).rule_pack
         try:
             return await asyncio.to_thread(publish_final_recipe, self._kb_client, snapshot, final_recipe, rule_pack)
