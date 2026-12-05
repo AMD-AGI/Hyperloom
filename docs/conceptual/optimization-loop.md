@@ -189,9 +189,10 @@ enable the combo leaves `handover.json` alone, with its identity and verdict.
 The lane's verdict does not depend on the handover. `enablement.handover_dir`
 in `state.json` names the directory once it is written; when it cannot be
 written (the baseline round left no `launch.json`, the measured launch
-holds a credential outside its environment, or `base_launch.json` is no longer
-the one the session froze), `enablement.handover_error` says why and the
-session carries on.
+holds a credential outside its environment, the pinned source trees record
+lacks a field, or the session froze no `base_launch.json` or no longer holds
+the one it froze), `enablement.handover_error` says why and the session
+carries on.
 
 Only the enablement lane authors rounds here; the LLM proposes `target_analysis`.
 A round that reaches its executor after the lane stopped taking rounds is skipped.
