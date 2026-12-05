@@ -17,7 +17,18 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
 
-__all__ = ["CandidateBuilds", "TreeBuild", "TreeBuildStatus"]
+__all__ = [
+    "NATIVE_BUILD_INFRA_CLASS",
+    "NATIVE_COMPILE_ERROR_CLASS",
+    "CandidateBuilds",
+    "TreeBuild",
+    "TreeBuildStatus",
+]
+
+#: Error class of a candidate whose tree did not build: the candidate's failure, reverted without a bench.
+NATIVE_COMPILE_ERROR_CLASS = "native_compile_error"
+#: Error class of a build the machine failed: no verdict on the candidate.
+NATIVE_BUILD_INFRA_CLASS = "native_build_infra"
 
 
 class TreeBuildStatus(Enum):

@@ -17,11 +17,13 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
+from hyperloom.inference_optimizer.native_builds import NativeBuildsRefused
 from hyperloom.inference_optimizer.protocol.action_surfaces import AGENT_REQUESTABLE_KERNEL_REQUEST_KINDS
 
 from ..actions.executors._kernel_agent_tool import HandlerResult, _maybe_revert_kernel_patch
 from ._forge_fusion_run import run_fusion_handler
 from ._forge_gemm_tuning import _run_forge_gemm_tuning
+from ._integrate_native import build_native_candidate, measured_on_build, native_builds_refused, session_native_builds
 from .integrate_accuracy import _integrate_accuracy_verdict
 from ._integrate_outcomes import (
     _applied_patch_result,
@@ -93,7 +95,10 @@ async def integrate_handler(
     re-baseline's accuracy holds (source + artifacts are backed up first so
     non-KEEP can restore without a rebuild). Accuracy is graded only for a
     candidate that already cleared the throughput bar -- see
-    :func:`grade_integrate_accuracy`.
+    :func:`grade_integrate_accuracy`. A framework whose server is built from
+    its checkout gets no rebuild from the apply: the checkout is built as the
+    patch left it, the re-baseline runs that build, and a KEEP makes it the
+    session's accepted build (:mod:`._integrate_native`).
 
     Payload: ``base_tput`` must be > 0 at decision time, but is auto-filled from
     SharedState when a baseline has been recorded, so a bare ``{kernel_id}`` (or
@@ -129,6 +134,12 @@ async def integrate_handler(
             return missing_inputs
 
     state = SharedState.load_or_init(session_dir)
+    try:
+        native = session_native_builds(str(state.framework or ""), session_dir) if mode != "env_only" else None
+    except NativeBuildsRefused as exc:
+        return native_builds_refused(payload, exc)
+    if native is not None:
+        payload = {**payload, "skip_rebuild": True}
     apply_result = _apply_for_integrate(
         payload, session_dir=session_dir, mode=mode, preapplied_git_patch=preapplied_git_patch
     )
@@ -137,7 +148,13 @@ async def integrate_handler(
         return unapplied
 
     try:
-        return await _measure_applied_integration(
+        build = None
+        if native is not None:
+            build, build_failure = await build_native_candidate(native, payload, apply_result)
+            if build_failure is not None:
+                return build_failure
+            payload = measured_on_build(payload, build)
+        result = await _measure_applied_integration(
             payload,
             state,
             apply_result,
@@ -151,6 +168,9 @@ async def integrate_handler(
         if reverted.get("status") not in {"ok", "skipped"}:
             log.error("integrate_handler: raised after the apply and its revert failed: %s", reverted)
         raise
+    if native is not None and build is not None and result.get("decision") == "KEEP":
+        native.accept(build)
+    return result
 
 
 async def _measure_applied_integration(
