@@ -1565,6 +1565,9 @@
         },
         "geak_error": {
           "type": "string"
+        },
+        "geak_phase_reached": {
+          "type": "string"
         }
       },
       "additionalProperties": false

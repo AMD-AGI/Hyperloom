@@ -372,6 +372,7 @@ def test_a_timed_out_geak_run_exits_kernel_as_geak_failed_not_as_no_leverage(mon
         "status": "timeout",
         "error_class": "timeout",
         "error": "no workflow return within the 25923s budget (furthest phase on disk: search)",
+        "phase_reached": "search",
     }
     monkeypatch.setattr(kernel_decisions, "untried_hot_reusable_kernels", lambda state: ["k017"])
 
@@ -385,6 +386,7 @@ def test_a_timed_out_geak_run_exits_kernel_as_geak_failed_not_as_no_leverage(mon
         "geak_status": "timeout",
         "error_class": "timeout",
         "error": "no workflow return within the 25923s budget (furthest phase on disk: search)",
+        "phase_reached": "search",
     }
 
 
@@ -395,6 +397,7 @@ def test_a_failed_geak_run_exits_kernel_with_its_error():
         "status": "error",
         "error_class": "workflow_parse_error",
         "error": "connect ECONNREFUSED 127.0.0.1:4000",
+        "phase_reached": "report",
     }
 
     target, reason, evidence = compute_next_phase(state, flags=PhaseFlags(kernel_enabled=True))
@@ -403,7 +406,12 @@ def test_a_failed_geak_run_exits_kernel_with_its_error():
     assert (target, reason, evidence) == (
         PHASE_CYCLE_END,
         "kernel_geak_failed",
-        {"geak_status": "error", "error_class": "workflow_parse_error", "error": "connect ECONNREFUSED 127.0.0.1:4000"},
+        {
+            "geak_status": "error",
+            "error_class": "workflow_parse_error",
+            "error": "connect ECONNREFUSED 127.0.0.1:4000",
+            "phase_reached": "report",
+        },
     )
 
 

@@ -189,6 +189,7 @@ def _kernel_predicate_inputs(
         pending["geak_status"] = str(geak.get("status") or "").strip().lower()
         pending["geak_error_class"] = str(geak.get("error_class") or "")
         pending["geak_error"] = str(geak.get("error") or "")[:500]
+        pending["geak_phase_reached"] = str(geak.get("phase_reached") or "")
     plateau = {
         "idle_ticks": int(state.kernel_idle_ticks or 0),
         "idle_since_unix": _kernel_idle_since_unix(state),

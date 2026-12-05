@@ -166,6 +166,7 @@ def _kernel_exit(inputs: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
                     "geak_status": pending["geak_status"],
                     "error_class": pending.get("geak_error_class"),
                     "error": pending.get("geak_error"),
+                    "phase_reached": pending.get("geak_phase_reached"),
                 }
             return "kernel_no_more_leverage", {"evidence": "kernel_settled"}
         idle = _kernel_idle_exit(plateau, inputs.get("now_unix"))
