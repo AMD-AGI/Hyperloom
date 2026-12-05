@@ -9,12 +9,15 @@ import importlib
 import sys
 
 _IO = "hyperloom.inference_optimizer"
+_MULTIBRANCH = "hyperloom.multibranch_entry"
 
 # command -> (module whose ``main(argv)`` runs it, argv prefix, one-line help)
 _COMMANDS: dict[str, tuple[str, tuple[str, ...], str]] = {
     "setup": (f"{_IO}.setup", (), "Install and configure Hyperloom on this host"),
     "check": (f"{_IO}.tools.preflight_optimizer", (), "Check host readiness for a model before optimizing"),
     "optimize": (f"{_IO}.cli", ("optimize",), "Run a multi-agent optimization session"),
+    "run": (_MULTIBRANCH, ("run",), "Run a multi-branch session, one branch by default ('run --resume' continues one)"),
+    "final-only": (_MULTIBRANCH, ("final-only",), "Finish a multi-branch session that ended before FINAL"),
     "recover": (f"{_IO}.cli", ("recover",), "Rebuild a crashed session's artifacts, or confirm cleanup for a resume"),
     "conc-sweep": (
         "hyperloom.orchestrator.conc_sweep.cli",
