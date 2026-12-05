@@ -29,7 +29,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +41,7 @@ from hyperloom_common.shared_storage import (
     setgid_warnings,
     writable_problems,
 )
+from hyperloom.common.console_script import ConsoleScriptError, exec_console_script, put_interpreter_first_on_path
 from hyperloom.hosted.campaign import CampaignError, parse_campaign
 from hyperloom.hosted.host_info import HOST_ONLY_VARS, HostInfo, HostInfoError, Var, read_host_info
 from hyperloom.inference_optimizer.session.paths import ENV_USER_DATA_PATH
@@ -92,7 +92,7 @@ def _run() -> int:
     _check_shared_storage(info.state_dir, user_data)
     _default_runtime_dir()
     # install.sh's ``ensure_hosted_extra`` step installs the wheel's ``hosted`` extra into this interpreter before the command starts.
-    _put_interpreter_first_on_path()
+    put_interpreter_first_on_path()
     _run_installer(info.state_dir)
     _exec_multibranch()
     return 0
@@ -124,16 +124,6 @@ def _default_runtime_dir() -> None:
     """
     if not os.environ.get(ENV_RUNTIME_DIR):
         os.environ[ENV_RUNTIME_DIR] = tempfile.mkdtemp(prefix="hyperloom-runtime-")
-
-
-def _put_interpreter_first_on_path() -> None:
-    """Make the directory of the running interpreter the first entry of ``PATH`` for the installer and the command.
-
-    The console scripts of the installed wheel live there, the multi-branch command among them.
-    """
-    bin_dir = str(Path(sys.executable).parent)
-    entries = [item for item in os.environ.get("PATH", "").split(os.pathsep) if item and item != bin_dir]
-    os.environ["PATH"] = os.pathsep.join([bin_dir, *entries])
 
 
 def _installer_environment(state_dir: Path) -> dict[str, str]:
@@ -202,12 +192,10 @@ def _check_spec(info: HostInfo) -> None:
 
 
 def _exec_multibranch() -> None:
-    if shutil.which(MULTIBRANCH_COMMAND) is None:
-        raise Refused(f"the hosted run needs the {MULTIBRANCH_COMMAND} command, which is not installed")
     try:
-        os.execvp(MULTIBRANCH_COMMAND, [MULTIBRANCH_COMMAND, "hosted", "run"])
-    except OSError as exc:
-        raise Refused(f"could not start {MULTIBRANCH_COMMAND}: {exc.strerror or type(exc).__name__}") from None
+        exec_console_script(MULTIBRANCH_COMMAND, ["hosted", "run"])
+    except ConsoleScriptError as exc:
+        raise Refused(str(exc)) from None
 
 
 def write_exit(state_dir: Path, *, final: bool, returncode: int, **details: object) -> None:
