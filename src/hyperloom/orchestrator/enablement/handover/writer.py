@@ -35,6 +35,7 @@ from hyperloom.contracts.enablement_handover import (
 )
 from hyperloom.contracts.recipe import PATCH_ROOT, PatchRef
 from hyperloom.inference_optimizer import __version__
+from hyperloom.inference_optimizer.breakdown.recorder import enablement_event
 from hyperloom.inference_optimizer.breakdown.stop_reasons import outcome_status
 from hyperloom.inference_optimizer.session.session_paths import enablement_dir
 from hyperloom_common.fs_utils import file_sha256
@@ -284,7 +285,7 @@ def write_session_handover(session_dir: Path, state: Any) -> Path:
     """Write the handover of a stopped session whose lane left none; returns its directory.
 
     A session that closed on a baseline no lane had to repair hands that baseline over as it was measured. Any other
-    hands over the reason it stopped.
+    hands over the reason it stopped, and what triggered its lane when a baseline failure did.
 
     Raises:
         HandoverNotWritten: The lane ended and could not write its handover, or the session lacks a fact one needs.
@@ -296,13 +297,14 @@ def write_session_handover(session_dir: Path, state: Any) -> Path:
         raise HandoverNotWritten(f"the lane ended and wrote no handover: {enablement.handover_error}")
     throughput = float(state.baseline_tput or 0.0)
     if enablement.origin or outcome_status(str(state.stop_reason or ""), throughput) != "completed":
-        end = LaneEnd(origin=enablement.origin or ORIGIN_NONE, stop_reason=str(state.stop_reason or ""))
-        return write_stopped_handover(session_dir, state, end)
+        origin = (enablement.origin or enablement_event.ORIGIN_BOOT) if enablement.triggered else ORIGIN_NONE
+        return write_stopped_handover(session_dir, state, LaneEnd(origin, str(state.stop_reason or "")))
     baseline = MeasuredBaseline(
         run_dir=str(state.last_baseline.get("workspace") or ""),
         throughput=throughput,
         accuracy=float(state.baseline_accuracy) if state.baseline_accuracy else None,
     )
+    # A lane that repaired this baseline closed on it and left its own handover, so nothing was repaired here.
     return write_enabled_handover(session_dir, state, baseline, LaneEnd(origin=ORIGIN_NONE))
 
 

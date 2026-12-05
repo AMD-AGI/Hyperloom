@@ -181,7 +181,7 @@ codes (0 enabled, 1 not enabled, 2 usage or multi-node, 3 session lock held,
 5 enabled with a runtime or native build the handover does not carry); see
 [Operations](operations.md#hyperloom-enablement). `hyperloom optimize
 --enablement` and its exit codes are unchanged. A handover's
-`verdict.origin` can now read `none`, for a baseline that needed no repair.
+`verdict.origin` can now read `none`, for a session whose lane never opened.
 
 ### Required: TraceLens is no longer the trace analysis
 

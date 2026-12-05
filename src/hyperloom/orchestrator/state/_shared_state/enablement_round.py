@@ -154,6 +154,12 @@ class EnablementRound:
         self.launch_observation_path = observation_path
 
     @property
+    def triggered(self) -> bool:
+        """Whether a baseline failure triggered the lane: an eval below its floor, or a boot it recorded to author
+        against."""
+        return bool(self.origin or self.launch_log)
+
+    @property
     def accepts_rounds(self) -> bool:
         """Whether a result can still advance the lane: it has neither succeeded nor opened its revalidation."""
         return not self.succeeded and not self.validation_pending

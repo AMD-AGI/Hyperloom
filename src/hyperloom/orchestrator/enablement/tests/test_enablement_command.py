@@ -181,7 +181,8 @@ def test_a_session_that_anchored_no_baseline_hands_over_why_it_stopped(tmp_path:
     directory = handover_dir(tmp_path)
     handover = read_handover(directory)
     assert sorted(path.name for path in directory.iterdir()) == [HANDOVER_FILE]
-    assert (handover.verdict.enabled, handover.verdict.stop_reason) == (False, stop_reason)
+    verdict = handover.verdict
+    assert (verdict.enabled, verdict.origin, verdict.stop_reason) == (False, "none", stop_reason)
     out = capsys.readouterr().out
     assert f"not enabled (stop_reason={stop_reason})" in out and "Next step" not in out
 
@@ -194,13 +195,16 @@ def test_a_run_interrupted_after_its_baseline_is_not_handed_over_as_enabled(tmp_
     assert read_handover(handover_dir(tmp_path)).verdict.stop_reason == "signal"
 
 
-def test_a_lane_cut_short_hands_over_its_origin_and_the_stop_reason(tmp_path: Path) -> None:
+@pytest.mark.parametrize("origin", ["boot", "eval"])
+def test_a_lane_cut_short_hands_over_its_origin_and_the_stop_reason(tmp_path: Path, origin: str) -> None:
     end = _session(tmp_path, stop_reason="time_exhausted", throughput=0.0)
-    end.state.enablement.origin = "eval"
+    end.state.enablement.record_launch_observation(log="RuntimeError: no kernel image", observation_path="")
+    if origin == "eval":
+        end.state.enablement.origin = "eval"
 
     assert cli.conclude(end) == 1
     verdict = read_handover(handover_dir(tmp_path)).verdict
-    assert (verdict.origin, verdict.stop_reason) == ("eval", "time_exhausted")
+    assert (verdict.enabled, verdict.origin, verdict.stop_reason) == (False, origin, "time_exhausted")
 
 
 def test_the_handover_the_lane_left_is_the_one_concluded_on(tmp_path: Path, capsys) -> None:
