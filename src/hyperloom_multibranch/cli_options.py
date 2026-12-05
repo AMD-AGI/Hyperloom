@@ -59,6 +59,8 @@ REPEATABLE = "append"
 SWITCH = "store_true"
 #: Where ``run`` measures: this machine's cards, or the sandboxes of a grant handed to it.
 LOCAL_MEASUREMENT, HOSTED_MEASUREMENT = "local", "hosted"
+#: The command that runs one session.
+_RUN_COMMAND = "run"
 #: The command that runs FINAL and CLOSE alone over a session directory.
 FINAL_ONLY_COMMAND = "final-only"
 #: The command that runs the concurrency sweep of a closed session.
@@ -71,7 +73,7 @@ def build_parser(max_branches: int = DEFAULT_MAX_BRANCHES) -> argparse.ArgumentP
     """The parser of the command, whose ``run --max-branches`` defaults to ``max_branches``."""
     parser = argparse.ArgumentParser(prog=PROG, description="Run a multi-branch optimization session.")
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE.")
+    run = commands.add_parser(_RUN_COMMAND, help="Run one session: PRELUDE, EXPLORE, FINAL and CLOSE.")
     _add_run_options(run, max_branches)
     review.add_parser(commands)
     final_only = commands.add_parser(
@@ -793,7 +795,7 @@ def refuse_options_beside_resume(args: argparse.Namespace, parser: argparse.Argu
     An option is given when it differs from its default in ``parser``, the one that parsed ``args``.
     """
 
-    unset = vars(parser.parse_args(["run"]))
+    unset = vars(parser.parse_args([_RUN_COMMAND]))
     if given := [
         name for name, value in unset.items() if name not in ("resume", "verbose") and getattr(args, name) != value
     ]:
