@@ -193,6 +193,8 @@ hyperloom-kb = "hyperloom_kb.cli:main"
 hyperloom-kb-serve = "hyperloom_kb.http_service:main"
 hyperloom-kb-collect = "hyperloom_kb.collect.cli:main"
 hyperloom-multibranch = "hyperloom_multibranch.cli:main"
+# What `hyperloom run` and `hyperloom final-only` hand over to: `run` defaults to one branch.
+hyperloom-multibranch-solo = "hyperloom_multibranch.cli:solo_main"
 
 [tool.setuptools]
 # setuptools defaults this to true for pyproject-based config, which makes
